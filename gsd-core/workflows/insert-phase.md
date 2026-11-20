@@ -13,7 +13,7 @@ Read all files referenced by the invoking prompt's execution_context before star
 <step name="parse_arguments">
 Parse the command arguments:
 - First argument: phase number to insert after (integer or dotted decimal, e.g. `72`, `15.2`, `15.2.1`)
-- `--sibling` (optional, any position, like the CLI router): a flag, never part of the description, like `--ws <name>`. The insert_phase step drops a leading `--insert`, splits `GSD_ARGS` one word per line (no arrays, so it runs under bash and zsh) and drops double quotes around each word (single quotes stay). It passes the after-phase, `--sibling` and `--ws=<name>` (read with the same `sed` as the init_context step) as their own arguments and the other words, in order and joined by single spaces, as ONE description argument, so a description word such as `-h`, `--raw` or `--cwd` inside the description is never read as a CLI flag. The step refuses an after-phase starting with `-`, and a description that is a single word starting with `-`, or starts with `--cwd=`, `--project-dir=`, `--exit-contract=` or `--ws=`, because the CLI reads those as flags. It also refuses a repeated `--ws`, and it reads a quoted `--ws "name"` like an unquoted one
+- `--sibling` (optional, any position, like the CLI router): a flag, never part of the description, like `--ws <name>`. The insert_phase step drops a leading `--insert`, splits `GSD_ARGS` one word per line (no arrays, so it runs under bash and zsh) and drops double quotes around each word (single quotes stay). It passes the after-phase, `--sibling` and `--ws=<name>` (read with the same `sed` as the init_context step) as their own arguments and the other words, in order and joined by single spaces, as ONE description argument, so a description word such as `-h`, `--raw` or `--cwd` inside the description is never read as a CLI flag. The step refuses an after-phase starting with `-`, and a description that is a single word starting with `-` or starts with `--`, because the CLI reads those as flags (the state step's `--note` rejects a `--` start too). It also refuses a repeated `--ws` and a `--ws` with no name (it would run on the active workstream), and it reads a quoted `--ws "name"` like an unquoted one
 - Remaining arguments: phase description
 
 Example: `/gsd:phase --insert 72 Fix critical auth bug`
@@ -79,8 +79,8 @@ while IFS= read -r GSD_T; do
   elif [ -z "$GSD_A" ]; then GSD_A=$GSD_T
   else GSD_D="${GSD_D:+$GSD_D }$GSD_T"; fi
 done <<<"$GSD_L"
-GSD_B=; case "$GSD_D" in --cwd=*|--project-dir=*|--exit-contract=*|--ws=*) GSD_B=1;; -*" "*) ;; -*) GSD_B=1;; esac; case "$GSD_A" in -*) GSD_B=1;; esac; [ "$GSD_N" -le 1 ] || GSD_B=1
-[ -z "$GSD_B" ] || { echo "ERROR: the after-phase must not start with '-', the description must not be a single word starting with '-', nor start with --cwd=, --project-dir=, --exit-contract= or --ws= (the CLI reads it as a flag), and --ws may appear only once" >&2; exit 1; }
+GSD_B=; case "$GSD_D" in --*) GSD_B=1;; -*" "*) ;; -*) GSD_B=1;; esac; case "$GSD_A" in -*) GSD_B=1;; esac; case "$GSD_N:$GSD_WS" in 0:*|1:?*) ;; *) GSD_B=1;; esac
+[ -z "$GSD_B" ] || { echo "ERROR: the after-phase must not start with '-', the description must not be a single word starting with '-' nor start with '--' (the CLI reads it as a flag), and --ws needs a name (letters, digits, '.', '_' or '-', after a space) and may appear only once" >&2; exit 1; }
 gsd_run query phase.insert ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_A" ${GSD_S:+--sibling} "$GSD_D"
 ```
 

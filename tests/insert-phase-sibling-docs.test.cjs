@@ -85,16 +85,18 @@ describe('#5583 insert-phase --sibling', () => {
         { shell, setE: false, preamble: [stub] },
       );
     };
+    // The insert-phase shell test job sets GSD_REQUIRE_ZSH: there a zsh row runs and fails when zsh is broken, never skips.
+    const ZSH_SKIP = process.env.GSD_REQUIRE_ZSH ? false : !have('zsh') && 'zsh is not installed';
     const split = (args, shell = 'bash') => {
       const r = runFence(args, shell);
       assert.equal(r.status, 0, r.stderr);
       return r.stdout.split('\n').slice(2, -1);
     };
-    // The CLI reads a one-word description such as -h or --raw, and any argument starting with
-    // --cwd=, --project-dir=, --exit-contract= or --ws=, as a flag; so does an after-phase starting with `-`.
+    // The CLI reads a one-word description such as -h or --raw as a flag; the state step's --note rejects any
+    // description starting with `--`; so does the CLI for an after-phase starting with `-`. A --ws with no name would run on the active workstream.
     // The refused words come from GLOBAL_FLAGS, the CLI's one owner of that grammar, so a flag added there fails this test.
-    for (const args of [...REFUSED_DESCRIPTIONS.map((d) => '5 ' + d), '--insert 5 --project-dir=/tmp x', '--insert --cwd=/tmp 5 x', '--raw 5 x', '15.2 --ws a --ws b Fix y']) {
-      test('refuses the description of: ' + args, () => {
+    for (const args of [...REFUSED_DESCRIPTIONS.map((d) => '5 ' + d), '--insert 5 --project-dir=/tmp x', '--insert --cwd=/tmp 5 x', '--raw 5 x', '15.2 --ws a --ws b Fix y', '15.2 --urgent follow-up', '15.2 --sibling --urgent follow-up', '15.2 x --ws', '15.2 --ws -bad x', '15.2 --ws --sibling x', '15.2 --ws\tfeature x', '15.2 x\n--ws feature']) {
+      test('refuses the description of: ' + args.replace(/\n/g, '\\n'), () => {
         const r = runFence(args);
         assert.equal(r.status, 1, 'the refusal exits 1, not a bash syntax error');
         assert.equal(r.stdout, '', 'phase.insert never runs');
@@ -113,13 +115,9 @@ describe('#5583 insert-phase --sibling', () => {
       ['15.2\t--sibling x', ['[15.2]', '[--sibling]', '[x]']],
       ['15.2 --ws feature --sibling x', ['[--ws=feature]', '[15.2]', '[--sibling]', '[x]']],
       ['--ws feature 15.2 x --sibling', ['[--ws=feature]', '[15.2]', '[--sibling]', '[x]']],
-      ['15.2 x --ws', ['[15.2]', '[x]']],
-      ['15.2 --ws --sibling x', ['[15.2]', '[--sibling]', '[x]']],
       ['15.2 --ws "feature" x', ['[--ws=feature]', '[15.2]', '[x]']],
       ["15.2 --ws 'feature' x", ['[--ws=feature]', '[15.2]', '[x]']],
       ['06 --ws "foo" Fix y', ['[--ws=foo]', '[06]', '[Fix y]']],
-      ['15.2 --ws\tfeature x', ['[15.2]', '[feature x]']],
-      ['15.2 x\n--ws feature', ['[15.2]', '[x feature]']],
       ['5 -5 degrees', ['[5]', '[-5 degrees]']],
       ['5 -h flag', ['[5]', '[-h flag]']],
       ['  --insert 15.2 x', ['[15.2]', '[x]']],
@@ -144,7 +142,7 @@ describe('#5583 insert-phase --sibling', () => {
       ['5 ' + 'w'.repeat(5000) + ' z', ['[5]', '[' + 'w'.repeat(5000) + ' z]']],
     ]) {
       test('split of "' + args.replace(/\n/g, '\\n') + '"', () => assert.deepEqual(split(args), want));
-      test('zsh split of "' + args.replace(/\n/g, '\\n') + '"', { skip: !have('zsh') && 'zsh is not installed' }, () => assert.deepEqual(split(args, 'zsh'), want));
+      test('zsh split of "' + args.replace(/\n/g, '\\n') + '"', { skip: ZSH_SKIP }, () => assert.deepEqual(split(args, 'zsh'), want));
     }
 
     // Whatever the description words are, they reach the CLI as ONE argument, in order.
@@ -173,7 +171,7 @@ describe('#5583 insert-phase --sibling', () => {
         else desc.push(t);
       }
       const d = desc.join(' ');
-      if (/^(--cwd=|--project-dir=|--exit-contract=|--ws=)/.test(d) || (/^-/.test(d) && !d.includes(' ')) || /^-/.test(after) || wsCount > 1) return null;
+      if (/^--/.test(d) || (/^-/.test(d) && !d.includes(' ')) || /^-/.test(after) || wsCount > 1 || (wsCount && !name)) return null;
       return [...(name ? ['[--ws=' + name + ']'] : []), '[' + after + ']', ...(sibling ? ['[--sibling]'] : []), '[' + d + ']'];
     };
     test('property: the fence matches the reference tokenizer over every token shape', () => {
@@ -205,8 +203,8 @@ describe('#5583 insert-phase --sibling', () => {
       });
     }
     // The fence mirrors the CLI's own flag grammar (gsd-tools.cjs reads `-h`, `--raw` and the `--cwd=`, `--project-dir=`,
-    // `--exit-contract=`, `--ws=` prefixes as flags). Each form the fence refuses must really not reach phase.insert as a name,
-    // and a multi-word description that starts with `-` must.
+    // `--exit-contract=`, `--ws=` prefixes as flags; the state step's --note rejects every `--` start). Each form the fence
+    // refuses must really not reach phase.insert or --note as a name, and a multi-word description that starts with `-` must.
     test('keeps "-5 degrees" as the phase name', () => {
       const r = runGsdTools(['query', 'phase.insert', '1', '-5 degrees'], tmp);
       assert.ok(r.success, r.error);
@@ -219,6 +217,16 @@ describe('#5583 insert-phase --sibling', () => {
         assert.notEqual(name, desc);
       });
     }
+    // The state step passes the description as --note: the verb rejects a `--` start (the fence refuses it) and keeps a `-` start.
+    const noteEntry = (note) => {
+      fs.writeFileSync(path.join(tmp, '.planning', 'STATE.md'), '# State\n\n## Accumulated Context\n');
+      const r = runGsdTools(['query', 'state.add-roadmap-evolution', '--phase', '1.1', '--action', 'inserted', '--after', '1', '--note', note, '--urgent'], tmp);
+      return r.success ? (() => { try { return JSON.parse(r.output).entry; } catch { return undefined; } })() : undefined;
+    };
+    for (const desc of [...REFUSED_DESCRIPTIONS.filter((d) => d.startsWith('--')), '--urgent follow-up', '--x y']) {
+      test('--note does not keep "' + desc + '"', () => assert.equal(noteEntry(desc), undefined));
+    }
+    test('--note keeps "-5 degrees"', () => assert.equal(noteEntry('-5 degrees'), '- Phase 1.1 inserted after Phase 1: -5 degrees (URGENT)'));
     test('--sibling after a decimal phase creates the peer, nested is the default', () => {
       fs.writeFileSync(path.join(tmp, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n### Phase 1.1: Hotfix (INSERTED)\n**Goal:** Fix\n\n### Phase 2: API\n**Goal:** Build API\n');
       fs.mkdirSync(path.join(tmp, '.planning', 'phases', '01.1-hotfix'), { recursive: true });
@@ -236,10 +244,8 @@ describe('#5583 insert-phase --sibling', () => {
     const WS_ROWS = [
       '15.2 --ws feature x',
       '--ws feature 15.2 x --sibling',
-      '15.2 x --ws',
       '15.2 y --ws=x',
       '15.2 --ws a.b-c_1 x',
-      '15.2 --ws -bad x',
       '06 --ws "foo" Fix y',
       "06 --ws 'foo' Fix y",
     ];
