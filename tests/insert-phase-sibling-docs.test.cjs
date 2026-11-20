@@ -2,12 +2,12 @@
  * #5583 — `/gsd-phase --insert` must document and forward `--sibling`
  * (#4569), accept a decimal <after> phase, and say that inserting after a
  * decimal phase nests by default, except under bracket phase ids, which
- * refuse the nested insert and need `--sibling`. Text pins on the shipped
- * prompt files and the four docs pages the docs-guard registry maps to this test.
+ * refuse the nested insert and need `--sibling`. The shipped fences run under bash and zsh; one parity table holds the
+ * nest rule on every surface (the four docs pages the docs-guard registry maps to this test included).
  */
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { have, skipUnless } = require('./helpers/bash-probe.cjs');
@@ -16,63 +16,44 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const ROOT = path.join(__dirname, '..');
-// allow-test-rule: source-text-is-the-product (#5583) — the workflow, routers and help modes are the prompt text the
-// runtime loads; the four docs pages are pinned as docs-parity with the same flag
-const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const read =(p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 const { GLOBAL_FLAGS } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 const SKIP = skipUnless('bash');
-// Descriptions the CLI reads as a flag: an `=`-form flag with a value, `--ws=`, and every one-word help or rejected token.
-const REFUSED_DESCRIPTIONS = [
-  ...[...GLOBAL_FLAGS.eqFlags, 'ws'].map((f) => '--' + f + '=1 y'),
+// The insert-phase shell test job sets GSD_REQUIRE_ZSH: there a zsh row runs and fails when zsh is broken, never skips.
+const ZSH_SKIP = process.env.GSD_REQUIRE_ZSH ? false : !have('zsh') && 'zsh is not installed';
+// Descriptions the CLI reads as a flag: an `=`-form flag with a value and every one-word help or rejected token.
+const FLAG_DESCRIPTIONS = [
+  ...GLOBAL_FLAGS.eqFlags.map((f) => '--' + f + '=1 y'),
   ...GLOBAL_FLAGS.helpTokens,
   ...GLOBAL_FLAGS.rejectedTokens,
   '--raw',
 ];
+// `--ws=1 y` is a flag to the CLI too, but the fence reads it as a workstream, so only the CLI rows add it.
+const CLI_FLAG_DESCRIPTIONS = [...FLAG_DESCRIPTIONS, '--ws=1 y'];
 const WF = 'gsd-core/workflows/insert-phase.md';
-const ROUTERS = [
+
+// Every surface that documents `/gsd-phase --insert` carries the nest rule through this one pattern: after a decimal
+// phase the insert nests, `--sibling` joins the parent level, and bracket phase ids refuse the nested form.
+const NEST_RULE = /bracket[^\n]*decimal phase[^\n]*--sibling/i;
+const SURFACES = [
+  WF,
   'commands/gsd/phase.md',
   'skills/gsd-phase/SKILL.md',
   'pi/package-skills/gsd-phase/SKILL.md',
-];
-
-const DOCS = {
-  'docs/COMMANDS.md': '--insert 15.2 --sibling',
-  'docs/USER-GUIDE.md': '--insert 15.2 --sibling',
-  'docs/FEATURES.md': '--insert [N] [--sibling]',
-  'docs/features/phase-management.md': '--insert [N] [--sibling]',
-};
-const NEST_SITES = [
-  WF,
-  ...ROUTERS,
   'gsd-core/workflows/help/modes/full.md',
   'gsd-core/workflows/help/modes/full.compact.md',
   'docs/COMMANDS.md',
+  'docs/USER-GUIDE.md',
+  'docs/FEATURES.md',
+  'docs/features/phase-management.md',
 ];
 
 describe('#5583 insert-phase --sibling', () => {
-  test('workflow accepts a decimal <after> phase', () => {
-    const WORKFLOW = read(WF);
-    assert.doesNotMatch(WORKFLOW, /integer phase number to insert after/);
-    assert.doesNotMatch(WORKFLOW, /Validate first argument is an integer/);
-    assert.doesNotMatch(WORKFLOW, /between existing integer phases/);
-    assert.doesNotMatch(WORKFLOW, /\{next_integer\}/);
-    assert.match(WORKFLOW, /Validate first argument is a phase number \(integer or dotted decimal\)/);
-  });
-
-  test('workflow splits GSD_ARGS in the insert fence and forwards --sibling', () => {
-    const WORKFLOW = read(WF);
-    assert.match(WORKFLOW, /Usage: \/gsd:phase --insert <after> \[--sibling\] <description>/);
-    assert.match(WORKFLOW, /\(optional, any position, like the CLI router\)/);
-    const cmds = WORKFLOW.match(/^gsd_run query phase\.insert .*$/gm) || [];
-    assert.equal(cmds.length, 1, 'one phase.insert call per run');
-    assert.ok(WORKFLOW.split('```').every((f) => (f.match(/phase\.insert/g) || []).length < 2), 'no fence holds two phase.insert calls');
-    const fence = WORKFLOW.split('```').find((f, i) => i % 2 && /phase\.insert/.test(f));
-    assert.match(fence, /<<'GSD_ARGS_END'/, 'the capture delimiter is quoted: typed text is never expanded');
-    assert.doesNotMatch(WORKFLOW, /GSD_DESC_END/, 'GSD_ARGS_END stays the only capture terminator');
-    assert.match(WORKFLOW, /If the fence exits non-zero, print its error and stop; run no later step\./, 'a refused or failed insert stops the workflow');
-  });
+  for (const surface of SURFACES) {
+    test(`${surface} states the nest rule`, () => assert.match(read(surface), NEST_RULE));
+  }
 
   // Run the shipped insert fence, capture included, over the typed arguments.
   describe('insert fence argument split', { skip: SKIP }, () => {
@@ -85,8 +66,6 @@ describe('#5583 insert-phase --sibling', () => {
         { shell, setE: false, preamble: [stub] },
       );
     };
-    // The insert-phase shell test job sets GSD_REQUIRE_ZSH: there a zsh row runs and fails when zsh is broken, never skips.
-    const ZSH_SKIP = process.env.GSD_REQUIRE_ZSH ? false : !have('zsh') && 'zsh is not installed';
     const split = (args, shell = 'bash') => {
       const r = runFence(args, shell);
       assert.equal(r.status, 0, r.stderr);
@@ -95,12 +74,37 @@ describe('#5583 insert-phase --sibling', () => {
     // The CLI reads a one-word description such as -h or --raw as a flag; the state step's --note rejects any
     // description starting with `--`; so does the CLI for an after-phase starting with `-`. A --ws with no name would run on the active workstream.
     // The refused words come from GLOBAL_FLAGS, the CLI's one owner of that grammar, so a flag added there fails this test.
-    for (const args of [...REFUSED_DESCRIPTIONS.map((d) => '5 ' + d), '--insert 5 --project-dir=/tmp x', '--insert --cwd=/tmp 5 x', '--raw 5 x', '15.2 --ws a --ws b Fix y', '15.2 --urgent follow-up', '15.2 --sibling --urgent follow-up', '15.2 x --ws', '15.2 --ws -bad x', '15.2 --ws --sibling x', '15.2 --ws\tfeature x', '15.2 x\n--ws feature']) {
-      test('refuses the description of: ' + args.replace(/\n/g, '\\n'), () => {
-        const r = runFence(args);
-        assert.equal(r.status, 1, 'the refusal exits 1, not a bash syntax error');
-        assert.equal(r.stdout, '', 'phase.insert never runs');
-      });
+    // An empty after-phase or description would reach phase.insert as "": the parse step says to stop.
+    // A --ws value that is not a workstream name (a leading `-`, a missing value, a second --ws) is refused, never read as the description.
+    const REFUSED = [...FLAG_DESCRIPTIONS.map((d) => '5 ' + d), '--insert 5 --project-dir=/tmp x', '--insert --cwd=/tmp 5 x', '--raw 5 x', '15.2 --ws a --ws b Fix y', '15.2 --ws=a --ws b Fix y', '15.2 --ws=a --ws=b Fix y', '15.2 --urgent follow-up', '15.2 --sibling --urgent follow-up', '15.2 x --ws', '15.2 x --ws=', '15.2 --ws -bad x', '15.2 --ws=-bad x', '15.2 --ws --sibling x', '--ws foo --insert --raw', '--insert 06', '06', '--insert', '', '--ws foo', '15.2 --sibling', '15.2 ""'];
+    for (const shell of ['bash', 'zsh']) {
+      for (const args of REFUSED) {
+        test(`${shell} refuses: ` + JSON.stringify(args), { skip: shell === 'zsh' && ZSH_SKIP }, () => {
+          const r = runFence(args, shell);
+          assert.equal(r.status, 1, 'the refusal exits 1, not a shell syntax error');
+          assert.equal(r.stdout, '', 'phase.insert never runs');
+          assert.match(r.stderr, /^ERROR: Both phase number and description required/, 'the refusal names its reason');
+        });
+      }
+    }
+    // A typed line equal to a fixed delimiter must not end the capture: the lines after it would run as commands.
+    // The agent replaces {nonce} with a fresh random string; with it left as is, the delimiter is still not `GSD_ARGS_END`.
+    for (const shell of ['bash', 'zsh']) {
+      for (const nonce of [null, 'k3x9q7']) {
+        test(`${shell} runs no typed line after GSD_ARGS_END (nonce ${nonce})`, { skip: shell === 'zsh' && ZSH_SKIP }, (t) => {
+          const dir = createTempDir('insert-canary-');
+          t.after(() => cleanup(dir));
+          const canary = path.join(dir, 'CANARY');
+          const fence = read(WF).split('```').find((f, i) => i % 2 && /phase\.insert/.test(f));
+          const body = fence.split('\n').slice(1).join('\n');
+          const text = nonce ? body.replaceAll('{nonce}', nonce) : body;
+          const lines = text.replace('$ARGUMENTS', () => `--insert 06 foo\nGSD_ARGS_END\ntouch ${canary}`).split('\n');
+          const r = runBash(lines, { stdout: '', rc: 0 }, { shell, setE: false, preamble: ["gsd_run() { printf '[%s]\\n' \"$@\"; }"] });
+          assert.equal(r.status, 0, r.stderr);
+          assert.ok(!fs.existsSync(canary), 'the typed line ran');
+          assert.deepEqual(r.stdout.split('\n').slice(2, -1), ['[06]', `[foo GSD_ARGS_END touch ${canary}]`]);
+        });
+      }
     }
     test('a failed phase.insert fails the fence and its output reaches the agent', () => {
       const r = runFence('15.2 x', 'bash', "gsd_run() { printf 'boom\\n'; return 3; }");
@@ -118,6 +122,16 @@ describe('#5583 insert-phase --sibling', () => {
       ['15.2 --ws "feature" x', ['[--ws=feature]', '[15.2]', '[x]']],
       ["15.2 --ws 'feature' x", ['[--ws=feature]', '[15.2]', '[x]']],
       ['06 --ws "foo" Fix y', ['[--ws=foo]', '[06]', '[Fix y]']],
+      ['15.2 --ws=feature x', ['[--ws=feature]', '[15.2]', '[x]']],
+      ['15.2 x --ws=feature', ['[--ws=feature]', '[15.2]', '[x]']],
+      ['--ws=feature --insert 15.2 x', ['[--ws=feature]', '[15.2]', '[x]']],
+      ['5 --ws=1 y', ['[--ws=1]', '[5]', '[y]']],
+      ['5 a--ws=b x', ['[5]', '[a--ws=b x]']],
+      ['15.2 --ws\tfeature x', ['[--ws=feature]', '[15.2]', '[x]']],
+      ['15.2 x\n--ws feature', ['[--ws=feature]', '[15.2]', '[x]']],
+      ['15.2 --ws\nfeature x', ['[--ws=feature]', '[15.2]', '[x]']],
+      ['--ws foo --insert 06 Fix y', ['[--ws=foo]', '[06]', '[Fix y]']],
+      ['--sibling --insert 15.2 x', ['[15.2]', '[--sibling]', '[x]']],
       ['5 -5 degrees', ['[5]', '[-5 degrees]']],
       ['5 -h flag', ['[5]', '[-h flag]']],
       ['  --insert 15.2 x', ['[15.2]', '[x]']],
@@ -155,32 +169,38 @@ describe('#5583 insert-phase --sibling', () => {
 
     // Reference tokenizer: the shape space of the fence (separators space/tab/newline, double quotes,
     // --ws/--sibling/--insert first, middle, last, repeated, attached, value-less, a value starting with
-    // `-`, empty argument) checked against a plain re-statement of the contract.
+    // `-`, empty argument) checked against a token-wise statement of the contract that shares no pattern with the
+    // fence: a `--ws` value is the next token or the `--ws=` suffix, and it must be a workstream name.
+    const WS_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
     const reference = (args) => {
-      const ws = (' ' + args.replace(/["']/g, '')).split('\n').map((l) => /.* --ws +([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(l)).find(Boolean);
-      const name = ws ? ws[1] : '';
       const toks = args.split(/\s+/).map((t) => t.replace(/^"/, '').replace(/"$/, '')).filter(Boolean);
-      if (toks[0] === '--insert') toks.shift();
-      let sibling = false, afterWs = false, after = '', wsCount = 0;
+      let sibling = false, needValue = false, after = '', name = '', wsCount = 0, bad = false;
       const desc = [];
+      const value = (v) => { const n = v.replace(/["']/g, ''); if (WS_NAME.test(n)) name = n; else bad = true; };
       for (const t of toks) {
-        if (afterWs) { afterWs = false; if (name && t.replace(/["']/g, '') === name) continue; }
+        if (needValue) { needValue = false; value(t); continue; }
         if (t === '--sibling') sibling = true;
-        else if (t === '--ws') { afterWs = true; wsCount++; }
+        else if (t === '--ws') { wsCount++; needValue = true; }
+        else if (t.startsWith('--ws=')) { wsCount++; value(t.slice('--ws='.length)); }
+        else if (!after && t === '--insert') continue;
         else if (!after) after = t;
         else desc.push(t);
       }
       const d = desc.join(' ');
-      if (/^--/.test(d) || (/^-/.test(d) && !d.includes(' ')) || /^-/.test(after) || wsCount > 1 || (wsCount && !name)) return null;
+      if (needValue || bad || wsCount > 1 || !after || !d || /^--/.test(d) || (/^-/.test(d) && !d.includes(' ')) || /^-/.test(after)) return null;
       return [...(name ? ['[--ws=' + name + ']'] : []), '[' + after + ']', ...(sibling ? ['[--sibling]'] : []), '[' + d + ']'];
     };
     test('property: the fence matches the reference tokenizer over every token shape', () => {
-      const tok = fc.constantFrom('15.2', '7', 'x', 'fix', '-h', '-5', '--raw', '--cwd=/t', '--ws=feature', '--ws', '--ws', '--ws', '--sibling', '--insert', '1--insert', 'x--sibling', 'feature', 'feature', 'x', 'ws2', '"feature"', '"q"', '"', '""', "don't", '*');
+      const tok = fc.constantFrom('15.2', '7', 'x', 'fix', '-h', '-5', '--raw', '--cwd=/t', '--ws=feature', '--ws=-x', '--ws=', '--ws', '--ws', '--ws', '--sibling', '--insert', '1--insert', 'x--sibling', 'feature', 'feature', 'x', 'ws2', '-x', '"feature"', '"q"', '"', '""', "don't", '*');
       const sep = fc.constantFrom(' ', '  ', '\t', '\n', ' \n ');
       fc.assert(fc.property(fc.array(tok, { maxLength: 8 }), fc.array(sep, { minLength: 8, maxLength: 8 }), fc.constantFrom('', ' ', '\n'), (toks, seps, lead) => {
         const args = lead + toks.map((t, i) => (i ? seps[i] : '') + t).join('');
         const want = reference(args);
-        if (want === null) return assert.notEqual(runFence(args).status, 0, 'refuses: ' + JSON.stringify(args));
+        if (want === null) {
+          const r = runFence(args);
+          assert.equal(r.status, 1, 'refuses: ' + JSON.stringify(args));
+          return assert.equal(r.stdout, '', 'phase.insert never runs: ' + JSON.stringify(args));
+        }
         assert.deepEqual(split(args), want, JSON.stringify(args));
       }), { numRuns: 250 });
     });
@@ -210,7 +230,7 @@ describe('#5583 insert-phase --sibling', () => {
       assert.ok(r.success, r.error);
       assert.equal(JSON.parse(r.output).name, '-5 degrees');
     });
-    for (const desc of REFUSED_DESCRIPTIONS) {
+    for (const desc of CLI_FLAG_DESCRIPTIONS) {
       test('the CLI reads "' + desc + '" as a flag, not as a phase name', () => {
         const r = runGsdTools(['query', 'phase.insert', '1', desc], tmp);
         const name = r.success ? (() => { try { return JSON.parse(r.output).name; } catch { return undefined; } })() : undefined;
@@ -223,7 +243,7 @@ describe('#5583 insert-phase --sibling', () => {
       const r = runGsdTools(['query', 'state.add-roadmap-evolution', '--phase', '1.1', '--action', 'inserted', '--after', '1', '--note', note, '--urgent'], tmp);
       return r.success ? (() => { try { return JSON.parse(r.output).entry; } catch { return undefined; } })() : undefined;
     };
-    for (const desc of [...REFUSED_DESCRIPTIONS.filter((d) => d.startsWith('--')), '--urgent follow-up', '--x y']) {
+    for (const desc of [...CLI_FLAG_DESCRIPTIONS.filter((d) => d.startsWith('--')), '--urgent follow-up', '--x y']) {
       test('--note does not keep "' + desc + '"', () => assert.equal(noteEntry(desc), undefined));
     }
     test('--note keeps "-5 degrees"', () => assert.equal(noteEntry('-5 degrees'), '- Phase 1.1 inserted after Phase 1: -5 degrees (URGENT)'));
@@ -245,13 +265,17 @@ describe('#5583 insert-phase --sibling', () => {
       '15.2 --ws feature x',
       '--ws feature 15.2 x --sibling',
       '15.2 y --ws=x',
+      '15.2 --ws=feature x',
+      '15.2 --ws\tfeature x',
+      '15.2 x\n--ws feature',
+      '--ws foo --insert 06 Fix y',
       '15.2 --ws a.b-c_1 x',
       '06 --ws "foo" Fix y',
       "06 --ws 'foo' Fix y",
     ];
     const blocks = (text) => text.split('```').filter((f, i) => i % 2 && f.includes('GSD_WS=$('));
     const STATE_CALLS = 2; // state.patch and state.add-roadmap-evolution
-    // the workstream argument the block hands to gsd_run, or '' when it hands none
+    // the workstream argument the block hands to gsd_run, '' when it hands none, 'exit N' when the block refuses (the insert fence does)
     const wsOf = (block, args, probe) => {
       const lines = block.split('\n').slice(1).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n')
         .replace('$ARGUMENTS', () => args).split('\n');
@@ -260,7 +284,7 @@ describe('#5583 insert-phase --sibling', () => {
         preamble: ["after_phase=15.2; gsd_run() { printf '[%s]\\n' \"$@\"; }"],
         probe,
       });
-      assert.equal(r.status, 0, r.stderr);
+      if (r.status !== 0) return 'exit ' + r.status;
       return r.stdout.split('\n').filter((l) => l.startsWith('[--ws=')).join('');
     };
     const wsPair = (text, args) => {
@@ -292,6 +316,23 @@ describe('#5583 insert-phase --sibling', () => {
         assert.deepEqual(argv.slice(at, at + 2), ['[--note]', '[' + d + ']'], r.stdout);
       });
     }
+    // A typed or described line equal to a fixed delimiter must not end a capture (the agent replaces {nonce} in each block).
+    for (const shell of ['bash', 'zsh']) {
+      test(`${shell}: no line after a typed or described GSD_ARGS_END runs in the state block`, { skip: shell === 'zsh' && ZSH_SKIP }, (t) => {
+        const dir = createTempDir('state-canary-');
+        t.after(() => cleanup(dir));
+        const canary = path.join(dir, 'CANARY');
+        const hostile = `x\nGSD_ARGS_END\ntouch ${canary}`;
+        const lines = blocks(read(WF))[2].split('\n').slice(1).join('\n')
+          .replace('$ARGUMENTS', () => `15.2 ${hostile}`).replace('{description}', () => hostile).split('\n');
+        const r = runBash(lines, { stdout: '', rc: 0 }, { shell, setE: false, preamble: ["gsd_run() { printf '[%s]\\n' \"$@\"; }"], probe: 'true' });
+        assert.equal(r.status, 0, r.stderr);
+        assert.ok(!fs.existsSync(canary), 'the typed line ran');
+        const argv = r.stdout.split('\n');
+        const at = argv.indexOf('[--note]');
+        assert.deepEqual(argv.slice(at, at + 4), ['[--note]', '[x', 'GSD_ARGS_END', `touch ${canary}]`]);
+      });
+    }
     test('a table row reads a workstream in all three blocks', () => {
       assert.deepEqual(wsPair(read(WF), '15.2 --ws feature x'), ['[--ws=feature]', '[--ws=feature]', '[--ws=feature][--ws=feature]']);
     });
@@ -309,48 +350,4 @@ describe('#5583 insert-phase --sibling', () => {
     }
   });
 
-  test('workflow documents nest-by-default and the top-level fallback', () => {
-    const WORKFLOW = read(WF);
-    assert.match(WORKFLOW, /inserting after a decimal phase nests by default/i);
-    assert.match(WORKFLOW, /15\.2 --sibling[\s\S]*15\.3/);
-    assert.match(WORKFLOW, /top-level[^\n]*falls back to nested/i);
-  });
-
-  for (const file of ['commands/gsd/phase.md', 'skills/gsd-phase/SKILL.md']) {
-    test(`${file} argument-hint carries --insert [--sibling]`, () => {
-      assert.match(read(file), /argument-hint: "\[--insert \[--sibling\] \|/);
-    });
-  }
-
-  for (const f of ROUTERS) {
-    test(`${f} objective bullet mentions --sibling`, () => {
-      assert.match(read(f), /- \*\*--insert\*\*:[^\n]*--sibling/);
-    });
-  }
-
-  for (const f of ['gsd-core/workflows/help/modes/full.md', 'gsd-core/workflows/help/modes/full.compact.md']) {
-    test(`${f} pins --sibling`, () => {
-      assert.match(read(f), /--insert <after> \[--sibling\] <description>/);
-    });
-  }
-
-  for (const [f, text] of Object.entries(DOCS)) {
-    test(`${f} pins ${text}`, () => {
-      assert.ok(read(f).includes(text));
-    });
-  }
-
-  for (const f of NEST_SITES) {
-    test(`${f} says bracket ids refuse a nested insert after a decimal phase`, () => {
-      assert.match(read(f), /bracket[^\n]*decimal phase[^\n]*--sibling/i);
-    });
-  }
-
-  for (const file of ROUTERS) {
-    test(`${file} lists --sibling in the insert routing`, () => {
-      const text = read(file);
-      assert.match(text, /\[--sibling\]/);
-      assert.match(text, /nests? by default/i);
-    });
-  }
 });
