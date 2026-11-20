@@ -669,13 +669,24 @@ jobs:
           token: ${{ github.token }}
       - name: Guard — require GitHub-hosted runner
         run: node scripts/ci-guard-runner.cjs
+      # zsh_changed is true on pull_request runs only, so this step needs no event guard.
+      - name: Rebase check — merge PR base branch into PR head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # One base commit for every job of the run (#2472): base.sha is fixed for the life of the run.
+          CI_REBASE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-rebase-check.cjs
       - name: Set up Node.js 24
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
         with:
           node-version: 24
           cache: 'npm'
+      - name: Environment check
+        run: npm run check:env
       - name: Install dependencies
         run: npm ci
+      - name: Dependency integrity gate
+        run: node scripts/check-npm-integrity.cjs
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       - name: Run the insert-phase test

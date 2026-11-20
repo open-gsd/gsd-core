@@ -16,9 +16,11 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const ROOT = path.join(__dirname, '..');
-const read =(p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 const { GLOBAL_FLAGS } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { stampArgsTerminator } = require('../gsd-core/bin/lib/args-terminator.cjs');
+const NONCE = '0123456789abcdef0123456789abcdef';
 
 const SKIP = skipUnless('bash');
 // The insert-phase shell test job sets GSD_REQUIRE_ZSH: there a zsh row runs and fails when zsh is broken, never skips.
@@ -76,7 +78,7 @@ describe('#5583 insert-phase --sibling', () => {
     // The refused words come from GLOBAL_FLAGS, the CLI's one owner of that grammar, so a flag added there fails this test.
     // An empty after-phase or description would reach phase.insert as "": the parse step says to stop.
     // A --ws value that is not a workstream name (a leading `-`, a missing value, a second --ws) is refused, never read as the description.
-    const REFUSED = [...FLAG_DESCRIPTIONS.map((d) => '5 ' + d), '--insert 5 --project-dir=/tmp x', '--insert --cwd=/tmp 5 x', '--raw 5 x', '15.2 --ws a --ws b Fix y', '15.2 --ws=a --ws b Fix y', '15.2 --ws=a --ws=b Fix y', '15.2 --urgent follow-up', '15.2 --sibling --urgent follow-up', '15.2 x --ws', '15.2 x --ws=', '15.2 --ws -bad x', '15.2 --ws=-bad x', '15.2 --ws --sibling x', '--ws foo --insert --raw', '--insert 06', '06', '--insert', '', '--ws foo', '15.2 --sibling', '15.2 ""'];
+    const REFUSED = [...FLAG_DESCRIPTIONS.map((d) => '5 ' + d), '--insert 5 --project-dir=/tmp x', '--insert --cwd=/tmp 5 x', '--raw 5 x', '15.2 --ws a --ws b Fix y', '15.2 --ws=a --ws b Fix y', '15.2 --ws=a --ws=b Fix y', '15.2 --urgent follow-up', '15.2 --sibling --urgent follow-up', '15.2 x --ws', '15.2 x --ws=', '15.2 --ws -bad x', '15.2 --ws=-bad x', '15.2 --ws --sibling x', '--ws foo --insert --raw', '--insert 06', '06', '--insert', '', '--ws foo', '15.2 --sibling', '15.2 ""', "5 Fix the '--ws' flag parsing", "5 fix '--ws=foo' handling"];
     for (const shell of ['bash', 'zsh']) {
       for (const args of REFUSED) {
         test(`${shell} refuses: ` + JSON.stringify(args), { skip: shell === 'zsh' && ZSH_SKIP }, () => {
@@ -87,24 +89,20 @@ describe('#5583 insert-phase --sibling', () => {
         });
       }
     }
-    // A typed line equal to a fixed delimiter must not end the capture: the lines after it would run as commands.
-    // The agent replaces {nonce} with a fresh random string; with it left as is, the delimiter is still not `GSD_ARGS_END`.
+    // An install stamps each GSD_ARGS_END of the workflow into GSD_ARGS_END_<nonce> (#5637, src/args-terminator.cts): a typed
+    // GSD_ARGS_END line then ends no capture. The fence must be stampable (canonical opener and closer) and keep the line as text.
     for (const shell of ['bash', 'zsh']) {
-      for (const nonce of [null, 'k3x9q7']) {
-        test(`${shell} runs no typed line after GSD_ARGS_END (nonce ${nonce})`, { skip: shell === 'zsh' && ZSH_SKIP }, (t) => {
-          const dir = createTempDir('insert-canary-');
-          t.after(() => cleanup(dir));
-          const canary = path.join(dir, 'CANARY');
-          const fence = read(WF).split('```').find((f, i) => i % 2 && /phase\.insert/.test(f));
-          const body = fence.split('\n').slice(1).join('\n');
-          const text = nonce ? body.replaceAll('{nonce}', nonce) : body;
-          const lines = text.replace('$ARGUMENTS', () => `--insert 06 foo\nGSD_ARGS_END\ntouch ${canary}`).split('\n');
-          const r = runBash(lines, { stdout: '', rc: 0 }, { shell, setE: false, preamble: ["gsd_run() { printf '[%s]\\n' \"$@\"; }"] });
-          assert.equal(r.status, 0, r.stderr);
-          assert.ok(!fs.existsSync(canary), 'the typed line ran');
-          assert.deepEqual(r.stdout.split('\n').slice(2, -1), ['[06]', `[foo GSD_ARGS_END touch ${canary}]`]);
-        });
-      }
+      test(`${shell} runs no typed line after GSD_ARGS_END in the stamped fence`, { skip: shell === 'zsh' && ZSH_SKIP }, (t) => {
+        const dir = createTempDir('insert-canary-');
+        t.after(() => cleanup(dir));
+        const canary = path.join(dir, 'CANARY');
+        const fence = stampArgsTerminator(read(WF), NONCE).split('```').find((f, i) => i % 2 && /phase\.insert/.test(f));
+        const lines = fence.split('\n').slice(1).join('\n').replace('$ARGUMENTS', () => `--insert 06 foo\nGSD_ARGS_END\ntouch ${canary}`).split('\n');
+        const r = runBash(lines, { stdout: '', rc: 0 }, { shell, setE: false, preamble: ["gsd_run() { printf '[%s]\\n' \"$@\"; }"] });
+        assert.equal(r.status, 0, r.stderr);
+        assert.ok(!fs.existsSync(canary), 'the typed line ran');
+        assert.deepEqual(r.stdout.split('\n').slice(2, -1), ['[06]', `[foo GSD_ARGS_END touch ${canary}]`]);
+      });
     }
     test('a failed phase.insert fails the fence and its output reaches the agent', () => {
       const r = runFence('15.2 x', 'bash', "gsd_run() { printf 'boom\\n'; return 3; }");
@@ -316,14 +314,14 @@ describe('#5583 insert-phase --sibling', () => {
         assert.deepEqual(argv.slice(at, at + 2), ['[--note]', '[' + d + ']'], r.stdout);
       });
     }
-    // A typed or described line equal to a fixed delimiter must not end a capture (the agent replaces {nonce} in each block).
+    // In the stamped block a typed or described line equal to GSD_ARGS_END must not end a capture.
     for (const shell of ['bash', 'zsh']) {
       test(`${shell}: no line after a typed or described GSD_ARGS_END runs in the state block`, { skip: shell === 'zsh' && ZSH_SKIP }, (t) => {
         const dir = createTempDir('state-canary-');
         t.after(() => cleanup(dir));
         const canary = path.join(dir, 'CANARY');
         const hostile = `x\nGSD_ARGS_END\ntouch ${canary}`;
-        const lines = blocks(read(WF))[2].split('\n').slice(1).join('\n')
+        const lines = blocks(stampArgsTerminator(read(WF), NONCE))[2].split('\n').slice(1).join('\n')
           .replace('$ARGUMENTS', () => `15.2 ${hostile}`).replace('{description}', () => hostile).split('\n');
         const r = runBash(lines, { stdout: '', rc: 0 }, { shell, setE: false, preamble: ["gsd_run() { printf '[%s]\\n' \"$@\"; }"], probe: 'true' });
         assert.equal(r.status, 0, r.stderr);
