@@ -92,11 +92,17 @@ const DATA_LOG_FILES = new Set([
 // Files whose change runs the `test-insert-shell` job (.github/workflows/test.yml): the
 // zsh rows of the insert-phase test skip on every runner without zsh, so they
 // get their own small job instead of the conformance lane. The set holds the test,
-// the workflow it pins and the two helpers that run the fence and probe for zsh.
+// the workflow it pins, the helpers that run the fence and probe for zsh (`runBash`
+// loads `jq-subset-stub.cjs`), and the two modules the rows read: the test helpers and
+// `cli-surface.cjs`, whose `GLOBAL_FLAGS` drive the refused-description rows.
 const ZSH_JOB_FILES = new Set([
+  'gsd-core/bin/lib/cli-surface.cjs',
   'gsd-core/workflows/insert-phase.md',
+  'tests/helpers.cjs',
   'tests/helpers/bash-probe.cjs',
   'tests/helpers/doc-bash-span.cjs',
+  'tests/helpers/fast-check-setup.cjs',
+  'tests/helpers/jq-subset-stub.cjs',
   'tests/insert-phase-sibling-docs.test.cjs',
 ]);
 
