@@ -152,6 +152,8 @@ describe('ci-test-scope.cjs', () => {
       ['job timeout-minutes', job['timeout-minutes'], 10],
       ['install step precedes run step', install >= 0 && runStep > install, true],
       ['run step command', steps[runStep]?.run, 'node scripts/run-tests.cjs --files tests/insert-phase-sibling-docs.test.cjs'],
+      // GSD_REQUIRE_ZSH makes the zsh rows of the insert-phase test fail, never skip, when zsh is unusable.
+      ['run step env', steps[runStep]?.env, { GSD_REQUIRE_ZSH: '1' }],
       ['install step command', steps[install]?.run, 'sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh'],
       ['steps with continue-on-error', steps.filter(s => 'continue-on-error' in s).length, 0],
       ['steps with if', steps.filter(s => 'if' in s).length, 0],

@@ -678,6 +678,8 @@ jobs:
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
       - name: Run the insert-phase test
+        env:
+          GSD_REQUIRE_ZSH: '1'
         run: node scripts/run-tests.cjs --files tests/insert-phase-sibling-docs.test.cjs
 
   # #4591 (epic #4589 Phase 2): runs ONLY the platform-conformance-tier file
