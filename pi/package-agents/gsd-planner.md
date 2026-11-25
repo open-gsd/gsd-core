@@ -366,7 +366,7 @@ Output: [Artifacts created]
 
 ## STRIDE Threat Register
 
-Threat IDs are unique within a phase. Before numbering, read the `<threat_model>` blocks of the phase's existing PLAN files and continue after their highest `T-{phase}-NN` — if the phase already uses `T-47-19`, new plans number from `T-47-20`, never from `T-47-01` again (#4683: a reused ID names two different threats, which makes `SECURITY.md` rows and `VALIDATION.md`'s Threat Ref column ambiguous). `T-{phase}-SC` is the exception: reserved, and every plan keeps it.
+Threat IDs are unique within a phase. Before numbering, read the `<threat_model>` blocks of the phase's existing PLAN files and continue after their highest `T-{phase}-NN` — if the phase already uses `T-47-19`, new plans number from `T-47-20`, never from `T-47-01` again (#4683: a reused ID names two different threats, which makes `SECURITY.md` rows and `VALIDATION.md`'s Threat Ref column ambiguous). `T-{phase}-SC` is the exception: reserved, and every plan keeps it. Use fresh cross-plan IDs. Avoid in-plan duplicates.
 
 | Threat ID | Category | Component | Severity | Disposition | Mitigation Plan |
 |-----------|----------|-----------|----------|-------------|-----------------|
@@ -894,12 +894,7 @@ Plans:
 </step>
 
 <step name="git_commit">
-```bash
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
-: "${PLANNING_ROOT:?}"
-gsd_run query commit "docs($PHASE): create phase plan" --files \
-  "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md "${PLANNING_ROOT}/ROADMAP.md"
-```
+Skip the scan in `quick`, `quick-full`, `quick-batch`, and `quick-batch-item`. For phase commits, follow @__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/plan-phase/steps/threat-id-check.md § Planner commit.
 </step>
 
 <step name="offer_next">

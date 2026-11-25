@@ -213,6 +213,7 @@ tests/phase-id-drift-guard.test.cjs	baseline (#6551)
 tests/phase-id.test.cjs	baseline (#6551)
 tests/phase-status.test.cjs	baseline (#6551)
 tests/phase.platform.test.cjs	baseline (#6551)
+tests/phase.process.test.cjs	#5995: executes the shipped threat-ID gate through the real shell
 tests/phase.test.cjs	baseline (#6551)
 tests/pi-dispatch.test.cjs	baseline (#6551)
 tests/pi-package.test.cjs	baseline (#6551)
