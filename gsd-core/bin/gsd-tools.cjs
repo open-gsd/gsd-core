@@ -539,7 +539,7 @@ function _dispatchNonFamily({ registryCommand, registryArgs, legacyCommand, lega
  *   a promise of true when the router is one its module declares in `asyncRouters` and it
  *   returned a promise (#6332)
  */
-function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule }) {
+function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule, ctx }) {
   // Prototype-pollution guard: reject reserved property names as command keys
   if (command === '__proto__' || command === 'constructor' || command === 'prototype') {
     return false;
@@ -616,7 +616,8 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
 
   let _result;
   try {
-    _result = fn({ args, cwd, raw, error });
+    // `ctx` (#6879): the ProjectContext main() resolved once; a router that runs git reads it, the rest ignore it.
+    _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
     if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
@@ -1314,11 +1315,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdPrSubrepo(ctx, repo, branch, args[1], raw);
   }
 
-  function routeVerifySummary({ args, cwd, raw, error }) {
+  function routeVerifySummary({ args, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('verify-summary'), error);
     const summaryPath = args[1];
           const checkCount = parsed['check-count'] !== null ? parseInt(parsed['check-count'], 10) : 2;
-          verify.cmdVerifySummary(cwd, summaryPath, checkCount, raw);
+          verify.cmdVerifySummary(ctx, summaryPath, checkCount, raw);
   }
 
   function routeTemplate({ args, cwd, raw, error }) {
@@ -5378,7 +5379,7 @@ const HOST_COMMAND_ROUTERS = {
   // `verify` subcommand on purpose -- the verify family is read-only by
   // contract and this one mutates; ADR-2346 promotes a leaf to a family only at
   // >=3 verbs, and this is one.
-  'stamp-codebase-map': ({ args, cwd, raw, error }) => {
+  'stamp-codebase-map': ({ args, raw, error, ctx }) => {
     const { files } = parseNamedArgsOrExit(args, specFor('stamp-codebase-map'), error);
     // The spec reads a bare `--files` as '' and an absent one as null, so a bare
     // `--files` (an unquoted empty shell variable) hits the empty-filter refusal
@@ -5386,7 +5387,7 @@ const HOST_COMMAND_ROUTERS = {
     const only = files !== null
       ? files.split(',').map((f) => f.trim()).filter(Boolean)
       : undefined;
-    verify.cmdStampCodebaseMap(cwd, raw, only);
+    verify.cmdStampCodebaseMap(ctx, raw, only);
   },
   'estimate-calibrate': ({ args, cwd, raw }) => estimateCli.cmdEstimateCalibrate(cwd, args.slice(1), raw),
   'config-new-project': routeConfigNewProject,
@@ -6346,7 +6347,7 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
       // dispatchCapabilityCommand routes it to the capability's registered router.
       // commandFamilies now includes migrated capabilities (e.g. graphify → graphify-command-router.cjs);
       // this returns true when a registered capability owns the command, false otherwise.
-      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error });
+      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error, ctx });
       // A router its module declares asynchronous: main() waits for its promise.
       if (isThenable(viaCapability)) return viaCapability.then(() => undefined);
       if (viaCapability) break;

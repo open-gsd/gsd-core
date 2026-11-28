@@ -17,11 +17,14 @@ const { routeCheckCommand } = checkCommandRouter;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+// ADR-4908: the context type comes through the check router, which re-exports it (lint forbids importing project-context here).
+type VerifyCtx = Parameters<typeof routeCheckCommand>[0]['ctx'];
+
 interface VerifyModule {
-  cmdVerifyPlanStructure(cwd: string, phase: string | undefined, raw: boolean, opts?: { replay?: boolean }): void;
+  cmdVerifyPlanStructure(ctx: VerifyCtx, phase: string | undefined, raw: boolean, opts?: { replay?: boolean }): void;
   cmdVerifyPhaseCompleteness(cwd: string, phase: string | undefined, raw: boolean): void;
   cmdVerifyReferences(cwd: string, phase: string | undefined, raw: boolean): void;
-  cmdVerifyCommits(cwd: string, args: string[], raw: boolean): void;
+  cmdVerifyCommits(ctx: VerifyCtx, args: string[], raw: boolean): void;
   cmdVerifyArtifacts(cwd: string, phase: string | undefined, raw: boolean): void;
   cmdVerifyKeyLinks(cwd: string, phase: string | undefined, raw: boolean): void;
 }
@@ -50,11 +53,11 @@ function routeVerifyCommand({ verify, args, cwd, raw, error, ctx }: RouteVerifyC
         const rest = args.slice(2);
         const replay = rest.includes('--replay');
         const positional = rest.filter((a) => a !== '--replay');
-        verify.cmdVerifyPlanStructure(cwd, positional[0], raw, { replay });
+        verify.cmdVerifyPlanStructure(ctx, positional[0], raw, { replay });
       },
       'phase-completeness': () => verify.cmdVerifyPhaseCompleteness(cwd, args[2], raw),
       references: () => verify.cmdVerifyReferences(cwd, args[2], raw),
-      commits: () => verify.cmdVerifyCommits(cwd, args.slice(2), raw),
+      commits: () => verify.cmdVerifyCommits(ctx, args.slice(2), raw),
       artifacts: () => verify.cmdVerifyArtifacts(cwd, args[2], raw),
       'key-links': () => verify.cmdVerifyKeyLinks(cwd, args[2], raw),
       // The three drift verbs are the `drift` capability's gates (#5219, ADR-5057 §4): each is one gate

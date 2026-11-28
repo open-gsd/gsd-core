@@ -60,6 +60,7 @@ const { buildPlanningSnapshot } = planningSnapshotMod;
 import onboardProjectionMod = require('./onboard-projection.cjs');
 const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
@@ -119,7 +120,7 @@ function verifySummaryCore(
   cwd: string,
   summaryPath: string,
   checkFileCount?: number,
-  opts?: { checkCommits?: boolean },
+  opts?: { checkCommits?: boolean; gitCwd?: string },
 ): SummaryVerification {
   // #5859: init emits absolute paths (#2376); resolve keeps a relative path cwd-anchored.
   const fullPath = path.resolve(cwd, summaryPath);
@@ -241,7 +242,8 @@ function verifySummaryCore(
   let commitsExist = false;
   if (hashes.length > 0) {
     for (const hash of hashes.slice(0, 3)) {
-      const result = execGit(['cat-file', '-t', hash], { cwd }) as unknown as { exitCode: number; stdout: string };
+      // #6879 (ADR-4908 §3): git runs in the checkout the caller names; `cwd` stays the root the summary path resolves against.
+      const result = execGit(['cat-file', '-t', hash], { cwd: opts?.gitCwd ?? cwd }) as unknown as { exitCode: number; stdout: string };
       if (result.exitCode === 0 && result.stdout.trim() === 'commit') {
         commitsExist = true;
         break;
@@ -280,15 +282,16 @@ function verifySummaryCore(
 
 /** CLI adapter over verifySummaryCore — arg guard + output shaping only. */
 function cmdVerifySummary(
-  cwd: string,
+  ctx: ProjectContext,
   summaryPath: string,
   checkFileCount: number | undefined,
   raw: boolean,
 ): void {
+  requireProjectContext(ctx, 'cmdVerifySummary');
   if (!summaryPath) {
     error('summary-path required');
   }
-  const result = verifySummaryCore(cwd, summaryPath, checkFileCount);
+  const result = verifySummaryCore(ctx.projectRoot, summaryPath, checkFileCount, { gitCwd: ctx.worktreeRoot });
   output(result, raw, result.passed ? 'passed' : 'failed');
 }
 
@@ -1330,12 +1333,13 @@ function scanPlanTruncation(content: string): string[] {
   return errors;
 }
 
-function cmdVerifyPlanStructure(cwd: string, filePath: string, raw: boolean, opts: { replay?: boolean } = {}): void {
+function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: boolean, opts: { replay?: boolean } = {}): void {
+  requireProjectContext(ctx, 'cmdVerifyPlanStructure');
   if (!filePath) {
     error('file path required');
   }
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
-  const fullPath = path.isAbsolute(filePath) ? filePath : path.join(cwd, filePath);
+  const fullPath = path.isAbsolute(filePath) ? filePath : path.join(ctx.projectRoot, filePath);
   const read = readVerbFile(fullPath);
   if (read.kind !== 'found') {
     emitVerbVerdict(unreadableFileVerdict(read, filePath), 'status', raw);
@@ -1462,7 +1466,9 @@ function cmdVerifyPlanStructure(cwd: string, filePath: string, raw: boolean, opt
   // #4310: opt-in replay (ADR-4310). Advisory: mismatches are warnings, statuses never change validity.
   let replayReport: ReplayReport | null = null;
   if (opts.replay === true) {
-    const projectDir = path.resolve(cwd);
+    // #6879 (ADR-4908 §3): the replayed commands read code, so they and the HEAD they report belong to the
+    // checkout the process runs in, not to the root that holds `.planning`.
+    const projectDir = path.resolve(ctx.worktreeRoot);
     const head = execGit(['rev-parse', 'HEAD'], { cwd: projectDir, timeout: 5000 });
     const headSha = head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout) ? head.stdout : null;
     const replayEnv = { ...process.env, ...readOnlyGitEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_PAGER: 'cat', PAGER: 'cat' };
@@ -1644,11 +1650,14 @@ function cmdVerifyReferences(cwd: string, filePath: string, raw: boolean): void 
   );
 }
 
-function cmdVerifyCommits(cwd: string, hashes: string[], raw: boolean): void {
+function cmdVerifyCommits(ctx: ProjectContext, hashes: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyCommits');
   if (!hashes || hashes.length === 0) {
     error('At least one commit hash required');
   }
 
+  // #6879 (ADR-4908 §3): git runs in the checkout the process runs in.
+  const cwd = ctx.worktreeRoot;
   // A directory that is not a git work tree cannot answer "is this a commit": could not look, not "invalid".
   const inWorkTree = execGit(['rev-parse', '--is-inside-work-tree'], { cwd }) as unknown as { exitCode: number };
   if (inWorkTree.exitCode !== 0) {
@@ -2175,10 +2184,12 @@ function cmdValidateConsistency(cwd: string, raw: boolean): void {
 }
 
 function cmdValidateHealth(
-  cwd: string,
+  ctx: ProjectContext,
   options: Record<string, unknown>,
   raw: boolean,
 ): Record<string, unknown> | undefined {
+  requireProjectContext(ctx, 'cmdValidateHealth');
+  const cwd = ctx.projectRoot;
   const resolved = path.resolve(cwd);
   if (resolved === os.homedir()) {
     output(
@@ -2231,7 +2242,7 @@ function cmdValidateHealth(
   // function used to run inline (verify.cts, pre-migration) — see the
   // design doc's "Output-shape preservation" section for the exact
   // Diagnostic -> IssueEntry mapping contract this reproduces.
-  const snapshot = buildPlanningSnapshot(cwd);
+  const snapshot = buildPlanningSnapshot(cwd, { worktreeRoot: ctx.worktreeRoot });
   const diagnostics = evaluateRules(snapshot);
   // #5118: an out-of-set verification report status is carried by the
   // snapshot (`verificationStatusError`) and reported as the W030 finding — a
@@ -2389,7 +2400,11 @@ function cmdValidateAgents(cwd: string, raw: boolean): void {
  * Non-blocking by contract, like every other drift surface: any failure emits
  * `skipped` with a reason and exits 0.
  */
-function cmdStampCodebaseMap(cwd: string, raw: boolean, only?: string[]): void {
+function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[]): void {
+  requireProjectContext(ctx, 'cmdStampCodebaseMap');
+  // #6879 (ADR-4908 §3): the map documents live under the project root; the stamped HEAD is the checkout's.
+  const cwd = ctx.projectRoot;
+  const gitCwd = ctx.worktreeRoot;
   // Non-hoisted: load-order matters for circular dep guard
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- drift.cjs is an export= CommonJS module
   const drift = require('./drift.cjs') as Record<string, unknown>;
@@ -2445,7 +2460,7 @@ function cmdStampCodebaseMap(cwd: string, raw: boolean, only?: string[]): void {
     // the lock would write its now-stale sha over the newer one, or recreate a
     // document deleted while it waited as a frontmatter-only stub.
     const result = withPlanningLock(cwd, () => {
-      const revProbe = execGit(['rev-parse', 'HEAD'], { cwd }) as unknown as { exitCode: number; stdout: string };
+      const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
       if (revProbe.exitCode !== 0) return skip('not-a-git-repo');
       const commit = revProbe.stdout.trim();
       if (!/^[0-9a-f]{7,40}$/.test(commit)) return skip('unreadable-head');

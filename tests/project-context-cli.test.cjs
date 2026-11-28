@@ -892,6 +892,7 @@ describe('project-context CLI: workspace and verb', () => {
     ['cmdVerifyPlanStructure', verify, ['PLAN.md']],
     ['cmdVerifyCommits', verify, ['abc1234']],
     ['cmdStampCodebaseMap', verify, []],
+    ['cmdValidateHealth', verify, [{}, false]],
     ['cmdInitNewProject', init, []],
     ['cmdInitIngestDocs', init, []],
     ['cmdInitOnboard', init, []],
