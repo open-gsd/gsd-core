@@ -807,6 +807,38 @@ describe('project-context CLI: workspace and verb', () => {
       assert.doesNotMatch(`${res.output}`, /exception/);
     });
 
+    test('evaluateCodebaseDriftGate filters the planning artifacts when projectRoot and worktreeRoot spell the checkout differently', (t) => {
+      // Windows: os.tmpdir() hands back the 8.3 short form while git resolves the long one (run 46187911185,
+      // shards 4 and 5). A symlinked projectRoot is the same two-spelling split on every platform.
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      const { writeMappedCommit } = require(path.join(libDir, 'drift.cjs'));
+      const tmp = mkTmp(t);
+      const dir = mkRepo(path.join(tmp, 'repo'));
+      const codebase = path.join(dir, '.planning', 'codebase');
+      fs.mkdirSync(codebase, { recursive: true });
+      write(path.join(dir, 'src', 'a.js'), 'one\n');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'seed'], dir);
+      // The map documents are committed AFTER the stamped base, so they are additions in base..HEAD: the
+      // planning-artifact filter is the only thing keeping them from reading as new directories.
+      write(path.join(codebase, 'STRUCTURE.md'), '# Codebase Structure\n\n- `src/`\n');
+      for (const doc of ['ARCHITECTURE', 'CONCERNS', 'CONVENTIONS', 'INTEGRATIONS', 'STACK', 'TESTING']) {
+        write(path.join(codebase, `${doc}.md`), `# ${doc}\n`);
+      }
+      writeMappedCommit(path.join(codebase, 'STRUCTURE.md'), head(dir), '2026-09-30');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'map codebase'], dir);
+      write(path.join(dir, 'src', 'a.js'), 'two\n');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'map and edit'], dir);
+      const link = path.join(tmp, 'link');
+      fs.symlinkSync(dir, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const ctx = { ...resolveProjectContext(dir), projectRoot: link };
+      const res = JSON.stringify(evaluateCodebaseDriftGate({ ctx, args: [] }));
+      assert.match(res, /src\/a\.js/, 'the comparison must run, not skip');
+      assert.doesNotMatch(res, /"path":"\.planning\//);
+    });
+
     test('worktree create resolves --root and --path against the same base when projectRoot differs from worktreeRoot', (t) => {
       const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
       const tmp = mkTmp(t);
