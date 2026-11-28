@@ -767,6 +767,9 @@ describe('project-context CLI: workspace and verb', () => {
       test(`${verb} gets past the context check when given a resolved ProjectContext`, (t) => {
         const dir = mkRepo(mkTmp(t));
         const ctx = resolveProjectContext(dir);
+        // The verbs report usage errors by setting process.exitCode; with empty args that
+        // would leak a non-zero exit into the test file's own process (run 'f9fc539d', exit 2).
+        const prior = process.exitCode;
         try {
           mod[verb](ctx, args);
         } catch (err) {
@@ -774,6 +777,8 @@ describe('project-context CLI: workspace and verb', () => {
             !(err instanceof TypeError && err.message.includes(verb)),
             `${verb} rejected a resolved ProjectContext: ${err.message}`,
           );
+        } finally {
+          process.exitCode = prior;
         }
       });
     }
