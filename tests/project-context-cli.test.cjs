@@ -949,15 +949,31 @@ describe('project-context CLI: workspace and verb', () => {
       const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
       write(path.join(main, '.planning', 'config.json'), '{}');
       const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-summary');
-      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      // A claim must contain a `/` to be probed at all (isProbableProjectFile), so the file sits in a directory.
+      write(path.join(wt, 'pkg', 'only-in-worktree.txt'), 'x\n');
       git(['add', '-A'], wt);
       git(['commit', '-q', '-m', 'worktree only'], wt);
       const summary = path.join(tmp, 'SUMMARY.md');
-      write(summary, '# Summary\n\nCreated `only-in-worktree.txt`.\n');
+      write(summary, '# Summary\n\nCreated `pkg/only-in-worktree.txt`.\n');
       fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
       const res = run(['verify-summary', summary], path.join(wt, 'sub'), tmp);
       const verdict = outcome(res);
       assert.ok(verdict, JSON.stringify(res));
+      assert.equal(verdict.checks.files_created.checked, 1, `the claim must be probed: ${JSON.stringify(verdict)}`);
+      assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
+    });
+
+    test('verify-summary run from a subdirectory of a project that is not a git repository still resolves claims against the project root (#2844)', (t) => {
+      const tmp = mkTmp(t);
+      const proj = path.join(tmp, 'proj');
+      write(path.join(proj, '.planning', 'config.json'), '{}');
+      write(path.join(proj, 'src', 'a.ts'), 'x\n');
+      const summary = path.join(proj, 'SUMMARY.md');
+      write(summary, '# Summary\n\nCreated `src/a.ts`.\n');
+      const res = run(['verify-summary', summary], path.join(proj, 'src'), tmp);
+      const verdict = outcome(res);
+      assert.ok(verdict, JSON.stringify(res));
+      assert.equal(verdict.checks.files_created.checked, 1, `the claim must be probed: ${JSON.stringify(verdict)}`);
       assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
     });
 

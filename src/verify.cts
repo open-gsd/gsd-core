@@ -143,9 +143,13 @@ function verifySummaryCore(
   const content = fs.readFileSync(fullPath, 'utf-8');
   const errors: string[] = [];
 
-  // #6879 (ADR-4908 §3): claimed code files and commits are checked against the checkout the caller
-  // names (`opts.worktreeRoot`); `cwd` stays the root the summary path itself resolves against.
-  const projectRoot = path.resolve(opts?.worktreeRoot ?? cwd);
+  // `projectRoot` is the root claims are contained against and, historically, resolved against (#2844).
+  // #6879 (ADR-4908 §3): a caller holding a ProjectContext also names the checkout it runs in
+  // (`opts.worktreeRoot`); a claimed file counts as present when it exists under either root, because the
+  // worktree root is the project's own directory only when git answered and the project is the repository
+  // top level (outside git, and in a monorepo package, the two differ and claims stay project-relative).
+  const projectRoot = path.resolve(cwd);
+  const worktreeRoot = opts?.worktreeRoot !== undefined ? path.resolve(opts.worktreeRoot) : projectRoot;
 
   /**
    * Is `candidate` plausibly a repo-relative file this check should probe?
@@ -234,7 +238,7 @@ function verifySummaryCore(
   const filesToCheck = Array.from(mentionedFiles).slice(0, checkCount);
   const missing: string[] = [];
   for (const file of filesToCheck) {
-    if (!fs.existsSync(path.resolve(projectRoot, file))) {
+    if (!fs.existsSync(path.resolve(worktreeRoot, file)) && !fs.existsSync(path.resolve(projectRoot, file))) {
       missing.push(file);
     }
   }
@@ -244,7 +248,7 @@ function verifySummaryCore(
   let commitsExist = false;
   if (hashes.length > 0) {
     for (const hash of hashes.slice(0, 3)) {
-      const result = execGit(['cat-file', '-t', hash], { cwd: projectRoot }) as unknown as { exitCode: number; stdout: string };
+      const result = execGit(['cat-file', '-t', hash], { cwd: worktreeRoot }) as unknown as { exitCode: number; stdout: string };
       if (result.exitCode === 0 && result.stdout.trim() === 'commit') {
         commitsExist = true;
         break;
@@ -1469,7 +1473,9 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
   if (opts.replay === true) {
     // #6879 (ADR-4908 §3): the replayed commands read code, so they and the HEAD they report belong to the
     // checkout the process runs in, not to the root that holds `.planning`.
-    const projectDir = path.resolve(ctx.worktreeRoot);
+    // Only while git answered: outside git, or when git degrades, the context's worktreeRoot is the start
+    // directory (possibly a subdirectory), so the project root keeps the replay where it ran before.
+    const projectDir = path.resolve(ctx.provenance.reason === 'ok' ? ctx.worktreeRoot : ctx.projectRoot);
     const head = execGit(['rev-parse', 'HEAD'], { cwd: projectDir, timeout: 5000 });
     const headSha = head.exitCode === 0 && /^[0-9a-f]{40}$/.test(head.stdout) ? head.stdout : null;
     const replayEnv = { ...process.env, ...readOnlyGitEnv(), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_PAGER: 'cat', PAGER: 'cat' };
