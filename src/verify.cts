@@ -120,7 +120,7 @@ function verifySummaryCore(
   cwd: string,
   summaryPath: string,
   checkFileCount?: number,
-  opts?: { checkCommits?: boolean; gitCwd?: string },
+  opts?: { checkCommits?: boolean; worktreeRoot?: string },
 ): SummaryVerification {
   // #5859: init emits absolute paths (#2376); resolve keeps a relative path cwd-anchored.
   const fullPath = path.resolve(cwd, summaryPath);
@@ -143,7 +143,9 @@ function verifySummaryCore(
   const content = fs.readFileSync(fullPath, 'utf-8');
   const errors: string[] = [];
 
-  const projectRoot = path.resolve(cwd);
+  // #6879 (ADR-4908 §3): claimed code files and commits are checked against the checkout the caller
+  // names (`opts.worktreeRoot`); `cwd` stays the root the summary path itself resolves against.
+  const projectRoot = path.resolve(opts?.worktreeRoot ?? cwd);
 
   /**
    * Is `candidate` plausibly a repo-relative file this check should probe?
@@ -242,8 +244,7 @@ function verifySummaryCore(
   let commitsExist = false;
   if (hashes.length > 0) {
     for (const hash of hashes.slice(0, 3)) {
-      // #6879 (ADR-4908 §3): git runs in the checkout the caller names; `cwd` stays the root the summary path resolves against.
-      const result = execGit(['cat-file', '-t', hash], { cwd: opts?.gitCwd ?? cwd }) as unknown as { exitCode: number; stdout: string };
+      const result = execGit(['cat-file', '-t', hash], { cwd: projectRoot }) as unknown as { exitCode: number; stdout: string };
       if (result.exitCode === 0 && result.stdout.trim() === 'commit') {
         commitsExist = true;
         break;
@@ -291,7 +292,7 @@ function cmdVerifySummary(
   if (!summaryPath) {
     error('summary-path required');
   }
-  const result = verifySummaryCore(ctx.projectRoot, summaryPath, checkFileCount, { gitCwd: ctx.worktreeRoot });
+  const result = verifySummaryCore(ctx.projectRoot, summaryPath, checkFileCount, { worktreeRoot: ctx.worktreeRoot });
   output(result, raw, result.passed ? 'passed' : 'failed');
 }
 
@@ -2242,7 +2243,7 @@ function cmdValidateHealth(
   // function used to run inline (verify.cts, pre-migration) — see the
   // design doc's "Output-shape preservation" section for the exact
   // Diagnostic -> IssueEntry mapping contract this reproduces.
-  const snapshot = buildPlanningSnapshot(cwd, { worktreeRoot: ctx.worktreeRoot });
+  const snapshot = buildPlanningSnapshot(cwd, { repoRoot: ctx.repoRoot });
   const diagnostics = evaluateRules(snapshot);
   // #5118: an out-of-set verification report status is carried by the
   // snapshot (`verificationStatusError`) and reported as the W030 finding — a

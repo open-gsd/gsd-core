@@ -941,5 +941,38 @@ describe('project-context CLI: workspace and verb', () => {
       assert.match(`${res.output}${res.error}`, new RegExp(head(wt)));
       assert.doesNotMatch(`${res.output}${res.error}`, new RegExp(head(main)));
     });
+
+    test('verify-summary checks the files a summary claims against the worktree it runs in, not the root holding .planning', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), '{}');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-summary');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      const summary = path.join(tmp, 'SUMMARY.md');
+      write(summary, '# Summary\n\nCreated `only-in-worktree.txt`.\n');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['verify-summary', summary], path.join(wt, 'sub'), tmp);
+      const verdict = outcome(res);
+      assert.ok(verdict, JSON.stringify(res));
+      assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
+    });
+
+    test('graphify status measures staleness against the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), JSON.stringify({ graphify: { enabled: true } }));
+      write(path.join(main, '.planning', 'graphs', 'graph.json'), JSON.stringify({ nodes: [], edges: [], built_at_commit: head(main) }));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-graphify');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['graphify', 'status'], path.join(wt, 'sub'), tmp);
+      const status = outcome(res);
+      assert.ok(status, JSON.stringify(res));
+      assert.equal(status.commits_behind, 1, JSON.stringify(status));
+    });
   });
 }

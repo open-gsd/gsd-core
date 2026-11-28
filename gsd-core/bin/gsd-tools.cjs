@@ -3871,7 +3871,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdHistoryDigest(cwd, raw);
   }
 
-  function routePhases({ args, cwd, raw, error }) {
+  function routePhases({ args, cwd, raw, error, ctx }) {
     routePhasesCommand({
             phase,
             milestone,
@@ -3879,6 +3879,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             cwd,
             raw,
             error,
+            ctx,
           });
   }
 
