@@ -15,7 +15,7 @@ import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext, resolveProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -2101,22 +2101,6 @@ function commitRefusal(
     message: `commit refused: ${escaping} is outside the worktree ${worktreeRoot}; ` +
       'pass the checkout that owns the path with --project-dir to commit there',
   };
-}
-
-/**
- * #6821 (ADR-4908 §3): a verb that runs git takes the resolved ProjectContext, never a
- * string root. A caller holding only a directory string fails here, as a TypeError naming
- * the verb, instead of running git in a root it chose for itself.
- */
-function requireProjectContext(ctx: unknown, verb: string): asserts ctx is ProjectContext {
-  const candidate = ctx as Partial<ProjectContext> | null | undefined;
-  if (
-    candidate === null || typeof candidate !== 'object' ||
-    typeof candidate.worktreeRoot !== 'string' || typeof candidate.projectRoot !== 'string' ||
-    candidate.provenance === null || typeof candidate.provenance !== 'object'
-  ) {
-    throw new TypeError(`${verb}: a ProjectContext is required (resolveProjectContext); got ${typeof ctx}`);
-  }
 }
 
 /**

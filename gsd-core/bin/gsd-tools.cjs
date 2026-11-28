@@ -827,7 +827,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     });
   }
 
-  function routeGit({ args, cwd }) {
+  function routeGit({ args, ctx }) {
     const subcommand = args[1];
     if (subcommand !== 'base-branch') {
       error(
@@ -836,7 +836,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       );
       return;
     }
-    cmdGitBaseBranch(cwd, args.slice(2));
+    cmdGitBaseBranch(ctx, args.slice(2));
   }
 
   function routeConfigEnsureSection({ args, cwd, raw }) {
@@ -1011,8 +1011,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     smartEntryMod.runSmartEntry(cwd, args, raw);
   }
 
-  function routeCheck({ args, cwd, raw, error }) {
-    routeCheckCommand({ args, cwd, raw });
+  function routeCheck({ args, cwd, raw, error, ctx }) {
+    routeCheckCommand({ args, cwd, raw, ctx });
   }
 
   function routeFindPhase({ args, cwd, raw, error }) {
@@ -4140,27 +4140,27 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routeWorktree({ args, cwd, raw, error }) {
+  function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
           if (subcommand === 'cleanup-wave') {
-            worktreeSafety.cmdWorktreeCleanupWave(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCleanupWave(ctx, args.slice(2));
           } else if (subcommand === 'record-agent') {
-            worktreeSafety.cmdWorktreeRecordAgent(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
-            worktreeSafety.cmdWorktreeReapOrphans(cwd);
+            worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
-            worktreeSafety.cmdWorktreeWorkerRecord(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
           } else if (subcommand === 'worker-status') {
-            worktreeSafety.cmdWorktreeWorkerStatus(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
-            worktreeSafety.cmdWorktreeWorkerComplete(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
           } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
           } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
           } else if (subcommand === 'create') {
-            worktreeSafety.cmdWorktreeCreate(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {
             error('Unknown worktree subcommand. Available: cleanup-wave, record-agent, reap-orphans, base-check, set-baseref, create, worker-record, worker-status, worker-complete', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }

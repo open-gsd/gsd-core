@@ -35,6 +35,7 @@ const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -446,7 +447,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
 
     let stdoutText = '';
     let stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, [], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), [], {
       execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -460,7 +461,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
 
     stdoutText = '';
     stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, [], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), [], {
       execGit: makeFaultyGit(),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -480,7 +481,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
 
     let stdoutText = '';
     let stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, ['--is-protected', 'some-topic-branch'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), ['--is-protected', 'some-topic-branch'], {
       execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -494,7 +495,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
     // trigger on non-verification, not on every "not protected" answer.
     stdoutText = '';
     stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, ['--is-protected', 'some-topic-branch'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), ['--is-protected', 'some-topic-branch'], {
       execGit: makeFaultyGit(),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -705,7 +706,7 @@ describe('#3552: configured protected branches', () => {
   test('#3552 --is-protected writes a diagnostic naming the rejected elements', () => {
     const diagnostics = [];
     const out = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop', 42] }),
       write: (chunk) => out.push(chunk),
       writeDiagnostic: (chunk) => diagnostics.push(chunk),
@@ -719,7 +720,7 @@ describe('#3552: configured protected branches', () => {
 
   test('#3552 negative control: a clean list writes no diagnostic', () => {
     const diagnostics = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       write: () => {},
       writeDiagnostic: (chunk) => diagnostics.push(chunk),
@@ -731,7 +732,7 @@ describe('#3552: configured protected branches', () => {
 
   test('#3648 Nit F-7: renderRejected sanitizes control and ANSI characters in diagnostics', () => {
     const diagnostics = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop', { malicious: 'bad\x1b[31m\nbranch' }] }),
       write: () => {},
       writeDiagnostic: (chunk) => diagnostics.push(chunk),

@@ -731,3 +731,76 @@ describe('project-context CLI: workspace and verb', () => {
     );
   });
 }
+
+// ─── #6878 (Phase 2b-2 of #6044): the worktree and base-branch verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const worktreeSafety = require(path.join(libDir, 'worktree-safety.cjs'));
+  const worktreeBaseRef = require(path.join(libDir, 'worktree-base-ref.cjs'));
+  const gitBaseBranch = require(path.join(libDir, 'git-base-branch.cjs'));
+  const { resolveProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+
+  const STRING_ROOT_VERBS = [
+    ['cmdWorktreeCleanupWave', worktreeSafety, ['--manifest', 'm.json']],
+    ['cmdWorktreeCreate', worktreeSafety, []],
+    ['cmdWorktreeRecordAgent', worktreeSafety, []],
+    ['cmdWorktreeReapOrphans', worktreeSafety, []],
+    ['cmdWorktreeWorkerRecord', worktreeSafety, []],
+    ['cmdWorktreeWorkerStatus', worktreeSafety, []],
+    ['cmdWorktreeWorkerComplete', worktreeSafety, []],
+    ['cmdWorktreeBaseCheck', worktreeBaseRef, []],
+    ['cmdWorktreeSetBaseRef', worktreeBaseRef, []],
+    ['cmdGitBaseBranch', gitBaseBranch, []],
+  ];
+
+  describe('#6878 the worktree and base-branch verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod, args] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        assert.throws(
+          () => mod[verb](dir, args),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+
+      test(`${verb} gets past the context check when given a resolved ProjectContext`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        const ctx = resolveProjectContext(dir);
+        try {
+          mod[verb](ctx, args);
+        } catch (err) {
+          assert.ok(
+            !(err instanceof TypeError && err.message.includes(verb)),
+            `${verb} rejected a resolved ProjectContext: ${err.message}`,
+          );
+        }
+      });
+    }
+
+    test('evaluateCodebaseDriftGate refuses a missing context with a TypeError instead of an unreadable verdict', () => {
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      assert.throws(
+        () => evaluateCodebaseDriftGate({ ctx: undefined, args: [] }),
+        (err) => err instanceof TypeError && err.message.includes('check verify-codebase-drift'),
+      );
+    });
+
+    test('evaluateCodebaseDriftGate runs git in the context worktree root and reads .planning from the project root', (t) => {
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      const dir = mkRepo(mkTmp(t));
+      const res = evaluateCodebaseDriftGate({ ctx: resolveProjectContext(dir), args: [] });
+      assert.match(JSON.stringify(res), /no-structure-md/);
+    });
+
+    test('git base-branch run from a subdirectory of a linked worktree resolves the repository base', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6878');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['git', 'base-branch', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.stdout}`, /\bmain\b/);
+    });
+  });
+}
