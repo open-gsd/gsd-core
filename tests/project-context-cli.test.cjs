@@ -935,11 +935,13 @@ describe('project-context CLI: workspace and verb', () => {
       git(['add', '-A'], wt);
       git(['commit', '-q', '-m', 'worktree only'], wt);
       const plan = path.join(tmp, 'PLAN.md');
-      write(plan, '---\nphase: 1\n---\n');
+      // A structurally valid plan, so the verb exits 0 and prints the replay report (head_sha) as JSON.
+      write(plan, '---\nphase: 1\nplan: 1\ntype: execute\nwave: 1\ndepends_on: []\nfiles_modified: []\nautonomous: true\nmust_haves:\n  truths: []\n---\n');
       fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
-      const res = run(['verify', 'plan-structure', plan, '--replay', '--raw'], path.join(wt, 'sub'), tmp);
-      assert.match(`${res.output}${res.error}`, new RegExp(head(wt)));
-      assert.doesNotMatch(`${res.output}${res.error}`, new RegExp(head(main)));
+      const res = run(['verify', 'plan-structure', plan, '--replay'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
     });
 
     test('verify-summary checks the files a summary claims against the worktree it runs in, not the root holding .planning', (t) => {
