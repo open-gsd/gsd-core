@@ -57,6 +57,7 @@ import { posixNormalize } from './shell-command-projection.cjs';
 // positional `isGlobal` boundary (see its doc comment in install-scope.cts
 // for why the projection is centralized rather than eliminated).
 import { isGlobalScope, scopeRank, validateScopeId, SCOPE_ORDER, type InstallScope } from './install-scope.cjs';
+import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 
 // In .cts (CommonJS output) files, `require` is available as a global.
 const _require: NodeRequire = require;
@@ -451,7 +452,7 @@ function commandsKind(destSubpath: string, prefix: string, sourceContext: Source
   };
 }
 
-function agentsKind(destSubpath: string, prefix: string, configDir: string, sourceContext: SourceResolutionContext): ArtifactKind {
+function agentsKind(destSubpath: string, prefix: string, configDir: string, sourceContext: SourceResolutionContext, excludeSuffixes?: readonly string[]): ArtifactKind {
   return {
     kind: 'agents',
     destSubpath,
@@ -474,12 +475,16 @@ function agentsKind(destSubpath: string, prefix: string, configDir: string, sour
     // signature silently dropped the second arg every caller already passed —
     // a caller with NO agentCtx in scope is unaffected (row I2: converter-only,
     // as today), matching stageAgentsForRuntimeWithConverter's own contract.
+    // #6887: excludeSuffixes is applied at staging (see agentExcludeSuffixes),
+    // so every consumer of the staged dir (install plan, standalone agents
+    // installer, applySurface) sees the same agent set.
     stage: (resolved, agentCtx) => stageAgentsForRuntimeWithConverter(
       sourceRootFor(sourceContext, 'agents'),
       resolved,
       (content: string) => content,
       false,
       agentCtx?.runtime ? agentCtx : undefined,
+      excludeSuffixes,
     ),
   };
 }
@@ -941,20 +946,38 @@ interface ArtifactLayoutDescriptor {
 
 /** Lazy registry accessor — mirrors pattern from 5b/5c (runtime-homes.cts). */
 interface RegistryLike {
-  runtimes: Record<string, { runtime?: { artifactLayout?: ArtifactLayoutDescriptor } }>;
+  runtimes: Record<string, { runtime?: { artifactLayout?: ArtifactLayoutDescriptor; hostBehaviors?: Record<string, unknown> } }>;
 }
 
 function getRegistry(): RegistryLike {
-  return _require('./capability-registry.cjs') as {
-    runtimes: Record<string, { runtime?: { artifactLayout?: ArtifactLayoutDescriptor } }>;
-  };
+  return _require('./capability-registry.cjs') as RegistryLike;
+}
+
+/**
+ * Agent filename suffixes an agents kind skips at staging: the entry's own
+ * `excludeSuffixes`, plus `.compact.md` when the runtime declares
+ * `hostBehaviors.skipCompactAgents` (#4782, #5169: claude never selects a
+ * compact variant, since init.cts's persona fallback is gated
+ * `runtime !== 'claude'`, and each twin shares its canonical's `name:`).
+ * #6887: that skip lived only in the install copy loop (`_copyStaged`), so
+ * applySurface, which copies every staged file, wrote the twins back. Excluding
+ * here gives the install plan, the standalone agents installer and applySurface
+ * one agent set. `undefined` when there is nothing to exclude, so a runtime
+ * that declares neither stages exactly what it staged before.
+ */
+function agentExcludeSuffixes(entry: ArtifactKindDescriptor, runtime: string, registry: RegistryLike): string[] | undefined {
+  const suffixes = [...(entry.excludeSuffixes ?? [])];
+  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true && !suffixes.includes('.compact.md')) {
+    suffixes.push('.compact.md');
+  }
+  return suffixes.length > 0 ? suffixes : undefined;
 }
 
 /**
  * Map a single ArtifactKindDescriptor entry to an ArtifactKind using the
  * matching builder function. Mirrors the hand-built calls in the old switch.
  */
-function dispatchKindEntry(entry: ArtifactKindDescriptor, runtime: string, configDir: string, scope: 'local' | 'global', capabilityRegistry: CapabilityRegistryForSkills | undefined, sourceContext: SourceResolutionContext): ArtifactKind {
+function dispatchKindEntry(entry: ArtifactKindDescriptor, runtime: string, configDir: string, scope: 'local' | 'global', capabilityRegistry: CapabilityRegistryForSkills | undefined, sourceContext: SourceResolutionContext, registry: RegistryLike): ArtifactKind {
   const { kind, destSubpath, prefix, nesting, converter } = entry;
   const nested = nesting === 'nested';
 
@@ -966,11 +989,13 @@ function dispatchKindEntry(entry: ArtifactKindDescriptor, runtime: string, confi
         : convertedCommandsKind(destSubpath, prefix, converter, sourceContext);
       break;
 
-    case 'agents':
+    case 'agents': {
+      const excludeSuffixes = agentExcludeSuffixes(entry, runtime, registry);
       result = converter == null
-        ? agentsKind(destSubpath, prefix, configDir, sourceContext)
-        : convertedAgentsKind(destSubpath, prefix, converter, configDir, sourceContext, scope, entry.excludeSuffixes, runtime);
+        ? agentsKind(destSubpath, prefix, configDir, sourceContext, excludeSuffixes)
+        : convertedAgentsKind(destSubpath, prefix, converter, configDir, sourceContext, scope, excludeSuffixes, runtime);
       break;
+    }
 
     case 'skills':
       if (converter == null) {
@@ -1060,7 +1085,7 @@ function resolveRuntimeArtifactLayoutFromRegistry(
     required,
     authority: scope === 'local' ? 'compatible' : 'runtime',
   };
-  const kinds: ArtifactKind[] = entries.map((entry) => dispatchKindEntry(entry, runtime, configDir, scope, capabilityRegistry, sourceContext));
+  const kinds: ArtifactKind[] = entries.map((entry) => dispatchKindEntry(entry, runtime, configDir, scope, capabilityRegistry, sourceContext, registry));
 
   return { runtime, configDir, scope, kinds };
 }
