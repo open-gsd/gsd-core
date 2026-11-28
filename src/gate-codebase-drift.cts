@@ -164,10 +164,12 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
   // Windows os.tmpdir() hands back the 8.3 short form while git resolves the
   // long one, so relative() between them yields a `../..` chain that matches
   // nothing. The `.planning` half below is safe to compute with relative()
-  // because both of its sides are the same cwd string.
-  const prefixProbe = execGit(['rev-parse', '--show-prefix'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
+  // because both of its sides derive from `projectRoot`. #6878: that holds only while git's prefix is
+  // taken at the same directory, so the probe runs in `projectRoot` (not `ctx.worktreeRoot`, which the
+  // resolver spells through another producer and which put `..` chains into the relative path on Windows).
+  const prefixProbe = execGit(['rev-parse', '--show-prefix'], { cwd: projectRoot }) as unknown as { exitCode: number; stdout: string };
   const repoPrefix = prefixProbe.exitCode === 0 ? prefixProbe.stdout.trim() : '';
-  const planningPrefix = repoPrefix + path.relative(gitCwd, planningRoot(projectRoot)).split(path.sep).join('/') + '/';
+  const planningPrefix = repoPrefix + path.relative(projectRoot, planningRoot(projectRoot)).split(path.sep).join('/') + '/';
   const isPlanningArtifact = (file: string): boolean => file.split('\\').join('/').startsWith(planningPrefix);
 
   const added: string[] = [];
