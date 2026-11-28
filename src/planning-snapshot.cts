@@ -1315,7 +1315,7 @@ function buildPerPhasePlanScanFields(
  * their respective owners already compute. See the design doc for the
  * behavior table and rejected alternatives.
  */
-function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
+function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): PlanningSnapshot {
   const paths = planningPaths(cwd);
   // #612: ONE federated (workstream -> root) resolution for the whole snapshot.
   // See the `phaseIdConvention` field's comment for why one resolution point is
@@ -1369,7 +1369,9 @@ function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
     currentPhaseLabel: stateFields.currentPhaseLabel,
     config: buildConfigField(cwd),
     agentInstall: buildAgentInstallField(cwd),
-    worktreeHealth: buildWorktreeHealthField(cwd),
+    // #6879 (ADR-4908 §3): the worktree list is shared history, which belongs to `repoRoot`; `cwd` stays the
+    // project root that `.planning` is read from. Callers holding a context pass `ctx.repoRoot`.
+    worktreeHealth: buildWorktreeHealthField(opts.repoRoot ?? cwd),
     planningTracked: buildPlanningTrackedField(cwd),
     projectSections: buildProjectSectionsField(cwd),
     statePhaseTokens: stateFields.statePhaseTokens,

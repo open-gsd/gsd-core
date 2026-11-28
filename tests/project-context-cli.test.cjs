@@ -877,3 +877,120 @@ describe('project-context CLI: workspace and verb', () => {
     });
   });
 }
+
+// ─── #6879 (Phase 2b-3 of #6044): the remaining git-running verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const verify = require(path.join(libDir, 'verify.cjs'));
+  const init = require(path.join(libDir, 'init.cjs'));
+  const milestone = require(path.join(libDir, 'milestone.cjs'));
+  const graphify = require(path.join(libDir, 'graphify.cjs'));
+
+  const STRING_ROOT_VERBS = [
+    ['cmdVerifySummary', verify, ['SUMMARY.md']],
+    ['cmdVerifyPlanStructure', verify, ['PLAN.md']],
+    ['cmdVerifyCommits', verify, ['abc1234']],
+    ['cmdStampCodebaseMap', verify, []],
+    ['cmdValidateHealth', verify, [{}, false]],
+    ['cmdInitNewProject', init, []],
+    ['cmdInitIngestDocs', init, []],
+    ['cmdInitOnboard', init, []],
+    ['cmdPhasesClear', milestone, []],
+    ['graphifyStatus', graphify, []],
+  ];
+
+  describe('#6879 the remaining git-running verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod, args] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        assert.throws(
+          () => mod[verb](dir, ...args),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+
+    test('stamp-codebase-map from a subdirectory of a linked worktree stamps the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'codebase', 'STRUCTURE.md'), '# Codebase Structure\n');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['stamp-codebase-map', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
+    });
+
+    test('verify plan-structure --replay reports the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), '{}');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-replay');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      const plan = path.join(tmp, 'PLAN.md');
+      // A structurally valid plan, so the verb exits 0 and prints the replay report (head_sha) as JSON.
+      write(plan, '---\nphase: 1\nplan: 1\ntype: execute\nwave: 1\ndepends_on: []\nfiles_modified: []\nautonomous: true\nmust_haves:\n  truths: []\n---\n');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['verify', 'plan-structure', plan, '--replay'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
+    });
+
+    test('verify-summary checks the files a summary claims against the worktree it runs in, not the root holding .planning', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), '{}');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-summary');
+      // A claim must contain a `/` to be probed at all (isProbableProjectFile), so the file sits in a directory.
+      write(path.join(wt, 'pkg', 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      const summary = path.join(tmp, 'SUMMARY.md');
+      write(summary, '# Summary\n\nCreated `pkg/only-in-worktree.txt`.\n');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['verify-summary', summary], path.join(wt, 'sub'), tmp);
+      const verdict = outcome(res);
+      assert.ok(verdict, JSON.stringify(res));
+      assert.equal(verdict.checks.files_created.checked, 1, `the claim must be probed: ${JSON.stringify(verdict)}`);
+      assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
+    });
+
+    test('verify-summary run from a subdirectory of a project that is not a git repository still resolves claims against the project root (#2844)', (t) => {
+      const tmp = mkTmp(t);
+      const proj = path.join(tmp, 'proj');
+      write(path.join(proj, '.planning', 'config.json'), '{}');
+      write(path.join(proj, 'src', 'a.ts'), 'x\n');
+      const summary = path.join(proj, 'SUMMARY.md');
+      write(summary, '# Summary\n\nCreated `src/a.ts`.\n');
+      const res = run(['verify-summary', summary], path.join(proj, 'src'), tmp);
+      const verdict = outcome(res);
+      assert.ok(verdict, JSON.stringify(res));
+      assert.equal(verdict.checks.files_created.checked, 1, `the claim must be probed: ${JSON.stringify(verdict)}`);
+      assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
+    });
+
+    test('graphify status measures staleness against the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), JSON.stringify({ graphify: { enabled: true } }));
+      write(path.join(main, '.planning', 'graphs', 'graph.json'), JSON.stringify({ nodes: [], edges: [], built_at_commit: head(main) }));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-graphify');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['graphify', 'status'], path.join(wt, 'sub'), tmp);
+      const status = outcome(res);
+      assert.ok(status, JSON.stringify(res));
+      assert.equal(status.commits_behind, 1, JSON.stringify(status));
+    });
+  });
+}

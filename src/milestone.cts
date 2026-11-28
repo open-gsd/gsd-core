@@ -17,6 +17,7 @@ import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
@@ -1320,7 +1321,11 @@ function cmdMilestoneComplete(cwd: string, version: string, options: MilestoneCo
   publishStateContract(cwd);
 }
 
-function cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void {
+function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void {
+  requireProjectContext(ctx, 'cmdPhasesClear');
+  // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
+  // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
+  const cwd = ctx.projectRoot;
   const phasesDir = planningPaths(cwd).phases;
   const confirm = Array.isArray(args) && args.includes('--confirm');
   // --force skips only the uncommitted-changes guard (#1447); the directories,
