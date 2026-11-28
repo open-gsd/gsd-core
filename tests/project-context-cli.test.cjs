@@ -798,8 +798,8 @@ describe('project-context CLI: workspace and verb', () => {
       const dir = mkRepo(path.join(tmp, 'repo'));
       const res = run(['verify', 'codebase-drift', '--raw'], dir, tmp);
       assert.equal(res.exitCode, 0, JSON.stringify(res));
-      assert.match(`${res.stdout}`, /no-structure-md/);
-      assert.doesNotMatch(`${res.stdout}`, /exception/);
+      assert.match(`${res.output}`, /no-structure-md/);
+      assert.doesNotMatch(`${res.output}`, /exception/);
     });
 
     test('worktree create resolves --root and --path against the same base when projectRoot differs from worktreeRoot', (t) => {
@@ -836,7 +836,7 @@ describe('project-context CLI: workspace and verb', () => {
       fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
       const res = run(['git', 'base-branch', '--raw'], path.join(wt, 'sub'), tmp);
       assert.equal(res.exitCode, 0, JSON.stringify(res));
-      assert.match(`${res.stdout}`, /\bmain\b/);
+      assert.match(`${res.output}`, /\bmain\b/);
     });
   });
 }
