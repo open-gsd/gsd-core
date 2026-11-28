@@ -731,3 +731,149 @@ describe('project-context CLI: workspace and verb', () => {
     );
   });
 }
+
+// ─── #6878 (Phase 2b-2 of #6044): the worktree and base-branch verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const worktreeSafety = require(path.join(libDir, 'worktree-safety.cjs'));
+  const worktreeBaseRef = require(path.join(libDir, 'worktree-base-ref.cjs'));
+  const gitBaseBranch = require(path.join(libDir, 'git-base-branch.cjs'));
+  const { resolveProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+
+  const STRING_ROOT_VERBS = [
+    ['cmdWorktreeCleanupWave', worktreeSafety, ['--manifest', 'm.json']],
+    ['cmdWorktreeCreate', worktreeSafety, []],
+    ['cmdWorktreeRecordAgent', worktreeSafety, []],
+    ['cmdWorktreeReapOrphans', worktreeSafety, []],
+    ['cmdWorktreeWorkerRecord', worktreeSafety, []],
+    ['cmdWorktreeWorkerStatus', worktreeSafety, []],
+    ['cmdWorktreeWorkerComplete', worktreeSafety, []],
+    ['cmdWorktreeBaseCheck', worktreeBaseRef, []],
+    ['cmdWorktreeSetBaseRef', worktreeBaseRef, []],
+    ['cmdGitBaseBranch', gitBaseBranch, []],
+  ];
+
+  describe('#6878 the worktree and base-branch verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod, args] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        assert.throws(
+          () => mod[verb](dir, args),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+
+      test(`${verb} gets past the context check when given a resolved ProjectContext`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        const ctx = resolveProjectContext(dir);
+        // The verbs report usage errors by setting process.exitCode; with empty args that
+        // would leak a non-zero exit into the test file's own process (run 'f9fc539d', exit 2).
+        const prior = process.exitCode;
+        try {
+          mod[verb](ctx, args);
+        } catch (err) {
+          assert.ok(
+            !(err instanceof TypeError && err.message.includes(verb)),
+            `${verb} rejected a resolved ProjectContext: ${err.message}`,
+          );
+        } finally {
+          process.exitCode = prior;
+        }
+      });
+    }
+
+    test('evaluateCodebaseDriftGate refuses a missing context with a TypeError instead of an unreadable verdict', () => {
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      assert.throws(
+        () => evaluateCodebaseDriftGate({ ctx: undefined, args: [] }),
+        (err) => err instanceof TypeError && err.message.includes('check verify-codebase-drift'),
+      );
+    });
+
+    test('evaluateCodebaseDriftGate runs git in the context worktree root and reads .planning from the project root', (t) => {
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      const dir = mkRepo(mkTmp(t));
+      const res = evaluateCodebaseDriftGate({ ctx: resolveProjectContext(dir), args: [] });
+      assert.match(JSON.stringify(res), /no-structure-md/);
+    });
+
+    test('verify codebase-drift reaches the gate with the dispatch context instead of an unreadable exception', (t) => {
+      const tmp = mkTmp(t);
+      const dir = mkRepo(path.join(tmp, 'repo'));
+      const res = run(['verify', 'codebase-drift', '--raw'], dir, tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, /no-structure-md/);
+      assert.doesNotMatch(`${res.output}`, /exception/);
+    });
+
+    test('evaluateCodebaseDriftGate filters the planning artifacts when projectRoot and worktreeRoot spell the checkout differently', (t) => {
+      // Windows: os.tmpdir() hands back the 8.3 short form while git resolves the long one (run 46187911185,
+      // shards 4 and 5). A symlinked projectRoot is the same two-spelling split on every platform.
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      const { writeMappedCommit } = require(path.join(libDir, 'drift.cjs'));
+      const tmp = mkTmp(t);
+      const dir = mkRepo(path.join(tmp, 'repo'));
+      const codebase = path.join(dir, '.planning', 'codebase');
+      fs.mkdirSync(codebase, { recursive: true });
+      write(path.join(dir, 'src', 'a.js'), 'one\n');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'seed'], dir);
+      // The map documents are committed AFTER the stamped base, so they are additions in base..HEAD: the
+      // planning-artifact filter is the only thing keeping them from reading as new directories.
+      write(path.join(codebase, 'STRUCTURE.md'), '# Codebase Structure\n\n- `src/`\n');
+      for (const doc of ['ARCHITECTURE', 'CONCERNS', 'CONVENTIONS', 'INTEGRATIONS', 'STACK', 'TESTING']) {
+        write(path.join(codebase, `${doc}.md`), `# ${doc}\n`);
+      }
+      writeMappedCommit(path.join(codebase, 'STRUCTURE.md'), head(dir), '2026-09-30');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'map codebase'], dir);
+      write(path.join(dir, 'src', 'a.js'), 'two\n');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'map and edit'], dir);
+      const link = path.join(tmp, 'link');
+      fs.symlinkSync(dir, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const ctx = { ...resolveProjectContext(dir), projectRoot: link };
+      const res = JSON.stringify(evaluateCodebaseDriftGate({ ctx, args: [] }));
+      assert.match(res, /src\/a\.js/, 'the comparison must run, not skip');
+      assert.doesNotMatch(res, /"path":"\.planning\//);
+    });
+
+    test('worktree create resolves --root and --path against the same base when projectRoot differs from worktreeRoot', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const tmp = mkTmp(t);
+      const project = path.join(tmp, 'project');
+      const checkout = mkRepo(path.join(tmp, 'checkout'));
+      fs.mkdirSync(project, { recursive: true });
+      const ctx = { ...stubProjectContext(checkout), projectRoot: project };
+      const out = [];
+      const prior = process.exitCode;
+      let result;
+      try {
+        result = worktreeSafety.cmdWorktreeCreate(ctx, [
+          '--manifest', 'manifest.json', '--agent-id', 'agent-a1', '--path', '.claude/worktrees/agent-a1',
+          '--branch', 'worktree-agent-a1', '--base', '0'.repeat(40), '--root', '.claude/worktrees',
+        ], {
+          readFile: () => JSON.stringify({ orchestrator_root: '.claude/worktrees', worktrees: [] }),
+          execGit: () => ({ exitCode: 1, stdout: '', stderr: 'stubbed' }),
+          write: (s) => out.push(s),
+          writeErr: () => {},
+        });
+      } finally {
+        process.exitCode = prior;
+      }
+      assert.notEqual(result.reason, 'path_outside_root', out.join(''));
+      assert.notEqual(result.reason, 'root_required', out.join(''));
+    });
+
+    test('git base-branch run from a subdirectory of a linked worktree resolves the repository base', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6878');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['git', 'base-branch', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, /\bmain\b/);
+    });
+  });
+}
