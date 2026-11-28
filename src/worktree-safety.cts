@@ -2390,7 +2390,8 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
     return { ok: false, reason: 'root_required', hint };
   }
   {
-    const absRoot = path.resolve(ctx.projectRoot, rootFlag);
+    // --root bounds --path, so both resolve against the same base (the checkout git runs in).
+    const absRoot = path.resolve(cwd, rootFlag);
     const absWorktree = path.resolve(cwd, plan.entry.worktree_path);
     // Lexical containment (ADR-4650): the worktree does not exist yet, so there is
     // nothing to realpath. Both operands are already resolved above, so the shared

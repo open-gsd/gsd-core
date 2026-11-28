@@ -32,11 +32,13 @@ interface RouteVerifyCommandOptions {
   cwd: string;
   raw: boolean;
   error: (message: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `codebase-drift` runs git and needs it. */
+  ctx?: Parameters<typeof routeCheckCommand>[0]['ctx'];
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeVerifyCommand({ verify, args, cwd, raw, error }: RouteVerifyCommandOptions): void {
+function routeVerifyCommand({ verify, args, cwd, raw, error, ctx }: RouteVerifyCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: VERIFY_SUBCOMMANDS,
@@ -72,7 +74,7 @@ function routeVerifyCommand({ verify, args, cwd, raw, error }: RouteVerifyComman
       },
       // verify codebase-drift and context-drift are the same gate modules `check verify-<name>`
       // runs (#5219, ADR-5057 §4): this surface hands them to the check router, which formats them.
-      'codebase-drift': () => routeCheckCommand({ args: ['check', 'verify-codebase-drift'], cwd, raw }),
+      'codebase-drift': () => routeCheckCommand({ args: ['check', 'verify-codebase-drift'], cwd, raw, ctx }),
       'context-drift': () => routeCheckCommand({ args: ['check', 'verify-context-drift', args[2] ?? ''], cwd, raw }),
     },
   });

@@ -793,6 +793,42 @@ describe('project-context CLI: workspace and verb', () => {
       assert.match(JSON.stringify(res), /no-structure-md/);
     });
 
+    test('verify codebase-drift reaches the gate with the dispatch context instead of an unreadable exception', (t) => {
+      const tmp = mkTmp(t);
+      const dir = mkRepo(path.join(tmp, 'repo'));
+      const res = run(['verify', 'codebase-drift', '--raw'], dir, tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.stdout}`, /no-structure-md/);
+      assert.doesNotMatch(`${res.stdout}`, /exception/);
+    });
+
+    test('worktree create resolves --root and --path against the same base when projectRoot differs from worktreeRoot', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const tmp = mkTmp(t);
+      const project = path.join(tmp, 'project');
+      const checkout = mkRepo(path.join(tmp, 'checkout'));
+      fs.mkdirSync(project, { recursive: true });
+      const ctx = { ...stubProjectContext(checkout), projectRoot: project };
+      const out = [];
+      const prior = process.exitCode;
+      let result;
+      try {
+        result = worktreeSafety.cmdWorktreeCreate(ctx, [
+          '--manifest', 'manifest.json', '--agent-id', 'agent-a1', '--path', '.claude/worktrees/agent-a1',
+          '--branch', 'worktree-agent-a1', '--base', '0'.repeat(40), '--root', '.claude/worktrees',
+        ], {
+          readFile: () => JSON.stringify({ orchestrator_root: '.claude/worktrees', worktrees: [] }),
+          execGit: () => ({ exitCode: 1, stdout: '', stderr: 'stubbed' }),
+          write: (s) => out.push(s),
+          writeErr: () => {},
+        });
+      } finally {
+        process.exitCode = prior;
+      }
+      assert.notEqual(result.reason, 'path_outside_root', out.join(''));
+      assert.notEqual(result.reason, 'root_required', out.join(''));
+    });
+
     test('git base-branch run from a subdirectory of a linked worktree resolves the repository base', (t) => {
       const tmp = mkTmp(t);
       const main = mkRepo(path.join(tmp, 'main'));
