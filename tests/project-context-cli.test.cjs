@@ -877,3 +877,68 @@ describe('project-context CLI: workspace and verb', () => {
     });
   });
 }
+
+// ─── #6879 (Phase 2b-3 of #6044): the remaining git-running verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const verify = require(path.join(libDir, 'verify.cjs'));
+  const init = require(path.join(libDir, 'init.cjs'));
+  const milestone = require(path.join(libDir, 'milestone.cjs'));
+  const graphify = require(path.join(libDir, 'graphify.cjs'));
+
+  const STRING_ROOT_VERBS = [
+    ['cmdVerifySummary', verify, ['SUMMARY.md']],
+    ['cmdVerifyPlanStructure', verify, ['PLAN.md']],
+    ['cmdVerifyCommits', verify, ['abc1234']],
+    ['cmdStampCodebaseMap', verify, []],
+    ['cmdInitNewProject', init, []],
+    ['cmdInitIngestDocs', init, []],
+    ['cmdInitOnboard', init, []],
+    ['cmdPhasesClear', milestone, []],
+    ['graphifyStatus', graphify, []],
+  ];
+
+  describe('#6879 the remaining git-running verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod, args] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        assert.throws(
+          () => mod[verb](dir, ...args),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+
+    test('stamp-codebase-map from a subdirectory of a linked worktree stamps the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'codebase', 'STRUCTURE.md'), '# Codebase Structure\n');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['stamp-codebase-map', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
+    });
+
+    test('verify plan-structure --replay reports the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), '{}');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-replay');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      const plan = path.join(tmp, 'PLAN.md');
+      write(plan, '---\nphase: 1\n---\n');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['verify', 'plan-structure', plan, '--replay', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.match(`${res.output}${res.error}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}${res.error}`, new RegExp(head(main)));
+    });
+  });
+}
