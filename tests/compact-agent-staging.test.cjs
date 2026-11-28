@@ -186,6 +186,27 @@ describe('#4782 compact agent staging', () => {
     assert.deepStrictEqual(after.filter(isCanonicalAgent).sort(), sourceCanonical(), 'every canonical agent stays staged');
   });
 
+  test('#6887: a claude local surface apply removes a planted compact variant', (t) => {
+    const root = createTempDir('gsd-6887-local-');
+    t.after(() => cleanup(root));
+
+    const { configDir } = runMinimalInstall({ runtime: 'claude', scope: 'local', root });
+    const agentsDir = path.join(configDir, 'agents');
+    assert.deepStrictEqual(listAgents(agentsDir).filter(isCompact), [], 'precondition: local install stages no compact variants');
+    fs.copyFileSync(
+      path.join(SOURCE_AGENTS_DIR, 'gsd-doc-writer.compact.md'),
+      path.join(agentsDir, 'gsd-doc-writer.compact.md'),
+    );
+
+    sandboxHome(t, root);
+    t.after(scrubConfigLocationEnv());
+    surfaceReset('claude', configDir, 'local');
+
+    const after = listAgents(agentsDir);
+    assert.deepStrictEqual(after.filter(isCompact), [], 'the planted compact twin must be pruned');
+    assert.deepStrictEqual(after.filter(isCanonicalAgent).sort(), sourceCanonical(), 'every canonical agent stays staged');
+  });
+
   test('#6887: a surface apply for a runtime that keeps compact variants still stages them (opencode)', (t) => {
     const root = createTempDir('gsd-6887-opencode-');
     t.after(() => cleanup(root));

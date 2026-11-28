@@ -29,7 +29,9 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const { createTempDir, cleanup, sandboxHome } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const {
@@ -37,6 +39,9 @@ const {
   resolveRuntimeArtifactLayoutFromRegistry,
 } = require(
   path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-artifact-layout.cjs'),
+);
+const { loadSkillsManifest, resolveProfile } = require(
+  path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-profiles.cjs'),
 );
 
 const FAKE_DIR = '/tmp/fake-config-dir-dd';
@@ -453,5 +458,70 @@ describe('resolveRuntimeArtifactLayout — multi-kind runtimes non-vacuous (desc
     assert.strictEqual(layout.kinds[0].kind, 'commands');
     assert.strictEqual(layout.kinds[1].kind, 'skills');
     assert.strictEqual(layout.kinds[2].kind, 'agents');
+  });
+});
+
+// ── #6887: agent exclude suffixes applied at staging ─────────────────────────
+// The agents kind's stage() excludes the entry's own `excludeSuffixes` plus
+// `.compact.md` when the runtime's hostBehaviors (read from the SAME registry
+// the layout is built from) declare `skipCompactAgents`, for both the
+// converter-less and the converter-backed builder. Each case stages the real
+// source agents through an injected registry and lists the staged dir.
+
+describe('#6887 — agents kind stages with descriptor exclude suffixes', () => {
+  const fullProfile = resolveProfile({
+    modes: ['full'],
+    manifest: loadSkillsManifest(path.join(ROOT, 'commands', 'gsd')),
+  });
+  const sourceAgents = fs.readdirSync(path.join(ROOT, 'agents'));
+  const isCompact = (f) => f.endsWith('.compact.md');
+  const isCanonical = (f) => f.startsWith('gsd-') && f.endsWith('.md') && !isCompact(f);
+  const sourceCompact = sourceAgents.filter(isCompact).sort();
+  const sourceCanonical = sourceAgents.filter(isCanonical).sort();
+
+  function agentsEntry(overrides) {
+    return { kind: 'agents', destSubpath: 'agents', prefix: 'gsd-', nesting: 'flat', recursive: false, converter: null, ...overrides };
+  }
+
+  /** Stage the agents kind of `runtime` from an injected one-runtime registry. */
+  function stageAgents(t, runtime, entry, hostBehaviors) {
+    const root = createTempDir('gsd-6887-stage-');
+    t.after(() => cleanup(root));
+    sandboxHome(t, root);
+    const registry = {
+      runtimes: { [runtime]: { runtime: { hostBehaviors, artifactLayout: { global: [], local: [entry] } } } },
+    };
+    // Local scope resolves the package's own agents/ source, so no install is needed.
+    const layout = resolveRuntimeArtifactLayoutFromRegistry(registry, runtime, path.join(root, '.cfg'), 'local');
+    const kind = layout.kinds.find((k) => k.kind === 'agents');
+    const staged = kind.stage(fullProfile);
+    t.after(() => cleanup(staged));
+    return fs.readdirSync(staged);
+  }
+
+  test('precondition: the source corpus ships compact variants', () => {
+    assert.ok(sourceCompact.length > 0, 'agents/ must contain *.compact.md for these cases to mean anything');
+  });
+
+  test('converter-less entry honors its own excludeSuffixes without the host flag', (t) => {
+    const staged = stageAgents(t, 'futurecli', agentsEntry({ excludeSuffixes: ['.compact.md'] }), {});
+    assert.deepStrictEqual(staged.filter(isCompact), []);
+    assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
+  });
+
+  test('converter-backed entry honors the runtime skipCompactAgents host flag', (t) => {
+    const staged = stageAgents(
+      t,
+      'futurecli',
+      agentsEntry({ converter: 'convertClaudeAgentToCursorAgent' }),
+      { skipCompactAgents: true },
+    );
+    assert.deepStrictEqual(staged.filter(isCompact), []);
+    assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
+  });
+
+  test('the host flag is read from the injected registry, not the global one (claude without the flag stages compact)', (t) => {
+    const staged = stageAgents(t, 'claude', agentsEntry(), {});
+    assert.deepStrictEqual(staged.filter(isCompact).sort(), sourceCompact);
   });
 });
