@@ -819,7 +819,7 @@ describe('#3552: configured protected branches', () => {
       'workstream override must replace the root-only configured name');
 
     let written = '';
-    const returned = gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    const returned = gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: configuredLoad,
       write: (text) => { written += text; },
     });
@@ -898,7 +898,7 @@ describe('#3552: configured protected branches', () => {
     // HEAD is a normal state, not a misconfiguration.
     const detachedDiagnostics = [];
     const detachedOut = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', ''], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', ''], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       write: (chunk) => detachedOut.push(chunk),
       writeDiagnostic: (chunk) => detachedDiagnostics.push(chunk),
@@ -912,7 +912,7 @@ describe('#3552: configured protected branches', () => {
     // out loud so the two are distinguishable.
     const missingDiagnostics = [];
     const missingOut = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       write: (chunk) => missingOut.push(chunk),
       writeDiagnostic: (chunk) => missingDiagnostics.push(chunk),
@@ -926,7 +926,7 @@ describe('#3552: configured protected branches', () => {
       'the two paths must be distinguishable — that is the whole point of the arm');
 
     assert.throws(
-      () => gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protectd', 'develop'], {
+      () => gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protectd', 'develop'], {
         loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       }),
       (err) => err instanceof ExitError && err.code === 1,
@@ -934,7 +934,7 @@ describe('#3552: configured protected branches', () => {
     );
 
     assert.throws(
-      () => gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop', 'extra'], {
+      () => gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop', 'extra'], {
         loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       }),
       (err) => err instanceof ExitError && err.code === 1,
@@ -2225,7 +2225,7 @@ describe('#3057 W3: cmdGitBaseBranch — the DEFAULT diagnostic sink', () => {
     t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
 
     const stdout = [];
-    const branch = gitBaseBranch.cmdGitBaseBranch('/x', [], {
+    const branch = gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/x'), [], {
       readFile: () => null,
       execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }),
       write: (s) => { stdout.push(s); },
@@ -2243,7 +2243,7 @@ describe('#3057 W3: cmdGitBaseBranch — the DEFAULT diagnostic sink', () => {
     t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
 
     const stdout = [];
-    const branch = gitBaseBranch.cmdGitBaseBranch('/x', [], {
+    const branch = gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/x'), [], {
       readFile: () => '{"git":{"base_branch":"develop"}}',
       execGit: makeFaultyGit(),
       write: (s) => { stdout.push(s); },
