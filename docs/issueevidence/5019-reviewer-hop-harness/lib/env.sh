@@ -18,6 +18,6 @@ run_shipped() {
   local s; s=$(mktemp "$W/.gen.XXXXXX")
   node "$A/lib/shipped.cjs" "$1" "$(wt_of "$2")" "$3" "$2" > "$s" || { rm -f "$s"; return 2; }
   bash -n "$s" || { echo "extracted snippet is not complete shell: $s" >&2; return 2; }
-  bash "$s"; local rc=$?; rm -f "$s"; return $rc
+  local rc=0; bash "$s" || rc=$?; rm -f "$s"; return $rc
 }
 export NODE_DISABLE_COMPILE_CACHE=1 # node would otherwise write a compile cache into the project TMPDIR
