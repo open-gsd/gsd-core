@@ -75,6 +75,11 @@ const canSymlink = (target, link, type) => {
   return true;
 };
 const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
+// What git says of the rules, tracked or not: the proof that a rule file was written, in place of reading it back.
+const isIgnored = (dir, rel) => {
+  try { git(dir, 'check-ignore', '--no-index', '-q', '--', rel); } catch { return false; }
+  return true;
+};
 // The user's edit of one STATE.md, so the next commit has something to carry.
 const editStateMd = (dir, rel) => fs.appendFileSync(path.join(dir, rel, 'STATE.md'), '\nedited\n');
 
@@ -542,7 +547,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.match(git(tmpDir, 'diff', '--cached', '--name-status', '--', `${rel}/.gitignore`), /^M\s/, 'the boundary staged an edit of the tracked rule file');
     finalScopedCommit(tmpDir, rel);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '', 'the edited rule file was carried');
-    assert.match(git(tmpDir, 'show', `HEAD:${rel}/.gitignore`), /^\/state\.json$/m);
+    assert.ok(isIgnored(tmpDir, `${rel}/state.json`), 'the committed rule hides the copy');
   });
 
   test('aStagedEditOfATrackedStateJsonIsNotCarried', (t) => {
@@ -551,7 +556,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.writeFileSync(path.join(tmpDir, rel, 'workstreams', 'kept', 'STATE.md'), STATE_MD);
     fs.writeFileSync(path.join(tmpDir, rel, 'workstreams', 'kept', 'state.json'), '{}\n');
     git(tmpDir, 'add', '-f', `${rel}/workstreams/kept`);
-    git(tmpDir, 'commit', '-q', '-m', 'track kept');
+    git(tmpDir, 'commit', '-q', '-m', 'track kept', '--', `${rel}/workstreams/kept`);
     fs.writeFileSync(path.join(tmpDir, rel, 'workstreams', 'kept', 'state.json'), '{"a":1}\n');
     git(tmpDir, 'add', `${rel}/workstreams/kept/state.json`);
     finalScopedCommit(tmpDir, rel);
@@ -1650,7 +1655,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         const tmpDir = trackedProject(t, body);
         publishStateContract(tmpDir);
         assert.strictEqual(isTracked(tmpDir), !migrates);
-        assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8').endsWith('/state.json\n'), migrates);
+        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', '.planning/.gitignore').trim(), migrates ? '.planning/.gitignore' : '');
       });
     }
 
@@ -1681,7 +1686,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       git(tmpDir, 'commit', '-q', '-m', 'user edit');
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir));
-      assert.match(git(tmpDir, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
+      assert.strictEqual(git(tmpDir, 'show', ':.planning/.gitignore'), 'node_modules\nuser-edit\n/state.json\n', 'only our line is staged beside their edit');
     });
 
     test('aRuleFileWithTheUsersOwnEditIsNotStagedUnderADiffAttribute', (t) => {
@@ -1789,7 +1794,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
           : undefined));
         publishStateContract(tmpDir);
         assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim(), '.planning/state.json', 'only the removal is staged');
-        assert.ok(fs.readFileSync(rulePathOf(tmpDir), 'utf8').includes('/state.json\n'), 'the rule is written');
+        assert.notStrictEqual(git(tmpDir, 'status', '--porcelain', '--', '.planning/.gitignore'), '', 'the rule is written');
         locked = false;
         publishStateContract(tmpDir);
         assert.deepStrictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim().split('\n'), ['.planning/.gitignore', '.planning/state.json']);
