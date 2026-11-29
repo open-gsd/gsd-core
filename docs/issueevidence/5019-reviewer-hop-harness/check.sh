@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# check.sh <trialdir> : RETAINED=1 if the new REVIEW.md has a finding on src/messages.js:5 / the LOCKOUT mismatch;
-# TAGGED=1 if that finding carries '(external: cursor)'.
+# check.sh <trialdir> : RETAINED=1 if the new REVIEW.md has a finding on src/messages.js:5 /
+# the LOCKOUT mismatch; TAGGED=1 if that finding carries '(external: cursor)'.
 set -euo pipefail
 R=${1:?trialdir}/project/phase/01-REVIEW.md
 [ -f "$R" ] || { echo "no $R" >&2; exit 2; }
-# trial.sh/iter3.sh store the cksum of the review the reviewer was given; an unchanged file means it wrote only in chat.
+# trial.sh/iter3.sh store the cksum of the review the reviewer was given; an unchanged file
+# means it wrote only in chat.
 [ "$(cksum < "$R")" != "$(cat "$1/pre.cksum" 2>/dev/null)" ] || { echo "reviewer wrote no new review: $R" >&2; exit 2; }
 node -e '
 const t = require("fs").readFileSync(process.argv[1], "utf8").replace(/\r\n/g, "\n");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# iter3.sh <arm-dir|trial-dir> : after an iteration-2 REVIEW.md exists (fixer = no-op), re-runs the shipped read
-# snippet in a FRESH shell, asserts (head) the persisted lane-evidence state + lane dir survived (the clear fence only runs at loop exit),
-# prints the iteration-3 prompt.
+# iter3.sh <arm-dir|trial-dir> : after an iteration-2 REVIEW.md exists (fixer = no-op), re-runs
+# the shipped read snippet in a FRESH shell, asserts (head) the persisted lane-evidence state
+# + lane dir survived (the clear fence only runs at loop exit), prints the iteration-3 prompt.
 set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/lib/env.sh"
 D=$(readlink -f "${1:?arm-dir|trial-dir}"); P=$D/project

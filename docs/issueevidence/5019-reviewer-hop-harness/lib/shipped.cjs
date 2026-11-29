@@ -47,7 +47,8 @@ gsd_run() {
   console.log([`cd "${project}"; export TMPDIR="${tmp}"; FIX_AUTO=true; PHASE_DIR="${phase}"; PADDED_PHASE=01; REPO_ROOT="${project}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(src/messages.js src/auth.js)`,
     stub, 'set -- --cursor', stepFence(REVIEW, 'dispatch_reviewer_lanes'), 'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"'].join('\n'));
 } else if (verb === 'commit') {
-  // commit_review acts only under FIX_AUTO=true, and removes LANE_RUN_DIR (the dir dispatch made) when it is set.
+  // commit_review acts only under FIX_AUTO=true, and removes LANE_RUN_DIR (the dir dispatch
+  // made) when it is set.
   console.log([`cd "${project}"; gsd_run() { node "${GSD_TOOLS}" "$@"; }`,
     `export TMPDIR="${tmp}"; FIX_AUTO=true; REVIEW_PATH="${phase}/01-REVIEW.md"; COMMIT_DOCS=false`,
     `LANE_RUN_DIR=""; for d in "${tmp}"/gsd-review-lanes-*; do [ -d "$d" ] && LANE_RUN_DIR="$d"; done`,
