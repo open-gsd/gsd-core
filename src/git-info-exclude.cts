@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 CJS interop import, as in the sibling config modules
 import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
