@@ -1640,7 +1640,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       // allow-test-rule: docs-parity (#5505) — the doc states the cost in words; the exact counts are pinned by the tests above
       const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'features', 'machine-readable-state-contract-planningstatejson.md'), 'utf8');
       assert.match(doc, /It costs a bounded number of git calls per boundary/);
-      assert.match(doc, /while a `state\.json` copy stays tracked or staged, every boundary also pays per-copy probes of its rule file/);
+      assert.match(doc, /while a `state\.json` copy stays tracked or staged, a boundary can also pay per-copy probes of its rule file/);
       assert.match(doc, /the call-count tests in `tests\/state-contract\.test\.cjs` pin the exact counts/);
     });
 
