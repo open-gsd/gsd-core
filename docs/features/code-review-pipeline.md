@@ -75,21 +75,7 @@ defaulting to `open`:
 
 `open` means recorded but not yet triaged, and it is the only value the gate assigns on its own.
 
-**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](../explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
-
-**`--auto`'s iterations are reconciled too, and that takes reading more than the final report.**
-The loop overwrites `REVIEW-FIX.md` on every pass and the re-review stops reporting a finding once
-it is fixed, so a finding closed in iteration 1 appears in neither final artifact. The gate
-therefore also reads the per-iteration backups the loop writes (`<NN>-REVIEW-FIX.iterN.md`), newest
-first, so the most recent statement about an ID wins; the backups are removed after the ledger has
-read them, not before. On degradation the backups are kept. With `commit_docs` on they are also
-committed, unless a per-phase override or a gitignored `.planning` skips the commit. When a later
-converged run removes backups that were committed, it commits the removal on the same terms, so the
-tree stays clean. Without the backups a fully successful multi-iteration run recorded its early
-fixes as `open (not in the current review)` — indistinguishable from a finding that vanished for an
-unrelated reason, which is the one distinction this ledger exists to make. A finding a fix report
-decided but the current review no longer reports gets a row of its own, carrying that decision and
-marked *(not in the current review)*.
+**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](../explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
 
 **Ids with a review-scoped prefix are refused loudly, never skipped (#5802).** The id grammar is
 `<CR|BL|WR|IN>-NN`. A review heading such as `### W6-CR-01: …` is not read as a finding; it is counted

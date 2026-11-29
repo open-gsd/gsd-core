@@ -338,6 +338,21 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     assert.deepStrictEqual(nameStatus(), ['D\t' + rel]);
   });
 
+  // The shipped cleanup call (gsd-core/workflows/cleanup.md) passes the bare `.planning/phases/` entry:
+  // no phase segment follows, so no override applies and the removal still commits.
+  test('a removal-only commit of the bare phases/ entry ignores phase_commit_docs false', () => {
+    const rel = '.planning/phases/01-x/01-REVIEW-FIX.iter1.md';
+    fs.mkdirSync(path.join(tmpDir, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, rel), 'backup\n');
+    gitOrThrow(['add', rel], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['commit', '-m', 'seed a phase backup'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_commit_docs: { 1: false } }));
+    fs.unlinkSync(path.join(tmpDir, rel));
+    const parsed = JSON.parse(runGsdTools(['commit', 'docs: archive phases', '--files-removed', '.planning/phases/'], tmpDir).output);
+    assert.strictEqual(parsed.committed, true, JSON.stringify(parsed));
+    assert.deepStrictEqual(nameStatus(), ['D\t' + rel]);
+  });
+
   test('a deletion staged by this call is rolled back when a later entry fails', () => {
     // Ordering: the good removal is processed first, then the contradicted one.
     fs.copyFileSync(path.join(tmpDir, COMPLETED, 'mine.md'), path.join(tmpDir, PENDING, 'stays-put.md'));

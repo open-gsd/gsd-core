@@ -20,7 +20,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runNode, runGit, runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { have } = require('./helpers/bash-probe.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -33,6 +33,8 @@ const T6_OPTS = { timeoutMs: PROBE_TIMEOUT_MS, env: GIT_ENV };
 // The fence is POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
+// zsh runs the same POSIX fence, so win32 skips first; elsewhere `skipUnless` fails under CI.
+const ZSH_SKIP = BASH_SKIP || skipUnless('zsh');
 
 // Extract the bash fence out of a named <step>, so a test can RUN it rather than grep it.
 // Line-scanned rather than matched with a multiline regex: an ad-hoc fence regex trips
@@ -515,20 +517,19 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       }
     }
 
-    // A failed removal commit: the files are already deleted, so unstaging cannot help. The
-    // warning must tell the user to commit the removal.
-    const failDir = seedBackupRepo(t, 'gsd-5506-converged-fail-', 'clean', true);
-    const failed = runFence(failDir, { commitDocs: 'true', body: ' return 1; }' });
-    assert.match(failed.stdout, /commit failed/);
-    assert.match(failed.stdout, /commit the removal yourself/);
-    assert.doesNotMatch(failed.stdout, /git restore --staged/);
-    assert.match(failed.stdout, /git add -u -- <the listed files>/, 'the hint names the paths');
-
-    // A policy-skipped removal commit leaves the deletion uncommitted: the note says so, too.
-    const skipDir = seedBackupRepo(t, 'gsd-5506-converged-skip-', 'clean', true);
-    const skipped = runFence(skipDir, { commitDocs: 'true', body: stubs.skipped });
-    assert.match(skipped.stdout, /skipped by the commit_docs policy/);
-    assert.match(skipped.stdout, /commit the removal yourself/);
+    // A failed or policy-skipped removal commit leaves the deletions uncommitted: the files are
+    // already gone, so the tree stays dirty and HEAD does not move.
+    const dirtyAfter = (name, opts) => {
+      const dir = seedBackupRepo(t, name, 'clean', true);
+      runFence(dir, { commitDocs: 'true', ...opts });
+      const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_OPTS });
+      assert.deepStrictEqual(
+        splitLines(git('status', '--porcelain')).filter(Boolean).sort(),
+        backups.map((f) => ' D ' + f).sort(), name + ': both removals stay uncommitted');
+      assert.strictEqual(git('rev-list', '--count', 'HEAD').trim(), '1', name + ': no commit');
+    };
+    dirtyAfter('gsd-5506-converged-fail-', { body: ' return 1; }' });
+    dirtyAfter('gsd-5506-converged-skip-', { body: stubs.skipped });
 
     // One tracked and one untracked backup: only the tracked one is declared (the real CLI refuses
     // an untracked path in --files-removed), and the untracked one is still deleted.
@@ -578,7 +579,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   // whatever shell the agent host has; the maintainer's zsh reproduction is a
   // bare `shopt` (rc 127 under set -e) and, with no backup, `no matches found`.
   test('T6g — #5506: the cleanup fence runs under zsh',
-    { skip: !have('zsh') && 'zsh is not on PATH' }, (t) => {
+    { skip: ZSH_SKIP }, (t) => {
     const zsh = { interpreter: 'zsh', body: ' return 1; }' };
     const backups = ['01-REVIEW.iter2.md', '01-REVIEW-FIX.iter2.md'];
     const none = seedBackupRepo(t, 'gsd-5506-zsh-none-', 'clean', false);
@@ -653,7 +654,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   // The disposition step's backup loop under zsh, whose default NOMATCH aborts an unmatched glob
   // with `no matches found`. No backup is the common case: every non---auto run.
   test('T6j — #5506: the disposition backup loop runs under zsh',
-    { skip: !have('zsh') && 'zsh is not on PATH' }, (t) => {
+    { skip: ZSH_SKIP }, (t) => {
     const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
     const loop = span(DISP, '_fix_any=0', '[ "$NG_WAS_SET" = true ]').join('\n');
     const fixAny = (name) => {

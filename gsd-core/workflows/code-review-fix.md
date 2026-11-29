@@ -442,7 +442,8 @@ Key design decisions for --auto (addresses ALL review HIGH concerns):
    fix-report commit also stages the converged REVIEW.md alongside REVIEW-FIX.md (#3190), so the
    two committed artifacts agree — the initial code-review commit held iteration-1 REVIEW.md
    content, and the --auto re-review loop overwrote it each iteration. In --auto, REVIEW.md is also
-   committed when the fix report is invalid or missing (#5527); the malformed report is never staged.
+   committed when the fix report is invalid or missing (#5527); the malformed report is never
+   staged.
 </step>
 
 <step name="commit_fix_report">
@@ -592,7 +593,8 @@ if [ "$AUTO_MODE" = "true" ]; then
       rm -f "${BACKUP_FILES[@]}" 2>/dev/null || true
     fi
     BACKUP_ACTION="remove spent"
-    BACKUP_HINT="the files are already deleted, so commit the removal yourself (git add -u -- <the listed files>)"
+    BACKUP_HINT="the files are already deleted, so commit the removal yourself"
+    BACKUP_HINT="$BACKUP_HINT (git add -u -- <the listed files>)"
     BACKUP_SKIP_HINT=" — $BACKUP_HINT"
   else
     echo "Iteration backups retained (final review status: ${FINAL_STATUS}) — post-mortem trail."
@@ -621,7 +623,8 @@ if [ "$AUTO_MODE" = "true" ]; then
       nothing|committed) ;; # unchanged, or committed without a hash
       skipped)
         echo "Note: commit skipped by the commit_docs policy (per-phase override or" \
-          "gitignored .planning); iteration backups not committed: ${COMMIT_BACKUPS[*]}${BACKUP_SKIP_HINT}" ;;
+          "gitignored .planning); iteration backups not committed:" \
+          "${COMMIT_BACKUPS[*]}${BACKUP_SKIP_HINT}" ;;
       ''|*[!0-9a-f]*)
         echo "Warning: iteration backup commit failed (${BACKUP_COMMIT:-no output});" \
           "${BACKUP_HINT}: ${COMMIT_BACKUPS[*]}" ;;
