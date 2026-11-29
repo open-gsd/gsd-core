@@ -401,8 +401,15 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   };
   // The env a fresh workflow shell has: the phase layout the real REVIEW_PATH expression derives
   // from.
-  const envOf = (sb) => `export TMPDIR="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
-  const REVIEW_PATH_EXPR = 'REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"';
+  const envOf = (sb) => `export TMPDIR="${sb.tmp}" TEMP="${sb.tmp}" TMP="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
+  // The shipped assignment of a step (without a step, the first in the text), never a copy.
+  const assignOf = (src, step) => {
+    const l = (step ? stepRegion(src, step) : src).split('\n').find((x) => x.startsWith('REVIEW_PATH='));
+    assert.ok(l, `no REVIEW_PATH assignment in ${step || 'the workflow'}`);
+    return l;
+  };
+  let REVIEW_PATH_EXPR;
+  before(() => { REVIEW_PATH_EXPR = assignOf(REVIEW, 'spawn_reviewer'); });
   // A fence's result is shell state: the harness prints the named variables as one JSON array
   // (CONTRIBUTING.md:1088-1090: no text compare of child stdout) and the test parses it.
   const PRINT_VARS = (...names) => `${JSON.stringify(process.execPath)} -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- ${names.map((n) => `"$${n}"`).join(' ')}`;
@@ -470,7 +477,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         for (const d of real) assert.strictEqual(fs.existsSync(d), true, 'wrong-length suffix names a real dir: kept');
       });
       sandbox(t, (sb) => { // no state: a no-op that does not fail
-        const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n !== 'node-compile-cache').sort(); // node's own cache dir
+        // node's own cache dir is no lane
+        const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n !== 'node-compile-cache').sort();
         const before = laneNames();
         const res = bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
         assert.strictEqual(res.exitCode, 0, 'no state: the fence does not fail');
@@ -536,6 +544,15 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       assert.strictEqual(blockOut, shellBlock(block), 'the re-review reads back the persisted block');
       assert.notStrictEqual(withBlock, withoutBlock, 'the block reaches the re-review prompt');
       assert.ok(fs.statSync(path.join(sb.tmp, lane, 'kept')).isFile(), 'the lane dir the reviewer cites survives');
+    });
+  });
+
+  test('every step derives the same REVIEW_PATH from the phase layout', { skip: SKIP_BASH_BLOCK }, (t) => {
+    sandbox(t, (sb) => {
+      const sites = [assignOf(REVIEW, 'check_empty_scope'), assignOf(REVIEW, 'dispatch_reviewer_lanes'),
+        assignOf(REVIEW, 'spawn_reviewer'), assignOf(FIX)];
+      const got = sites.map((site) => JSON.parse(bash(`${envOf(sb)}; ${site}\n${PRINT_VARS('REVIEW_PATH')}`).stdout)[0]);
+      assert.deepStrictEqual(got, sites.map(() => `${sb.dir}/01-REVIEW.md`));
     });
   });
 
