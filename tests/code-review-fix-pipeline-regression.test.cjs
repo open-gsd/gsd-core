@@ -552,11 +552,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.deepStrictEqual([derive(' --auto'), derive('')], ['true', 'false']);
   });
 
-  test('commit_review keeps the persisted evidence only for --auto with a valid REVIEW.md, from a fresh shell', { skip: SKIP_BASH_BLOCK }, (t) => {
+  test('commit_review keeps an auto state and removes a once state, given a valid REVIEW.md, from a fresh shell', { skip: SKIP_BASH_BLOCK }, (t) => {
     const fence = stepFence(REVIEW, 'commit_review');
-    const drive = (auto, reviewText) => sandbox(t, (sb) => {
+    const drive = (mode, reviewText) => sandbox(t, (sb) => {
       const lanes = path.join(sb.tmp, 'gsd-review-lanes-abc123'); fs.mkdirSync(lanes);
-      persistLaneEvidence(sb.review, 'abc123', auto ? 'auto' : 'once', 'block', sb.tmp);
+      persistLaneEvidence(sb.review, 'abc123', mode, 'block', sb.tmp);
       if (reviewText !== null) fs.writeFileSync(sb.review, reviewText);
       // Only what a fresh shell would still know: FIX_AUTO, no LANE_RUN_DIR, no
       // EXTERNAL_EVIDENCE_BLOCK.
@@ -564,12 +564,12 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       return { state: fs.existsSync(sb.state), lanes: fs.existsSync(lanes) };
     });
     const VALID = '---\nstatus: issues_found\n---\n';
-    assert.deepStrictEqual(drive(true, VALID), { state: true, lanes: true });
-    assert.deepStrictEqual(drive(false, VALID), { state: false, lanes: false });
+    assert.deepStrictEqual(drive('auto', VALID), { state: true, lanes: true });
+    assert.deepStrictEqual(drive('once', VALID), { state: false, lanes: false });
     // No fixer loop starts on an invalid or missing REVIEW.md, so nothing may be left for it to
     // clean.
-    assert.deepStrictEqual(drive(true, '# no frontmatter\n'), { state: false, lanes: false }, 'invalid REVIEW.md');
-    assert.deepStrictEqual(drive(true, null), { state: false, lanes: false }, 'missing REVIEW.md');
+    assert.deepStrictEqual(drive('auto', '# no frontmatter\n'), { state: false, lanes: false }, 'invalid REVIEW.md');
+    assert.deepStrictEqual(drive('auto', null), { state: false, lanes: false }, 'missing REVIEW.md');
   });
 
   test('check_review_exists removes the lane evidence before it exits 1', { skip: SKIP_BASH_BLOCK }, (t) => {
@@ -802,7 +802,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     while (end < lines.length && !/^```\s*$/.test(lines[end])) end++;
     const fence = lines.slice(start + 1, end).join('\n');
     const run = (inScope) => runHook('-c', [fence], {
-      interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
+      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
         FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
     }).stdout;
