@@ -1226,7 +1226,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
-  test('bothExcludeCallersHonourAnExplicitNegation', (t) => {
+  test('excludeFromGitHonoursAnExplicitNegation', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const exclude = excludeFile(tmpDir);
