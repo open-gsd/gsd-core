@@ -475,7 +475,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   };
   // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
   const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(cwd))[0].remedy.args;
-  // The user's final scoped commit of one STATE.md edit, and the paths the newest commit carries.
+  // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for the default mode.
   const finalScopedCommit = (tmpDir, rel, files = ['--files', `${rel}/STATE.md`]) => {
     fs.appendFileSync(path.join(tmpDir, rel, 'STATE.md'), '\nedited\n');
     const c = runGsdTools(['commit', 'docs: final', ...files], tmpDir);
@@ -697,7 +697,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       fs.appendFileSync(path.join(sub, '.planning', 'STATE.md'), '\nedited\n');
       const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], sub);
       assert.ok(c.success, `final commit must succeed: ${c.error}`);
-      assert.deepStrictEqual(git(tmpDir, '-c', 'diff.relative=false', 'show', '--name-only', '--format=', 'HEAD').trim().split('\n'), ['sub/.planning/STATE.md']);
+      assert.deepStrictEqual(committedPaths(tmpDir), ['sub/.planning/STATE.md']);
       assert.match(git(tmpDir, '-c', 'diff.relative=false', 'diff', '--cached', '--name-only'), /outside\.txt/, 'the user\'s staged file is still staged');
     });
   }
@@ -980,9 +980,11 @@ describe('state.json never dirties the tree (#5505)', () => {
   test('commit --files with a bare slash is refused as outside the worktree and stages nothing', (t) => {
     const { tmpDir, rel } = boundary(t);
     fs.appendFileSync(path.join(tmpDir, rel, 'STATE.md'), '\nedited\n');
-    const c = runGsdTools(['commit', 'docs: slash', '--files', '/', `${rel}/STATE.md`], tmpDir);
+    const c = runGsdTools(['commit', 'docs: slash', '--files', '/', `${rel}/STATE.md`, '--json-errors'], tmpDir);
     assert.strictEqual(c.success, false);
-    assert.match(c.error, /\/ is outside the worktree/);
+    const out = JSON.parse(c.error.trim().split('\n').pop());
+    assert.strictEqual(out.committed, false);
+    assert.strictEqual(out.reason, 'outside_worktree');
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
   });
 
