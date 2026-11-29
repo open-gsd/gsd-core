@@ -539,7 +539,7 @@ function _dispatchNonFamily({ registryCommand, registryArgs, legacyCommand, lega
  *   a promise of true when the router is one its module declares in `asyncRouters` and it
  *   returned a promise (#6332)
  */
-function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule }) {
+function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule, ctx }) {
   // Prototype-pollution guard: reject reserved property names as command keys
   if (command === '__proto__' || command === 'constructor' || command === 'prototype') {
     return false;
@@ -616,7 +616,8 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
 
   let _result;
   try {
-    _result = fn({ args, cwd, raw, error });
+    // `ctx` (#6879): the ProjectContext main() resolved once; a router that runs git reads it, the rest ignore it.
+    _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
     if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
@@ -827,7 +828,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     });
   }
 
-  function routeGit({ args, cwd }) {
+  function routeGit({ args, ctx }) {
     const subcommand = args[1];
     if (subcommand !== 'base-branch') {
       error(
@@ -836,7 +837,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       );
       return;
     }
-    cmdGitBaseBranch(cwd, args.slice(2));
+    cmdGitBaseBranch(ctx, args.slice(2));
   }
 
   function routeConfigEnsureSection({ args, cwd, raw }) {
@@ -1011,8 +1012,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     smartEntryMod.runSmartEntry(cwd, args, raw);
   }
 
-  function routeCheck({ args, cwd, raw, error }) {
-    routeCheckCommand({ args, cwd, raw });
+  function routeCheck({ args, cwd, raw, error, ctx }) {
+    routeCheckCommand({ args, cwd, raw, ctx });
   }
 
   function routeFindPhase({ args, cwd, raw, error }) {
@@ -1314,11 +1315,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdPrSubrepo(ctx, repo, branch, args[1], raw);
   }
 
-  function routeVerifySummary({ args, cwd, raw, error }) {
+  function routeVerifySummary({ args, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('verify-summary'), error);
     const summaryPath = args[1];
           const checkCount = parsed['check-count'] !== null ? parseInt(parsed['check-count'], 10) : 2;
-          verify.cmdVerifySummary(cwd, summaryPath, checkCount, raw);
+          verify.cmdVerifySummary(ctx, summaryPath, checkCount, raw);
   }
 
   function routeTemplate({ args, cwd, raw, error }) {
@@ -3870,7 +3871,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdHistoryDigest(cwd, raw);
   }
 
-  function routePhases({ args, cwd, raw, error }) {
+  function routePhases({ args, cwd, raw, error, ctx }) {
     routePhasesCommand({
             phase,
             milestone,
@@ -3878,6 +3879,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             cwd,
             raw,
             error,
+            ctx,
           });
   }
 
@@ -3928,21 +3930,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           error(`Unknown assumption-delta subcommand: ${sub}. Available: scan`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 
-  function routeRequirements({ args, cwd, raw, error }) {
+  function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'mark-complete') {
-            milestone.cmdRequirementsMarkComplete(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
             // #2388: read-only shared-ID gate — computes which of the given
             // requirement IDs are safe to hand to mark-complete right now
             // (no sibling *-PLAN.md in the same phase dir still missing its
             // *-SUMMARY.md for that ID).
-            milestone.cmdRequirementsReadyIds(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsReadyIds(ctx, args.slice(2), raw);
           } else if (subcommand === 'revert-phase') {
             // #2388: gaps_found-only revert — flips this phase's own
             // requirement IDs back out of Complete (checkbox + traceability
             // row) before the gap report renders.
-            milestone.cmdRequirementsRevertPhase(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsRevertPhase(ctx, args.slice(2), raw);
           } else {
             error('Unknown requirements subcommand. Available: mark-complete, ready-ids, revert-phase', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -3954,7 +3956,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           gapChecker.cmdGapAnalysis(cwd, args.slice(1), raw);
   }
 
-  function routeMilestone({ args, cwd, raw, error }) {
+  function routeMilestone({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'complete') {
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.complete'), error);
@@ -3980,14 +3982,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(cwd, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(cwd, args[2], { dryRun: parsed['dry-run'] }, raw);
+            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(cwd, args, raw);
@@ -4140,27 +4142,27 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routeWorktree({ args, cwd, raw, error }) {
+  function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
           if (subcommand === 'cleanup-wave') {
-            worktreeSafety.cmdWorktreeCleanupWave(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCleanupWave(ctx, args.slice(2));
           } else if (subcommand === 'record-agent') {
-            worktreeSafety.cmdWorktreeRecordAgent(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
-            worktreeSafety.cmdWorktreeReapOrphans(cwd);
+            worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
-            worktreeSafety.cmdWorktreeWorkerRecord(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
           } else if (subcommand === 'worker-status') {
-            worktreeSafety.cmdWorktreeWorkerStatus(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
-            worktreeSafety.cmdWorktreeWorkerComplete(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
           } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
           } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
           } else if (subcommand === 'create') {
-            worktreeSafety.cmdWorktreeCreate(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {
             error('Unknown worktree subcommand. Available: cleanup-wave, record-agent, reap-orphans, base-check, set-baseref, create, worker-record, worker-status, worker-complete', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -5378,7 +5380,7 @@ const HOST_COMMAND_ROUTERS = {
   // `verify` subcommand on purpose -- the verify family is read-only by
   // contract and this one mutates; ADR-2346 promotes a leaf to a family only at
   // >=3 verbs, and this is one.
-  'stamp-codebase-map': ({ args, cwd, raw, error }) => {
+  'stamp-codebase-map': ({ args, raw, error, ctx }) => {
     const { files } = parseNamedArgsOrExit(args, specFor('stamp-codebase-map'), error);
     // The spec reads a bare `--files` as '' and an absent one as null, so a bare
     // `--files` (an unquoted empty shell variable) hits the empty-filter refusal
@@ -5386,7 +5388,7 @@ const HOST_COMMAND_ROUTERS = {
     const only = files !== null
       ? files.split(',').map((f) => f.trim()).filter(Boolean)
       : undefined;
-    verify.cmdStampCodebaseMap(cwd, raw, only);
+    verify.cmdStampCodebaseMap(ctx, raw, only);
   },
   'estimate-calibrate': ({ args, cwd, raw }) => estimateCli.cmdEstimateCalibrate(cwd, args.slice(1), raw),
   'config-new-project': routeConfigNewProject,
@@ -6346,7 +6348,7 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
       // dispatchCapabilityCommand routes it to the capability's registered router.
       // commandFamilies now includes migrated capabilities (e.g. graphify → graphify-command-router.cjs);
       // this returns true when a registered capability owns the command, false otherwise.
-      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error });
+      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error, ctx });
       // A router its module declares asynchronous: main() waits for its promise.
       if (isThenable(viaCapability)) return viaCapability.then(() => undefined);
       if (viaCapability) break;

@@ -983,3 +983,20 @@ export function requirePlanningArtifactPath(
   const resolved = requireSafePath(filePath, ctx.projectRoot, label, policy);
   return { resolved, display: path.relative(ctx.projectRoot, resolved) };
 }
+
+/**
+ * #6821 (ADR-4908 §3): a verb that runs git takes the resolved ProjectContext, not a
+ * directory string. A caller still holding only a path fails here with a TypeError
+ * naming the verb, rather than running git in whatever root the string happened to name.
+ * The single owner of that check for every migrated verb.
+ */
+export function requireProjectContext(ctx: unknown, verb: string): asserts ctx is ProjectContext {
+  const candidate = ctx as Partial<ProjectContext> | null | undefined;
+  if (
+    candidate === null || typeof candidate !== 'object' ||
+    typeof candidate.worktreeRoot !== 'string' || typeof candidate.projectRoot !== 'string' ||
+    candidate.provenance === null || typeof candidate.provenance !== 'object'
+  ) {
+    throw new TypeError(`${verb}: a ProjectContext is required (resolveProjectContext); got ${typeof ctx}`);
+  }
+}
