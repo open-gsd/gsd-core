@@ -72,6 +72,7 @@ const {
 const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
 const { locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -1506,7 +1507,6 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
 
 // Whatever the publisher writes, isStateJsonPublishPath must recognise (W034 and `commit --files` rely on it).
 describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
-  const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
   const scopes = {
     none: {},
     project: { project: 'proj', projectDoc: true },

@@ -49,6 +49,7 @@ const activeWorkstreamStore = require('../gsd-core/bin/lib/active-workstream-sto
 const gsd2Import = require('../gsd-core/bin/lib/gsd2-import.cjs');
 const commandsMod = require('../gsd-core/bin/lib/commands.cjs');
 const initMod = require('../gsd-core/bin/lib/init.cjs');
+const { planningDir } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 
 // #3883/Stryker shard budget (scripts/mutation-matrix.cjs `core-utils` entry,
 // `tests/state-contract.test.cjs`'s header documents the same mechanism):
@@ -1618,7 +1619,6 @@ describe('state.json publish paths (#5505)', () => {
 
   // Parity with the layout owner: whatever `planningDir` resolves for a scope is a publish path of that scope.
   test('the directory planningDir resolves for every scope holds a publish path', (t) => {
-    const { planningDir } = require('../gsd-core/bin/lib/planning-workspace.cjs');
     const cwd = fresh(t);
     mkdirs(cwd, '.planning/proj');
     fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');

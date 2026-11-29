@@ -984,7 +984,6 @@ describe('W034 — derived state.json still tracked by git', () => {
     );
   });
 
-  // The remedy's exclude promise is conditional: with commit_docs false GSD writes no exclude entry.
   test('W034 lists one path and several the same way', () => {
     for (const value of [['.planning/state.json'], ['.planning/state.json', '.planning/workstreams/ws1/state.json']]) {
       assert.deepEqual(configValidation.w034Listing(value), { shown: value, more: 0 });
