@@ -994,3 +994,46 @@ describe('project-context CLI: workspace and verb', () => {
     });
   });
 }
+
+// ─── #6896 (Phase 2c-1 of #6044): the state, phase and milestone write verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const state = require(path.join(libDir, 'state.cjs'));
+  const phase = require(path.join(libDir, 'phase.cjs'));
+  const milestone = require(path.join(libDir, 'milestone.cjs'));
+
+  const STATE_VERBS = [
+    'cmdStateLoad', 'cmdStateJson', 'cmdStateGet', 'cmdStateUpdate', 'cmdStatePatch', 'cmdStateAdvancePlan',
+    'cmdStateRecordMetric', 'cmdStateUpdateProgress', 'cmdStateAddDecision', 'cmdStateAddBlocker',
+    'cmdStateAddRoadmapEvolution', 'cmdStateResolveBlocker', 'cmdStateRecordSession', 'cmdStateSessionResume',
+    'cmdStateSessions', 'cmdStateBeginPhase', 'cmdSignalWaiting', 'cmdSignalResume', 'cmdStatePlannedPhase',
+    'cmdStateValidate', 'cmdStateSync', 'cmdStatePrune', 'cmdStateRebuild', 'cmdStateCompletePhase',
+    'cmdStateMilestoneSwitch',
+  ];
+  const PHASE_VERBS = [
+    'cmdPhaseMvpMode', 'cmdPhaseTddApplicable', 'cmdPhaseNextDecimal', 'cmdPhaseAdd', 'cmdPhaseAddBatch',
+    'cmdPhaseInsert', 'cmdPhaseRemove', 'cmdPhaseComplete', 'cmdPhaseUatPassed', 'cmdPhaseListPlans',
+  ];
+  const MILESTONE_VERBS = [
+    'cmdRequirementsMarkComplete', 'cmdRequirementsReadyIds', 'cmdRequirementsRevertPhase', 'cmdMilestoneComplete',
+    'cmdQuickArchive',
+  ];
+  const STRING_ROOT_VERBS = [
+    ...STATE_VERBS.map((v) => [v, state]),
+    ...PHASE_VERBS.map((v) => [v, phase]),
+    ...MILESTONE_VERBS.map((v) => [v, milestone]),
+  ];
+
+  describe('#6896 the state, phase and milestone write verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[verb](dir),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+  });
+}
