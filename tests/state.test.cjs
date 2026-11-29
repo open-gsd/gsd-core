@@ -75,6 +75,7 @@ function pipeTableCell(section, label) {
 // Phase 12 (#3310, ADR-3180 §8.4 rule 3): `cmdStateValidate`'s `warnings` are
 // now `Diagnostic[]` (S0NN codes), not bare strings, and `drift` is gone.
 const { SEVERITY } = require('../gsd-core/bin/lib/health-diagnostic-types.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 // #3468 matrix B8: distinguishes a controlled, structured CLI failure (an
 // `error()` call, which always emits plain text even under --json-errors —
 // see `#2979` in tests/cli-exit.test.cjs) from an uncaught internal crash
@@ -7503,7 +7504,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const raw = captureStdout(() => stateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     assert.strictEqual(output.valid, false, 'an unreadable directory must not validate cleanly');
     const s004 = findWarning(output, 'S004');
@@ -7526,7 +7527,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const output = JSON.parse(captureStdout(() => stateLib.cmdStateValidate(tmpDir, false)));
+    const output = JSON.parse(captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false)));
     assert.strictEqual(output.valid, false, 'an unreadable selected phase must not validate cleanly');
     const s004 = findWarning(output, 'S004');
     assert.ok(s004, 'S004 must fire when the selected phase directory itself is unreadable');
@@ -7564,7 +7565,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const raw = captureStdout(() => stateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     // Per-file swallow (#2245 audit) is unchanged: the other verification
     // file is still consulted, so its S006 diagnostic still fires, and the
@@ -7718,7 +7719,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     const freshStateLib = require(stateCjsPath);
 
-    const raw = captureStdout(() => freshStateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => freshStateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     assert.strictEqual(output.valid, true, 'a frontmatter-parse failure must not crash or fabricate a warning');
     assert.strictEqual(output.scope, SCOPE.UNREADABLE, 'a thrown extractFrontmatter must degrade scope, exactly like B6\'s phases-dir failure');
@@ -13708,7 +13709,7 @@ describe('bug #3489: state complete-phase must be idempotent', () => {
     });
     const freshStateLib = require(stateCjsPath);
 
-    const raw = captureStdout(() => freshStateLib.cmdStateCompletePhase(tmpDir, false, '03'));
+    const raw = captureStdout(() => freshStateLib.cmdStateCompletePhase(stubProjectContext(tmpDir), false, '03'));
     const output = JSON.parse(raw);
     assert.match(
       output.error || '',
@@ -17064,7 +17065,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     }
     const dir = makeTempPlanning(MID_FLIGHT_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // Current Plan must not have been reset to 1
       const currentPlan = stateExtractField(after, 'Current Plan');
@@ -17083,7 +17084,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     if (!cmdStateBeginPhase) return;
     const dir = makeTempPlanning(MID_FLIGHT_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // The rich stopped_at narrative must be preserved
       const stoppedAt = stateExtractField(after, 'stopped_at');
@@ -17102,7 +17103,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     if (!cmdStateBeginPhase) return;
     const dir = makeTempPlanning(PRE_EXECUTE_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // Normal path: Current Plan should become 1 (or stay 1)
       const currentPlan = stateExtractField(after, 'Current Plan');
@@ -17129,7 +17130,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     process.env.GSD_TEST_MODE = '1';
     process.env.GSD_NOW_MS = String(PINNED_MS);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       const lastActivity = stateExtractField(after, 'Last activity');
       assert.ok(
@@ -21243,7 +21244,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21265,7 +21266,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       writeState(tmpDir, '# Project State\n\n## Current Position\n\nPhase: 1\n');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21289,7 +21290,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21344,7 +21345,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21365,7 +21366,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'timeout', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'timeout', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21382,7 +21383,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'nonexistent blocker', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'nonexistent blocker', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21398,7 +21399,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const statePath = writeState(tmpDir, '# Project State\n\n### Blockers\n\n- Database Connection Timeout\n');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'database connection timeout', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'database connection timeout', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21432,7 +21433,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       // ExitError (v1: message 'process exit <code>' — the message itself is
       // NOT on the exception; asserted via the CLI-level tests above).
       assert.throws(
-        () => stateLib.cmdStateRecordSession(tmpDir, {}, false),
+        () => stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), {}, false),
         (err) => err && err.name === 'ExitError' && err.code === 1,
         'empty options must be rejected before any read or write',
       );
@@ -21459,7 +21460,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateRecordSession(tmpDir, { stopped_at: 'Phase 2 Plan 1 complete' }, false);
+        stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), { stopped_at: 'Phase 2 Plan 1 complete' }, false);
       });
 
       const out = JSON.parse(stdout);
@@ -21488,7 +21489,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateRecordSession(tmpDir, { stopped_at: 'Phase 3 Plan 1 complete' }, false);
+        stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), { stopped_at: 'Phase 3 Plan 1 complete' }, false);
       });
 
       const out = JSON.parse(stdout);
