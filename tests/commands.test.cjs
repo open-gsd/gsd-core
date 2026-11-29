@@ -6432,7 +6432,9 @@ describe('gsd-tools.cjs dispatch/help/skip-list parity (DEFECT.GENERATIVE-FIX, #
     const review = path.join(dir, '01-REVIEW.md');
     fs.mkdirSync(path.join(dir, 'gsd-review-lanes-abc123'));
     persistLaneEvidence(review, 'abc123', 'auto', 'block', dir);
-    const r = runNode([require('./helpers.cjs').TOOLS_PATH, 'lane-evidence-clear', review, '--keep-auto'], { env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir } });
+    const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+    const env = isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+    const r = runNode([require('./helpers.cjs').TOOLS_PATH, 'lane-evidence-clear', review, '--keep-auto'], { env });
     assert.strictEqual(r.exitCode, 0, r.stderr);
     assert.strictEqual(fs.existsSync(laneStatePath(review, dir)), true);
   });

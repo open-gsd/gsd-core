@@ -11,6 +11,7 @@ const path = require('node:path');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -232,7 +233,7 @@ describe('#5019 lane-evidence verbs', () => {
   test('CLI parity: gsd-tools lane-evidence-persist/read/clear equal the direct calls', (t) => {
     const sb = sandbox(t);
     const d = sb.lane('abc123');
-    const env = { ...process.env, TMPDIR: sb.tmp, TEMP: sb.tmp, TMP: sb.tmp };
+    const env = isolatedEnv({ home: sb.dir, override: { TMPDIR: sb.tmp, TEMP: sb.tmp, TMP: sb.tmp } });
     const run = (args, input) => runNode([GSD_TOOLS, ...args], { env, ...(input !== undefined && { input }) });
     assert.strictEqual(run(['lane-evidence-persist', sb.review, 'abc123', 'auto'], BLOCK).exitCode, 0);
     assert.strictEqual(fs.readFileSync(sb.state, 'utf8'), `abc123\nauto\n${BLOCK}`);
