@@ -731,6 +731,19 @@ function buildStateJsonTracked(cwd: string, timeout: number = PLANNING_TRACKED_G
   }
 }
 
+/**
+ * Publish paths whose removal from the index is staged (#5505): what a migration that stopped after `git rm --cached`
+ * leaves behind. Listed beside `buildStateJsonTracked` so both read the one pathspec list. A listing git cannot answer is empty.
+ */
+function listStagedStateJsonRemovals(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): string[] {
+  try {
+    const r = execGit(['diff', '--cached', '--name-only', '-z', '--diff-filter=D', '--relative', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
+    return r.exitCode === 0 ? r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)) : [];
+  } catch {
+    return [];
+  }
+}
+
 // ─── Phase 11 (#3309) "Rule table organization" builders ────────────────────
 // Each relocates (not reinvents) an existing `verify.cts` derivation. See the
 // design doc's "Rule table organization" table for the exact source lines.
@@ -1424,6 +1437,7 @@ function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): P
 export = {
   buildPlanningSnapshot,
   buildStateJsonTracked,
+  listStagedStateJsonRemovals,
   worstScope,
   countLines,
 };

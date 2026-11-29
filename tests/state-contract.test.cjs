@@ -1277,11 +1277,11 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     // the documented ceiling (docs/features/machine-readable-state-contract-planningstatejson.md): a fixture with no
     // upstream and no STATE.md head spawns fewer, so the budget is an upper bound
-    const GIT_CALL_BUDGET = 8;
+    const GIT_CALL_BUDGET = 9;
     assert.ok(gitCalls <= GIT_CALL_BUDGET, `${gitCalls} git calls: ${JSON.stringify(calls.map(({ args }) => args.join(' ')))}`);
-    // the calls this change adds to every boundary command (the ignore probes, the exclude rev-parse and the tracked-copy
-    // listing) are bounded by an explicit timeout
-    const added = calls.filter(({ args }) => args.includes('check-ignore') || args.includes('info/exclude') || args.includes('ls-files'));
+    // the calls this change adds to every boundary command (the ignore probes, the exclude rev-parse, the tracked-copy
+    // listing and the staged-removal listing) are bounded by an explicit timeout
+    const added = calls.filter(({ args }) => args.includes('check-ignore') || args.includes('info/exclude') || args.includes('ls-files') || args.includes('--diff-filter=D'));
     assert.ok(added.length >= 2);
     assert.ok(added.every(({ timeout }) => timeout > 0 && timeout <= GIT_PROBE_TIMEOUT_MS), JSON.stringify(added));
   });
@@ -1560,6 +1560,32 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         assert.ok(committed.includes('.planning/STATE.md'));
       });
     }
+
+    // One index.lock fails both the `add` and the rollback `reset`: the removal stays staged and nothing is tracked, so the
+    // retry must not depend on the tracked listing. A new rule file (untracked, only our line) and a tracked one both finish.
+    for (const [label, ruleText] of [['aNewRuleFile', undefined], ['aTrackedRuleFile', 'scratch/\n']]) {
+      test(`aFailedStagingAndAFailedRollbackAreFinishedByTheNextBoundary:${label}`, (t) => {
+        const tmpDir = trackedProject(t, ruleText);
+        let locked = true;
+        interceptGit(t, (args) => (locked && args.includes('--literal-pathspecs') && (args.includes('add') || args.includes('reset'))
+          ? { status: 1, stdout: '', stderr: 'fatal: Unable to create index.lock', signal: null, pid: 0, output: [null, '', ''] }
+          : undefined));
+        publishStateContract(tmpDir);
+        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim(), '.planning/state.json', 'only the removal is staged');
+        assert.ok(fs.readFileSync(rulePathOf(tmpDir), 'utf8').includes('/state.json\n'), 'the rule is written');
+        locked = false;
+        publishStateContract(tmpDir);
+        assert.deepStrictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim().split('\n'), ['.planning/.gitignore', '.planning/state.json']);
+      });
+    }
+
+    test('aUsersOwnStagedRemovalOfTheCopyIsLeftAlone', (t) => {
+      const tmpDir = trackedProject(t);
+      git(tmpDir, 'rm', '--cached', '-q', '--', '.planning/state.json');
+      publishStateContract(tmpDir);
+      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim(), '.planning/state.json');
+      assert.ok(!fs.existsSync(rulePathOf(tmpDir)), 'no rule file is written for their removal');
+    });
 
     test('aFailedStagingRollsTheRemovalBackSoTheNextBoundaryRetries', (t) => {
       const tmpDir = trackedProject(t);
