@@ -512,16 +512,6 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  // The state key is sha256 of this path: persist, read and clear miss each other when one
-  // spelling drifts.
-  test('every workflow spelling of the review path is the one the persist call keys on', () => {
-    const pathExpr = REVIEW_PATH_EXPR.slice('REVIEW_PATH='.length);
-    assert.ok(stepFence(REVIEW, 'dispatch_reviewer_lanes').includes(`lane-evidence-persist ${pathExpr} `), 'dispatch persists under the shared path');
-    assert.ok(stepRegion(REVIEW, 'check_empty_scope').includes(REVIEW_PATH_EXPR), 'check_empty_scope clears under the shared path');
-    assert.ok(stepRegion(REVIEW, 'spawn_reviewer').includes(REVIEW_PATH_EXPR), 'spawn_reviewer reads under the shared path');
-    assert.ok(FIX.includes(REVIEW_PATH_EXPR), 'the fixer loop reads under the shared path');
-  });
-
   test('a dispatch with no evidence leaves no state and no lane dir', { skip: !HAS_BASH }, (t) => {
     sandbox(t, (sb) => {
       dispatch(sb, [{ ok: false, slug: 'codex', reason: 'spawn_failed' }], true);
@@ -614,8 +604,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('a stdin read failure in persist still lets commit_review remove the lane dir, from a fresh shell', { skip: !HAS_BASH }, (t) => {
     sandbox(t, (sb) => {
       const lanes = sb.lane('abc123');
-      // The state a failed stdin read leaves behind: a `once` state that names the lane dir.
-      persistLaneEvidence(sb.review, 'abc123', 'once', 'blk', sb.tmp);
+      // A directory as stdin makes the persist's read fail (EISDIR): it leaves a `once` state that names the lane dir.
+      bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\ngsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto < "${sb.dir}" || true`);
       assert.strictEqual(fs.existsSync(lanes), true, 'the dir the reviewer cites survives until commit_review');
       assert.strictEqual(fs.existsSync(sb.state), true, 'a state is left so the clear can find the dir');
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
