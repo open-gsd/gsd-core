@@ -55,7 +55,6 @@ const {
   createTempDir, createTempGitProject, cleanup, TOOLS_PATH, runGsdTools,
 } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const WORKFLOW_PATH = path.join(ROOT, 'gsd-core', 'workflows', 'code-review-fix.md');
@@ -1061,7 +1060,7 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
   }
 
   for (const rel of FIXER_COPIES) {
-    describe(rel, { skip: !HAS_BASH }, () => {
+    describe(rel, { skip: BASH_SKIP }, () => {
       test('from a linked worktree, the fixes land on $branch and the main checkout is untouched', () => {
         const f = fixture();
         try {
