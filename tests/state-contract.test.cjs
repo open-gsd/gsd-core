@@ -67,6 +67,8 @@ const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-va
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
+// The paths the newest commit carries.
+const committedPaths = (tmpDir) => git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -479,7 +481,6 @@ describe('state.json never dirties the tree (#5505)', () => {
     const c = runGsdTools(['commit', 'docs: final', ...files], tmpDir);
     assert.ok(c.success, `final commit must succeed: ${c.error}`);
   };
-  const committedPaths = (tmpDir) => git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
   const BEGIN = ['state', 'begin-phase', '--phase', '2', '--name', 'Hardening', '--plans', '2'];
   const STATE_MD = '# Project State\n\n**Current Phase:** 2\n**Current Phase Name:** Hardening\n**Total Phases:** 3\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n**Status:** Ready to plan\n**Last Activity:** 2024-01-01\n';
 
@@ -860,6 +861,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   const SPELLINGS = [
     ['an empty path segment', (p) => p.replace('/state.json', '//state.json')],
     ['a leading dot segment', (p) => `./${p}`],
+    ['a trailing slash', (p) => `${p}/`],
     ['a parent segment', (p) => p.replace('/state.json', `/../${path.basename(path.dirname(p))}/state.json`)],
     ['an absolute path', (p, tmpDir) => path.join(fs.realpathSync.native(tmpDir), p)],
     // null: the host forbids symlinks (unprivileged Windows raises EPERM); the test skips.
@@ -972,6 +974,15 @@ describe('state.json never dirties the tree (#5505)', () => {
     const out = JSON.parse(runGsdTools(['commit', 'docs: empty', '--files', '', `${rel}/STATE.md`], tmpDir).output);
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'staging_failed');
+    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
+  });
+
+  test('commit --files with a bare slash is refused as outside the worktree and stages nothing', (t) => {
+    const { tmpDir, rel } = boundary(t);
+    fs.appendFileSync(path.join(tmpDir, rel, 'STATE.md'), '\nedited\n');
+    const c = runGsdTools(['commit', 'docs: slash', '--files', '/', `${rel}/STATE.md`], tmpDir);
+    assert.strictEqual(c.success, false);
+    assert.match(c.error, /\/ is outside the worktree/);
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
   });
 
@@ -1482,6 +1493,12 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
   // nothing; the control in the same test clears the one cause and shows the migration then runs.
   describe('migrationRefusals', () => {
     const rulePathOf = (cwd) => path.join(planningDirOf(cwd), '.gitignore');
+    // The user's scoped final commit of STATE.md alone; returns the paths it carried.
+    const commitStateMd = (tmpDir) => {
+      const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
+      assert.ok(c.success, `final commit must succeed: ${c.error}`);
+      return committedPaths(tmpDir);
+    };
     const isTracked = (cwd) => /^H \.planning\/state\.json$/m.test(git(cwd, 'ls-files', '-v', '--', '.planning/state.json'));
     /** A project whose state.json (and, when given, `.gitignore`) is committed. */
     function trackedProject(t, ruleText) {
@@ -1678,7 +1695,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       git(tmpDir, 'commit', '-q', '-m', 'user edit');
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir));
-      assert.match(git(tmpDir, '-c', 'color.ui=false', 'diff', '--no-ext-diff', '--no-textconv', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
+      assert.match(git(tmpDir, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
     });
 
     test('aRuleFileWithTheUsersOwnEditIsNotStagedUnderADiffAttribute', (t) => {
@@ -1741,9 +1758,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'x\n');
         publishStateContract(tmpDir);
         assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', '.planning/.gitignore') !== '', migrates);
-        const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
-        assert.ok(c.success, `final commit must succeed: ${c.error}`);
-        const committed = git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+        const committed = commitStateMd(tmpDir);
         assert.strictEqual(committed.includes('.planning/.gitignore'), migrates);
         assert.ok(committed.includes('.planning/STATE.md'));
       });
@@ -1758,10 +1773,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(tmpDir);
       fs.writeFileSync(rulePathOf(tmpDir), 'scratcx\n/state.json\n');
       git(tmpDir, 'add', '.planning/.gitignore');
-      const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
-      assert.ok(c.success, `final commit must succeed: ${c.error}`);
-      const committed = git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
-      assert.deepStrictEqual(committed, ['.planning/STATE.md']);
+      assert.deepStrictEqual(commitStateMd(tmpDir), ['.planning/STATE.md']);
     });
 
     // A diff git cannot answer is an edit we cannot rule out: the gate must refuse, not migrate over it.
