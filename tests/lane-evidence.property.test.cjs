@@ -83,6 +83,8 @@ describe('#5019 lane-evidence grammar (property)', () => {
       const key = laneStatePath(base, '/t');
       assert.strictEqual(laneStatePath(`/p/./${segs.join('//')}/./01-REVIEW.md`, '/t'), key);
       assert.notStrictEqual(laneStatePath(`/p/${segs.join('/')}/${other}x-REVIEW.md`, '/t'), key);
+      // Same basename under another parent: the key hashes the whole path, not the basename.
+      assert.notStrictEqual(laneStatePath(`/q/${segs.join('/')}/01-REVIEW.md`, '/t'), key);
       return true;
     }), runs);
   });
