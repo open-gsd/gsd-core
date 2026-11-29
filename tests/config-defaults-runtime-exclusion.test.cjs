@@ -183,7 +183,12 @@ describe('#5329 — shared omit must not become explicit project model intent', 
     });
   }
 
-  test('the install runtime marker determines shared omit with hermetic in-process defaults', (t) => {
+  // GSD_TEST_CLI_MODE=process spawns the CLI, and a spawned child never sees the
+  // install-marker seam this process sets, so the marker rows cannot run there.
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process install-marker seam cannot reach';
+
+  test('the install runtime marker determines shared omit with hermetic in-process defaults', { skip: spawnsTheCli }, (t) => {
     useProcessEnv(t, null);
     fs.writeFileSync(path.join(store, '.gsd', 'defaults.json'), JSON.stringify({
       resolve_model_ids: 'omit', model_profile: 'balanced',
@@ -204,7 +209,7 @@ describe('#5329 — shared omit must not become explicit project model intent', 
   for (const runtime of KNOWN_RUNTIMES) {
     for (const profile of ['balanced', 'inherit']) {
       for (const rung of ['environment', 'choice', 'marker']) {
-        test(`${runtime} ${profile} ${rung}: known and unknown agent resolution survive seeding`, (t) => {
+        test(`${runtime} ${profile} ${rung}: known and unknown agent resolution survive seeding`, { skip: rung === 'marker' && spawnsTheCli }, (t) => {
           useProcessEnv(t, null);
           const defaults = { resolve_model_ids: 'omit', model_profile: profile };
           const choices = {};
@@ -292,20 +297,24 @@ describe('#5329 — shared omit must not become explicit project model intent', 
   test('seeding preserves every explicit JSON choice and excludes only exact shared omit', async () => {
     await fc.assert(fc.property(
       fc.oneof(fc.constantFrom('omit', 'OMIT', ' omit', 'omit ', '', true, false, null, 0, [], {}), fc.jsonValue()),
-      fc.jsonValue(), fc.boolean(),
+      // A null choice is left unchosen (config-set's clear), and -0 is stored as
+      // JSON 0: both are drawn on purpose and modelled by the oracle below.
+      fc.oneof(fc.constantFrom(null, -0, [-0]), fc.jsonValue()), fc.boolean(),
       (sharedValue, choiceValue, explicit) => {
         const cwd = path.join(root, `property-${iteration++}`);
         fs.mkdirSync(cwd);
         const defaults = { resolve_model_ids: sharedValue, model_profile: 'budget', runtime: 'codex' };
         const choices = explicit ? { resolve_model_ids: choiceValue } : {};
         const config = seed(defaults, 'config-new-project', choices, cwd);
-        assert.equal(Object.hasOwn(config, 'resolve_model_ids'), explicit || sharedValue !== 'omit');
+        const chosen = explicit && choiceValue !== null;
+        assert.equal(Object.hasOwn(config, 'resolve_model_ids'), chosen || sharedValue !== 'omit');
         if (Object.hasOwn(config, 'resolve_model_ids')) {
-          assert.deepEqual(config.resolve_model_ids, explicit ? choiceValue : sharedValue);
+          // The project file stores JSON, so compare with the value's JSON form.
+          assert.deepEqual(config.resolve_model_ids, JSON.parse(JSON.stringify(chosen ? choiceValue : sharedValue)));
         }
         assert.equal(config.model_profile, 'budget');
         assert.equal(Object.hasOwn(config, 'runtime'), false);
-        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(store, '.gsd', 'defaults.json'), 'utf8')), defaults);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(store, '.gsd', 'defaults.json'), 'utf8')), JSON.parse(JSON.stringify(defaults)));
       },
     // Fixed cases above own the sentinel matrix. Forty isolated CLI runs retain
     // seeded arbitrary-JSON coverage without multiplying every platform lane by
