@@ -21,18 +21,22 @@ const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // Same gate the shipped fences carry everywhere in this suite: bash is not assumed on win32.
 const HAS_BASH = process.platform !== 'win32';
+const { skipUnless } = require('./helpers/bash-probe.cjs');
+// The lane-evidence fences run documented bash blocks: announce a skip, fail under CI.
+const SKIP_BASH_BLOCK = skipUnless('bash', 'node');
 
 const lines = require('./helpers/lines.cjs');
 const { stepFence, stepRegion } = lines;
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
 const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
-const { createTempDir, createTempGitProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const {
+  createTempDir, createTempGitProject, cleanup, TOOLS_PATH, runGsdToolsCaptured,
+} = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 const WORKFLOW_PATH = path.join(ROOT, 'gsd-core', 'workflows', 'code-review-fix.md');
 
 // ---------------------------------------------------------------------------
@@ -374,7 +378,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // snippet, which must fail loudly here instead of running a truncated fence.
   const bash = (script, env) => {
     // the launcher's resolved gsd_run, pointed at this tree
-    script = `gsd_run() { node "${GSD_TOOLS}" "$@"; }\n${script}`;
+    script = `gsd_run() { ${JSON.stringify(process.execPath)} ${JSON.stringify(TOOLS_PATH)} "$@"; }\n${script}`;
     // Run from a file, not `bash -c`: the dispatch fence outgrows the Windows command-line limit
     // (~8K).
     const dir = createTempDir('lane-bash-');
@@ -405,7 +409,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // LANE_RUN_DIR, so it owns persisting them.
   const dispatch = (sb, results, auto = false) => bash([
     `${envOf(sb)}${auto ? '; FIX_AUTO=true' : ''}; REPO_ROOT="${sb.dir}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(a.ts)`,
-    'real_gsd_run() { node "' + GSD_TOOLS + '" "$@"; }',
+    'real_gsd_run() { ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(TOOLS_PATH) + ' "$@"; }',
     'gsd_run() { if [ "$1" = "review-lane" ] && [ "$2" = "dispatch-step" ]; then cat >/dev/null; printf "%s" "$GSD_DISPATCH_JSON"; else real_gsd_run "$@"; fi; }',
     'set -- --codex', stepFence(REVIEW, 'dispatch_reviewer_lanes'),
     'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"'].join('\n'), { GSD_DISPATCH_JSON: JSON.stringify({ ok: true, selection: {}, results }) });
@@ -427,7 +431,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   };
 
   for (const [name, snippet] of Object.entries(REMOVALS)) {
-    test(`${name}: removal deletes a valid lane dir + state, never anything else`, { skip: !HAS_BASH }, (t) => {
+    test(`${name}: removal deletes a valid lane dir + state, never anything else`, { skip: SKIP_BASH_BLOCK }, (t) => {
       const run = (sb, content) => {
         fs.writeFileSync(sb.state, content);
         bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
@@ -460,7 +464,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   }
 
-  test('loop read: block only for a fresh state whose suffix names a real lane dir', { skip: !HAS_BASH }, (t) => {
+  test('loop read: block only for a fresh state whose suffix names a real lane dir', { skip: SKIP_BASH_BLOCK }, (t) => {
     const read = readSnippet();
     sandbox(t, (sb) => {
       fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123'));
@@ -474,7 +478,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('the evidence block round-trips dispatch to the re-review read, and the cited lane file survives', { skip: !HAS_BASH }, (t) => {
+  test('the evidence block round-trips dispatch to the re-review read, and the cited lane file survives', { skip: SKIP_BASH_BLOCK }, (t) => {
     // The re-review prompt template, run through bash so the block's place in it is executed,
     // not grepped. The reviewer agent that consumes the prompt is not run here: the test ends at
     // the assembled prompt.
@@ -511,14 +515,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('a dispatch with no evidence leaves no state and no lane dir', { skip: !HAS_BASH }, (t) => {
+  test('a dispatch with no evidence leaves no state and no lane dir', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
       dispatch(sb, [{ ok: false, slug: 'codex', reason: 'spawn_failed' }], true);
       assert.deepStrictEqual([laneDirs(sb), states(sb)], [[], []], 'no evidence: nothing for the fixer loop to read, so nothing is kept');
     });
   });
 
-  test('the initialize step derives FIX_AUTO=true from --auto and false without it', { skip: !HAS_BASH }, () => {
+  test('the initialize step derives FIX_AUTO=true from --auto and false without it', { skip: SKIP_BASH_BLOCK }, () => {
     // `dispatch` presets FIX_AUTO; this is the one test that runs the derivation the persist
     // fence depends on
     const derive = (flag) => bash([`export GSD_LIB_DIR="${path.join(ROOT, 'gsd-core', 'bin', 'lib')}"; set -- 1${flag}`,
@@ -527,7 +531,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.deepStrictEqual([derive(' --auto'), derive('')], ['true', 'false']);
   });
 
-  test('commit_review keeps the persisted evidence only for --auto with a valid REVIEW.md, from a fresh shell', { skip: !HAS_BASH }, (t) => {
+  test('commit_review keeps the persisted evidence only for --auto with a valid REVIEW.md, from a fresh shell', { skip: SKIP_BASH_BLOCK }, (t) => {
     const fence = stepFence(REVIEW, 'commit_review');
     const drive = (auto, reviewText) => sandbox(t, (sb) => {
       const lanes = path.join(sb.tmp, 'gsd-review-lanes-abc123'); fs.mkdirSync(lanes);
@@ -547,7 +551,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.deepStrictEqual(drive(true, null), { state: false, lanes: false }, 'missing REVIEW.md');
   });
 
-  test('check_review_exists removes the lane evidence before it exits 1', { skip: !HAS_BASH }, (t) => {
+  test('check_review_exists removes the lane evidence before it exits 1', { skip: SKIP_BASH_BLOCK }, (t) => {
     const fence = lines(stepRegion(FIX, 'check_review_exists'), 'if [ ! -f', 'exit 1') + '\nfi';
     sandbox(t, (sb) => {
       const d = path.join(sb.tmp, 'gsd-review-lanes-abc123'); fs.mkdirSync(d);
@@ -558,7 +562,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('the lane dir the dispatch fence makes is the one lane-evidence-clear removes', { skip: !HAS_BASH }, (t) => {
+  test('the lane dir the dispatch fence makes is the one lane-evidence-clear removes', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
       const cited = path.join(sb.dir, 'gsd-review-x.md'); fs.writeFileSync(cited, 'lane-only finding');
       dispatch(sb, [{ ok: true, slug: 'codex', reviewPath: cited }], true);
@@ -568,7 +572,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('a run without --fix --auto persists nothing and keeps its single removal in commit_review', { skip: !HAS_BASH }, (t) => {
+  test('a run without --fix --auto persists nothing and keeps its single removal in commit_review', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
       const cited = path.join(sb.dir, 'gsd-review-x.md'); fs.writeFileSync(cited, 'lane-only finding');
       dispatch(sb, [{ ok: true, slug: 'codex', reviewPath: cited }], false);
@@ -589,7 +593,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('the reviewer-failure fence clears the REVIEW_PATH it is given', { skip: !HAS_BASH }, (t) => {
+  test('the reviewer-failure fence clears the REVIEW_PATH it is given', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
       const sentinel = path.join(sb.dir, 'other-REVIEW.md');
       const lanes = sb.lane('abc123');
@@ -600,7 +604,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('a stdin read failure in persist still lets commit_review remove the lane dir, from a fresh shell', { skip: !HAS_BASH }, (t) => {
+  test('a stdin read failure in persist still lets commit_review remove the lane dir, from a fresh shell', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
       const lanes = sb.lane('abc123');
       // A directory as stdin makes the persist's read fail (EISDIR):
@@ -613,7 +617,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('a failed state write in persist still lets commit_review remove the lane dir it was given', { skip: !HAS_BASH }, (t) => {
+  test('a failed state write in persist still lets commit_review remove the lane dir it was given', { skip: SKIP_BASH_BLOCK }, (t) => {
     const fence = stepFence(REVIEW, 'commit_review');
     const drive = (reviewText) => sandbox(t, (sb) => {
       const lanes = sb.lane('abc123');
@@ -631,14 +635,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const env = hermeticTmp(dir);
-    const noArg = runNode([GSD_TOOLS, 'lane-evidence-clear'], { env: { ...env, GSD_JSON_ERRORS: '1' } });
+    const noArg = runGsdToolsCaptured(['lane-evidence-clear'], dir, { ...env, GSD_JSON_ERRORS: '1' });
     assert.notStrictEqual(noArg.exitCode, 0);
     assert.strictEqual(JSON.parse(noArg.stderr).reason, 'usage');
-    const none = runNode([GSD_TOOLS, 'lane-evidence-clear', path.join(dir, '01-REVIEW.md')], { env });
+    const none = runGsdToolsCaptured(['lane-evidence-clear', path.join(dir, '01-REVIEW.md')], dir, env);
     assert.strictEqual(none.exitCode, 0);
   });
 
-  // Hostile argv reaches the verb as opaque data (runNode: no shell): each must exit cleanly,
+  // Hostile argv reaches the verb as opaque data (no shell sits between the test and the verb): each must exit cleanly,
   // never leak a stack.
   test('lane-evidence verbs: empty, whitespace, shell-metacharacter and flag-shaped argv fail soft', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
@@ -658,7 +662,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     // flag shapes: a repeated flag and malformed `--flag=value` assignments
     for (const flag of [['--keep-auto', '--keep-auto'], ['--keep-auto='], ['--keep-auto==1']]) argvs.push(['lane-evidence-clear', review, ...flag]);
     for (const argv of argvs) {
-      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env });
+      const r = runGsdToolsCaptured(argv, dir, env);
       // a failure is the typed usage error (a stack trace would not parse as one)
       assert.ok(r.exitCode === 0 || JSON.parse(r.stderr).reason === 'usage', `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
     }
@@ -676,11 +680,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       ['lane-evidence-persist', review, 'abc123', 'auto', 'x'],
     ];
     for (const argv of cases) {
-      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env: { ...env, GSD_JSON_ERRORS: '1' } });
+      const r = runGsdToolsCaptured(argv, dir, { ...env, GSD_JSON_ERRORS: '1' });
       assert.notStrictEqual(r.exitCode, 0, JSON.stringify(argv));
       assert.strictEqual(JSON.parse(r.stderr).reason, 'usage', JSON.stringify(argv));
     }
-    assert.strictEqual(runNode([GSD_TOOLS, 'lane-evidence-clear', review, '--keep-auto'], { cwd: dir, env }).exitCode, 0);
+    assert.strictEqual(runGsdToolsCaptured(['lane-evidence-clear', review, '--keep-auto'], dir, env).exitCode, 0);
   });
 });
 
