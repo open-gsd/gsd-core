@@ -61,7 +61,8 @@ const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { loadConfig, isGitIgnored, loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
 const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
-const { buildStateJsonTracked } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
+const { buildStateJsonTracked, buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
+const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 
@@ -469,6 +470,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(Array.isArray(warnings), output);
     return warnings.find((w) => w.code === 'W034');
   };
+  // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
+  const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(cwd))[0].remedy.args;
   const BEGIN = ['state', 'begin-phase', '--phase', '2', '--name', 'Hardening', '--plans', '2'];
   const STATE_MD = '# Project State\n\n**Current Phase:** 2\n**Current Phase Name:** Hardening\n**Total Phases:** 3\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n**Status:** Ready to plan\n**Last Activity:** 2024-01-01\n';
 
@@ -801,7 +804,9 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.match(git(tmpDir, 'status', '--porcelain', '--', p), /M .*state\.json/, 'the boundary left the tracked copy modified');
     const warning = w034(tmpDir);
     assert.ok(warning, 'validate health must report W034');
-    assert.ok(warning.fix.includes(`\`git --literal-pathspecs rm --cached --ignore-unmatch -- ${p}\``), warning.fix);
+    const args = w034Remedy(tmpDir);
+    assert.deepStrictEqual(args.paths, [p]);
+    assert.strictEqual(args.untrack, `git --literal-pathspecs rm --cached --ignore-unmatch -- ${p}`);
 
     const fresh = boundary(t, { wsName: 'ws1' });
     assert.ok(fs.existsSync(path.join(fresh.tmpDir, p)), 'excluded copy is present');
@@ -819,8 +824,10 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'commit', '-q', '-m', 'seed');
     const warning = w034(sub);
     assert.ok(warning, 'validate health must report W034');
-    assert.ok(warning.fix.includes('From the project directory'), warning.fix);
-    assert.ok(warning.fix.includes('-- .planning/state.json`'), warning.fix);
+    // paths are relative to the project directory, not the repo root: that is what the "from the project directory" advice rests on
+    const args = w034Remedy(sub);
+    assert.deepStrictEqual(args.paths, ['.planning/state.json']);
+    assert.strictEqual(args.untrack, 'git --literal-pathspecs rm --cached --ignore-unmatch -- .planning/state.json');
   });
 
   test('commit --files on an untracked, ignored state.json skips it and still commits the rest', (t) => {
@@ -1586,6 +1593,37 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         assert.ok(committed.includes('.planning/STATE.md'));
       });
     }
+
+    // The last line has no newline, so the migration's append shows as that line removed and added. A user's rewrite of
+    // that same line, staged after the migration, is an edit: the carry must leave the rule file out (the control above,
+    // aFinalLineWithoutNewline, is the same shape with identical text, and does carry it).
+    test('aRewriteOfTheUnterminatedLastLineIsNotCarried', (t) => {
+      const tmpDir = trackedProject(t, 'scratch');
+      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'x\n');
+      publishStateContract(tmpDir);
+      fs.writeFileSync(rulePathOf(tmpDir), 'scratcx\n/state.json\n');
+      git(tmpDir, 'add', '.planning/.gitignore');
+      const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
+      assert.ok(c.success, `final commit must succeed: ${c.error}`);
+      const committed = git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+      assert.deepStrictEqual(committed, ['.planning/STATE.md']);
+    });
+
+    // A diff git cannot answer is an edit we cannot rule out: the gate must refuse, not migrate over it.
+    test('aRuleFileDiffThatFailsKeepsTheCopyTracked', (t) => {
+      const tmpDir = trackedProject(t, 'scratch/\n');
+      let failDiff = true;
+      interceptGit(t, (args) => (failDiff && args.includes('--literal-pathspecs') && args.includes('diff')
+        ? { status: 1, stdout: '', stderr: 'fatal: bad object', signal: null, pid: 0, output: [null, '', ''] }
+        : undefined));
+      publishStateContract(tmpDir);
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+      // control: once git answers, the migration runs
+      failDiff = false;
+      publishStateContract(tmpDir);
+      assert.ok(!isTracked(tmpDir));
+    });
 
     // One index.lock fails both the `add` and the rollback `reset`: the removal stays staged and nothing is tracked, so the
     // retry must not depend on the tracked listing. A new rule file (untracked, only our line) and a tracked one both finish.
