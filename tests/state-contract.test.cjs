@@ -1508,6 +1508,23 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), '/state.json\n');
     });
 
+    test('aCopyThatStaysTrackedSpendsThePerCopyProbesAtEveryBoundaryAndTheDocsSayIt', (t) => {
+      const tmpDir = trackedProject(t, '# mine\n');
+      fs.writeFileSync(rulePathOf(tmpDir), '# mine\n# edited\n'); // the user's uncommitted edit keeps the copy tracked
+      const calls = [];
+      interceptGit(t, (args) => { calls.push(args.join(' ')); });
+      for (let boundary = 0; boundary < 2; boundary++) {
+        const before = calls.length;
+        publishStateContract(tmpDir);
+        const spent = calls.slice(before);
+        assert.ok(spent.some((c) => c.includes('show :./')), `git show at boundary ${boundary}: ${spent}`);
+        assert.ok(spent.some((c) => c.includes(' diff ') && c.includes('.gitignore')), `rule-file git diff at boundary ${boundary}: ${spent}`);
+      }
+      assert.ok(isTracked(tmpDir));
+      const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'features', 'machine-readable-state-contract-planningstatejson.md'), 'utf8');
+      assert.match(doc, /Each tracked copy also costs a `git show :\.\/<rule file>`, the rule file's `git diff` and a `git check-ignore -v`, beyond the nine; these repeat at every boundary while the copy stays tracked/);
+    });
+
     for (const [label, delta, migrates] of [['limit-1', -1, true], ['limit', 0, true], ['limit+1', 1, false]]) {
       test(`aRuleFileOverTheConfigByteCapIsNeverRead:${label}`, (t) => {
         const body = `${'#'.repeat(CONFIG_MAX_BYTES + delta - 1)}\n`;
