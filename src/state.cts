@@ -6250,7 +6250,7 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
       ?? parseProseLastActivityField(bodyLastActivityRaw).description;
 
     const unchanged = (v: string | null): { pre: string | null; post: string | null } => ({ pre: v, post: v });
-    const ctx = {
+    const transitionCtx = {
       postFm: built,
       snapshot: existingFm,
       resync: true,
@@ -6272,7 +6272,7 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
     // not merely an addition of one more name to the literal.
     for (const field of stateTransitionMod.getPreserveWhenUnchangedFields()) {
       const cls = stateTransitionMod.getFieldClassification(field);
-      if (cls) stateTransitionMod.applyPreserveWhenUnchanged(field, cls, ctx);
+      if (cls) stateTransitionMod.applyPreserveWhenUnchanged(field, cls, transitionCtx);
     }
   }
   // Preserve curated cross-milestone aggregates when local disk scanning sees

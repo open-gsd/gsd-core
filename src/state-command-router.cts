@@ -2,12 +2,9 @@
  * Manifest-backed state subcommand router.
  * Keeps gsd-tools.cjs thin while preserving existing command semantics.
  *
- * Phase 5.1: handlers that have SDK equivalents are dispatched via
- * executeForCjs (the sync bridge). CJS fallback is retained for:
- * - complete-phase: no SDK counterpart.
- * - Any command when GSD_WORKSTREAM is active (GSDTransport forces subprocess
- *   for workstream requests; subprocess is disabled in the sync bridge worker).
- * - Any command when the SDK is not available (build not present).
+ * Every subcommand runs the `state.*` handlers directly (no SDK bridge remains in this router). #6896
+ * (ADR-4908 section 3): each handler takes the resolved ProjectContext, which the router receives as `ctx` and
+ * forwards untouched.
  *
  * ADR-457 build-at-publish: the hand-written bin/lib/state-command-router.cjs
  * collapsed to a TypeScript source of truth. Behaviour is preserved byte-for-behaviour

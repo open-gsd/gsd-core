@@ -53,21 +53,22 @@ function makePhase(overrides = {}) {
 // ─── 1. Adapter translation — CLI args → handler calls ───────────────────────
 
 describe('phase-command-router — CLI arg translation (CJS path)', () => {
-  test('routes phase mvp-mode: passes cwd, args.slice(2), raw to handler', () => {
+  test('routes phase mvp-mode: passes ctx, args.slice(2), raw to handler', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseMvpMode: (cwd, slicedArgs, raw) => calls.push({ cwd, slicedArgs, raw }),
+      cmdPhaseMvpMode: (ctx, slicedArgs, raw) => calls.push({ ctx, slicedArgs, raw }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'mvp-mode', '--enable'], cwd: '/proj', raw: false, error: (m) => { throw new Error(m); } });
+    const ctx = { sentinel: 'resolved-context' };
+    routePhaseCommand({ phase, args: ['phase', 'mvp-mode', '--enable'], cwd: '/proj', raw: false, ctx, error: (m) => { throw new Error(m); } });
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].cwd, '/proj');
+    assert.equal(calls[0].ctx, ctx);
     assert.deepEqual(calls[0].slicedArgs, ['--enable']);
     assert.equal(calls[0].raw, false);
   });
 
-  test('routes phase next-decimal: passes cwd, args[2], raw to handler', () => {
+  test('routes phase next-decimal: passes ctx, args[2], raw to handler', () => {
     const calls = [];
     const phase = makePhase({
       cmdPhaseNextDecimal: (cwd, label, raw) => calls.push({ cwd, label, raw }),
@@ -136,7 +137,7 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
     assert.deepEqual(calls[0].descriptions, ['A', 'B']);
   });
 
-  test('routes phase insert: passes cwd, phaseNum, trailing joined, raw', () => {
+  test('routes phase insert: passes ctx, phaseNum, trailing joined, raw', () => {
     const calls = [];
     const phase = makePhase({
       cmdPhaseInsert: (cwd, phaseNum, desc, raw) => calls.push({ cwd, phaseNum, desc, raw }),
@@ -148,7 +149,7 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
     assert.equal(calls[0].desc, 'New phase');
   });
 
-  test('routes phase remove: passes cwd, phaseNum, force:false, raw', () => {
+  test('routes phase remove: passes ctx, phaseNum, force:false, raw', () => {
     const calls = [];
     const phase = makePhase({
       cmdPhaseRemove: (cwd, phaseNum, opts, raw) => calls.push({ cwd, phaseNum, opts, raw }),
@@ -171,7 +172,7 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
     assert.deepEqual(calls[0].opts, { force: true });
   });
 
-  test('routes phase complete: passes cwd, args[2], raw', () => {
+  test('routes phase complete: passes ctx, args[2], raw', () => {
     const calls = [];
     const phase = makePhase({
       cmdPhaseComplete: (cwd, phaseNum, raw) => calls.push({ cwd, phaseNum, raw }),
@@ -283,16 +284,17 @@ describe('phase-command-router — result translation (error path)', () => {
   });
 
   // #1437 — phase.list-plans routing
-  test('routes phase list-plans: passes cwd, phaseNum, raw to handler', () => {
+  test('routes phase list-plans: passes ctx, phaseNum, raw to handler', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseListPlans: (cwd, phaseNum, raw) => calls.push({ cwd, phaseNum, raw }),
+      cmdPhaseListPlans: (ctx, phaseNum, raw) => calls.push({ ctx, phaseNum, raw }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'list-plans', '03'], cwd: '/proj', raw: false, error: (m) => { throw new Error(m); } });
+    const ctx = { sentinel: 'resolved-context' };
+    routePhaseCommand({ phase, args: ['phase', 'list-plans', '03'], cwd: '/proj', raw: false, ctx, error: (m) => { throw new Error(m); } });
 
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].cwd, '/proj');
+    assert.equal(calls[0].ctx, ctx);
     assert.equal(calls[0].phaseNum, '03');
     assert.equal(calls[0].raw, false);
   });
@@ -382,22 +384,24 @@ describe('phase-command-router — integration: real hub + CJS phase handler', (
   test('dispatches phase complete through real hub to real CJS handler chain', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseComplete: (cwd, phaseNum, raw) => calls.push({ cwd, phaseNum, raw }),
+      cmdPhaseComplete: (ctx, phaseNum, raw) => calls.push({ ctx, phaseNum, raw }),
     });
 
     // No error should occur; handler should be called exactly once.
     let errorMsg = null;
+    const ctx = { sentinel: 'resolved-context' };
     routePhaseCommand({
       phase,
       args: ['phase', 'complete', '07'],
       cwd: '/integration',
+      ctx,
       raw: false,
       error: (m) => { errorMsg = m; },
     });
 
     assert.equal(errorMsg, null, `unexpected error: ${errorMsg}`);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].cwd, '/integration');
+    assert.equal(calls[0].ctx, ctx);
     assert.equal(calls[0].phaseNum, '07');
     assert.equal(calls[0].raw, false);
   });
