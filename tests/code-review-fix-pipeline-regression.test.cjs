@@ -621,6 +621,16 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), true, 'control: a valid REVIEW.md keeps the dir for the fixer loop');
   });
 
+  test('the #5019 harness commit verb sets FIX_AUTO and LANE_RUN_DIR so commit_review acts', (t) => {
+    const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
+    const shipped = path.join(ROOT, 'docs', 'issueevidence', '5019-reviewer-hop-harness', 'lib', 'shipped.cjs');
+    const r = runNode([shipped, 'commit', ROOT, dir], { env: hermeticTmp(dir) });
+    assert.strictEqual(r.exitCode, 0, r.stderr);
+    assert.match(r.stdout, /FIX_AUTO=true/);
+    assert.match(r.stdout, /LANE_RUN_DIR=/);
+    assert.ok(r.stdout.includes(stepFence(REVIEW, 'commit_review')), 'the harness runs the shipped commit_review fence');
+  });
+
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const env = hermeticTmp(dir);
