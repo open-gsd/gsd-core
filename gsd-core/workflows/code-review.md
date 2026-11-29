@@ -712,7 +712,7 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # gather_context), not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
   # second dispatch must not overwrite them. commit_review removes it, except under
   # `--fix --auto` (#5019: the persisted state keeps it until the fix loop ends); an early exit
-  # leaves it on disk.
+  # of a run without `--fix --auto` leaves it on disk.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
