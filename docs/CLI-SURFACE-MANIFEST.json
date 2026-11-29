@@ -120,6 +120,19 @@
       "workstreamScoped": false
     },
     {
+      "verb": "config-ensure-section",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "rejectedGlobalFlags": [
+        "default",
+        "pick"
+      ],
+      "rejectShortFlags": true
+    },
+    {
       "verb": "config-new-project",
       "aliases": [],
       "positionals": 1,
@@ -148,6 +161,19 @@
       },
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "config-set-model-profile",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "rejectedGlobalFlags": [
+        "default",
+        "pick"
+      ],
+      "rejectShortFlags": true
     },
     {
       "verb": "context-predicates",
@@ -451,7 +477,12 @@
       "positionals": 1,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "rejectedGlobalFlags": [
+        "default",
+        "pick"
+      ],
+      "rejectShortFlags": true
     },
     {
       "verb": "milestone.archive-quick",
@@ -943,6 +974,37 @@
       "workstreamScoped": false
     },
     {
+      "verb": "state.session-resume",
+      "aliases": [
+        "state session-resume"
+      ],
+      "positionals": 2,
+      "flags": {
+        "action": "value",
+        "handoff": "value",
+        "keep-handoff": "boolean",
+        "role": "value",
+        "role-id": "value",
+        "session": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.sessions",
+      "aliases": [
+        "state sessions"
+      ],
+      "positionals": 2,
+      "flags": {
+        "role": "value",
+        "role-id": "value",
+        "session": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "stats.json",
       "aliases": [
         "stats json"
@@ -1206,9 +1268,7 @@
     "check.decision-coverage-plan",
     "check.decision-coverage-verify",
     "claude-orchestration",
-    "config-ensure-section",
     "config-get",
-    "config-set-model-profile",
     "docs-init",
     "estimate-calibrate",
     "estimate-calibration",
