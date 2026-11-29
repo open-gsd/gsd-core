@@ -28,7 +28,7 @@ const SKIP_BASH_BLOCK = skipUnless('bash', 'node');
 const lines = require('./helpers/lines.cjs');
 const { stepFence, stepRegion } = lines;
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
-const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
+const { persistLaneEvidence, readLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
 const {
   createTempDir, createTempGitProject, cleanup, TOOLS_PATH, runGsdToolsCaptured,
 } = require('./helpers.cjs');
@@ -418,6 +418,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // The shipped read snippet of the re-review loop, ending on its exact last line.
   const READ_END = '[ -n "$B" ] && EXTERNAL_EVIDENCE_BLOCK="$B"$\'\\n\\n\'';
   const readSnippet = () => lines(stepRegion(FIX, 'auto_iteration_loop'), '# #5019: re-surface', READ_END);
+  // What the read snippet leaves in EXTERNAL_EVIDENCE_BLOCK for a block the typed reader returns.
+  const shellBlock = (typed) => (typed === '' ? '' : `${typed}\n\n`);
   const REMOVALS = {
     'cleanup_iteration_backups': () => lines(stepRegion(FIX, 'cleanup_iteration_backups'), CALL, CALL),
     'check_empty_scope': () => lines(stepRegion(REVIEW, 'check_empty_scope'), CALL_FLAG, CALL_FLAG),
@@ -449,8 +451,10 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         assert.strictEqual(fs.existsSync(path.join(v, 'keep')), true, 'path-shaped 6-char line 1 must not reach the victim');
       });
       sandbox(t, (sb) => { // symlinked lane dir pointing at the victim
-        fs.symlinkSync(sb.victim, path.join(sb.tmp, 'gsd-review-lanes-abc123'));
+        const link = path.join(sb.tmp, 'gsd-review-lanes-abc123');
+        fs.symlinkSync(sb.victim, link);
         assert.deepStrictEqual(run(sb, 'abc123\nonce\nblock'), { state: false, victim: true });
+        assert.strictEqual(fs.lstatSync(link).isSymbolicLink(), true, 'a symlinked lane dir is skipped, not unlinked');
       });
       sandbox(t, (sb) => { // wrong length / empty line 1
         const real = ['abc12', 'abc1234'].map((n) => { const d = path.join(sb.tmp, `gsd-review-lanes-${n}`); fs.mkdirSync(d); return d; });
@@ -458,7 +462,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         for (const d of real) assert.strictEqual(fs.existsSync(d), true, 'wrong-length suffix names a real dir: kept');
       });
       sandbox(t, (sb) => { // no state: a no-op that does not fail
-        bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
+        const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n.startsWith('gsd-review-lane'));
+        const before = laneNames();
+        const res = bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
+        assert.strictEqual(res.exitCode, 0, 'no state: the fence does not fail');
+        assert.deepStrictEqual(laneNames(), before, 'no state: no lane dir or state is created or removed');
         assert.strictEqual(fs.existsSync(sb.victim), true);
       });
     });
@@ -470,10 +478,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123'));
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'BLOCK', sb.tmp);
       const out = () => bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${read}\nprintf '%s' "$EXTERNAL_EVIDENCE_BLOCK"`).stdout;
-      assert.strictEqual(out(), 'BLOCK\n\n');
+      // the typed reader owns the rule; the snippet must leave exactly what it returns
+      assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), 'BLOCK');
+      assert.strictEqual(out(), shellBlock(readLaneEvidence(sb.review, sb.tmp)));
       cleanup(path.join(sb.tmp, 'gsd-review-lanes-abc123'));
+      assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), '', 'state without a lane dir');
       assert.strictEqual(out(), '', 'state without a lane dir');
       cleanup(sb.state);
+      assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), '', 'absent state');
       assert.strictEqual(out(), '', 'absent state leaves the prompt unchanged');
     });
   });
@@ -510,7 +522,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         `REVIEW_DEPTH=standard; PROMPT="${tpl}"; printf '%s' "$PROMPT"`].join('\n'));
       const [blockOut] = out.stdout.split('\0');
       assert.strictEqual(out.exitCode, 0, 'the re-review prompt assembles from the read-back block');
-      assert.ok(blockOut.endsWith(`${block}\n\n`), 'the re-review reads back the exact block');
+      assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), block, 'the persisted state holds the exact block');
+      assert.strictEqual(blockOut, shellBlock(block), 'the re-review reads back the persisted block');
       assert.strictEqual(fs.readFileSync(path.join(sb.tmp, lane, 'kept'), 'utf8'), 'lane-only finding', 'the lane dir the reviewer cites survives');
     });
   });
@@ -642,8 +655,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.strictEqual(none.exitCode, 0);
   });
 
-  // Hostile argv reaches the verb as opaque data (no shell sits between the test and the verb): each must exit cleanly,
-  // never leak a stack.
+  // Hostile argv reaches the verb as opaque data (no shell sits between the test and the verb):
+  // each must exit cleanly, never leak a stack.
   test('lane-evidence verbs: empty, whitespace, shell-metacharacter and flag-shaped argv fail soft', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
