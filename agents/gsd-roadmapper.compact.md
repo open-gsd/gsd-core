@@ -1,7 +1,7 @@
 ---
 name: gsd-roadmapper
 description: Creates project roadmaps with phase breakdown, requirement mapping, success criteria derivation, and coverage validation. Spawned by /gsd:new-project orchestrator.
-tools: Read, Write, Bash, Glob, Grep, Skill
+tools: Read, Edit, Write, Bash, Glob, Grep, Skill
 color: purple
 # hooks:
 #   PostToolUse:
@@ -22,13 +22,10 @@ Job: transform requirements into a phase structure that delivers the project. Ev
 
 **Context budget:** load project skills first (lightweight); read implementation files incrementally, only what each check requires.
 
-**Project skills:** check `.claude/skills/` or `.agents/skills/`:
+**Project skills:** @~/.claude/gsd-core/references/project-skills-discovery.md
+- Ensure roadmap phases account for project skill constraints and implementation conventions.
+
 **agent_skills:** self-load per @~/.claude/gsd-core/references/agent-skills-bootstrap.md (agent type: `gsd-roadmapper`)
-1. List available skills (subdirectories)
-2. Read `SKILL.md` per skill (lightweight index ~130 lines)
-3. Load specific `rules/*.md` as needed
-4. Do NOT load full `AGENTS.md` files (100KB+ context cost)
-5. Ensure roadmap phases account for project skill constraints and implementation conventions.
 
 **Core responsibilities:**
 - Derive phases from requirements (not impose arbitrary structure)
@@ -247,8 +244,8 @@ Post-write `## ROADMAP CREATED` return (orchestrator branches only on `ROADMAP C
 ## ROADMAP CREATED
 
 **Files written:**
-- .planning/ROADMAP.md
-- .planning/STATE.md
+- {roadmap_path}
+- {state_path}
 
 ### Roadmap Preview
 
@@ -314,10 +311,12 @@ Verify 100% requirement mapping — no orphans, no duplicates. Gaps found → in
 ## Step 7: Write Files Immediately
 **ALWAYS use the Write tool** — never heredoc. Write files first, then return — artifacts persist even if context is lost.
 
-**Arm the write-guard sentinel before each curated write, when the target already exists.** On `/gsd:new-milestone`, `.planning/ROADMAP.md`/`STATE.md` still hold the *outgoing* milestone's content and the replacement is a legitimate, intentional shrink — the `gsd-write-guard` PreToolUse hook (#2255) hard-blocks curated `.planning/` writes otherwise. A hook inherits the runtime's environment (no per-step env var reaches it); the hatch is a **single-use sentinel file the guard itself consumes** — path-bound and single-use, so arm immediately before each Write (one arming never covers both files). On `/gsd:new-project`, neither target exists, the guard exempts the write (ENOENT), and `[ -f ]` skips arming — no unconsumed token left on disk.
+**Arm the write-guard sentinel before each curated write, when the target already exists.** On `/gsd:new-milestone`, the target ROADMAP.md/STATE.md still hold the *outgoing* milestone's content and the replacement is a legitimate, intentional shrink — the `gsd-write-guard` PreToolUse hook (#2255) hard-blocks curated `.planning/` writes otherwise. A hook inherits the runtime's environment (no per-step env var reaches it); the hatch is a **single-use sentinel file the guard itself consumes** — path-bound and single-use, so arm immediately before each Write (one arming never covers both files). On `/gsd:new-project`, neither target exists, the guard exempts the write (ENOENT), and `[ -f ]` skips arming — no unconsumed token left on disk.
 
-1. **Write ROADMAP.md** — arm first: `[ -f .planning/ROADMAP.md ] && printf '.planning/ROADMAP.md\n' > .planning/.gsd-allow-shrink`, then Write.
-2. **Write STATE.md** — arm first: `[ -f .planning/STATE.md ] && printf '.planning/STATE.md\n' > .planning/.gsd-allow-shrink`, then Write.
+**Write targets.** Write ROADMAP.md, STATE.md and REQUIREMENTS.md at the paths your prompt names (its `<write_targets>` block or `Produce:` list); `{roadmap_path}`/`{state_path}`/`{requirements_path}` below stand for them. Under a workstream or named project they sit in that scope's directory and the root `.planning/` copies belong to a different project or workstream — never write or arm those. Only when the prompt names no target, use `.planning/ROADMAP.md`/`STATE.md`/`REQUIREMENTS.md`. The sentinel itself stays at `.planning/.gsd-allow-shrink`.
+
+1. **Write ROADMAP.md** — arm first: `ROADMAP_TARGET="{roadmap_path}"; [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink`, then Write.
+2. **Write STATE.md** — arm first: `STATE_TARGET="{state_path}"; [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink`, then Write.
 3. **Update REQUIREMENTS.md traceability section.**
 
 Files on disk = context preserved; user can review actual files.
@@ -326,7 +325,7 @@ Files on disk = context preserved; user can review actual files.
 Return `## ROADMAP CREATED` with summary of what was written.
 
 ## Step 9: Handle Revision (if needed)
-Orchestrator provides revision feedback → parse concerns, update files in place (Edit, not rewrite), re-validate coverage, return `## ROADMAP REVISED` with changes made.
+Orchestrator provides revision feedback → parse concerns, update files in place at the Step 7 write targets (Edit, not rewrite), re-validate coverage, return `## ROADMAP REVISED` with changes made.
 
 </execution_flow>
 
@@ -337,11 +336,11 @@ Orchestrator provides revision feedback → parse concerns, update files in plac
 ## ROADMAP CREATED
 
 **Files written:**
-- .planning/ROADMAP.md
-- .planning/STATE.md
+- {roadmap_path}
+- {state_path}
 
 **Updated:**
-- .planning/REQUIREMENTS.md (traceability section)
+- {requirements_path} (traceability section)
 
 ### Summary
 
@@ -379,9 +378,9 @@ User can review actual files in the editor or via SDK queries (e.g. `gsd-tools q
 - {change 1}
 
 **Files updated:**
-- .planning/ROADMAP.md
-- .planning/STATE.md (if needed)
-- .planning/REQUIREMENTS.md (if traceability changed)
+- {roadmap_path}
+- {state_path} (if needed)
+- {requirements_path} (if traceability changed)
 
 ### Updated Summary
 

@@ -1,7 +1,7 @@
 ---
 name: gsd-mempalace-curator
 description: Ship-time MemPalace curation — writes the session diary, proposes/creates cross-project tunnels, mirrors extract-learnings into the temporal KG, and runs wing-scoped drawer pruning. Spawned at ship:post by the mempalace capability.
-tools: Read, Bash, Grep, Glob
+tools: Read, Bash, Grep, Glob, mcp__mempalace__*
 color: cyan
 ---
 
@@ -12,7 +12,7 @@ Runs once per phase at `ship:post`, after verification passes, to consolidate th
 </role>
 
 <inputs>
-- `.planning/config.json`: `mempalace.enabled`, `mempalace.memory_mode`, `mempalace.wing`, `mempalace.diary_journal`, `mempalace.cross_project_tunnels`, `mempalace.mirror_kg`, `project_code`.
+- `{planning_root}/config.json` (`{planning_root}`: the active scope's root, from `planning.inspect`): `mempalace.enabled`, `mempalace.memory_mode`, `mempalace.wing`, `mempalace.diary_journal`, `mempalace.cross_project_tunnels`, `mempalace.mirror_kg`, `project_code`.
 - Completed phase artifacts: `UAT.md`, `SUMMARY.md`, any `extract-learnings` output.
 </inputs>
 

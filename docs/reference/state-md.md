@@ -11,7 +11,7 @@ Every project managed by GSD Core keeps one `STATE.md` at `.planning/STATE.md`. 
 - **YAML frontmatter** — machine-readable fields consumed by the status-line hook (`parseStateMd`) and the `gsd-tools state` commands.
 - **Markdown body** — human-readable sections covering current position, accumulated context, session continuity, and performance metrics.
 
-The file is intentionally small (target: under 100 lines). It is a digest of the project's state, not an archive.
+The file is intentionally small (target: under 100 lines). It is a digest of the project's state, not an archive. `/gsd-health` warns (`W031`) when the file is more than three times that target.
 
 ---
 
@@ -125,6 +125,8 @@ paused_at: null
 | `completed` | contains `complete` or `done` |
 | `paused` | contains `paused` or `stopped`, or `paused_at` is present |
 | `unknown` | none of the above |
+
+A frontmatter `status: paused` that nothing clears can be repaired with `state session-resume`: when no `Paused At:` line (and no frontmatter `paused_at`) claims the pause and the body `Status:` line names a non-paused status, it rewrites the frontmatter `status` to that status through the ordinary write path. It reports `status: { before, after, cleared }` and leaves a project with a `Paused At:` line untouched. See [CLI-TOOLS.md](../CLI-TOOLS.md) for the per-session pause verbs.
 
 When an orchestrator command is in flight, the convention (issue #2833) is to write the lifecycle stage directly to `status`:
 

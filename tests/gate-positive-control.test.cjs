@@ -341,6 +341,8 @@ gateControl({
   gate: 'codebase-drift',
   module: require('../gsd-core/bin/lib/gate-codebase-drift.cjs'),
   fn: 'evaluateCodebaseDriftGate',
+  // #6878: the gate takes a ProjectContext; the stub names the scenario directory as every root.
+  input: (dir, args) => ({ ctx: require('./helpers/project-context-stub.cjs').stubProjectContext(dir), args }),
   red: 'block',
   expectRed: { action_required: true, threshold: 3 },
   // Three directories the map does not describe appeared since its stamped commit: the default threshold.

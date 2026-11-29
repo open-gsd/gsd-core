@@ -110,6 +110,8 @@ interface PlanDocument {
   dependsOn: string[];
   autonomous: boolean;
   agentHint: string | null;
+  /** #6302 (ADR-3711 D1): frontmatter `executor_runtime`, a registry runtime id naming a foreign executor; null when unset or blank. */
+  executorRuntime: string | null;
   /** Frontmatter `files_modified` / `files-modified`, normalised to an array. */
   filesModified: string[];
   /**
@@ -137,12 +139,24 @@ interface PlanDocument {
 
 // ─── Task grammar ─────────────────────────────────────────────────────────────
 
-// The legacy counting rule, preserved verbatim from cmdPhasePlanIndex. `g` is
-// required (we count every occurrence) and these are rebuilt per call rather
-// than hoisted to module scope: a global regex carries mutable `lastIndex`
-// state, and a shared instance is a cross-call contamination bug.
-function xmlTaskOpenings(content: string): RegExpMatchArray[] {
-  return [...content.matchAll(/<task(?=[\s>])[^>]*>/gi)];
+// The legacy counting rule, now a linear scan (#6420): unclosed `<task` runs
+// made the old `[^>]*>` rescan quadratic. The opener regex is rebuilt per call
+// rather than hoisted to module scope: a global regex carries mutable
+// `lastIndex` state, and a shared instance is a cross-call contamination bug.
+function xmlTaskOpenings(content: string): Array<{ index: number; 0: string }> {
+  const openings: Array<{ index: number; 0: string }> = [];
+  const opener = /<task(?=[\s>])/gi; // built per call — no shared lastIndex state
+  let match = opener.exec(content);
+  while (match !== null) {
+    const gt = content.indexOf('>', opener.lastIndex);
+    // A `<task` with no following `>` matches nothing today either ([^>]*>
+    // requires one), and no later `<task` can find one — stop.
+    if (gt === -1) break;
+    openings.push({ index: match.index, 0: content.slice(match.index, gt + 1) });
+    opener.lastIndex = gt + 1;
+    match = opener.exec(content);
+  }
+  return openings;
 }
 
 function markdownTaskHeadings(content: string): RegExpMatchArray[] {
@@ -210,9 +224,9 @@ function collapseWhitespace(value: string | null): string | null {
 function parseXmlTasks(content: string): PlanTask[] {
   const openings = xmlTaskOpenings(content);
   return openings.map((match, i) => {
-    const start = match.index ?? 0;
+    const start = match.index;
     const openTag = match[0];
-    const nextStart = i + 1 < openings.length ? (openings[i + 1].index ?? content.length) : content.length;
+    const nextStart = i + 1 < openings.length ? openings[i + 1].index : content.length;
     const window = content.slice(start, nextStart);
     const closeIdx = window.search(/<\/task\s*>/i);
     const block = closeIdx === -1 ? window : window.slice(0, closeIdx);
@@ -280,11 +294,26 @@ function parseMarkdownTasks(content: string): PlanTask[] {
  * Preserved verbatim from `cmdPhasePlanIndex`: the first line following an
  * `<objective>` tag. Deliberately NOT widened to the full element body — that
  * would change `phase.plan-index`'s existing output for any multi-line
- * objective.
+ * objective. The scan is linear (#6420); the RESULT is what is preserved
+ * verbatim.
  */
 function extractObjective(content: string): string | null {
-  const m = content.match(/<objective>\s*\n?\s*(.+)/);
-  return m ? m[1].trim() : null;
+  const tag = '<objective>';
+  const start = content.indexOf(tag);
+  if (start === -1) return null;
+  let i = start + tag.length;
+  while (i < content.length && /\s/.test(content[i])) i++;
+  // An all-whitespace tail: the old regex still matched with `(.+)` landing on
+  // a space, and `''` is what the caller's `extractObjective(content) || fm ||
+  // null` chain collapses to `null` anyway — null is publicly identical.
+  if (i >= content.length) return null;
+  // The old `(.+)` ran to the next LINE TERMINATOR, not just `\n`: JS `.` also
+  // excludes \r, U+2028 and U+2029. Stop the slice at any of them.
+  let end = i;
+  while (end < content.length && !/[\n\r\u2028\u2029]/.test(content[end])) end++;
+  // After the whitespace skip, content[i] is non-whitespace, so the slice can never
+  // trim to '' — the all-whitespace tail already returned above.
+  return content.slice(i, end).trim();
 }
 
 // ─── Entry point ──────────────────────────────────────────────────────────────
@@ -319,6 +348,7 @@ function planIdFromFile(planFile: string): string {
  * migration below naturally covers it. `gap_closure` (#4924) is a 9th field,
  * absorbed onto this same bulk-read seam by this fix rather than left on the
  * removed `fm[key]` object-property read it was rebased in against.
+ * `executor_runtime` (#6302) is a 10th field, read through the same seam.
  */
 const FRONTMATTER_READ_KEYS = [
   'wave',
@@ -329,6 +359,7 @@ const FRONTMATTER_READ_KEYS = [
   'files_deleted',
   'files-deleted',
   'agent_hint',
+  'executor_runtime',
   'type',
   'objective',
   'gap_closure',
@@ -366,8 +397,8 @@ type FrontmatterValueLike = string | string[] | Record<string, unknown>;
  * @param planPath Historically the path passed to `extractFrontmatter`'s
  *                 truncated-frontmatter diagnostic (#1882) — a stderr-only
  *                 side channel, never part of this function's return value.
- *                 #5026: the 9 frontmatter fields below (7 scheduling fields,
- *                 plus `objective` and `gap_closure`) now read through
+ *                 #5026: the 10 frontmatter fields below (7 scheduling fields,
+ *                 plus `objective`, `gap_closure` and `executor_runtime`) now read through
  *                 `readFrontmatterFieldFromSource`, which has no path
  *                 parameter, so this diagnostic's file-naming/dedup key is a
  *                 documented, accepted side-effect-only regression (falls
@@ -427,6 +458,14 @@ function parsePlanDocument(content: string, _planPath = ''): PlanDocument {
     agentHint = hintStr !== '' ? hintStr : null;
   }
 
+  let executorRuntime: string | null = null;
+  const fmExecutorRuntime = frontmatterField(fields, 'executor_runtime');
+  // A bare `executor_runtime:` opens a nested map in the frontmatter reader, so only a scalar string counts.
+  if (typeof fmExecutorRuntime === 'string') {
+    const runtimeStr = fmExecutorRuntime.trim();
+    executorRuntime = runtimeStr !== '' ? runtimeStr : null;
+  }
+
   let planType: string | null = null;
   const fmType = frontmatterField(fields, 'type');
   if (fmType !== undefined) {
@@ -441,6 +480,7 @@ function parsePlanDocument(content: string, _planPath = ''): PlanDocument {
     dependsOn,
     autonomous,
     agentHint,
+    executorRuntime,
     filesModified,
     filesDeleted,
     // extractFrontmatter yields every scalar as a string, so YAML `true` is 'true'.
