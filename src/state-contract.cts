@@ -140,6 +140,7 @@ interface Owners {
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
   excludeFromGit: typeof import('./git-info-exclude.cjs')['excludeFromGit'];
   ignoreInTree: typeof import('./git-info-exclude.cjs')['ignoreInTree'];
+  inspectIgnoreRule: typeof import('./git-info-exclude.cjs')['inspectIgnoreRule'];
   GIT_PROBE_TIMEOUT_MS: number;
   buildStateJsonTracked: typeof import('./planning-snapshot.cjs')['buildStateJsonTracked'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
@@ -190,6 +191,7 @@ function owners(): Owners {
     platformWriteSync: shellCommandProjectionMod.platformWriteSync,
     excludeFromGit: gitInfoExcludeMod.excludeFromGit,
     ignoreInTree: gitInfoExcludeMod.ignoreInTree,
+    inspectIgnoreRule: gitInfoExcludeMod.inspectIgnoreRule,
     GIT_PROBE_TIMEOUT_MS: gitInfoExcludeMod.GIT_PROBE_TIMEOUT_MS,
     buildStateJsonTracked: planningSnapshotMod.buildStateJsonTracked,
     loadConfig: configLoaderMod.loadConfig,
@@ -420,23 +422,44 @@ export function buildStateContract(cwd: string, deps?: StateContractDeps): State
 
 /**
  * #5505: untrack every tracked publish path (the set W034 lists), staged and with the file kept on
- * disk, and write the committed `.gitignore` rule beside each. `--ignore-unmatch` and the rule
- * writer are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and
- * rules into the next scoped commit. A listing git cannot answer is empty here: nothing to do.
+ * disk, then write and stage the committed `.gitignore` rule beside each. The index removal runs
+ * first: when git refuses it (staged content that differs from both HEAD and the work tree) nothing
+ * else was written and the copy stays tracked for W034 to name. A rule that cannot be written or
+ * staged rolls the removal back, so the next boundary retries. `--ignore-unmatch` and the rule writer
+ * are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and rules into the
+ * next scoped commit. A listing git cannot answer is empty here: nothing to do.
  */
 function untrackTrackedStateJson(cwd: string): void {
+  const git = (args: string[]) => owners().execGit(['--literal-pathspecs', ...args], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS });
   const tracked = owners().buildStateJsonTracked(cwd, owners().GIT_PROBE_TIMEOUT_MS).value;
-  // Each tracked copy answers for its own scope: a sibling workstream/project whose `commit_docs` is false, or whose
-  // `.gitignore` carries a `!` line for the file (`ignoreInTree` refuses to write over it), keeps its copy tracked.
+  // Each tracked copy answers for its own scope: a sibling workstream/project whose `commit_docs` is false, whose
+  // `.gitignore` carries a `!` line for the file or is not a plain file, or holds edits of the user's own (staging
+  // it would take them), keeps its copy tracked.
   const untrack = tracked.filter((f) => {
     const dir = path.dirname(path.resolve(cwd, f));
-    return !scopeOptsOutOfCommitDocs(cwd, dir) && owners().ignoreInTree(dir, 'state.json');
+    return !scopeOptsOutOfCommitDocs(cwd, dir) && ruleFileIsOurs(cwd, dir, git);
   });
   if (untrack.length === 0) return;
-  const rm = owners().execGit(['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '-q', '--', ...untrack], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS });
-  if (rm.exitCode !== 0) return;
-  const rules = [...new Set(untrack.map((f) => path.join(path.dirname(path.resolve(cwd, f)), '.gitignore')))];
-  owners().execGit(['--literal-pathspecs', 'add', '--', ...rules], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS });
+  if (git(['rm', '--cached', '--ignore-unmatch', '-q', '--', ...untrack]).exitCode !== 0) return;
+  const dirs = [...new Set(untrack.map((f) => path.dirname(path.resolve(cwd, f))))];
+  const staged = dirs.every((dir) => owners().ignoreInTree(dir, 'state.json') && git(['add', '--', path.join(dir, '.gitignore')]).exitCode === 0);
+  if (!staged) git(['reset', '-q', '--', ...untrack]);
+}
+
+/**
+ * True when the rule for `dir`'s `state.json` may be written there and staging the file would stage only
+ * our line: the rule is not negated, the file is plain, and the work tree holds the indexed lines, plus
+ * the rule line at most. A `.gitignore` the user edited, or created and left untracked, is theirs.
+ */
+function ruleFileIsOurs(cwd: string, dir: string, git: (args: string[]) => ReturnType<Owners['execGit']>): boolean {
+  const rule = owners().inspectIgnoreRule(dir, 'state.json');
+  if (rule.state !== 'absent' && rule.state !== 'present') return false;
+  const rel = path.relative(cwd, path.join(dir, '.gitignore')).split(path.sep).join('/');
+  const indexed = git(['show', `:./${rel}`]);
+  const lines = (text: string): string[] => text.split(/\r?\n/).filter(Boolean);
+  const before = indexed.exitCode === 0 ? lines(String(indexed.stdout)) : [];
+  const now = lines(rule.existing);
+  return now.join('\n') === before.join('\n') || now.join('\n') === [...before, rule.line].join('\n');
 }
 
 /**

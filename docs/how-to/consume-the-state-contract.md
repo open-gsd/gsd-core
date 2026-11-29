@@ -213,14 +213,18 @@ on, in a repo that owns the project) runs
 `git --literal-pathspecs rm --cached --ignore-unmatch` over every tracked publish
 path (`.planning/state.json`, `.planning/workstreams/<name>/state.json`,
 `.planning/<project>/state.json`, `.planning/<project>/workstreams/<name>/state.json`),
-writes the same `/state.json` rule into the `.gitignore` beside each, and stages
-both. The file stays on disk, rerunning the migration is a no-op, and the next
+then writes the same `/state.json` rule into the `.gitignore` beside each and stages
+that line. When git refuses the removal (staged content that differs from both `HEAD`
+and the file), GSD writes nothing and the copy stays tracked. The file stays on disk, rerunning the migration is a no-op, and the next
 `commit` carries the staged removal and rule, so `git status` is clean after the
 workflow's final commit. `commit` carries them only when everything staged before it is that
 removal or that one added `/state.json` line; a staged edit of your own to the same `.gitignore`
 stays staged for you to commit. Each scope decides for itself: a copy whose own (or inherited)
 `commit_docs` is `false`, or whose `.gitignore` holds a `!` rule for the file, stays tracked,
-even when a sibling workstream or project beside it is migrated.
+even when a sibling workstream or project beside it is migrated. So does a copy whose
+`.gitignore` is a symlink or another file that is not a regular file, is larger than 1 MiB, or
+holds edits of your own that are not committed yet (staging it would take them). GSD never
+writes through a symlinked `.gitignore`, and it applies the same check to `.git/info/exclude`.
 A teammate whose tracked copy is modified (the usual case) cannot pull that commit
 (`Your local changes ... would be overwritten by merge`): they run
 `git checkout -- <path>` (or stash) first, and the next boundary regenerates the

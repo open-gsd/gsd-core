@@ -127,6 +127,31 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     assert.ok(splitLines(readExclude(sub)).includes('/.planning/state.json'));
   });
 
+  // The exclude file is opened the way the committed `.gitignore` is (#5505 review): a symlink is refused, so no caller writes through it.
+  test('aSymlinkedExcludeFileIsLeftAloneByEveryCaller', (t) => {
+    const tmpDir = createTempGitProject();
+    const outside = createTempGitProject();
+    t.after(() => { cleanup(tmpDir); cleanup(outside); });
+    const exclude = excludeFile(tmpDir);
+    const target = path.join(outside, 'target.txt');
+    fs.writeFileSync(target, 'outside-original\n');
+    cleanup(exclude);
+    try {
+      fs.symlinkSync(target, exclude);
+    } catch (err) {
+      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
+      throw err;
+    }
+    assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), false);
+    publishStateContract(tmpDir, fixedDeps());
+    claimMilestonePhase(tmpDir, '1');
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n');
+    // control: the same call writes once the link is gone
+    fs.unlinkSync(exclude);
+    assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), true);
+    assert.ok(splitLines(readExclude(tmpDir)).includes('/.planning/state.json'));
+  });
+
   // Pins the docs: the claim's exclude entry is written whatever commit_docs says.
   test('aMilestoneClaimExcludesTheLockEvenWithCommitDocsFalse', (t) => {
     const tmpDir = createTempGitProject();

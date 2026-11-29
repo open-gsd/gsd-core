@@ -60,6 +60,8 @@ const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/gi
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { loadConfig, isGitIgnored, loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+const { buildStateJsonTracked } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 
@@ -1080,19 +1082,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), true);
   });
 
-  test('aFailingRuleFileStageLeavesTheRemovalStagedAndPublishes', (t) => {
-    const tmpDir = createTempGitProject();
-    t.after(() => cleanup(tmpDir));
-    trackStateJson(tmpDir);
-    interceptGit(t, (args, _opts, fn) => (fn === 'spawnSync' && args.includes('add')
-      ? { status: 1, signal: null, stdout: '', stderr: 'fatal: index busy', output: [null, '', 'fatal: index busy'], pid: 0 }
-      : undefined));
-    assert.strictEqual(publishStateContract(tmpDir).published, true);
-    t.mock.restoreAll();
-    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-status').trim(), 'D\t.planning/state.json', 'the removal stays staged; the rule file was never added');
-    assert.match(fs.readFileSync(path.join(planningDirOf(tmpDir), '.gitignore'), 'utf8'), /^\/state\.json$/m, 'the rule is on disk for the next boundary');
-  });
-
   test('aNonGitProjectPublishesWithoutCreatingDotGit', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
@@ -1426,6 +1415,108 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const before = readExclude(tmpDir);
     publishStateContract(tmpDir);
     assert.strictEqual(readExclude(tmpDir), before);
+  });
+
+  // The migration's refusals (#5505 review of 2026-11-18). Each refusal keeps the copy tracked and writes
+  // nothing; the control in the same test clears the one cause and shows the migration then runs.
+  describe('migrationRefusals', () => {
+    const rulePathOf = (cwd) => path.join(planningDirOf(cwd), '.gitignore');
+    const isTracked = (cwd) => /^H \.planning\/state\.json$/m.test(git(cwd, 'ls-files', '-v', '--', '.planning/state.json'));
+    /** A project whose state.json (and, when given, `.gitignore`) is committed. */
+    function trackedProject(t, ruleText) {
+      const tmpDir = createTempGitProject();
+      t.after(() => cleanup(tmpDir));
+      fs.writeFileSync(statePathOf(tmpDir), '{}\n');
+      const paths = ['.planning/state.json'];
+      if (ruleText !== undefined) {
+        fs.writeFileSync(rulePathOf(tmpDir), ruleText);
+        paths.push('.planning/.gitignore');
+      }
+      git(tmpDir, 'add', '-f', ...paths);
+      git(tmpDir, 'commit', '-q', '-m', 'track');
+      return tmpDir;
+    }
+
+    test('aSymlinkedRuleFileIsNeverWrittenThrough', (t) => {
+      const tmpDir = trackedProject(t);
+      const outside = createTempDir('gsd-5505-outside-');
+      t.after(() => cleanup(outside));
+      const target = path.join(outside, 'target.txt');
+      fs.writeFileSync(target, 'outside-original\n');
+      try {
+        fs.symlinkSync(target, rulePathOf(tmpDir));
+      } catch (err) {
+        if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
+        throw err;
+      }
+      publishStateContract(tmpDir);
+      assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n', 'the link target is untouched');
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      assert.deepStrictEqual(buildStateJsonTracked(tmpDir).value, ['.planning/state.json'], 'W034 still names it');
+      // control: a plain rule file takes the migration
+      fs.unlinkSync(rulePathOf(tmpDir));
+      publishStateContract(tmpDir);
+      assert.ok(!isTracked(tmpDir));
+      assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), '/state.json\n');
+    });
+
+    for (const [label, delta, migrates] of [['limit-1', -1, true], ['limit', 0, true], ['limit+1', 1, false]]) {
+      test(`aRuleFileOverTheConfigByteCapIsNeverRead:${label}`, (t) => {
+        const body = `${'#'.repeat(CONFIG_MAX_BYTES + delta - 1)}\n`;
+        const tmpDir = trackedProject(t, body);
+        publishStateContract(tmpDir);
+        assert.strictEqual(isTracked(tmpDir), !migrates);
+        assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8').endsWith('/state.json\n'), migrates);
+      });
+    }
+
+    test('aFailedIndexRemovalWritesNoRuleAndKeepsTheCopyTracked', (t) => {
+      const tmpDir = trackedProject(t);
+      // staged content that differs from both HEAD and the work tree: `git rm --cached` refuses it
+      fs.writeFileSync(statePathOf(tmpDir), '{"staged":true}\n');
+      git(tmpDir, 'add', '-f', '.planning/state.json');
+      publishStateContract(tmpDir);
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      assert.ok(!fs.existsSync(rulePathOf(tmpDir)), 'no rule file was written');
+      // control: with the index back at HEAD the removal succeeds
+      git(tmpDir, 'reset', '-q', '--', '.planning/state.json');
+      publishStateContract(tmpDir);
+      assert.ok(!isTracked(tmpDir));
+      assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), '/state.json\n');
+    });
+
+    test('aRuleFileWithTheUsersOwnEditIsNotStaged', (t) => {
+      const tmpDir = trackedProject(t, 'node_modules\n');
+      fs.appendFileSync(rulePathOf(tmpDir), 'user-edit\n');
+      publishStateContract(tmpDir);
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), 'node_modules\nuser-edit\n', 'their edit is left as written');
+      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+      // control: once the edit is committed, only our line is staged
+      git(tmpDir, 'add', '.planning/.gitignore');
+      git(tmpDir, 'commit', '-q', '-m', 'user edit');
+      publishStateContract(tmpDir);
+      assert.ok(!isTracked(tmpDir));
+      assert.match(git(tmpDir, 'diff', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
+    });
+
+    test('aFailedStagingRollsTheRemovalBackSoTheNextBoundaryRetries', (t) => {
+      const tmpDir = trackedProject(t);
+      let failAdd = true;
+      interceptGit(t, (args) => {
+        if (failAdd && args.includes('add') && args.includes('--literal-pathspecs')) {
+          failAdd = false;
+          return { status: 1, stdout: '', stderr: 'fatal: Unable to create index.lock', signal: null, pid: 0, output: [null, '', ''] };
+        }
+        return undefined;
+      });
+      publishStateContract(tmpDir);
+      assert.ok(isTracked(tmpDir), 'the removal was rolled back');
+      assert.ok(!failAdd, 'the staging call was the one that failed');
+      publishStateContract(tmpDir);
+      assert.ok(!isTracked(tmpDir), 'the retry migrates');
+      assert.match(git(tmpDir, 'status', '--porcelain'), /^A {2}\.planning\/\.gitignore$/m);
+    });
   });
 });
 
