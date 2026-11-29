@@ -43,7 +43,7 @@ function repoOwnsProject(projectRoot: string, dir: string): boolean {
 
 /**
  * The ignore files are repository content (a hostile clone can commit `.gitignore` as a symlink to a file
- * outside the tree, a FIFO or a huge file), so both writers open them through these two helpers: `lstat` sees
+ * outside the tree, a FIFO or a huge file), so both writers check them with these two helpers: `lstat` sees
  * the entry itself, so a symlink or any non-regular file is refused, and the read is bounded (#5505, #5759).
  */
 function plainEntry(p: string, kind: 'file' | 'dir'): boolean {
@@ -55,12 +55,6 @@ function plainEntry(p: string, kind: 'file' | 'dir'): boolean {
 function readIgnoreFile(file: string): string {
   if (!plainEntry(file, 'file')) throw new Error(`not a regular file: ${file}`);
   return readConfigFileBounded(file) ?? '';
-}
-
-/** Append to an ignore file; O_NOFOLLOW closes the window between the `lstat` above and this open (no-op flag on win32). */
-function appendIgnoreFile(file: string, text: string): void {
-  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o666);
-  try { fs.writeSync(fd, text); } finally { fs.closeSync(fd); }
 }
 
 /**
@@ -103,7 +97,7 @@ export function excludeFromGit(projectRoot: string, dir: string, filename: strin
     if (!plainEntry(path.dirname(exclude), 'dir')) return false;
     const existing = readIgnoreFile(exclude);
     fs.mkdirSync(path.dirname(exclude), { recursive: true });
-    appendIgnoreFile(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
+    fs.appendFileSync(exclude, (existing && !existing.endsWith('\n') ? '\n' : '') + entry + '\n');
     return true;
   } catch {
     // advisory: see the module header.
@@ -128,7 +122,7 @@ export function ignoreInTree(dir: string, filename: string, subpath = ''): boole
     if (rule.state === 'present') return true;
     if (rule.state !== 'absent') return false;
     fs.mkdirSync(dir, { recursive: true });
-    appendIgnoreFile(path.join(dir, '.gitignore'), (rule.existing && !rule.existing.endsWith('\n') ? '\n' : '') + rule.line + '\n');
+    fs.appendFileSync(path.join(dir, '.gitignore'), (rule.existing && !rule.existing.endsWith('\n') ? '\n' : '') + rule.line + '\n');
     return true;
   } catch {
     return false;

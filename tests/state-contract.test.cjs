@@ -1441,8 +1441,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const tmpDir = trackedProject(t);
       const outside = createTempDir('gsd-5505-outside-');
       t.after(() => cleanup(outside));
+      // empty, so the user-edit gate (aRuleFileWithTheUsersOwnEditIsNotStaged) cannot be what refuses the link
       const target = path.join(outside, 'target.txt');
-      fs.writeFileSync(target, 'outside-original\n');
+      fs.writeFileSync(target, '');
       try {
         fs.symlinkSync(target, rulePathOf(tmpDir));
       } catch (err) {
@@ -1450,7 +1451,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         throw err;
       }
       publishStateContract(tmpDir);
-      assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n', 'the link target is untouched');
+      assert.strictEqual(fs.readFileSync(target, 'utf8'), '', 'the link target is untouched');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
       assert.deepStrictEqual(buildStateJsonTracked(tmpDir).value, ['.planning/state.json'], 'W034 still names it');
       // control: a plain rule file takes the migration

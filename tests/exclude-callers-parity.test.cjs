@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Parity between the two callers of the shared `excludeFromGit` writer (#5505, #5551):
- * the state.json publisher and the milestone claim. Each must respect the user's decision
- * about the file (a negation, in any spelling git reads as naming it), and the publisher
- * must edit only a repo that owns the project.
+ * Parity between the callers of the shared `excludeFromGit` writer (#5505, #5551): the
+ * state.json publisher, the milestone claim and the per-session record. Each must respect
+ * the user's decision about the file (a negation, in any spelling git reads as naming it),
+ * edit only a repo that owns the project, and refuse a symlinked exclude file.
  */
 
 const { test, describe } = require('node:test');
@@ -17,6 +17,7 @@ const { gitOrThrow, excludeFile, readExclude } = require('./helpers/git-fixture.
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { claimMilestonePhase } = require('../gsd-core/bin/lib/milestone-lock.cjs');
+const { writeRecord } = require('../gsd-core/bin/lib/session-store.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
@@ -94,6 +95,21 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     assert.ok(splitLines(readExclude(tmpDir)).includes('/sub/.planning/milestone.lock'));
   });
 
+  // The per-session record is the third caller: the one gate in excludeFromGit covers it too.
+  test('session record honours repo ownership', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    const sub = path.join(tmpDir, 'sub');
+    fs.mkdirSync(planningDirOf(sub), { recursive: true });
+    const before = readExclude(tmpDir);
+    assert.strictEqual(writeRecord(planningDirOf(sub), { session_id: 's1' }).written, true);
+    assert.strictEqual(readExclude(tmpDir), before, 'an enclosing repo tracking nothing under the project is left alone');
+    fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x');
+    git(tmpDir, 'add', '--', path.join(sub, 'tracked.txt'));
+    writeRecord(planningDirOf(sub), { session_id: 's1' });
+    assert.ok(splitLines(readExclude(tmpDir)).includes('/sub/.planning/sessions'));
+  });
+
   test('aProjectNestedInAnEnclosingRepoThatTracksItGetsTheEntry', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
@@ -145,6 +161,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), false);
     publishStateContract(tmpDir, fixedDeps());
     claimMilestonePhase(tmpDir, '1');
+    writeRecord(planningDirOf(tmpDir), { session_id: 's1' });
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n');
     // control: the same call writes once the link is gone
     fs.unlinkSync(exclude);

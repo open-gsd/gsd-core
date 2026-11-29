@@ -442,7 +442,9 @@ function untrackTrackedStateJson(cwd: string): void {
   if (untrack.length === 0) return;
   if (git(['rm', '--cached', '--ignore-unmatch', '-q', '--', ...untrack]).exitCode !== 0) return;
   const dirs = [...new Set(untrack.map((f) => path.dirname(path.resolve(cwd, f))))];
-  const staged = dirs.every((dir) => owners().ignoreInTree(dir, 'state.json') && git(['add', '--', path.join(dir, '.gitignore')]).exitCode === 0);
+  // One `add` over every rule file keeps the staging all-or-nothing, like the removal above.
+  const written = dirs.every((dir) => owners().ignoreInTree(dir, 'state.json'));
+  const staged = written && git(['add', '--', ...dirs.map((dir) => path.join(dir, '.gitignore'))]).exitCode === 0;
   if (!staged) git(['reset', '-q', '--', ...untrack]);
 }
 
