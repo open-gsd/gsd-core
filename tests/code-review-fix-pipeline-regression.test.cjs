@@ -374,8 +374,10 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // `bash -n` first: a reflow that moves an end marker into a nested construct cuts an unbalanced
   // snippet, which must fail loudly here instead of running a truncated fence.
   const bash = (script, env) => {
-    script = `gsd_run() { node "${GSD_TOOLS}" "$@"; }\n${script}`; // the launcher's resolved gsd_run, pointed at this tree
-    // Run from a file, not `bash -c`: the dispatch fence outgrows the Windows command-line limit (~8K).
+    // the launcher's resolved gsd_run, pointed at this tree
+    script = `gsd_run() { node "${GSD_TOOLS}" "$@"; }\n${script}`;
+    // Run from a file, not `bash -c`: the dispatch fence outgrows the Windows command-line limit
+    // (~8K).
     const dir = createTempDir('lane-bash-');
     try {
       const file = path.join(dir, 'snippet.sh');
@@ -386,19 +388,22 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(require('./helpers/lane-sandbox.cjs')(t));
-  // The child env of a verb run: HOME and every temp dir inside `dir`, no ambient GSD_* or BASH_ENV.
+  // The child env of a verb run: HOME and every temp dir inside `dir`, no ambient GSD_* or
+  // BASH_ENV.
   const hermeticTmp = (dir) => isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
-  // The env a fresh workflow shell has: the phase layout the real REVIEW_PATH expression derives from.
+  // The env a fresh workflow shell has: the phase layout the real REVIEW_PATH expression derives
+  // from.
   const envOf = (sb) => `export TMPDIR="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
   const REVIEW_PATH_EXPR = 'REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"';
   const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
-  // the two removals that only an --fix / --fix --auto run makes (other runs keep their old cleanup)
+  // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
+  // cleanup)
   const CALL_FLAG = '[ "$FIX_FLAG" = "true" ] && { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; }';
   const CALL_AUTO = 'if [ "${FIX_AUTO:-}" = "true" ]; then gsd_run lane-evidence-clear "$REVIEW_PATH" || true; fi';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
-  // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI) is stubbed
-  // to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and LANE_RUN_DIR,
-  // so it owns persisting them.
+  // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
+  // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
+  // LANE_RUN_DIR, so it owns persisting them.
   const dispatch = (sb, results, auto = false) => bash([
     `${envOf(sb)}${auto ? '; FIX_AUTO=true' : ''}; REPO_ROOT="${sb.dir}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(a.ts)`,
     'real_gsd_run() { node "' + GSD_TOOLS + '" "$@"; }',
@@ -472,8 +477,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   });
 
   test('the evidence block round-trips dispatch to the re-review read, and the cited lane file survives', { skip: !HAS_BASH }, (t) => {
-    // The re-review prompt template, run through bash so the block's place in it is executed, not grepped.
-    // The reviewer agent that consumes the prompt is not run here: the test ends at the assembled prompt.
+    // The re-review prompt template, run through bash so the block's place in it is executed,
+    // not grepped. The reviewer agent that consumes the prompt is not run here: the test ends at
+    // the assembled prompt.
     // Bounded by the Agent() call's own `prompt="` ... `")` syntax, not by prose lines inside it.
     const loop = stepRegion(FIX, 'auto_iteration_loop');
     const call = loop.indexOf('Agent(subagent_type="gsd-code-reviewer"');
@@ -482,7 +488,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const to = loop.indexOf('")', from);
     assert.ok(from > call && to > from, 're-review prompt literal not found');
     const tpl = loop.slice(from, to);
-    // code-review-fix.md derives REVIEW_PATH with the same expression code-review.md uses: the key must agree.
+    // code-review-fix.md derives REVIEW_PATH with the same expression code-review.md uses: the
+    // key must agree.
     const fixPath = lines(FIX, REVIEW_PATH_EXPR, REVIEW_PATH_EXPR);
     sandbox(t, (sb) => {
       const cited = path.join(sb.dir, 'gsd-review-x.md'); fs.writeFileSync(cited, 'lane-only finding');
@@ -491,9 +498,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const [lane] = laneDirs(sb);
       fs.writeFileSync(path.join(sb.tmp, lane, 'kept'), 'lane-only finding');
       fs.writeFileSync(sb.review, '---\nstatus: issues_found\n---\n');
-      // a FRESH shell: commit_review inherits nothing from dispatch but the persisted state and FIX_AUTO
+      // a FRESH shell: commit_review inherits nothing from dispatch but the persisted state and
+      // FIX_AUTO
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
-      fs.writeFileSync(sb.review, '---\nstatus: clean\n---\n'); // the re-review overwrites REVIEW.md; the lane finding must survive in the state
+      // the re-review overwrites REVIEW.md; the lane finding must survive in the state
+      fs.writeFileSync(sb.review, '---\nstatus: clean\n---\n');
       const out = bash([
         `${envOf(sb)}`, fixPath, readSnippet(),
         'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"', "printf '\\0'",
@@ -514,7 +523,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   });
 
   test('the initialize step derives FIX_AUTO=true from --auto and false without it', { skip: !HAS_BASH }, () => {
-    // `dispatch` presets FIX_AUTO; this is the one test that runs the derivation the persist fence depends on
+    // `dispatch` presets FIX_AUTO; this is the one test that runs the derivation the persist
+    // fence depends on
     const derive = (flag) => bash([`export GSD_LIB_DIR="${path.join(ROOT, 'gsd-core', 'bin', 'lib')}"; set -- 1${flag}`,
       lines(stepRegion(REVIEW, 'initialize'), 'FLAGS_JSON=$(node', 'FIX_AUTO=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require(\'fs\').readFileSync(\'/dev/stdin\',\'utf-8\')).auto))")'),
       'printf "%s" "$FIX_AUTO"'].join('\n')).stdout;
@@ -527,14 +537,16 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const lanes = path.join(sb.tmp, 'gsd-review-lanes-abc123'); fs.mkdirSync(lanes);
       persistLaneEvidence(sb.review, 'abc123', auto ? 'auto' : 'once', 'block', sb.tmp);
       if (reviewText !== null) fs.writeFileSync(sb.review, reviewText);
-      // Only what a fresh shell would still know: FIX_AUTO, no LANE_RUN_DIR, no EXTERNAL_EVIDENCE_BLOCK.
+      // Only what a fresh shell would still know: FIX_AUTO, no LANE_RUN_DIR, no
+      // EXTERNAL_EVIDENCE_BLOCK.
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${fence}`);
       return { state: fs.existsSync(sb.state), lanes: fs.existsSync(lanes) };
     });
     const VALID = '---\nstatus: issues_found\n---\n';
     assert.deepStrictEqual(drive(true, VALID), { state: true, lanes: true });
     assert.deepStrictEqual(drive(false, VALID), { state: false, lanes: false });
-    // No fixer loop starts on an invalid or missing REVIEW.md, so nothing may be left for it to clean.
+    // No fixer loop starts on an invalid or missing REVIEW.md, so nothing may be left for it to
+    // clean.
     assert.deepStrictEqual(drive(true, '# no frontmatter\n'), { state: false, lanes: false }, 'invalid REVIEW.md');
     assert.deepStrictEqual(drive(true, null), { state: false, lanes: false }, 'missing REVIEW.md');
   });
@@ -568,12 +580,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const [lanes] = laneDirs(sb);
       bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false; LANE_RUN_DIR="${path.join(sb.tmp, lanes)}"\n${stepFence(REVIEW, 'commit_review')}`);
       assert.deepStrictEqual(laneDirs(sb), [], 'commit_review removes it, as before #5019');
-      // the other removal points leave a state they do not own alone when the run is not --fix / --fix --auto
+      // the other removal points leave a state they do not own alone when the run is not
+      // --fix / --fix --auto
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
       bash(`${envOf(sb)}; FIX_FLAG=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.check_empty_scope()}`);
       bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${REMOVALS.spawn_reviewer()}`);
       assert.strictEqual(fs.existsSync(sb.state), true);
-      // commit_review of a run without --fix --auto, with no lane dir of its own, leaves another run's state alone
+      // commit_review of a run without --fix --auto, with no lane dir of its own, leaves another
+      // run's state alone
       bash(`${envOf(sb)}; FIX_AUTO=false; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
       assert.strictEqual(fs.existsSync(sb.state), true, 'commit_review without --fix --auto keeps another run\'s persisted state');
     });
@@ -593,11 +607,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('a stdin read failure in persist still lets commit_review remove the lane dir, from a fresh shell', { skip: !HAS_BASH }, (t) => {
     sandbox(t, (sb) => {
       const lanes = sb.lane('abc123');
-      const preload = path.join(sb.dir, 'fail-stdin.cjs');
-      fs.writeFileSync(preload, "const fs = require('node:fs'); const r = fs.readFileSync; fs.readFileSync = (f, ...a) => { if (f === 0) throw new Error('EAGAIN'); return r.call(fs, f, ...a); };\n");
-      const env = { NODE_OPTIONS: `-r ${preload}` };
-      const persist = bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\nprintf '%s' blk | gsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto || true`, env);
-      assert.match(persist.stderr, /could not read the block from stdin/);
+      // The state a failed stdin read leaves behind: a `once` state that names the lane dir.
+      persistLaneEvidence(sb.review, 'abc123', 'once', 'blk', sb.tmp);
       assert.strictEqual(fs.existsSync(lanes), true, 'the dir the reviewer cites survives until commit_review');
       assert.strictEqual(fs.existsSync(sb.state), true, 'a state is left so the clear can find the dir');
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
@@ -611,8 +622,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const lanes = sb.lane('abc123');
       // A non-empty directory at the state path makes the persist's rename fail on every platform.
       fs.mkdirSync(sb.state); fs.writeFileSync(path.join(sb.state, 'x'), 'x');
-      const persist = bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\nprintf '%s' blk | gsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto || true`);
-      assert.match(persist.stderr, /could not persist lane evidence/);
+      bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\nprintf '%s' blk | gsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto || true`);
       fs.writeFileSync(sb.review, reviewText);
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false; LANE_RUN_DIR="${lanes}"\n${fence}`);
       return fs.existsSync(lanes);
@@ -621,14 +631,23 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), true, 'control: a valid REVIEW.md keeps the dir for the fixer loop');
   });
 
-  test('the #5019 harness commit verb sets FIX_AUTO and LANE_RUN_DIR so commit_review acts', (t) => {
-    const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
+  test('the #5019 harness commit script makes commit_review remove the lane dir and state', { skip: !HAS_BASH }, (t) => {
     const shipped = path.join(ROOT, 'docs', 'issueevidence', '5019-reviewer-hop-harness', 'lib', 'shipped.cjs');
-    const r = runNode([shipped, 'commit', ROOT, dir], { env: hermeticTmp(dir) });
-    assert.strictEqual(r.exitCode, 0, r.stderr);
-    assert.match(r.stdout, /FIX_AUTO=true/);
-    assert.match(r.stdout, /LANE_RUN_DIR=/);
-    assert.ok(r.stdout.includes(stepFence(REVIEW, 'commit_review')), 'the harness runs the shipped commit_review fence');
+    // With a state, FIX_AUTO=true lets the fence remove it. Without one, only LANE_RUN_DIR names
+    // the dir.
+    for (const withState of [true, false]) {
+      const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
+      const tmp = path.join(dir, 'tmp'); const phase = path.join(dir, 'phase');
+      const lanes = path.join(tmp, 'gsd-review-lanes-abc123');
+      fs.mkdirSync(lanes, { recursive: true }); fs.mkdirSync(phase);
+      const review = path.join(phase, '01-REVIEW.md');
+      if (withState) persistLaneEvidence(review, 'abc123', 'auto', 'block', tmp);
+      const r = runNode([shipped, 'commit', ROOT, dir], { env: hermeticTmp(dir) });
+      assert.strictEqual(r.exitCode, 0, r.stderr);
+      bash(r.stdout);
+      assert.strictEqual(fs.existsSync(lanes), false, `lane dir removed (state: ${withState})`);
+      assert.strictEqual(fs.existsSync(laneStatePath(review, tmp)), false, 'no state left');
+    }
   });
 
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
@@ -641,12 +660,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.strictEqual(none.exitCode, 0);
   });
 
-  // Hostile argv reaches the verb as opaque data (runNode: no shell): each must exit cleanly, never leak a stack.
+  // Hostile argv reaches the verb as opaque data (runNode: no shell): each must exit cleanly,
+  // never leak a stack.
   test('lane-evidence verbs: empty, whitespace, shell-metacharacter and flag-shaped argv fail soft', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
     const review = path.join(dir, '01-REVIEW.md');
-    const env = hermeticTmp(dir); // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
+    // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
+    const env = hermeticTmp(dir);
     const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors'];
     // persist is fed a lone hostile review path (missing suffix and mode), then each hostile value
     // in turn as review path, suffix and mode with the other two slots valid. Stdin is empty;

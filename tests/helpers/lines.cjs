@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
-// Lines [from, to] of a workflow region, inclusive: first line containing `from`, first later line trimmed === `to`.
+// Lines [from, to] of a workflow region, inclusive: first line containing `from`, first later
+// line trimmed === `to`.
 // Used by tests/code-review-fix-pipeline-regression.test.cjs; throws on a missing marker.
 function lines(src, from, to) {
   const l = src.replace(/\r\n/g, '\n').split('\n');
