@@ -2,26 +2,24 @@
 
 // #5019: the lane-evidence verbs (persist, read, clear) are the one owner of the persisted
 // external-reviewer evidence. State lives under TMPDIR keyed to the review path; these tests call
-// the functions through their tmpDir seam (no bash, so Windows lanes run them), and the CLI once.
+// the functions through their tmpDir seam (no bash, so Windows lanes run them). The executed
+// workflow fences in code-review-fix-pipeline-regression.test.cjs drive the CLI verbs.
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runNode } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
+const sandbox = require('./helpers/lane-sandbox.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 
-const ROOT = path.resolve(__dirname, '..');
-const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 const { persistLaneEvidence, readLaneEvidence, clearLaneEvidence, cmdLaneEvidencePersist,
   LANE_EVIDENCE_USAGE } = require('../gsd-core/bin/lib/lane-evidence.cjs');
 
 const BLOCK = '<external_reviewer_evidence>X</external_reviewer_evidence>';
 const symlink = (target, link) => { try { fs.symlinkSync(target, link); return true; } catch { return false; } };
 
-const sandbox = require('./helpers/lane-sandbox.cjs');
 const age = (file, minutes) => { const d = new Date(Date.now() - minutes * 60000); fs.utimesSync(file, d, d); };
 
 describe('#5019 lane-evidence verbs', () => {
@@ -238,22 +236,6 @@ describe('#5019 lane-evidence verbs', () => {
     assert.deepStrictEqual([fs.existsSync(d), fs.existsSync(sb.state)], [true, true], 'the state still names the dir');
     rm.mock.restore();
     clearLaneEvidence(sb.review, { tmpDir: sb.tmp });
-    assert.deepStrictEqual([fs.existsSync(d), fs.existsSync(sb.state)], [false, false]);
-  });
-
-  test('CLI parity: gsd-tools lane-evidence-persist/read/clear equal the direct calls', (t) => {
-    const sb = sandbox(t);
-    const d = sb.lane('abc123');
-    const env = isolatedEnv({ home: sb.dir, override: { TMPDIR: sb.tmp, TEMP: sb.tmp, TMP: sb.tmp } });
-    const run = (args, input) => runNode([GSD_TOOLS, ...args], { env, ...(input !== undefined && { input }) });
-    assert.strictEqual(run(['lane-evidence-persist', sb.review, 'abc123', 'auto'], BLOCK).exitCode, 0);
-    const read = run(['lane-evidence-read', sb.review]);
-    assert.strictEqual(read.stdout, readLaneEvidence(sb.review, sb.tmp));
-    assert.strictEqual(read.stdout, BLOCK);
-    assert.strictEqual(run(['lane-evidence-persist', sb.review, 'bad', 'auto'], BLOCK).exitCode !== 0, true);
-    assert.strictEqual(run(['lane-evidence-clear', sb.review, '--keep-auto']).exitCode, 0);
-    assert.strictEqual(fs.existsSync(sb.state), true, '--keep-auto keeps an auto state');
-    assert.strictEqual(run(['lane-evidence-clear', sb.review]).exitCode, 0);
     assert.deepStrictEqual([fs.existsSync(d), fs.existsSync(sb.state)], [false, false]);
   });
 
