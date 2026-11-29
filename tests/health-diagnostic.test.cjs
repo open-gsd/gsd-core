@@ -663,6 +663,8 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.ok(configValidation.w034Listing(diagnostic.remedy.args.paths).shown.every((label) => !label.includes(rlo)), 'the listing escapes the format character');
     if (projects.includes(`rlo${rlo}name`)) assert.ok(command.includes(quoteShellArg(`.planning/rlo${rlo}name/state.json`)));
     assert.ok(!/[`]/.test(command.slice('git --literal-pathspecs rm '.length)), 'no raw backtick can end the code span');
+  });
+});
 
 // ─── #5881: W018 and its backfill use the same milestone-archive pair `milestone complete` writes ──
 describe('#5881: W018 detection and backfillMilestones follow the workstream archive', () => {
