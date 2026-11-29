@@ -1,10 +1,12 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { scanFencedBlocks } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 // Lines [from, to] of a workflow region, inclusive: first line containing `from`, first later
 // line trimmed === `to`.
 // Used by tests/code-review-fix-pipeline-regression.test.cjs; throws on a missing marker.
 function lines(src, from, to) {
-  const l = src.replace(/\r\n/g, '\n').split('\n');
+  const l = splitLines(src);
   const a = l.findIndex((x) => x.includes(from));
   if (a < 0) throw new Error(`marker "${from}" not found`);
   const b = l.findIndex((x, k) => k >= a && x.trim() === to);
@@ -22,21 +24,15 @@ function stepRegion(src, name) {
 }
 
 // Extract the bash fence out of a named <step>, so a test can RUN it rather than grep it.
-// Line-scanned rather than matched with a multiline regex: an ad-hoc fence regex trips
-// local/no-adhoc-markdown-parsing, and a bare \n against readFileSync content trips
-// local/no-crlf-fragile-split (Windows autocrlf yields \r\n). Same shape as bashFences() in
-// tests/code-review-pipeline-regression.test.cjs, which solved this first.
+// The fence scan is scanFencedBlocks, the one owner of the fence grammar.
 function stepFence(src, name) {
   const open = src.indexOf(`<step name="${name}">`);
   assert.notStrictEqual(open, -1, `step "${name}" not found`);
   const close = src.indexOf('</step>', open);
-  const lines = src.slice(open, close).replace(/\r\n/g, '\n').split('\n');
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (start === -1 && /^```bash\s*$/.test(lines[i])) { start = i + 1; continue; }
-    if (start !== -1 && /^```\s*$/.test(lines[i])) return lines.slice(start, i).join('\n');
-  }
-  assert.fail(`step "${name}" carries no bash fence`);
+  const stepLines = splitLines(src.slice(open, close));
+  const block = scanFencedBlocks(stepLines).find((b) => b.closeLineIdx !== -1 && b.infoString === 'bash');
+  assert.ok(block, `step "${name}" carries no bash fence`);
+  return stepLines.slice(block.openLineIdx + 1, block.closeLineIdx).join('\n');
 }
 
 module.exports = Object.assign(lines, { stepRegion, stepFence });
