@@ -818,3 +818,12 @@ describe('#5881: W018 detection and backfillMilestones follow the workstream arc
     assert.equal(fs.readFileSync(f.plan('MILESTONES.md'), 'utf8'), rootBefore, 'root MILESTONES.md is untouched');
   });
 });
+
+// The glossary entry is the doc owner of the quoting helper the W034 remedy uses (#5505).
+describe('CONTEXT.md names the W034 quoting helper', () => {
+  test('the shell command projection entry says quoteShellArg builds on shellSingleQuote and execGit takes maxBuffer', () => {
+    const entry = fs.readFileSync(path.join(__dirname, '..', 'CONTEXT.md'), 'utf8');
+    assert.match(entry, /`quoteShellArg\(value\)`[^\n]*`shellSingleQuote`/);
+    assert.match(entry, /execGit, which takes `timeout` and `maxBuffer` options/);
+  });
+});

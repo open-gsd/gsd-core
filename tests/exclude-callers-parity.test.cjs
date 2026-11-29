@@ -200,3 +200,11 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     assert.ok(splitLines(readExclude(tmpDir)).includes('/.planning/milestone.lock'));
   });
 });
+
+// The changeset is the user-facing statement of which callers edit the exclude file only inside an owning repo.
+describe('the changeset names every excludeFromGit caller', () => {
+  test('the milestone claim and the session record appear beside the ownership gate', () => {
+    const text = fs.readFileSync(path.join(__dirname, '..', '.changeset', 'quiet-state-cache.md'), 'utf8');
+    assert.match(text, /the milestone claim and the session record likewise edit `\.git\/info\/exclude` only when the enclosing repo tracks a file under the project/);
+  });
+});
