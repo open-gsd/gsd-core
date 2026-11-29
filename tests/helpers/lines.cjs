@@ -29,6 +29,7 @@ function stepFence(src, name) {
   const open = src.indexOf(`<step name="${name}">`);
   assert.notStrictEqual(open, -1, `step "${name}" not found`);
   const close = src.indexOf('</step>', open);
+  assert.notStrictEqual(close, -1, `step "${name}" has no closing </step>`);
   const stepLines = splitLines(src.slice(open, close));
   const block = scanFencedBlocks(stepLines).find((b) => b.closeLineIdx !== -1 && b.infoString === 'bash');
   assert.ok(block, `step "${name}" carries no bash fence`);

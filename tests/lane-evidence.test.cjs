@@ -15,7 +15,8 @@ const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
-const { persistLaneEvidence, readLaneEvidence, clearLaneEvidence, cmdLaneEvidencePersist, LANE_EVIDENCE_USAGE } =require('../gsd-core/bin/lib/lane-evidence.cjs');
+const { persistLaneEvidence, readLaneEvidence, clearLaneEvidence, cmdLaneEvidencePersist,
+  LANE_EVIDENCE_USAGE } = require('../gsd-core/bin/lib/lane-evidence.cjs');
 
 const BLOCK = '<external_reviewer_evidence>X</external_reviewer_evidence>';
 const symlink = (target, link) => { try { fs.symlinkSync(target, link); return true; } catch { return false; } };
@@ -88,6 +89,15 @@ describe('#5019 lane-evidence verbs', () => {
     t.mock.method(process.stderr, 'write', () => true);
     persistLaneEvidence(sb.review, 'abc123', 'auto', BLOCK, sb.tmp);
     assert.strictEqual(fs.existsSync(d), true);
+    assert.deepStrictEqual(fs.readdirSync(sb.tmp).filter((n) => n.endsWith('.tmp')), [], 'no temp file is left behind');
+  });
+
+  test('a missing tmp dir fails soft: no throw, nothing created', (t) => {
+    const sb = sandbox(t);
+    const gone = path.join(sb.dir, 'absent');
+    t.mock.method(process.stderr, 'write', () => true);
+    persistLaneEvidence(sb.review, 'abc123', 'auto', BLOCK, gone);
+    assert.strictEqual(fs.existsSync(gone), false);
   });
 
   test('persist rejects an invalid suffix or mode as a usage error', (t) => {

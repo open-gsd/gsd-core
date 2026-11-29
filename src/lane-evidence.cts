@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { retryRenameSync } from './shell-command-projection.cjs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5019 CJS interop import, as in the routers
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5019 CJS interop, as in the routers
 import io = require('./io.cjs');
 
 const { ERROR_REASON } = io;
