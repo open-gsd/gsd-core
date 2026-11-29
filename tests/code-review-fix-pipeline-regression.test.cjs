@@ -404,7 +404,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const envOf = (sb) => `export TMPDIR="${sb.tmp}" TEMP="${sb.tmp}" TMP="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
   // The shipped assignment of a step (without a step, the first in the text), never a copy.
   const assignOf = (src, step) => {
-    const l = (step ? stepRegion(src, step) : src).split('\n').find((x) => x.startsWith('REVIEW_PATH='));
+    const l = splitLines(step ? stepRegion(src, step) : src).find((x) => x.startsWith('REVIEW_PATH='));
     assert.ok(l, `no REVIEW_PATH assignment in ${step || 'the workflow'}`);
     return l;
   };
