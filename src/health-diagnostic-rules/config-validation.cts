@@ -319,7 +319,9 @@ function checkW029(snapshot: PlanningSnapshot): Diagnostic[] {
 // committed earlier is left modified, so /gsd-ship's clean-tree preflight
 // refuses. publishStateContract untracks such a copy itself (staged, file kept) when commit_docs
 // keeps planning in git and the repo owns the project; W034 reports the copies it left: a
-// commit_docs false project, an enclosing repo, a user `!` rule, or a git call that failed.
+// commit_docs false project, an enclosing repo, a user `!` rule, a `.gitignore` beside the copy that is a
+// symlink, not a regular file, over 1 MiB or holds an uncommitted edit of the user's, a `.git/info/exclude`
+// that is a symlink or not a regular file, or a git call that failed.
 // ADVISE-only, like W029, because `--repair` never edits an index. The fix uses --ignore-unmatch
 // so rerunning it is a no-op, and --literal-pathspecs so a tracked directory named with `*`, `?`
 // or `[` untracks only itself, never a sibling's state.json.
@@ -357,7 +359,7 @@ function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
   const listed = `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   const untrack = w034UntrackCommand(paths);
   const advice = adviseRemedy(
-    `From the project directory (the one holding \`.planning/\`), run \`${untrack}\` once and commit the removal; the file stays on disk, and with commit_docs on GSD's .git/info/exclude entry keeps it ignored from then on. GSD runs this itself at the next boundary command when commit_docs is on and the repo owns the project`,
+    `From the project directory (the one holding \`.planning/\`), run \`${untrack}\` once and commit the removal; the file stays on disk, and with commit_docs on GSD's .git/info/exclude entry keeps it ignored from then on. GSD runs this itself at the next boundary command when commit_docs is on, the repo owns the project, and neither the .gitignore beside the copy nor .git/info/exclude blocks it (a symlink, a file that is not a regular file, a .gitignore over 1 MiB or with an edit of yours that is not committed)`,
   );
   return [
     {
