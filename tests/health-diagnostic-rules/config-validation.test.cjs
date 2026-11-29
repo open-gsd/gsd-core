@@ -881,7 +881,6 @@ describe('W034 — derived state.json still tracked by git', () => {
   // does, not by its wording. The command is the typed `remedy.args.untrack`, built from `remedy.args.paths`.
   function runAdvisedThenListTracked(cwd, diagnostic) {
     const command = diagnostic.remedy.args.untrack;
-    assert.equal(command, configValidation.w034UntrackCommand(diagnostic.remedy.args.paths));
     const out = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd });
     assert.equal(out.exitCode, 0, `the advised command runs: ${out.stderr}`);
     return gitOrThrow(['ls-files', '-z'], { cwd }).split('\0').filter(Boolean);

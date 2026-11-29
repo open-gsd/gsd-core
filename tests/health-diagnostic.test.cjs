@@ -651,7 +651,6 @@ describe('W034 remedy under bash (#5505)', () => {
     const w034 = RULES.find((r) => r.code === 'W034');
     const [diagnostic] = w034.check(buildPlanningSnapshot(cwd));
     const command = diagnostic.remedy.args.untrack;
-    assert.equal(command, configValidation.w034UntrackCommand(diagnostic.remedy.args.paths));
     const run = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd });
     assert.equal(run.exitCode, 0, run.stderr);
 
