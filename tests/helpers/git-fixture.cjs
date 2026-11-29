@@ -232,8 +232,20 @@ function readExclude(cwd) {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 }
 
+/**
+ * Write the repo's `info/attributes`, as git resolves it, with its directory created (the same guard as `excludeFile`).
+ * @param {string} cwd
+ * @param {string} text
+ */
+function writeInfoAttributes(cwd, text) {
+  const file = path.resolve(cwd, gitOrThrow(['rev-parse', '--git-path', 'info/attributes'], { cwd }).trim());
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
 module.exports = {
   excludeFile,
+  writeInfoAttributes,
   gitOrThrow,
   interceptGit,
   readExclude,
