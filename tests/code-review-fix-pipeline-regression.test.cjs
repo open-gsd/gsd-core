@@ -23,7 +23,9 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createSkipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const {
+  GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS,
+} = require('./helpers/timeouts.cjs');
 
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
 // status.showUntrackedFiles), so the stub, the fence and the real CLI see the same git settings.
@@ -510,7 +512,8 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         if (commitDocs === 'true' && committed) {
           assert.strictEqual(calls.length, 1, label + ': one commit call');
           assert.ok(calls[0].includes('--files-removed'), label + ': the removal is declared');
-          assert.ok(declares(calls[0], '01-REVIEW.iter2.md'), label + ': the tracked backup is declared');
+          assert.ok(declares(calls[0], '01-REVIEW.iter2.md'),
+            label + ': the tracked backup is declared');
           assert.strictEqual(git('rev-list', '--count', 'HEAD').trim(), '2', label + ': 1 commit');
           assert.strictEqual(git('log', '-1', '--format=%s').trim(),
             'docs(01): remove spent code review iteration backups');
@@ -547,7 +550,8 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     assert.strictEqual(mixedCalls.length, 1, 'mixed: one commit call');
     assert.ok(!declares(mixedCalls[0], '01-REVIEW.iter3.md'),
       'mixed: the untracked backup is not declared');
-    assert.ok(declares(mixedCalls[0], '01-REVIEW.iter2.md'), 'mixed: the tracked backup is declared');
+    assert.ok(declares(mixedCalls[0], '01-REVIEW.iter2.md'),
+      'mixed: the tracked backup is declared');
     assert.ok(
       !fs.existsSync(path.join(mixed, '01-REVIEW.iter3.md')),
       'mixed: untracked backup deleted',
@@ -628,6 +632,10 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     runFence(nl);
     assert.ok(!headFiles(nl).includes(backup), 'a newline in the path: the removal is committed');
     assert.ok(!fs.existsSync(path.join(nl, backup)), 'a newline in the path: the file is deleted');
+    const nlDegraded = seedBackupRepo(t, 'gsd 5506 new\nline-d-', 'issues_found', false);
+    runFence(nlDegraded);
+    assert.ok(headFiles(nlDegraded).includes(backup),
+      'a newline in the path: the backup is committed');
   });
 
   // The three readers of "what is a backup": the cleanup fence, the disposition step's bash loop,
