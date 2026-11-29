@@ -38,7 +38,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'create'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -51,7 +51,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'create', '--file', 'tasks.md', '--base-revision', 'deadbeef', '--options', '{"note":"x"}'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {
@@ -78,7 +78,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -91,7 +91,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--updates', '[{"quickId":"260101-abc","dependsOn":[]}]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {
@@ -111,7 +111,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let called = false;
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--updates', 'not-json'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: { updateBatchItems: () => { called = true; return { ok: true, value: {} }; } },
@@ -126,7 +126,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--head-revision', 'bbbb222'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {
@@ -144,7 +144,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--updates', '[{"quickId":"260101-abc"}]', '--head-revision', 'bbbb222'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {
@@ -162,7 +162,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--updates', '[]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {
@@ -179,7 +179,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let called = false;
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--head-revision'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: { updateBatchItems: () => { called = true; return { ok: true, value: {} }; } },
@@ -193,7 +193,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     called = false;
     routeQuickBatchCommand({
       args: ['quick-batch', 'update', '--batch', 'b1', '--head-revision', '--updates', '[]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: { updateBatchItems: () => { called = true; return { ok: true, value: {} }; } },
@@ -207,7 +207,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'resume'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -220,7 +220,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'resume', '--batch', 'b1', '--current-base-revision', 'cafebabe'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {
@@ -238,7 +238,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'complete', '--batch', 'b1', '--quick-id', '260101-abc'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -251,7 +251,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'effective-concurrency', '--jobs', '4', '--task-count', '8', '--capacity', '3', '--isolation', 'none', '--mutating'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -266,7 +266,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'effective-concurrency', '--jobs', 'auto', '--task-count', '8', '--capacity', '3', '--isolation', 'harness-worktree'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -282,7 +282,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'merge-eligible', '--wave-order', '["a","b"]', '--ready', '["a"]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -298,7 +298,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'spawn-plan', '--eligible', '["a","b","c"]', '--capacity', '2', '--in-flight', '0', '--refused', '["b"]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -314,7 +314,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'filter-executed', '--eligible', '["a","b","c"]', '--executed', '["b"]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -329,7 +329,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'filter-executed', '--executed', '["b"]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -342,7 +342,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'filter-executed', '--eligible', '["a"]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -355,7 +355,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'verification-routing', '--status', 'bogus'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -368,7 +368,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'verification-routing', '--status', 'gaps_found'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -381,7 +381,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'merge-routing', '--kind', 'bogus'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -394,7 +394,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'merge-routing', '--kind', 'merge_failed', '--detail', 'conflict'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -407,7 +407,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'cleanup-entry', '--branch', 'b'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: {},
@@ -420,7 +420,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'cleanup-entry', '--worktree-path', '/tmp/wt', '--branch', 'b', '--expected-base', 'main', '--plan-content', 'text', '--allowed-bases', '["main"]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -440,7 +440,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'parse-args', '--', '--jobs', '4', '--validate'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -460,7 +460,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'parse-args', '--text', '--jobs 4 --validate'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -475,7 +475,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'parse-args', '--text', '- fix files matching *.txt\n- second task'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -494,7 +494,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     const calls = [];
     routeQuickBatchCommand({
       args: ['quick-batch', 'parse-args', '--text', '   '],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
       _quickBatch: {},
@@ -509,7 +509,7 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     let message = null;
     routeQuickBatchCommand({
       args: ['quick-batch', 'resume', '--batch', 'b1'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (msg) => { message = msg; },
       _quickBatch: { resumeBatch: () => ({ ok: false, reason: 'no BATCH.json found for batch b1' }) },
@@ -679,7 +679,7 @@ describe('#6655: quick-batch create --options must be a JSON object', () => {
     let called = false;
     routeQuickBatchCommand({
       args: ['quick-batch', 'create', '--file', 'tasks.md', '--options', '[1,2]'],
-      cwd: '/tmp/proj',
+      cwd: '/tmp/proj', ctx: '/tmp/proj',
       raw: true,
       error: (_msg, r) => { reason = r; },
       _quickBatch: {
