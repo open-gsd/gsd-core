@@ -13,6 +13,7 @@ const { runHook } = require('./helpers/process-seam.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 /**
  * Bound for the grep/sed availability probes and region-extraction calls in
@@ -1334,6 +1335,23 @@ describe('verify summary command', () => {
     assert.ok(JSON.stringify(output.checks.files_created.missing).includes('src/missing.ts'),
       'src/missing.ts must be reported missing');
   });
+
+  // #5859: the new-project / new-milestone #222 self-heal passes init's absolute
+  // research_dir (`verify-summary "{research_dir}/SUMMARY.md"`); an absolute path
+  // must resolve to itself, not to <cwd>/<absolute path>.
+  test('an absolute summary path gets the same verdict as the relative one (#5859)', () => {
+    const rel = path.join('.planning', 'research', 'SUMMARY.md');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'research'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, rel), '# Research Summary\n\nNo files claimed.\n');
+
+    const relative = JSON.parse(runGsdTools(['verify-summary', rel], tmpDir).output);
+    const result = runGsdTools(['verify-summary', path.join(tmpDir, rel)], tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    const absolute = JSON.parse(result.output);
+    assert.strictEqual(absolute.checks.summary_exists, true, 'the absolute path names an existing SUMMARY.md');
+    assert.strictEqual(absolute.passed, relative.passed, 'absolute and relative paths must agree');
+    assert.strictEqual(absolute.passed, true, `should pass, errors: ${JSON.stringify(absolute.errors)}`);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1775,37 +1793,36 @@ describe('verify artifacts command', () => {
   // tricks, which root bypasses (yielding a test that passes with zero coverage in
   // root Docker and CI).
   //
-  // The injection runs in the CHILD via `NODE_OPTIONS=--require`, because
-  // `output()` writes fd 1 directly (`writeAllSync(1, …)`, io.cjs) rather than
-  // through console.log, so an in-process call cannot have its JSON captured. The
-  // preload patches the child's own module objects, which the compiled code reads at
-  // call time (`shell_command_projection_cjs_1.platformReadSync(…)`,
-  // `node_fs_1.default.statSync(…)`), and the process exits at the end of the case,
-  // so no restore is needed beyond its lifetime.
+  // The injection is a mock in THIS process (#6333). runGsdTools runs the command
+  // in-process, and the compiled code reads these functions off their module
+  // objects at call time (`shell_command_projection_cjs_1.platformReadSync(…)`,
+  // `node_fs_1.default.statSync(…)`), so a mock installed here is what the command
+  // calls. node:test restores it when the case ends. Before #6333 this needed a
+  // preload injected into a spawned child with `NODE_OPTIONS=--require`.
   describe('#4685: injected I/O failures on one artifact (ADR-3574 monkeypatching)', () => {
-    const LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+    const shellCommandProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
-    function withInjection(mode, targetPath) {
-      const preload = path.join(tmpDir, `inject-${mode}.cjs`);
-      fs.writeFileSync(preload, `
-const target = ${JSON.stringify(targetPath)};
-if (${JSON.stringify(mode)} === 'enoent-read') {
-  const sp = require(${JSON.stringify(path.join(LIB, 'shell-command-projection.cjs'))});
-  const orig = sp.platformReadSync;
-  // Match on suffix, not string equality: the child resolves the artifact path
-  // itself, and a /tmp vs /private/tmp prefix difference would silently disarm the
-  // injection and leave the test asserting nothing.
-  sp.platformReadSync = (p, o) => (String(p).endsWith(target) ? null : orig(p, o));
-} else {
-  const nodeFs = require('node:fs');
-  const orig = nodeFs.statSync;
-  nodeFs.statSync = (p, o) => {
-    if (String(p).endsWith(target)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-    return orig(p, o);
-  };
-}
-`);
-      return { NODE_OPTIONS: `--require ${preload}` };
+    // Match on suffix, not string equality: the command resolves the artifact path
+    // itself, and a /tmp vs /private/tmp prefix difference would silently disarm the
+    // injection and leave the test asserting nothing. `hits` proves it was armed.
+    function inject(t, mode, target) {
+      const hits = { count: 0 };
+      if (mode === 'enoent-read') {
+        const real = shellCommandProjection.platformReadSync;
+        t.mock.method(shellCommandProjection, 'platformReadSync', (p, o) => {
+          if (!String(p).endsWith(target)) return real(p, o);
+          hits.count += 1;
+          return null;
+        });
+      } else {
+        const real = fs.statSync;
+        t.mock.method(fs, 'statSync', (p, o) => {
+          if (!String(p).endsWith(target)) return real.call(fs, p, o);
+          hits.count += 1;
+          throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        });
+      }
+      return hits;
     }
 
     function writeFixture() {
@@ -1817,18 +1834,17 @@ if (${JSON.stringify(mode)} === 'enoent-read') {
       return path.join('src', 'app.js');
     }
 
-    test('a file that disappears between stat and read fails instead of passing empty', () => {
+    test('a file that disappears between stat and read fails instead of passing empty', (t) => {
       // The latent bug this PR also fixes: `safeReadFile(...) || ''` turned a
       // post-stat ENOENT into empty content, and an entry declaring only
       // `path`/`provides` then had NO criterion left to fail — so it passed, having
       // checked nothing. platformReadSync returns null on ENOENT, so returning null
       // reproduces exactly that window.
       const target = writeFixture();
-      const result = runGsdTools(
-        'verify artifacts .planning/phases/01-test/01-01-PLAN.md',
-        tmpDir,
-        withInjection('enoent-read', target),
-      );
+      const injected = inject(t, 'enoent-read', target);
+      const result = runGsdTools('verify artifacts .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+      t.mock.restoreAll();
+      assert.ok(injected.count > 0, 'the injected read failure was never reached');
       assert.strictEqual(result.exitCode, 1, `verify artifacts with an unreadable artifact exits 1 (verdict negative, #5170): ${result.error}`);
 
       const output = JSON.parse(result.output);
@@ -1844,16 +1860,15 @@ if (${JSON.stringify(mode)} === 'enoent-read') {
       assert.strictEqual(output.all_passed, false);
     });
 
-    test('a non-ENOENT errno is reported as that entry\'s failure, carrying its code', () => {
+    test('a non-ENOENT errno is reported as that entry\'s failure, carrying its code', (t) => {
       // The generic catch branch. EACCES is the realistic case (an unreadable parent
       // directory); the assertion pins that the errno reaches the operator rather
       // than a generic message, because EACCES and EIO call for different responses.
       const target = writeFixture();
-      const result = runGsdTools(
-        'verify artifacts .planning/phases/01-test/01-01-PLAN.md',
-        tmpDir,
-        withInjection('eacces-stat', target),
-      );
+      const injected = inject(t, 'eacces-stat', target);
+      const result = runGsdTools('verify artifacts .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+      t.mock.restoreAll();
+      assert.ok(injected.count > 0, 'the injected stat failure was never reached');
       assert.strictEqual(result.exitCode, 1, `verify artifacts with an unreadable artifact exits 1 (verdict negative, #5170): ${result.error}`);
 
       const output = JSON.parse(result.output);
@@ -2975,7 +2990,7 @@ test('W018: warns when archived snapshot has no MILESTONES.md entry', () => {
     // No MILESTONES.md entry for v1.0
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w018 = result.warnings.find(w => w.code === 'W018');
   assert.ok(w018, 'W018 warning should be emitted');
@@ -2993,7 +3008,7 @@ test('no W018 when all snapshots have MILESTONES.md entries', () => {
     '.planning/MILESTONES.md': '# Milestones\n\n## v1.0 My App (Shipped: 2026-01-01)\n\n---\n\n',
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w018 = result.warnings.find(w => w.code === 'W018');
   assert.strictEqual(w018, undefined, 'no W018 when entries are present');
@@ -3008,7 +3023,7 @@ test('no W018 when milestones archive dir is empty', () => {
     // No snapshots in milestones/
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w018 = result.warnings.find(w => w.code === 'W018');
   assert.strictEqual(w018, undefined, 'no W018 with empty archive dir');
@@ -3023,7 +3038,7 @@ test('--backfill synthesizes missing MILESTONES.md entry from snapshot', () => {
     '.planning/milestones/v1.0-ROADMAP.md': '# Milestone v1.0 First Release\n',
   });
 
-  cmdValidateHealth(dir, { repair: true, backfill: true }, false);
+  cmdValidateHealth(stubProjectContext(dir), { repair: true, backfill: true }, false);
 
   const milestonesPath = path.join(dir, '.planning', 'MILESTONES.md');
   assert.ok(fs.existsSync(milestonesPath), 'MILESTONES.md should be created');
@@ -3049,7 +3064,7 @@ test('--backfill alone (without --repair) now synthesizes the missing MILESTONES
     '.planning/milestones/v1.0-ROADMAP.md': '# Milestone v1.0 First Release\n',
   });
 
-  cmdValidateHealth(dir, { repair: false, backfill: true }, false);
+  cmdValidateHealth(stubProjectContext(dir), { repair: false, backfill: true }, false);
 
   const milestonesPath = path.join(dir, '.planning', 'MILESTONES.md');
   assert.ok(fs.existsSync(milestonesPath), '--backfill alone should create MILESTONES.md');
@@ -3068,7 +3083,7 @@ test('--backfill alone does NOT apply an unrelated NONE-risk repair (createConfi
     '.planning/milestones/v1.0-ROADMAP.md': '# Milestone v1.0 First Release\n',
   });
 
-  cmdValidateHealth(dir, { repair: false, backfill: true }, false);
+  cmdValidateHealth(stubProjectContext(dir), { repair: false, backfill: true }, false);
 
   const configPath = path.join(dir, '.planning', 'config.json');
   assert.strictEqual(fs.existsSync(configPath), false, 'config.json must not be created by --backfill alone');
@@ -3092,7 +3107,7 @@ test('W021 (phase_id_convention mismatch) fires independently of W026 — same f
     '.planning/config.json': JSON.stringify({ phase_id_convention: 'milestone-prefixed' }),
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w021 = result.warnings.find(w => w.code === 'W021');
   assert.ok(w021, `expected W021 for phase 1-01 (implies v1.0) listed under v2.0: ${JSON.stringify(result.warnings)}`);

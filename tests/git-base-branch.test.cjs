@@ -30,10 +30,12 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { runGsdTools, cleanup, readFileNormalized } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -445,7 +447,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
 
     let stdoutText = '';
     let stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, [], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), [], {
       execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -459,7 +461,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
 
     stdoutText = '';
     stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, [], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), [], {
       execGit: makeFaultyGit(),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -479,7 +481,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
 
     let stdoutText = '';
     let stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, ['--is-protected', 'some-topic-branch'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), ['--is-protected', 'some-topic-branch'], {
       execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -493,7 +495,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
     // trigger on non-verification, not on every "not protected" answer.
     stdoutText = '';
     stderrText = '';
-    gitBaseBranch.cmdGitBaseBranch(dir, ['--is-protected', 'some-topic-branch'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext(dir), ['--is-protected', 'some-topic-branch'], {
       execGit: makeFaultyGit(),
       write: (s) => { stdoutText += s; },
       writeDiagnostic: (s) => { stderrText += s; },
@@ -704,7 +706,7 @@ describe('#3552: configured protected branches', () => {
   test('#3552 --is-protected writes a diagnostic naming the rejected elements', () => {
     const diagnostics = [];
     const out = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop', 42] }),
       write: (chunk) => out.push(chunk),
       writeDiagnostic: (chunk) => diagnostics.push(chunk),
@@ -718,7 +720,7 @@ describe('#3552: configured protected branches', () => {
 
   test('#3552 negative control: a clean list writes no diagnostic', () => {
     const diagnostics = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       write: () => {},
       writeDiagnostic: (chunk) => diagnostics.push(chunk),
@@ -730,7 +732,7 @@ describe('#3552: configured protected branches', () => {
 
   test('#3648 Nit F-7: renderRejected sanitizes control and ANSI characters in diagnostics', () => {
     const diagnostics = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop', { malicious: 'bad\x1b[31m\nbranch' }] }),
       write: () => {},
       writeDiagnostic: (chunk) => diagnostics.push(chunk),
@@ -781,7 +783,7 @@ describe('#3552: configured protected branches', () => {
     // anything relying on it) consults USERPROFILE first on Windows, where
     // setting HOME alone leaves the real home directory in effect and makes
     // this isolation silently vacuous on that platform.
-    const workstreamEnv = { GSD_WORKSTREAM: 'alpha', HOME: dir, USERPROFILE: dir };
+    const workstreamEnv = isolatedEnv({ home: dir, base: {}, override: { GSD_WORKSTREAM: 'alpha' } });
 
     const setResult = runGsdTools(
       ['config-set', 'git.protected_branches', '["develop","next"]'],
@@ -817,7 +819,7 @@ describe('#3552: configured protected branches', () => {
       'workstream override must replace the root-only configured name');
 
     let written = '';
-    const returned = gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop'], {
+    const returned = gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop'], {
       loadConfig: configuredLoad,
       write: (text) => { written += text; },
     });
@@ -896,7 +898,7 @@ describe('#3552: configured protected branches', () => {
     // HEAD is a normal state, not a misconfiguration.
     const detachedDiagnostics = [];
     const detachedOut = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', ''], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', ''], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       write: (chunk) => detachedOut.push(chunk),
       writeDiagnostic: (chunk) => detachedDiagnostics.push(chunk),
@@ -910,7 +912,7 @@ describe('#3552: configured protected branches', () => {
     // out loud so the two are distinguishable.
     const missingDiagnostics = [];
     const missingOut = [];
-    gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected'], {
+    gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected'], {
       loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       write: (chunk) => missingOut.push(chunk),
       writeDiagnostic: (chunk) => missingDiagnostics.push(chunk),
@@ -924,7 +926,7 @@ describe('#3552: configured protected branches', () => {
       'the two paths must be distinguishable — that is the whole point of the arm');
 
     assert.throws(
-      () => gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protectd', 'develop'], {
+      () => gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protectd', 'develop'], {
         loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       }),
       (err) => err instanceof ExitError && err.code === 1,
@@ -932,7 +934,7 @@ describe('#3552: configured protected branches', () => {
     );
 
     assert.throws(
-      () => gitBaseBranch.cmdGitBaseBranch('/repo', ['--is-protected', 'develop', 'extra'], {
+      () => gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/repo'), ['--is-protected', 'develop', 'extra'], {
         loadConfig: () => ({ base_branch: 'main', protected_branches: ['develop'] }),
       }),
       (err) => err instanceof ExitError && err.code === 1,
@@ -2223,7 +2225,7 @@ describe('#3057 W3: cmdGitBaseBranch — the DEFAULT diagnostic sink', () => {
     t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
 
     const stdout = [];
-    const branch = gitBaseBranch.cmdGitBaseBranch('/x', [], {
+    const branch = gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/x'), [], {
       readFile: () => null,
       execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }),
       write: (s) => { stdout.push(s); },
@@ -2241,7 +2243,7 @@ describe('#3057 W3: cmdGitBaseBranch — the DEFAULT diagnostic sink', () => {
     t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
 
     const stdout = [];
-    const branch = gitBaseBranch.cmdGitBaseBranch('/x', [], {
+    const branch = gitBaseBranch.cmdGitBaseBranch(stubProjectContext('/x'), [], {
       readFile: () => '{"git":{"base_branch":"develop"}}',
       execGit: makeFaultyGit(),
       write: (s) => { stdout.push(s); },

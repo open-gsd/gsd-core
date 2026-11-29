@@ -17,10 +17,11 @@ import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
-import { updateTraceabilityCell, resetQuickTaskRows, traceabilityRowExists, QUICK_TASKS_SECTION_ABSENT } from './markdown-table.cjs';
+import { updateTraceabilityCell, leadingRequirementStatus, resetQuickTaskRows, traceabilityRowExists, QUICK_TASKS_SECTION_ABSENT } from './markdown-table.cjs';
 import { requireSafePath, PathAcceptance, type ContainedPath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- audit.cjs is an export= CommonJS module
 import auditMod = require('./audit.cjs');
@@ -115,7 +116,9 @@ interface MilestoneCompleteOptions {
   releaseMap?: string | null;
 }
 
-function cmdRequirementsMarkComplete(cwd: string, reqIdsRaw: string[], raw: boolean): void {
+function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRequirementsMarkComplete');
+  const cwd = ctx.projectRoot;
   if (!reqIdsRaw || reqIdsRaw.length === 0) {
     error('requirement IDs required. Usage: requirements mark-complete REQ-01,REQ-02 or REQ-01 REQ-02');
   }
@@ -206,7 +209,8 @@ function cmdRequirementsMarkComplete(cwd: string, reqIdsRaw: string[], raw: bool
       // documented gaps_found response) leaves a row stranded at Gaps Found with
       // no inverse; a genuinely-satisfied requirement must be able to reach
       // Complete again via mark-complete, or the milestone is blocked forever.
-      if (/^(pending|gaps found)$/i.test(current.trim())) {
+      // #6238: read the status word, so `Pending (note)` advances like `Pending`.
+      if (leadingRequirementStatus(current, ['pending', 'gaps found']) !== null) {
         tableHit = true;
         return ' Complete ';
       }
@@ -253,7 +257,7 @@ function cmdRequirementsMarkComplete(cwd: string, reqIdsRaw: string[], raw: bool
     });
     const hasRow = statusProbe.ok;
     const doneCheckbox = new RegExp(`-\\s*\\[x\\]\\s*\\*\\*${reqEscaped}\\*\\*`, 'i').test(reqContent);
-    const doneTable = Boolean(hasRow && /^complete$/i.test(currentStatusCell.trim()));
+    const doneTable = Boolean(hasRow && leadingRequirementStatus(currentStatusCell, ['complete']) !== null);
 
     // #2788 defect 2: when a traceability table exists AND this ID has a row in
     // it, `updated`/`marked_complete` must reflect the ROW moving, not a
@@ -334,7 +338,9 @@ function cmdRequirementsMarkComplete(cwd: string, reqIdsRaw: string[], raw: bool
  * write REQUIREMENTS.md itself; callers pass the `ready` subset on to
  * `cmdRequirementsMarkComplete` (whose own flip semantics are untouched).
  */
-function cmdRequirementsReadyIds(cwd: string, args: string[], raw: boolean): void {
+function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRequirementsReadyIds');
+  const cwd = ctx.projectRoot;
   const planPathArg = args[0];
   if (!planPathArg) {
     error('plan path required. Usage: requirements ready-ids <plan-path> REQ-01,REQ-02');
@@ -438,7 +444,9 @@ function cmdRequirementsReadyIds(cwd: string, args: string[], raw: boolean): voi
  * phase's own `phase_req_ids` never touches another phase's `Complete` row.
  * Never call this on the pass path; it is `gaps_found`-only.
  */
-function cmdRequirementsRevertPhase(cwd: string, reqIdsRaw: string[], raw: boolean): void {
+function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRequirementsRevertPhase');
+  const cwd = ctx.projectRoot;
   const reqIds = (reqIdsRaw || [])
     .join(' ')
     .replace(/[\[\]]/g, '')
@@ -484,7 +492,7 @@ function cmdRequirementsRevertPhase(cwd: string, reqIdsRaw: string[], raw: boole
       (Object.values(row)[0] ?? '').trim().toLowerCase() === reqId.toLowerCase();
     let tableHit = false;
     const tableUpdate = updateTraceabilityCell(reqContent, rowMatch, 'Status', (current) => {
-      if (/^complete$/i.test(current.trim())) {
+      if (leadingRequirementStatus(current, ['complete']) !== null) {
         tableHit = true;
         return ' Gaps Found ';
       }
@@ -537,7 +545,9 @@ function applyQuickTasksReset(content: string): { content: string; warning: { fi
   return { content, warning: null };
 }
 
-function cmdMilestoneComplete(cwd: string, version: string, options: MilestoneCompleteOptions, raw: boolean): void {
+function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: MilestoneCompleteOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdMilestoneComplete');
+  const cwd = ctx.projectRoot;
   if (!version) {
     error('version required for milestone complete (e.g., v1.0) — and --confirm to mutate');
   }
@@ -1319,11 +1329,15 @@ function cmdMilestoneComplete(cwd: string, version: string, options: MilestoneCo
   publishStateContract(cwd);
 }
 
-function cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void {
+function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void {
+  requireProjectContext(ctx, 'cmdPhasesClear');
+  // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
+  // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
+  const cwd = ctx.projectRoot;
   const phasesDir = planningPaths(cwd).phases;
   const confirm = Array.isArray(args) && args.includes('--confirm');
-  // --force bypasses the uncommitted-changes guard. Only use when the caller
-  // has already archived or explicitly accepts loss of uncommitted work. (#1447)
+  // --force skips only the uncommitted-changes guard (#1447); the directories,
+  // uncommitted edits included, are still archived.
   const force = Array.isArray(args) && args.includes('--force');
   // #2288: explicit outgoing-version override for the archive destination.
   // new-milestone.md runs `state.milestone-switch` BEFORE `phases.clear --confirm`,
@@ -1357,29 +1371,28 @@ function cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void {
     const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
     // #3185 (ADR-3180 Decision 1): this carried the FIFTH copy of the
     // sentinel rule and its THIRD regex variant — `/^999(?:\.|$)/` — which
-    // excluded 999 but NOT 0. Because this is the DESTRUCTIVE path, that
-    // divergence meant a `0-*` directory `roadmap analyze` preserves as a
-    // sentinel was DELETED here. Routed through the canonical predicate so
-    // every reader of "is this a sentinel phase" agrees by construction.
+    // excluded 999 but NOT 0. That divergence meant a `0-*` directory
+    // `roadmap analyze` preserves as a sentinel was ARCHIVED here. Routed
+    // through the canonical predicate so every reader of "is this a sentinel phase" agrees by construction.
     // #3639: the DIR-AWARE recognizer — the convention-less id predicate
     // never saw bracket sentinel dirs (GSD.999-07-icebox), so they were
-    // counted for deletion here while the disk guards (post-#3639) preserve
-    // them; the destructive path must not be the one blind reader left.
+    // counted for archiving here while the disk guards (post-#3639) preserve
+    // them; this path must not be the one blind reader left.
     const dirs = entries.filter((e) => e.isDirectory() && !isSentinelPhaseDir(e.name));
 
     if (dirs.length > 0 && !confirm) {
       error(
-        `phases clear would delete ${dirs.length} phase director${dirs.length === 1 ? 'y' : 'ies'}. ` +
+        `phases clear would archive ${dirs.length} phase director${dirs.length === 1 ? 'y' : 'ies'} ` +
+          `into milestones/<label>-phases/ under the planning directory. ` +
           `Pass --confirm to proceed.`,
       );
     }
 
-    // Guard (#1447): refuse to hard-delete phase directories that contain
-    // uncommitted changes. This prevents data loss when `new-milestone` runs
-    // `phases.clear --confirm` before the operator has archived or committed
-    // phase work from the outgoing milestone.
-    // Use `--force` to bypass this guard only when you have verified that
-    // archive or commit of the outgoing phases is already done.
+    // Guard (#1447): refuse to archive phase directories that contain
+    // uncommitted changes, so `new-milestone` running `phases.clear --confirm`
+    // does not sweep phase work the operator has not committed into the
+    // archive unreviewed. `--force` skips only this check; the directories,
+    // uncommitted edits included, are still moved into the archive.
     if (dirs.length > 0 && !force) {
       // Compute the path relative to cwd for git status
       let relPhasesDir: string;
@@ -1407,8 +1420,8 @@ function cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void {
       if (uncommittedLines.length > 0) {
         error(
           `phases clear aborted: ${uncommittedLines.length} uncommitted change${uncommittedLines.length === 1 ? '' : 's'} detected in phase directories. ` +
-            `Archive or commit outgoing phase work before running this command, ` +
-            `or pass --force to skip this check and permanently delete the phase directories. (#1447)`,
+            `Commit outgoing phase work before running this command, ` +
+            `or pass --force to skip this check and archive the phase directories with their uncommitted changes. (#1447)`,
         );
       }
     }
@@ -1429,8 +1442,8 @@ function cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void {
 /**
  * #1871: move each non-999 phase directory under `phasesDir` into
  * `milestones/<version>-phases/` (collision-safe). Shared by `phases clear`
- * (archive-then-remove) and the internal milestone.complete phase archival so
- * phase history survives a milestone switch instead of being hard-deleted.
+ * and the internal milestone.complete phase archival so phase history
+ * survives a milestone switch; nothing is deleted.
  *
  * Archive-version precedence (#2288): an explicit `archiveVersionOverride` wins
  * first, then a live `getMilestoneInfo(cwd)` read (which itself defaults to a
@@ -1858,7 +1871,9 @@ interface QuickArchiveOptions {
  * the same lock file twice in the same process, and the second acquire would
  * spin against a lock this same call already holds until it times out.
  */
-function cmdQuickArchive(cwd: string, version: string, options: QuickArchiveOptions, raw: boolean): void {
+function cmdQuickArchive(ctx: ProjectContext, version: string, options: QuickArchiveOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdQuickArchive');
+  const cwd = ctx.projectRoot;
   if (!version) {
     error('version required for milestone.archive-quick (e.g., v1.0)');
   }

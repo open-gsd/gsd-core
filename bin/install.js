@@ -139,12 +139,20 @@ const GSD_CODEX_HOOKS_OWNERSHIP_PREFIX = '# GSD codex_hooks ownership: ';
 // when every direct key is one of these (named agent roles live in the flattened
 // `[agents.<name>]` sub-tables, a separate `AgentRoleToml`). GSD writes only
 // `max_depth` (ADR-1239 upgrade 2 / #2088); the full set is enumerated so the
-// schema check accepts a user's other legitimate AgentsToml scalars too.
+// schema check accepts a user's other legitimate AgentsToml scalars too (#6165:
+// `enabled`, `max_concurrent_threads_per_session`, `default_subagent_model` and
+// `default_subagent_reasoning_effort` joined the struct). Values are integers,
+// booleans or single-line strings; a multiline-string value is never accepted.
+// The schema validator and the user-scalar extractor both read this one set.
 const CODEX_AGENTS_TOML_SCALAR_KEYS = new Set([
+  'enabled',
   'max_threads',
+  'max_concurrent_threads_per_session',
   'max_depth',
   'job_max_runtime_seconds',
   'interrupt_message',
+  'default_subagent_model',
+  'default_subagent_reasoning_effort',
 ]);
 // GSD's managed dispatch-depth value. Codex's implicit default is also 1 (root
 // sessions start at depth 0); writing it EXPLICITLY pins the negotiated
@@ -625,6 +633,8 @@ const {
 // ADR-857 phase 4c: load capability registry (optional; missing → falls back to undefined)
 // #5759: bounded config.json reader shared with the runtime (non-blocking open, regular file, 1 MiB cap).
 const { readConfigFileBounded } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+// #6032: the owner names the project config path; the installer's walk-up probe takes it from there.
+const { rootConfigPath: gsdRootConfigPath } = require(path.join(_gsdLibDir, 'planning-workspace.cjs'));
 let _capabilityRegistry;
 try {
   _capabilityRegistry = require(path.join(_gsdLibDir, 'capability-registry.cjs'));
@@ -1007,6 +1017,20 @@ function prepareCodexAgentConfigContent(source, sourcePath, targetDir) {
   // CLAUDE.md neutralization via neutralizeAgentReferences(..., 'AGENTS.md').
   // #5715: the converter runs after the path above was emitted; shield it from the converter.
   return runtimeArtifactConversion._shieldEmittedPrefix(content, codexGsdPath, convertClaudeToCodexMarkdown);
+}
+
+/**
+ * #6158 — the Codex role sources in `agentsSrc`: every `gsd-*.md` EXCEPT the
+ * `*.compact.md` alternate renderings, sorted so the emit order never depends on
+ * the filesystem's directory order. A compact file is not a role: it shares its
+ * canonical sibling's frontmatter `name:`, so emitting it writes the same `.toml`
+ * twice. A compact file with no canonical sibling is therefore not emitted either
+ * (the same rule as tests/helpers/agent-roster.cjs).
+ */
+function codexAgentSourceFiles(agentsSrc) {
+  return fs.readdirSync(agentsSrc)
+    .filter(f => f.startsWith('gsd-') && f.endsWith('.md') && !f.endsWith('.compact.md'))
+    .sort();
 }
 
 function codexAgentTomlName(file, source) {
@@ -1393,7 +1417,7 @@ if (hasUninstall) {
 
 // Show help if requested
 if (hasHelp) {
-  console.log(`  ${yellow}Usage:${reset} npx ${pkg.name} [options]\n\n  ${yellow}Options:${reset}\n    ${cyan}-g, --global${reset}              Install globally (to config directory)\n    ${cyan}-l, --local${reset}               Install locally (to current directory)\n    ${cyan}--claude${reset}                  Install for Claude Code only\n    ${cyan}--opencode${reset}                Install for OpenCode only\n    ${cyan}--kilo${reset}                    Install for Kilo only\n    ${cyan}--codex${reset}                   Install for Codex only\n    ${cyan}--kimi${reset}                    Install for Kimi CLI only\n    ${cyan}--kimi-code${reset}               Install for Kimi Code only\n    ${cyan}--copilot${reset}                 Install for Copilot only\n    ${cyan}--antigravity${reset}             Install for Antigravity only\n    ${cyan}--cursor${reset}                  Install for Cursor only\n    ${cyan}--windsurf${reset}                Install for Windsurf only\n    ${cyan}--augment${reset}                 Install for Augment only\n    ${cyan}--trae${reset}                    Install for Trae only\n    ${cyan}--qwen${reset}                    Install for Qwen Code only\n    ${cyan}--hermes${reset}                  Install for Hermes Agent only\n    ${cyan}--cline${reset}                   Install for Cline only\n    ${cyan}--codebuddy${reset}              Install for CodeBuddy only\n    ${cyan}--zcode${reset}                  Install for ZCode only\n    ${cyan}--pi${reset}                      Install for Pi only\n    ${cyan}--gemini${reset}                  Install for Gemini CLI only\n    ${cyan}--all${reset}                     Install for all runtimes\n    ${cyan}-u, --uninstall${reset}           Uninstall GSD (remove all GSD files)\n    ${cyan}-c, --config-dir <path>${reset}   Specify custom config directory\n    ${cyan}--no-legacy-cleanup${reset}          Skip the legacy get-shit-done-cc artifact scan\n                              (an explicit --config-dir already scopes the scan to it)\n    ${cyan}-h, --help${reset}                Show this help message\n    ${cyan}--force-statusline${reset}        Replace existing statusline config\n    ${cyan}--portable-hooks${reset}          Emit \$HOME-relative hook paths in settings.json\n                              and resolve the node runner at hook-fire time via\n                              hooks/gsd-node-runner.sh (WSL/Docker bind-mount\n                              setups; also GSD_PORTABLE_HOOKS=1)\n    ${cyan}--relative-includes${reset}       With --local: write project-relative @ includes\n                              (.claude/gsd-core/...) instead of this checkout's\n                              absolute path, so several git worktrees of one repo\n                              each read their own copy (also GSD_RELATIVE_INCLUDES=1)\n    ${cyan}--reclaim-kimi-legacy${reset}     With --kimi-code: also remove the GSD hooks a\n                              pre-1.10.0 --kimi-code install orphaned in ~/.kimi.\n                              Opt-in — those artifacts are indistinguishable from\n                              Kimi CLI's own, so skip it if you use Kimi CLI too.\n    ${cyan}--profile=<name>${reset}         Install a named skill profile. Profiles:\n                              core     — ${PROFILES.core.length} main-loop skills incl. phase (~130 desc tokens)\n                              standard — ${PROFILES.standard.length} skills incl. phase, review, config (~700)\n                              full     — all skills (default)\n                              Composable: --profile=core,audit installs union of closures.\n                              Profile is persisted and respected by \`gsd update\`.\n    ${cyan}--minimal${reset}                 Alias for --profile=core (back-compat).\n                              Cuts cold-start overhead from ~12k tokens to ~700.\n                              Alias: --core-only.\n\n  ${yellow}Examples:${reset}\n    ${dim}# Interactive install (prompts for runtime and location)${reset}\n    npx ${pkg.name}\n\n    ${dim}# Install for Claude Code globally${reset}\n    npx ${pkg.name} --claude --global\n\n    ${dim}# Install for Kilo globally${reset}\n    npx ${pkg.name} --kilo --global\n\n    ${dim}# Install for Codex globally${reset}\n    npx ${pkg.name} --codex --global\n\n    ${dim}# Install for Kimi CLI globally${reset}\n    npx ${pkg.name} --kimi --global\n\n    ${dim}# Install for Kimi Code globally (its own ~/.kimi-code root)${reset}\n    npx ${pkg.name} --kimi-code --global\n\n    ${dim}# Kimi Code, also reclaiming hooks a pre-1.10.0 install left in ~/.kimi${reset}\n    npx ${pkg.name} --kimi-code --global --reclaim-kimi-legacy\n\n    ${dim}# Install for Copilot globally${reset}\n    npx ${pkg.name} --copilot --global\n\n    ${dim}# Install for Copilot locally${reset}\n    npx ${pkg.name} --copilot --local\n\n    ${dim}# Install for Antigravity globally${reset}\n    npx ${pkg.name} --antigravity --global\n\n    ${dim}# Install for Antigravity locally${reset}\n    npx ${pkg.name} --antigravity --local\n\n    ${dim}# Install for Cursor globally${reset}\n    npx ${pkg.name} --cursor --global\n\n    ${dim}# Install for Cursor locally${reset}\n    npx ${pkg.name} --cursor --local\n\n    ${dim}# Install for Windsurf globally${reset}\n    npx ${pkg.name} --windsurf --global\n\n    ${dim}# Install for Windsurf locally${reset}\n    npx ${pkg.name} --windsurf --local\n\n    ${dim}# Install for Augment globally${reset}\n    npx ${pkg.name} --augment --global\n\n    ${dim}# Install for Augment locally${reset}\n    npx ${pkg.name} --augment --local\n\n    ${dim}# Install for Trae globally${reset}\n    npx ${pkg.name} --trae --global\n\n    ${dim}# Install for Trae locally${reset}\n    npx ${pkg.name} --trae --local\n\n    ${dim}# Install for Hermes Agent globally${reset}\n    npx ${pkg.name} --hermes --global\n\n    ${dim}# Install for Hermes Agent locally${reset}\n    npx ${pkg.name} --hermes --local\n\n    ${dim}# Install for Cline globally${reset}\n    npx ${pkg.name} --cline --global\n\n    ${dim}# Install for Cline locally${reset}\n    npx ${pkg.name} --cline --local\n\n    ${dim}# Install for CodeBuddy globally${reset}\n    npx ${pkg.name} --codebuddy --global\n\n    ${dim}# Install for CodeBuddy locally${reset}\n    npx ${pkg.name} --codebuddy --local\n\n    ${dim}# Install for all runtimes globally${reset}\n    npx ${pkg.name} --all --global\n\n    ${dim}# Install to custom config directory${reset}\n    npx ${pkg.name} --kilo --global --config-dir ~/.kilo-work\n\n    ${dim}# Install to current project only${reset}\n    npx ${pkg.name} --claude --local\n\n    ${dim}# Local install for a repo worked from several git worktrees${reset}\n    npx ${pkg.name} --claude --local --relative-includes\n\n    ${dim}# Uninstall GSD from Cursor globally${reset}\n    npx ${pkg.name} --cursor --global --uninstall\n\n  ${yellow}Notes:${reset}\n    The --config-dir option is useful when you have multiple configurations.\n    It takes priority over CLAUDE_CONFIG_DIR / OPENCODE_CONFIG_DIR / KILO_CONFIG_DIR / CODEX_HOME / KIMI_CONFIG_DIR / COPILOT_CONFIG_DIR / COPILOT_HOME / ANTIGRAVITY_CONFIG_DIR / CURSOR_CONFIG_DIR / WINDSURF_CONFIG_DIR / AUGMENT_CONFIG_DIR / TRAE_CONFIG_DIR / QWEN_CONFIG_DIR / HERMES_HOME / CLINE_CONFIG_DIR / CODEBUDDY_CONFIG_DIR environment variables.\n    Kimi CLI defaults to the first existing generic skills root: ${cyan}~/.config/agents/skills${reset}, then ${cyan}~/.agents/skills${reset}; if neither exists, GSD creates ${cyan}~/.config/agents${reset}.\n    Kimi CLI and Kimi Code are separate products with separate hook roots: use ${cyan}--kimi${reset} (${cyan}~/.kimi${reset}, ${cyan}KIMI_SHARE_DIR${reset}) or ${cyan}--kimi-code${reset} (${cyan}~/.kimi-code${reset}, ${cyan}KIMI_CODE_HOME${reset}).\n`);
+  console.log(`  ${yellow}Usage:${reset} npx ${pkg.name} [options]\n\n  ${yellow}Options:${reset}\n    ${cyan}-g, --global${reset}              Install globally (to config directory)\n    ${cyan}-l, --local${reset}               Install locally (to current directory)\n    ${cyan}--claude${reset}                  Install for Claude Code only\n    ${cyan}--opencode${reset}                Install for OpenCode only\n    ${cyan}--kilo${reset}                    Install for Kilo only\n    ${cyan}--codex${reset}                   Install for Codex only\n    ${cyan}--kimi${reset}                    Install for Kimi CLI only\n    ${cyan}--kimi-code${reset}               Install for Kimi Code only\n    ${cyan}--copilot${reset}                 Install for Copilot only\n    ${cyan}--antigravity${reset}             Install for Antigravity only\n    ${cyan}--cursor${reset}                  Install for Cursor only\n    ${cyan}--windsurf${reset}                Install for Windsurf only\n    ${cyan}--augment${reset}                 Install for Augment only\n    ${cyan}--trae${reset}                    Install for Trae only\n    ${cyan}--qwen${reset}                    Install for Qwen Code only\n    ${cyan}--hermes${reset}                  Install for Hermes Agent only\n    ${cyan}--cline${reset}                   Install for Cline only\n    ${cyan}--codebuddy${reset}              Install for CodeBuddy only\n    ${cyan}--zcode${reset}                  Install for ZCode only\n    ${cyan}--pi${reset}                      Install for Pi only\n    ${cyan}--devin-desktop${reset}           Alias of --windsurf (Windsurf is now Devin Desktop)\n    ${cyan}--both${reset}                    Install for Claude Code and OpenCode\n    ${cyan}--all${reset}                     Install for all runtimes\n    ${cyan}-u, --uninstall${reset}           Uninstall GSD (remove all GSD files)\n    ${cyan}-c, --config-dir <path>${reset}   Specify custom config directory\n    ${cyan}--no-legacy-cleanup${reset}          Skip the legacy get-shit-done-cc artifact scan\n                              (an explicit --config-dir already scopes the scan to it)\n    ${cyan}--dry-run${reset}                 Preview the legacy get-shit-done-cc cleanup and exit\n                              without installing (does not preview --uninstall)\n    ${cyan}--skills-root <runtime>${reset}   Print the skills root for a runtime and exit\n    ${cyan}-h, --help${reset}                Show this help message\n    ${cyan}--force-statusline${reset}        Replace existing statusline config\n    ${cyan}--portable-hooks${reset}          Emit \$HOME-relative hook paths in settings.json\n                              and resolve the node runner at hook-fire time via\n                              hooks/gsd-node-runner.sh (WSL/Docker bind-mount\n                              setups; also GSD_PORTABLE_HOOKS=1)\n    ${cyan}--relative-includes${reset}       With --local: write project-relative @ includes\n                              (.claude/gsd-core/...) instead of this checkout's\n                              absolute path, so several git worktrees of one repo\n                              each read their own copy (also GSD_RELATIVE_INCLUDES=1)\n    ${cyan}--reclaim-kimi-legacy${reset}     With --kimi-code: also remove the GSD hooks a\n                              pre-1.10.0 --kimi-code install orphaned in ~/.kimi.\n                              Opt-in — those artifacts are indistinguishable from\n                              Kimi CLI's own, so skip it if you use Kimi CLI too.\n    ${cyan}--profile=<name>${reset}         Install a named skill profile. Profiles:\n                              core     — ${PROFILES.core.length} main-loop skills incl. phase (~130 desc tokens)\n                              standard — ${PROFILES.standard.length} skills incl. phase, review, config (~700)\n                              full     — all skills (default)\n                              Composable: --profile=core,audit installs union of closures.\n                              Profile is persisted and respected by \`gsd update\`.\n    ${cyan}--minimal${reset}                 Alias for --profile=core (back-compat).\n                              Cuts cold-start overhead from ~12k tokens to ~700.\n                              Alias: --core-only.\n\n  ${yellow}Examples:${reset}\n    ${dim}# Interactive install (prompts for runtime and location)${reset}\n    npx ${pkg.name}\n\n    ${dim}# Install for Claude Code globally${reset}\n    npx ${pkg.name} --claude --global\n\n    ${dim}# Install for Kilo globally${reset}\n    npx ${pkg.name} --kilo --global\n\n    ${dim}# Install for Codex globally${reset}\n    npx ${pkg.name} --codex --global\n\n    ${dim}# Install for Kimi CLI globally${reset}\n    npx ${pkg.name} --kimi --global\n\n    ${dim}# Install for Kimi Code globally (its own ~/.kimi-code root)${reset}\n    npx ${pkg.name} --kimi-code --global\n\n    ${dim}# Kimi Code, also reclaiming hooks a pre-1.10.0 install left in ~/.kimi${reset}\n    npx ${pkg.name} --kimi-code --global --reclaim-kimi-legacy\n\n    ${dim}# Install for Copilot globally${reset}\n    npx ${pkg.name} --copilot --global\n\n    ${dim}# Install for Copilot locally${reset}\n    npx ${pkg.name} --copilot --local\n\n    ${dim}# Install for Antigravity globally${reset}\n    npx ${pkg.name} --antigravity --global\n\n    ${dim}# Install for Antigravity locally${reset}\n    npx ${pkg.name} --antigravity --local\n\n    ${dim}# Install for Cursor globally${reset}\n    npx ${pkg.name} --cursor --global\n\n    ${dim}# Install for Cursor locally${reset}\n    npx ${pkg.name} --cursor --local\n\n    ${dim}# Install for Windsurf globally${reset}\n    npx ${pkg.name} --windsurf --global\n\n    ${dim}# Install for Windsurf locally${reset}\n    npx ${pkg.name} --windsurf --local\n\n    ${dim}# Install for Augment globally${reset}\n    npx ${pkg.name} --augment --global\n\n    ${dim}# Install for Augment locally${reset}\n    npx ${pkg.name} --augment --local\n\n    ${dim}# Install for Trae globally${reset}\n    npx ${pkg.name} --trae --global\n\n    ${dim}# Install for Trae locally${reset}\n    npx ${pkg.name} --trae --local\n\n    ${dim}# Install for Hermes Agent globally${reset}\n    npx ${pkg.name} --hermes --global\n\n    ${dim}# Install for Hermes Agent locally${reset}\n    npx ${pkg.name} --hermes --local\n\n    ${dim}# Install for Cline globally${reset}\n    npx ${pkg.name} --cline --global\n\n    ${dim}# Install for Cline locally${reset}\n    npx ${pkg.name} --cline --local\n\n    ${dim}# Install for CodeBuddy globally${reset}\n    npx ${pkg.name} --codebuddy --global\n\n    ${dim}# Install for CodeBuddy locally${reset}\n    npx ${pkg.name} --codebuddy --local\n\n    ${dim}# Install for all runtimes globally${reset}\n    npx ${pkg.name} --all --global\n\n    ${dim}# Install to custom config directory${reset}\n    npx ${pkg.name} --kilo --global --config-dir ~/.kilo-work\n\n    ${dim}# Install to current project only${reset}\n    npx ${pkg.name} --claude --local\n\n    ${dim}# Local install for a repo worked from several git worktrees${reset}\n    npx ${pkg.name} --claude --local --relative-includes\n\n    ${dim}# Uninstall GSD from Cursor globally${reset}\n    npx ${pkg.name} --cursor --global --uninstall\n\n  ${yellow}Notes:${reset}\n    The --config-dir option is useful when you have multiple configurations.\n    It takes priority over CLAUDE_CONFIG_DIR / OPENCODE_CONFIG_DIR / KILO_CONFIG_DIR / CODEX_HOME / KIMI_CONFIG_DIR / COPILOT_CONFIG_DIR / COPILOT_HOME / ANTIGRAVITY_CONFIG_DIR / CURSOR_CONFIG_DIR / WINDSURF_CONFIG_DIR / AUGMENT_CONFIG_DIR / TRAE_CONFIG_DIR / QWEN_CONFIG_DIR / HERMES_HOME / CLINE_CONFIG_DIR / CODEBUDDY_CONFIG_DIR environment variables.\n    Kimi CLI defaults to the first existing generic skills root: ${cyan}~/.config/agents/skills${reset}, then ${cyan}~/.agents/skills${reset}; if neither exists, GSD creates ${cyan}~/.config/agents${reset}.\n    Kimi CLI and Kimi Code are separate products with separate hook roots: use ${cyan}--kimi${reset} (${cyan}~/.kimi${reset}, ${cyan}KIMI_SHARE_DIR${reset}) or ${cyan}--kimi-code${reset} (${cyan}~/.kimi-code${reset}, ${cyan}KIMI_CODE_HOME${reset}).\n`);
   process.exit(0);
 }
 
@@ -1592,6 +1616,14 @@ function stripJsonComments(text) {
   let i = 0;
   let inString = false;
   let stringChar = '';
+  // #5989: a comma seen outside a string is held, not emitted. It is dropped
+  // only when the next emitted non-whitespace char is `}` or `]` (a JSONC
+  // trailing comma) and flushed before any other emitted char. Comments are
+  // skipped by this same pass, so `, /*c*/ }` collapses exactly as the old
+  // post-strip regex `,\s*([}\]])` did — but that regex ran on stripped text,
+  // where a `,}` inside a string was indistinguishable from structure and
+  // rewrote values like "x,}y".
+  let pendingComma = false;
   while (i < text.length) {
     // Handle string literals — don't strip comments inside strings
     if (inString) {
@@ -1609,6 +1641,10 @@ function stripJsonComments(text) {
     }
     // Start of string
     if (text[i] === '"' || text[i] === "'") {
+      if (pendingComma) {
+        result += ',';
+        pendingComma = false;
+      }
       inString = true;
       stringChar = text[i];
       result += text[i];
@@ -1625,14 +1661,37 @@ function stripJsonComments(text) {
     if (text[i] === '/' && text[i + 1] === '*') {
       i += 2;
       while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
+      // #5990: the scan may stop at end of input — that is not a closed comment.
+      if (i >= text.length) throw new SyntaxError('Unterminated block comment');
       i += 2; // skip closing */
       continue;
+    }
+    if (text[i] === ',') {
+      // Consecutive commas keep failing exactly as before: the held comma is
+      // flushed and this one takes its place.
+      if (pendingComma) result += ',';
+      pendingComma = true;
+      i++;
+      continue;
+    }
+    if (/\s/.test(text[i])) {
+      result += text[i];
+      i++;
+      continue;
+    }
+    if (text[i] === '}' || text[i] === ']') {
+      pendingComma = false;
+    } else if (pendingComma) {
+      result += ',';
+      pendingComma = false;
     }
     result += text[i];
     i++;
   }
-  // Remove trailing commas before } or ] (common in JSONC)
-  return result.replace(/,\s*([}\]])/g, '$1');
+  // EOF flush: nothing followed the comma to drop it, so the text keeps the
+  // same malformed shape the old regex left behind ({"a":1, still fails).
+  if (pendingComma) result += ',';
+  return result;
 }
 
 /**
@@ -1689,6 +1748,11 @@ const {
   readGsdRuntimeProfileResolver,
   resolveAgentModelOverride,
 } = require(path.join(_gsdLibDir, 'install-model-override-resolver.cjs'));
+// #4669: the one selector for a runtime-keyed `model_overrides.<agent>` entry. The Codex `.toml`
+// baker below reads that key directly rather than through resolveAgentModelOverride (it has its own
+// value policy: trim, drop Anthropic-flavored ids with a warning), so it selects through the same
+// function the dispatch and install resolvers use and the three cannot disagree.
+const { selectAgentModelOverride } = require(path.join(_gsdLibDir, 'model-resolver.cjs'));
 
 // #2875 Part 2: effort frontmatter injection moved to runtimeArtifactConversion
 // (single source of truth with the descriptor pipeline's
@@ -3391,7 +3455,9 @@ function _stripCallArgument(spanText, matchStart, matchEnd, { consumeLeadingComm
 /**
  * Replace a named-role argument token's `[matchStart, matchEnd)` span
  * (`subagent_type=`/`subagent_type:` + its value) with the projected
- * `gsd_role=` / role-prompt-resolution / structural-role argument group.
+ * `gsd_role=` / role-prompt-resolution / structural-role argument group (the
+ * `context=<role prompt>` / structural-role group for a `rolePromptResolution: 'context'`
+ * primitive such as Hermes's `delegate_task`, #6066).
  * Preserves the pretty multi-line one-arg-per-line style when the original
  * token owned its own line; falls back to an inline, comma-joined group for
  * the single-line-compact and object-literal forms.
@@ -3406,6 +3472,10 @@ function _projectRoleArgument(spanText, matchStart, matchEnd, roleValueExpr, too
   }
   const lineStart = spanText.lastIndexOf('\n', matchStart - 1) + 1;
   const startsOwnLine = /^[ \t]*$/.test(spanText.slice(lineStart, matchStart));
+  // #6066: a primitive with no role parameters at all (Hermes `delegate_task`: goal / context / role ...) takes the
+  // resolved role prompt as the task's `context` (instructions, not a tool result the child could window or
+  // compact) and the plan as the first thing the child reads from `goal`. No `gsd_role` / `gsd_role_prompt`.
+  const contextMode = toolConfig.rolePromptResolution === 'context';
 
   // Consume an immediately-following separator comma (+ same-line whitespace/
   // newline) into `end` — never leave it dangling AFTER an injected trailing
@@ -3418,17 +3488,22 @@ function _projectRoleArgument(spanText, matchStart, matchEnd, roleValueExpr, too
   if (afterMatch) end += afterMatch[0].length;
   const ownLine = startsOwnLine && hadTrailingComma && /\n$/.test(afterMatch[0]);
 
-  const promptContentPhrase =
-    `${promptContentParam}=<resolve ${roleValueExpr} against the active install's gsd-* role prompts and load ` +
-    'its contents; FAIL CLOSED with an explicit error if unresolved — never execute the role inline>';
+  const promptContentPhrase = contextMode
+    ? `${toolConfig.contextParam}=<resolve ${roleValueExpr} against the active install's gsd-* role prompts and put ` +
+      `its full contents here as the task's instructions (never a pointer to the file); the \`${toolConfig.taskParam}\` ` +
+      'names the plan and tells the child to read it with read_file as a call of its own, first; FAIL CLOSED with an ' +
+      'explicit error if unresolved — never execute the role inline>'
+    : `${promptContentParam}=<resolve ${roleValueExpr} against the active install's gsd-* role prompts and load ` +
+      'its contents; FAIL CLOSED with an explicit error if unresolved — never execute the role inline>';
+  const namedRolePart = contextMode ? '' : `${namedRoleParam}=${roleValueExpr},`;
 
   let replacement;
   if (ownLine) {
     const indent = spanText.slice(lineStart, matchStart);
     const depthNote = canOrchestrate ? '' : '  # nested delegation is unavailable at this dispatch depth/toolkit';
     replacement =
-      `${namedRoleParam}=${roleValueExpr},\n` +
-      `${indent}${promptContentPhrase},\n` +
+      (contextMode ? '' : `${namedRoleParam}=${roleValueExpr},\n${indent}`) +
+      `${promptContentPhrase},\n` +
       `${indent}${structuralRoleParam}="${leafRoleValue}",${depthNote}\n`;
   } else {
     // Inline forms never carry a trailing `#` comment mid-argument-list (it
@@ -3437,7 +3512,7 @@ function _projectRoleArgument(spanText, matchStart, matchEnd, roleValueExpr, too
     // Re-emit exactly the separator that originally followed this argument
     // (a comma if more args follow; nothing if it was the last one).
     replacement =
-      `${namedRoleParam}=${roleValueExpr}, ${promptContentPhrase}, ${structuralRoleParam}="${leafRoleValue}"` +
+      `${contextMode ? '' : namedRolePart + ' '}${promptContentPhrase}, ${structuralRoleParam}="${leafRoleValue}"` +
       (hadTrailingComma ? ', ' : '');
   }
   return spanText.slice(0, matchStart) + replacement + spanText.slice(end);
@@ -3537,8 +3612,9 @@ function _normalizeDispatchCallSpan(spanText, hasBraceWrapper, dispatch, toolCon
 
   // 1b. #5569: a tool-resolved primitive (`rolePromptResolution: 'tool'`) takes
   //     `role` + `task` only. The task text arrives as `prompt`, so the key is
-  //     renamed; `description` has no counterpart and is dropped.
-  if (toolConfig.rolePromptResolution === 'tool') {
+  //     renamed; `description` has no counterpart and is dropped. #6066: Hermes's `delegate_task`
+  //     (`rolePromptResolution: 'context'`) takes `goal` for the task text and has no `description` either.
+  if (toolConfig.rolePromptResolution === 'tool' || toolConfig.rolePromptResolution === 'context') {
     const pm = /\bprompt(\s*[=:])/.exec(_maskStringsAndComments(text));
     if (pm) {
       text = text.slice(0, pm.index) + toolConfig.taskParam + text.slice(pm.index + 'prompt'.length);
@@ -3546,6 +3622,16 @@ function _normalizeDispatchCallSpan(spanText, hasBraceWrapper, dispatch, toolCon
     const dm = _callArgValueRe('description').exec(_maskStringsAndComments(text));
     if (dm) {
       text = _stripCallArgument(text, dm.index, dm.index + dm[0].length);
+    }
+  }
+
+  // 1c. #6066: Hermes's `delegate_task` (goal / context / role / background) has no `isolation` or `mode`
+  //     parameter, so a Claude-shaped `isolation="worktree"` / `mode="auto"` argument is dropped rather than
+  //     forwarded to a primitive that does not accept it.
+  if (toolConfig.rolePromptResolution === 'context') {
+    for (const key of ['isolation', 'mode']) {
+      const am = _callArgValueRe(key).exec(_maskStringsAndComments(text));
+      if (am) text = _stripCallArgument(text, am.index, am.index + am[0].length);
     }
   }
 
@@ -3762,7 +3848,7 @@ function _assertProjectionComplete(content, toolConfig, namedDispatch = false) {
  *
  * @param {string} content
  * @param {{namedDispatch?: boolean, nested?: boolean, maxDepth?: number, background?: boolean, backgroundDispatch?: boolean, subagentToolkit?: string}} dispatch
- * @param {{toolName: string, namedRoleParam: string, promptContentParam: string, structuralRoleParam: string, leafRoleValue: string, backgroundParam: string, supportsPerCallModel: boolean, availableRoles: Set<string>|null, runtime: string}} toolConfig
+ * @param {{toolName: string, namedRoleParam: string, promptContentParam: string, structuralRoleParam: string, leafRoleValue: string, backgroundParam: string, supportsPerCallModel: boolean, availableRoles: Set<string>|null, runtime: string, rolePromptResolution?: string, contextParam?: string, taskParam?: string}} toolConfig
  */
 function projectNamedDispatchToStructuralDelegate(content, dispatch, toolConfig) {
   const d = dispatch || {};
@@ -3787,6 +3873,18 @@ function projectNamedDispatchToStructuralDelegate(content, dispatch, toolConfig)
         'runs the role in an isolated child session; the child cannot dispatch further. FAIL CLOSED — surface the ' +
         `tool's error and stop — if it reports the role unresolved; never execute the role inline as a substitute. ` +
         `Always dispatch ${rosterFlat} as separate \`${toolName}\` calls.`
+      );
+    }
+    if (toolConfig.rolePromptResolution === 'context') {
+      return (
+        `${sessionName} has no \`Agent\` tool. It exposes \`${toolName}\`, which takes a \`${toolConfig.taskParam}\` and a ` +
+        `\`${toolConfig.contextParam}\` and has no named-role parameter. GSD projects each named gsd-* role onto it itself: ` +
+        `resolve the role's prompt file from the active install, load its contents, and put them in the task's ` +
+        `\`${toolConfig.contextParam}\` as the child's operating instructions (a pointer to the file is not enough: file reads ` +
+        `can be windowed, truncated and compacted). The \`${toolConfig.taskParam}\` names the plan and tells the child to read ` +
+        'it with `read_file` as a call of its own, as its first read. FAIL CLOSED — surface an explicit error and stop — ' +
+        'if a referenced role prompt cannot be resolved; never execute the role inline as a substitute. In a top-level ' +
+        `${sessionName} session, always dispatch ${rosterFlat} as separate \`${toolName}\` calls.`
       );
     }
     return (
@@ -3916,6 +4014,10 @@ const HERMES_DISPATCH_TOOL_CONFIG = Object.freeze({
   leafRoleValue: 'leaf',
   backgroundParam: 'background',
   supportsPerCallModel: false,
+  // #6066: `delegate_task` takes goal / context / role; the role prompt rides `context`.
+  rolePromptResolution: 'context',
+  contextParam: 'context',
+  taskParam: 'goal',
 });
 
 /**
@@ -4355,7 +4457,10 @@ function generateCodexAgentToml(agentName, agentContent, modelOverrides = null, 
   // default now, and only an explicit model_overrides pin survives. See the
   // deprecation-notice block below for the population that used to get a pin from
   // the resolver and no longer does.
-  const rawModelOverride = modelOverrides?.[resolvedName] || modelOverrides?.[agentName];
+
+  // #4669: an entry may be a runtime-keyed object; this file IS the codex install, so `codex` is the key.
+  const rawModelOverride = selectAgentModelOverride(modelOverrides?.[resolvedName], 'codex')
+    || selectAgentModelOverride(modelOverrides?.[agentName], 'codex');
   let pinnedModel = null;
   if (rawModelOverride) {
     // Trim before the truthiness test (#3241 defect fix): a whitespace-only value
@@ -4723,6 +4828,7 @@ function extractCodexUserAgentsScalars(content) {
     const key = record.keySegments[0];
     if (key === 'max_depth') continue; // GSD-managed — GSD's value wins.
     if (!CODEX_AGENTS_TOML_SCALAR_KEYS.has(key)) continue;
+    if (tomlAssignmentStartsMultilineString(record.text)) continue; // only its first line would be kept
     preserved.push(trimmed);
   }
   return preserved;
@@ -4738,6 +4844,45 @@ function extractCodexUserAgentsScalars(content) {
 function spliceCodexAgentsScalars(block, scalarLines) {
   if (!scalarLines || scalarLines.length === 0) return block;
   return block.replace(/(\n\[agents\]\n)(max_depth = )/, `$1${scalarLines.join('\n')}\n$2`);
+}
+
+/**
+ * A TOML section nominally ends at the next table header, but comments directly
+ * above that header conventionally describe the NEXT table. Keep that trailing
+ * comment block when deleting a managed section so uninstall never consumes
+ * user documentation along with GSD-owned bytes (#5199 F2).
+ */
+function managedTomlSectionRemovalEnd(content, section) {
+  const records = getTomlLineRecords(content).filter((record) =>
+    record.start >= section.headerEnd && record.end + record.eol.length <= section.end
+  );
+  let preserveStart = section.end;
+  let sawComment = false;
+  let index = records.length - 1;
+
+  // A blank separator may sit between the comment block and the next table.
+  // Walk past trailing blanks first, but preserve them only when a comment is
+  // actually found.
+  while (index >= 0 && !records[index].startsInMultilineString && records[index].text.trim() === '') {
+    index -= 1;
+  }
+
+  for (let i = index; i >= 0; i -= 1) {
+    const record = records[i];
+    const trimmed = record.text.trim();
+    if (!record.startsInMultilineString && trimmed.startsWith('#')) {
+      sawComment = true;
+      preserveStart = record.start;
+      continue;
+    }
+    if (sawComment && trimmed === '') {
+      preserveStart = record.start;
+      continue;
+    }
+    break;
+  }
+
+  return sawComment ? preserveStart : section.end;
 }
 
 /**
@@ -4765,8 +4910,7 @@ function stripCodexGsdAgentSections(content) {
     // GSD's managed `[agents]` scalar block (ADR-1239 upgrade 2 / #2088 — the
     // `max_depth` dispatch-tuning table). Install purges any pre-existing bare
     // `[agents]` and writes its own, so a known-scalar-only bare `[agents]` is
-    // GSD-owned; strip it on uninstall. (The marker path already removes it via
-    // the marker-to-EOF cut; this covers the no-marker fallback.)
+    // GSD-owned; strip it on uninstall, with or without the managed marker.
     if (!section.array && section.path === 'agents') {
       const body = content.slice(section.headerEnd, section.end);
       return codexBareAgentsHasOnlyKnownScalars(body);
@@ -4785,8 +4929,48 @@ function stripCodexGsdAgentSections(content) {
 
   return removeContentRanges(
     content,
-    sections.map(({ start, end }) => ({ start, end })),
+    sections.map((section) => ({
+      start: section.start,
+      end: managedTomlSectionRemovalEnd(content, section),
+    })),
   );
+}
+
+/** Standalone managed-marker lines, ignoring marker text inside multiline strings. */
+function managedCodexMarkers(content) {
+  return getTomlLineRecords(content).filter((record) =>
+    !record.startsInMultilineString && record.text.trim() === GSD_CODEX_MARKER);
+}
+
+function parseCodexHooksOwnership(record) {
+  if (!record || record.startsInMultilineString) return null;
+  return /^# GSD codex_hooks ownership: (section|root_dotted)[ \t]*$/.exec(record.text)?.[1] || null;
+}
+
+// Legacy injected feature keys belong only to [features]. Identically named
+// keys in user tables and text inside multiline values must survive cleanup.
+function stripInjectedCodexFeatureKeys(content) {
+  const injectedFeatureRecords = getTomlLineRecords(content).filter((record) => {
+    if (record.startsInMultilineString || record.tableHeader || record.tablePath !== 'features') return false;
+    if (record.keySegments?.length !== 1 ||
+        !['multi_agent', 'default_mode_request_user_input'].includes(record.keySegments[0])) return false;
+    const equalsIndex = findTomlAssignmentEquals(record.text);
+    const commentStart = findTomlCommentStart(record.text);
+    return record.text.slice(equalsIndex + 1, commentStart === -1 ? record.text.length : commentStart).trim() === 'true';
+  });
+  return removeContentRanges(content, injectedFeatureRecords.map((record) => ({
+    start: record.start, end: findTomlAssignmentBlockEnd(content, record),
+  })));
+}
+
+// Remove a managed [features]/[agents] table only when its body is empty, never
+// a header with user keys after a blank line, nor look-alike headers in strings.
+function stripEmptyManagedCodexTables(content) {
+  const emptySections = getTomlTableSections(content).filter((section) =>
+    !section.array && ['features', 'agents'].includes(section.path) &&
+    content.slice(section.headerEnd, section.end).trim() === ''
+  );
+  return removeContentRanges(content, emptySections.map(({ start, end }) => ({ start, end })));
 }
 
 /**
@@ -4795,48 +4979,83 @@ function stripCodexGsdAgentSections(content) {
  */
 function stripGsdFromCodexConfig(content) {
   const eol = detectLineEnding(content);
-  const markerIndex = content.indexOf(GSD_CODEX_MARKER);
-  const codexHooksOwnership = getManagedCodexHooksOwnership(content);
+  const lineRecords = getTomlLineRecords(content);
+  const markerRecords = managedCodexMarkers(content);
+  const markerRecord = markerRecords[0] || null;
+  const codexHooksOwnership = markerRecords
+    .map((record) => getManagedCodexHooksOwnership(content, record))
+    .find(Boolean) || null;
 
-  if (markerIndex !== -1) {
-    // Has GSD marker — remove everything from marker to EOF. First recover the
-    // user's own AgentsToml scalars (max_threads etc.) that install folded into
-    // the managed [agents] block (#2088), so a full install→uninstall cycle
-    // round-trips the user's tuning. GSD-managed max_depth is dropped.
-    const preservedScalars = extractCodexUserAgentsScalars(content.slice(markerIndex));
-    let before = content.substring(0, markerIndex);
-    before = stripCodexHooksFeatureAssignments(before, codexHooksOwnership);
-    // Also strip GSD-injected feature keys above the marker (Case 3 inject)
-    before = before.replace(/^multi_agent\s*=\s*true\s*(?:\r?\n)?/m, '');
-    before = before.replace(/^default_mode_request_user_input\s*=\s*true\s*(?:\r?\n)?/m, '');
-    before = before.replace(/^\[features\]\s*\n(?=\[|$)/m, '');
-    before = before.replace(/^\[agents\]\s*\n(?=\[|$)/m, '');
-    before = before.replace(/^(?:\r?\n)+/, '').trimEnd();
+  if (!markerRecord) {
+    // Acceptance criterion 5 keeps the legacy markerless cleanup path except
+    // for the approved safety fixes (#5199 maintainer rulings): trailing user
+    // comments survive managed section removal, marker text inside a multiline
+    // string is not a managed marker, injected keys are removed only inside
+    // [features], and only a table with an empty body loses its header.
+    let cleaned = stripCodexHooksFeatureAssignments(content, codexHooksOwnership);
+    cleaned = stripInjectedCodexFeatureKeys(cleaned);
+    const preservedScalars = extractCodexUserAgentsScalars(cleaned);
+    cleaned = stripCodexGsdAgentSections(cleaned);
+    cleaned = stripEmptyManagedCodexTables(cleaned);
+    cleaned = cleaned.replace(/^(?:\r?\n)+/, '').trimEnd();
     if (preservedScalars.length > 0) {
-      before = (before ? before + eol + eol : '') + '[agents]' + eol + preservedScalars.join(eol);
+      cleaned = (cleaned ? cleaned + eol + eol : '') + '[agents]' + eol + preservedScalars.join(eol);
     }
-    if (!before) return null;
-    return before + eol;
+    if (!cleaned) return null;
+    return cleaned + eol;
   }
 
-  // No marker but may have GSD-injected feature keys
   let cleaned = content;
-  cleaned = stripCodexHooksFeatureAssignments(cleaned, codexHooksOwnership);
-  cleaned = cleaned.replace(/^multi_agent\s*=\s*true\s*(?:\r?\n)?/m, '');
-  cleaned = cleaned.replace(/^default_mode_request_user_input\s*=\s*true\s*(?:\r?\n)?/m, '');
+  // #5199: the marker identifies GSD's block, not ownership of every byte
+  // after it. Preserve both sides and let the uninstall section parser remove
+  // only managed agents, including legacy entries, below.
+  const removalRanges = [];
+  for (const managedMarker of markerRecords) {
+    removalRanges.push({ start: managedMarker.start, end: managedMarker.end + managedMarker.eol.length });
+    const ownershipRecord = lineRecords[lineRecords.findIndex((record) => record.start === managedMarker.start) + 1];
+    if (parseCodexHooksOwnership(ownershipRecord)) {
+      removalRanges.push({ start: ownershipRecord.start, end: ownershipRecord.end + ownershipRecord.eol.length });
+    }
+  }
+  cleaned = removeContentRanges(content, removalRanges);
 
-  // #2088: recover the user's own AgentsToml scalars before the [agents] table is
-  // stripped, so they survive uninstall even in the no-marker fallback path.
-  const preservedScalars = extractCodexUserAgentsScalars(cleaned);
+  // Older installers wrote hook tables after the managed marker. The marker
+  // no longer owns marker-to-EOF, so remove those tables through their existing
+  // structural owner before preserving the remaining user content (#5199 F1).
+  cleaned = stripStaleGsdHookBlocks(cleaned, true);
+  // These legacy injected keys belong only to [features]. Identically named
+  // user-table keys and text inside multiline values must survive cleanup.
+  cleaned = stripInjectedCodexFeatureKeys(cleaned);
+  // Remove the injected feature keys first. That lets the structural hooks
+  // owner recognize a now-comment-only [features] table and remove its header
+  // in the same pass instead of requiring a second cleanup (#5199 F4).
+  cleaned = stripCodexHooksFeatureAssignments(cleaned, codexHooksOwnership);
+
+  // #2088: recover user AgentsToml scalars only when the section parser will
+  // strip their table. A table with unknown user keys survives in place, so
+  // restoring its known scalars would create a second [agents] (#5199).
+  const agentsSection = getTomlTableSections(cleaned).find((section) => !section.array && section.path === 'agents');
+  const stripsAgentsTable = agentsSection && codexBareAgentsHasOnlyKnownScalars(cleaned.slice(agentsSection.headerEnd, agentsSection.end));
+  const preservedScalars = stripsAgentsTable ? extractCodexUserAgentsScalars(cleaned) : [];
+
+  if (agentsSection && !stripsAgentsTable) {
+    // The managed max_depth can coexist with future user tuning keys. Drop only
+    // that assignment, retaining the table and all unknown keys in place.
+    const depthRecords = getTomlLineRecords(cleaned).filter((record) =>
+      !record.startsInMultilineString && !record.tableHeader &&
+      record.start >= agentsSection.headerEnd && record.start < agentsSection.end &&
+      record.keySegments?.length === 1 && record.keySegments[0] === 'max_depth'
+    );
+    cleaned = removeContentRanges(cleaned, depthRecords.map((record) => ({
+      start: record.start, end: findTomlAssignmentBlockEnd(cleaned, record),
+    })));
+  }
 
   // Remove [agents.gsd-*] sections + the managed known-scalar [agents] table.
   cleaned = stripCodexGsdAgentSections(cleaned);
 
-  // Remove [features] section if now empty (only header, no keys before next section)
-  cleaned = cleaned.replace(/^\[features\]\s*\n(?=\[|$)/m, '');
-
-  // Remove [agents] section if now empty
-  cleaned = cleaned.replace(/^\[agents\]\s*\n(?=\[|$)/m, '');
+  // Remove truly empty managed tables, never look-alike headers in user strings.
+  cleaned = stripEmptyManagedCodexTables(cleaned);
 
   cleaned = cleaned.replace(/^(?:\r?\n)+/, '').trimEnd();
 
@@ -5319,9 +5538,24 @@ function getTomlTableSections(content) {
   }));
 }
 
-function collapseTomlBlankLines(content) {
-  const eol = detectLineEnding(content);
-  return content.replace(/(?:\r?\n){3,}/g, eol + eol);
+function collapseTomlBlankLines(content, preserveUserText = false) {
+  if (!preserveUserText) {
+    const eol = detectLineEnding(content);
+    return content.replace(/(?:\r?\n){3,}/g, eol + eol);
+  }
+  let blankRun = 0;
+  let collapsed = '';
+  for (const record of getTomlLineRecords(content)) {
+    const blank = !record.startsInMultilineString && record.text.trim() === '';
+    if (blank) {
+      blankRun += 1;
+      if (blankRun > 1) continue;
+    } else {
+      blankRun = 0;
+    }
+    collapsed += content.slice(record.start, record.end + record.eol.length);
+  }
+  return collapsed;
 }
 
 function removeContentRanges(content, ranges) {
@@ -5411,6 +5645,13 @@ function stripCodexHooksFeatureAssignments(content, ownership = null) {
           start: featuresSection.start,
           end: featuresSection.end,
         });
+      } else if (!hasRemainingContent) {
+        // The table was GSD-owned but its trailing comments are user-owned.
+        // Remove only the header so those comments remain file-scoped.
+        removalRanges.push({
+          start: featuresSection.start,
+          end: featuresSection.headerEnd,
+        });
       }
     }
   }
@@ -5437,30 +5678,29 @@ function stripCodexHooksFeatureAssignments(content, ownership = null) {
   return removeContentRanges(content, removalRanges);
 }
 
-function getManagedCodexHooksOwnership(content) {
-  const markerIndex = content.indexOf(GSD_CODEX_MARKER);
-  if (markerIndex === -1) {
+function getManagedCodexHooksOwnership(content, markerRecord) {
+  if (!markerRecord) {
     return null;
   }
 
-  const afterMarker = content.slice(markerIndex + GSD_CODEX_MARKER.length);
-  const match = afterMarker.match(/^\r?\n# GSD codex_hooks ownership: (section|root_dotted)\r?\n/);
-  return match ? match[1] : null;
+  const afterMarker = content.slice(markerRecord.end + markerRecord.eol.length);
+  return parseCodexHooksOwnership(getTomlLineRecords(afterMarker)[0]);
 }
 
 function setManagedCodexHooksOwnership(content, ownership) {
-  const markerIndex = content.indexOf(GSD_CODEX_MARKER);
+  const marker = managedCodexMarkers(content)[0];
+  const markerIndex = marker?.start ?? -1;
   if (markerIndex === -1) {
     return content;
   }
 
   const eol = detectLineEnding(content);
-  const markerEnd = markerIndex + GSD_CODEX_MARKER.length;
+  const markerEnd = marker.end;
   const afterMarker = content.slice(markerEnd);
-  const normalizedAfterMarker = afterMarker.replace(
-    /^\r?\n# GSD codex_hooks ownership: (?:section|root_dotted)\r?\n/,
-    eol
-  );
+  const following = getTomlLineRecords(content.slice(markerEnd + marker.eol.length))[0];
+  const normalizedAfterMarker = parseCodexHooksOwnership(following)
+    ? eol + afterMarker.slice(marker.eol.length + following.end + following.eol.length)
+    : afterMarker;
 
   if (!ownership) {
     return content.slice(0, markerEnd) + normalizedAfterMarker;
@@ -5570,7 +5810,7 @@ function stripLeakedGsdCodexSections(content) {
  * Pure function, exported for test coverage. Returns the input unchanged
  * if no GSD-managed hook section is present.
  */
-function stripStaleGsdHookBlocks(configContent) {
+function stripStaleGsdHookBlocks(configContent, preserveUserText = false) {
   const sections = getTomlTableSections(configContent);
   const lineRecords = getTomlLineRecords(configContent);
   const hookSections = sections.filter(
@@ -5658,10 +5898,10 @@ function stripStaleGsdHookBlocks(configContent) {
     if (prev && !prev.startsInMultilineString && prev.text.trim() === '# GSD Hooks') {
       start = prev.start;
     }
-    ranges.push({ start, end: section.end });
+    ranges.push({ start, end: preserveUserText ? managedTomlSectionRemovalEnd(configContent, section) : section.end });
   }
 
-  return collapseTomlBlankLines(removeContentRanges(configContent, ranges));
+  return collapseTomlBlankLines(removeContentRanges(configContent, ranges), preserveUserText);
 }
 
 /**
@@ -5892,13 +6132,12 @@ function migrateCodexHooksMapFormat(content) {
     }
   }
 
-  // Insert flat-AoT conversions before the GSD managed marker (if present) so
-  // the migrated user hooks stay in the "user" portion of the file and are not
-  // swept away when stripGsdFromCodexConfig strips from the marker to EOF.
+  // Insert flat-AoT conversions before the GSD managed marker (if present) to
+  // keep migrated user hooks grouped ahead of the managed config block.
   // If no marker exists, append at the end of the file.
   if (flatAotBlocks.length > 0) {
     const insertionText = flatAotBlocks.join('');
-    const markerIdx = result.indexOf(GSD_CODEX_MARKER);
+    const markerIdx = managedCodexMarkers(result)[0]?.start ?? -1;
     if (markerIdx !== -1) {
       const before = result.slice(0, markerIdx).trimEnd();
       const after = result.slice(markerIdx);
@@ -6315,6 +6554,14 @@ function parseTomlToObject(content) {
  *   - `hooks.<Event>` MUST be an array of tables when present (Codex ≥0.124
  *     rejects bare `[hooks.<Event>]` single-bracket maps).
  */
+/** True when a TOML assignment line's value opens a multiline string (triple single or double quote). */
+function tomlAssignmentStartsMultilineString(recordText) {
+  const equalsIndex = findTomlAssignmentEquals(recordText);
+  if (equalsIndex === -1) return false;
+  const value = recordText.slice(equalsIndex + 1).trimStart();
+  return value.startsWith("'''") || value.startsWith('"""');
+}
+
 /**
  * True when a bare `[agents]` table body contains ONLY known AgentsToml scalar
  * keys (CODEX_AGENTS_TOML_SCALAR_KEYS) — i.e. it is a valid AgentsToml struct
@@ -6326,10 +6573,9 @@ function codexBareAgentsHasOnlyKnownScalars(body) {
   const lineRecords = getTomlLineRecords(body);
   for (const record of lineRecords) {
     // Conservative reject of anything not positively a single known-scalar
-    // assignment. A multiline-string value cannot be a valid AgentsToml scalar
-    // (max_threads/max_depth/job_max_runtime_seconds are integers,
-    // interrupt_message is a bool — none are strings), so codex would reject it
-    // too; rejecting here is correct, not a false negative.
+    // assignment. The scalars are integers, booleans or single-line strings
+    // (model, reasoning effort, interrupt message), never a multiline string,
+    // so a multiline-string value is rejected here as codex would reject it.
     if (record.startsInMultilineString) return false;
     if (record.tableHeader) return false;
     const trimmed = record.text.trim();
@@ -6338,6 +6584,7 @@ function codexBareAgentsHasOnlyKnownScalars(body) {
         !CODEX_AGENTS_TOML_SCALAR_KEYS.has(record.keySegments[0])) {
       return false;
     }
+    if (tomlAssignmentStartsMultilineString(record.text)) return false;
   }
   return true;
 }
@@ -6712,6 +6959,82 @@ function symlinkedDestRefusal(filePath) {
     'Re-run with GSD_ALLOW_SYMLINKED_DEST=1 to edit the file it points at (the link is kept).';
 }
 
+/**
+ * #5716: refuse a symlinked Codex config.toml unless GSD_ALLOW_SYMLINKED_DEST is set, as
+ * installCodexConfig and the hooks.json writer refuse it. Callers run this only for a run
+ * that will write config.toml, so a link GSD would leave alone is never refused, and run
+ * it before that run changes anything else, so a refused run leaves the install whole.
+ * Returns whether config.toml is a symlink, so a caller that goes on to write it acts on
+ * the same observation the check made.
+ */
+function assertCodexConfigLinkAllowed(configPath) {
+  const isSymlink = fs.lstatSync(configPath).isSymbolicLink();
+  if (isSymlink && !isSymlinkedDestOptIn()) {
+    throw new Error(
+      `Codex config.toml at "${configPath}" is a symlink, refusing to change it. If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1.`,
+    );
+  }
+  return isSymlink;
+}
+
+/**
+ * #5716: with GSD_ALLOW_SYMLINKED_DEST, writeStrippedCodexConfig writes in place at the file a
+ * symlinked config.toml resolves to, so that file must be writable; its directory need not
+ * be. Uninstall runs this with its up-front check, so a read-only target is refused before
+ * anything is removed instead of failing the write after the skills, agent files and hooks
+ * are gone.
+ */
+function assertCodexConfigLinkTargetWritable(configPath) {
+  const target = fs.realpathSync(configPath);
+  try {
+    fs.accessSync(target, fs.constants.W_OK);
+  } catch (cause) {
+    throw new Error(
+      `Codex config.toml at "${configPath}" is a symlink to a file GSD cannot write ("${target}", ${cause.code}), refusing to change it. Make that file writable, then re-run.`,
+      { cause },
+    );
+  }
+}
+
+/**
+ * #5716: save stripGsdFromCodexConfig's result back to config.toml. `cleaned` is null
+ * when only GSD content was left, and a regular file is then deleted as before. Deleting
+ * a symlinked config.toml would delete the user's link and leave the GSD block in the
+ * file it points at, and deleting the file it points at would leave a dangling link,
+ * so with GSD_ALLOW_SYMLINKED_DEST that file is emptied instead and the link stays.
+ * Without the opt-in a symlinked config.toml is refused before it or the file it links
+ * to is touched. Returns true when the file was deleted.
+ */
+function writeStrippedCodexConfig(configPath, cleaned) {
+  const isSymlink = assertCodexConfigLinkAllowed(configPath);
+  if (cleaned === null && !isSymlink) {
+    fs.unlinkSync(configPath);
+    return true;
+  }
+  // A link that passed the check implies the opt-in, so it is written at the file it
+  // resolves to. Both callers skip a dangling link before they get here.
+  fs.writeFileSync(isSymlink ? fs.realpathSync(configPath) : configPath, cleaned === null ? '' : cleaned);
+  return false;
+}
+
+/**
+ * #5716: stripGsdFromCodexConfig as uninstall applies it to config.toml. Behind a symlink,
+ * a result that differs from the file only in whitespace at either end means the file held
+ * no GSD content, so the file comes back unchanged instead. That covers an empty file an
+ * earlier uninstall left there, perhaps with a newline an editor added since (the strip
+ * calls whitespace alone GSD-only, null), and a user's own file whose leading or trailing
+ * blank space the strip would trim. A rerun neither rewrites such a file nor reports work
+ * it did not do, and without the opt-in it is not refused.
+ */
+function stripGsdFromCodexConfigOnUninstall(configPath, content) {
+  const stripped = stripGsdFromCodexConfig(content);
+  if (stripped !== content && (stripped ?? '').trim() === content.trim()
+    && fs.lstatSync(configPath).isSymbolicLink()) {
+    return content;
+  }
+  return stripped;
+}
+
 function mergeCodexConfig(configPath, gsdBlock) {
   // #5301: the write lands on the symlink's target, never replaces the link.
   configPath = resolveSymlinkWriteTarget(configPath);
@@ -6730,7 +7053,7 @@ function mergeCodexConfigContent(existing, gsdBlock) {
   // it inside the managed block, so install never silently drops it.
   const mergedGsdBlock = spliceCodexAgentsScalars(gsdBlock, extractCodexUserAgentsScalars(existing));
   const normalizedGsdBlock = mergedGsdBlock.replace(/\r?\n/g, eol);
-  const markerIndex = existing.indexOf(GSD_CODEX_MARKER);
+  const markerIndex = managedCodexMarkers(existing)[0]?.start ?? -1;
 
   // Case 2: Has GSD marker — preserve user content on BOTH sides, regenerate the GSD block.
   //
@@ -6756,9 +7079,14 @@ function mergeCodexConfigContent(existing, gsdBlock) {
     // is GSD-owned and is stripped from the trailing region so it is not duplicated alongside
     // the freshly regenerated block.
     const rawAfter = existing.substring(markerIndex);
-    const markerStripped = rawAfter
-      .replace(GSD_CODEX_MARKER, '')
-      .replace(/^\r?\n# GSD codex_hooks ownership: (?:section|root_dotted)\r?\n/, '');
+    const records = getTomlLineRecords(rawAfter);
+    const end = parseCodexHooksOwnership(records[1])
+      ? records[1].end + records[1].eol.length
+      : records[0].end + records[0].eol.length;
+    const markerStripped = rawAfter.slice(end);
+    // Install/update shares standalone-marker detection and whitespace-tolerant
+    // ownership-line parsing with cleanup. Structural hooks-feature cleanup
+    // remains specific to uninstall.
     const afterUser = stripLeakedGsdCodexSections(markerStripped).trim();
 
     // #3610: top-level keys that survived BELOW the marker were file-scoped
@@ -6818,6 +7146,9 @@ function repairTrappedFeaturesKeys(content) {
     if (record.start < featuresSection.headerEnd) return false;
     if (record.end + record.eol.length > featuresSection.end) return false;
     if (!record.keySegments || record.keySegments.length === 0) return false;
+    // #6165: a dotted assignment (`multi_agent_v2.<key> = …`) is a nested feature setting that is legitimately a
+    // `[features]` entry whatever its value; only a plain single-segment key can be trapped there.
+    if (record.keySegments.length > 1) return false;
 
     // Check if the value is a boolean — if so, it belongs under [features]
     const equalsIndex = findTomlAssignmentEquals(record.text);
@@ -7444,12 +7775,36 @@ function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-san
   // rename / F1(b) sibling-clobber rows), asserted on the emitted `.toml`'s
   // `sandbox_mode`, not on the derivation's return value.
 
-  const agentEntries = fs.readdirSync(agentsSrc).filter(f => f.startsWith('gsd-') && f.endsWith('.md'));
+  // #6158: one `.toml` per role, from the canonical source, in a fixed order. The
+  // roster is enumerated by `codexAgentSourceFiles` (no `*.compact.md` alternates,
+  // sorted), and every destination is resolved BEFORE any write so two sources that
+  // name the same role fail the install loudly instead of one silently overwriting
+  // the other.
+  const agentEntries = codexAgentSourceFiles(agentsSrc).map(file => {
+    const source = fs.readFileSync(path.join(agentsSrc, file), 'utf8');
+    const name = codexAgentTomlName(file, source);
+    // Confine the per-agent write to the agents/ dir itself: a crafted agent
+    // `name` containing path separators must not escape agents/ (which would let
+    // it clobber config.toml or write elsewhere under the configHome). Resolved
+    // here, before any write, so a bad name never leaves earlier roles half-written.
+    return { file, source, name, agentTomlPath: assertDestWithinConfigHome(agentsTomlDir, `${name}.toml`) };
+  });
+  // Case-folded: roles differing only in case share one file on a case-insensitive volume.
+  const sourceByRole = new Map();
+  for (const { file, name } of agentEntries) {
+    const key = name.toLowerCase();
+    if (sourceByRole.has(key)) {
+      throw new Error(
+        `Codex agent role "${name}" is declared by both ${sourceByRole.get(key)} and ${file}; ` +
+        'each role needs exactly one source file, so one would overwrite the other. Rename or remove one.',
+      );
+    }
+    sourceByRole.set(key, file);
+  }
   const agents = [];
 
-  for (const file of agentEntries) {
+  for (const { file, source, name, agentTomlPath } of agentEntries) {
     const agentTomlSourcePath = path.join(agentsSrc, file);
-    const source = fs.readFileSync(agentTomlSourcePath, 'utf8');
     // #2995 (epic #1671 Phase 6.4): Codex embeds each agent's prompt into a
     // per-agent `.toml`, reading the source .md independently of the inline
     // agent loop — a separate emission path that must strip gsd:section
@@ -7472,7 +7827,6 @@ function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-san
     // for that call; see `deriveCodexSandboxMode`'s doc in
     // `codex-agent-toml.cts` for the resolution.
     const fileStem = file.replace(/\.md$/, '');
-    const name = codexAgentTomlName(file, source);
     const description = extractFrontmatterField(frontmatter, 'description') || '';
 
     agents.push({ name, description: toSingleLine(description) });
@@ -7498,10 +7852,6 @@ function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-san
     // and folds in the frontmatter `name:` for the sandbox decision (F1
     // above) — this call site does not need to pass `name` explicitly.
     const tomlContent = generateCodexAgentToml(fileStem, content, modelOverrides, runtimeResolver, effortCfg, sandboxTier);
-    // Confine the per-agent write to the agents/ dir itself: a crafted agent
-    // `name` containing path separators must not escape agents/ (which would let
-    // it clobber config.toml or write elsewhere under the configHome).
-    const agentTomlPath = assertDestWithinConfigHome(agentsTomlDir, `${name}.toml`);
     if (hasExistingSymlinkBetween(resolvedTargetRoot, agentTomlPath, { allowOptInFollow: symlinkOptIn })) {
       throw new Error(
         installCodexAgentTomlSymlinkRefusalMessage(agentTomlPath),
@@ -7526,7 +7876,6 @@ function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-san
  *   Preserves: "Claude Code" (product), "Claude Opus/Sonnet/Haiku" (models),
  *   "claude-" (prefixes), "CLAUDE.md" (handled separately)
  * - "CLAUDE.md" → runtime-appropriate instruction file
- * - "Do NOT load full AGENTS.md" → removed (harmful for AGENTS.md runtimes)
  *
  * @param {string} content - File content to neutralize
  * @param {string} instructionFile - Runtime's instruction file ('AGENTS.md', 'GEMINI.md', etc.)
@@ -7541,8 +7890,6 @@ function neutralizeAgentReferences(content, instructionFile) {
   if (instructionFile) {
     c = c.replace(/CLAUDE\.md/g, instructionFile);
   }
-  // Remove instructions that conflict with AGENTS.md-based runtimes
-  c = c.replace(/Do NOT load full `AGENTS\.md` files[^\n]*/g, '');
   return c;
 }
 
@@ -7555,8 +7902,9 @@ function convertClaudeToOpencodeFrontmatter(content, { isAgent = false, modelOve
   // Replace /gsd-command colon variant with /gsd-command for opencode (flat command structure)
   convertedContent = convertedContent.replace(/\/gsd:/g, '/gsd-');
   // Replace ~/.claude and $HOME/.claude with OpenCode's config location
-  convertedContent = convertedContent.replace(/~\/\.claude\b/g, '~/.config/opencode');
-  convertedContent = convertedContent.replace(/\$HOME\/\.claude\b/g, '$HOME/.config/opencode');
+  convertedContent = runtimeArtifactConversion.rewriteOpencodeHomeForms(convertedContent);
+  // #4779: project-skills locator and launcher reinstall hint (single owner in the conversion module)
+  convertedContent = runtimeArtifactConversion.rewriteOpencodeClaudeOnlyForms(convertedContent);
   // Replace general-purpose subagent type with OpenCode's equivalent "general"
   convertedContent = convertedContent.replace(/subagent_type="general-purpose"/g, 'subagent_type="general"');
   // Runtime-neutral agent name replacement (#766)
@@ -8780,7 +9128,37 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     return;
   }
 
+  // #5978: a symlinked Windsurf hooks.json holding GSD entries is refused without
+  // GSD_ALLOW_SYMLINKED_DEST. Refuse here, before anything is removed, so a refused run leaves
+  // the link, its target and every other GSD file exactly as they were (as #5946 does for Copilot).
+  if (resolveInstallPlan(runtime).hooksSurface === 'windsurf-hooks-json') {
+    const windsurfRefusal = hooksSurface.windsurfHooksJsonRemovalRefusal(targetDir);
+    if (windsurfRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${windsurfRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
+
+  // #5716: the config.toml strip further down refuses a symlinked config.toml it would
+  // change unless GSD_ALLOW_SYMLINKED_DEST is set. Refuse here, before anything is
+  // removed, so a refused uninstall leaves the install whole instead of deleting the
+  // skills, agent files and hooks while config.toml still registers them. A link the
+  // strip would leave unchanged is not refused. With the opt-in, a link whose target file
+  // the strip could not write is refused here too.
+  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
+    const codexConfigPath = path.join(targetDir, 'config.toml');
+    if (fs.existsSync(codexConfigPath)) {
+      const content = fs.readFileSync(codexConfigPath, 'utf8');
+      if (stripGsdFromCodexConfigOnUninstall(codexConfigPath, content) !== content
+        && assertCodexConfigLinkAllowed(codexConfigPath)) {
+        assertCodexConfigLinkTargetWritable(codexConfigPath);
+      }
+    }
+  }
 
   // #2875 (#1874-F19 anti-inertness, test-matrix C7): recover any user
   // artifact orphaned by a PRIOR uninstall run that died between staging and
@@ -8864,13 +9242,13 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     const codexConfigPath = path.join(targetDir, 'config.toml');
     if (fs.existsSync(codexConfigPath)) {
       const content = fs.readFileSync(codexConfigPath, 'utf8');
-      const cleaned = stripGsdFromCodexConfig(content);
+      const cleaned = stripGsdFromCodexConfigOnUninstall(codexConfigPath, content);
       if (cleaned === null) {
-        fs.unlinkSync(codexConfigPath);
+        const removed = writeStrippedCodexConfig(codexConfigPath, cleaned);
         removedCount++;
-        console.log(`  ${green}✓${reset} Removed config.toml (was GSD-only)`);
+        console.log(`  ${green}✓${reset} ${removed ? 'Removed config.toml' : 'Emptied config.toml target, symlink kept'} (was GSD-only)`);
       } else if (cleaned !== content) {
-        fs.writeFileSync(codexConfigPath, cleaned);
+        writeStrippedCodexConfig(codexConfigPath, cleaned);
         removedCount++;
         console.log(`  ${green}✓${reset} Cleaned GSD sections from config.toml`);
       }
@@ -10616,6 +10994,140 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
 }
 
 /**
+ * The Claude-only forms the post-install leak scan reports, per runtime. `~/.claude` forms are a leak
+ * for every runtime. #4779: on OpenCode the project-skills locator and the launcher reinstall hint are
+ * too, because the OpenCode converter owns rewriting them (rewriteOpencodeClaudeOnlyForms); on Claude
+ * the same text is correct, so it is never scanned there.
+ */
+function claudeLeakPatternsFor(runtime) {
+  const patterns = [/(?:~|\$HOME)\/\.claude\b/g];
+  if (hostBehaviorsFor(runtime).rewritesClaudeOnlyForms === true) {
+    patterns.push(...runtimeArtifactConversion.opencodeClaudeOnlyFormPatterns());
+  }
+  return patterns;
+}
+
+/**
+ * Post-install leak scan over the installed manifest files: `[{ file, count }]` for every host-read
+ * `.md`/`.toml` that still carries a Claude-only form. Read-only: it reads each listed file under
+ * `targetDir` and writes nothing.
+ */
+function collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }) {
+  const leaked = [];
+  const patterns = claudeLeakPatternsFor(runtime);
+  // The corpus is scanned when something reads it as converted text: Windsurf's workflow wrappers delegate
+  // to it (#1629), and a runtime that rewrites its corpus (rewritesClaudeOnlyForms, #4779) converts it.
+  const behaviors = hostBehaviorsFor(runtime);
+  const corpusIsConverted = behaviors.installsCommandBodiesForWorkflowDelegation || behaviors.rewritesClaudeOnlyForms === true;
+  for (const relPath of manifestFiles) {
+    const fileName = path.basename(relPath);
+    if (!(fileName.endsWith('.md') || fileName.endsWith('.toml'))) continue;
+    if (fileName === 'CHANGELOG.md') continue;
+    // #5547: the Runtime Surface corpus is the package's canonical source
+    // bytes, kept byte-identical so a refresh can restore them
+    // (tests/install-runtime-artifacts.test.cjs); the converted artifacts
+    // are what the host reads. Counting the source form as a "leak" made
+    // every skills-runtime install print a warning about files nothing reads.
+    // Windsurf is the exception: its workflow wrappers delegate to the
+    // path-rewritten bodies at gsd-core/commands/gsd/ (#1629), so there they
+    // ARE host-read artifacts and stay in the scan.
+    const posixRelPath = relPath.replace(/\\/g, '/');
+    if (!corpusIsConverted
+      && (posixRelPath.startsWith('gsd-core/commands/') || posixRelPath.startsWith('gsd-core/agents/'))) continue;
+    const fullPath = path.join(targetDir, relPath);
+    let content;
+    try {
+      content = fs.readFileSync(fullPath, 'utf8');
+    } catch (err) {
+      if (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'ENOENT') {
+        continue; // skip inaccessible or missing files
+      }
+      throw err;
+    }
+    let count = 0;
+    for (const pattern of patterns) {
+      const matches = content.match(pattern);
+      if (matches) count += matches.length;
+    }
+    if (count > 0) leaked.push({ file: relPath, count });
+  }
+  return leaked;
+}
+
+/**
+ * The two content rewrites install() runs on manifest-listed files AFTER the first writeManifest
+ * (#5954): the Codex `@~/.claude/gsd-core/` include rewrite (#4667) and the Copilot / Antigravity /
+ * Kimi include retarget (#5123, global installs only). Applied to `relPaths` under `rootDir` (the
+ * install dir, or the staging dir populatePristineDir builds baselines in, so a regenerated baseline
+ * has the bytes the manifest records). `installRoot` is the real install dir the retarget prefix is
+ * computed for. Returns true when any file changed.
+ *
+ * #5123: the Copilot and Antigravity converters write their DEFAULT home
+ * into `@` includes and Kimi's prompt converter leaves a prose "GSD core/"
+ * path, none of which exist when the payload lives somewhere else. Point
+ * them at the real install root (the same `$HOME/…` / absolute prefix the
+ * other runtimes use). Global installs only: a local install resolves
+ * against its project, which the converters already handle.
+ */
+function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, installRoot }) {
+  let rewrittenAny = false;
+  const behaviors = hostBehaviorsFor(runtime);
+  const textTargets = relPaths.filter((relPath) => {
+    const fileName = path.basename(relPath);
+    return (fileName.endsWith('.md') || fileName.endsWith('.toml')) && fileName !== 'CHANGELOG.md';
+  });
+  if (behaviors.rewriteClaudeAtIncludes) {
+    for (const relPath of textTargets) {
+      const rewritePath = path.join(rootDir, relPath);
+      let rewriteContent;
+      try {
+        rewriteContent = fs.readFileSync(rewritePath, 'utf8');
+      } catch (_rewriteErr) {
+        continue; // inaccessible or missing — the leak scan reports or skips it
+      }
+      const rewritten = rewriteContent
+        .split('@~/.claude/gsd-core/').join('@~/.codex/gsd-core/')
+        .split('@$HOME/.claude/gsd-core/').join('@$HOME/.codex/gsd-core/');
+      if (rewritten !== rewriteContent) {
+        try {
+          fs.writeFileSync(rewritePath, rewritten);
+          rewrittenAny = true;
+        } catch (_rewriteWriteErr) {
+          continue; // never fail the install over the rewrite; the scan still warns
+        }
+      }
+    }
+  }
+  if (isGlobal && (behaviors.defaultHomeIncludeRoot || behaviors.retargetsGsdCoreProsePath === true)) {
+    const includePrefix = runtimeArtifactConversion._computePathPrefix({
+      isGlobal: true,
+      isOpencode: false,
+      resolvedTarget: installRoot,
+      homeDir: os.homedir(),
+    });
+    for (const relPath of textTargets) {
+      const retargetPath = path.join(rootDir, relPath);
+      let retargetContent;
+      try {
+        retargetContent = fs.readFileSync(retargetPath, 'utf8');
+      } catch (_retargetReadErr) {
+        continue; // inaccessible or missing — never fail the install over this pass
+      }
+      const retargeted = runtimeArtifactConversion.retargetInstalledIncludes(retargetContent, behaviors, includePrefix);
+      if (retargeted !== retargetContent) {
+        try {
+          fs.writeFileSync(retargetPath, retargeted);
+          rewrittenAny = true;
+        } catch (_retargetWriteErr) {
+          continue;
+        }
+      }
+    }
+  }
+  return rewrittenAny;
+}
+
+/**
  * Populate gsd-pristine/ with the transformed pristine versions of every
  * `modified` file, derived from the current package's source tree by
  * running the install transform pipeline (`copyWithPathReplacement`)
@@ -10637,7 +11149,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
  * would have written under normal install. Cost: one extra full transform
  * pass per install where local patches were detected; acceptable.
  */
-function populatePristineDir({ packageSrc, pristineDir, modified, runtime, pathPrefix, isGlobal }) {
+function populatePristineDir({ packageSrc, pristineDir, modified, runtime, pathPrefix, isGlobal, installRoot }) {
   if (!modified || modified.length === 0) return 0;
   // Modified paths come from manifest.files which can live under several
   // install roots: gsd-core/, commands/gsd/, command/, skills/, agents/,
@@ -10681,6 +11193,9 @@ function populatePristineDir({ packageSrc, pristineDir, modified, runtime, pathP
       if (!fs.existsSync(srcDir)) continue;
       copyWithPathReplacement(srcDir, stageDir, pathPrefix, runtime, false, isGlobal, stageRoot);
     }
+    // #5954: the installed files were rewritten after the manifest was first hashed and the manifest
+    // is re-hashed after those rewrites, so a regenerated baseline needs the same rewrites to match.
+    if (installRoot) rewriteInstalledIncludes({ rootDir: stageRoot, relPaths: safeModified, runtime, isGlobal, installRoot });
 
     for (const relPath of safeModified) {
       // Only populate pristine for paths we successfully staged. If a path's
@@ -10984,6 +11499,7 @@ function saveLocalPatches(configDir, pristineCtx) {
             runtime: pristineCtx.runtime,
             pathPrefix: pristineCtx.pathPrefix,
             isGlobal: pristineCtx.isGlobal,
+            installRoot: configDir,
           });
           for (const relPath of missingPaths) {
             const tempRef = resolveInstallRelativePath(tempPristineDir, relPath);
@@ -11485,6 +12001,22 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     ].filter(isRefusedSymlinkedDest);
     if (linked.length > 0) {
       throw new Error(linked.map(symlinkedDestRefusal).join('\n'));
+    }
+  }
+
+  // #5716: when the profile registers no Codex agent roles, this install strips GSD content
+  // from config.toml and the validated rewrite after it always writes the file, so without
+  // GSD_ALLOW_SYMLINKED_DEST a symlinked config.toml is refused even when the strip has
+  // nothing to change. Refuse here, with the other destination preflights and before the
+  // install's first write (the orphan recovery below), so a refused run changes nothing
+  // instead of depending on the best-effort pre-config rollback, which leaves
+  // saveLocalPatches's gsd-local-patches/ backup behind. The roles follow the profile
+  // resolved from a committed Runtime Surface above. A dangling link is skipped, as the
+  // strip skips it.
+  if (hostBehaviorsFor(runtime).tomlConfigInstall) {
+    const codexConfigPath = path.join(targetDir, 'config.toml');
+    if (!_codexAgentRolesEnabled() && fs.existsSync(codexConfigPath)) {
+      assertCodexConfigLinkAllowed(codexConfigPath);
     }
   }
 
@@ -12563,13 +13095,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // resolvedProfile. Reuse the same helper that powers `--uninstall`.
   if (!_codexAgentRolesEnabled() && hostBehaviorsFor(runtime).tomlConfigInstall) {
     const codexConfigPath = path.join(targetDir, 'config.toml');
+    // #5716: a symlinked config.toml without GSD_ALLOW_SYMLINKED_DEST was already refused
+    // before the install's first write (writeStrippedCodexConfig still checks at the write).
     if (fs.existsSync(codexConfigPath)) {
       const existing = fs.readFileSync(codexConfigPath, 'utf8');
       const cleaned = stripGsdFromCodexConfig(existing);
-      if (cleaned === null) {
-        fs.unlinkSync(codexConfigPath);
-      } else if (cleaned !== existing) {
-        fs.writeFileSync(codexConfigPath, cleaned);
+      if (cleaned !== existing) {
+        writeStrippedCodexConfig(codexConfigPath, cleaned);
       }
     }
   }
@@ -13046,95 +13578,15 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // verification backstop. The `_GSD_RUNTIME_ROOT`/`$PREFERRED_CONFIG_DIR`
       // fallback chains and prose `.claude` mentions carry no `@~/` prefix and
       // are deliberately untouched, as is CHANGELOG.md.
-      if (hostBehaviorsFor(runtime).rewriteClaudeAtIncludes) {
-        for (const relPath of manifestFiles) {
-          const fileName = path.basename(relPath);
-          if (!(fileName.endsWith('.md') || fileName.endsWith('.toml'))) continue;
-          if (fileName === 'CHANGELOG.md') continue;
-          const rewritePath = path.join(targetDir, relPath);
-          let rewriteContent;
-          try {
-            rewriteContent = fs.readFileSync(rewritePath, 'utf8');
-          } catch (rewriteErr) {
-            continue; // inaccessible or missing — the scan below reports or skips it
-          }
-          const rewritten = rewriteContent
-            .split('@~/.claude/gsd-core/').join('@~/.codex/gsd-core/')
-            .split('@$HOME/.claude/gsd-core/').join('@$HOME/.codex/gsd-core/');
-          if (rewritten !== rewriteContent) {
-            try {
-              fs.writeFileSync(rewritePath, rewritten);
-            } catch (writeErr) {
-              continue; // never fail the install over the rewrite; the scan still warns
-            }
-          }
-        }
+      // #5954: the first writeManifest above hashed these files BEFORE the two rewrites below changed
+      // them, so any rewrite makes that manifest stale; it is re-hashed once both have run.
+      const _includesRewritten = rewriteInstalledIncludes({
+        rootDir: targetDir, relPaths: manifestFiles, runtime, isGlobal, installRoot: targetDir,
+      });
+      if (_includesRewritten) {
+        writeManifest(targetDir, runtime, { mode: _effectiveInstallMode, scope: _installScopeId });
       }
-      // #5123: the Copilot and Antigravity converters write their DEFAULT home
-      // into `@` includes and Kimi's prompt converter leaves a prose "GSD core/"
-      // path, none of which exist when the payload lives somewhere else. Point
-      // them at the real install root (the same `$HOME/…` / absolute prefix the
-      // other runtimes use). Global installs only: a local install resolves
-      // against its project, which the converters already handle.
-      const includeRetarget = hostBehaviorsFor(runtime);
-      if (isGlobal && (includeRetarget.defaultHomeIncludeRoot || includeRetarget.retargetsGsdCoreProsePath === true)) {
-        const includePrefix = runtimeArtifactConversion._computePathPrefix({
-          isGlobal: true,
-          isOpencode: false,
-          resolvedTarget: targetDir,
-          homeDir: os.homedir(),
-        });
-        for (const relPath of manifestFiles) {
-          const fileName = path.basename(relPath);
-          if (!(fileName.endsWith('.md') || fileName.endsWith('.toml'))) continue;
-          if (fileName === 'CHANGELOG.md') continue;
-          const retargetPath = path.join(targetDir, relPath);
-          let retargetContent;
-          try {
-            retargetContent = fs.readFileSync(retargetPath, 'utf8');
-          } catch (_retargetReadErr) {
-            continue; // inaccessible or missing — never fail the install over this pass
-          }
-          const retargeted = runtimeArtifactConversion.retargetInstalledIncludes(retargetContent, includeRetarget, includePrefix);
-          if (retargeted !== retargetContent) {
-            try {
-              fs.writeFileSync(retargetPath, retargeted);
-            } catch (_retargetWriteErr) {
-              continue;
-            }
-          }
-        }
-      }
-      for (const relPath of manifestFiles) {
-        const fileName = path.basename(relPath);
-        if (!(fileName.endsWith('.md') || fileName.endsWith('.toml'))) continue;
-        if (fileName === 'CHANGELOG.md') continue;
-        // #5547: the Runtime Surface corpus is the package's canonical source
-        // bytes, kept byte-identical so a refresh can restore them
-        // (tests/install-runtime-artifacts.test.cjs); the converted artifacts
-        // are what the host reads. Counting the source form as a "leak" made
-        // every skills-runtime install print a warning about files nothing reads.
-        // Windsurf is the exception: its workflow wrappers delegate to the
-        // path-rewritten bodies at gsd-core/commands/gsd/ (#1629), so there they
-        // ARE host-read artifacts and stay in the scan.
-        const posixRelPath = relPath.replace(/\\/g, '/');
-        if (!hostBehaviorsFor(runtime).installsCommandBodiesForWorkflowDelegation
-          && (posixRelPath.startsWith('gsd-core/commands/') || posixRelPath.startsWith('gsd-core/agents/'))) continue;
-        const fullPath = path.join(targetDir, relPath);
-        let content;
-        try {
-          content = fs.readFileSync(fullPath, 'utf8');
-        } catch (err) {
-          if (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'ENOENT') {
-            continue; // skip inaccessible or missing files
-          }
-          throw err;
-        }
-        const matches = content.match(/(?:~|\$HOME)\/\.claude\b/g);
-        if (matches) {
-          leakedPaths.push({ file: relPath, count: matches.length });
-        }
-      }
+      leakedPaths.push(...collectInstalledClaudeLeaks({ targetDir, manifestFiles, runtime }));
     }
     if (leakedPaths.length > 0) {
       const totalLeaks = leakedPaths.reduce((sum, l) => sum + l.count, 0);
@@ -14192,7 +14644,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     try {
       let probeDir = path.resolve(targetDir);
       for (let depth = 0; depth < 8; depth += 1) {
-        const candidate = path.join(probeDir, '.planning', 'config.json');
+        const candidate = gsdRootConfigPath(probeDir);
         if (fs.existsSync(candidate)) {
           try {
             // #5759: bounded regular-file read — a FIFO/device/oversized config throws to the
@@ -15461,13 +15913,20 @@ module.exports = {
     CODEX_EXTENDED_HOOK_EVENTS,
     generateCodexConfigBlock,
     stripGsdFromCodexConfig,
+    stripGsdFromCodexConfigOnUninstall,
     migrateCodexHooksMapFormat,
+    managedCodexMarkers,
+    collapseTomlBlankLines,
+    setManagedCodexHooksOwnership,
     stripStaleGsdHookBlocks,
     hasUserNamespacedAotHooks,
     parseTomlToObject,
     validateCodexConfigSchema,
     mergeCodexConfig,
     installCodexConfig,
+    ensureCodexHooksFeature,
+    repairTrappedFeaturesKeys,
+    codexAgentSourceFiles,
     install,
     installAllRuntimes,
     uninstall,
@@ -15487,6 +15946,7 @@ module.exports = {
     mapClaudeToolsToKimiTools,
     buildKimiAgentArtifacts,
     convertClaudeToOpencodeFrontmatter,
+    collectInstalledClaudeLeaks,
     convertClaudeToKiloFrontmatter,
     configureOpencodePermissions,
     neutralizeAgentReferences,
