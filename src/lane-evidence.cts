@@ -29,7 +29,7 @@ export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 
 const SUFFIX_SRC = '[A-Za-z0-9]{6}';
 const MODE_SRC = 'auto|once';
-const STATE_RE = new RegExp(`^(${SUFFIX_SRC})\\n(${MODE_SRC})\\n([\\s\\S]*)$`);
+const STATE_RE = new RegExp(`^(${SUFFIX_SRC})\\n(${MODE_SRC})\\n`); // the header; the block is the rest
 const SUFFIX_RE = new RegExp(`^${SUFFIX_SRC}$`); // a lone argument, anchored
 const MODE_RE = new RegExp(`^(?:${MODE_SRC})$`);
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
@@ -70,7 +70,7 @@ function loadState(file: string): { suffix: string; mode: string; block: string;
   // a race or EACCES fails soft, like clear
   try { text = fs.readFileSync(file, 'utf8'); } catch { return 'rejected'; }
   const m = STATE_RE.exec(text);
-  return m ? { suffix: m[1], mode: m[2], block: m[3], mtimeMs: st.mtimeMs } : 'rejected';
+  return m ? { suffix: m[1], mode: m[2], block: text.slice(m[0].length), mtimeMs: st.mtimeMs } : 'rejected';
 }
 
 export function persistLaneEvidence(reviewPath: string, suffix: string, mode: string, block: string, tmpDir: string = defaultTmp()): void {
@@ -145,7 +145,8 @@ export function cmdLaneEvidenceRead(reviewPath: string | undefined, error: Repor
   process.stdout.write(readLaneEvidence(reviewPath));
 }
 
-/** CLI arm for `gsd-tools lane-evidence-clear <review-path> [--keep-auto]`; the router parsed the flag. */
+/** CLI arm for `gsd-tools lane-evidence-clear <review-path> [--keep-auto]`;
+ *  the router parsed the flag. */
 export function cmdLaneEvidenceClear(reviewPath: string | undefined, keepAuto: boolean | undefined, error: Report): void {
   if (!reviewPath) { error('Usage: lane-evidence-clear <review-path> [--keep-auto]', ERROR_REASON.USAGE); return; }
   clearLaneEvidence(reviewPath, { keepAuto: keepAuto === true });

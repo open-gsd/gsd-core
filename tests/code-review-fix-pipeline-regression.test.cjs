@@ -428,8 +428,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
 
   for (const [name, snippet] of Object.entries(REMOVALS)) {
     test(`${name}: removal deletes a valid lane dir + state, never anything else`, { skip: !HAS_BASH }, (t) => {
-      const run = (sb, content, mk) => {
-        mk && mk(sb);
+      const run = (sb, content) => {
         fs.writeFileSync(sb.state, content);
         bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
         return { state: fs.existsSync(sb.state), victim: fs.existsSync(path.join(sb.victim, 'keep')) };
@@ -604,7 +603,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('a stdin read failure in persist still lets commit_review remove the lane dir, from a fresh shell', { skip: !HAS_BASH }, (t) => {
     sandbox(t, (sb) => {
       const lanes = sb.lane('abc123');
-      // A directory as stdin makes the persist's read fail (EISDIR): it leaves a `once` state that names the lane dir.
+      // A directory as stdin makes the persist's read fail (EISDIR):
+      // it leaves a `once` state that names the lane dir.
       bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\ngsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto < "${sb.dir}" || true`);
       assert.strictEqual(fs.existsSync(lanes), true, 'the dir the reviewer cites survives until commit_review');
       assert.strictEqual(fs.existsSync(sb.state), true, 'a state is left so the clear can find the dir');
