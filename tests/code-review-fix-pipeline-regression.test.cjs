@@ -409,13 +409,10 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       }
       const res = runFence(dir, {
         commitDocs,
-        body: ' echo "$*" >> gsd-calls.log;' + (stubs[mode] || REAL_COMMIT_BODY),
+        body: ARGV_LOG_BODY + (stubs[mode] || REAL_COMMIT_BODY),
       });
-      const log = path.join(dir, 'gsd-calls.log');
-      const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
-      if (calls) fs.unlinkSync(log);
       return {
-        calls,
+        calls: readArgvCalls(dir),
         stdout: res.stdout,
         status: git(dir, 'status', '--porcelain').stdout.trim(),
         subject: git(dir, 'log', '-1', '--format=%s').stdout.trim(),
@@ -439,7 +436,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     // The guard boundary. With no backup, `query commit` must not run at all: given no path it
     // commits all of .planning/ (src/commands.cts cmdCommit), which the stub models.
     const none = drive('true', 'issues_found', 'commit', { keep: 0, planning: true });
-    assert.strictEqual(none.calls, '', '0 backups: no commit attempted');
+    assert.deepStrictEqual(none.calls, [], '0 backups: no commit attempted');
     assert.strictEqual(none.count, '1', '0 backups: no commit');
     assert.strictEqual(none.status, '?? .planning/', '0 backups: .planning/ is left alone');
     const one = drive('true', 'issues_found', 'commit', { keep: 1, planning: true });
@@ -449,21 +446,21 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       '1 backup: the commit holds only that backup');
 
     const off = drive('false');
-    assert.strictEqual(
+    assert.deepStrictEqual(
       off.calls,
-      '',
+      [],
       'COMMIT_DOCS=false: .planning is gitignored, no commit attempted'
     );
     assert.ok(off.review && off.fix, 'backups are retained on disk');
 
     const clean = drive('true', 'clean');
-    assert.strictEqual(clean.calls, '', 'clean: no commit attempted');
+    assert.deepStrictEqual(clean.calls, [], 'clean: no commit attempted');
     assert.ok(!clean.review && !clean.fix, 'clean: backups removed');
 
     // Silent successes: nothing to warn about, and the fence asked for exactly one commit.
     for (const mode of ['nothing', 'committed']) {
       const quiet = drive('true', 'issues_found', mode);
-      assert.strictEqual(splitLines(quiet.calls).filter(Boolean).length, 1, mode + ': one call');
+      assert.strictEqual(quiet.calls.length, 1, mode + ': one call');
       assert.ok(quiet.review && quiet.fix, mode + ': backups are retained on disk');
       assert.doesNotMatch(quiet.stdout, /^(Warning|Note)/m, mode + ': no warning or note');
     }
