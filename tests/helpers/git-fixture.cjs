@@ -37,8 +37,9 @@
  * underneath.
  *
  * The #5505 state-contract tests also use `interceptGit` (record or fake the
- * `git` spawns), `excludeFile`, `readExclude` and `writeInfoAttributes`
- * (the repo's `info/` files) and `isFsLegalName` (a name the platform accepts).
+ * `git` spawns), `failedGit` (the fake result of one that failed), `excludeFile`,
+ * `readExclude` and `writeInfoAttributes` (the repo's `info/` files) and `isFsLegalName`
+ * (a name the platform accepts).
  */
 
 const fs = require('node:fs');
@@ -215,6 +216,15 @@ function interceptGit(t, intercept, childProcess = require('node:child_process')
 }
 
 /**
+ * The fake result of a `git` spawn that exited 1 with `stderr`, for an `interceptGit` callback.
+ * @param {string} stderr
+ * @returns {{ status: number, stdout: string, stderr: string, signal: null, pid: number, output: [null, string, string] }}
+ */
+function failedGit(stderr) {
+  return { status: 1, stdout: '', stderr, signal: null, pid: 0, output: [null, '', stderr] };
+}
+
+/**
  * A repo `info/<name>` path, as git resolves it (worktrees and `GIT_DIR` included), with its
  * directory created: a repo made without template files has no `info/`, and a write would throw.
  * @param {string} cwd
@@ -257,6 +267,7 @@ function writeInfoAttributes(cwd, text) {
 
 module.exports = {
   excludeFile,
+  failedGit,
   writeInfoAttributes,
   gitOrThrow,
   interceptGit,

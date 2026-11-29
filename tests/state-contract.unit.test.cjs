@@ -1233,8 +1233,10 @@ describe('state contract — write mechanics', () => {
 
 describe('state contract — exclude and untrack branches, git faked (#5505)', () => {
   const answer = (stdout, status = 0) => ({ status, signal: null, stdout, stderr: '', output: [null, stdout, ''], pid: 0 });
-  // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` the exit status of `git rm`.
-  const fakeRepo = (t, { tracked = '', rm = 0, config } = {}) => {
+  // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add` the exit statuses of
+  // `git rm` and `git add`, `removed` the NUL-separated staged removals, `show` the status of `git show :<rule file>`
+  // and `ruleDiff` the `git diff` text of that rule file (status 0).
+  const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', show = 1, ruleDiff = null, config } = {}) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     fs.mkdirSync(path.join(tmpDir, '.git'));
@@ -1245,7 +1247,12 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
       if (args[0] === 'rev-parse') return answer('../.git/info/exclude\n.planning/\n');
       if (args[0] === 'ls-files') return answer(tracked);
       if (args.includes('rm')) return answer('', rm);
-      return answer('', args.includes('add') ? 0 : 1); // check-ignore: no rule speaks, nothing is ignored
+      if (args.includes('--diff-filter=D')) return answer(removed);
+      if (args.includes('show')) return answer('', show);
+      if (args.includes('diff')) return ruleDiff === null ? answer('', 1) : answer(ruleDiff);
+      if (args.includes('add')) return answer('', add);
+      if (args.includes('reset')) return answer('');
+      return answer('', 1); // check-ignore: no rule speaks, nothing is ignored
     });
     return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', 'exclude') };
   };
@@ -1271,6 +1278,64 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
       ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '-q', '--', '.planning/state.json']);
     assert.deepStrictEqual(calls.find((args) => args.includes('add')), ['--literal-pathspecs', 'add', '--', ruleFile(tmpDir)]);
     assert.strictEqual(fs.readFileSync(ruleFile(tmpDir), 'utf8'), '/state.json\n');
+    assert.ok(!calls.some((args) => args.includes('reset')), 'a staged rule needs no rollback');
+  });
+
+  test('aFailedStagingRollsTheRemovalBack', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', add: 1 });
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.deepStrictEqual(calls.find((args) => args.includes('reset')),
+      ['--literal-pathspecs', 'reset', '-q', '--', '.planning/state.json']);
+  });
+
+  // A staged removal whose rule file holds our line and nothing else is a migration an index.lock stopped halfway.
+  test('aStagedRemovalWithOurRuleFileIsFinishedWhateverTheTrackedListingSays', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { removed: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), '/state.json\n');
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')), 'the removal is repeated');
+    assert.deepStrictEqual(calls.find((args) => args.includes('add')), ['--literal-pathspecs', 'add', '--', ruleFile(tmpDir)]);
+  });
+
+  for (const [label, text] of [['aRuleFileWithAnExtraLine', '/state.json\nscratch/\n'], ['noRuleFile', null]]) {
+    test(`aStagedRemovalIsLeftAloneWith:${label}`, (t) => {
+      const { tmpDir, calls } = fakeRepo(t, { removed: '.planning/state.json\0' });
+      if (text !== null) fs.writeFileSync(ruleFile(tmpDir), text);
+      assert.strictEqual(publishStateContract(tmpDir).published, true);
+      assert.ok(!calls.some((args) => args.includes('rm') || args.includes('add')), 'the user\'s own removal is not ours to finish');
+    });
+  }
+
+  // An untracked rule file is ours only when it holds our line and nothing else.
+  test('anUntrackedRuleFileWithOnlyOurLineLetsTheCopyMigrate', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), '/state.json\n');
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')));
+    assert.ok(calls.some((args) => args.includes('add')));
+  });
+
+  test('anUntrackedRuleFileWithTheUsersOwnLineKeepsTheCopyTracked', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0' });
+    fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.ok(!calls.some((args) => args.includes('rm')));
+    assert.strictEqual(fs.readFileSync(ruleFile(tmpDir), 'utf8'), 'scratch/\n');
+  });
+
+  // A tracked rule file is judged by its diff against the index: one added `/state.json` line is ours.
+  test('aTrackedRuleFileWhoseOnlyChangeIsOurLineLetsTheCopyMigrate', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: '@@ -1 +1,2 @@\n scratch/\n+/state.json\n' });
+    fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.ok(calls.some((args) => args.includes('rm')));
+  });
+
+  test('aTrackedRuleFileWithAnotherChangeKeepsTheCopyTracked', (t) => {
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: '@@ -1 +1,3 @@\n scratch/\n+/state.json\n+mine/\n' });
+    fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.ok(!calls.some((args) => args.includes('rm')));
   });
 
   test('aNegatedRuleKeepsTheCopyTracked', (t) => {

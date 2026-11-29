@@ -53,7 +53,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
-const { gitOrThrow, excludeFile, writeInfoAttributes, readExclude, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { stubEnv } = require('./helpers/env-guard.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -76,8 +76,9 @@ const canSymlink = (target, link, type) => {
 };
 const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
 // What git says of the rules, tracked or not: the proof that a rule file was written, in place of reading it back.
+// Exit 1 is git's "not ignored"; any other failure (128, a timeout) is no answer and throws.
 const isIgnored = (dir, rel) => {
-  try { git(dir, 'check-ignore', '--no-index', '-q', '--', rel); } catch { return false; }
+  try { git(dir, 'check-ignore', '--no-index', '-q', '--', rel); } catch (err) { if (err.status === 1) return false; throw err; }
   return true;
 };
 // The user's edit of one STATE.md, so the next commit has something to carry.
@@ -947,8 +948,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'show', `HEAD:${rel}/state.json`), '{}\n\n', 'the edit committed; the file stays tracked');
   });
 
-  // Input matrix of the `--files` parse the skip branch sits behind: a value that is empty, blank
-  // or full of shell metacharacters is data (skipped like any missing file), never a command.
+  // Input matrix of the `--files` parse the skip branch sits behind: a value that is blank or full of shell
+  // metacharacters is data (skipped like any missing file), never a command. An empty value fails closed (below).
   const ODD_FILES = [
     ['a blank value', '   '],
     ['shell metacharacters', '$(touch pwned); `touch pwned2` | x'],
@@ -1058,7 +1059,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(sub);
       git(tmpDir, 'check-ignore', '-q', `${name}/.planning/state.json`);
       // An escaped entry matches only its own directory, never a glob sibling.
-      assert.throws(() => git(tmpDir, 'check-ignore', '-q', 'dX/.planning/state.json'));
+      assert.strictEqual(isIgnored(tmpDir, 'dX/.planning/state.json'), false);
     }), { seed: 5505, numRuns: 15 });
   });
 
@@ -1215,9 +1216,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const written = lines(repo).includes(`/${rel}`);
       assert.strictEqual(written, negation === null);
       const target = `${name ? `${name}/` : ''}.planning/state.json`;
-      let ignored = true;
-      try { git(repo, 'check-ignore', '-q', '--', target); } catch { ignored = false; }
-      assert.strictEqual(ignored, negation === null);
+      assert.strictEqual(isIgnored(repo, target), negation === null);
     })), { seed: 5505, numRuns: 40 });
   });
 
@@ -1453,7 +1452,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.match(staged(), /^A {2}\.planning\/\.gitignore$/m);
     assert.ok(fs.existsSync(statePathOf(tmpDir)));
     assert.strictEqual(fs.readFileSync(path.join(planningDirOf(tmpDir), '.gitignore'), 'utf8'), '/state.json\n');
-    // Idempotent: a second publish changes nothing and spawns no removal or staging call (the doc's "(once)").
+    // Idempotent: a second publish changes nothing and spawns no removal or staging call.
     const before = staged();
     const calls = [];
     interceptGit(t, (args) => { calls.push(args); });
@@ -1772,7 +1771,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const tmpDir = trackedProject(t, 'scratch/\n');
       let failDiff = true;
       interceptGit(t, (args) => (failDiff && args.includes('--literal-pathspecs') && args.includes('diff')
-        ? { status: 1, stdout: '', stderr: 'fatal: bad object', signal: null, pid: 0, output: [null, '', ''] }
+        ? failedGit('fatal: bad object')
         : undefined));
       publishStateContract(tmpDir);
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
@@ -1790,7 +1789,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         const tmpDir = trackedProject(t, ruleText);
         let locked = true;
         interceptGit(t, (args) => (locked && args.includes('--literal-pathspecs') && (args.includes('add') || args.includes('reset'))
-          ? { status: 1, stdout: '', stderr: 'fatal: Unable to create index.lock', signal: null, pid: 0, output: [null, '', ''] }
+          ? failedGit('fatal: Unable to create index.lock')
           : undefined));
         publishStateContract(tmpDir);
         assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim(), '.planning/state.json', 'only the removal is staged');
@@ -1815,7 +1814,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       interceptGit(t, (args) => {
         if (failAdd && args.includes('add') && args.includes('--literal-pathspecs')) {
           failAdd = false;
-          return { status: 1, stdout: '', stderr: 'fatal: Unable to create index.lock', signal: null, pid: 0, output: [null, '', ''] };
+          return failedGit('fatal: Unable to create index.lock');
         }
         return undefined;
       });
