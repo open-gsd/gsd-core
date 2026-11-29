@@ -514,7 +514,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     return { tmpDir, rel };
   }
 
-  test('fresh state.json is ignored and the scoped final commit leaves a clean tree', (t) => {
+  test('freshStateJsonIsIgnoredAndTheScopedFinalCommitLeavesACleanTree', (t) => {
     const { tmpDir, rel } = boundary(t);
     git(tmpDir, 'check-ignore', '-q', `${rel}/state.json`);
     const c = runGsdTools(['commit', 'docs: final', '--files', `${rel}/STATE.md`], tmpDir);
@@ -524,7 +524,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   // A scoped commit and a default-mode commit must both carry the migration (the staged removal and the rule file).
   for (const [mode, files] of [['scoped final commit', (rel) => ['--files', `${rel}/STATE.md`]], ['default-mode commit', () => []]]) {
-    test(`tracked modified state.json migrates (${mode})`, (t) => {
+    test(`trackedModifiedStateJsonMigrates: ${mode}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true });
       assert.strictEqual(git(tmpDir, 'ls-files', '--', `${rel}/state.json`), '', 'the boundary untracked the copy');
       assert.ok(fs.existsSync(path.join(tmpDir, rel, 'state.json')), 'the file stays on disk');
@@ -537,7 +537,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  test('tracked modified state.json migrates beside an already tracked .gitignore (scoped commit)', (t) => {
+  test('trackedModifiedStateJsonMigratesBesideATrackedGitignore', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: true });
     assert.match(git(tmpDir, 'diff', '--cached', '--name-status', '--', `${rel}/.gitignore`), /^M\s/, 'the boundary staged an edit of the tracked rule file');
     finalScopedCommit(tmpDir, rel);
@@ -545,7 +545,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.match(git(tmpDir, 'show', `HEAD:${rel}/.gitignore`), /^\/state\.json$/m);
   });
 
-  test('a staged edit of a tracked state.json is not carried', (t) => {
+  test('aStagedEditOfATrackedStateJsonIsNotCarried', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true });
     fs.mkdirSync(path.join(tmpDir, rel, 'workstreams', 'kept'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, rel, 'workstreams', 'kept', 'STATE.md'), STATE_MD);
@@ -560,7 +560,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   // A whitespace-only edit of an existing rule line is the user's own: it must not ride into the unscoped commit.
   for (const [label, edited] of [['trailing spaces', 'scratch/  \n'], ['CRLF', 'scratch/\r\n']]) {
-    test(`a staged ${label} edit of an existing rule line is not carried`, (t) => {
+    test(`aStagedEditOfAnExistingRuleLineIsNotCarried: ${label}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
       fs.writeFileSync(path.join(tmpDir, rel, '.gitignore'), `${edited}/state.json\n`);
       git(tmpDir, 'add', `${rel}/.gitignore`);
@@ -569,7 +569,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  test('the migration is carried when the tracked rule file had no final newline', (t) => {
+  test('theMigrationIsCarriedWhenTheTrackedRuleFileHadNoFinalNewline', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/' });
     finalScopedCommit(tmpDir, rel);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
@@ -577,7 +577,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   // execGit trims stdout: a rule file ending in a blank line, or an empty one, must still read as "only the added rule"
   for (const [shape, priorIgnore] of [['a trailing blank line', 'scratch/\n\n'], ['an empty file', '']]) {
-    test(`the migration is carried when the tracked rule file is ${shape}`, (t) => {
+    test(`theMigrationIsCarriedWhenTheTrackedRuleFileIs: ${shape}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore });
       finalScopedCommit(tmpDir, rel);
       assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
@@ -586,7 +586,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   // The carry check reads the rule file's diff text: under color.ui=always (and an external diff driver) the text carries ANSI codes
   // and the check must still see the one added line.
-  test('the migration is carried under color.ui=always and an external diff driver', (t) => {
+  test('theMigrationIsCarriedUnderColorAlwaysAndAnExternalDiffDriver', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
     git(tmpDir, 'config', 'color.ui', 'always');
     git(tmpDir, 'config', 'diff.external', 'false');
@@ -595,7 +595,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   });
 
   // textconv rewrites the diff text too: a user `diff=<driver>` attribute on the rule file must not reach the parsed text.
-  test('the migration is carried under a user textconv driver on the rule file', (t) => {
+  test('theMigrationIsCarriedUnderAUserTextconvDriverOnTheRuleFile', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
     writeInfoAttributes(tmpDir, '.gitignore diff=scrub\n');
     git(tmpDir, 'config', 'diff.scrub.textconv', 'echo scrubbed #');
@@ -604,7 +604,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   });
 
   // A `-diff` attribute makes git print "Binary files differ" with no hunk: the parsed text must not depend on it.
-  test('the migration is carried under a -diff attribute on the rule file', (t) => {
+  test('theMigrationIsCarriedUnderADiffAttributeOnTheRuleFile', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
     writeInfoAttributes(tmpDir, '.gitignore -diff\n');
     finalScopedCommit(tmpDir, rel);
@@ -613,7 +613,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   // Property: whatever the rule file held before, a scoped commit carries the migration iff the staged change of the rule file is
   // the single added `/state.json` line. Any extra staged line (blank, trailing spaces, CR) is the user's own and stays staged.
-  test('property: the rule file is carried iff its staged change is only the added /state.json line', async (t) => {
+  test('theRuleFileIsCarriedIffItsStagedChangeIsOnlyTheAddedStateJsonLine', async (t) => {
     const line = fc.constantFrom('scratch/', '*.log', '');
     const extra = fc.constantFrom('', 'mine/', 'x  ', 'y\r');
     await fc.assert(fc.asyncProperty(
@@ -634,7 +634,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     ), { seed: 5550, numRuns: 12, examples: [[[], true, '\n', []], [['scratch/'], true, '\n', ['', 'mine/', 'x  ']]] });
   });
 
-  test('tracked modified state.json migrates for a workstream copy too', (t) => {
+  test('trackedModifiedStateJsonMigratesForAWorkstreamCopyToo', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true });
     const c = runGsdTools(['commit', 'docs: ws', '--files', `${rel}/STATE.md`], tmpDir);
     assert.ok(c.success, `final commit must succeed: ${c.error}`);
@@ -642,7 +642,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   });
 
   // The migration is per scope: a sibling workstream copy is untracked only when its own scope allows it.
-  test('the migration untracks every sibling copy but those whose scope opts out or negates the rule', (t) => {
+  test('theMigrationUntracksEverySiblingCopyButThoseWhoseScopeOptsOutOrNegatesTheRule', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const ws = (name) => path.join(tmpDir, '.planning', 'workstreams', name);
@@ -676,7 +676,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     }
   });
 
-  test('a staged edit of the user\'s own .planning/.gitignore is not carried into a scoped commit', (t) => {
+  test('aStagedEditOfTheUsersOwnGitignoreIsNotCarriedIntoAScopedCommit', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: true });
     fs.appendFileSync(path.join(tmpDir, rel, '.gitignore'), 'mine/\n');
     git(tmpDir, 'add', `${rel}/.gitignore`);
@@ -688,7 +688,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   // The carry makes the commit unscoped, so a path the user staged outside a project nested in its repo must turn it off,
   // also under the user's `diff.relative=true` (it makes a plain `git diff --cached` list paths relative to cwd too).
   for (const relative of ['false', 'true']) {
-    test(`a file staged outside a nested project is not carried into a scoped commit beside the migration (diff.relative=${relative})`, (t) => {
+    test(`aFileStagedOutsideANestedProjectIsNotCarriedBesideTheMigration: diff.relative=${relative}`, (t) => {
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
       const sub = path.join(tmpDir, 'sub');
@@ -711,7 +711,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   }
 
   // A `.planning/<dir>/` that is no project matches the migration's pathspecs too: a staged state.json removal or rule-file edit there is the user's.
-  test('a staged state.json removal under a non-project .planning directory is not carried into a scoped commit', (t) => {
+  test('aStagedStateJsonRemovalUnderANonProjectPlanningDirIsNotCarriedIntoAScopedCommit', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true });
     fs.mkdirSync(path.join(tmpDir, '.planning', 'intel'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, '.planning', 'intel', 'state.json'), '{}\n');
@@ -724,7 +724,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.match(git(tmpDir, 'diff', '--cached', '--name-only'), /intel\/state\.json/, 'the user\'s staged removal is still staged');
   });
 
-  test('a user negation keeps a tracked state.json tracked', (t) => {
+  test('aUserNegationKeepsATrackedStateJsonTracked', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), STATE_MD);
@@ -736,7 +736,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/state.json').trim(), '.planning/state.json');
   });
 
-  test('new-project ignore rule: written before any boundary command', (t) => {
+  test('newProjectIgnoreRuleIsWrittenBeforeAnyBoundaryCommand', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
@@ -747,7 +747,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(!/state\.json/.test(readExclude(tmpDir)), 'the rule is committed content, not a per-clone exclude');
   });
 
-  test('new-project ignore rule: none is written when .planning/ is already ignored (the commit_docs owner decides)', (t) => {
+  test('newProjectIgnoreRuleIsNotWrittenWhenPlanningIsAlreadyIgnored', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
@@ -757,7 +757,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.gitignore')));
   });
 
-  test('new-project ignore rule: a dangling symlinked .gitignore is never written through, and the command still succeeds', (t) => {
+  test('newProjectIgnoreRuleNeverWritesThroughADanglingSymlinkedGitignore', (t) => {
     const tmpDir = createTempGitProject();
     const outside = createTempDir('gsd-5505-newproject-dangling-');
     t.after(() => { cleanup(tmpDir); cleanup(outside); });
@@ -775,7 +775,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
   });
 
-  test('new-project ignore rule: a symlinked .gitignore is never written through, and the command still succeeds', (t) => {
+  test('newProjectIgnoreRuleNeverWritesThroughASymlinkedGitignore', (t) => {
     const tmpDir = createTempGitProject();
     const outside = createTempDir('gsd-5505-newproject-');
     t.after(() => { cleanup(tmpDir); cleanup(outside); });
@@ -794,7 +794,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
   });
 
-  test('new-project ignore rule: a fresh clone keeps the tree clean before any boundary command', (t) => {
+  test('newProjectIgnoreRuleKeepsAFreshCloneCleanBeforeAnyBoundaryCommand', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
@@ -811,7 +811,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(clone, 'status', '--porcelain'), '');
   });
 
-  test('Case B: health W034 names a tracked state.json a boundary left modified, and is silent for an untracked excluded copy', (t) => {
+  test('caseBHealthW034NamesATrackedStateJsonABoundaryLeftModifiedAndIsSilentForAnUntrackedExcludedCopy', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true, commitDocs: false });
     const p = `${rel}/state.json`;
     assert.match(git(tmpDir, 'status', '--porcelain', '--', p), /M .*state\.json/, 'the boundary left the tracked copy modified');
@@ -826,7 +826,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(w034(fresh.tmpDir), undefined, 'an untracked, excluded copy raises no W034');
   });
 
-  test('Case B: W034 paths for a project nested in its repo are relative to the project directory', (t) => {
+  test('caseBW034PathsForANestedProjectAreRelativeToTheProjectDirectory', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const sub = path.join(tmpDir, 'sub');
@@ -843,7 +843,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(args.untrack, 'git --literal-pathspecs rm --cached --ignore-unmatch -- .planning/state.json');
   });
 
-  test('commit --files on an untracked, ignored state.json skips it and still commits the rest', (t) => {
+  test('commitFilesOnAnUntrackedIgnoredStateJsonSkipsItAndStillCommitsTheRest', (t) => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: mixed', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
@@ -868,7 +868,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     }],
   ];
   for (const [label, spell] of SPELLINGS) {
-    test(`commit --files skips the ignored state.json spelled with ${label}`, (t) => {
+    test(`commitFilesSkipsTheIgnoredStateJsonSpelledWith: ${label}`, (t) => {
       const { tmpDir, rel } = boundary(t);
       t.after(() => cleanup(`${tmpDir}-link`));
       editStateMd(tmpDir, rel);
@@ -883,7 +883,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   }
 
   // git adds a symlink itself, not its target, so the leaf stays lexical: a state.json that links outside the project is still the publish path.
-  test('commit --files skips an ignored state.json that is a symlink to a file outside the project', (t) => {
+  test('commitFilesSkipsAnIgnoredStateJsonThatIsASymlinkOutsideTheProject', (t) => {
     const { tmpDir, rel } = boundary(t);
     const outside = `${tmpDir}-outside.json`;
     t.after(() => cleanup(outside));
@@ -897,7 +897,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.deepStrictEqual(out.skipped_files, [`${rel}/state.json`]);
   });
 
-  test('commit --files skips another workstream\'s ignored state.json when the env selects none', (t) => {
+  test('commitFilesSkipsAnotherWorkstreamsIgnoredStateJsonWhenTheEnvSelectsNone', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1' });
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: ws', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
@@ -905,7 +905,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.deepStrictEqual(JSON.parse(c.output).skipped_files, [`${rel}/state.json`]);
   });
 
-  test('commit --files still fails closed on an ignored, untracked path that is not the derived state.json', (t) => {
+  test('commitFilesStillFailsClosedOnAnIgnoredUntrackedPathThatIsNotTheDerivedStateJson', (t) => {
     const { tmpDir, rel } = boundary(t);
     fs.appendFileSync(path.join(tmpDir, '.gitignore'), '*.log\n');
     fs.writeFileSync(path.join(tmpDir, rel, 'secret.log'), 'x\n');
@@ -916,7 +916,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(out.skipped_files, undefined);
   });
 
-  test('commit --files still fails closed on an ignored state.json in a directory that is not a project', (t) => {
+  test('commitFilesStillFailsClosedOnAnIgnoredStateJsonInADirectoryThatIsNotAProject', (t) => {
     const { tmpDir } = boundary(t);
     fs.mkdirSync(path.join(tmpDir, '.planning', 'intel'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, '.planning', 'intel', 'state.json'), '{}\n');
@@ -927,7 +927,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(out.skipped_files, undefined);
   });
 
-  test('commit --files still stages a tracked state.json that is also ignored', (t) => {
+  test('commitFilesStillStagesATrackedStateJsonThatIsAlsoIgnored', (t) => {
     const { tmpDir, rel } = boundary(t);
     fs.writeFileSync(path.join(tmpDir, rel, 'state.json'), '{}\n');
     git(tmpDir, 'add', '-f', `${rel}/state.json`);
@@ -951,7 +951,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     ['a very long value', `${'x'.repeat(300)}/${'y'.repeat(5000)}.md`],
   ];
   for (const [label, value] of ODD_FILES) {
-    test(`commit --files with ${label} beside the ignored state.json skips it and commits only the named file`, (t) => {
+    test(`commitFilesBesideTheIgnoredStateJsonSkipsItAndCommitsOnlyTheNamedFile: ${label}`, (t) => {
       const { tmpDir, rel } = boundary(t);
       editStateMd(tmpDir, rel);
       const c = runGsdTools(['commit', 'docs: odd', '--files', value, `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
@@ -964,7 +964,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  test('commit --files with an empty value fails closed and stages nothing', (t) => {
+  test('commitFilesWithAnEmptyValueFailsClosedAndStagesNothing', (t) => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
     const out = JSON.parse(runGsdTools(['commit', 'docs: empty', '--files', '', `${rel}/STATE.md`], tmpDir).output);
@@ -973,7 +973,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
   });
 
-  test('commit --files with a bare slash is refused as outside the worktree and stages nothing', (t) => {
+  test('commitFilesWithABareSlashIsRefusedAsOutsideTheWorktreeAndStagesNothing', (t) => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: slash', '--files', '/', `${rel}/STATE.md`, '--json-errors'], tmpDir);
@@ -984,7 +984,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
   });
 
-  test('a repeated --files flag merges its runs: the skip still applies to each', (t) => {
+  test('aRepeatedFilesFlagMergesItsRunsAndTheSkipStillAppliesToEach', (t) => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: twice', '--files', `${rel}/state.json`, '--files', `${rel}/STATE.md`], tmpDir);
@@ -994,13 +994,13 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  test('workstream state.json is ignored', (t) => {
+  test('workstreamStateJsonIsIgnored', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1' });
     git(tmpDir, 'check-ignore', '-q', `${rel}/state.json`);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain', '--', `${rel}/state.json`), '');
   });
 
-  test('commit --files of only the ignored, untracked state.json commits nothing and reports it skipped', (t) => {
+  test('commitFilesOfOnlyTheIgnoredUntrackedStateJsonCommitsNothingAndReportsItSkipped', (t) => {
     const { tmpDir, rel } = boundary(t);
     const out = JSON.parse(runGsdTools(['commit', 'docs: only', '--files', `${rel}/state.json`], tmpDir).output);
     assert.strictEqual(out.committed, false);
