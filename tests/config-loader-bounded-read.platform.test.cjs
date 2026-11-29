@@ -34,9 +34,11 @@ const { cleanup, TOOLS_PATH, installSpawnEnv } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 const CONFIG_LOADER_PATH = path.join(LIB_DIR, 'config-loader.cjs');
+const PROJECT_CONTEXT_LIB_PATH = path.join(LIB_DIR, 'project-context.cjs');
 const PLANNING_WORKSPACE_PATH = path.join(LIB_DIR, 'planning-workspace.cjs');
 const RUNTIME_SLASH_PATH = path.join(LIB_DIR, 'runtime-slash.cjs');
 const SHELL_PROJECTION_PATH = path.join(LIB_DIR, 'shell-command-projection.cjs');
@@ -1208,7 +1210,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     ['graphify resolveGraphLocation (graphifyQuery)', 'graphify', 'm.graphifyQuery(cwd, "x")'],
     ['graphify graphifyBuild', 'graphify', 'm.graphifyBuild(cwd)'],
     ['estimate-cli readSmartZoneBudget', 'estimate-cli', 'm.readSmartZoneBudget(cwd)'],
-    ['cmdPhaseComplete auto-prune read', 'phase', 'm.cmdPhaseComplete(cwd, "1", false)'],
+    ['cmdPhaseComplete auto-prune read', 'phase', 'm.cmdPhaseComplete(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "1", false)'],
     ['health-diagnostic repair (addNyquistKey)', 'health-diagnostic',
       'm.applyRepairs(cwd, [{ code: "W005", remedy: { action: "addNyquistKey", risk: "safe" } }], true, false)'],
     ['roadmap-upgrade computeMigrationPlan', 'roadmap-upgrade', 'm.computeMigrationPlan(cwd, {})'],
@@ -2736,7 +2738,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
   afterEach(() => { cleanup(tmpDir); });
 
   function prune(keepRecent) {
-    require(STATE_LIB_PATH).cmdStatePrune(tmpDir, { keepRecent: String(keepRecent), dryRun: false, silent: true }, true);
+    require(STATE_LIB_PATH).cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: String(keepRecent), dryRun: false, silent: true }, true);
   }
   function lockReleased() {
     return !fs.existsSync(statePath + '.lock');
@@ -2763,7 +2765,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
     const stateBefore = fs.readFileSync(statePath);
 
     assert.throws(
-      () => require(STATE_LIB_PATH).cmdStatePrune(tmpDir, { keepRecent: '3', dryRun: true, silent: true }, true),
+      () => require(STATE_LIB_PATH).cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '3', dryRun: true, silent: true }, true),
       /symlink|regular file/i,
     );
 
@@ -2777,7 +2779,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
     assertSeamExit(assert, runHook(archivePath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
     const stateBefore = fs.readFileSync(statePath);
     const script = `try { require(${JSON.stringify(STATE_LIB_PATH)})` +
-      `.cmdStatePrune(${JSON.stringify(tmpDir)}, { keepRecent: '3', dryRun: false, silent: true }, true); console.log('RAN'); }` +
+      `.cmdStatePrune(require(${JSON.stringify(PROJECT_CONTEXT_LIB_PATH)}).resolveProjectContext(${JSON.stringify(tmpDir)}), { keepRecent: '3', dryRun: false, silent: true }, true); console.log('RAN'); }` +
       ` catch (e) { console.log('THREW ' + (e && e.code)); }`;
     const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
 
@@ -2792,7 +2794,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
       assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
       // Uncaught: the child must exit non-zero on its own rather than block on the pipe.
       const script = `require(${JSON.stringify(STATE_LIB_PATH)})` +
-        `.cmdStatePrune(${JSON.stringify(tmpDir)}, { keepRecent: '3', dryRun: ${dryRun}, silent: true }, true);`;
+        `.cmdStatePrune(require(${JSON.stringify(PROJECT_CONTEXT_LIB_PATH)}).resolveProjectContext(${JSON.stringify(tmpDir)}), { keepRecent: '3', dryRun: ${dryRun}, silent: true }, true);`;
       const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
 
       assert.strictEqual(child.outcome, OUTCOME.EXITED, `the prune must exit on a FIFO, not hang, die or fail to spawn (${child.summary})`);
@@ -2804,7 +2806,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
   test('a STATE.md that is a FIFO makes a locked read-modify-write command exit non-zero without blocking', () => {
     fs.unlinkSync(statePath);
     assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
-    const script = `require(${JSON.stringify(STATE_LIB_PATH)}).cmdStateUpdate(${JSON.stringify(tmpDir)}, 'Status', 'x');`;
+    const script = `require(${JSON.stringify(STATE_LIB_PATH)}).cmdStateUpdate(require(${JSON.stringify(PROJECT_CONTEXT_LIB_PATH)}).resolveProjectContext(${JSON.stringify(tmpDir)}), 'Status', 'x');`;
     const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
 
     assert.strictEqual(child.outcome, OUTCOME.EXITED, `the command must exit on a FIFO, not hang, die or fail to spawn (${child.summary})`);
