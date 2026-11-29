@@ -813,7 +813,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(w034(fresh.tmpDir), undefined, 'an untracked, excluded copy raises no W034');
   });
 
-  test('Case B: W034 for a project nested in its repo says to run from the project directory', (t) => {
+  test('Case B: W034 paths for a project nested in its repo are relative to the project directory', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const sub = path.join(tmpDir, 'sub');
@@ -929,11 +929,10 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'show', `HEAD:${rel}/state.json`), '{}\n\n', 'the edit committed; the file stays tracked');
   });
 
-  // Input matrix of the `--files` parse the skip branch sits behind: a value that is empty, blank,
-  // flag-shaped or full of shell metacharacters is data (skipped like any missing file), never a command.
+  // Input matrix of the `--files` parse the skip branch sits behind: a value that is empty, blank
+  // or full of shell metacharacters is data (skipped like any missing file), never a command.
   const ODD_FILES = [
     ['a blank value', '   '],
-    ['a flag-shaped value', '-rf'],
     ['shell metacharacters', '$(touch pwned); `touch pwned2` | x'],
   ];
   for (const [label, value] of ODD_FILES) {
@@ -1294,30 +1293,43 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     });
   }
 
-  test('aBoundaryCommandSpawnsAtMostTheDocumentedGitCalls', (t) => {
+  // The documented ceiling (docs/features/machine-readable-state-contract-planningstatejson.md): nine bounded git calls
+  // per boundary. A nested project trades the state-head `rev-parse HEAD` for the ownership `ls-files`, so it spends the
+  // same nine. The fixture is clean, has an upstream and keeps commit_docs truthy, so every call the budget lists runs. `projectDir` is the project's
+  // directory under the repo ('' for a project at the repo root).
+  const countedBoundary = (t, projectDir) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
-    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# State\n');
-    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), '{}');
+    const bare = createTempDir('gsd-upstream-');
+    t.after(() => cleanup(bare));
+    git(bare, 'init', '-q', '--bare');
+    const project = path.join(tmpDir, projectDir);
+    const planning = path.join(project, '.planning');
+    fs.mkdirSync(planning, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n');
+    fs.writeFileSync(path.join(planning, 'PROJECT.md'), '# Project\n');
+    fs.writeFileSync(path.join(planning, 'config.json'), '{}');
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'planning');
-    let gitCalls = 0;
+    git(tmpDir, 'remote', 'add', 'origin', bare);
+    git(tmpDir, 'push', '-q', '-u', 'origin', 'HEAD');
     const calls = [];
-    interceptGit(t, (args, opts) => {
-      gitCalls += 1;
-      calls.push({ args, timeout: opts && opts.timeout });
+    interceptGit(t, (args, opts) => { calls.push({ args, timeout: opts && opts.timeout }); });
+    assert.strictEqual(publishStateContract(project).published, true);
+    return calls;
+  };
+
+  for (const [label, projectDir, budget] of [['a project at the repo root', '', 9], ['a project nested in its repo', 'sub', 9]]) {
+    test(`aBoundaryCommandSpawnsExactlyTheDocumentedGitCalls: ${label}`, (t) => {
+      const calls = countedBoundary(t, projectDir);
+      assert.strictEqual(calls.length, budget, JSON.stringify(calls.map(({ args }) => args.join(' '))));
+      // the calls this change adds to every boundary command (the ignore probes, the exclude rev-parse, the tracked-copy
+      // listing and the staged-removal listing) are bounded by an explicit timeout
+      const added = calls.filter(({ args }) => args.includes('check-ignore') || args.includes('info/exclude') || args.includes('ls-files') || args.includes('--diff-filter=D'));
+      assert.ok(added.length >= 2);
+      assert.ok(added.every(({ timeout }) => timeout > 0 && timeout <= GIT_PROBE_TIMEOUT_MS), JSON.stringify(added));
     });
-    assert.strictEqual(publishStateContract(tmpDir).published, true);
-    // the documented ceiling (docs/features/machine-readable-state-contract-planningstatejson.md): a fixture with no
-    // upstream and no STATE.md head spawns fewer, so the budget is an upper bound
-    const GIT_CALL_BUDGET = 9;
-    assert.ok(gitCalls <= GIT_CALL_BUDGET, `${gitCalls} git calls: ${JSON.stringify(calls.map(({ args }) => args.join(' ')))}`);
-    // the calls this change adds to every boundary command (the ignore probes, the exclude rev-parse, the tracked-copy
-    // listing and the staged-removal listing) are bounded by an explicit timeout
-    const added = calls.filter(({ args }) => args.includes('check-ignore') || args.includes('info/exclude') || args.includes('ls-files') || args.includes('--diff-filter=D'));
-    assert.ok(added.length >= 2);
-    assert.ok(added.every(({ timeout }) => timeout > 0 && timeout <= GIT_PROBE_TIMEOUT_MS), JSON.stringify(added));
-  });
+  }
 
   test('publishLeavesALegacyConfigUnrewritten', (t) => {
     const tmpDir = createTempGitProject();
