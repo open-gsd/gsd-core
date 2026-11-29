@@ -25,6 +25,7 @@ const HAS_BASH = process.platform !== 'win32';
 const { stepFence, stepRegion } = require('./helpers/lines.cjs');
 const { createTempDir, createTempGitProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -381,10 +382,12 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       fs.writeFileSync(file, script);
       const syntax = runHook('-n', [file], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
       assert.strictEqual(syntax.exitCode, 0, `extracted snippet is not complete shell: ${syntax.stderr}`);
-      return runHook(file, [], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, ...(env && { env: { ...process.env, ...env } }) });
+      return runHook(file, [], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: env }) });
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(require('./helpers/lane-sandbox.cjs')(t));
+  // The child env of a verb run: HOME and every temp dir inside `dir`, no ambient GSD_* or BASH_ENV.
+  const hermeticTmp = (dir) => isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
   // The env a fresh workflow shell has: the phase layout the real REVIEW_PATH expression derives from.
   const envOf = (sb) => `export TMPDIR="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
   const REVIEW_PATH_EXPR = 'REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"';
@@ -394,7 +397,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const CALL_AUTO = 'if [ "${FIX_AUTO:-}" = "true" ]; then gsd_run lane-evidence-clear "$REVIEW_PATH" || true; fi';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI) is stubbed
-  // to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and LANE_RUN_DIR, so it owns persisting them.
+  // to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and LANE_RUN_DIR,
+  // so it owns persisting them.
   const dispatch = (sb, results, auto = false) => bash([
     `${envOf(sb)}${auto ? '; FIX_AUTO=true' : ''}; REPO_ROOT="${sb.dir}"; REVIEW_DEPTH=standard; DIFF_BASE=deadbeef; REVIEW_FILES=(a.ts)`,
     'real_gsd_run() { node "' + GSD_TOOLS + '" "$@"; }',
@@ -601,12 +605,29 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
+  test('a failed state write in persist still lets commit_review remove the lane dir it was given', { skip: !HAS_BASH }, (t) => {
+    const fence = stepFence(REVIEW, 'commit_review');
+    const drive = (reviewText) => sandbox(t, (sb) => {
+      const lanes = sb.lane('abc123');
+      // A non-empty directory at the state path makes the persist's rename fail on every platform.
+      fs.mkdirSync(sb.state); fs.writeFileSync(path.join(sb.state, 'x'), 'x');
+      const persist = bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\nprintf '%s' blk | gsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto || true`);
+      assert.match(persist.stderr, /could not persist lane evidence/);
+      fs.writeFileSync(sb.review, reviewText);
+      bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false; LANE_RUN_DIR="${lanes}"\n${fence}`);
+      return fs.existsSync(lanes);
+    });
+    assert.strictEqual(drive('# no frontmatter\n'), false, 'no state names the dir, so commit_review removes it itself');
+    assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), true, 'control: a valid REVIEW.md keeps the dir for the fixer loop');
+  });
+
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
-    const noArg = runNode([GSD_TOOLS, 'lane-evidence-clear'], {});
+    const env = hermeticTmp(dir);
+    const noArg = runNode([GSD_TOOLS, 'lane-evidence-clear'], { env });
     assert.notStrictEqual(noArg.exitCode, 0);
     assert.match(noArg.stderr, /Usage: lane-evidence-clear/);
-    const none = runNode([GSD_TOOLS, 'lane-evidence-clear', path.join(dir, '01-REVIEW.md')], {});
+    const none = runNode([GSD_TOOLS, 'lane-evidence-clear', path.join(dir, '01-REVIEW.md')], { env });
     assert.strictEqual(none.exitCode, 0);
   });
 
@@ -615,6 +636,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
     const review = path.join(dir, '01-REVIEW.md');
+    const env = hermeticTmp(dir); // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
     const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors'];
     // persist is fed a lone hostile review path (missing suffix and mode), then each hostile value
     // in turn as review path, suffix and mode with the other two slots valid. Stdin is empty;
@@ -625,7 +647,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     }
     for (const arg of hostile) argvs.push(['lane-evidence-persist', arg, 'abc123', 'auto'], ['lane-evidence-persist', review, arg, 'auto'], ['lane-evidence-persist', review, 'abc123', arg]);
     for (const argv of argvs) {
-      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir });
+      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env });
       assert.ok(r.exitCode === 0 || /Usage: lane-evidence-/.test(r.stderr), `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
       assert.doesNotMatch(r.stderr, /\n\s+at /, `${JSON.stringify(argv)} leaked a stack trace`);
     }
@@ -635,6 +657,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('lane-evidence verbs: an unknown flag or one positional past the registry bound is a usage error', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const review = path.join(dir, '01-REVIEW.md');
+    const env = hermeticTmp(dir);
     const cases = [
       [['lane-evidence-clear', review, '--weird'], /unknown flag "--weird"/],
       [['lane-evidence-clear', review, '--keep-auto', 'x'], /unexpected positional argument "x"/],
@@ -642,11 +665,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       [['lane-evidence-persist', review, 'abc123', 'auto', 'x'], /unexpected positional argument "x"/],
     ];
     for (const [argv, message] of cases) {
-      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir });
+      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env });
       assert.notStrictEqual(r.exitCode, 0, JSON.stringify(argv));
       assert.match(r.stderr, message, JSON.stringify(argv));
     }
-    assert.strictEqual(runNode([GSD_TOOLS, 'lane-evidence-clear', review, '--keep-auto'], { cwd: dir }).exitCode, 0);
+    assert.strictEqual(runNode([GSD_TOOLS, 'lane-evidence-clear', review, '--keep-auto'], { cwd: dir, env }).exitCode, 0);
   });
 });
 
