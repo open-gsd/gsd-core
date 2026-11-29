@@ -91,6 +91,7 @@ module.exports = {
   "tests/effort-sync-installed-runtime.test.cjs",
   "tests/emitted-attribution.test.cjs",
   "tests/eslint-rules.test.cjs",
+  "tests/exclude-callers-parity.test.cjs",
   "tests/execute-phase-cross-block-state.test.cjs",
   "tests/execute-phase-decimal-arithmetic.test.cjs",
   "tests/execute-phase-wave.test.cjs",
