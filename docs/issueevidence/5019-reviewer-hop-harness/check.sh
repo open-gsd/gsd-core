@@ -6,7 +6,8 @@ R=${1:?trialdir}/project/phase/01-REVIEW.md
 [ -f "$R" ] || { echo "no $R" >&2; exit 2; }
 # trial.sh/iter3.sh store the cksum of the review the reviewer was given; an unchanged file
 # means it wrote only in chat.
-[ "$(cksum < "$R")" != "$(cat "$1/pre.cksum" 2>/dev/null)" ] || { echo "reviewer wrote no new review: $R" >&2; exit 2; }
+[ -f "$1/pre.cksum" ] || { echo "no $1/pre.cksum: the arm never ran trial.sh or iter3.sh" >&2; exit 2; }
+[ "$(cksum < "$R")" != "$(cat "$1/pre.cksum")" ] || { echo "reviewer wrote no new review: $R" >&2; exit 2; }
 node -e '
 const t = require("fs").readFileSync(process.argv[1], "utf8").replace(/\r\n/g, "\n");
 const secs = t.split(/^(?=#{2,4} (?:CR|WR|IN|BL)-\d+)/m).filter((s) => /^#{2,4} (?:CR|WR|IN|BL)-\d+/.test(s));

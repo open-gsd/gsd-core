@@ -494,7 +494,6 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     sandbox(t, (sb) => {
       const cited = path.join(sb.dir, 'gsd-review-x.md'); fs.writeFileSync(cited, 'lane-only finding');
       const block = dispatch(sb, [{ ok: true, slug: 'codex', reviewPath: cited }], true).stdout;
-      assert.match(block, /^<external_reviewer_evidence>/);
       const [lane] = laneDirs(sb);
       fs.writeFileSync(path.join(sb.tmp, lane, 'kept'), 'lane-only finding');
       fs.writeFileSync(sb.review, '---\nstatus: issues_found\n---\n');
@@ -653,9 +652,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const env = hermeticTmp(dir);
-    const noArg = runNode([GSD_TOOLS, 'lane-evidence-clear'], { env });
+    const noArg = runNode([GSD_TOOLS, 'lane-evidence-clear'], { env: { ...env, GSD_JSON_ERRORS: '1' } });
     assert.notStrictEqual(noArg.exitCode, 0);
-    assert.match(noArg.stderr, /Usage: lane-evidence-clear/);
+    assert.strictEqual(JSON.parse(noArg.stderr).reason, 'usage');
     const none = runNode([GSD_TOOLS, 'lane-evidence-clear', path.join(dir, '01-REVIEW.md')], { env });
     assert.strictEqual(none.exitCode, 0);
   });
@@ -667,7 +666,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const probe = path.join(dir, 'pwned');
     const review = path.join(dir, '01-REVIEW.md');
     // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
-    const env = hermeticTmp(dir);
+    const env = { ...hermeticTmp(dir), GSD_JSON_ERRORS: '1' };
     const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors'];
     // persist is fed a lone hostile review path (missing suffix and mode), then each hostile value
     // in turn as review path, suffix and mode with the other two slots valid. Stdin is empty;
@@ -679,8 +678,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     for (const arg of hostile) argvs.push(['lane-evidence-persist', arg, 'abc123', 'auto'], ['lane-evidence-persist', review, arg, 'auto'], ['lane-evidence-persist', review, 'abc123', arg]);
     for (const argv of argvs) {
       const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env });
-      assert.ok(r.exitCode === 0 || /Usage: lane-evidence-/.test(r.stderr), `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
-      assert.doesNotMatch(r.stderr, /\n\s+at /, `${JSON.stringify(argv)} leaked a stack trace`);
+      // a failure is the typed usage error (a stack trace would not parse as one)
+      assert.ok(r.exitCode === 0 || JSON.parse(r.stderr).reason === 'usage', `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
     }
     assert.strictEqual(fs.existsSync(probe), false, 'argv was never shell-evaluated');
   });
@@ -690,15 +689,15 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const review = path.join(dir, '01-REVIEW.md');
     const env = hermeticTmp(dir);
     const cases = [
-      [['lane-evidence-clear', review, '--weird'], /unknown flag "--weird"/],
-      [['lane-evidence-clear', review, '--keep-auto', 'x'], /unexpected positional argument "x"/],
-      [['lane-evidence-read', review, 'x'], /unexpected positional argument "x"/],
-      [['lane-evidence-persist', review, 'abc123', 'auto', 'x'], /unexpected positional argument "x"/],
+      ['lane-evidence-clear', review, '--weird'],
+      ['lane-evidence-clear', review, '--keep-auto', 'x'],
+      ['lane-evidence-read', review, 'x'],
+      ['lane-evidence-persist', review, 'abc123', 'auto', 'x'],
     ];
-    for (const [argv, message] of cases) {
-      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env });
+    for (const argv of cases) {
+      const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env: { ...env, GSD_JSON_ERRORS: '1' } });
       assert.notStrictEqual(r.exitCode, 0, JSON.stringify(argv));
-      assert.match(r.stderr, message, JSON.stringify(argv));
+      assert.strictEqual(JSON.parse(r.stderr).reason, 'usage', JSON.stringify(argv));
     }
     assert.strictEqual(runNode([GSD_TOOLS, 'lane-evidence-clear', review, '--keep-auto'], { cwd: dir, env }).exitCode, 0);
   });

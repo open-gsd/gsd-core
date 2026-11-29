@@ -19,6 +19,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { retryRenameSync } from './shell-command-projection.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5019 CJS interop import, as in the routers
+import io = require('./io.cjs');
+
+const { ERROR_REASON } = io;
+type Report = (msg: string, reason?: (typeof ERROR_REASON)[keyof typeof ERROR_REASON]) => void;
+/** `code` of the error persistLaneEvidence throws for a bad suffix or mode. */
+export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 
 const SUFFIX_SRC = '[A-Za-z0-9]{6}';
 const MODE_SRC = 'auto|once';
@@ -68,7 +75,7 @@ function loadState(file: string): { suffix: string; mode: string; block: string;
 
 export function persistLaneEvidence(reviewPath: string, suffix: string, mode: string, block: string, tmpDir: string = defaultTmp()): void {
   if (!SUFFIX_RE.test(suffix) || !MODE_RE.test(mode)) {
-    throw new Error('Usage: lane-evidence-persist <review-path> <suffix: 6 alphanumeric chars> <auto|once>, block on stdin');
+    throw Object.assign(new Error('Usage: lane-evidence-persist <review-path> <suffix: 6 alphanumeric chars> <auto|once>, block on stdin'), { code: LANE_EVIDENCE_USAGE });
   }
   // no evidence cites the dir, so nothing may keep it
   if (block === '') { removeLaneDir(tmpDir, suffix); return; }
@@ -117,9 +124,9 @@ export function clearLaneEvidence(reviewPath: string, opts: { keepAuto?: boolean
  * CLI arm for `gsd-tools lane-evidence-persist <review-path> <suffix> <auto|once>`;
  * the block comes on stdin.
  */
-export function cmdLaneEvidencePersist(args: string[], error: (msg: string) => void): void {
+export function cmdLaneEvidencePersist(args: string[], error: Report): void {
   const [reviewPath, suffix, mode] = args;
-  if (!reviewPath || !suffix || !mode) { error('Usage: lane-evidence-persist <review-path> <suffix> <auto|once>'); return; }
+  if (!reviewPath || !suffix || !mode) { error('Usage: lane-evidence-persist <review-path> <suffix> <auto|once>', ERROR_REASON.USAGE); return; }
   let block: string;
   try { block = fs.readFileSync(0, 'utf8'); } catch (e) {
     // The reviewer may still cite the lane dir, so keep it now; a `once` state (read ignores it)
@@ -129,17 +136,17 @@ export function cmdLaneEvidencePersist(args: string[], error: (msg: string) => v
     error(`lane-evidence-persist: could not read the block from stdin: ${(e as Error).message}`);
     return;
   }
-  try { persistLaneEvidence(reviewPath, suffix, mode, block); } catch (e) { error((e as Error).message); }
+  try { persistLaneEvidence(reviewPath, suffix, mode, block); } catch (e) { error((e as Error).message, ERROR_REASON.USAGE); }
 }
 
 /** CLI arm for `gsd-tools lane-evidence-read <review-path>`. */
-export function cmdLaneEvidenceRead(reviewPath: string | undefined, error: (msg: string) => void): void {
-  if (!reviewPath) { error('Usage: lane-evidence-read <review-path>'); return; }
+export function cmdLaneEvidenceRead(reviewPath: string | undefined, error: Report): void {
+  if (!reviewPath) { error('Usage: lane-evidence-read <review-path>', ERROR_REASON.USAGE); return; }
   process.stdout.write(readLaneEvidence(reviewPath));
 }
 
 /** CLI arm for `gsd-tools lane-evidence-clear <review-path> [--keep-auto]`; the router parsed the flag. */
-export function cmdLaneEvidenceClear(reviewPath: string | undefined, keepAuto: boolean | undefined, error: (msg: string) => void): void {
-  if (!reviewPath) { error('Usage: lane-evidence-clear <review-path> [--keep-auto]'); return; }
+export function cmdLaneEvidenceClear(reviewPath: string | undefined, keepAuto: boolean | undefined, error: Report): void {
+  if (!reviewPath) { error('Usage: lane-evidence-clear <review-path> [--keep-auto]', ERROR_REASON.USAGE); return; }
   clearLaneEvidence(reviewPath, { keepAuto: keepAuto === true });
 }
