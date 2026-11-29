@@ -8,8 +8,8 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runNode, runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
@@ -250,11 +250,10 @@ describe('#5019 lane-evidence verbs', () => {
   test('persist, read and clear leave a git project tree and .git/info/exclude untouched', { skip: process.platform === 'win32' }, (t) => {
     const sb = sandbox(t);
     const project = path.join(sb.dir, 'project'); fs.mkdirSync(project);
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-    const git = (...a) => runHook('-c', [`git -C "${project}" ${a.join(' ')}`], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env });
-    assert.strictEqual(git('init -q').exitCode, 0);
+    const git = (...args) => gitOrThrow(args, { cwd: project });
+    git('init', '-q');
     const review = path.join(project, '01-REVIEW.md');
-    const snap = () => [git('status --porcelain --ignored').stdout, fs.readFileSync(path.join(project, '.git', 'info', 'exclude'), 'utf8')];
+    const snap = () => [git('status', '--porcelain', '--ignored'), fs.readFileSync(path.join(project, '.git', 'info', 'exclude'), 'utf8')];
     const before = snap();
     sb.lane('abc123');
     persistLaneEvidence(review, 'abc123', 'auto', BLOCK, sb.tmp);
