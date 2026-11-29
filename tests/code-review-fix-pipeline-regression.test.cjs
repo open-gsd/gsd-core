@@ -483,7 +483,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         const res = bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
         assert.strictEqual(res.exitCode, 0, 'no state: the fence does not fail');
         assert.deepStrictEqual(laneNames(), before, 'no state: nothing in the tmp dir is created or removed');
-        assert.strictEqual(fs.existsSync(sb.victim), true);
+        assert.strictEqual(fs.existsSync(path.join(sb.victim, 'keep')), true, 'no state: the victim file is kept');
       });
     });
   }
