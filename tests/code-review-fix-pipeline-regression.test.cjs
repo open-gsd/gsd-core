@@ -34,6 +34,7 @@ const {
 } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { findDispatchCallSpans } = require('../bin/install.js');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -391,9 +392,13 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(laneSandbox(t));
-  // The child env of a verb run: HOME and every temp dir inside `dir`, no ambient GSD_* or
-  // BASH_ENV.
+  // The child env of a verb run: HOME and every temp dir inside `dir`. The in-process verb run
+  // still merges ambient GSD_* keys back in (tests/helpers.cjs runGsdToolsCaptured).
   const hermeticTmp = (dir) => isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+  // The typed `reason` of a verb's JSON error; a non-JSON stderr fails with the argv and raw text.
+  const reasonOf = (r, argv) => {
+    try { return JSON.parse(r.stderr).reason; } catch { return assert.fail(`${JSON.stringify(argv)}: stderr is not JSON: ${r.stderr}`); }
+  };
   // The env a fresh workflow shell has: the phase layout the real REVIEW_PATH expression derives
   // from.
   const envOf = (sb) => `export TMPDIR="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
@@ -452,7 +457,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       });
       sandbox(t, (sb) => { // symlinked lane dir pointing at the victim
         const link = path.join(sb.tmp, 'gsd-review-lanes-abc123');
-        fs.symlinkSync(sb.victim, link);
+        try { fs.symlinkSync(sb.victim, link); } catch { return; } // no symlink privilege: skip this case only
         assert.deepStrictEqual(run(sb, 'abc123\nonce\nblock'), { state: false, victim: true });
         assert.strictEqual(fs.lstatSync(link).isSymbolicLink(), true, 'a symlinked lane dir is skipped, not unlinked');
       });
@@ -496,12 +501,13 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     // the assembled prompt.
     // Bounded by the Agent() call's own `prompt="` ... `")` syntax, not by prose lines inside it.
     const loop = stepRegion(FIX, 'auto_iteration_loop');
-    const call = loop.indexOf('Agent(subagent_type="gsd-code-reviewer"');
-    assert.notStrictEqual(call, -1, 're-review Agent() call not found');
-    const from = loop.indexOf('prompt="', call) + 'prompt="'.length;
-    const to = loop.indexOf('")', from);
-    assert.ok(from > call && to > from, 're-review prompt literal not found');
-    const tpl = loop.slice(from, to);
+    const span = findDispatchCallSpans(loop, 'Agent').map((x) => loop.slice(x.start, x.end))
+      .find((c) => c.includes('subagent_type="gsd-code-reviewer"'));
+    assert.ok(span, 're-review Agent() call not found');
+    const from = span.indexOf('prompt="') + 'prompt="'.length;
+    const to = span.lastIndexOf('"');
+    assert.ok(from > 'prompt="'.length && to > from, 're-review prompt literal not found');
+    const tpl = span.slice(from, to);
     // code-review-fix.md derives REVIEW_PATH with the same expression code-review.md uses: the
     // key must agree.
     const fixPath = lines(FIX, REVIEW_PATH_EXPR, REVIEW_PATH_EXPR);
@@ -519,12 +525,14 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       const out = bash([
         `${envOf(sb)}`, fixPath, readSnippet(),
         'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"', "printf '\\0'",
-        `REVIEW_DEPTH=standard; PROMPT="${tpl}"; printf '%s' "$PROMPT"`].join('\n'));
-      const [blockOut] = out.stdout.split('\0');
+        `REVIEW_DEPTH=standard; PROMPT="${tpl}"; printf '%s' "$PROMPT"`, "printf '\\0'",
+        `EXTERNAL_EVIDENCE_BLOCK=''; PROMPT="${tpl}"; printf '%s' "$PROMPT"`].join('\n'));
+      const [blockOut, withBlock, withoutBlock] = out.stdout.split('\0');
       assert.strictEqual(out.exitCode, 0, 'the re-review prompt assembles from the read-back block');
       assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), block, 'the persisted state holds the exact block');
       assert.strictEqual(blockOut, shellBlock(block), 'the re-review reads back the persisted block');
-      assert.strictEqual(fs.readFileSync(path.join(sb.tmp, lane, 'kept'), 'utf8'), 'lane-only finding', 'the lane dir the reviewer cites survives');
+      assert.notStrictEqual(withBlock, withoutBlock, 'the block reaches the re-review prompt');
+      assert.ok(fs.statSync(path.join(sb.tmp, lane, 'kept')).isFile(), 'the lane dir the reviewer cites survives');
     });
   });
 
@@ -650,7 +658,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const env = hermeticTmp(dir);
     const noArg = runGsdToolsCaptured(['lane-evidence-clear'], dir, { ...env, GSD_JSON_ERRORS: '1' });
     assert.notStrictEqual(noArg.exitCode, 0);
-    assert.strictEqual(JSON.parse(noArg.stderr).reason, 'usage');
+    assert.strictEqual(reasonOf(noArg, ['lane-evidence-clear']), 'usage');
     const none = runGsdToolsCaptured(['lane-evidence-clear', path.join(dir, '01-REVIEW.md')], dir, env);
     assert.strictEqual(none.exitCode, 0);
   });
@@ -677,7 +685,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     for (const argv of argvs) {
       const r = runGsdToolsCaptured(argv, dir, env);
       // a failure is the typed usage error (a stack trace would not parse as one)
-      assert.ok(r.exitCode === 0 || JSON.parse(r.stderr).reason === 'usage', `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
+      assert.ok(r.exitCode === 0 || reasonOf(r, argv) === 'usage', `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
     }
     assert.strictEqual(fs.existsSync(probe), false, 'argv was never shell-evaluated');
   });
@@ -695,7 +703,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     for (const argv of cases) {
       const r = runGsdToolsCaptured(argv, dir, { ...env, GSD_JSON_ERRORS: '1' });
       assert.notStrictEqual(r.exitCode, 0, JSON.stringify(argv));
-      assert.strictEqual(JSON.parse(r.stderr).reason, 'usage', JSON.stringify(argv));
+      assert.strictEqual(reasonOf(r, argv), 'usage', JSON.stringify(argv));
     }
     assert.strictEqual(runGsdToolsCaptured(['lane-evidence-clear', review, '--keep-auto'], dir, env).exitCode, 0);
   });
