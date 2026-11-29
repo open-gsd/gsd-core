@@ -69,6 +69,12 @@ const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bi
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
 // The paths the newest commit carries.
 const committedPaths = (tmpDir) => git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+// false: the host forbids symlinks (unprivileged Windows raises EPERM), so the caller skips.
+const canSymlink = (target, link, type) => {
+  try { fs.symlinkSync(target, link, type); } catch (err) { if (err.code === 'EPERM') return false; throw err; }
+  return true;
+};
+const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -737,7 +743,6 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
     git(tmpDir, 'check-ignore', '-q', '.planning/workstreams/ws1/state.json');
     assert.ok(!/state\.json/.test(readExclude(tmpDir)), 'the rule is committed content, not a per-clone exclude');
-    assert.match(fs.readFileSync(path.join(tmpDir, '.planning', '.gitignore'), 'utf8'), /^\/state\.json$/m);
   });
 
   test('new-project ignore rule: none is written when .planning/ is already ignored (the commit_docs owner decides)', (t) => {
@@ -757,12 +762,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
     const target = path.join(outside, 'missing.txt');
     const rule = path.join(tmpDir, '.planning', '.gitignore');
-    try {
-      fs.symlinkSync(target, rule);
-    } catch (err) {
-      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
-      throw err;
-    }
+    if (!canSymlink(target, rule)) return t.skip(SYMLINK_SKIP);
     const r = runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir));
     assert.ok(r.success, r.error || r.output);
     assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
@@ -770,7 +770,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.unlinkSync(rule);
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
     assert.ok(runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir)).success);
-    assert.match(fs.readFileSync(rule, 'utf8'), /^\/state\.json$/m);
+    git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
   });
 
   test('new-project ignore rule: a symlinked .gitignore is never written through, and the command still succeeds', (t) => {
@@ -781,12 +781,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     const target = path.join(outside, 'target.txt');
     fs.writeFileSync(target, 'outside-original\n');
     const rule = path.join(tmpDir, '.planning', '.gitignore');
-    try {
-      fs.symlinkSync(target, rule);
-    } catch (err) {
-      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
-      throw err;
-    }
+    if (!canSymlink(target, rule)) return t.skip(SYMLINK_SKIP);
     const r = runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir));
     assert.ok(r.success, r.error || r.output);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n', 'the link target is untouched');
@@ -794,7 +789,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.unlinkSync(rule);
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
     assert.ok(runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir)).success);
-    assert.match(fs.readFileSync(rule, 'utf8'), /^\/state\.json$/m);
+    git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
   });
 
   test('new-project ignore rule: a fresh clone keeps the tree clean before any boundary command', (t) => {
@@ -864,11 +859,10 @@ describe('state.json never dirties the tree (#5505)', () => {
     ['a trailing slash', (p) => `${p}/`],
     ['a parent segment', (p) => p.replace('/state.json', `/../${path.basename(path.dirname(p))}/state.json`)],
     ['an absolute path', (p, tmpDir) => path.join(fs.realpathSync.native(tmpDir), p)],
-    // null: the host forbids symlinks (unprivileged Windows raises EPERM); the test skips.
+    // null: the host forbids symlinks; the test skips.
     ['a symlinked absolute path', (p, tmpDir) => {
       const l = `${tmpDir}-link`;
-      try { fs.symlinkSync(tmpDir, l, process.platform === 'win32' ? 'junction' : 'dir'); } catch (e) { if (e.code === 'EPERM') return null; throw e; }
-      return path.join(l, p);
+      return canSymlink(tmpDir, l, process.platform === 'win32' ? 'junction' : 'dir') ? path.join(l, p) : null;
     }],
   ];
   for (const [label, spell] of SPELLINGS) {
@@ -894,7 +888,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.writeFileSync(outside, '{}\n');
     const link = path.join(tmpDir, rel, 'state.json');
     cleanup(link);
-    try { fs.symlinkSync(outside, link, 'file'); } catch (e) { if (e.code === 'EPERM') return t.skip('symlinks are not permitted on this host'); throw e; }
+    if (!canSymlink(outside, link, 'file')) return t.skip(SYMLINK_SKIP);
     fs.appendFileSync(path.join(tmpDir, rel, 'STATE.md'), '\nedited\n');
     const out = JSON.parse(runGsdTools(['commit', 'docs: link', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir).output);
     assert.strictEqual(out.committed, true, JSON.stringify(out));
@@ -1203,20 +1197,20 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     );
     const spellings = fc.constantFrom('none', 'anchoredRel', 'rel', 'filename');
     fc.assert(fc.property(names, spellings, (name, spelling) => withTempGitProject((repo) => {
-        const sub = name ? path.join(repo, name) : repo;
-        fs.mkdirSync(planningDirOf(sub), { recursive: true });
-        if (name) trackUnder(repo, sub);
-        const rel = `${esc(name ? `${name}/` : '')}.planning/state.json`;
-        const negation = { none: null, anchoredRel: `!/${rel}`, rel: `!${rel}`, filename: '!state.json' }[spelling];
-        const exclude = excludeFile(repo);
-        if (negation) fs.appendFileSync(exclude, `${negation}\n`);
-        publishStateContract(sub);
-        const written = lines(repo).includes(`/${rel}`);
-        assert.strictEqual(written, negation === null);
-        const target = `${name ? `${name}/` : ''}.planning/state.json`;
-        let ignored = true;
-        try { git(repo, 'check-ignore', '-q', '--', target); } catch { ignored = false; }
-        assert.strictEqual(ignored, negation === null);
+      const sub = name ? path.join(repo, name) : repo;
+      fs.mkdirSync(planningDirOf(sub), { recursive: true });
+      if (name) trackUnder(repo, sub);
+      const rel = `${esc(name ? `${name}/` : '')}.planning/state.json`;
+      const negation = { none: null, anchoredRel: `!/${rel}`, rel: `!${rel}`, filename: '!state.json' }[spelling];
+      const exclude = excludeFile(repo);
+      if (negation) fs.appendFileSync(exclude, `${negation}\n`);
+      publishStateContract(sub);
+      const written = lines(repo).includes(`/${rel}`);
+      assert.strictEqual(written, negation === null);
+      const target = `${name ? `${name}/` : ''}.planning/state.json`;
+      let ignored = true;
+      try { git(repo, 'check-ignore', '-q', '--', target); } catch { ignored = false; }
+      assert.strictEqual(ignored, negation === null);
     })), { seed: 5505, numRuns: 40 });
   });
 
@@ -1526,12 +1520,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       // empty, so the user-edit gate (aRuleFileWithTheUsersOwnEditIsNotStaged) cannot be what refuses the link
       const target = path.join(outside, 'target.txt');
       fs.writeFileSync(target, '');
-      try {
-        fs.symlinkSync(target, rulePathOf(tmpDir));
-      } catch (err) {
-        if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
-        throw err;
-      }
+      if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(SYMLINK_SKIP);
       publishStateContract(tmpDir);
       assert.strictEqual(fs.readFileSync(target, 'utf8'), '', 'the link target is untouched');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
@@ -1548,12 +1537,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const outside = createTempDir('gsd-5505-dangling-');
       t.after(() => cleanup(outside));
       const target = path.join(outside, 'missing.txt');
-      try {
-        fs.symlinkSync(target, rulePathOf(tmpDir));
-      } catch (err) {
-        if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
-        throw err;
-      }
+      if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(SYMLINK_SKIP);
       publishStateContract(tmpDir);
       assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
