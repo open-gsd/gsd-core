@@ -38,16 +38,10 @@ Before reviewing, discover project context:
 
 **Project instructions:** Read `./CLAUDE.md` if it exists in the working directory. Follow all project-specific guidelines, security requirements, and coding conventions during review.
 
-**Project skills:** Check `.claude/skills/` or `.agents/skills/` directory if either exists:
+**Project skills:** @__GSD_PI_ENGINE_ROOT__/gsd-core/references/project-skills-discovery.md
+- Apply skill rules when scanning for anti-patterns and verifying quality
 
 **agent_skills:** self-load per @__GSD_PI_ENGINE_ROOT__/gsd-core/references/agent-skills-bootstrap.md (agent type: `gsd-code-reviewer`)
-1. List available skills (subdirectories)
-2. Read `SKILL.md` for each skill (lightweight index ~130 lines)
-3. Load specific `rules/*.md` files as needed during review
-4. Do NOT load full `AGENTS.md` files (100KB+ context cost)
-5. Apply skill rules when scanning for anti-patterns and verifying quality
-
-This ensures project-specific patterns, conventions, and best practices are applied during review.
 </project_context>
 
 <review_scope>
@@ -113,7 +107,7 @@ Additional checks:
 **2. Parse config:** Extract from `<config>` block:
 - `depth`: quick | standard | deep (default: standard)
 - `phase_dir`: Path to phase directory for REVIEW.md output
-- `review_path`: Full path for REVIEW.md output (e.g., `.planning/phases/02-code-review-command/02-REVIEW.md`). If absent, derived from phase_dir.
+- `review_path`: Full path for REVIEW.md output (e.g., `{phase_dir}/02-REVIEW.md`). If absent, derived from phase_dir.
 - `files`: Array of changed files to review (passed by workflow — primary scoping mechanism)
 - `diff_base`: Git commit hash for diff range (passed by workflow when files not available)
 

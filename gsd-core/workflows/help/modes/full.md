@@ -22,7 +22,7 @@ Not sure where to start? `/gsd:next` reads your project state and routes you to 
 **`/gsd:next`**
 The state-aware front door. Detects your current situation and presents a short menu of the right next actions.
 
-- Reads `.planning/STATE.md`, git state, and verification signals via `gsd-tools smart-entry`
+- Reads `{planning_root}/STATE.md` (`{planning_root}`: the active scope's root, from `planning.inspect`), git state, and verification signals via `gsd-tools smart-entry`
 - Classifies your situation (no-project, paused, blocked, planning, executing, needs-verify, idle, complete, …)
 - Shows a situation-appropriate menu with one recommended action, then dispatches
 - Launcher/router only — it never does the work itself; falls back to `/gsd:progress` if detection is unavailable
@@ -127,7 +127,7 @@ Create detailed execution plan for a specific phase.
 - `--no-tracer` — opt out of the default tracer-first slice and plan horizontal layers (legacy default)
 - `--no-reversibility-gates` — suppress the `checkpoint:decision` a `one-way`-door decision normally earns, for intentionally-unattended runs (ratings are still recorded)
 
-- Generates `.planning/phases/XX-phase-name/XX-YY-PLAN.md`
+- Generates `{planning_root}/phases/XX-phase-name/XX-YY-PLAN.md`
 - Breaks phase into concrete, actionable tasks
 - Includes verification criteria and success measures
 - Multiple plans per phase supported (XX-01, XX-02, etc.)
@@ -142,12 +142,13 @@ Result: Creates `.planning/phases/01-foundation/01-01-PLAN.md`
 
 ### Execution
 
-**`/gsd:execute-phase <phase-number> [--wave N] [--gaps-only] [--tdd]`**
+**`/gsd:execute-phase <phase-number> [--wave N] [--gaps-only] [--tdd] [--force-mvp-gate "<reason>"]`**
 Execute all plans in a phase, or run a specific wave.
 
 - `--wave N` — execute only wave N (see *Plans within each wave* below)
 - `--gaps-only` — re-run only plans flagged as gaps by a prior verifier
 - `--tdd` — enforce test-driven order during execution
+- `--force-mvp-gate "<reason>"` — record an attributed acceptance for the phase's TDD review violations (reason required) and re-run the review
 
 - Groups plans by wave (from frontmatter), executes waves sequentially
 - Plans within each wave run in parallel via Task tool
@@ -323,11 +324,11 @@ Resume work from previous session with full context restoration.
 
 Usage: `/gsd:resume-work`
 
-**`/gsd:pause-work [--report]`**
+**`/gsd:pause-work [--report] [--role <text>]`**
 Create context handoff when pausing work mid-phase.
 
 - `--report` — generate a post-session summary in `.planning/reports/` capturing commits, file changes, and phase progress
-- Creates .continue-here file with current state
+- Creates a per-session handoff and .continue-here file; `--role <text>` pauses under a named role that `/gsd:resume-work --role <text>` claims
 - Updates STATE.md session continuity section
 - Captures in-progress work context
 
@@ -444,7 +445,7 @@ List and audit captured seeds (read-only).
 
 - Lists all seeds with ID, status, scope, trigger, and title
 - Optional status filter (e.g., `/gsd:capture --list-seeds dormant`)
-- Does not modify any seed — enrich with `/gsd:capture --seed --enrich SEED-YYMMDD-XXX`
+- Does not modify any seed — enrich with `/gsd:capture --seed --enrich SEED-YYMMDD-XXX`, or close one whose idea was acted on with `/gsd:capture --seed --close SEED-ID (--promoted REQ-ID | --built PHASE | --dropped "why")`
 
 Usage: `/gsd:capture --list-seeds`
 Usage: `/gsd:capture --list-seeds dormant`
@@ -477,7 +478,7 @@ Usage: `/gsd:ship 4` or `/gsd:ship 4 --draft`
 
 ---
 
-**`/gsd:review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--all]`**
+**`/gsd:review --phase N [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy] [--all] [--cycle-summary]`**
 Cross-AI peer review — invoke external AI CLIs to independently review phase plans.
 
 - Detects available CLIs (claude, codex, coderabbit, agy)
@@ -549,7 +550,7 @@ Configure workflow toggles and model profile interactively.
 
 - Toggle researcher, plan checker, verifier agents
 - Select model profile (quality/balanced/budget/inherit)
-- Updates `.planning/config.json`
+- Updates `{planning_root}/config.json`
 
 Usage: `/gsd:settings`
 
@@ -585,10 +586,10 @@ Usage: `/gsd:surface disable utility`
 **`/gsd:cleanup`**
 Archive accumulated phase directories from completed milestones.
 
-- Identifies phases from completed milestones still in `.planning/phases/`
+- Identifies phases from completed milestones still in `{planning_root}/phases/`
 - Shows dry-run summary before moving anything
 - Moves phase dirs to `.planning/milestones/v{X.Y}-phases/`
-- Use after multiple milestones to reduce `.planning/phases/` clutter
+- Use after multiple milestones to reduce `{planning_root}/phases/` clutter
 
 Usage: `/gsd:cleanup`
 
@@ -641,7 +642,7 @@ The commands above cover the most common day-to-day flows. Every command listed 
 
 - **`/gsd:mvp-phase <phase-number>`** — Plan a phase as a vertical MVP slice (user story + SPIDR splitting) before handing off to plan-phase. Same end-state as `/gsd:plan-phase --mvp`, with a guided MVP-shaping intro.
 - **`/gsd:ultraplan-phase [phase]`** — [BETA] Offload plan phase to Claude Code's ultraplan cloud; review in browser and import back.
-- **`/gsd:plan-review-convergence <phase> [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy/--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all] [--text] [--ws <name>] [--max-cycles N]`** — Cross-AI plan convergence loop — replan with review feedback until no HIGH concerns remain. Supports both cloud reviewers (Claude/Codex/CodeRabbit/OpenCode/Qwen/Cursor/Antigravity/Kimi Code) and local model runtimes (Ollama, LM Studio, llama.cpp).
+- **`/gsd:plan-review-convergence <phase> [--claude] [--codex] [--coderabbit] [--opencode] [--qwen] [--cursor] [--agy/--antigravity] [--ollama] [--lm-studio] [--llama-cpp] [--kimi-code] [--all] [--text] [--ws <name>] [--max-cycles N] [--on-escalation ask|exit]`** — Cross-AI plan convergence loop — replan with review feedback until no HIGH concerns remain. Supports both cloud reviewers (Claude/Codex/CodeRabbit/OpenCode/Qwen/Cursor/Antigravity/Kimi Code) and local model runtimes (Ollama, LM Studio, llama.cpp).
 - **`/gsd:autonomous [--from N] [--to N] [--only N] [--interactive] [--converge]`** — Run all remaining phases autonomously: discuss → plan → execute per phase. `--converge` routes planning through plan-review convergence; `--cross-ai` is an alias.
 
 ### Quality, Review & Verification
@@ -754,11 +755,11 @@ Set during `/gsd:new-project`:
 - Executes plans without confirmation
 - Only stops for critical checkpoints
 
-Change anytime by editing `.planning/config.json`
+Change anytime by editing `{planning_root}/config.json`
 
 ## Planning Configuration
 
-Configure how planning artifacts are managed in `.planning/config.json`:
+Configure how planning artifacts are managed in `{planning_root}/config.json`:
 
 **`planning.commit_docs`** (default: `true`)
 - `true`: Planning artifacts committed to git (standard workflow)
@@ -840,7 +841,7 @@ Example config:
 ## Getting Help
 
 - Read `.planning/PROJECT.md` for project vision
-- Read `.planning/STATE.md` for current context
-- Check `.planning/ROADMAP.md` for phase status
+- Read `{planning_root}/STATE.md` for current context
+- Check `{planning_root}/ROADMAP.md` for phase status
 - Run `/gsd:progress` to check where you're up to
 </reference>

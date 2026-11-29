@@ -121,6 +121,88 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     assert.equal(called, false);
   });
 
+  // #6203: the batch records the HEAD it left behind; `--updates` is optional then.
+  test('update --head-revision records a head with no --updates', () => {
+    const calls = [];
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'update', '--batch', 'b1', '--head-revision', 'bbbb222'],
+      cwd: '/tmp/proj',
+      raw: true,
+      error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
+      _quickBatch: {
+        updateBatchItems: (...args) => {
+          calls.push(args);
+          return { ok: true, value: { manifest: {} } };
+        },
+      },
+      _quickBatchDispatch: {},
+    });
+    assert.deepEqual(calls, [['/tmp/proj', 'b1', [], { headRevision: 'bbbb222' }]]);
+  });
+
+  test('update --head-revision with --updates forwards both', () => {
+    const calls = [];
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'update', '--batch', 'b1', '--updates', '[{"quickId":"260101-abc"}]', '--head-revision', 'bbbb222'],
+      cwd: '/tmp/proj',
+      raw: true,
+      error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
+      _quickBatch: {
+        updateBatchItems: (...args) => {
+          calls.push(args);
+          return { ok: true, value: { manifest: {} } };
+        },
+      },
+      _quickBatchDispatch: {},
+    });
+    assert.deepEqual(calls, [['/tmp/proj', 'b1', [{ quickId: '260101-abc' }], { headRevision: 'bbbb222' }]]);
+  });
+
+  test('update without --head-revision keeps the three-argument call; a bare flag is a usage error', () => {
+    const calls = [];
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'update', '--batch', 'b1', '--updates', '[]'],
+      cwd: '/tmp/proj',
+      raw: true,
+      error: (msg) => { throw new Error(`unexpected error: ${msg}`); },
+      _quickBatch: {
+        updateBatchItems: (...args) => {
+          calls.push(args);
+          return { ok: true, value: { manifest: {} } };
+        },
+      },
+      _quickBatchDispatch: {},
+    });
+    assert.deepEqual(calls, [['/tmp/proj', 'b1', []]]);
+
+    let message = null;
+    let called = false;
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'update', '--batch', 'b1', '--head-revision'],
+      cwd: '/tmp/proj',
+      raw: true,
+      error: (msg) => { message = msg; },
+      _quickBatch: { updateBatchItems: () => { called = true; return { ok: true, value: {} }; } },
+      _quickBatchDispatch: {},
+    });
+    assert.match(message, /--head-revision/);
+    assert.equal(called, false);
+
+    // a following flag is not a revision: `--head-revision --updates []` must not record "--updates"
+    message = null;
+    called = false;
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'update', '--batch', 'b1', '--head-revision', '--updates', '[]'],
+      cwd: '/tmp/proj',
+      raw: true,
+      error: (msg) => { message = msg; },
+      _quickBatch: { updateBatchItems: () => { called = true; return { ok: true, value: {} }; } },
+      _quickBatchDispatch: {},
+    });
+    assert.match(message, /--head-revision/);
+    assert.equal(called, false);
+  });
+
   test('resume requires --batch', () => {
     let message = null;
     routeQuickBatchCommand({
@@ -471,6 +553,36 @@ describe('quick-batch-command-router: end-to-end via gsd-tools (rows 46-47)', ()
     }
   });
 
+  test('#5830: quick-batch complete surfaces the length warning in its JSON result', () => {
+    const dir = mkTmpProject();
+    try {
+      fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), [
+        '# STATE', '', '## Quick Tasks Completed', '',
+        '| # | Description | Date | Commit | Status | Directory |',
+        '| --- | --- | --- | --- | --- | --- |', '',
+      ].join('\n'));
+      const tasksFile = path.join(dir, '.planning', 'tasks.md');
+      fs.writeFileSync(tasksFile, '- first task\n- second task\n');
+      const created = runGsdTools(['quick-batch', 'create', '--file', tasksFile, '--raw'], dir);
+      assert.equal(created.success, true, `create failed: ${created.error}`);
+      const createdJson = JSON.parse(created.output);
+      const quickId = createdJson.manifest.items[0].quick_id;
+
+      const description = 'd'.repeat(241);
+      const completed = runGsdTools([
+        'quick-batch', 'complete', '--batch', createdJson.batchId, '--quick-id', quickId,
+        '--description', description, '--date', '2026-01-01', '--commit', 'abc1234', '--raw',
+      ], dir);
+      assert.equal(completed.success, true, `complete failed: ${completed.error}`);
+      const completedJson = JSON.parse(completed.output);
+      assert.equal(completedJson.appended, true);
+      assert.equal(completedJson.warnings.length, 1, JSON.stringify(completedJson.warnings));
+      assert.ok(completedJson.warnings[0].includes('241'), completedJson.warnings[0]);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
   test('effective-concurrency verb is reachable end-to-end and returns a number', () => {
     const dir = mkTmpProject();
     try {
@@ -526,5 +638,86 @@ describe('quick-batch-command-router: end-to-end via gsd-tools (rows 46-47)', ()
     } finally {
       cleanup(dir);
     }
+  });
+});
+
+// ─── #6655: the writer accepts exactly the `options` shape the loader accepts ──
+
+describe('#6655: quick-batch create --options must be a JSON object', () => {
+  const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
+
+  /** A project holding a two-task list; returns the project dir and the list path. */
+  function projectWithTasks(t) {
+    const dir = mkTmpProject();
+    t.after(() => cleanup(dir));
+    const tasksFile = path.join(dir, '.planning', 'tasks.md');
+    fs.writeFileSync(tasksFile, '- first task\n- second task\n');
+    return { dir, tasksFile };
+  }
+
+  /** `quick-batch create` through the real CLI; a failure comes back as the `--json-errors` object. */
+  function create(dir, tasksFile, optionsJson) {
+    const result = runGsdTools(['quick-batch', 'create', '--file', tasksFile, '--options', optionsJson, '--raw', '--json-errors'], dir);
+    return result.success
+      ? { ok: true, value: JSON.parse(result.output) }
+      : { ok: false, error: JSON.parse(result.error) };
+  }
+
+  for (const [label, optionsJson] of [['an array', '[1,2]'], ['a bare string', '"str"'], ['a number', '42'], ['a boolean', 'true']]) {
+    test(`${label} is a usage error that writes no batch and allocates no quick ids`, (t) => {
+      const { dir, tasksFile } = projectWithTasks(t);
+      const created = create(dir, tasksFile, optionsJson);
+      assert.equal(created.ok, false, `create accepted --options ${optionsJson}`);
+      assert.equal(created.error.reason, ERROR_REASON.USAGE);
+      assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false,
+        'a refused --options must leave no batch directory, manifest or allocated quick ids behind');
+    });
+  }
+
+  test('the router refuses a non-object --options before createBatch runs', () => {
+    let reason = null;
+    let called = false;
+    routeQuickBatchCommand({
+      args: ['quick-batch', 'create', '--file', 'tasks.md', '--options', '[1,2]'],
+      cwd: '/tmp/proj',
+      raw: true,
+      error: (_msg, r) => { reason = r; },
+      _quickBatch: {
+        parseTaskListFromFile: () => ({ ok: true, value: [{ description: 'a' }, { description: 'b' }] }),
+        createBatch: () => { called = true; return { ok: true, value: { batchId: 'x' } }; },
+      },
+      _quickBatchDispatch: {},
+    });
+    assert.equal(reason, ERROR_REASON.USAGE);
+    assert.equal(called, false, 'createBatch must never see a non-object --options');
+  });
+
+  test('an object --options creates a batch that resumes and updates', (t) => {
+    const { dir, tasksFile } = projectWithTasks(t);
+    const created = create(dir, tasksFile, '{"x":1}');
+    assert.equal(created.ok, true, JSON.stringify(created.error));
+    assert.deepEqual(created.value.manifest.options, { x: 1 });
+    const resumed = runGsdTools(['quick-batch', 'resume', '--batch', created.value.batchId, '--raw'], dir);
+    assert.equal(resumed.success, true, `resume failed: ${resumed.error}`);
+    // An array-shaped JSON argument of another verb is unaffected.
+    const updated = runGsdTools(['quick-batch', 'update', '--batch', created.value.batchId, '--updates', '[]', '--raw'], dir);
+    assert.equal(updated.success, true, `update failed: ${updated.error}`);
+  });
+
+  test('a null --options still creates a batch, stored as an empty object', (t) => {
+    const { dir, tasksFile } = projectWithTasks(t);
+    const created = create(dir, tasksFile, 'null');
+    assert.equal(created.ok, true, JSON.stringify(created.error));
+    assert.deepEqual(created.value.manifest.options, {});
+    const resumed = runGsdTools(['quick-batch', 'resume', '--batch', created.value.batchId, '--raw'], dir);
+    assert.equal(resumed.success, true, `resume failed: ${resumed.error}`);
+  });
+
+  test('invalid JSON is still a usage error that writes no batch', (t) => {
+    const { dir, tasksFile } = projectWithTasks(t);
+    const invalid = create(dir, tasksFile, '{bad');
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.error.reason, ERROR_REASON.USAGE);
+    assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false);
   });
 });

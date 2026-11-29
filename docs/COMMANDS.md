@@ -156,6 +156,8 @@ Gather phase context through adaptive questioning before planning.
 | `--analyze` | Add trade-off analysis during discussion |
 | `--power` | File-based bulk question answering from a prepared answers file |
 | `--assumptions` | Surface Claude's implementation assumptions about the phase without an interactive session |
+| `--chain` | Interactive discussion, then auto-advance to plan-phase and execute-phase (the downstream behavior of `--auto`, but the discussion itself is never auto-answered) |
+| `--text` | Replace every `AskUserQuestion` menu with a plain-text numbered list; also enabled by `workflow.text_mode: true`. Overlays combine in the fixed order `--analyze` → `--batch` → `--text` |
 
 **Prerequisites:** `.planning/ROADMAP.md` exists
 **Produces:** `{phase}-CONTEXT.md`, `{phase}-DISCUSSION-LOG.md` (audit trail)
@@ -212,6 +214,10 @@ Research, plan, and verify a phase.
 | `--view` | Research-only modifier: when used with `--research-phase`, print existing RESEARCH.md to stdout and exit (no spawn). |
 | `--gaps` | Gap closure mode (reads VERIFICATION.md, skips research) |
 | `--skip-verify` | Skip plan checker verification loop |
+| `--skip-ui` | Skip the UI-SPEC check for frontend phases; plans without a UI design contract |
+| `--text` | Replace every `AskUserQuestion` menu with a plain-text numbered list (required for Claude Code remote sessions, where TUI menus do not work); also enabled by `workflow.text_mode: true` |
+| `--chunked` | Chunked planning: a short outline task, then one short planner task per plan, each plan committed individually so an interrupted run resumes from the last committed plan; also enabled by `workflow.plan_chunked: true`. See [Enable concurrent per-plan planners](how-to/enable-concurrent-chunked-planning.md) |
+| `--force` | Replan a phase whose status is `Complete`; without it the gate exits 1. Emits a WARNING banner. `--reviews` on a closed phase is never overridable |
 | `--prd <file>` | Use a PRD file instead of discuss-phase for context |
 | `--ingest <path-or-glob>` | Use ADR file(s) instead of discuss-phase for context synthesis |
 | `--ingest-format <auto\|nygard\|madr\|narrative>` | Optional ADR parser format override for `--ingest` |
@@ -277,6 +283,11 @@ Cross-AI plan convergence loop — replan with review feedback until no HIGH con
 | Reviewer flags | No | Pass through every reviewer lane flag: `--claude`, `--codex`, `--coderabbit`, `--opencode`, `--qwen`, `--cursor`, `--agy` / `--antigravity`, `--ollama`, `--lm-studio`, `--llama-cpp`, `--kimi-code` |
 | `--all` | No | Run every configured reviewer. Lanes are dispatched **sequentially by default**; set `review.parallel_lanes` to `true` to dispatch them concurrently within a single review pass |
 | `--max-cycles N` | No | Override cycle cap (default 3) |
+| `--text` | No | Replace every `AskUserQuestion` menu with a plain-text numbered list; also enabled by `workflow.text_mode: true` |
+| `--ws <name>` | No | Scope the run to a workstream |
+| `--on-escalation ask\|exit` | No | What happens when cycles run out without converging. `ask` (default) shows the Proceed anyway / Manual review question. `exit` asks nothing, writes no state, prints the final `CYCLE_SUMMARY` line and both concern sections, and ends with `CONVERGENCE_STATUS: <status> cycles=<n> current_high=<N> current_actionable=<M> open_conflicts=<K>` where `<status>` is `open_conflicts`, `stalled` or `max_cycles` (a converged run ends with `converged`). Any other value is refused before cycle 1. See [Run plan-review convergence unattended](how-to/run-plan-review-convergence-unattended.md) |
+
+`/gsd-review --cycle-summary` returns the same `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` counters and concern sections for callers that assemble review and replanning themselves; the loop's counting rules live there once. Absent when no review ran.
 
 **Exit behavior:** Loop exits when `current_high` and `current_actionable` hit zero; open `## Plan-Revision Conflicts` entries in REVIEWS.md must also be zero. Stall detection warns when the total unresolved review count is not decreasing across cycles. At `--max-cycles`, the escalation gate offers proceed-or-review-manually for HIGH or actionable non-HIGH concerns, but only manual review when a plan-revision conflict is still open — "Proceed anyway" is never offered over an unresolved conflict.
 
@@ -325,8 +336,12 @@ Execute all plans in a phase with wave-based parallelization, or run a specific 
 |----------|----------|-------------|
 | `N` | **Yes** | Phase number to execute |
 | `--wave N` | No | Execute only Wave `N` in the phase |
+| `--gaps-only` | No | Execute only gap-closure plans (`gap_closure: true`), as produced by `/gsd-plan-phase --gaps`; refuses to run when the plan index carries no `gap_closure` key |
+| `--interactive` | No | Run plans sequentially inline (no subagents, wave grouping ignored); before each plan, offer execute / review-first / skip / stop |
+| `--tdd` | No | Enforce test-driven order for this run, equivalent to `workflow.tdd_mode: true` |
 | `--cross-ai` | No | Delegate execution to an external AI CLI (uses `workflow.cross_ai_command`) |
 | `--no-cross-ai` | No | Force local execution even if cross-AI is enabled in config |
+| `--force-mvp-gate "<reason>"` | No | Record an attributed acceptance for the phase's TDD review violations (reason required) and re-run the review |
 
 **Prerequisites:** Phase has PLAN.md files
 **Produces:** per-plan `{phase}-{N}-SUMMARY.md`, git commits, and `{phase}-VERIFICATION.md` when the phase is fully complete
@@ -348,6 +363,7 @@ User acceptance testing with auto-diagnosis.
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `N` | No | Phase number (defaults to last executed phase) |
+| `--ws <name>` | No | Scope the run to a workstream |
 
 **Prerequisites:** Phase has been executed
 **Produces:** `{phase}-UAT.md`, fix plans if issues found
@@ -382,6 +398,8 @@ A deliverable is auto-passed **only** when `human_judgment: false`, its `verific
 ```bash
 node gsd-tools.cjs uat classify-coverage --summary .planning/phases/01-foundation/01-01-SUMMARY.md
 ```
+
+The SUMMARY path is required: `--summary <path>`, or `--file <path>` as an alias. When both are given `--summary` wins. The path must be inside the project root.
 
 ---
 
@@ -512,13 +530,13 @@ Archive milestone, tag release.
 | Quick tasks | `.planning/quick/` | SUMMARY missing or not `complete` |
 | Threads | `.planning/threads/` | status not terminal |
 | Pending todos | `.planning/todos/pending/` | present |
-| Seeds | `.planning/seeds/` | not yet implemented |
+| Seeds | `.planning/seeds/` | status `dormant` / `active` / `triggered` (any other status, such as `closed`, is not open) |
 | UAT gaps | `*-UAT.md` | scenarios still pending |
 | Verification gaps | `*-VERIFICATION.md` | verdict `gaps_found` / `human_needed` |
 | CONTEXT questions | `*-CONTEXT.md` | questions left open |
 | **Deferred items** | `deferred-items.md` | entry lacks `status: resolved` |
 
-The four phase-scoped categories above (UAT gaps, Verification gaps, CONTEXT questions, Deferred items) read phase directories from **both** the active `.planning/phases/` root and every archived `.planning/milestones/vX.Y-phases/` root (#3458) — an item still unresolved when its milestone closed and its phase directory archived stays visible in every later audit instead of silently disappearing. In `--json` output, an item sourced from an archived milestone carries an `archived_milestone` field (e.g. `"v1.0"`); active items omit the field entirely. The human-readable report labels an archived item's line with `(archived vX.Y)` so a phase number that repeats across milestones (numbering restarts at `01` after each archive) is not misread as one duplicate line.
+The four phase-scoped categories above (UAT gaps, Verification gaps, CONTEXT questions, Deferred items) read phase directories from **both** the active `.planning/phases/` root and every archived milestone root (#3458): `.planning/milestones/vX.Y-phases/` and `.planning/milestones/ws-*/phases/`, plus the same two shapes under each `.planning/workstreams/<name>/milestones/` — an item still unresolved when its milestone closed and its phase directory archived stays visible in every later audit instead of silently disappearing. In `--json` output, an item sourced from an archived milestone carries an `archived_milestone` field (e.g. `"v1.0"`); active items omit the field entirely. The human-readable report labels an archived item's line with `(archived vX.Y)` so a phase number that repeats across milestones (numbering restarts at `01` after each archive) is not misread as one duplicate line.
 
 If any category is non-empty you are prompted with `[R] Resolve` / `[A] Acknowledge all` / `[C] Cancel`. `[A]` calls `gsd-tools audit-open acknowledge` once per open item — the CLI writer that actually suppresses each item starting at the next `audit-open` scan — then records the same items to `STATE.md` under its own `## Deferred Items` heading (a disclosure record, not the suppression mechanism) and closes as `override_closeout`; an all-clear closes as `verified_closeout`.
 
@@ -825,10 +843,11 @@ Status reporting is scoped to the current milestone's `ROADMAP.md` window and se
 
 ### `/gsd-resume-work`
 
-Restore full context from last session.
+Restore full context from last session. A role handoff is claimed before it is read, by an exclusive claim marker and then a rename, so a second session resuming the same role finds none. `--role <text>` (last argument) resumes that role's pause.
 
 ```bash
 /gsd-resume-work                    # After context reset or new session
+/gsd-resume-work --role Coordinator # Claim the Coordinator role's handoff
 ```
 
 ### `/gsd-pause-work`
@@ -838,11 +857,15 @@ Save context handoff when stopping mid-phase.
 | Flag | Description |
 |------|-------------|
 | `--report` | Generate a post-session summary in `.planning/reports/` capturing commits, file changes, and phase progress |
+| `--role <text>` | Name this session's role (free text, last argument). The pause is written to that role's slot, `HANDOFF.latest.<role_id>.json`, so a later session with the same role can claim it |
 
 ```bash
-/gsd-pause-work                     # Creates continue-here.md
-/gsd-pause-work --report            # Creates continue-here.md + session report
+/gsd-pause-work                     # This session's own handoff and a continue-here file
+/gsd-pause-work --role Coordinator  # The Coordinator role's handoff slot
+/gsd-pause-work --report            # Handoff + session report
 ```
+
+The handoff belongs to the session that wrote it; nothing is written to `paused_at` or `status: paused`. See [Run two sessions with roles](how-to/run-two-sessions-with-roles.md).
 
 ### `/gsd-manager`
 
@@ -1201,7 +1224,13 @@ a git repo — "unknown" is reported as unknown, not as fresh.
 
 **Cross-scope install shadowing (`W028`).** When a runtime is installed at both `global` and `local` scope and the host's trigger-resolution rules make one scope's `/gsd-*` surface unreachable — the Claude Code case: personal skill always beats project command — health adds a WARNING-severity advisory naming the shadowed triggers, the winning scope, and the losing scope. It never changes health's pass/fail status and is never auto-fixable (there is no single correct scope to remove), so `--repair` never touches it. Identical to the same advisory GSD Core prints at install time. See [Interpret install-shadow warnings](how-to/interpret-install-shadow-warnings.md).
 
+**Context warnings inactive on a plugin-only Claude Code install (`W032`).** The gsd-core Claude Code plugin registers the context monitor hook (`gsd-context-monitor.js`) but not the statusline that feeds it: the monitor reads `/tmp/claude-ctx-{session_id}.json`, and `gsd-statusline.js` is the only writer, so on a plugin-only install the 35% and 25% remaining warnings never fire. `W032` fires when Claude Code's settings (the global config dir, then the project's `.claude/settings.json` and `settings.local.json`, later scopes overriding earlier ones; managed settings are not read) enable the `gsd-core` plugin — or the plugin is auto-discovered under `<config dir>/skills/` — and the effective `statusLine` command does not contain `gsd-statusline`. An npm install wires the statusline and reports nothing; a statusline of another tool still reports because it does not write the bridge, and so does a wrapper script that calls `gsd-statusline` under a name that does not contain it. The same gap covers the opt-in hooks (`hooks.workflow_guard`, `hooks.community`, `graphify.auto_update`), which only the npm installer registers. Fix: run the npm installer with `npx @opengsd/gsd-core@latest --global`; add `--force-statusline` to replace a statusLine that is already set (a `--local` install skips the statusLine without it). A warning, so it makes the health status `degraded`; other runtimes are not checked.
+
+**Project skills that defeat the scoped discovery read (`W033`).** Agents discover your project skills by reading each skill's frontmatter and opening the whole `SKILL.md` only when its `description` fits the task (`gsd-core/references/project-skills-discovery.md`). Two kinds of skill escape that bound, and health adds one WARNING per skill and cause: a `SKILL.md` with no non-empty string frontmatter `description` (discovery reads it in full on every agent spawn), and a `SKILL.md` of more than 500 lines (the limit the [Agent Skills specification](https://agentskills.io/specification) gives for a main `SKILL.md`, loaded in full whenever the skill is relevant). It checks `.claude/skills/` and `.agents/skills/` under the project, names the path in each finding, skips GSD's own `gsd-*` directories, and counts a line as a newline-terminated segment, so LF, CRLF and a missing final newline agree. The fix is to add a `description` that says what the skill does and when to use it, or to move detail into the skill's `references/` directory. The 500-line limit is fixed, not a config key. Not auto-fixable. The check reads `SKILL.md` only when it is a regular file of at most 256 KiB, opens at most 200 skill directories per root (sorted, after the name filter; the directory listing itself is not capped), and skips a directory whose name has characters outside letters, digits, `.`, `_` and `-`; an unreadable root or file gives no finding. Skill roots of other runtimes (`.cursor/skills`, `.github/skills`, `.codex/skills`) and global roots are not checked.
+
 **Verification report status outside the closed set (`W030`).** A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value — `verified`, `Passed`, `stale`, a number — is a hard error for every other command that reads the report (`verification_status_invalid`); `/gsd-health` instead reports the file as a WARNING naming the value and the accepted set, so the check itself never fails on the defect it diagnoses. Set the report's frontmatter `status:` to an accepted value, or delete the report and re-run the phase's verification with `/gsd-execute-phase` (a deleted report reads `missing`, which routes there). Not auto-fixable. See [`verification status`](CLI-TOOLS.md#verification-status-the-verification-verdict-5118).
+
+**STATE.md far over its line target (`W031`).** STATE.md is a digest with a 100-line target (`templates/state.md`). When the file is more than 3x that (over 300 lines), health adds a WARNING naming the line count. Run `gsd-tools state prune` to archive old Decisions and Recently Completed entries; it does not touch the Quick Tasks table. For that table, `gsd-tools milestone archive-quick <version>` (the command [`/gsd-cleanup`](#gsd-cleanup) offers, opt-in) moves every directory under `.planning/quick/` into `milestones/<version>-quick/` and then resets the table. The reset runs whenever at least one directory exists under `.planning/quick/`, whether or not a table row links to it, and it deletes every row. That includes rows without a task directory, such as those `/gsd-fast` logs, and their text is archived nowhere, so copy them out (or trim them) before running `archive-quick`. `gsd-tools milestone archive-quick <version> --dry-run` lists the directories it would move. When `.planning/quick/` holds no directory, `archive-quick` leaves the table alone, so trim it by hand. Not auto-fixable: `--repair` never touches STATE.md for this warning, because which history to archive is your call.
 
 **Derived `state.json` still tracked by git (`W034`).** `.planning/state.json` (and `.planning/workstreams/<name>/state.json`, or the project-scoped `.planning/<project>/state.json` and `.planning/<project>/workstreams/<name>/state.json`) is a cache GSD rewrites at every boundary command, and `.git/info/exclude` cannot hide a tracked file, so a committed copy stays modified and `/gsd-ship` refuses the dirty tree. `/gsd-health` warns and names the exact command for the paths it found, e.g. `git --literal-pathspecs rm --cached --ignore-unmatch -- .planning/state.json`. From the project directory (the one holding `.planning/`), run it once and commit the removal; the file stays on disk. The first boundary command untracks a tracked copy itself when `commit_docs` is on and the repo owns the project (staged, idempotent, carried by the next `commit`), so W034 reports only a copy GSD left: a `commit_docs` false project, an enclosing repo, a `!` rule of yours, or a git call that failed. Until the copy is untracked, every boundary command keeps rewriting it and the tree stays dirty. Not auto-fixable: `--repair` does not edit an index. See [Consume the state contract](how-to/consume-the-state-contract.md).
 
@@ -1242,6 +1271,7 @@ Run 2–5 focused feasibility experiments before committing to an implementation
 | `idea` | No | The technical question or approach to investigate |
 | `--quick` | No | Skip intake conversation; use `idea` text directly |
 | `--wrap-up` | No | Package completed spike findings into a reusable project-local skill |
+| `--text` | No | Replace `AskUserQuestion` menus with plain-text numbered lists |
 
 **Produces:** `.planning/spikes/NNN-experiment-name/` with code, results, and README; `.planning/spikes/MANIFEST.md`
 **`--wrap-up` produces:** `.claude/skills/spike-findings-[project]/` skill file
@@ -1314,11 +1344,7 @@ Extract reusable patterns, anti-patterns, and architectural decisions from compl
 | Argument | Required | Description |
 |----------|----------|-------------|
 | `N` | **Yes** | Phase number to extract learnings from |
-
-| Flag | Description |
-|------|-------------|
-| `--all` | Extract learnings from all completed phases |
-| `--format` | Output format: `markdown` (default), `json` |
+| `--ws <name>` | No | Scope the run to a workstream |
 
 **Prerequisites:** Phase has been executed (SUMMARY.md files exist)
 **Produces:** `.planning/phases/{phase-dir}/{padded-phase}-LEARNINGS.md`
@@ -1332,7 +1358,7 @@ Extract reusable patterns, anti-patterns, and architectural decisions from compl
 
 ```bash
 /gsd-extract-learnings 3                    # Extract learnings from phase 3
-/gsd-extract-learnings --all                # Extract from all completed phases
+/gsd-extract-learnings 3 --ws search        # Scope to a workstream
 ```
 
 ---
@@ -1767,9 +1793,11 @@ gsd-tools query project-context --project-dir <dir>   # Resolve as if started fr
 | `repoRoot` | Top level of the main checkout (first non-bare `git worktree list` entry) |
 | `gitCommonDir` | Absolute `git rev-parse --git-common-dir`; `null` outside a git repository |
 | `isLinkedWorktree` | `true` when `worktreeRoot` differs from `repoRoot` |
-| `provenance` | `{ source, reason, degraded, warnings }` — how the answer was reached |
+| `provenance` | `{ source, layout, reason, degraded, warnings }` — how the answer was reached |
 
 `provenance.source` names the rule that found `projectRoot`: `explicit` (`--project-dir`), `ancestor` (a `.planning` in the start directory or one of its parents), `workspace` (the enclosing `planning.sub_repos` workspace), `main-checkout` (a linked worktree with no `.planning` of its own falls back to the main checkout's), or `none` (no `.planning` found; `projectRoot` is the start directory).
+
+`provenance.layout` says how the git facts were obtained: `filesystem` when they were read from `.git`, `gitdir` and `commondir` without starting a process, `git` when `git rev-parse` was asked. A plain checkout, a linked worktree of a non-bare repository and a directory outside any repository are read from the filesystem. Git is asked for anything the reader does not answer for: a start inside a git dir or a bare repository, a worktree of a bare repository, a submodule, a repository with `core.worktree` or `core.bare` set, a config include, an unknown repository format or extension, a config or `HEAD` git would reject, a repository another user owns (on Windows, any repository outside your home directory), and any call with `GIT_CEILING_DIRECTORIES`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS` set. The two paths give the same roots.
 
 `provenance.reason` names the git facts behind the context: `ok`, `bare_main_worktree` (the main repository is bare, so the checkout is its own repo root), `not_git_repo` (not inside a git repository), or one of the degraded reasons `git_timed_out`, `git_unavailable`, `git_error`, `worktree_list_failed`. A degraded context sets `degraded: true` and adds a message to `warnings`; roots fall back to what git had answered or the start directory, and a degraded context never refuses a commit.
 
@@ -1781,11 +1809,11 @@ gsd-tools query project-context --project-dir <dir>   # Resolve as if started fr
   "repoRoot": "/work/app",
   "gitCommonDir": "/work/app/.git",
   "isLinkedWorktree": true,
-  "provenance": { "source": "ancestor", "reason": "ok", "degraded": false, "warnings": [] }
+  "provenance": { "source": "ancestor", "layout": "filesystem", "reason": "ok", "degraded": false, "warnings": [] }
 }
 ```
 
-`gsd-tools commit` uses the same context: it commits in the checkout it runs in and refuses with `reason: "outside_worktree"` when the working directory or a declared path lies outside that checkout, and with `reason: "not_git_repo"` outside a git repository. Both refusals exit non-zero with `committed: false`.
+`gsd-tools commit` uses the same context: it commits in the checkout it runs in and refuses with `reason: "outside_worktree"` when the working directory or a declared path lies outside that checkout, and with `reason: "not_git_repo"` outside a git repository. Both refusals exit non-zero with `committed: false`. The other git-running verbs of this family (`uat complete-session`, `commit-to-subrepo`, `pr-subrepo`, `check-commit`, `commit-docs-guard`, `stats`) take the same context: git runs in the checkout you are in, and a sub-repo named in `planning.sub_repos` is looked up under the project root. The worktree and base-branch verbs (`worktree create`, `worktree cleanup-wave`, `worktree reap-orphans`, `worktree record-agent`, `worktree worker-record|worker-status|worker-complete`, `worktree base-check`, `worktree set-base-ref`, `git base-branch`) and `check verify-codebase-drift` take it as well: git runs in the checkout you are in, and `.planning` files, manifests and settings are read from the project root, so starting one of them from a subdirectory behaves as it does from the project root. The remaining git-running verbs (`verify summary`, `verify plan-structure`, `verify commits`, `stamp-codebase-map`, `validate health`, `init new-project`, `init ingest-docs`, `init onboard`, `phases clear` and `graphify status`) take it too: the checks that read code or compare a commit run in the checkout you are in, and `.planning` files and the repository holding them are read from the project root. The `state` verbs (including `state signal-waiting` and `state signal-resume`), the `phase` verbs (`phase add`, `add-batch`, `insert`, `remove`, `complete`, `next-decimal`, `list-plans`, `uat-passed`, `mvp-mode`, `tdd-applicable`), `requirements mark-complete|ready-ids|revert-phase`, `milestone complete` and `milestone quick-archive` take it as well: every file they write is under the project root (`.planning/`, plus `.gsd/WAITING.json` for `state signal-waiting` and `state signal-resume`), so starting one from a subdirectory behaves as it does from the project root.
 
 ---
 
@@ -1973,10 +2001,11 @@ Reviewers are prompted to verify the plan's claims against the actual repository
 | `--lm-studio` | Include LM Studio server review |
 | `--llama-cpp` | Include llama.cpp server review |
 | `--all` | Include all available reviewers (CLI + local model servers) |
+| `--cycle-summary` | Not a reviewer: end the run with the machine-readable `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` line and both concern sections. Never changes which lanes run; a lone `--cycle-summary` counts as no reviewer flags. Emits nothing when no review ran |
 
 **No `jq`, `curl`, or `timeout` prerequisite.** Reviewer lanes used to shell out to these for JSON parsing, HTTP calls, and wall-clock bounding, which made five lanes unavailable on a stock Windows/Git-Bash host (no `jq`) and left one lane unbounded on stock macOS (no `timeout` or `gtimeout`). GSD now does all three itself, so every lane runs with nothing on your `PATH` but the reviewer's own CLI. A lane that declares an external tool it genuinely needs still reports itself unavailable with an install hint rather than running into an empty review.
 
-**Local-lane availability:** `gsd_run review-lane availability [--selected a,b]` prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`) in roster order. Each lane's host is `review.<lane>_host` if set, else its descriptor default. The probe is a bounded 2s GET `/v1/models`; any HTTP response (including 401, 404, 5xx) counts as `available`, while connection failure or timeout counts as `missing`. The same rule applies when you name a local reviewer explicitly: a server that answers 404 or 5xx is treated as reachable and the run proceeds. Redirects are not followed, and installed third-party lanes are never probed. The `jq` prerequisite is reported separately by the review workflow.
+**Local-lane availability:** `gsd_run review-lane availability [--selected a,b]` prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`) in roster order. Each lane's host is `review.<lane>_host` if set, else its descriptor default. The probe is a bounded 2s GET `/v1/models`. When `review.<lane>_host` is set, any HTTP response (including 401, 404, 5xx) counts as `available`, while connection failure or timeout counts as `missing`. When it is unset, the built-in default host (`localhost:11434`, `:1234`, `:8080`) counts as `available` only if it answers 2xx with an OpenAI-style models listing (a JSON object with `object: "list"` and a `data` array of entries carrying a string `id`); an unrelated local service answering 401, 404, a redirect or a non-listing 200 there is `missing`; a default-port server that requires an API key (and so answers 401) must be named through `review.<lane>_host` to count. The same rules apply when you name a local reviewer explicitly: an unavailable default host never receives the review prompt, and a configured host that answers 404 or 5xx is treated as reachable and the run proceeds. Redirects are not followed, and installed third-party lanes are never probed. The `jq` prerequisite is reported separately by the review workflow.
 
 **Unavailable reviewers:** an explicit reviewer flag is an assertion. If you name a reviewer that cannot run on this host — its CLI is not installed, a required external tool is missing, its local server is unreachable, or its egress destination changed (see below) — `/gsd-review` reports an **error** for that reviewer and does not proceed with a reduced set. This holds even when other named reviewers are available: `--codex --qwen` on a host without `qwen` fails rather than silently becoming a Codex-only review.
 
@@ -2088,12 +2117,13 @@ Capture ideas, tasks, notes, and seeds to their appropriate destination. Default
 | `--note [text]` | Zero-friction note — append, list (`--note list`), or promote (`--note promote N`) |
 | `--backlog <description>` | Add to the backlog parking lot using 999.x numbering |
 | `--seed [idea summary]` | Capture a forward-looking idea with trigger conditions |
+| `--seed --close <SEED-ID> (--promoted <REQ-ID> \| --built <PHASE> \| --dropped "<why>")` | Close a seed and record what it became: sets `status: closed` plus `outcome_kind`, `outcome_ref` and `outcome`. Exactly one outcome flag; refuses an already-closed seed |
 | `--list` | List pending todos and select one to work on |
 | `--list-seeds [status]` | List/audit captured seeds, optionally filtered by status (read-only) |
 | `--global` | Use global scope (for note operations) |
 
 **Backlog:** 999.x numbering keeps items outside the active phase sequence; phase directories are created immediately so `/gsd-discuss-phase` and `/gsd-plan-phase` work on them.
-**Seeds:** Preserve full WHY, WHEN to surface, and breadcrumbs — consumed by `/gsd-new-milestone`. Audit parked seeds anytime with `--list-seeds` (optionally `--list-seeds dormant`).
+**Seeds:** Preserve full WHY, WHEN to surface, and breadcrumbs — consumed by `/gsd-new-milestone`. Audit parked seeds anytime with `--list-seeds` (optionally `--list-seeds dormant`). A seed is open while its `status` is `dormant`, `active` or `triggered`; `--seed --close` sets the one closed value, `closed`, which `/gsd-new-milestone` and `audit-open` both skip.
 
 **Produces:** `.planning/todos/` (default), note files (--note), ROADMAP.md backlog section (--backlog), `.planning/seeds/SEED-YYMMDD-xxx-slug.md` (--seed)
 
@@ -2153,6 +2183,32 @@ Threads are lightweight cross-session knowledge stores for work that spans multi
 
 ---
 
+### `/gsd-inbox`
+
+Triage open GitHub issues and PRs against the project's issue and PR templates and `CONTRIBUTING.md`. Classifies each item (feature, enhancement, bug, chore, fix PR, enhancement PR, feature PR), reports template completeness and gate violations, and optionally labels or closes non-compliant items.
+
+| Flag | Description |
+|------|-------------|
+| `--issues` | Review only issues (skip PRs) |
+| `--prs` | Review only PRs (skip issues) |
+| `--label` | Apply the recommended labels after review (`needs-triage`, `needs-review`, `gate-violation`) |
+| `--close-incomplete` | Close issues scoring below 50% template completeness and PRs with gate violations, each with an explanatory comment. Asks for confirmation (close all / pick / skip) before closing anything |
+| `--repo owner/repo` | Override the repository (defaults to the current git remote) |
+
+With no flags, both issues and PRs are reviewed and nothing is changed. Requires the `gh` CLI, authenticated.
+
+**Prerequisites:** `gh` authenticated; a GitHub remote (or `--repo`)
+**Produces:** a triage report, written to `.planning/INBOX-TRIAGE.md` when `.planning/` exists and otherwise printed to the console
+
+```bash
+/gsd-inbox                                  # Review issues and PRs, report only
+/gsd-inbox --prs                            # PRs only
+/gsd-inbox --issues --label                 # Review issues and apply recommended labels
+/gsd-inbox --repo open-gsd/gsd-core         # Another repository
+```
+
+---
+
 ## Roadmap Management Commands
 
 ### `roadmap validate`
@@ -2191,6 +2247,15 @@ scores `missing_phase_details` against (no colon required after the token),
 attributed to their own milestone section when two sections share a leading
 major integer, and skipped inside a fenced code block the same way a fenced
 heading is skipped.
+The bracket target also rewrites the `Phase N:` labels in `STATE.md` and
+`PROJECT.md` prose (legacy `Phase 3:` and M-NN `Phase 2-01:`) to the same
+canonical display the migrated ROADMAP heading has (`[GSD.02] 01:`), resolving
+each label through the ROADMAP-order mapping the planner already computes. A
+label whose number is carried by phases in more than one milestone is not
+guessed at: it is left as written and listed in the plan's `crossRefSkipped`
+(`ambiguous-milestone`), as is an unreadable `STATE.md` or `PROJECT.md`
+(`file-unreadable`). See
+[How to migrate to bracket phase IDs](how-to/migrate-to-bracket-phase-ids.md).
 It refuses before writing when: a source phase has no bracket spelling; a
 multi-milestone phase (or a checklist bullet outside every section) has no
 unambiguous reader-recognized milestone section; the same legacy phase
@@ -2208,7 +2273,7 @@ and is not itself part of the same migration.
 | `--apply` | No | Write changes to disk (default: dry-run only) |
 
 **Prerequisites:** `.planning/ROADMAP.md` exists
-**Produces:** Dry-run JSON plan (default) or in-place ROADMAP/config updates and phase-directory renames (`--apply`)
+**Produces:** Dry-run JSON plan (default) or in-place ROADMAP/config/STATE/PROJECT updates and phase-directory renames (`--apply`)
 
 An apply refuses a dirty tracked working tree. If a later migration operation
 fails, it reverses completed renames and restores the exact files it changed;

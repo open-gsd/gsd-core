@@ -6,13 +6,12 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const processSeam = require('./helpers/process-seam.cjs');
-const { runGsdTools, cleanup, absPlanningPath, TOOLS_PATH, parseFrontmatter, captureFdSync, homeSandboxEnv, TEST_ENV_BASE } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, cleanup, absPlanningPath, parseFrontmatter, captureFdSync, homeSandboxEnv } = require('./helpers.cjs');
 const { createFixture, seedPhase } = require('./fixtures/index.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createTempProject, createTempDir } = require('./helpers.cjs');
 const { executionContextRefs } = require('../scripts/command-contract-helpers.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
-const { GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /**
  * #3188: write the canonical flat planning docs so an init-query "present" test
@@ -74,7 +73,7 @@ describe('init commands', () => {
       model_overrides: { 'gsd-executor': 'openai/o4-mini' },
     }));
 
-    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -91,7 +90,7 @@ describe('init commands', () => {
       model_overrides: { 'gsd-executor': 'openai/o4-mini' },
     }));
 
-    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2122,7 +2121,7 @@ describe('cmdInitQuick', () => {
       model_overrides: { 'gsd-phase-researcher': 'openai/o4-mini' },
     }));
 
-    const result = runGsdTools('init quick "Fix login bug" --raw', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init quick "Fix login bug" --raw', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2760,7 +2759,7 @@ describe('withProjectRoot project identity', () => {
       JSON.stringify({ project_code: 'CK' })
     );
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2777,7 +2776,7 @@ describe('withProjectRoot project identity', () => {
       '# CareKit\n\nA care management platform.\n'
     );
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2790,7 +2789,7 @@ describe('withProjectRoot project identity', () => {
       JSON.stringify({})
     );
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2809,7 +2808,7 @@ describe('withProjectRoot project identity', () => {
     const projectMdPath = path.join(tmpDir, '.planning', 'PROJECT.md');
     if (fs.existsSync(projectMdPath)) fs.unlinkSync(projectMdPath);
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -3853,11 +3852,7 @@ describe('init section manifest', () => {
    * a scope-dependent fact; a case's own scope is applied after it.
    */
   function runSectionManifestCli(args, cwd, env = {}) {
-    const seamResult = processSeam.runNode([TOOLS_PATH, 'query', ...args], {
-      cwd,
-      env: { ...process.env, ...TEST_ENV_BASE, GSD_JSON_ERRORS: '1', ...env },
-      timeoutMs: GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS,
-    });
+    const seamResult = runGsdToolsCaptured(['query', ...args], cwd, { GSD_JSON_ERRORS: '1', ...env });
     let stdout = seamResult.stdout || '';
     // output() spills payloads over 50KB to a tmpfile and prints "@file:<path>"
     // (src/io.cts) — dereference it exactly as the workflow itself does.
@@ -5034,6 +5029,57 @@ describe('init section manifest', () => {
       assert.strictEqual(body.research_enabled, true);
       assert.strictEqual(body.nyquist_validation_enabled, true);
     });
+
+    test('#5096: blocked sections keep init payloads explicit and operationally safe', (t) => {
+      const dir = seedSinglePhaseProject(t, 'gsd-blocked-init-');
+      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({
+        workflow: null,
+        planning: null,
+      }));
+
+      const plan = parseOkJson(runSectionManifestCli(['init.plan-phase', '1'], dir), 'blocked-plan');
+      assert.deepEqual({
+        research_enabled: plan.research_enabled,
+        plan_checker_enabled: plan.plan_checker_enabled,
+        nyquist_validation_enabled: plan.nyquist_validation_enabled,
+        text_mode: plan.text_mode,
+        commit_docs: plan.commit_docs,
+      }, {
+        research_enabled: false,
+        plan_checker_enabled: false,
+        nyquist_validation_enabled: false,
+        text_mode: false,
+        commit_docs: false,
+      });
+
+      const execute = parseOkJson(runSectionManifestCli(['init.execute-phase', '1'], dir), 'blocked-execute');
+      assert.equal(execute.verifier_enabled, false);
+      assert.equal(execute.commit_docs, false);
+
+      const mapResult = runGsdTools('init map-codebase', dir);
+      assert.ok(mapResult.success, `Command failed: ${mapResult.error}`);
+      const map = JSON.parse(mapResult.output);
+      assert.equal(map.commit_docs, false);
+      assert.equal(map.search_gitignored, false);
+      assert.equal(map.subagent_timeout, 300000);
+    });
+
+    test('#5096: a present hand-edited timeout retains its existing init representation', (t) => {
+      const dir = seedSinglePhaseProject(t, 'gsd-present-timeout-');
+      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({
+        workflow: { subagent_timeout: 'hand-edited-value' },
+      }));
+      const result = runGsdTools('init map-codebase', dir);
+      assert.ok(result.success, result.error);
+      assert.equal(JSON.parse(result.output).subagent_timeout, 'hand-edited-value');
+    });
+
+    test('#5096: the pre-existing TDD boolean projection retains its coercion', (t) => {
+      const dir = seedSinglePhaseProject(t, 'gsd-legacy-tdd-projection-');
+      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { tdd_mode: 1 } }));
+      const body = parseOkJson(runSectionManifestCli(['init.plan-phase', '1'], dir), 'legacy-tdd');
+      assert.equal(body.tdd_mode, true);
+    });
   });
 
   // ── Row 62: stub <execution_context> @-refs still resolve (ADR-0002) ────
@@ -5686,6 +5732,93 @@ describe('init — GSD_PROJECT scoping (#3964)', () => {
     assert.ok(r.success, r.error);
     const out = JSON.parse(r.output);
     assert.equal(out['codebase_dir_exists'], true, 'unscoped probe of the root codebase dir');
+  });
+});
+
+// ─── #5858: research_dir / latest milestone / phase archive follow the scoped base ───
+// `milestone complete` writes MILESTONES.md and milestones/<v>-phases under
+// planningPaths(cwd).planning (project- and workstream-scoped), and the same
+// init.new-milestone payload already names that base in milestones_path and
+// archive_dir. The latest-milestone read, phase_archive_path and research_dir
+// must agree with it instead of reading the root .planning/.
+describe('init.new-project / init.new-milestone — scoped research, milestones and archive (#5858)', () => {
+  function seed() {
+    const tmpDir = fs.realpathSync(createTempProject('gsd-init-scoped-ms-'));
+    const p = (...s) => path.join(tmpDir, '.planning', ...s);
+    fs.writeFileSync(p('MILESTONES.md'), '## v9.9 Root (Shipped: 2026-01-01)\n');
+    fs.mkdirSync(p('second-product', 'phases'), { recursive: true });
+    fs.writeFileSync(p('second-product', 'PROJECT.md'), '# Second Product\n');
+    fs.writeFileSync(p('second-product', 'MILESTONES.md'), '## v1.0 Second (Shipped: 2026-02-02)\n');
+    fs.mkdirSync(p('workstreams', 'ws1', 'phases'), { recursive: true });
+    fs.writeFileSync(p('workstreams', 'ws1', 'MILESTONES.md'), '## v2.3 Stream (Shipped: 2026-03-03)\n');
+    return tmpDir;
+  }
+  const env = (extra) => ({ GSD_WORKSTREAM: '', GSD_PROJECT: '', ...extra });
+
+  test('under GSD_PROJECT, new-project and new-milestone name the project\'s research dir', (t) => {
+    const tmpDir = seed();
+    t.after(() => cleanup(tmpDir));
+    for (const verb of ['init.new-project', 'init.new-milestone']) {
+      const r = runGsdTools(['query', verb], tmpDir, env({ GSD_PROJECT: 'second-product' }));
+      assert.ok(r.success, r.error);
+      assert.equal(JSON.parse(r.output).research_dir, absPlanningPath(tmpDir, 'second-product', 'research'),
+        `${verb}: research_dir must sit beside project_path, not at the root .planning/research`);
+    }
+  });
+
+  test('under GSD_PROJECT, new-milestone reads the project\'s MILESTONES.md and archive', (t) => {
+    const tmpDir = seed();
+    t.after(() => cleanup(tmpDir));
+    const r = runGsdTools(['query', 'init.new-milestone'], tmpDir, env({ GSD_PROJECT: 'second-product' }));
+    assert.ok(r.success, r.error);
+    const out = JSON.parse(r.output);
+    assert.equal(out.milestones_path, absPlanningPath(tmpDir, 'second-product', 'MILESTONES.md'));
+    assert.equal(out.latest_completed_milestone, 'v1.0', 'must read the MILESTONES.md that milestones_path names');
+    assert.equal(out.phase_archive_path, absPlanningPath(tmpDir, 'second-product', 'milestones', 'v1.0-phases'));
+  });
+
+  test('under --ws, new-milestone reads the workstream\'s MILESTONES.md and archive', (t) => {
+    const tmpDir = seed();
+    t.after(() => cleanup(tmpDir));
+    const r = runGsdTools(['query', 'init.new-milestone', '--ws', 'ws1'], tmpDir, env());
+    assert.ok(r.success, r.error);
+    const out = JSON.parse(r.output);
+    assert.equal(out.archive_dir, absPlanningPath(tmpDir, 'workstreams', 'ws1', 'milestones'));
+    assert.equal(out.latest_completed_milestone, 'v2.3', 'must read the MILESTONES.md that milestones_path names');
+    assert.equal(out.phase_archive_path, absPlanningPath(tmpDir, 'workstreams', 'ws1', 'milestones', 'v2.3-phases'));
+    // research/ is shared by a project's workstreams, like PROJECT.md.
+    assert.equal(out.research_dir, absPlanningPath(tmpDir, 'research'));
+  });
+
+  test('under GSD_PROJECT with phases but no MILESTONES.md, no milestone or archive is inherited from the root', (t) => {
+    const tmpDir = seed();
+    t.after(() => cleanup(tmpDir));
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'fresh', 'phases', '01-a'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'fresh', 'PROJECT.md'), '# Fresh\n');
+    const r = runGsdTools(['query', 'init.new-milestone'], tmpDir, env({ GSD_PROJECT: 'fresh' }));
+    assert.ok(r.success, r.error);
+    const out = JSON.parse(r.output);
+    assert.equal(out.latest_completed_milestone, null, 'must not read the root v9.9');
+    assert.equal(out.phase_archive_path, null, 'reset-phase-safety must stop rather than archive into the root');
+  });
+
+  test('under --ws, new-project keeps the project-level research dir', (t) => {
+    const tmpDir = seed();
+    t.after(() => cleanup(tmpDir));
+    const r = runGsdTools(['query', 'init.new-project', '--ws', 'ws1'], tmpDir, env());
+    assert.ok(r.success, r.error);
+    assert.equal(JSON.parse(r.output).research_dir, absPlanningPath(tmpDir, 'research'));
+  });
+
+  test('the root project is unchanged', (t) => {
+    const tmpDir = seed();
+    t.after(() => cleanup(tmpDir));
+    const r = runGsdTools(['query', 'init.new-milestone'], tmpDir, env());
+    assert.ok(r.success, r.error);
+    const out = JSON.parse(r.output);
+    assert.equal(out.latest_completed_milestone, 'v9.9');
+    assert.equal(out.phase_archive_path, absPlanningPath(tmpDir, 'milestones', 'v9.9-phases'));
+    assert.equal(out.research_dir, absPlanningPath(tmpDir, 'research'));
   });
 });
 

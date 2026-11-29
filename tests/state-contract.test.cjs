@@ -370,7 +370,8 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       '(no recognized labels here)',
       '',
     ].join('\n'));
-    const result = runGsdTools(['state', 'begin-phase', '--phase', '3', '--name', 'Polish', '--plans', '1'], tmpDir);
+    // No `--plans`: with it, a STATE.md that has nowhere to record the count is refused (#6399) rather than no-op'd.
+    const result = runGsdTools(['state', 'begin-phase', '--phase', '3', '--name', 'Polish'], tmpDir);
     assert.ok(result.success, `begin-phase fixture must genuinely succeed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.deepStrictEqual(output.updated, [], 'expected a genuine no-op (zero recognized body fields)');
@@ -1356,7 +1357,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       ownSectionNotObject: { build: ({ planning }) => put(path.join(planning, 'config.json'), { multiRepo: true, planning: 'x' }) },
       unknownKeys: { build: ({ planning, name }) => put(path.join(planning, 'config.json'), { [`zz_unknown_${name}`]: 1 }) },
       profileOverrides: { build: ({ planning, name }) => put(path.join(planning, 'config.json'), { runtime: `zz-runtime-${name}` }) },
-      shadowedGlobalDefaults: { build: ({ planning, home }) => { put(path.join(planning, 'config.json'), {}); put(path.join(home, '.gsd', 'defaults.json'), { model_profile: 'quality' }); } },
       unusableGlobalDefaults: { build: ({ planning, home }) => { cleanup(planning); put(path.join(home, '.gsd', 'defaults.json'), null, '{ not json'); } },
     };
     for (const [name, shape] of Object.entries(shapes)) {
