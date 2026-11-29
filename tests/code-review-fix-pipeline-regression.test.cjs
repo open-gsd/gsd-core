@@ -477,6 +477,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         for (const d of real) assert.strictEqual(fs.existsSync(d), true, 'wrong-length suffix names a real dir: kept');
       });
       sandbox(t, (sb) => { // no state: a no-op that does not fail
+        fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123')); // a lane dir with no state naming it stays
         // node's own cache dir is no lane
         const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n !== 'node-compile-cache').sort();
         const before = laneNames();
