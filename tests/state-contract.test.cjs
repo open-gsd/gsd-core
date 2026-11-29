@@ -752,6 +752,30 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.gitignore')));
   });
 
+  test('new-project ignore rule: a symlinked .gitignore is never written through, and the command still succeeds', (t) => {
+    const tmpDir = createTempGitProject();
+    const outside = createTempDir('gsd-5505-newproject-');
+    t.after(() => { cleanup(tmpDir); cleanup(outside); });
+    cleanup(path.join(tmpDir, '.planning', 'config.json'));
+    const target = path.join(outside, 'target.txt');
+    fs.writeFileSync(target, 'outside-original\n');
+    const rule = path.join(tmpDir, '.planning', '.gitignore');
+    try {
+      fs.symlinkSync(target, rule);
+    } catch (err) {
+      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
+      throw err;
+    }
+    const r = runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir));
+    assert.ok(r.success, r.error || r.output);
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n', 'the link target is untouched');
+    // control: with a plain rule file the same command writes the rule
+    fs.unlinkSync(rule);
+    cleanup(path.join(tmpDir, '.planning', 'config.json'));
+    assert.ok(runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir)).success);
+    assert.match(fs.readFileSync(rule, 'utf8'), /^\/state\.json$/m);
+  });
+
   test('new-project ignore rule: a fresh clone keeps the tree clean before any boundary command', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));

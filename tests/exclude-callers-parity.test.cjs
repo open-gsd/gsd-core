@@ -15,7 +15,7 @@ const path = require('node:path');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, readExclude } = require('./helpers/git-fixture.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
-const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+const { excludeFromGit, ignoreInTree } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { claimMilestonePhase } = require('../gsd-core/bin/lib/milestone-lock.cjs');
 const { writeRecord } = require('../gsd-core/bin/lib/session-store.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -167,6 +167,28 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.unlinkSync(exclude);
     assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), true);
     assert.ok(splitLines(readExclude(tmpDir)).includes('/.planning/state.json'));
+  });
+
+  // The committed rule writer opens `.gitignore` the way the exclude writer opens its file: a symlink is refused (the new-project command and the migration reach it through the same function).
+  test('ignoreInTreeNeverWritesThroughASymlinkedGitignore', (t) => {
+    const dir = createTempGitProject();
+    const outside = createTempGitProject();
+    t.after(() => { cleanup(dir); cleanup(outside); });
+    const target = path.join(outside, 'target.txt');
+    fs.writeFileSync(target, 'outside-original\n');
+    const rule = path.join(planningDirOf(dir), '.gitignore');
+    try {
+      fs.symlinkSync(target, rule);
+    } catch (err) {
+      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
+      throw err;
+    }
+    assert.strictEqual(ignoreInTree(planningDirOf(dir), 'state.json'), false);
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n');
+    // control: the same call writes the rule once the link is gone
+    fs.unlinkSync(rule);
+    assert.strictEqual(ignoreInTree(planningDirOf(dir), 'state.json'), true);
+    assert.strictEqual(fs.readFileSync(rule, 'utf8'), '/state.json\n');
   });
 
   // Pins the docs: the claim's exclude entry is written whatever commit_docs says.
