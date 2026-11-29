@@ -211,15 +211,25 @@ function interceptGit(t, intercept, childProcess = require('node:child_process')
 }
 
 /**
- * The repo's `info/exclude` path, as git resolves it (worktrees and `GIT_DIR` included), with its
- * directory created: a repo made without template files has no `info/`, and an append would throw.
+ * A repo `info/<name>` path, as git resolves it (worktrees and `GIT_DIR` included), with its
+ * directory created: a repo made without template files has no `info/`, and a write would throw.
+ * @param {string} cwd
+ * @param {string} name
+ * @returns {string}
+ */
+function infoFile(cwd, name) {
+  const file = path.resolve(cwd, gitOrThrow(['rev-parse', '--git-path', `info/${name}`], { cwd }).trim());
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return file;
+}
+
+/**
+ * The repo's `info/exclude` path, with its directory created.
  * @param {string} cwd
  * @returns {string}
  */
 function excludeFile(cwd) {
-  const file = path.resolve(cwd, gitOrThrow(['rev-parse', '--git-path', 'info/exclude'], { cwd }).trim());
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  return file;
+  return infoFile(cwd, 'exclude');
 }
 
 /**
@@ -233,14 +243,12 @@ function readExclude(cwd) {
 }
 
 /**
- * Write the repo's `info/attributes`, as git resolves it, with its directory created (the same guard as `excludeFile`).
+ * Write the repo's `info/attributes` (path from `infoFile`, directory created).
  * @param {string} cwd
  * @param {string} text
  */
 function writeInfoAttributes(cwd, text) {
-  const file = path.resolve(cwd, gitOrThrow(['rev-parse', '--git-path', 'info/attributes'], { cwd }).trim());
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
+  fs.writeFileSync(infoFile(cwd, 'attributes'), text);
 }
 
 module.exports = {

@@ -1284,8 +1284,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     });
   }
 
-  // The documented ceiling (docs/features/machine-readable-state-contract-planningstatejson.md): nine bounded git calls
-  // per boundary. A nested project trades the state-head `rev-parse HEAD` for the ownership `ls-files`, so it spends the
+  // The exact budget, which the feature doc (docs/features/machine-readable-state-contract-planningstatejson.md) states
+  // in words and points here for: nine bounded git calls per boundary. A nested project trades the state-head `rev-parse HEAD` for the ownership `ls-files`, so it spends the
   // same nine. The fixture is clean, has an upstream and keeps commit_docs truthy, so every call the budget lists runs. `projectDir` is the project's
   // directory under the repo ('' for a project at the repo root).
   const countedBoundary = (t, projectDir) => {
@@ -1311,7 +1311,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
   };
 
   for (const [label, projectDir, budget] of [['a project at the repo root', '', 9], ['a project nested in its repo', 'sub', 9]]) {
-    test(`aBoundaryCommandSpawnsExactlyTheDocumentedGitCalls: ${label}`, (t) => {
+    test(`aBoundaryCommandSpawnsExactlyTheBudgetedGitCalls: ${label}`, (t) => {
       const calls = countedBoundary(t, projectDir);
       assert.strictEqual(calls.length, budget, JSON.stringify(calls.map(({ args }) => args.join(' '))));
       // the calls this change adds to every boundary command (the ignore probes, the exclude rev-parse, the tracked-copy
@@ -1416,9 +1416,13 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.match(staged(), /^A {2}\.planning\/\.gitignore$/m);
     assert.ok(fs.existsSync(statePathOf(tmpDir)));
     assert.strictEqual(fs.readFileSync(path.join(planningDirOf(tmpDir), '.gitignore'), 'utf8'), '/state.json\n');
-    // Idempotent: a second publish changes nothing.
+    // Idempotent: a second publish changes nothing and spawns no removal or staging call (the doc's "(once)").
     const before = staged();
+    const calls = [];
+    interceptGit(t, (args) => { calls.push(args); });
     publishStateContract(tmpDir);
+    assert.deepStrictEqual(calls.filter((args) => args.includes('rm') || args.includes('add')), []);
+    assert.ok(calls.some((args) => args.includes('ls-files')), 'control: the intercept saw the boundary');
     assert.strictEqual(staged(), before);
     assert.strictEqual(fs.readFileSync(path.join(planningDirOf(tmpDir), '.gitignore'), 'utf8'), '/state.json\n');
   });
@@ -1549,7 +1553,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(migration.every(({ timeout }) => timeout > 0 && timeout <= GIT_PROBE_TIMEOUT_MS), JSON.stringify(migration));
     });
 
-    test('siblingCopiesSpendOnlyTheProbesTheFeatureDocNamesForTheirCase', (t) => {
+    test('siblingCopiesSpendOnlyTheProbesTheirCaseNeeds', (t) => {
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
       const wsDir = (name) => path.join(tmpDir, '.planning', 'workstreams', name);
@@ -1592,7 +1596,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       // allow-test-rule: docs-parity (#5505) — the doc states the cost in words; the exact counts are pinned by the tests above
       const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'features', 'machine-readable-state-contract-planningstatejson.md'), 'utf8');
       assert.match(doc, /It costs a bounded number of git calls per boundary/);
-      assert.match(doc, /While a copy of the rule stays tracked or staged, every boundary also pays per-copy probes of its rule file\./);
+      assert.match(doc, /While a `state\.json` copy stays tracked or staged, every boundary also pays per-copy probes of its rule file\./);
       assert.match(doc, /pinned by the call-count tests in `tests\/state-contract\.test\.cjs`/);
     });
 
