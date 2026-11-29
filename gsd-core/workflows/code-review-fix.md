@@ -48,7 +48,8 @@ if ! [[ "$PADDED_PHASE" =~ ^[0-9]+[A-Z]?(\.[0-9]+)*$ ]]; then
 fi
 ```
 
-**Phase validation (before config gate):** `REVIEW_PATH` is not known yet, so this exit has no lane evidence to remove.
+**Phase validation (before config gate):** `REVIEW_PATH` is not known yet, so this exit has no
+lane evidence to remove.
 If `phase_found` is false, report error and exit:
 ```
 Error: Phase ${PHASE_ARG} not found. Run /gsd:progress to see available phases.
@@ -576,9 +577,10 @@ if [ "$AUTO_MODE" = "true" ]; then
 fi
 ```
 
-**#5019 lane-evidence removal** — the lane evidence is spent once the loop ends, converged or not. Every exit after
-`REVIEW_PATH` is computed removes the evidence through this verb: the early exits above call it where they exit, this
-fence covers the end of the loop (AUTO_MODE or not; with no state it is a no-op).
+**#5019 lane-evidence removal** — the lane evidence is spent once the loop ends, converged or not.
+Every exit after `REVIEW_PATH` is computed removes the evidence through this verb: the early exits
+above call it where they exit, this fence covers the end of the loop (AUTO_MODE or not; with no
+state it is a no-op).
 
 ```bash
 gsd_run lane-evidence-clear "$REVIEW_PATH" || true
