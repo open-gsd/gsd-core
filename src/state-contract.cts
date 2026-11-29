@@ -141,6 +141,7 @@ interface Owners {
   excludeFromGit: typeof import('./git-info-exclude.cjs')['excludeFromGit'];
   ignoreInTree: typeof import('./git-info-exclude.cjs')['ignoreInTree'];
   inspectIgnoreRule: typeof import('./git-info-exclude.cjs')['inspectIgnoreRule'];
+  ruleFileChange: typeof import('./git-info-exclude.cjs')['ruleFileChange'];
   GIT_PROBE_TIMEOUT_MS: number;
   buildStateJsonTracked: typeof import('./planning-snapshot.cjs')['buildStateJsonTracked'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
@@ -192,6 +193,7 @@ function owners(): Owners {
     excludeFromGit: gitInfoExcludeMod.excludeFromGit,
     ignoreInTree: gitInfoExcludeMod.ignoreInTree,
     inspectIgnoreRule: gitInfoExcludeMod.inspectIgnoreRule,
+    ruleFileChange: gitInfoExcludeMod.ruleFileChange,
     GIT_PROBE_TIMEOUT_MS: gitInfoExcludeMod.GIT_PROBE_TIMEOUT_MS,
     buildStateJsonTracked: planningSnapshotMod.buildStateJsonTracked,
     loadConfig: configLoaderMod.loadConfig,
@@ -450,18 +452,17 @@ function untrackTrackedStateJson(cwd: string): void {
 
 /**
  * True when the rule for `dir`'s `state.json` may be written there and staging the file would stage only
- * our line: the rule is not negated, the file is plain, and the work tree holds the indexed lines, plus
- * the rule line at most. A `.gitignore` the user edited, or created and left untracked, is theirs.
+ * our line: the rule is not negated, the file is plain, and the work tree differs from the index by the
+ * rule line at most (`ruleFileChange`, the same reader cmdCommit's carry uses). A tracked `.gitignore`
+ * the user edited is theirs, and so is an untracked one, unless it is absent or holds only our line (a
+ * file an interrupted migration wrote).
  */
 function ruleFileIsOurs(cwd: string, dir: string, git: (args: string[]) => ReturnType<Owners['execGit']>): boolean {
   const rule = owners().inspectIgnoreRule(dir, 'state.json');
   if (rule.state !== 'absent' && rule.state !== 'present') return false;
   const rel = path.relative(cwd, path.join(dir, '.gitignore')).split(path.sep).join('/');
-  const indexed = git(['show', `:./${rel}`]);
-  const lines = (text: string): string[] => text.split(/\r?\n/).filter(Boolean);
-  const before = indexed.exitCode === 0 ? lines(String(indexed.stdout)) : [];
-  const now = lines(rule.existing);
-  return now.join('\n') === before.join('\n') || now.join('\n') === [...before, rule.line].join('\n');
+  if (git(['show', `:./${rel}`]).exitCode === 0) return owners().ruleFileChange(cwd, rel, 'state.json', false) !== 'edited';
+  return rule.existing === '' || rule.existing === `${rule.line}\n`;
 }
 
 /**

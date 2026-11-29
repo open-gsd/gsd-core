@@ -1426,6 +1426,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     function trackedProject(t, ruleText) {
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
+      // Git for Windows defaults to core.autocrlf=true, which would hide a CRLF work tree behind an LF blob
+      git(tmpDir, 'config', 'core.autocrlf', 'false');
       fs.writeFileSync(statePathOf(tmpDir), '{}\n');
       const paths = ['.planning/state.json'];
       if (ruleText !== undefined) {
@@ -1500,6 +1502,64 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(!isTracked(tmpDir));
       assert.match(git(tmpDir, 'diff', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
     });
+
+    // A tracked rule file differs from the index by a blank line or by line endings: the user's edit, whatever its size.
+    for (const [label, edit] of [
+      ['aBlankLine', (text) => `${text}\n`],
+      ['CrlfOverTheWholeFile', (text) => text.replace(/\n/g, '\r\n')],
+    ]) {
+      test(`aRuleFileEditedWith:${label}IsNotStaged`, (t) => {
+        const tmpDir = trackedProject(t, 'node_modules\nscratch/\n');
+        fs.writeFileSync(rulePathOf(tmpDir), edit(fs.readFileSync(rulePathOf(tmpDir), 'utf8')));
+        publishStateContract(tmpDir);
+        assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+        // control: once the edit is committed, the migration runs
+        git(tmpDir, 'add', '.planning/.gitignore');
+        git(tmpDir, 'commit', '-q', '-m', 'user edit');
+        publishStateContract(tmpDir);
+        assert.ok(!isTracked(tmpDir));
+      });
+    }
+
+    // An untracked rule file is the user's unless it is what an interrupted migration wrote (the retry test below).
+    for (const [label, body] of [['OnlyABlankLine', '\n'], ['ALineOfTheirOwn', 'scratch/\n']]) {
+      test(`anUntrackedRuleFileWith:${label}IsNotStaged`, (t) => {
+        const tmpDir = trackedProject(t);
+        fs.writeFileSync(rulePathOf(tmpDir), body);
+        publishStateContract(tmpDir);
+        assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+        assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), body, 'their file is left as written');
+        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+        // control: with no rule file the migration writes ours
+        fs.unlinkSync(rulePathOf(tmpDir));
+        publishStateContract(tmpDir);
+        assert.ok(!isTracked(tmpDir));
+        assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), '/state.json\n');
+      });
+    }
+
+    // Parity of the two readers of the rule file's diff (the migration's gate and cmdCommit's carry): the next scoped
+    // commit takes the rule file exactly when the migration staged it.
+    for (const [label, ruleText, edit, migrates] of [
+      ['pristine', 'scratch/\n', '', true],
+      ['aCommittedTrailingBlankLine', 'scratch/\n\n', '', true],
+      ['aFinalLineWithoutNewline', 'scratch', '', true],
+      ['aBlankLineAdded', 'scratch/\n', '\n', false],
+    ]) {
+      test(`theCarryTakesTheRuleFileExactlyWhenTheMigrationStagedIt:${label}`, (t) => {
+        const tmpDir = trackedProject(t, ruleText);
+        fs.appendFileSync(rulePathOf(tmpDir), edit);
+        fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'x\n');
+        publishStateContract(tmpDir);
+        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', '.planning/.gitignore') !== '', migrates);
+        const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
+        assert.ok(c.success, `final commit must succeed: ${c.error}`);
+        const committed = git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+        assert.strictEqual(committed.includes('.planning/.gitignore'), migrates);
+        assert.ok(committed.includes('.planning/STATE.md'));
+      });
+    }
 
     test('aFailedStagingRollsTheRemovalBackSoTheNextBoundaryRetries', (t) => {
       const tmpDir = trackedProject(t);

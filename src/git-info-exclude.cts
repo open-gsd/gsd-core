@@ -111,6 +111,27 @@ export function ignoreRuleLine(filename: string, subpath = ''): string {
 }
 
 /**
+ * How the ignore file `rel` (relative to `cwd`) differs from the index, or from HEAD with `staged`:
+ * 'none', 'ours' (the one added `ignoreRuleLine` and nothing else) or 'edited' (anything else, or a git
+ * failure). The one reader of that diff, so the migration's gate and cmdCommit's carry cannot disagree
+ * about what counts as the user's edit. The diff, unlike `git show` output, survives execGit's trimming of
+ * a trailing blank line and an empty file; whitespace edits stay visible. `--no-color --no-ext-diff
+ * --no-textconv`: the text is parsed, so the user's color.ui=always, diff.external or textconv driver
+ * must not reach it.
+ */
+export function ruleFileChange(cwd: string, rel: string, filename: string, staged: boolean): 'none' | 'ours' | 'edited' {
+  const diff = execGit(['--literal-pathspecs', 'diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '--no-textconv', '-U0', '--', rel], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
+  if (diff.exitCode !== 0) return 'edited';
+  const body = diff.stdout.split('\n');
+  const hunk = body.findIndex((l) => l.startsWith('@@'));
+  const changed = hunk < 0 ? [] : body.slice(hunk).filter((l) => /^[+-]/.test(l));
+  // a last line without its newline shows as the same line removed and added: that pair is the append itself, not an edit
+  if (changed.length === 3 && changed[0].slice(1) === changed[1].slice(1) && changed[0][0] === '-' && changed[1][0] === '+') changed.splice(0, 2);
+  if (changed.length === 0) return 'none';
+  return changed.length === 1 && changed[0] === `+${ignoreRuleLine(filename)}` ? 'ours' : 'edited';
+}
+
+/**
  * Write the committed counterpart of `excludeFromGit`: an anchored `/<filename>` line in
  * `<dir>/.gitignore`, created or extended once (idempotent). `subpath` is a raw glob prefix below
  * `dir` (`workstreams/* /` without the space), for copies the file has in nested directories. A `!`
