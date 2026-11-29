@@ -1508,21 +1508,69 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), '/state.json\n');
     });
 
-    test('aCopyThatStaysTrackedSpendsThePerCopyProbesAtEveryBoundaryAndTheDocsSayIt', (t) => {
-      const tmpDir = trackedProject(t, '# mine\n');
-      fs.writeFileSync(rulePathOf(tmpDir), '# mine\n# edited\n'); // the user's uncommitted edit keeps the copy tracked
+    // The per-copy probes of one tracked copy over two boundaries: [count of check-ignore -v, git show, rule-file git diff] per boundary.
+    // The publisher's own rule probe is one of the check-ignore -v calls, so the per-copy one is the count above 1.
+    const perCopyProbes = (t, ruleText, userEdit) => {
+      const tmpDir = trackedProject(t, ruleText);
+      if (userEdit !== undefined) fs.writeFileSync(rulePathOf(tmpDir), userEdit); // an uncommitted edit keeps the copy tracked
       const calls = [];
-      interceptGit(t, (args) => { calls.push(args.join(' ')); });
+      interceptGit(t, (args) => { calls.push(args); });
+      const perBoundary = [];
       for (let boundary = 0; boundary < 2; boundary++) {
         const before = calls.length;
         publishStateContract(tmpDir);
         const spent = calls.slice(before);
-        assert.ok(spent.some((c) => c.includes('show :./')), `git show at boundary ${boundary}: ${spent}`);
-        assert.ok(spent.some((c) => c.includes(' diff ') && c.includes('.gitignore')), `rule-file git diff at boundary ${boundary}: ${spent}`);
+        perBoundary.push([
+          spent.filter((a) => a.includes('check-ignore') && a.includes('-v')).length,
+          spent.some((a) => a.includes('show') && a.includes(':./.planning/.gitignore')),
+          spent.some((a) => a.includes('diff') && a.includes('.planning/.gitignore')),
+        ]);
       }
-      assert.ok(isTracked(tmpDir));
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      return perBoundary;
+    };
+
+    test('aCopyWhoseRuleFileHoldsNoLiteralLineSpendsAllThreePerCopyProbesAtEveryBoundary', (t) => {
+      assert.deepStrictEqual(perCopyProbes(t, '# mine\n', '# mine\n# edited\n'), [[2, true, true], [2, true, true]]);
+    });
+
+    test('aCopyWhoseRuleFileHoldsOurLiteralLineSpendsOnlyTheShowAndTheDiff', (t) => {
+      assert.deepStrictEqual(perCopyProbes(t, '/state.json\n', '/state.json\n# edited\n'), [[1, true, true], [1, true, true]]);
+    });
+
+    test('aSiblingCopyWhoseRuleIsNegatedKeepsTrackedSpendingNoShowAndNoDiff', (t) => {
+      const tmpDir = createTempGitProject();
+      t.after(() => cleanup(tmpDir));
+      const wsDir = (name) => path.join(tmpDir, '.planning', 'workstreams', name);
+      // control: a copy with a plain rule file takes the show and the diff; the two negations take none
+      const rules = { plain: '# mine\n', literal: '!/state.json\n', other: '!state.json\n' };
+      for (const [name, rule] of Object.entries(rules)) {
+        fs.mkdirSync(wsDir(name), { recursive: true });
+        fs.writeFileSync(path.join(wsDir(name), 'state.json'), '{}\n');
+        fs.writeFileSync(path.join(wsDir(name), '.gitignore'), rule);
+      }
+      git(tmpDir, 'config', 'core.autocrlf', 'false');
+      git(tmpDir, 'add', '-f', '-A');
+      git(tmpDir, 'commit', '-q', '-m', 'seed');
+      fs.appendFileSync(path.join(wsDir('plain'), '.gitignore'), '# edited\n'); // the user's edit keeps the control tracked
+      const calls = [];
+      interceptGit(t, (args, opts) => { calls.push({ args, cwd: opts && opts.cwd }); });
+      publishStateContract(tmpDir);
+      const spent = (name) => ({
+        show: calls.some((c) => c.args.includes('show') && c.args.includes(`:./.planning/workstreams/${name}/.gitignore`)),
+        diff: calls.some((c) => c.args.includes('diff') && c.args.includes(`.planning/workstreams/${name}/.gitignore`)),
+        verdict: calls.filter((c) => c.args.includes('check-ignore') && c.args.includes('-v') && c.cwd === wsDir(name)).length,
+      });
+      assert.deepStrictEqual(spent('plain'), { show: true, diff: true, verdict: 1 });
+      assert.deepStrictEqual(spent('literal'), { show: false, diff: false, verdict: 0 });
+      assert.deepStrictEqual(spent('other'), { show: false, diff: false, verdict: 1 });
+      assert.deepStrictEqual(git(tmpDir, 'ls-files', '--', '.planning/workstreams/literal/state.json', '.planning/workstreams/other/state.json').split('\n').filter(Boolean).sort(), ['.planning/workstreams/literal/state.json', '.planning/workstreams/other/state.json']);
+    });
+
+    test('theFeatureDocNamesThePerCopyProbesPerCase', () => {
+      // allow-test-rule: docs-parity (#5505) — the doc sentence is the contract the call-count tests above pin
       const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'features', 'machine-readable-state-contract-planningstatejson.md'), 'utf8');
-      assert.match(doc, /Each tracked copy also costs a `git show :\.\/<rule file>`, the rule file's `git diff` and a `git check-ignore -v`, beyond the nine; these repeat at every boundary while the copy stays tracked/);
+      assert.match(doc, /Each tracked copy also costs, beyond the nine and at every boundary while it stays tracked: a `git check-ignore -v` when its rule file holds no `\/state\.json` line, and, unless a rule negates the file, a `git show :\.\/<rule file>` plus the rule file's `git diff`/);
     });
 
     for (const [label, delta, migrates] of [['limit-1', -1, true], ['limit', 0, true], ['limit+1', 1, false]]) {
