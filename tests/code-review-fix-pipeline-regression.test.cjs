@@ -607,9 +607,9 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     }
   });
 
-  // The fence builds its paths from REVIEW_PATH: a space and a non-ASCII byte must survive each
-  // quoted expansion (CONTRIBUTING.md: paths with spaces, Unicode or newlines).
-  test('T6k — #5506: the cleanup fence handles a directory with a space and non-ASCII',
+  // The fence builds its paths from REVIEW_PATH: a space, a non-ASCII byte and a newline must
+  // survive each quoted expansion (CONTRIBUTING.md: paths with spaces, Unicode or newlines).
+  test('T6k — #5506: the cleanup fence handles a directory with a space, non-ASCII or newline',
     { skip: BASH_SKIP }, (t) => {
     const backup = '01-REVIEW.iter2.md';
     const degraded = seedBackupRepo(t, 'gsd 5506 späce-d-', 'issues_found', false);
@@ -619,6 +619,10 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     runFence(converged);
     assert.ok(!headFiles(converged).includes(backup), 'a converged run commits its removal');
     assert.ok(!fs.existsSync(path.join(converged, backup)), 'and deletes the file');
+    const nl = seedBackupRepo(t, 'gsd 5506 new\nline-c-', 'clean', true);
+    runFence(nl);
+    assert.ok(!headFiles(nl).includes(backup), 'a newline in the path: the removal is committed');
+    assert.ok(!fs.existsSync(path.join(nl, backup)), 'a newline in the path: the file is deleted');
   });
 
   // The three readers of "what is a backup": the cleanup fence, the disposition step's bash loop,
@@ -670,6 +674,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
   // The disposition step's backup loop under zsh, whose default NOMATCH aborts an unmatched glob
   // with `no matches found`. No backup is the common case: every non---auto run.
+  // Skips where zsh is absent: the lane that provides it is the macOS runner (as for T6g).
   test('T6j — #5506: the disposition backup loop runs under zsh',
     { skip: ZSH_SKIP }, (t) => {
     const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
