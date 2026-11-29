@@ -11,7 +11,7 @@ const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -37,9 +37,11 @@ describe('#5019 lane-evidence verbs', () => {
     const sb = sandbox(t);
     sb.lane('abc123');
     persistLaneEvidence(sb.review, 'abc123', 'auto', BLOCK, sb.tmp);
-    const whole = Math.floor(Date.now() / 1000); // a whole second survives the stat round trip exactly
+    // a whole second survives the stat round trip exactly
+    const whole = Math.floor(Date.now() / 1000);
     for (const [min, ok] of [[359, true], [360, false], [361, false]]) {
-      fs.utimesSync(sb.state, whole, whole); // an accepted read refreshes the mtime, so reset it per row
+      // an accepted read refreshes the mtime, so reset it per row
+      fs.utimesSync(sb.state, whole, whole);
       const mtime = fs.statSync(sb.state).mtimeMs;
       assert.strictEqual(readLaneEvidence(sb.review, sb.tmp, () => mtime + min * 60000), ok ? BLOCK : '', `${min} min old`);
     }
@@ -106,14 +108,14 @@ describe('#5019 lane-evidence verbs', () => {
   });
 
   test('a failed stdin read is an error exit that keeps the lane dir under a once state, which clear then removes', (t) => {
-    const prevEnv = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }; // registered before the sandbox so it restores first: cleanup() reads TMPDIR
-    t.after(() => { for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+    // Registered before the sandbox so the env restores first: cleanup() reads TMPDIR.
+    setEnvForTest(t, { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP });
     const sb = sandbox(t);
     const d = sb.lane('abc123');
     const realRead = fs.readFileSync;
     const errors = [];
     t.mock.method(fs, 'readFileSync', (f, ...rest) => { if (f === 0) throw Object.assign(new Error('EAGAIN: resource temporarily unavailable, read'), { code: 'EAGAIN' }); return realRead.call(fs, f, ...rest); });
-    Object.assign(process.env, { TMPDIR: sb.tmp, TEMP: sb.tmp, TMP: sb.tmp });
+    setEnvForTest(t, { TMPDIR: sb.tmp, TEMP: sb.tmp, TMP: sb.tmp });
     cmdLaneEvidencePersist([sb.review, 'abc123', 'auto'], (m) => errors.push(m));
     assert.strictEqual(errors.length, 1);
     assert.match(errors[0], /could not read the block from stdin/);
@@ -186,7 +188,8 @@ describe('#5019 lane-evidence verbs', () => {
     assert.strictEqual(fs.existsSync(path.join(sb.victim, 'keep')), true);
   });
 
-  // A foreign owner is simulated by raising the uid of one lstat result, so the guard runs as non-root in CI.
+  // A foreign owner is simulated by raising the uid of one lstat result, so the guard runs as
+  // non-root in CI.
   const foreign = (t, victim) => {
     const real = fs.lstatSync;
     t.mock.method(fs, 'lstatSync', (p, ...rest) => {

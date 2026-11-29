@@ -768,8 +768,9 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
         'echo "CODE_REVIEW_POINT=[$CODE_REVIEW_POINT]"',
         'echo "EXPLICIT_JOINED=[$EXPLICIT_JOINED]"',
       ].join('\n');
-      // Run from a file, not `bash -c`: the driver outgrew the Windows command-line limit (~8K), which
-      // surfaced as `syntax error: unexpected end of file`. stdin stays free for the stubbed `cat >/dev/null`.
+      // Run from a file, not `bash -c`: the driver outgrew the Windows command-line limit (~8K),
+      // which surfaced as `syntax error: unexpected end of file`. stdin stays free for the
+      // stubbed `cat >/dev/null`.
       fs.writeFileSync(path.join(tmpDir, 'driver.sh'), driver);
       const result = runHook('driver.sh', [], { interpreter: 'bash', cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS });
       assertSeamExit(assert, result, 0, `driver failed: stdout=${result.stdout}`);
