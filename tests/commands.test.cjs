@@ -14,7 +14,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { collectSections, tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -6428,13 +6430,11 @@ describe('gsd-tools.cjs dispatch/help/skip-list parity (DEFECT.GENERATIVE-FIX, #
   test('lane-evidence-clear accepts --keep-auto and keeps an auto state (#5019)', (t) => {
     const dir = createTempDir('gsd-5019-');
     t.after(() => cleanup(dir));
-    const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
     const review = path.join(dir, '01-REVIEW.md');
     fs.mkdirSync(path.join(dir, 'gsd-review-lanes-abc123'));
     persistLaneEvidence(review, 'abc123', 'auto', 'block', dir);
-    const { isolatedEnv } = require('./helpers/isolated-env.cjs');
     const env = isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
-    const r = runNode([require('./helpers.cjs').TOOLS_PATH, 'lane-evidence-clear', review, '--keep-auto'], { env });
+    const r = runGsdToolsCaptured(['lane-evidence-clear', review, '--keep-auto'], dir, env);
     assert.strictEqual(r.exitCode, 0, r.stderr);
     assert.strictEqual(fs.existsSync(laneStatePath(review, dir)), true);
   });

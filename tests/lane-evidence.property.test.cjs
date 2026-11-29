@@ -10,12 +10,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
+const sandbox = require('./helpers/lane-sandbox.cjs');
 const { persistLaneEvidence, readLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
 
 const SUFFIX_RE = /^[A-Za-z0-9]{6}$/;
 const runs = { numRuns: 60 }; // every sample touches disk
-
-const sandbox = require('./helpers/lane-sandbox.cjs');
 
 describe('#5019 lane-evidence grammar (property)', () => {
   test('accepts iff ^[A-Za-z0-9]{6}$ (limit-1/limit/limit+1)', (t) => {
