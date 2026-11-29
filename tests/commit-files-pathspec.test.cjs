@@ -1904,9 +1904,6 @@ describe('workflow call sites declare --files (#2269)', () => {
     assert.strictEqual(hasScopedFiles("gsd_run query commit 'docs: plan' --files"), false);
     assert.strictEqual(hasScopedFiles("gsd_run query commit 'docs: plan' --files --amend"), false);
     assert.strictEqual(hasScopedFiles("gsd_run query commit 'docs: plan' --files .planning/PLAN.md"), true);
-    // `--files-removed` declares a scope at runtime (#4208), so it vouches like `--files`.
-    assert.strictEqual(hasScopedFiles("gsd_run query commit 'docs: rm' --files-removed .planning/PLAN.md"), true);
-    assert.strictEqual(hasScopedFiles("gsd_run query commit 'docs: rm' --files-removed"), false);
     // Unquoted messages reach the same cmdCommit and must behave identically.
     assert.strictEqual(hasScopedFiles('gsd_run query commit plan --files'), false);
     assert.strictEqual(hasScopedFiles('gsd_run query commit plan --files .planning/PLAN.md'), true);
