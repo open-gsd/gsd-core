@@ -116,11 +116,11 @@ export function ignoreRuleLine(filename: string, subpath = ''): string {
  * failure). The one reader of that diff, so the migration's gate and cmdCommit's carry cannot disagree
  * about what counts as the user's edit. The diff, unlike `git show` output, survives execGit's trimming of
  * a trailing blank line and an empty file; whitespace edits stay visible. `--no-color --no-ext-diff
- * --no-textconv`: the text is parsed, so the user's color.ui=always, diff.external or textconv driver
- * must not reach it.
+ * --no-textconv --text`: the text is parsed, so the user's color.ui=always, diff.external, textconv driver
+ * or `-diff`/`binary` attribute must not reach it.
  */
 export function ruleFileChange(cwd: string, rel: string, filename: string, staged: boolean): 'none' | 'ours' | 'edited' {
-  const diff = execGit(['--literal-pathspecs', 'diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '--no-textconv', '-U0', '--', rel], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
+  const diff = execGit(['--literal-pathspecs', 'diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-U0', '--', rel], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
   if (diff.exitCode !== 0) return 'edited';
   const body = diff.stdout.split('\n');
   const hunk = body.findIndex((l) => l.startsWith('@@'));

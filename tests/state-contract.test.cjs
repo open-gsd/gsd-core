@@ -66,6 +66,8 @@ const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-va
 
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 
+const git = (cwd, ...args) => gitOrThrow(args, { cwd });
+
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
 function planningDirOf(cwd) {
@@ -463,7 +465,6 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
 
 // #5505: state.json is a derived cache — publishing it must never dirty the tree.
 describe('state.json never dirties the tree (#5505)', () => {
-  const git = (cwd, ...args) => gitOrThrow(args, { cwd });
   const w034 = (cwd) => {
     const { output } = runGsdTools(['validate', 'health'], cwd);
     const { warnings } = JSON.parse(output);
@@ -598,6 +599,17 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.mkdirSync(path.join(tmpDir, '.git', 'info'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, '.git', 'info', 'attributes'), '.gitignore diff=scrub\n');
     git(tmpDir, 'config', 'diff.scrub.textconv', 'echo scrubbed #');
+    fs.appendFileSync(path.join(tmpDir, rel, 'STATE.md'), '\nedited\n');
+    const c = runGsdTools(['commit', 'docs: final', '--files', `${rel}/STATE.md`], tmpDir);
+    assert.ok(c.success, `final commit must succeed: ${c.error}`);
+    assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
+  });
+
+  // A `-diff` attribute makes git print "Binary files differ" with no hunk: the parsed text must not depend on it.
+  test('the migration is carried under a -diff attribute on the rule file', (t) => {
+    const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
+    fs.mkdirSync(path.join(tmpDir, '.git', 'info'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.git', 'info', 'attributes'), '.gitignore -diff\n');
     fs.appendFileSync(path.join(tmpDir, rel, 'STATE.md'), '\nedited\n');
     const c = runGsdTools(['commit', 'docs: final', '--files', `${rel}/STATE.md`], tmpDir);
     assert.ok(c.success, `final commit must succeed: ${c.error}`);
@@ -988,7 +1000,6 @@ describe('state.json never dirties the tree (#5505)', () => {
 describe('state contract — state.json is git-ignored via info/exclude (#5505)', () => {
   // this file runs real git and has Windows-only branches: it passes its own child_process so the conformance tier keeps it
   const interceptGit = (t, intercept) => interceptGitIn(t, intercept, require('node:child_process'));
-  const git = (cwd, ...args) => gitOrThrow(args, { cwd });
   const lines = (cwd) => splitLines(readExclude(cwd));
   // A project nested in an enclosing repo is edited only when that repo tracks a file under it.
   const trackUnder = (repo, sub) => { fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x'); git(repo, '--literal-pathspecs', 'add', '--', path.join(sub, 'tracked.txt')); };
@@ -1538,20 +1549,25 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.deepStrictEqual(perCopyProbes(t, '/state.json\n', '/state.json\n# edited\n'), [[1, true, true], [1, true, true]]);
     });
 
-    test('aSiblingCopyWhoseRuleIsNegatedKeepsTrackedSpendingNoShowAndNoDiff', (t) => {
+    test('siblingCopiesSpendOnlyTheProbesTheFeatureDocNamesForTheirCase', (t) => {
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
       const wsDir = (name) => path.join(tmpDir, '.planning', 'workstreams', name);
-      // control: a copy with a plain rule file takes the show and the diff; the two negations take none
-      const rules = { plain: '# mine\n', literal: '!/state.json\n', other: '!state.json\n' };
+      // control: a copy with a plain tracked rule file takes the show and the diff; a negation, an opted-out scope,
+      // an over-cap rule file and an untracked rule file each take fewer
+      const rules = { plain: '# mine\n', literal: '!/state.json\n', other: '!state.json\n', optedOut: '# mine\n', overCap: `${'#'.repeat(CONFIG_MAX_BYTES)}\n` };
       for (const [name, rule] of Object.entries(rules)) {
         fs.mkdirSync(wsDir(name), { recursive: true });
         fs.writeFileSync(path.join(wsDir(name), 'state.json'), '{}\n');
         fs.writeFileSync(path.join(wsDir(name), '.gitignore'), rule);
       }
+      fs.mkdirSync(wsDir('untracked'), { recursive: true });
+      fs.writeFileSync(path.join(wsDir('untracked'), 'state.json'), '{}\n');
+      fs.writeFileSync(path.join(wsDir('optedOut'), 'config.json'), '{"commit_docs":false}\n');
       git(tmpDir, 'config', 'core.autocrlf', 'false');
       git(tmpDir, 'add', '-f', '-A');
       git(tmpDir, 'commit', '-q', '-m', 'seed');
+      fs.writeFileSync(path.join(wsDir('untracked'), '.gitignore'), '# mine\n'); // never added: git show of it fails
       fs.appendFileSync(path.join(wsDir('plain'), '.gitignore'), '# edited\n'); // the user's edit keeps the control tracked
       const calls = [];
       interceptGit(t, (args, opts) => { calls.push({ args, cwd: opts && opts.cwd }); });
@@ -1564,13 +1580,19 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.deepStrictEqual(spent('plain'), { show: true, diff: true, verdict: 1 });
       assert.deepStrictEqual(spent('literal'), { show: false, diff: false, verdict: 0 });
       assert.deepStrictEqual(spent('other'), { show: false, diff: false, verdict: 1 });
-      assert.deepStrictEqual(git(tmpDir, 'ls-files', '--', '.planning/workstreams/literal/state.json', '.planning/workstreams/other/state.json').split('\n').filter(Boolean).sort(), ['.planning/workstreams/literal/state.json', '.planning/workstreams/other/state.json']);
+      assert.deepStrictEqual(spent('optedOut'), { show: false, diff: false, verdict: 0 });
+      assert.deepStrictEqual(spent('overCap'), { show: false, diff: false, verdict: 0 });
+      assert.deepStrictEqual(spent('untracked'), { show: true, diff: false, verdict: 1 });
+      const names = ['literal', 'other', 'optedOut', 'overCap', 'untracked'];
+      const kept = names.map((n) => `.planning/workstreams/${n}/state.json`);
+      assert.deepStrictEqual(git(tmpDir, 'ls-files', '--', ...kept).split('\n').filter(Boolean).sort(), [...kept].sort());
     });
 
     test('theFeatureDocNamesThePerCopyProbesPerCase', () => {
       // allow-test-rule: docs-parity (#5505) — the doc sentence is the contract the call-count tests above pin
       const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'features', 'machine-readable-state-contract-planningstatejson.md'), 'utf8');
-      assert.match(doc, /Each tracked copy also costs, beyond the nine and at every boundary while it stays tracked: a `git check-ignore -v` when its rule file holds no `\/state\.json` line, and, unless a rule negates the file, a `git show :\.\/<rule file>` plus the rule file's `git diff`/);
+      assert.match(doc, /Each tracked copy of a scope that keeps `commit_docs` on also costs, beyond the nine and at every boundary while it stays tracked: a `git check-ignore -v` when its rule file holds no `\/state\.json` line, and, unless a rule negates the file, a `git show :\.\/<rule file>` plus, when that file is tracked, the rule file's `git diff`/);
+      assert.match(doc, /A rule file that is a symlink, is not a regular file or is over the size cap costs none of these, and neither does a copy of a scope that turns `commit_docs` off\./);
     });
 
     for (const [label, delta, migrates] of [['limit-1', -1, true], ['limit', 0, true], ['limit+1', 1, false]]) {
@@ -1611,6 +1633,17 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir));
       assert.match(git(tmpDir, 'diff', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
+    });
+
+    test('aRuleFileWithTheUsersOwnEditIsNotStagedUnderADiffAttribute', (t) => {
+      const tmpDir = trackedProject(t, 'node_modules\n');
+      fs.mkdirSync(path.join(tmpDir, '.git', 'info'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.git', 'info', 'attributes'), '.gitignore -diff\n');
+      fs.appendFileSync(rulePathOf(tmpDir), 'user-edit\n');
+      publishStateContract(tmpDir);
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), 'node_modules\nuser-edit\n', 'their edit is left as written');
+      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
     });
 
     // A tracked rule file differs from the index by a blank line or by line endings: the user's edit, whatever its size.
