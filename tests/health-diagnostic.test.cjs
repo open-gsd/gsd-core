@@ -33,6 +33,10 @@ const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs'
 const { quoteShellArg } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
+const { resolveInterpreter, runHook } = require('./helpers/process-seam.cjs');
+const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const configValidation = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 
 const {
   SEVERITY,
@@ -619,10 +623,6 @@ describe('health repair — GSD_PROJECT scoping (#3749)', () => {
 // ─── W034 remedy (#5505): the pasted command untracks exactly the tracked paths ──
 
 describe('W034 remedy under bash (#5505)', () => {
-  const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
-  const { resolveInterpreter, runHook } = require('./helpers/process-seam.cjs');
-  const configValidation = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
-  const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const bash = resolveInterpreter('bash');
   const hasBash = bash !== null && runHook('-s', [], { interpreter: 'bash', input: 'true', timeoutMs: GIT_TIMEOUT_MS }).exitCode === 0;
 
@@ -669,7 +669,6 @@ describe('W034 remedy under bash (#5505)', () => {
 // ─── #5881: W018 and its backfill use the same milestone-archive pair `milestone complete` writes ──
 describe('#5881: W018 detection and backfillMilestones follow the workstream archive', () => {
   const { runGsdTools } = require('./helpers.cjs');
-  const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
   /** The issue's fixture: a root archive v1.0 without a root MILESTONES entry; ws-a with its own (empty) pair. */
   function fixture() {
