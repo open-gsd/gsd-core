@@ -749,6 +749,29 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.gitignore')));
   });
 
+  test('new-project ignore rule: a dangling symlinked .gitignore is never written through, and the command still succeeds', (t) => {
+    const tmpDir = createTempGitProject();
+    const outside = createTempDir('gsd-5505-newproject-dangling-');
+    t.after(() => { cleanup(tmpDir); cleanup(outside); });
+    cleanup(path.join(tmpDir, '.planning', 'config.json'));
+    const target = path.join(outside, 'missing.txt');
+    const rule = path.join(tmpDir, '.planning', '.gitignore');
+    try {
+      fs.symlinkSync(target, rule);
+    } catch (err) {
+      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
+      throw err;
+    }
+    const r = runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir));
+    assert.ok(r.success, r.error || r.output);
+    assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
+    // control: with a plain rule file the same command writes the rule
+    fs.unlinkSync(rule);
+    cleanup(path.join(tmpDir, '.planning', 'config.json'));
+    assert.ok(runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir)).success);
+    assert.match(fs.readFileSync(rule, 'utf8'), /^\/state\.json$/m);
+  });
+
   test('new-project ignore rule: a symlinked .gitignore is never written through, and the command still succeeds', (t) => {
     const tmpDir = createTempGitProject();
     const outside = createTempDir('gsd-5505-newproject-');
@@ -926,6 +949,8 @@ describe('state.json never dirties the tree (#5505)', () => {
   const ODD_FILES = [
     ['a blank value', '   '],
     ['shell metacharacters', '$(touch pwned); `touch pwned2` | x'],
+    ['a unicode path', 'dokumente/übersicht-日本語.md'],
+    ['a very long value', `${'x'.repeat(300)}/${'y'.repeat(5000)}.md`],
   ];
   for (const [label, value] of ODD_FILES) {
     test(`commit --files with ${label} beside the ignored state.json skips it and commits only the named file`, (t) => {
@@ -1406,9 +1431,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
   test('preTrackedCopyIsMigratedOnceAndStaged', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
-    fs.writeFileSync(statePathOf(tmpDir), '{}\n');
-    git(tmpDir, 'add', '-f', '.planning/state.json');
-    git(tmpDir, 'commit', '-q', '-m', 'track');
+    trackStateJson(tmpDir);
     publishStateContract(tmpDir);
     // The removal and the committed rule are staged; the file stays on disk.
     const staged = () => git(tmpDir, 'status', '--porcelain');
@@ -1430,9 +1453,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
   test('preTrackedCopyWithAUserNegationStaysTracked', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
-    fs.writeFileSync(statePathOf(tmpDir), '{}\n');
-    git(tmpDir, 'add', '-f', '.planning/state.json');
-    git(tmpDir, 'commit', '-q', '-m', 'track');
+    trackStateJson(tmpDir);
     fs.appendFileSync(excludeFile(tmpDir), '!/.planning/*.json\n');
     publishStateContract(tmpDir);
     assert.match(git(tmpDir, 'ls-files', '-v', '--', '.planning/state.json'), /^H \.planning\/state\.json$/m);
@@ -1501,6 +1522,26 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir));
       assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), '/state.json\n');
+    });
+
+    test('aDanglingSymlinkedRuleFileIsNeverWrittenThrough', (t) => {
+      const tmpDir = trackedProject(t);
+      const outside = createTempDir('gsd-5505-dangling-');
+      t.after(() => cleanup(outside));
+      const target = path.join(outside, 'missing.txt');
+      try {
+        fs.symlinkSync(target, rulePathOf(tmpDir));
+      } catch (err) {
+        if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
+        throw err;
+      }
+      publishStateContract(tmpDir);
+      assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
+      assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+      // control: a dangling link is the only thing that differs from the plain rule file, which takes the migration
+      fs.unlinkSync(rulePathOf(tmpDir));
+      publishStateContract(tmpDir);
+      assert.ok(!isTracked(tmpDir));
     });
 
     // The per-copy probes of one tracked copy over two boundaries: [count of check-ignore -v, git show, rule-file git diff] per boundary.
@@ -1637,7 +1678,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       git(tmpDir, 'commit', '-q', '-m', 'user edit');
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir));
-      assert.match(git(tmpDir, 'diff', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
+      assert.match(git(tmpDir, '-c', 'color.ui=false', 'diff', '--no-ext-diff', '--no-textconv', '--cached', '-U0', '--', '.planning/.gitignore'), /^\+\/state\.json$/m);
     });
 
     test('aRuleFileWithTheUsersOwnEditIsNotStagedUnderADiffAttribute', (t) => {
