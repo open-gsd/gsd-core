@@ -1588,11 +1588,12 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.deepStrictEqual(git(tmpDir, 'ls-files', '--', ...kept).split('\n').filter(Boolean).sort(), [...kept].sort());
     });
 
-    test('theFeatureDocNamesThePerCopyProbesPerCase', () => {
-      // allow-test-rule: docs-parity (#5505) — the doc sentence is the contract the call-count tests above pin
+    test('theFeatureDocStatesTheGitCostInWordsAndNamesThisFile', () => {
+      // allow-test-rule: docs-parity (#5505) — the doc states the cost in words; the exact counts are pinned by the tests above
       const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'features', 'machine-readable-state-contract-planningstatejson.md'), 'utf8');
-      assert.match(doc, /Each tracked copy of a scope that keeps `commit_docs` on, and each copy whose removal a boundary left staged, also costs, beyond the nine and at every boundary while it stays tracked or staged: a `git check-ignore -v` when its rule file holds no `\/state\.json` line, and, unless a rule negates the file, a `git show :\.\/<rule file>` plus, when that file is tracked, the rule file's `git diff`/);
-      assert.match(doc, /A rule file that is a symlink, is not a regular file or is over the size cap costs none of these, and neither does a copy of a scope that turns `commit_docs` off\./);
+      assert.match(doc, /It costs a bounded number of git calls per boundary/);
+      assert.match(doc, /While a copy of the rule stays tracked or staged, every boundary also pays per-copy probes of its rule file\./);
+      assert.match(doc, /pinned by the call-count tests in `tests\/state-contract\.test\.cjs`/);
     });
 
     for (const [label, delta, migrates] of [['limit-1', -1, true], ['limit', 0, true], ['limit+1', 1, false]]) {
