@@ -467,11 +467,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         for (const d of real) assert.strictEqual(fs.existsSync(d), true, 'wrong-length suffix names a real dir: kept');
       });
       sandbox(t, (sb) => { // no state: a no-op that does not fail
-        const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n.startsWith('gsd-review-lane'));
+        const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n !== 'node-compile-cache').sort(); // node's own cache dir
         const before = laneNames();
         const res = bash(`${envOf(sb)}${FIX_ENV}; ${REVIEW_PATH_EXPR}\n${snippet()}`);
         assert.strictEqual(res.exitCode, 0, 'no state: the fence does not fail');
-        assert.deepStrictEqual(laneNames(), before, 'no state: no lane dir or state is created or removed');
+        assert.deepStrictEqual(laneNames(), before, 'no state: nothing in the tmp dir is created or removed');
         assert.strictEqual(fs.existsSync(sb.victim), true);
       });
     });
