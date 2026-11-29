@@ -403,6 +403,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // from.
   const envOf = (sb) => `export TMPDIR="${sb.tmp}"; PHASE_DIR="${sb.dir}"; PADDED_PHASE=01`;
   const REVIEW_PATH_EXPR = 'REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"';
+  // A fence's result is shell state: the harness prints the named variables as one JSON array
+  // (CONTRIBUTING.md:1088-1090: no text compare of child stdout) and the test parses it.
+  const PRINT_VARS = (...names) => `${JSON.stringify(process.execPath)} -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- ${names.map((n) => `"$${n}"`).join(' ')}`;
   const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
@@ -417,7 +420,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     'real_gsd_run() { ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(TOOLS_PATH) + ' "$@"; }',
     'gsd_run() { if [ "$1" = "review-lane" ] && [ "$2" = "dispatch-step" ]; then cat >/dev/null; printf "%s" "$GSD_DISPATCH_JSON"; else real_gsd_run "$@"; fi; }',
     'set -- --codex', stepFence(REVIEW, 'dispatch_reviewer_lanes'),
-    'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"'].join('\n'), { GSD_DISPATCH_JSON: JSON.stringify({ ok: true, selection: {}, results }) });
+    PRINT_VARS('EXTERNAL_EVIDENCE_BLOCK')].join('\n'), { GSD_DISPATCH_JSON: JSON.stringify({ ok: true, selection: {}, results }) });
   const laneDirs = (sb) => fs.readdirSync(sb.tmp).filter((n) => n.startsWith('gsd-review-lanes-'));
   const states = (sb) => fs.readdirSync(sb.tmp).filter((n) => n.startsWith('gsd-review-lane-evidence-'));
   // The shipped read snippet of the re-review loop, ending on its exact last line.
@@ -482,7 +485,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     sandbox(t, (sb) => {
       fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123'));
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'BLOCK', sb.tmp);
-      const out = () => bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${read}\nprintf '%s' "$EXTERNAL_EVIDENCE_BLOCK"`).stdout;
+      const out = () => JSON.parse(bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${read}\n${PRINT_VARS('EXTERNAL_EVIDENCE_BLOCK')}`).stdout)[0];
       // the typed reader owns the rule; the snippet must leave exactly what it returns
       assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), 'BLOCK');
       assert.strictEqual(out(), shellBlock(readLaneEvidence(sb.review, sb.tmp)));
@@ -513,7 +516,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const fixPath = lines(FIX, REVIEW_PATH_EXPR, REVIEW_PATH_EXPR);
     sandbox(t, (sb) => {
       const cited = path.join(sb.dir, 'gsd-review-x.md'); fs.writeFileSync(cited, 'lane-only finding');
-      const block = dispatch(sb, [{ ok: true, slug: 'codex', reviewPath: cited }], true).stdout;
+      const [block] = JSON.parse(dispatch(sb, [{ ok: true, slug: 'codex', reviewPath: cited }], true).stdout);
       const [lane] = laneDirs(sb);
       fs.writeFileSync(path.join(sb.tmp, lane, 'kept'), 'lane-only finding');
       fs.writeFileSync(sb.review, '---\nstatus: issues_found\n---\n');
@@ -523,12 +526,12 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       // the re-review overwrites REVIEW.md; the lane finding must survive in the state
       fs.writeFileSync(sb.review, '---\nstatus: clean\n---\n');
       const out = bash([
-        `${envOf(sb)}`, fixPath, readSnippet(),
-        'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"', "printf '\\0'",
-        `REVIEW_DEPTH=standard; PROMPT="${tpl}"; printf '%s' "$PROMPT"`, "printf '\\0'",
-        `EXTERNAL_EVIDENCE_BLOCK=''; PROMPT="${tpl}"; printf '%s' "$PROMPT"`].join('\n'));
-      const [blockOut, withBlock, withoutBlock] = out.stdout.split('\0');
+        `${envOf(sb)}`, fixPath, readSnippet(), 'BLOCK_OUT="$EXTERNAL_EVIDENCE_BLOCK"',
+        `REVIEW_DEPTH=standard; WITH_BLOCK="${tpl}"`,
+        `EXTERNAL_EVIDENCE_BLOCK=''; WITHOUT_BLOCK="${tpl}"`,
+        PRINT_VARS('BLOCK_OUT', 'WITH_BLOCK', 'WITHOUT_BLOCK')].join('\n'));
       assert.strictEqual(out.exitCode, 0, 'the re-review prompt assembles from the read-back block');
+      const [blockOut, withBlock, withoutBlock] = JSON.parse(out.stdout);
       assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), block, 'the persisted state holds the exact block');
       assert.strictEqual(blockOut, shellBlock(block), 'the re-review reads back the persisted block');
       assert.notStrictEqual(withBlock, withoutBlock, 'the block reaches the re-review prompt');
@@ -546,9 +549,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('the initialize step derives FIX_AUTO=true from --auto and false without it', { skip: SKIP_BASH_BLOCK }, () => {
     // `dispatch` presets FIX_AUTO; this is the one test that runs the derivation the persist
     // fence depends on
-    const derive = (flag) => bash([`export GSD_LIB_DIR="${path.join(ROOT, 'gsd-core', 'bin', 'lib')}"; set -- 1${flag}`,
+    const derive = (flag) => JSON.parse(bash([`export GSD_LIB_DIR="${path.join(ROOT, 'gsd-core', 'bin', 'lib')}"; set -- 1${flag}`,
       lines(stepRegion(REVIEW, 'initialize'), 'FLAGS_JSON=$(node', 'FIX_AUTO=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require(\'fs\').readFileSync(\'/dev/stdin\',\'utf-8\')).auto))")'),
-      'printf "%s" "$FIX_AUTO"'].join('\n')).stdout;
+      PRINT_VARS('FIX_AUTO')].join('\n')).stdout)[0];
     assert.deepStrictEqual([derive(' --auto'), derive('')], ['true', 'false']);
   });
 
