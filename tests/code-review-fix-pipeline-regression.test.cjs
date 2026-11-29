@@ -23,13 +23,14 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createSkipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // Every real-git fixture below runs under no developer or system git config (core.hooksPath,
 // status.showUntrackedFiles), so the stub, the fence and the real CLI see the same git settings.
 const GIT_CONFIG_OFF = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull };
-const GIT_ENV = isolatedEnv({ home: os.tmpdir(), override: GIT_CONFIG_OFF });
-const T6_OPTS = { timeoutMs: PROBE_TIMEOUT_MS, env: GIT_ENV };
+const T6_GIT_ENV = isolatedEnv({ home: os.tmpdir(), override: GIT_CONFIG_OFF });
+const T6_OPTS = { timeoutMs: PROBE_TIMEOUT_MS, env: T6_GIT_ENV };
+const T6_GIT_OPTS = { timeoutMs: GIT_TIMEOUT_MS, env: T6_GIT_ENV };
 // The fence is POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
@@ -309,7 +310,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   const initRepo = (t, prefix) => {
     const dir = createTempDir(prefix);
     t.after(() => cleanup(dir));
-    const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_OPTS });
+    const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_GIT_OPTS });
     git('init', '-q');
     git('config', 'user.email', 't@t');
     git('config', 'user.name', 't');
@@ -342,7 +343,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 
   // Shared by T6c-T6g: run the shipped fence in a seeded repo with the real-CLI stub.
   const runFence = (dir, { commitDocs = 'true', pre = '', post = '', body = REAL_COMMIT_BODY,
-    interpreter = 'bash' } = {}) => {
+    interpreter = 'bash', exitCode = 0 } = {}) => {
     const fence = stepFence(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'cleanup_iteration_backups');
     const script = [
       'set -euo pipefail',
@@ -358,12 +359,12 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       post,
     ].join('\n');
     const res = runHook('-c', [script], { interpreter, ...T6_OPTS });
-    assert.strictEqual(res.exitCode, 0, 'the cleanup step must never abort: ' + res.stderr);
+    assert.strictEqual(res.exitCode, exitCode, 'the cleanup step must never abort: ' + res.stderr);
     return res;
   };
   const headFiles = (dir) => splitLines(gitOrThrow(
     ['ls-tree', '-r', '--name-only', 'HEAD'],
-    { cwd: dir, ...T6_OPTS }
+    { cwd: dir, ...T6_GIT_OPTS }
   )).filter(Boolean).sort();
   // What gsd_run prints per cmdCommit outcome: T6c drives each mode, T6i checks `skipped` for real.
   const stubs = {
@@ -382,7 +383,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     // defined outcome is driven: `skipped` is a commit_docs policy skip (per-phase override or
     // gitignored .planning; src/commands.cts cmdCommit), `nothing` and `committed` are silent
     // successes, `fail` exits 1.
-    const git = (dir, ...a) => runGit(a, { cwd: dir, ...T6_OPTS });
+    const git = (dir, ...a) => runGit(a, { cwd: dir, ...T6_GIT_OPTS });
 
     // `keep` of the two seeded backups stay on disk (the guard boundary: 0, 1, 2); `planning` adds
     // untracked work under .planning/ that an unscoped commit would sweep in.
@@ -494,7 +495,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         const calls = fs.existsSync(log)
           ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
         if (calls.length) fs.unlinkSync(log);
-        const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_OPTS });
+        const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_GIT_OPTS });
         for (const f of backups) {
           assert.ok(!fs.existsSync(path.join(dir, f)), label + ': ' + f + ' removed');
         }
@@ -523,7 +524,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     const dirtyAfter = (name, opts) => {
       const dir = seedBackupRepo(t, name, 'clean', true);
       runFence(dir, { commitDocs: 'true', ...opts });
-      const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_OPTS });
+      const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_GIT_OPTS });
       assert.deepStrictEqual(
         splitLines(git('status', '--porcelain')).filter(Boolean).sort(),
         backups.map((f) => ' D ' + f).sort(), name + ': both removals stay uncommitted');
@@ -569,11 +570,12 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
   });
 
   test('T6f — #5506: nullglob is restored to the caller state', { skip: BASH_SKIP }, (t) => {
-    const post = 'shopt -q nullglob && echo NG=on || echo NG=off';
+    // The probe reports the state as its exit code: 3 = on, 4 = off.
+    const post = 'if shopt -q nullglob; then exit 3; else exit 4; fi';
     const dir = seedBackupRepo(t, 'gsd-5506-shopt-', 'clean', true);
-    assert.match(runFence(dir, { pre: 'shopt -s nullglob', post }).stdout, /NG=on/);
+    runFence(dir, { pre: 'shopt -s nullglob', post, exitCode: 3 });
     const dir2 = seedBackupRepo(t, 'gsd-5506-shopt2-', 'clean', true);
-    assert.match(runFence(dir2, { pre: 'shopt -u nullglob', post }).stdout, /NG=off/);
+    runFence(dir2, { pre: 'shopt -u nullglob', post, exitCode: 4 });
   });
 
   // Skips where zsh is absent: the lane that provides it is the macOS runner. The fence is run by
@@ -598,11 +600,25 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     for (const f of backups) assert.ok(fs.existsSync(path.join(off, f)), f + ' retained');
 
     // The caller's NULL_GLOB is restored from either state, as T6f checks for bash.
-    for (const [pre, want] of [['unsetopt NULL_GLOB', /NG=off/], ['setopt NULL_GLOB', /NG=on/]]) {
+    for (const [pre, exitCode] of [['unsetopt NULL_GLOB', 4], ['setopt NULL_GLOB', 3]]) {
       const ng = seedBackupRepo(t, 'gsd-5506-zsh-ng-', 'clean', false);
-      const post = '[[ -o NULL_GLOB ]] && echo NG=on || echo NG=off';
-      assert.match(runFence(ng, { ...zsh, pre, post }).stdout, want, pre);
+      const post = 'if [[ -o NULL_GLOB ]]; then exit 3; else exit 4; fi';
+      runFence(ng, { ...zsh, pre, post, exitCode });
     }
+  });
+
+  // The fence builds its paths from REVIEW_PATH: a space and a non-ASCII byte must survive each
+  // quoted expansion (CONTRIBUTING.md: paths with spaces, Unicode or newlines).
+  test('T6k — #5506: the cleanup fence handles a directory with a space and non-ASCII',
+    { skip: BASH_SKIP }, (t) => {
+    const backup = '01-REVIEW.iter2.md';
+    const degraded = seedBackupRepo(t, 'gsd 5506 späce-d-', 'issues_found', false);
+    runFence(degraded);
+    assert.ok(headFiles(degraded).includes(backup), 'a degraded run commits the backup');
+    const converged = seedBackupRepo(t, 'gsd 5506 späce-c-', 'clean', true);
+    runFence(converged);
+    assert.ok(!headFiles(converged).includes(backup), 'a converged run commits its removal');
+    assert.ok(!fs.existsSync(path.join(converged, backup)), 'and deletes the file');
   });
 
   // The three readers of "what is a backup": the cleanup fence, the disposition step's bash loop,
@@ -658,20 +674,19 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     { skip: ZSH_SKIP }, (t) => {
     const DISP = 'gsd-core/workflows/execute-phase/steps/code-review-disposition.md';
     const loop = span(DISP, '_fix_any=0', '[ "$NG_WAS_SET" = true ]').join('\n');
+    // The probe exits with `_fix_any` (0 or 1), or 9 when the caller's NULL_GLOB was not restored.
     const fixAny = (name) => {
       const dir = createTempDir('gsd-5506-disp-zsh-');
       t.after(() => cleanup(dir));
       if (name) fs.writeFileSync(path.join(dir, name), 'x');
       const script = ['set -euo pipefail', '_pd="' + dir + '"', 'PADDED=01', loop,
-        'echo "fix_any=$_fix_any"', '[[ -o NULL_GLOB ]] && echo NG=on || echo NG=off'].join('\n');
+        '[[ -o NULL_GLOB ]] && exit 9', 'exit "$_fix_any"'].join('\n');
       const res = runHook('-c', [script], { interpreter: 'zsh', ...T6_OPTS });
-      assert.strictEqual(res.exitCode, 0, (name || 'no backup') + ': ' + res.stderr);
-      assert.match(res.stdout, /NG=off/, 'the caller NULL_GLOB state is restored');
-      return /fix_any=(\d)/.exec(res.stdout)[1];
+      return res.exitCode;
     };
-    assert.strictEqual(fixAny(null), '0', 'no backup');
-    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2.md'), '1', 'a digit backup');
-    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2-notes.md'), '0', 'a notes-only name');
+    assert.strictEqual(fixAny(null), 0, 'no backup');
+    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2.md'), 1, 'a digit backup');
+    assert.strictEqual(fixAny('01-REVIEW-FIX.iter2-notes.md'), 0, 'a notes-only name');
   });
 
   // The stub is only worth its place if cmdCommit does what it does: run both over the same
