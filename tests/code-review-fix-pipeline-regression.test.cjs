@@ -20,7 +20,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runNode, runGit, runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { createSkipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -33,8 +33,9 @@ const T6_OPTS = { timeoutMs: PROBE_TIMEOUT_MS, env: GIT_ENV };
 // The fence is POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
-// zsh runs the same POSIX fence, so win32 skips first; elsewhere `skipUnless` fails under CI.
-const ZSH_SKIP = BASH_SKIP || skipUnless('zsh');
+// zsh runs the same POSIX fence, so win32 skips first. The macOS lane provides zsh: a Linux host
+// without it announces a named skip instead of failing the file at load (empty `env`: no CI throw).
+const ZSH_SKIP = BASH_SKIP || createSkipUnless({ env: {} })('zsh');
 
 // Extract the bash fence out of a named <step>, so a test can RUN it rather than grep it.
 // Line-scanned rather than matched with a multiline regex: an ad-hoc fence regex trips
