@@ -104,7 +104,7 @@ for (const verb of ['add', 'scaffold']) {
       // An OS argv cannot contain NUL; invoke the same command function in a child.
       const lib = path.resolve(__dirname, '../gsd-core/bin/lib');
       const call = verb === 'add'
-        ? `require(${JSON.stringify(path.join(lib, 'phase.cjs'))}).cmdPhaseAdd(${JSON.stringify(cwd)}, 'x', false, 'bad\\0id')`
+        ? `require(${JSON.stringify(path.join(lib, 'phase.cjs'))}).cmdPhaseAdd(require(${JSON.stringify(path.join(lib, 'project-context.cjs'))}).resolveProjectContext(${JSON.stringify(cwd)}), 'x', false, 'bad\\0id')`
         : `require(${JSON.stringify(path.join(lib, 'commands.cjs'))}).cmdScaffold(${JSON.stringify(cwd)}, 'phase-dir', {phase: 'bad\\0id', name: 'Foo'}, false)`;
       const script = `require(${JSON.stringify(path.join(lib, 'io.cjs'))}).setJsonErrorMode(true); const {ExitError} = require(${JSON.stringify(path.join(lib, 'cli-exit.cjs'))}); try { ${call} } catch (cause) { if (cause instanceof ExitError) process.exitCode = cause.code; else throw cause; }`;
       const result = require('./helpers/process-seam.cjs').runNode(['-e', script], {
