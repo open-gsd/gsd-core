@@ -366,6 +366,16 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     ['ls-tree', '-r', '--name-only', 'HEAD'],
     { cwd: dir, ...T6_GIT_OPTS }
   )).filter(Boolean).sort();
+  // One argv element per line, calls ended by `--`: asserts compare elements, not a joined string.
+  const ARGV_LOG_BODY = ' { printf "%s\\n" "$@"; echo "--"; } >> gsd-calls.log;';
+  const declares = (argv, name) => argv.some((arg) => path.basename(arg) === name);
+  const readArgvCalls = (dir) => {
+    const log = path.join(dir, 'gsd-calls.log');
+    if (!fs.existsSync(log)) return [];
+    const raw = fs.readFileSync(log, 'utf8');
+    fs.unlinkSync(log); // the log is no part of the repo state the tests assert on
+    return raw.split('--\n').filter(Boolean).map((c) => c.split('\n').filter(Boolean));
+  };
   // What gsd_run prints per cmdCommit outcome: T6c drives each mode, T6i checks `skipped` for real.
   const stubs = {
     skipped: ' echo skipped; return 0; }',
@@ -490,11 +500,8 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       for (const committed of [true, false]) {
         const label = 'COMMIT_DOCS=' + commitDocs + (committed ? ', tracked' : ', untracked');
         const dir = seedBackupRepo(t, 'gsd-5506-converged-', 'clean', committed);
-        runFence(dir, { commitDocs, body: ' echo "$*" >> gsd-calls.log;' + REAL_COMMIT_BODY });
-        const log = path.join(dir, 'gsd-calls.log');
-        const calls = fs.existsSync(log)
-          ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
-        if (calls.length) fs.unlinkSync(log);
+        runFence(dir, { commitDocs, body: ARGV_LOG_BODY + REAL_COMMIT_BODY });
+        const calls = readArgvCalls(dir);
         const git = (...a) => gitOrThrow(a, { cwd: dir, ...T6_GIT_OPTS });
         for (const f of backups) {
           assert.ok(!fs.existsSync(path.join(dir, f)), label + ': ' + f + ' removed');
@@ -505,7 +512,8 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         }
         if (commitDocs === 'true' && committed) {
           assert.strictEqual(calls.length, 1, label + ': one commit call');
-          assert.match(calls[0], /--files-removed/, label + ': the removal is declared');
+          assert.ok(calls[0].includes('--files-removed'), label + ': the removal is declared');
+          assert.ok(declares(calls[0], '01-REVIEW.iter2.md'), label + ': the tracked backup is declared');
           assert.strictEqual(git('rev-list', '--count', 'HEAD').trim(), '2', label + ': 1 commit');
           assert.strictEqual(git('log', '-1', '--format=%s').trim(),
             'docs(01): remove spent code review iteration backups');
@@ -537,12 +545,12 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     // an untracked path in --files-removed), and the untracked one is still deleted.
     const mixed = seedBackupRepo(t, 'gsd-5506-converged-mix-', 'clean', true);
     fs.writeFileSync(path.join(mixed, '01-REVIEW.iter3.md'), 'scratch');
-    runFence(mixed, { body: ' echo "$*" >> gsd-calls.log;' + REAL_COMMIT_BODY });
-    const mixedCalls = splitLines(fs.readFileSync(path.join(mixed, 'gsd-calls.log'), 'utf8'))
-      .filter(Boolean);
+    runFence(mixed, { body: ARGV_LOG_BODY + REAL_COMMIT_BODY });
+    const mixedCalls = readArgvCalls(mixed);
     assert.strictEqual(mixedCalls.length, 1, 'mixed: one commit call');
-    assert.doesNotMatch(mixedCalls[0], /iter3/, 'mixed: the untracked backup is not declared');
-    assert.match(mixedCalls[0], /01-REVIEW\.iter2\.md/, 'mixed: the tracked backup is declared');
+    assert.ok(!declares(mixedCalls[0], '01-REVIEW.iter3.md'),
+      'mixed: the untracked backup is not declared');
+    assert.ok(declares(mixedCalls[0], '01-REVIEW.iter2.md'), 'mixed: the tracked backup is declared');
     assert.ok(
       !fs.existsSync(path.join(mixed, '01-REVIEW.iter3.md')),
       'mixed: untracked backup deleted',
