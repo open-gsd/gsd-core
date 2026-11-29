@@ -162,7 +162,8 @@ export function inspectIgnoreRule(dir: string, filename: string, subpath = ''): 
     if (!plainEntry(dir, 'dir')) return { state: 'unsafe', line, existing: '' };
     const existing = readIgnoreFile(path.join(dir, '.gitignore'));
     const present = splitLines(existing);
-    const state = present.includes(`!${line}`) ? 'negated' : present.includes(line) ? 'present' : 'absent';
+    // Git decides what a negation is: `!state.json`, an `info/exclude` line or a parent `.gitignore` all count, not only our literal spelling.
+    const state = present.includes(`!${line}`) ? 'negated' : present.includes(line) ? 'present' : subpath === '' && ignoreVerdict(dir, filename) === 'negated' ? 'negated' : 'absent';
     return { state, line, existing };
   } catch {
     return { state: 'unsafe', line, existing: '' };

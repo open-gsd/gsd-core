@@ -639,19 +639,21 @@ describe('state.json never dirties the tree (#5505)', () => {
     t.after(() => cleanup(tmpDir));
     const ws = (name) => path.join(tmpDir, '.planning', 'workstreams', name);
     const project = (name) => path.join(tmpDir, '.planning', name);
-    for (const name of ['pA', 'pB']) {
+    for (const name of ['pA', 'pB', 'pC']) {
       fs.mkdirSync(project(name), { recursive: true });
       fs.writeFileSync(path.join(project(name), 'STATE.md'), STATE_MD);
       fs.writeFileSync(path.join(project(name), 'state.json'), '{}\n');
     }
     fs.writeFileSync(path.join(project('pA'), 'config.json'), '{"commit_docs": false}\n');
-    for (const name of ['ws1', 'ws2', 'ws3', 'ws4', 'ws5', 'ws6', 'ws7']) {
+    for (const name of ['ws1', 'ws2', 'ws3', 'ws4', 'ws5', 'ws6', 'ws7', 'ws8']) {
       fs.mkdirSync(ws(name), { recursive: true });
       fs.writeFileSync(path.join(ws(name), 'STATE.md'), STATE_MD);
       fs.writeFileSync(path.join(ws(name), 'state.json'), '{}\n');
     }
     fs.writeFileSync(path.join(ws('ws2'), 'config.json'), '{"commit_docs": false}\n');
     fs.writeFileSync(path.join(ws('ws3'), '.gitignore'), '!/state.json\n');
+    fs.writeFileSync(path.join(ws('ws8'), '.gitignore'), '!state.json\n'); // git reads this spelling as a negation too
+    fs.appendFileSync(excludeFile(tmpDir), '!/.planning/pB/state.json\n'); // a negation in info/exclude, not in the copy's own .gitignore
     fs.writeFileSync(path.join(ws('ws4'), 'config.json'), '{"commit_docs": 0}\n'); // the commit policy reads every falsy value as off
     fs.writeFileSync(path.join(ws('ws5'), 'config.json'), '{"commit_docs": null}\n');
     fs.writeFileSync(path.join(ws('ws6'), 'config.json'), '{"commit_docs": ""}\n');
@@ -660,8 +662,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(runGsdTools([...BEGIN, '--ws', 'ws1'], tmpDir).success);
     assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/workstreams/ws1/state.json'), '', 'the active scope migrates');
     assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/workstreams/ws7/state.json'), '', 'a sibling with no opt-out migrates too');
-    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/pB/state.json'), '', 'a project sibling with no opt-out migrates');
-    for (const rel of ['workstreams/ws2', 'workstreams/ws3', 'workstreams/ws4', 'workstreams/ws5', 'workstreams/ws6', 'pA']) {
+    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/pC/state.json'), '', 'a project sibling with no opt-out migrates');
+    for (const rel of ['workstreams/ws2', 'workstreams/ws3', 'workstreams/ws8', 'pB', 'workstreams/ws4', 'workstreams/ws5', 'workstreams/ws6', 'pA']) {
       assert.strictEqual(git(tmpDir, 'ls-files', '--', `.planning/${rel}/state.json`).trim(), `.planning/${rel}/state.json`, `${rel} keeps its copy tracked`);
     }
   });
