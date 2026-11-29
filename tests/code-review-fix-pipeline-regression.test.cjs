@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { PROBE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // Same gate the shipped fences carry everywhere in this suite: bash is not assumed on win32.
 const HAS_BASH = process.platform !== 'win32';
 const { skipUnless } = require('./helpers/bash-probe.cjs');
@@ -232,7 +232,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
           'FIX_REPORT_PATH="' + path.join(dir, '01-REVIEW-FIX.md') + '"',
           fence,
         ].join('\n');
-        const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+        const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
         assert.strictEqual(res.exitCode, 0, 'the cleanup step must never abort: ' + res.stderr);
         return {
           review: fs.existsSync(path.join(dir, '01-REVIEW.iter2.md')),
@@ -288,7 +288,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
         REVIEW_PATH: '"' + reviewPath + '"',
         FIX_REPORT_PATH: '"' + fixPath + '"',
       }, ['gsd_run() { { printf "%s\\n" "$@"; echo "--"; } >> "' + log + '"; }']);
-      const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+      const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
       assert.strictEqual(res.exitCode, 0, 'step must not abort: ' + res.stderr);
       const calls = (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('--\n').filter(Boolean);
       assert.ok(calls.length <= 1, 'at most one query commit call');
@@ -388,7 +388,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       fs.writeFileSync(file, script);
       const syntax = runHook('-n', [file], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
       assert.strictEqual(syntax.exitCode, 0, `extracted snippet is not complete shell: ${syntax.stderr}`);
-      return runHook(file, [], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: env }) });
+      return runHook(file, [], { interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: env }) });
     } finally { cleanup(dir); }
   };
   const sandbox = (t, fn) => fn(laneSandbox(t));
@@ -457,7 +457,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       });
       sandbox(t, (sb) => { // symlinked lane dir pointing at the victim
         const link = path.join(sb.tmp, 'gsd-review-lanes-abc123');
-        try { fs.symlinkSync(sb.victim, link); } catch { return; } // no symlink privilege: skip this case only
+        try { fs.symlinkSync(sb.victim, link); } catch { return t.skip('symlinks unavailable'); }
         assert.deepStrictEqual(run(sb, 'abc123\nonce\nblock'), { state: false, victim: true });
         assert.strictEqual(fs.lstatSync(link).isSymbolicLink(), true, 'a symlinked lane dir is skipped, not unlinked');
       });
@@ -743,7 +743,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
         'if _gsd_fix_scope_empty "$P"; then echo yes; else echo no; fi',
       ].join('\n');
       const res = runHook('-c', [script], {
-        interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, P: report },
+        interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: { ...process.env, P: report },
       });
       assert.strictEqual(res.exitCode, 0, 'the helper must never abort the loop: ' + res.stderr);
       return { verdict: res.stdout.trim(), pwned: fs.existsSync(path.join(dir, 'pwned')) };
@@ -802,7 +802,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     while (end < lines.length && !/^```\s*$/.test(lines[end])) end++;
     const fence = lines.slice(start + 1, end).join('\n');
     const run = (inScope) => runHook('-c', [fence], {
-      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS,
+      interpreter: 'bash', timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       env: { ...process.env, FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: inScope, FIX_SCOPE: 'critical_warning',
         FIX_REPORT_PATH: 'x', REVIEW_PATH: 'y', PHASE_NUMBER: '1' },
     }).stdout;

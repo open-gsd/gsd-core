@@ -11,7 +11,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
 const sandbox = require('./helpers/lane-sandbox.cjs');
-const { persistLaneEvidence, readLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
+const { persistLaneEvidence, readLaneEvidence, laneStatePath, LANE_EVIDENCE_USAGE } = require('../gsd-core/bin/lib/lane-evidence.cjs');
 
 const SUFFIX_RE = /^[A-Za-z0-9]{6}$/;
 const runs = { numRuns: 60 }; // every sample touches disk
@@ -24,7 +24,7 @@ describe('#5019 lane-evidence grammar (property)', () => {
     fc.assert(fc.property(fc.oneof(near, alnum), fc.constantFrom('auto', 'once'), (suffix, mode) => {
       let accepted = true;
       try { persistLaneEvidence(sb.review, suffix, mode, 'b', sb.tmp); } catch (e) {
-        assert.match(String(e.message), /Usage: lane-evidence-persist/);
+        assert.strictEqual(e.code, LANE_EVIDENCE_USAGE);
         accepted = false;
       }
       assert.strictEqual(accepted, SUFFIX_RE.test(suffix), JSON.stringify(suffix));
@@ -38,7 +38,7 @@ describe('#5019 lane-evidence grammar (property)', () => {
     fc.assert(fc.property(fc.oneof(hostile, fc.constantFrom('auto', 'once', 'auto\nX', 'once\n')), (mode) => {
       let accepted = true;
       try { persistLaneEvidence(sb.review, 'abc123', mode, 'b', sb.tmp); } catch (e) {
-        assert.match(String(e.message), /Usage: lane-evidence-persist/);
+        assert.strictEqual(e.code, LANE_EVIDENCE_USAGE);
         accepted = false;
       }
       assert.strictEqual(accepted, /^(auto|once)$/.test(mode), JSON.stringify(mode));
