@@ -419,7 +419,7 @@ export function buildStateContract(cwd: string, deps?: StateContractDeps): State
 }
 
 /**
- * #5505: untrack every tracked publish path (the set W031 lists), staged and with the file kept on
+ * #5505: untrack every tracked publish path (the set W034 lists), staged and with the file kept on
  * disk, and write the committed `.gitignore` rule beside each. `--ignore-unmatch` and the rule
  * writer are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and
  * rules into the next scoped commit. A listing git cannot answer is empty here: nothing to do.

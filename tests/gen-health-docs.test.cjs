@@ -153,7 +153,7 @@ describe('gen-health-docs.cjs row content (representative codes)', () => {
   const rules = loadRealRules();
 
   // #5118: W030 (a verification report status outside the closed set) is the 34th rule.
-  // #5505: W031 (a tracked derived state.json) is the 35th.
+  // #5505: W034 (a tracked derived state.json) is the 35th.
   test('produces a 38-row <error_codes> table: 35 rules + 3 pre-checks (E001, E010, I010)', () => {
     const rows = buildErrorCodeRows(rules);
     assert.equal(rows.length, 38);

@@ -279,7 +279,7 @@ describe('evaluateRuleTable — duplicate-code guard (row 13)', () => {
 // 35 rule entries. Counted directly from each rule-group file's own exported
 // `RULES` array: root-existence (4: E002/E003/E004/W001) + state-consistency
 // (5: W024/W002/W011/W021/W026) + config-validation (12: W003/E005/W004/
-// W008/W016/W012/W013/W014/W015/W022/W029/W031 — W031 is #5505's tracked state.json) + phase-structure (5: W005/W023/
+// W008/W016/W012/W013/W014/W015/W022/W029/W034 — W034 is #5505's tracked state.json) + phase-structure (5: W005/W023/
 // I001/W009/W030 — W030 is #5118's out-of-set verification report status) +
 // agent-install (1: W010) + roadmap-disk-consistency (2: W006/
 // W007) + worktree-health (3: W020/W017/W027) + milestone-archive-hygiene
@@ -612,9 +612,9 @@ describe('health repair — GSD_PROJECT scoping (#3749)', () => {
   });
 });
 
-// ─── W031 remedy (#5505): the pasted command untracks exactly the tracked paths ──
+// ─── W034 remedy (#5505): the pasted command untracks exactly the tracked paths ──
 
-describe('W031 remedy under bash (#5505)', () => {
+describe('W034 remedy under bash (#5505)', () => {
   const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
   const { resolveInterpreter, runHook } = require('./helpers/process-seam.cjs');
   const configValidation = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
@@ -622,8 +622,8 @@ describe('W031 remedy under bash (#5505)', () => {
   const bash = resolveInterpreter('bash');
   const hasBash = bash !== null && runHook('-s', [], { interpreter: 'bash', input: 'true', timeoutMs: GIT_TIMEOUT_MS }).exitCode === 0;
 
-  test('W031 remedy untracks exactly the tracked paths under bash', { skip: !hasBash }, (t) => {
-    const cwd = createTempGitProject('gsd-5505-w031-bash-');
+  test('W034 remedy untracks exactly the tracked paths under bash', { skip: !hasBash }, (t) => {
+    const cwd = createTempGitProject('gsd-5505-w034-bash-');
     t.after(() => cleanup(cwd));
     // '*' is a legal POSIX project name: unquoted-literal, its pathspec would also match the unrelated intel/state.json.
     // Names Windows rejects ('*', newline) run only where the filesystem accepts them.
@@ -644,10 +644,10 @@ describe('W031 remedy under bash (#5505)', () => {
     gitOrThrow(['add', '-f', '-A'], { cwd });
     gitOrThrow(['commit', '-q', '-m', 'track'], { cwd });
 
-    const w031 = RULES.find((r) => r.code === 'W031');
-    const [diagnostic] = w031.check(buildPlanningSnapshot(cwd));
+    const w034 = RULES.find((r) => r.code === 'W034');
+    const [diagnostic] = w034.check(buildPlanningSnapshot(cwd));
     const command = diagnostic.remedy.args.untrack;
-    assert.equal(command, configValidation.w031UntrackCommand(diagnostic.remedy.args.paths));
+    assert.equal(command, configValidation.w034UntrackCommand(diagnostic.remedy.args.paths));
     const run = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd });
     assert.equal(run.exitCode, 0, run.stderr);
 
@@ -657,7 +657,7 @@ describe('W031 remedy under bash (#5505)', () => {
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
     // Parity with the quoting owner: the remedy's arguments are exactly what quoteShellArg gives per path.
     const { quoteShellArg } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-    assert.ok(configValidation.w031Listing(diagnostic.remedy.args.paths).shown.every((label) => !label.includes(rlo)), 'the listing escapes the format character');
+    assert.ok(configValidation.w034Listing(diagnostic.remedy.args.paths).shown.every((label) => !label.includes(rlo)), 'the listing escapes the format character');
     if (projects.includes(`rlo${rlo}name`)) assert.ok(command.includes(quoteShellArg(`.planning/rlo${rlo}name/state.json`)));
     assert.ok(!/[`]/.test(command.slice('git --literal-pathspecs rm '.length)), 'no raw backtick can end the code span');
   });

@@ -178,7 +178,7 @@ interface PlanningSnapshot {
   // own doc comment for the full rationale.
   planningTracked: { value: { tracked: boolean; ignored: boolean }; scope: Scope; reason: string };
   // #5505: tracked copies of the derived state.json at the paths publishStateContract
-  // writes (`.planning[/<project>][/workstreams/<ws>]/state.json`); backs W031.
+  // writes (`.planning[/<project>][/workstreams/<ws>]/state.json`); backs W034.
   // Asked of git directly (bounded output), so a large tracked tree cannot hide it. Carries
   // scope + reason like `planningTracked`, so a listing git could not answer is not read as
   // "nothing tracked".
@@ -604,7 +604,7 @@ const PLANNING_TRACKED_GIT_TIMEOUT_MS = 10_000;
 
 /**
  * Why a failed `ls-files` failed: a `rev-parse` asks git whether `cwd` is a work tree at all.
- * #5505: W029's listing and W031's (`buildStateJsonTracked`, also the publisher's migration) share
+ * #5505: W029's listing and W034's (`buildStateJsonTracked`, also the publisher's migration) share
  * it, so a listing git could not answer means the same in both; W029's behaviour is unchanged.
  */
 function classifyLsFilesFailure(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): string {

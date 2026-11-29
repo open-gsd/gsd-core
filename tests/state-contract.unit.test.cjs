@@ -1504,7 +1504,7 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
   });
 });
 
-// Whatever the publisher writes, isStateJsonPublishPath must recognise (W031 and `commit --files` rely on it).
+// Whatever the publisher writes, isStateJsonPublishPath must recognise (W034 and `commit --files` rely on it).
 describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
   const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
   const scopes = {

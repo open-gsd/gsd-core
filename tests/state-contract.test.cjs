@@ -460,11 +460,11 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
 // #5505: state.json is a derived cache — publishing it must never dirty the tree.
 describe('state.json never dirties the tree (#5505)', () => {
   const git = (cwd, ...args) => gitOrThrow(args, { cwd });
-  const w031 = (cwd) => {
+  const w034 = (cwd) => {
     const { output } = runGsdTools(['validate', 'health'], cwd);
     const { warnings } = JSON.parse(output);
     assert.ok(Array.isArray(warnings), output);
-    return warnings.find((w) => w.code === 'W031');
+    return warnings.find((w) => w.code === 'W034');
   };
   const BEGIN = ['state', 'begin-phase', '--phase', '2', '--name', 'Hardening', '--plans', '2'];
   const STATE_MD = '# Project State\n\n**Current Phase:** 2\n**Current Phase Name:** Hardening\n**Total Phases:** 3\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n**Status:** Ready to plan\n**Last Activity:** 2024-01-01\n';
@@ -475,7 +475,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     t.after(() => cleanup(tmpDir));
     // autocrlf=true would stage a CRLF rule file as LF and change what the carry check sees
     git(tmpDir, 'config', 'core.autocrlf', 'false');
-    // commit_docs false keeps GSD from touching the index, so a tracked copy stays tracked (what W031 reports)
+    // commit_docs false keeps GSD from touching the index, so a tracked copy stays tracked (what W034 reports)
     if (commitDocs === false) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
     const dir = wsName ? path.join(tmpDir, '.planning', 'workstreams', wsName) : path.join(tmpDir, '.planning');
     fs.mkdirSync(dir, { recursive: true });
@@ -766,20 +766,20 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(clone, 'status', '--porcelain'), '');
   });
 
-  test('Case B: health W031 names a tracked state.json a boundary left modified, and is silent for an untracked excluded copy', (t) => {
+  test('Case B: health W034 names a tracked state.json a boundary left modified, and is silent for an untracked excluded copy', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true, commitDocs: false });
     const p = `${rel}/state.json`;
     assert.match(git(tmpDir, 'status', '--porcelain', '--', p), /M .*state\.json/, 'the boundary left the tracked copy modified');
-    const warning = w031(tmpDir);
-    assert.ok(warning, 'validate health must report W031');
+    const warning = w034(tmpDir);
+    assert.ok(warning, 'validate health must report W034');
     assert.ok(warning.fix.includes(`\`git --literal-pathspecs rm --cached --ignore-unmatch -- ${p}\``), warning.fix);
 
     const fresh = boundary(t, { wsName: 'ws1' });
     assert.ok(fs.existsSync(path.join(fresh.tmpDir, p)), 'excluded copy is present');
-    assert.strictEqual(w031(fresh.tmpDir), undefined, 'an untracked, excluded copy raises no W031');
+    assert.strictEqual(w034(fresh.tmpDir), undefined, 'an untracked, excluded copy raises no W034');
   });
 
-  test('Case B: W031 for a project nested in its repo says to run from the project directory', (t) => {
+  test('Case B: W034 for a project nested in its repo says to run from the project directory', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const sub = path.join(tmpDir, 'sub');
@@ -788,8 +788,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.writeFileSync(path.join(sub, '.planning', 'state.json'), '{}\n');
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'seed');
-    const warning = w031(sub);
-    assert.ok(warning, 'validate health must report W031');
+    const warning = w034(sub);
+    assert.ok(warning, 'validate health must report W034');
     assert.ok(warning.fix.includes('From the project directory'), warning.fix);
     assert.ok(warning.fix.includes('-- .planning/state.json`'), warning.fix);
   });
