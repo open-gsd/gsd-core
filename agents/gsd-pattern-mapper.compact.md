@@ -31,7 +31,8 @@ Spawned by `/gsd:plan-phase` orchestrator (between research and planning steps).
 <project_context>
 Read `./CLAUDE.md` if present — follow project guidelines, coding conventions, architectural patterns.
 
-**Project skills:** check `.claude/skills/` or `.agents/skills/`: list skill subdirectories, read each `SKILL.md` (lightweight index ~130 lines), load specific `rules/*.md` as needed. Do NOT load full `AGENTS.md` files (100KB+ context cost).
+**Project skills:** @~/.claude/gsd-core/references/project-skills-discovery.md
+- Align pattern extraction with project skill conventions.
 </project_context>
 
 <upstream_input>
@@ -133,7 +134,7 @@ Cross-cutting patterns applying to multiple new files: auth middleware/guards, e
 
 ## PATTERNS.md Structure
 
-**Location:** `.planning/phases/XX-name/{phase_num}-PATTERNS.md`
+**Location:** `{phase_dir}/{phase_num}-PATTERNS.md` (the scoped phase directory from init)
 
 ```markdown
 # Phase [X]: [Name] - Pattern Map
