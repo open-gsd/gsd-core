@@ -71,11 +71,13 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
   test('routes phase next-decimal: passes ctx, args[2], raw to handler', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseNextDecimal: (cwd, label, raw) => calls.push({ cwd, label, raw }),
+      cmdPhaseNextDecimal: (ctx, label, raw) => calls.push({ ctx, label, raw }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'next-decimal', '5'], cwd: '/p', raw: true, error: (m) => { throw new Error(m); } });
+    const ctx = { sentinel: 'resolved-context' };
+    routePhaseCommand({ phase, args: ['phase', 'next-decimal', '5'], cwd: '/p', raw: true, ctx, error: (m) => { throw new Error(m); } });
 
+    assert.equal(calls[0].ctx, ctx);
     assert.equal(calls[0].label, '5');
     assert.equal(calls[0].raw, true);
   });
@@ -140,11 +142,13 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
   test('routes phase insert: passes ctx, phaseNum, trailing joined, raw', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseInsert: (cwd, phaseNum, desc, raw) => calls.push({ cwd, phaseNum, desc, raw }),
+      cmdPhaseInsert: (ctx, phaseNum, desc, raw) => calls.push({ ctx, phaseNum, desc, raw }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'insert', '02', 'New', 'phase'], cwd: '/p', raw: false, error: (m) => { throw new Error(m); } });
+    const ctx = { sentinel: 'resolved-context' };
+    routePhaseCommand({ phase, args: ['phase', 'insert', '02', 'New', 'phase'], cwd: '/p', raw: false, ctx, error: (m) => { throw new Error(m); } });
 
+    assert.equal(calls[0].ctx, ctx);
     assert.equal(calls[0].phaseNum, '02');
     assert.equal(calls[0].desc, 'New phase');
   });
@@ -152,11 +156,13 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
   test('routes phase remove: passes ctx, phaseNum, force:false, raw', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseRemove: (cwd, phaseNum, opts, raw) => calls.push({ cwd, phaseNum, opts, raw }),
+      cmdPhaseRemove: (ctx, phaseNum, opts, raw) => calls.push({ ctx, phaseNum, opts, raw }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'remove', '03'], cwd: '/p', raw: false, error: (m) => { throw new Error(m); } });
+    const ctx = { sentinel: 'resolved-context' };
+    routePhaseCommand({ phase, args: ['phase', 'remove', '03'], cwd: '/p', raw: false, ctx, error: (m) => { throw new Error(m); } });
 
+    assert.equal(calls[0].ctx, ctx);
     assert.equal(calls[0].phaseNum, '03');
     assert.deepEqual(calls[0].opts, { force: false });
   });
@@ -175,11 +181,13 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
   test('routes phase complete: passes ctx, args[2], raw', () => {
     const calls = [];
     const phase = makePhase({
-      cmdPhaseComplete: (cwd, phaseNum, raw) => calls.push({ cwd, phaseNum, raw }),
+      cmdPhaseComplete: (ctx, phaseNum, raw) => calls.push({ ctx, phaseNum, raw }),
     });
 
-    routePhaseCommand({ phase, args: ['phase', 'complete', '04'], cwd: '/p', raw: false, error: (m) => { throw new Error(m); } });
+    const ctx = { sentinel: 'resolved-context' };
+    routePhaseCommand({ phase, args: ['phase', 'complete', '04'], cwd: '/p', raw: false, ctx, error: (m) => { throw new Error(m); } });
 
+    assert.equal(calls[0].ctx, ctx);
     assert.equal(calls[0].phaseNum, '04');
   });
 });
