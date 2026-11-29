@@ -9,10 +9,9 @@
  * where `<suffix>` is the 6-char mktemp suffix of the lane scratch dir
  * `${TMPDIR}/gsd-review-lanes-<suffix>` and `auto` keeps both for the `--fix --auto` loop.
  * STATE_RE is the only parser of the file; persist checks each argument against the same two
- * patterns, anchored.
- *
- * The suffix is data read back from disk, never a path: only a 6-char alphanumeric value names a
- * directory, and a symlinked or foreign-owned entry is skipped, so no value reaches outside TMPDIR.
+ * patterns, anchored. The suffix is data read back from disk, never a path: only a 6-char
+ * alphanumeric value names a directory, and a symlinked or foreign-owned entry is skipped, so no
+ * value reaches outside TMPDIR.
  */
 
 import crypto from 'node:crypto';
