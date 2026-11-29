@@ -157,6 +157,8 @@ function assertNoSuiteCollision(tests) {
  * unresolvable read is recorded as `'*'`, never a narrowed guess.
  */
 const DOCS_GUARD_TESTS = {
+  // #5019: runs the shipped reviewer-hop harness script that lives under docs/issueevidence.
+  'tests/code-review-fix-pipeline-regression.test.cjs': ['docs/issueevidence/5019-reviewer-hop-harness/lib/shipped.cjs'],
   // #4647: the closed seed status must be named beside the open values in the CLI, user and command docs.
   'tests/seed-close.test.cjs': ['docs/CLI-TOOLS.md', 'docs/USER-GUIDE.md', 'docs/COMMANDS.md'],
   'tests/pi-unsupported-skill-docs.test.cjs': ['docs/how-to/start-a-gsd-workflow-from-pi.md'],
