@@ -29,7 +29,8 @@ export const LANE_EVIDENCE_USAGE = 'LANE_EVIDENCE_USAGE';
 
 const SUFFIX_SRC = '[A-Za-z0-9]{6}';
 const MODE_SRC = 'auto|once';
-const STATE_RE = new RegExp(`^(${SUFFIX_SRC})\\n(${MODE_SRC})\\n`); // the header; the block is the rest
+// The header only; the block is the rest of the file.
+const STATE_RE = new RegExp(`^(${SUFFIX_SRC})\\n(${MODE_SRC})\\n`);
 const SUFFIX_RE = new RegExp(`^${SUFFIX_SRC}$`); // a lone argument, anchored
 const MODE_RE = new RegExp(`^(?:${MODE_SRC})$`);
 const MAX_AGE_MS = 360 * 60000; // a state idle for 6h is a crashed earlier run's leftover
