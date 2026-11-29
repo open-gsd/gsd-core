@@ -34,6 +34,7 @@ const { cleanup, TOOLS_PATH, installSpawnEnv } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 const CONFIG_LOADER_PATH = path.join(LIB_DIR, 'config-loader.cjs');
@@ -2736,7 +2737,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
   afterEach(() => { cleanup(tmpDir); });
 
   function prune(keepRecent) {
-    require(STATE_LIB_PATH).cmdStatePrune(tmpDir, { keepRecent: String(keepRecent), dryRun: false, silent: true }, true);
+    require(STATE_LIB_PATH).cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: String(keepRecent), dryRun: false, silent: true }, true);
   }
   function lockReleased() {
     return !fs.existsSync(statePath + '.lock');
@@ -2763,7 +2764,7 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
     const stateBefore = fs.readFileSync(statePath);
 
     assert.throws(
-      () => require(STATE_LIB_PATH).cmdStatePrune(tmpDir, { keepRecent: '3', dryRun: true, silent: true }, true),
+      () => require(STATE_LIB_PATH).cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '3', dryRun: true, silent: true }, true),
       /symlink|regular file/i,
     );
 

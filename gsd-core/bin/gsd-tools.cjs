@@ -3930,21 +3930,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           error(`Unknown assumption-delta subcommand: ${sub}. Available: scan`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 
-  function routeRequirements({ args, cwd, raw, error }) {
+  function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'mark-complete') {
-            milestone.cmdRequirementsMarkComplete(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
             // #2388: read-only shared-ID gate — computes which of the given
             // requirement IDs are safe to hand to mark-complete right now
             // (no sibling *-PLAN.md in the same phase dir still missing its
             // *-SUMMARY.md for that ID).
-            milestone.cmdRequirementsReadyIds(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsReadyIds(ctx, args.slice(2), raw);
           } else if (subcommand === 'revert-phase') {
             // #2388: gaps_found-only revert — flips this phase's own
             // requirement IDs back out of Complete (checkbox + traceability
             // row) before the gap report renders.
-            milestone.cmdRequirementsRevertPhase(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsRevertPhase(ctx, args.slice(2), raw);
           } else {
             error('Unknown requirements subcommand. Available: mark-complete, ready-ids, revert-phase', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -3956,7 +3956,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           gapChecker.cmdGapAnalysis(cwd, args.slice(1), raw);
   }
 
-  function routeMilestone({ args, cwd, raw, error }) {
+  function routeMilestone({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'complete') {
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.complete'), error);
@@ -3982,14 +3982,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(cwd, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(cwd, args[2], { dryRun: parsed['dry-run'] }, raw);
+            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(cwd, args, raw);
