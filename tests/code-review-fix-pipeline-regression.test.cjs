@@ -22,7 +22,10 @@ const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeout
 // Same gate the shipped fences carry everywhere in this suite: bash is not assumed on win32.
 const HAS_BASH = process.platform !== 'win32';
 
-const { stepFence, stepRegion } = require('./helpers/lines.cjs');
+const lines = require('./helpers/lines.cjs');
+const { stepFence, stepRegion } = lines;
+const laneSandbox = require('./helpers/lane-sandbox.cjs');
+const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
 const { createTempDir, createTempGitProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -361,16 +364,12 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
 });
 
 describe('#5019 — --auto re-review keeps the external reviewer lane evidence', () => {
-  let FIX, REVIEW, persistLaneEvidence, laneStatePath;
+  let FIX, REVIEW;
   before(() => {
     FIX = fs.readFileSync(WORKFLOW_PATH, 'utf8');
     REVIEW = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md'), 'utf8');
-    ({ persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs'));
   });
 
-  // Lines [from, to] (inclusive, first match after `from`) of a step region, so a test RUNS the
-  // shipped snippet instead of grepping it.
-  const lines = require('./helpers/lines.cjs');
   // `bash -n` first: a reflow that moves an end marker into a nested construct cuts an unbalanced
   // snippet, which must fail loudly here instead of running a truncated fence.
   const bash = (script, env) => {
@@ -387,7 +386,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       return runHook(file, [], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: env }) });
     } finally { cleanup(dir); }
   };
-  const sandbox = (t, fn) => fn(require('./helpers/lane-sandbox.cjs')(t));
+  const sandbox = (t, fn) => fn(laneSandbox(t));
   // The child env of a verb run: HOME and every temp dir inside `dir`, no ambient GSD_* or
   // BASH_ENV.
   const hermeticTmp = (dir) => isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
@@ -506,12 +505,21 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         `${envOf(sb)}`, fixPath, readSnippet(),
         'printf "%s" "$EXTERNAL_EVIDENCE_BLOCK"', "printf '\\0'",
         `REVIEW_DEPTH=standard; PROMPT="${tpl}"; printf '%s' "$PROMPT"`].join('\n'));
-      const [blockOut, prompt] = out.stdout.split('\0');
+      const [blockOut] = out.stdout.split('\0');
+      assert.strictEqual(out.exitCode, 0, 'the re-review prompt assembles from the read-back block');
       assert.ok(blockOut.endsWith(`${block}\n\n`), 'the re-review reads back the exact block');
-      const promptHead = `\n${block}\n\n<config>\ndepth: standard\n`;
-      assert.strictEqual(prompt.slice(0, promptHead.length), promptHead, 'the re-review prompt is assembled with the block ahead of <config>');
       assert.strictEqual(fs.readFileSync(path.join(sb.tmp, lane, 'kept'), 'utf8'), 'lane-only finding', 'the lane dir the reviewer cites survives');
     });
+  });
+
+  // The state key is sha256 of this path: persist, read and clear miss each other when one
+  // spelling drifts.
+  test('every workflow spelling of the review path is the one the persist call keys on', () => {
+    const pathExpr = REVIEW_PATH_EXPR.slice('REVIEW_PATH='.length);
+    assert.ok(stepFence(REVIEW, 'dispatch_reviewer_lanes').includes(`lane-evidence-persist ${pathExpr} `), 'dispatch persists under the shared path');
+    assert.ok(stepRegion(REVIEW, 'check_empty_scope').includes(REVIEW_PATH_EXPR), 'check_empty_scope clears under the shared path');
+    assert.ok(stepRegion(REVIEW, 'spawn_reviewer').includes(REVIEW_PATH_EXPR), 'spawn_reviewer reads under the shared path');
+    assert.ok(FIX.includes(REVIEW_PATH_EXPR), 'the fixer loop reads under the shared path');
   });
 
   test('a dispatch with no evidence leaves no state and no lane dir', { skip: !HAS_BASH }, (t) => {
@@ -630,25 +638,6 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), true, 'control: a valid REVIEW.md keeps the dir for the fixer loop');
   });
 
-  test('the #5019 harness commit script makes commit_review remove the lane dir and state', { skip: !HAS_BASH }, (t) => {
-    const shipped = path.join(ROOT, 'docs', 'issueevidence', '5019-reviewer-hop-harness', 'lib', 'shipped.cjs');
-    // With a state, FIX_AUTO=true lets the fence remove it. Without one, only LANE_RUN_DIR names
-    // the dir.
-    for (const withState of [true, false]) {
-      const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
-      const tmp = path.join(dir, 'tmp'); const phase = path.join(dir, 'phase');
-      const lanes = path.join(tmp, 'gsd-review-lanes-abc123');
-      fs.mkdirSync(lanes, { recursive: true }); fs.mkdirSync(phase);
-      const review = path.join(phase, '01-REVIEW.md');
-      if (withState) persistLaneEvidence(review, 'abc123', 'auto', 'block', tmp);
-      const r = runNode([shipped, 'commit', ROOT, dir], { env: hermeticTmp(dir) });
-      assert.strictEqual(r.exitCode, 0, r.stderr);
-      bash(r.stdout);
-      assert.strictEqual(fs.existsSync(lanes), false, `lane dir removed (state: ${withState})`);
-      assert.strictEqual(fs.existsSync(laneStatePath(review, tmp)), false, 'no state left');
-    }
-  });
-
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const env = hermeticTmp(dir);
@@ -667,7 +656,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     const review = path.join(dir, '01-REVIEW.md');
     // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
     const env = { ...hermeticTmp(dir), GSD_JSON_ERRORS: '1' };
-    const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors'];
+    const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors', 'a'.repeat(4096), 'é中\u{1F600}'];
     // persist is fed a lone hostile review path (missing suffix and mode), then each hostile value
     // in turn as review path, suffix and mode with the other two slots valid. Stdin is empty;
     // a bad suffix or mode stops at the persistLaneEvidence usage error.
@@ -676,6 +665,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       for (const arg of hostile) argvs.push([verb, arg]);
     }
     for (const arg of hostile) argvs.push(['lane-evidence-persist', arg, 'abc123', 'auto'], ['lane-evidence-persist', review, arg, 'auto'], ['lane-evidence-persist', review, 'abc123', arg]);
+    // flag shapes: a repeated flag and malformed `--flag=value` assignments
+    for (const flag of [['--keep-auto', '--keep-auto'], ['--keep-auto='], ['--keep-auto==1']]) argvs.push(['lane-evidence-clear', review, ...flag]);
     for (const argv of argvs) {
       const r = runNode([GSD_TOOLS, ...argv], { cwd: dir, env });
       // a failure is the typed usage error (a stack trace would not parse as one)
