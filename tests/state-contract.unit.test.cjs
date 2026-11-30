@@ -1261,7 +1261,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   const ONE_APPEND = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..5ee0a4a 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2 @@ scratch/\n+/state.json\n';
   const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
 
-  test('appendsTheAnchoredEntryToTheRepoExclude', (t) => {
+  test('writesTheRepoExcludeFile', (t) => {
     const { tmpDir, exclude } = fakeRepo(t);
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     assert.ok(fs.statSync(exclude).size > 0, 'the exclude file was written');
