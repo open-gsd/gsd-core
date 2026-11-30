@@ -417,8 +417,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
-  const CALL_FLAG = '[ "$FIX_FLAG" = true ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
-  const CALL_AUTO = '[ "${FIX_AUTO:-}" = true ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_FLAG = '[ "$FIX_FLAG" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_AUTO = '[ "${FIX_AUTO:-}" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -478,7 +478,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
         for (const d of real) assert.strictEqual(fs.existsSync(d), true, 'wrong-length suffix names a real dir: kept');
       });
       sandbox(t, (sb) => { // no state: a no-op that does not fail
-        fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123')); // a lane dir with no state naming it stays
+        // a lane dir with no state naming it stays
+        fs.mkdirSync(path.join(sb.tmp, 'gsd-review-lanes-abc123'));
         // node's own cache dir is no lane
         const laneNames = () => fs.readdirSync(sb.tmp).filter((n) => n !== 'node-compile-cache').sort();
         const before = laneNames();

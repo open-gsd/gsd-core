@@ -248,7 +248,7 @@ if [ -z "$FILES_OVERRIDE" ]; then
     if (files.length) console.log(files.join('\n'));
 NODE
   }
-  
+
   if [ -n "$SUMMARIES" ]; then
     # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
     # `$VAR` word-splits under bash but not zsh, collapsing every element onto
@@ -603,7 +603,7 @@ An empty `REVIEW_FILES` (#3661) means nothing new to re-review — NOT a phase w
 
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-[ "$FIX_FLAG" = true ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+[ "$FIX_FLAG" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 if [ "${#REVIEW_FILES[@]}" -ne 0 ]; then
   # non-empty scope: no-op
   true
@@ -899,7 +899,7 @@ No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check 
 
 Run:
 ```bash
-[ "${FIX_AUTO:-}" = true ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+[ "${FIX_AUTO:-}" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 ```
 
 Do NOT proceed to commit_review step. Do NOT create a partial or empty REVIEW.md. Exit workflow.
