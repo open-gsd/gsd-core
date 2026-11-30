@@ -6187,7 +6187,11 @@ function readXargsSource(upstreamWords, mention, subIsShell, subOperands, replac
   for (const written of reconstructedScripts(upstreamWords, ctx)) texts.push(written);
   for (const text of texts) {
     charge(ctx, text.length + 1);
-    for (const piece of XARGS_BLANK_RE.test(text) ? text.split(XARGS_BLANKS_RE) : [text]) {
+    // A blank inside a `${…}` default does not cut it (splitOutsideParams, as for xargs's here-string, #6433): its
+    // default is read whole (#6132), not as a piece that never closes.
+    const pieces = !XARGS_BLANK_RE.test(text) ? [text]
+      : text.includes('${') ? splitOutsideParams(text.replace(/\0/g, ' ')) : text.split(XARGS_BLANKS_RE);
+    for (const piece of pieces) {
       for (const received of new Set([piece, xargsUnquoted(piece)])) {
         if (operandNamesSecret(received) || (subIsDd && ddInputNamesSecret(received))) return secretRead(received);
       }
