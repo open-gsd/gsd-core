@@ -319,12 +319,12 @@ function checkW029(snapshot: PlanningSnapshot): Diagnostic[] {
 // committed earlier is left modified, so /gsd-ship's clean-tree preflight
 // refuses. publishStateContract untracks such a copy itself (staged, file kept) when commit_docs
 // keeps planning in git and the repo owns the project; W034 reports the copies it left: a
-// commit_docs false project, an enclosing repo, a user `!` rule, a `.gitignore` beside the copy that is a
-// symlink, not a regular file, over 1 MiB or holds an uncommitted edit of the user's, a `.git/info/exclude`
-// that is a symlink or not a regular file, or a git call that failed.
-// ADVISE-only, like W029, because `--repair` never edits an index. The fix uses --ignore-unmatch
-// so rerunning it is a no-op, and --literal-pathspecs so a tracked directory named with `*`, `?`
-// or `[` untracks only itself, never a sibling's state.json.
+// commit_docs false project, an enclosing repo, a user `!` rule, a `.gitignore` beside the copy
+// that is a symlink, not a regular file, over 1 MiB or holds an uncommitted edit of the user's, a
+// `.git/info/exclude` that is a symlink or not a regular file, or a git call that failed.
+// ADVISE-only, like W029, because `--repair` never edits an index. The fix uses --ignore-unmatch so
+// rerunning it is a no-op, and --literal-pathspecs so a tracked directory named with `*`, `?` or
+// `[` untracks only itself, never a sibling's state.json.
 
 // The message names at most this many tracked paths, each cut at this many characters; the
 // command keeps every path.
@@ -352,7 +352,8 @@ function w034UntrackCommand(paths: readonly string[]): string {
 
 function checkW034(snapshot: PlanningSnapshot): Diagnostic[] {
   const field = snapshot.stateJsonTracked;
-  // A listing git could not answer is not "nothing tracked": it stays silent like W029's unreadable scope.
+  // A listing git could not answer is not "nothing tracked": it stays silent like W029's unreadable
+  // scope.
   if (!field || field.scope !== SCOPE.COMPLETE || field.value.length === 0) return [];
   const paths = field.value;
   const { shown, more } = w034Listing(paths);

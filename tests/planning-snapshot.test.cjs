@@ -2091,7 +2091,8 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     assert.strictEqual(snap.stateJsonTracked.scope, SCOPE.COMPLETE);
   });
 
-  // A listing git could not answer is UNREADABLE, never an empty "nothing tracked" (W034 stays silent on it).
+  // A listing git could not answer is UNREADABLE, never an empty "nothing tracked" (W034 stays
+  // silent on it).
   for (const [name, mock, reason] of [['a failed', mockGitSpawnFailure, 'git_list_failed'], ['a timed-out', mockGitSpawnTimeout, 'git_timed_out']]) {
     test(`stateJsonTracked reports ${name} listing as unreadable, not as nothing tracked`, (t) => {
       const cwd = createTempGitProject('gsd-5505-unreadable-');

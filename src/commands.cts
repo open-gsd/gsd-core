@@ -1620,7 +1620,8 @@ function detectPhaseNumberFromFiles(files: string[] | undefined): string | null 
   return null;
 }
 
-// The tier resolver (config-loader) owns the shape; the source union is read off it, never restated.
+// The tier resolver (config-loader) owns the shape; the source union is read off it, never
+// restated.
 type CommitDocsResolution = ReturnType<typeof resolveCommitDocsTiers>;
 type CommitDocsSource = CommitDocsResolution['source'];
 
@@ -2422,8 +2423,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       }
     } else if (
       explicitFiles &&
-      // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope the env selects.
-      // Both sides are canonical (git resolves the path the same way): an absolute spelling through a symlink or a Windows 8.3 name stays inside the project.
+      // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope
+      // the env selects. Both sides are canonical (git resolves the path the same way): an absolute
+      // spelling through a symlink or a Windows 8.3 name stays inside the project.
       isStateJsonPublishPath(cwd, path.relative(canonicalPath(cwd), canonicalPath(fullPath, false))) &&
       execGit(['check-ignore', '-q', '--', file], { cwd, timeout: GIT_PROBE_TIMEOUT_MS }).exitCode === 0
     ) {
@@ -2453,29 +2455,35 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     }
   }
 
-  // #5505: the state.json migration (publishStateContract) stages a removal and a `.gitignore` rule (new, or an edit of a tracked one).
-  // A scoped commit (`git commit -- <paths>`) would leave them staged and the tree dirty, and a path
-  // list cannot carry the removal: git re-adds a listed path from the work tree, where the file stays.
-  // So when nothing but those paths was staged before this call, the commit takes the index as it is.
-  // The git call runs only when something was pre-staged. Names come from git's own output and may
-  // hold glob characters, so they are literal pathspecs downstream.
+  // #5505: the state.json migration (publishStateContract) stages a removal and a `.gitignore` rule
+  // (new, or an edit of a tracked one). A scoped commit (`git commit -- <paths>`) would leave them
+  // staged and the tree dirty, and a path list cannot carry the removal: git re-adds a listed path
+  // from the work tree, where the file stays. So when nothing but those paths was staged before
+  // this call, the commit takes the index as it is. The git call runs only when something was
+  // pre-staged. Names come from git's own output and may hold glob characters, so they are literal
+  // pathspecs downstream.
   const migrationStaged = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
         { cwd, timeout: GIT_PROBE_TIMEOUT_MS },
       ).stdout.split('\0').filter(Boolean)
-        // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
+        // status, path pairs: the migration only removes a state.json, so a staged edit of one (a
+        // copy a `!` rule keeps tracked) is the user's
         .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(cwd, x) ? [x] : []))
-        // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir: keep the rule file of a publish path only
+        // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir:
+        // keep the rule file of a publish path only
         .filter((p) => isStateJsonRuleFile(cwd, p) || isStateJsonPublishPath(cwd, p))
-        // a rule file counts as the migration's only when its staged change is exactly the added `/state.json` line:
-        // any other staged line in it is the user's own edit and stays out of this commit (`ruleFileChange`, the reader the migration's gate uses too)
+        // a rule file counts as the migration's only when its staged change is exactly the added
+        // `/state.json` line: any other staged line in it is the user's own edit and stays out of
+        // this commit (`ruleFileChange`, the reader the migration's gate uses too)
         .filter((p) => !isStateJsonRuleFile(cwd, p) || ruleFileChange(cwd, p, 'state.json', true) === 'ours')
     : [];
-  // `preStaged` is `--relative`: it never lists a path staged outside `cwd` (a project nested in its repo), and the carry makes the commit
-  // unscoped, so it also needs the index to hold no path outside `cwd` (the whole index lists those, the `--relative` one does not).
-  // `-c diff.relative=false` keeps the whole-index count whole under a user's `diff.relative=true` (and git before 2.28 lacks `--no-relative`);
-  // a failed probe counts as "paths outside" (NaN never equals).
+  // `preStaged` is `--relative`: it never lists a path staged outside `cwd` (a project nested in
+  // its repo), and the carry makes the commit unscoped, so it also needs the index to hold no path
+  // outside `cwd` (the whole index lists those, the `--relative` one does not). `-c
+  // diff.relative=false` keeps the whole-index count whole under a user's `diff.relative=true` (and
+  // git before 2.28 lacks `--no-relative`); a failed probe counts as "paths outside" (NaN never
+  // equals).
   const stagedCount = (relative: '--relative' | ''): number => {
     const r = execGit(['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '-z', ...(relative ? [relative] : [])], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
     return r.exitCode === 0 ? r.stdout.split('\0').filter(Boolean).length : Number.NaN;
@@ -4329,22 +4337,19 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
  * The phase is derived from the STAGED `.planning/` paths via the single-
  * owner `detectPhaseNumberFromFiles` (the same helper `cmdCommit` uses), and
  * the policy itself is resolved via `resolveCommitDocsPolicy`, `cmdCommit`'s caller of the
- * single-owner `resolveCommitDocsTiers` (src/config-loader.cts) — this function never re-derives phase
- * detection or precedence, so it cannot diverge from `cmdCommit`'s decision
- * for the same staged tree (#3588 Part 1: this guard was previously
- * phase-blind, reading only project-level `commit_docs` and directly
- * contradicting `gsd-tools query commit`'s phase-aware resolution).
+ * single-owner `resolveCommitDocsTiers` (src/config-loader.cts) — this function never re-derives
+ * phase detection or precedence, so it cannot diverge from `cmdCommit`'s decision for the same
+ * staged tree (#3588 Part 1: this guard was previously phase-blind, reading only project-level
+ * `commit_docs` and directly contradicting `gsd-tools query commit`'s phase-aware resolution).
  *
- * Staged paths are read via `git diff --cached --name-only -z`, NUL-
- * delimited, rather than the LF-delimited default. Without `-z`, git
- * C-style-quotes (wraps in double quotes, octal-escapes) any path containing
- * a non-ASCII byte, a space-adjacent special character, or a literal quote —
- * `.planning/café.md` is reported as `".planning/caf\303\251.md"`, which
- * does not start with `.planning/`, so the old LF-based filter silently
- * missed it and allowed the commit (#3588 F2: a false negative in the harm
- * direction this guard exists to prevent). `-z` disables that quoting
- * entirely and NUL-terminates each path instead, so every staged path is
- * read as literal, unquoted bytes and no unquoting logic is needed.
+ * Staged paths are read via `git diff --cached --name-only -z`, NUL- delimited, rather than the
+ * LF-delimited default. Without `-z`, git C-style-quotes (wraps in double quotes, octal-escapes)
+ * any path containing a non-ASCII byte, a space-adjacent special character, or a literal quote —
+ * `.planning/café.md` is reported as `".planning/caf\303\251.md"`, which does not start with
+ * `.planning/`, so the old LF-based filter silently missed it and allowed the commit (#3588 F2: a
+ * false negative in the harm direction this guard exists to prevent). `-z` disables that quoting
+ * entirely and NUL-terminates each path instead, so every staged path is read as literal, unquoted
+ * bytes and no unquoting logic is needed.
  */
 function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdCheckCommit');

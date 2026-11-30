@@ -732,8 +732,9 @@ function buildStateJsonTracked(cwd: string, timeout: number = PLANNING_TRACKED_G
 }
 
 /**
- * Publish paths whose removal from the index is staged (#5505): what a migration that stopped after `git rm --cached`
- * leaves behind. Listed beside `buildStateJsonTracked` so both read the one pathspec list. A listing git cannot answer is empty.
+ * Publish paths whose removal from the index is staged (#5505): what a migration that stopped after
+ * `git rm --cached` leaves behind. Listed beside `buildStateJsonTracked` so both read the one
+ * pathspec list. A listing git cannot answer is empty.
  */
 function listStagedStateJsonRemovals(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): string[] {
   try {

@@ -1229,13 +1229,15 @@ describe('state contract — write mechanics', () => {
 });
 
 // ─── 14b. Exclude and untrack branches with git faked (#5505) ─────────────────
-// The real-git band lives in tests/state-contract.test.cjs, which the Stryker shard excludes. These cases
-// answer every git call from a table instead of spawning, so the shard still kills mutants in the new branches.
+// The real-git band lives in tests/state-contract.test.cjs, which the Stryker shard excludes. These
+// cases answer every git call from a table instead of spawning, so the shard still kills mutants in
+// the new branches.
 
 describe('state contract — exclude and untrack branches, git faked (#5505)', () => {
-  // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add` the exit statuses of
-  // `git rm` and `git add`, `removed` the NUL-separated staged removals, `show` the status of `git show :<rule file>`
-  // and `ruleDiff` the `git diff` text of that rule file (status 0).
+  // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add`
+  // the exit statuses of `git rm` and `git add`, `removed` the NUL-separated staged removals,
+  // `show` the status of `git show :<rule file>` and `ruleDiff` the `git diff` text of that rule
+  // file (status 0).
   const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', show = 1, ruleDiff = null, config, excludeName = 'exclude' } = {}) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
@@ -1257,13 +1259,15 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', excludeName) };
   };
   const ruleFile = (tmpDir) => path.join(planningDirOf(tmpDir), '.gitignore');
-  // Captured from real git: `git diff --no-color --no-ext-diff --no-textconv --text -U0 -- .planning/.gitignore` after
-  // appending one line (`/state.json`) and two lines (`/state.json`, `mine/`) to a committed `scratch/` rule file.
+  // Captured from real git: `git diff --no-color --no-ext-diff --no-textconv --text -U0 --
+  // .planning/.gitignore` after appending one line (`/state.json`) and two lines (`/state.json`,
+  // `mine/`) to a committed `scratch/` rule file.
   const ONE_APPEND = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..5ee0a4a 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2 @@ scratch/\n+/state.json\n';
   const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
 
-  // This file stays spawn-free, so git's own answer on the entry is asserted in tests/state-contract.test.cjs
-  // (`writesTheRepoExcludeFile`). Here the entry goes where git said, not where a hand-built path would put it.
+  // This file stays spawn-free, so git's own answer on the entry is asserted in
+  // tests/state-contract.test.cjs (`writesTheRepoExcludeFile`). Here the entry goes where git said,
+  // not where a hand-built path would put it.
   test('writesTheExcludeFileGitNamed', (t) => {
     const { tmpDir, exclude } = fakeRepo(t, { excludeName: 'named-by-git' });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
@@ -1275,7 +1279,8 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     const { tmpDir, calls, exclude } = fakeRepo(t, { config: { commit_docs: false } });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     assert.ok(!fs.existsSync(exclude));
-    // The exclude and untrack machinery asks git nothing; the smart-entry classifier's own read-only probes (`status`, `log`, `rev-parse --is-inside-work-tree`) are not its.
+    // The exclude and untrack machinery asks git nothing; the smart-entry classifier's own
+    // read-only probes (`status`, `log`, `rev-parse --is-inside-work-tree`) are not its.
     assert.ok(!calls.some((args) => args[0] === 'ls-files' || args.includes('--git-path')));
   });
 
@@ -1296,7 +1301,8 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
       ['--literal-pathspecs', 'reset', '-q', '--', '.planning/state.json']);
   });
 
-  // A staged removal whose rule file holds our line and nothing else is a migration an index.lock stopped halfway.
+  // A staged removal whose rule file holds our line and nothing else is a migration an index.lock
+  // stopped halfway.
   test('aStagedRemovalWithOurRuleFileIsFinishedWhateverTheTrackedListingSays', (t) => {
     const { tmpDir, calls } = fakeRepo(t, { removed: '.planning/state.json\0' });
     fs.writeFileSync(ruleFile(tmpDir), '/state.json\n');
@@ -1331,7 +1337,8 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     assert.strictEqual(fs.readFileSync(ruleFile(tmpDir), 'utf8'), 'scratch/\n');
   });
 
-  // A tracked rule file is judged by its diff against the index: one added `/state.json` line is ours.
+  // A tracked rule file is judged by its diff against the index: one added `/state.json` line is
+  // ours.
   test('aTrackedRuleFileWhoseOnlyChangeIsOurLineLetsTheCopyMigrate', (t) => {
     const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: ONE_APPEND });
     fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
@@ -1578,7 +1585,8 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
   });
 });
 
-// Whatever the publisher writes, isStateJsonPublishPath must recognise (W034 and `commit --files` rely on it).
+// Whatever the publisher writes, isStateJsonPublishPath must recognise (W034 and `commit --files`
+// rely on it).
 describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
   const scopes = {
     none: {},

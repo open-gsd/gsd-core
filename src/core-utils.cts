@@ -592,13 +592,15 @@ const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJE
  */
 const STATE_JSON_SCOPES = [false, true].flatMap((project) =>
   [false, true].map((workstream) => {
-    // the directory comes from `planningDir`, the owner of the layout, with `*` standing in for each segment
+    // the directory comes from `planningDir`, the owner of the layout, with `*` standing in for
+    // each segment
     const glob = `${toPosixPath(planningWorkspace.planningDir('.', workstream ? '*' : null, project ? '*' : null))}/state.json`;
     return {
       project,
       workstream,
       pathspec: `:(glob)${glob}`,
-      // the committed rule file beside it (`ignoreInTree`), which the migration stages and `cmdCommit` carries
+      // the committed rule file beside it (`ignoreInTree`), which the migration stages and
+      // `cmdCommit` carries
       ignorePathspec: `:(glob)${glob.replace(/state\.json$/, '.gitignore')}`,
       matcher: new RegExp(`^${escapeRegex(glob).replace(/\\\*/g, '[^/]+')}$`),
     };
@@ -618,8 +620,9 @@ function isStateJsonPublishPath(cwd: string, rel: string): boolean {
   if (!scope) return false;
   if (!scope.project) return true;
   const project = posix.split('/')[1];
-  // `.planning/workstreams/state.json` and `.planning/phases/state.json` sit in directories GSD itself owns: never a project
-  // (their own `workstreams`/`phases` child would otherwise make them look like one)
+  // `.planning/workstreams/state.json` and `.planning/phases/state.json` sit in directories GSD
+  // itself owns: never a project (their own `workstreams`/`phases` child would otherwise make them
+  // look like one)
   if (!scope.workstream && (project === 'workstreams' || project === 'phases')) return false;
   return PLANNING_PROJECT_MARKERS.some((x) =>
     fs.existsSync(path.join(cwd, '.planning', project, x)));
@@ -627,7 +630,8 @@ function isStateJsonPublishPath(cwd: string, rel: string): boolean {
 
 /**
  * True when `rel` is the committed rule file (`ignoreInTree`) that sits beside a publish path's
- * `state.json`: the `.gitignore` the migration stages. `.planning/<dir>/.gitignore` of a non-project dir is not one.
+ * `state.json`: the `.gitignore` the migration stages. `.planning/<dir>/.gitignore` of a
+ * non-project dir is not one.
  */
 function isStateJsonRuleFile(cwd: string, rel: string): boolean {
   const posix = toPosixPath(rel);

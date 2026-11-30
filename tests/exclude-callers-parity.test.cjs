@@ -136,7 +136,8 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     assert.ok(isIgnored(sub, '.planning/state.json'));
   });
 
-  // The exclude file is opened the way the committed `.gitignore` is (#5505 review): a symlink is refused, so no caller writes through it.
+  // The exclude file is opened the way the committed `.gitignore` is (#5505 review): a symlink is
+  // refused, so no caller writes through it.
   test('aSymlinkedExcludeFileIsLeftAloneByEveryCaller', (t) => {
     const tmpDir = createTempGitProject();
     const outside = createTempGitProject();
@@ -162,7 +163,9 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     assert.ok(isIgnored(tmpDir, '.planning/state.json'));
   });
 
-  // The committed rule writer opens `.gitignore` the way the exclude writer opens its file: a symlink is refused (the new-project command and the migration reach it through the same function).
+  // The committed rule writer opens `.gitignore` the way the exclude writer opens its file: a
+  // symlink is refused (the new-project command and the migration reach it through the same
+  // function).
   test('ignoreInTreeNeverWritesThroughASymlinkedGitignore', (t) => {
     const dir = createTempGitProject();
     const outside = createTempGitProject();
