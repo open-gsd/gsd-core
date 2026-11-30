@@ -83,3 +83,7 @@ Written 2026-11-30 and amends the 2026-11-11 amendment. The first two items answ
 - A record keeps a future-dated line, and the sweep keeps a file that holds one, so a clock that steps back drops nothing.
 - An `init` without the flag writes no entry. Where the guard applies, its sweep can still remove a carry file that holds no readable line newer than 7 days. This narrows "never clears one" in Decision 1 and "clears no entry" in its Consequences.
 - [#5857](https://github.com/open-gsd/gsd-core/issues/5857) is closed: `ensureToolOwnedGsdDir` opens an existing `.gsd/.gitignore` with `O_NONBLOCK`. This replaces the last sentence of Decision 5.
+
+## Amendment (2026-11-30): quota recovery renews the escalation record
+
+Written 2026-11-30, by decision of the PR author. A provider backoff of 10 minutes or more outlasts the record of Decision 3. The quota recovery step (`gsd-core/references/execute-phase-quota-recovery.md`) therefore runs its `resolve-execution` command again after the backoff sleep, before the re-dispatch. The re-run adds no marker and no carry mechanism, and Decision 3 holds unchanged. This permits that one sentence of workflow prose, an exception to "Workflow prose is out of this enhancement's scope" in the 2026-11-11 amendment.
