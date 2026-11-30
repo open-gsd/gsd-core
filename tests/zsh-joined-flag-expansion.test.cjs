@@ -15,6 +15,7 @@
  *   2. the detector's own precision (what is and is not the hazardous shape)
  *   3. each fixed site, its shipped expansion executed under bash and zsh: argv is asserted, not prose
  *   4. a control showing the hazard is real (the joined shape is one word under zsh, two under bash)
+ *   plus the positional phase bind of the hook fences (#4030), run under both shells
  */
 
 const { describe, test } = require('node:test');
@@ -196,6 +197,8 @@ describe('each fixed site passes the flag and its value as two arguments under b
   });
 });
 
+// ─── the positional phase bind under bash and zsh (#4030) ─────────────────────
+
 describe('the positional phase bind of a hook fence yields the phase under bash and zsh (#4030)', () => {
   for (const shell of SHELLS) {
     test(`${shell}: the phase is the first positional argument, and nothing globs`, () => {
@@ -209,6 +212,7 @@ describe('the positional phase bind of a hook fence yields the phase under bash 
     });
   }
 });
+
 // ─── 5. /gsd-code-review --files under zsh, bash and a BSD userland (#6152) ───────────────────────────────────
 //
 // The `--files` list was split with `read -a` (bash-only: zsh `bad option: -a`) in a different fence from the Tier 1 block
