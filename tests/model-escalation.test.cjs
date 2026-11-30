@@ -14,21 +14,21 @@ test('property: a record counts for a dispatch iff either side has no session or
   }));
 });
 
-test('property: modelFamily maps any id carrying a catalog tier name as a token to that tier, and anything else to its lower-cased id', () => {
+test('property: modelFamily maps a claude- id or an exact alias to its tier, and anything else to its lower-cased id', () => {
   const { modelFamily } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const { CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-catalog.cjs');
   const tiers = fc.constantFrom(...CLAUDE_AGENT_ALIASES);
-  const pre = fc.constantFrom('', '-', '.', '_', ' ', '/', ':', '9-', 'claude-', 'anthropic/claude-', 'us.anthropic.claude-');
+  const claude = fc.constantFrom('claude-', 'anthropic/claude-', 'us.anthropic.claude-', 'claude-3-5-', 'claude-3-');
   const post = fc.constantFrom('', '-4-6', '-4-5-20250929', '@20250805', '4', '45', '.1', '_x', ' 2', '[1m]');
-  fc.assert(fc.property(tiers, pre, post, fc.boolean(), (tier, l, r, upper) => {
-    const name = `${l}${tier}${r}`;
-    return modelFamily(upper ? name.toUpperCase() : name) === tier;
-  }));
-  fc.assert(fc.property(tiers, fc.constantFrom('a', 'z', 'x'), fc.boolean(), (tier, ch, before) => {
-    const name = before ? `${ch}${tier}` : `${tier}${ch}`;
-    return modelFamily(name) === name;
-  }));
-  fc.assert(fc.property(fc.constantFrom('gpt-5', 'o3', 'gemini-2.5-pro', 'xopus', 'sonnetx', '9opus'), (id) => modelFamily(id) === id));
+  const folded = (name, upper) => modelFamily(upper ? name.toUpperCase() : name);
+  fc.assert(fc.property(tiers, claude, post, fc.boolean(), (tier, l, r, upper) => folded(`${l}${tier}${r}`, upper) === tier));
+  fc.assert(fc.property(tiers, fc.constantFrom('', '[1m]'), fc.boolean(), (tier, r, upper) => folded(`${tier}${r}`, upper) === tier));
+  // A tier name outside those two shapes is not that tier: `not-opus` and `opus-evil` keep their own id.
+  fc.assert(fc.property(tiers, fc.constantFrom('not-', 'x', 'xclaude-', 'claude-x-', 'claude'), fc.constantFrom('', '-evil', 'x'), (tier, l, r) =>
+    modelFamily(`${l}${tier}${r}`) === `${l}${tier}${r}`));
+  fc.assert(fc.property(tiers, fc.constantFrom('-evil', '-4-6', 'x', '[1m]x'), (tier, r) => modelFamily(`${tier}${r}`) === `${tier}${r}`));
+  fc.assert(fc.property(tiers, claude, (tier, l) => modelFamily(`${l}${tier}x`) === `${l}${tier}x`));
+  fc.assert(fc.property(fc.constantFrom('gpt-5', 'o3', 'gemini-2.5-pro'), (id) => modelFamily(id) === id));
 });
 
 test('property: writeEscalation leaves .gsd/.gitignore exactly as the one owner (ensureToolOwnedGsdDir) merges it, once; an absent file becomes *', (t) => {

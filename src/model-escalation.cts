@@ -100,11 +100,16 @@ export function sessionRoot(cwd: string): string {
   return root;
 }
 
-/** Compare at tier-alias level: `claude-sonnet-4-6` and `sonnet` are the same. Tier names are the catalog's CLAUDE_AGENT_ALIASES. */
-const FAMILY_RE = new RegExp(`(?:^|[^a-z0-9])(${[...CLAUDE_AGENT_ALIASES].map(escapeRegex).join('|')})(?:$|[^a-z])`);
+/**
+ * Compare at tier-alias level: `claude-sonnet-4-6` and `sonnet` are the same. Only an exact alias (with an optional
+ * `[..]` suffix) or a `claude-[digits-]<tier>` id names a tier; any other id is its own family. Tier names are the
+ * catalog's CLAUDE_AGENT_ALIASES.
+ */
+const TIERS = [...CLAUDE_AGENT_ALIASES].map(escapeRegex).join('|');
+const FAMILY_RES = [new RegExp(`^(${TIERS})(?:\\[[^\\]]*\\])?$`), new RegExp(`(?:^|[^a-z0-9])claude-(?:[0-9]+-)*(${TIERS})(?![a-z])`)];
 export function modelFamily(model: unknown): string {
   const s = String(model).toLowerCase();
-  return FAMILY_RE.exec(s)?.[1] ?? s;
+  return (FAMILY_RES[0].exec(s) ?? FAMILY_RES[1].exec(s))?.[1] ?? s;
 }
 
 /**

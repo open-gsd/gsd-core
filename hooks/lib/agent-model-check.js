@@ -1,11 +1,12 @@
 'use strict';
 // hooks/lib/agent-model-check.js — #5328: does the model a model-authored
 // Agent()/Task() call passes match the one GSD resolved for that agent?
-// Baseline: resolveModelInternal for the workstreams `init` used, recomputed at dispatch (ADR-5328 Decision 2): each
-// one an `init --ws` of this session recorded (docs/adr/5328-agent-model-guard-workstream-carry.md), and the one
-// GSD_WORKSTREAM or the stored pointer selects. A carry with an expired entry cannot establish the workstream: allow.
-// A fresh `resolve-execution --attempt N` record (gsd-core/bin/lib/model-escalation.cjs;
-// the same session when both sides know one) legitimises the escalated model.
+// The baseline is resolveModelInternal, recomputed at dispatch (docs/adr/5328-agent-model-guard.md, Decision 2).
+// It covers each workstream an `init --ws` of this session recorded (that ADR's workstream carry amendment) and
+// the one GSD_WORKSTREAM or the stored pointer selects. A carry that cannot be read, or that holds an expired
+// entry, cannot establish the workstream: allow.
+// A fresh `resolve-execution --attempt N` record (gsd-core/bin/lib/model-escalation.cjs; the same session when
+// both sides know one) legitimises the escalated model.
 // Never fails closed: any inability to verify is an allow.
 
 const { resolveSentinelRoot } = require('./isolation-sentinel.js');
@@ -16,22 +17,19 @@ const ALLOW = { action: 'allow' };
 // allowed before the runtime build seam and the built artifact load; a test pins the two equal.
 const GUARDED_TYPES = new Set(['gsd-executor', 'gsd-verifier', 'gsd-plan-checker', 'gsd-planner']);
 
-// An omitted model is denied too: no stock agent pins a model in its frontmatter, so the subagent
-// would inherit the orchestrator's model, which is the drift #5328 reports.
-// tool_input.model is model-authored and the expected model comes from repo config: both go through
-// sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach additionalContext. (No product name here: this file installs to every runtime, tests/install.test.cjs:723.)
 // `rawExpected` is every baseline's model (the recorded workstreams' and the unflagged one's): the text names each, so a
 // dispatch on the root workstream is not told to use another workstream's model.
 function verdict(esc, mode, type, rawPassed, rawExpected) {
   const sanitise = esc.sanitizeModelForMessage;
-  const passed = sanitise(rawPassed);
+  const passed = typeof rawPassed === 'string' ? sanitise(rawPassed) : '';
+  const none = typeof rawPassed === 'string' || rawPassed === undefined ? 'no model' : 'a non-string model';
   const models = [...new Set(rawExpected.map(sanitise))];
   const named = models.map((m) => `model="${m}"`).join(' or ');
   return {
     action: mode === 'deny' ? 'block' : 'warn',
     passed,
     expected: models.join(' or '),
-    reason: `Agent model guard: subagent_type="${type}" ${passed ? `was passed model="${passed}"` : 'was passed no model'}, ` +
+    reason: `Agent model guard: subagent_type="${type}" was passed ${passed ? `model="${passed}"` : none}, ` +
       `but GSD resolved ${named}. Pass ${models.length > 1 ? 'one of them' : 'it'} (or, when dynamic_routing escalates ` +
       `tiers or a quota --failure-class applies, run \`resolve-execution ${type} --attempt N\` first to escalate deliberately).`,
   };
@@ -97,7 +95,7 @@ function checkAgentModel(data, { clock } = {}) {
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
     const carried = store.peekInitWorkstream(root, session, now);
-    // A carry with an expired or unparseable entry: the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
+    // A carry that cannot be trusted (unreadable, or with an expired or unparseable entry): the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
     if (carried && carried.length === 0) return ALLOW;
     const expected = [];
     for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
@@ -108,12 +106,16 @@ function checkAgentModel(data, { clock } = {}) {
     }
     if (expected.length === 0) return ALLOW;
 
+    // An omitted model is denied too: no stock agent pins a model in its frontmatter, so the subagent
+    // would inherit the orchestrator's model, which is the drift #5328 reports.
+    // tool_input.model is model-authored and the expected model comes from repo config: verdict() passes both through
+    // sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach additionalContext. (No product name here: this file installs to every runtime, tests/install.test.cjs:723.)
     const passed = typeof toolInput.model === 'string' ? toolInput.model : '';
     if (passed && expected.some((m) => esc.modelFamily(m) === esc.modelFamily(passed))) return ALLOW;
     if (passed) {
       if (esc.escalationAllows(esc.readEscalation(root, type), passed, { now, session })) return ALLOW;
     }
-    return verdict(esc, mode, type, passed, expected);
+    return verdict(esc, mode, type, toolInput.model, expected);
   } catch {
     return ALLOW;
   }
