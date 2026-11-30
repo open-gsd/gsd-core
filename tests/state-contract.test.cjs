@@ -988,7 +988,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       assert.strictEqual(c.success, false, 'the CLI refuses the spelling with its own error');
       assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head, 'no commit was made');
       assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
-      assert.match(git(tmpDir, 'status', '--porcelain'), /^ M .*STATE\.md$/m, 'the edit stays uncommitted');
+      assert.strictEqual(git(tmpDir, 'diff', '--name-only'), `${rel}/STATE.md\n`, 'the edit stays uncommitted');
     });
   }
 

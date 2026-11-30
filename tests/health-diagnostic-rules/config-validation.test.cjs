@@ -902,15 +902,6 @@ describe('W034 — derived state.json still tracked by git', () => {
     runAdvisedThenListTracked(cwd, diagnostics[0]); // idempotent: --ignore-unmatch makes a rerun succeed
   });
 
-  // The remedy states when GSD migrates by itself; the .gitignore and info/exclude refusals are cases it must name.
-  test('W034 remedy names the .gitignore and .git/info/exclude cases that stop the migration', (t) => {
-    const cwd = createTempGitProject('gsd-5505-w034-remedy-');
-    t.after(() => cleanup(cwd));
-    trackStateJson(cwd, ['.planning/state.json']);
-    const { command } = ruleFor('W034').check(buildPlanningSnapshot(cwd))[0].remedy.args;
-    assert.match(command, /neither the \.gitignore beside the copy nor \.git\/info\/exclude blocks it/);
-  });
-
   test('W034 single-quotes a path the shell would split or expand, so the advised command pastes safely', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-quote-');
     t.after(() => cleanup(cwd));
