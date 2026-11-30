@@ -60,7 +60,8 @@ function assertModelGuardPinnedOff(dir) {
   assert.equal(runHook(dispatch, dir).stdout, '', 'the pinned config keeps the model guard silent');
   try {
     writeConfig(dir, JSON.stringify(unpinned));
-    assert.match(runHook(dispatch, dir).stdout, /additionalContext/, 'without the pin, a mismatched model warns');
+    const warned = JSON.parse(runHook(dispatch, dir).stdout || '{}');
+    assert.ok(warned.hookSpecificOutput?.additionalContext, 'without the pin, a mismatched model warns');
   } finally {
     writeConfig(dir, pinned);
   }
