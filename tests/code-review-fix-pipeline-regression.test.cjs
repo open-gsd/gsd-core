@@ -730,11 +730,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   test('lane-evidence-persist: a hostile review path with a block is stored as data under tmp', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
+    fs.mkdirSync(path.join(dir, 'gsd-review-lanes-abc123'));
     for (const arg of hostilePaths(probe).filter((a) => a !== '' && a !== '--json-errors')) {
       persistLaneEvidence(arg, 'abc123', 'auto', 'BLOCK', dir);
-      const file = laneStatePath(arg, dir);
-      assert.strictEqual(path.dirname(file), dir, JSON.stringify(arg));
-      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'abc123\nauto\nBLOCK', JSON.stringify(arg));
+      assert.strictEqual(path.dirname(laneStatePath(arg, dir)), dir, JSON.stringify(arg));
+      assert.strictEqual(readLaneEvidence(arg, dir), 'BLOCK', JSON.stringify(arg));
     }
     assert.strictEqual(fs.existsSync(probe), false, 'the review path was never shell-evaluated');
   });
