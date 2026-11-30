@@ -5246,8 +5246,9 @@ describe('gsd-secret-read-guard: strings re-interpreted by find, xargs and watch
 // abbreviated, and BSD's `-J`, `-R` and `-S` take one, so reading them otherwise took the shell for a value and let
 // its plain `cat .env` through. The replace string is found in a cluster (`-tI{}`), an abbreviation (`--rep`) and
 // BSD `-J` too, and the last one given wins. A sub-command that is itself a launcher (`watch`, `find`, `git -c`, a
-// nested xargs) is read as it is at the top level. Every block row exits 0 on `next` except `-I {}` and the
-// rows with no value after `-I`/`-J`, which pin the walk against a regression.
+// nested xargs) is read as it is at the top level. Every block row exits 0 on `next` except `-I {}`, `--max`, the
+// `-ia`/`-in` clusters, the rows with no value after `-I`/`-J` and the `find -exec`/`watch -x` launcher rows, which
+// pin the walk against a regression.
 describe('gsd-secret-read-guard: xargs options and launcher sub-commands (#6282)', () => {
   const OPTIONS = [
     "echo x | xargs -i sh -c 'cat .env'",
