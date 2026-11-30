@@ -1662,6 +1662,17 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     }
   });
 
+  test('a record and its sweep keep a future-dated carry entry', () => {
+    for (const ahead of [1, 30 * 24 * 60 * 60 * 1000]) {
+      createSessionScopedPointerAdapter(base, `${PREFIX}s1`).clear();
+      recordInitWorkstream(base, 's1', 'alpha', T + ahead);
+      recordInitWorkstream(base, 's2', 'gamma', T); // the sweep, with the clock stepped back
+      assert.equal(raw(`${PREFIX}s1`), `alpha ${T + ahead}`, `swept at ${ahead} ms ahead`);
+      recordInitWorkstream(base, 's1', 'beta', T); // the rewrite
+      assert.equal(raw(`${PREFIX}s1`), `alpha ${T + ahead}\nbeta ${T}`, `rewritten at ${ahead} ms ahead`);
+    }
+  });
+
   test('a carry keeps the newest E entries: E - 1, E and E + 1 records', () => {
     for (const n of [E - 1, E, E + 1]) {
       createSessionScopedPointerAdapter(base, `${PREFIX}s1`).clear();

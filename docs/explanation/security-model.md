@@ -322,7 +322,7 @@ establish the workstream `init` used: a session whose record cannot be read (a
 link, a non-regular, unreadable or oversized file) or holds an entry older than
 12 hours, and, where workstreams exist, a dispatch with no session id.
 Each `init` where the guard applies removes this project's record files
-that hold no readable entry from the last 7 days, an empty, unreadable or
+that hold no readable entry newer than 7 days, an empty, unreadable or
 oversized file included.
 The legitimate-escalation record
 `.gsd/model-escalation-<agent>.json` is unauthenticated, so any

@@ -520,7 +520,7 @@ function applyResolvedWorkstreamEnv(
 // #5328: the workstreams an `init --ws` of `session` used, kept session-scoped beside the pointer files as lines of
 // "<name> <written at, ms>" (names, never models) so the Agent model guard compares against what `init` reported.
 // A carry that cannot be read as one, or with an entry older than INIT_WORKSTREAM_MAX_AGE_MS, cannot establish the workstream (the guard allows);
-// `init` prunes a file with no readable entry from the last INIT_WORKSTREAM_PRUNE_AGE_MS. No session id: nothing is kept.
+// `init` prunes a file with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS. No session id: nothing is kept.
 /** Key prefix of an `init --ws` carry file: the writer and the sweep share it. */
 const INIT_WORKSTREAM_KEY_PREFIX = 'init-ws-';
 
@@ -532,7 +532,7 @@ function initWorkstreamKey(session: string | undefined): string | null {
 /** How long an `init --ws` entry counts: longer than one execute-phase run, yet it expires within a day; every `init --ws` of the same name restarts it. */
 const INIT_WORKSTREAM_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
-/** How long a carry file stays after its newest entry. Until then an expired entry reads as "the workstream cannot be established" (the guard allows), not as "no carry". */
+/** How long a carry file stays after its newest entry (a future-dated one included, so a clock step back drops nothing). Until then an expired entry reads as "the workstream cannot be established" (the guard allows), not as "no carry". */
 const INIT_WORKSTREAM_PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** A carry keeps the newest INIT_WORKSTREAM_MAX_ENTRIES entries. */
@@ -554,13 +554,15 @@ function parseInitWorkstream(raw: string | null): InitWorkstreamEntry[] {
 }
 
 const withinAge = (at: number, now: number, limit: number): boolean => now - at >= 0 && now - at < limit;
+/** Retention has no lower bound, unlike withinAge: the peek reads a future-dated entry as lapsed, and the file must stay for it to do so. */
+const retained = (at: number, now: number): boolean => now - at < INIT_WORKSTREAM_PRUNE_AGE_MS;
 
 /** The carry file's text, or null when it is missing, a link, not a regular file, unreadable or longer than INIT_WORKSTREAM_MAX_BYTES bytes: the bounded read (O_NONBLOCK, `fstat` on the opened descriptor, refusal on the size before any byte is read) is readBoundedRegularFile's, so a FIFO, a device or an oversized file planted at the path never blocks, streams or is loaded. */
 function readCarry(file: string): string | null {
   return readBoundedRegularFile(file, 'utf-8', INIT_WORKSTREAM_MAX_BYTES, true) ?? null;
 }
 
-/** Removes this project's carry files with no readable entry from the last INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort, one entry at a time). `init` calls it where the guard applies, so a session that never runs `init --ws` again still sweeps. */
+/** Removes this project's carry files with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort, one entry at a time). `init` calls it where the guard applies, so a session that never runs `init --ws` again still sweeps. */
 function pruneInitWorkstreams(cwd: string, now: number): void {
   try {
     const { dirPath } = getSessionScopedWorkstreamFile(cwd, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
@@ -568,7 +570,7 @@ function pruneInitWorkstreams(cwd: string, now: number): void {
       if (!f.startsWith(INIT_WORKSTREAM_KEY_PREFIX)) continue;
       const file = path.join(dirPath, f);
       try {
-        if (!parseInitWorkstream(readCarry(file)).some((e) => withinAge(e.at, now, INIT_WORKSTREAM_PRUNE_AGE_MS))) fs.rmSync(file, { force: true });
+        if (!parseInitWorkstream(readCarry(file)).some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
       } catch { /* an entry that cannot be removed does not stop the sweep */ }
     }
   } catch { /* pruning is cleanup only */ }
@@ -587,7 +589,7 @@ function recordInitWorkstream(cwd: string, session: string | undefined, name: st
   const lock = lockMod.acquireLock(path.join(scoped.dirPath, `.lock-${key}`), { waitForFresh: true });
   if (!lock) return false;
   try {
-    const kept = parseInitWorkstream(readCarry(scoped.filePath)).filter((e) => e.name !== value && recordable(e.name) && withinAge(e.at, now, INIT_WORKSTREAM_PRUNE_AGE_MS));
+    const kept = parseInitWorkstream(readCarry(scoped.filePath)).filter((e) => e.name !== value && recordable(e.name) && retained(e.at, now));
     kept.push({ name: value, at: now });
     adapter.write(kept.slice(-INIT_WORKSTREAM_MAX_ENTRIES).map((e) => `${e.name} ${e.at}`).join('\n'));
     return true;
