@@ -975,6 +975,13 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
+  test('commitFilesAssignedWithAnEqualsSignIsNotAFilesListAndStagesNothing', (t) => {
+    const { tmpDir, rel } = boundary(t);
+    editStateMd(tmpDir, rel);
+    const c = runGsdTools(['commit', 'docs: assigned', `--files=${rel}/STATE.md`], tmpDir);
+    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', c.output || c.error);
+  });
+
   test('commitFilesWithAnEmptyValueFailsClosedAndStagesNothing', (t) => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
