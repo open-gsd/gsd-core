@@ -1729,7 +1729,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   });
 
   test('property: after any sequence of records the carry is distinct, newest-last, at most E long and within B bytes', () => {
-    const fc = require('fast-check');
+    const fc = require('./helpers/fast-check-setup.cjs');
     const names = Array.from({ length: E + 4 }, (_, i) => `${i}`.padEnd(i % 2 ? N : 3, 'w')); // more names than E, long and short
     fc.assert(fc.property(fc.array(fc.constantFrom(...names), { minLength: 1, maxLength: 24 }), (seq) => {
       createSessionScopedPointerAdapter(base, `${PREFIX}s1`).clear();
