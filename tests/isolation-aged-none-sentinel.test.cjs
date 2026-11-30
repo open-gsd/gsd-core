@@ -34,6 +34,7 @@ const {
   AGED_NONE_MAX_MS,
   agedNoneGovernsDispatch,
 } = require('../hooks/lib/isolation-sentinel.js');
+const { assertModelGuardPinnedOff } = require('./helpers/agent-isolation-guard-fixtures.cjs');
 const guard = require('../hooks/gsd-agent-isolation-guard.js');
 const cursor = require('../hooks/gsd-cursor-subagent-start.js');
 
@@ -103,7 +104,7 @@ describe('an aged none keeps governing its phase in the Claude guard and the Cur
   after(() => { cleanup(project); });
 
   test('the pinned config switches the #5328 model guard off, so the verdicts below are the isolation ones', () => {
-    assert.equal(require('../gsd-core/bin/lib/model-escalation.cjs').guardApplies(project), false);
+    assertModelGuardPinnedOff(project);
   });
 
   const guardIsolation = (ageMs, phase) => guard.resolveIsolationState(project, { clock: clockAt(ageMs), dispatchIds: dispatchFor(phase) }).isolation;

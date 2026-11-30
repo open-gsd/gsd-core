@@ -6,6 +6,7 @@
  * One owner of the hook runner, the git-inited project fixture and the config writer.
  */
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -47,4 +48,22 @@ function writeConfig(dir, content) {
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), content);
 }
 
-module.exports = { HOOK_PATH, runHook, mkProject, writeConfig };
+/**
+ * #5328: a suite pins hooks.agent_model_guard off in `dir`, so its verdicts are the isolation ones.
+ * Control: the same wrong-model dispatch warns once the pin is gone.
+ */
+function assertModelGuardPinnedOff(dir) {
+  const pinned = fs.readFileSync(path.join(dir, '.planning', 'config.json'), 'utf8');
+  const unpinned = JSON.parse(pinned);
+  delete unpinned.hooks;
+  const dispatch = { hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: dir, tool_input: { subagent_type: 'gsd-executor', isolation: 'worktree', model: 'haiku' } };
+  assert.equal(runHook(dispatch, dir).stdout, '', 'the pinned config keeps the model guard silent');
+  try {
+    writeConfig(dir, JSON.stringify(unpinned));
+    assert.match(runHook(dispatch, dir).stdout, /additionalContext/, 'without the pin, a mismatched model warns');
+  } finally {
+    writeConfig(dir, pinned);
+  }
+}
+
+module.exports = { HOOK_PATH, runHook, mkProject, writeConfig, assertModelGuardPinnedOff };

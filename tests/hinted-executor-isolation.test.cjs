@@ -20,6 +20,7 @@ const { cleanup } = require('./helpers.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { SENTINEL_RELATIVE_PATH, SENTINEL_STALE_MS, AGED_NONE_MAX_MS, MAX_EXECUTOR_TYPES, MAX_SCANNED_RECORDS, MAX_SCANNED_DIR_ENTRIES, CLOCK_SKEW_MS, SENTINEL_MAX_BYTES, GSD_ROLE_NAMES, isGsdRoleName, hasJsonSuffix, displayAgentName, isValidExecutorType, readSentinel, extractDispatchIdentifiers, isExecutorDispatch, keyedSentinelPath, phaseSentinelPath } = require('../hooks/lib/isolation-sentinel.js');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
+const { assertModelGuardPinnedOff } = require('./helpers/agent-isolation-guard-fixtures.cjs');
 const guard = require('../hooks/gsd-agent-isolation-guard.js');
 const cursor = require('../hooks/gsd-cursor-subagent-start.js');
 
@@ -102,7 +103,7 @@ describe('isolation guards check the executor the dispatch record names', () => 
   });
 
   test('the pinned config switches the #5328 model guard off, so the verdicts below are the isolation ones', () => {
-    assert.equal(require('../gsd-core/bin/lib/model-escalation.cjs').guardApplies(project), false);
+    assertModelGuardPinnedOff(project);
   });
 
   test('a non-executor agent is not guarded', () => {

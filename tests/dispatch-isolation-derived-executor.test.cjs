@@ -20,6 +20,7 @@ const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts
 const { runNode, runGit, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
 const { SENTINEL_RELATIVE_PATH, SENTINEL_MAX_BYTES, readSentinel } = require('../hooks/lib/isolation-sentinel.js');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
+const { assertModelGuardPinnedOff } = require('./helpers/agent-isolation-guard-fixtures.cjs');
 const guard = require('../hooks/gsd-agent-isolation-guard.js');
 const cursor = require('../hooks/gsd-cursor-subagent-start.js');
 
@@ -60,7 +61,7 @@ describe('#6213 dispatch-isolation derives the recorded executor from the plan',
 
   test('the pinned config switches the #5328 model guard off, so the verdicts below are the isolation ones', () => {
     setConfig({});
-    assert.equal(require('../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root), false);
+    assertModelGuardPinnedOff(root);
   });
 
   function writePlan(planNumber, hintLine) {
