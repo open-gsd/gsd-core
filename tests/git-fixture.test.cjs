@@ -431,10 +431,10 @@ describe('interceptGit', () => {
     const calls = [];
     const mod = { spawnSync: (cmd) => { calls.push(cmd); return 'real-spawn'; }, execFileSync: (cmd) => { calls.push(cmd); return 'real-exec'; } };
     interceptGit(t, () => fakeGit('faked'), mod);
-    assert.equal(mod.spawnSync('git', []).stdout, 'faked');
-    assert.equal(mod.execFileSync('git', []), 'faked');
-    assert.equal(mod.spawnSync('node', []), 'real-spawn');
-    assert.equal(mod.execFileSync('node', []), 'real-exec');
+    assert.equal(mod.spawnSync('git', [], SPAWN_OPTS).stdout, 'faked');
+    assert.equal(mod.execFileSync('git', [], SPAWN_OPTS), 'faked');
+    assert.equal(mod.spawnSync('node', [], SPAWN_OPTS), 'real-spawn');
+    assert.equal(mod.execFileSync('node', [], SPAWN_OPTS), 'real-exec');
     assert.deepEqual(calls, ['node', 'node']);
   });
 
