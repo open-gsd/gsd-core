@@ -148,13 +148,13 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('a non-string model is named as such in the mismatch text', (t) => {
     setup(t, { ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } });
-    const reasonFor = (model) => {
+    const nonString = /was passed a non-string model,/;
+    const none = /was passed no model,/;
+    for (const [model, text] of [[5, nonString], [null, nonString], [[], nonString], [undefined, none], ['', none]]) {
       const got = evaluate({ ...dispatch('gsd-planner'), tool_input: { subagent_type: 'gsd-planner', ...(model === undefined ? {} : { model }) } });
       assert.equal(got.action, 'block', JSON.stringify(model));
-      return got.reason;
-    };
-    for (const model of [5, null, []]) assert.match(reasonFor(model), /was passed a non-string model,/, JSON.stringify(model));
-    for (const model of [undefined, '']) assert.match(reasonFor(model), /was passed no model,/, JSON.stringify(model));
+      assert.match(got.reason, text, JSON.stringify(model));
+    }
   });
 
   test('resolve-execution --attempt 1 records the escalated model; guard allows it only for that agent', (t) => {
