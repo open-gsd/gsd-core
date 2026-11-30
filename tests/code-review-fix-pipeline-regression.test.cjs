@@ -541,13 +541,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false\n${stepFence(REVIEW, 'commit_review')}`);
       // the re-review overwrites REVIEW.md; the lane finding must survive in the state
       fs.writeFileSync(sb.review, '---\nstatus: clean\n---\n');
-      const out = bash([
+      const [blockOut, withBlock, withoutBlock] = printed(bash([
         `${envOf(sb)}`, fixPath, readSnippet(), 'BLOCK_OUT="$EXTERNAL_EVIDENCE_BLOCK"',
         `REVIEW_DEPTH=standard; WITH_BLOCK="${tpl}"`,
         `EXTERNAL_EVIDENCE_BLOCK=''; WITHOUT_BLOCK="${tpl}"`,
-        PRINT_VARS('BLOCK_OUT', 'WITH_BLOCK', 'WITHOUT_BLOCK')].join('\n'));
-      assert.strictEqual(out.exitCode, 0, 'the re-review prompt assembles from the read-back block');
-      const [blockOut, withBlock, withoutBlock] = JSON.parse(out.stdout);
+        PRINT_VARS('BLOCK_OUT', 'WITH_BLOCK', 'WITHOUT_BLOCK')].join('\n')));
       assert.strictEqual(readLaneEvidence(sb.review, sb.tmp), block, 'the persisted state holds the exact block');
       assert.strictEqual(blockOut, shellBlock(block), 'the re-review reads back the persisted block');
       assert.notStrictEqual(withBlock, withoutBlock, 'the block reaches the re-review prompt');
