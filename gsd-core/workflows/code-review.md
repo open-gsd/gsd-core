@@ -947,13 +947,15 @@ fi
 # REVIEW.md keeps the state and the lane dir for code-review-fix.md's re-reviews, which remove
 # both when the loop ends. Otherwise both go now. A persist that failed to read the block left a
 # `once` state naming the dir, so this clear removes that dir too. A persist whose state write
-# failed left no state, so the dir goes by its own removal. Any other run persisted nothing and
-# keeps the single removal it always had (no-op when no lane was dispatched); it never touches
-# another run's persisted state.
+# failed left no state for the loop to read, so the dir goes by its own removal, valid REVIEW.md
+# or not. Any other run persisted nothing and keeps the single removal it always had (no-op when
+# no lane was dispatched); it never touches another run's persisted state.
 if [ "${FIX_AUTO:-}" = "true" ]; then
   KEEP_AUTO=""; [ "$HAS_STATUS" = "valid" ] && KEEP_AUTO="--keep-auto"
   gsd_run lane-evidence-clear "$REVIEW_PATH" $KEEP_AUTO || true
-  if [ -z "$KEEP_AUTO" ] && [ -n "${LANE_RUN_DIR:-}" ]; then rm -rf "$LANE_RUN_DIR"; fi
+  if [ -n "${LANE_RUN_DIR:-}" ] && { [ -z "$KEEP_AUTO" ] || [ -z "$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)" ]; }; then
+    rm -rf "$LANE_RUN_DIR"
+  fi
 elif [ -n "${LANE_RUN_DIR:-}" ]; then
   rm -rf "$LANE_RUN_DIR"
 fi
