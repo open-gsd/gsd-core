@@ -1,0 +1,118 @@
+'use strict';
+
+/**
+ * Cases of the Agent model check (#5328) that need a real process: the hook's stdin and exit code, a read that a named
+ * pipe or a device could block (bounded from outside), and git's own answer on what is ignored. The in-process cases are
+ * in tests/agent-model-check.test.cjs.
+ */
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { runHook: runHookSeam, runGit } = require('./helpers/process-seam.cjs');
+const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runGsdTools, isolateGitConfigEnv } = require('./helpers.cjs');
+const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
+const {
+  runHook, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
+} = require('./helpers/agent-isolation-guard-fixtures.cjs');
+
+describe('agent-model-check.js: #5328 — cases that need a real process', () => {
+  const { escalationFile } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const WIN32 = process.platform === 'win32';
+  const WORKTREE = { isolation: 'worktree' };
+  const succeeded = (r) => assert.ok(r.success, r.error);
+  const escalate = (project, env = PINNED) =>
+    runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, env);
+
+  // Claude Code sets CLAUDE_CODE_SESSION_ID in Bash tool subprocesses to the hook JSON's session_id
+  // (Claude Code environment-variables reference, CLAUDE_CODE_SESSION_ID); this pins GSD's side of that equality.
+  test('hook process (stdin session_id): a session-less record is honoured, a record for session X only for X', (t) => {
+    const project = modelProject(t);
+    succeeded(escalate(project, { ...PINNED, CLAUDE_CODE_SESSION_ID: 'sess-x' }));
+    const warned = (session_id) => {
+      const r = runHook({ ...agentDispatch(project, 'gsd-executor', 'opus', WORKTREE), session_id }, project, PINNED);
+      assert.equal(r.status, 0, r.stderr);
+      const out = r.stdout.trim() ? parsedObject(r.stdout) : undefined;
+      const ctx = out?.hookSpecificOutput?.additionalContext;
+      return typeof ctx === 'string' && ctx.length > 0;
+    };
+    assert.equal(warned('sess-x'), false);
+    assert.equal(warned('sess-y'), true);
+    succeeded(escalate(project, { ...PINNED, CLAUDE_CODE_SESSION_ID: '' }));
+    assert.equal(warned('sess-x'), false, 'a session-less record is honoured');
+    assert.equal(warned(undefined), false);
+  });
+
+  test('a FIFO escalation record is refused without hanging (hook child process bounds the named-pipe read)', { skip: WIN32 }, (t) => {
+    const project = modelProject(t);
+    fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
+    const made = runHookSeam(escalationFile(project, 'gsd-executor'), [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+    if (made.exitCode !== 0) return t.skip('mkfifo unavailable');
+    const hook = () => runHook(agentDispatch(project, 'gsd-executor', 'opus', WORKTREE), project, PINNED);
+    const refused = hook();
+    assert.equal(refused.status, 0, refused.stderr);
+    const out = parsedObject(refused.stdout);
+    assert.equal(out.hookSpecificOutput.hookEventName, 'PreToolUse', 'the hook warns');
+    fs.unlinkSync(escalationFile(project, 'gsd-executor'));
+    plantEscalation(project, 'gsd-executor', { model: 'opus', written_at: PIN });
+    const honoured = hook();
+    assert.equal(honoured.status, 0, honoured.stderr);
+    assert.equal(honoured.stdout.trim(), '', 'positive control: a regular file is honoured');
+  });
+
+  test('a non-regular config.json fails open without an unbounded read (hook child process bounds the device read)', { skip: WIN32 || !fs.existsSync('/dev/zero') }, (t) => {
+    const project = modelProject(t);
+    const config = path.join(project, '.planning', 'config.json');
+    fs.unlinkSync(config);
+    fs.symlinkSync('/dev/zero', config);
+    const hook = () => runHook(agentDispatch(project, 'gsd-planner', 'sonnet'), project, PINNED);
+    const failedOpen = hook();
+    assert.equal(failedOpen.status, 0, failedOpen.stderr);
+    assert.equal(failedOpen.stdout.trim(), '', 'no warning from an unreadable config');
+    fs.unlinkSync(config);
+    writeConfig(project, JSON.stringify(ISSUE_CONFIG));
+    const warned = hook();
+    assert.equal(warned.status, 0, warned.stderr);
+    assert.equal(parsedObject(warned.stdout).hookSpecificOutput.hookEventName, 'PreToolUse',
+      'positive control: a regular config warns');
+  });
+
+  test('both .gsd/.gitignore writers: git ignores the dispatch sentinel and the escalation record whichever writes first', (t) => {
+    t.after(isolateGitConfigEnv());
+    for (const order of [['sentinel', 'escalation'], ['escalation', 'sentinel']]) {
+      for (const pre of [null, '# user\n/notes\n', '*\n', '']) {
+        const project = modelProject(t);
+        if (pre !== null) {
+          fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
+          fs.writeFileSync(path.join(project, '.gsd', '.gitignore'), pre);
+        }
+        for (const w of order) {
+          const r = w === 'sentinel'
+            ? runGsdTools(['record-dispatch-isolation', '--isolation', 'harness-worktree'], project)
+            : escalate(project);
+          assert.ok(r.success, `${w}: ${r.error}`);
+        }
+        for (const f of ['dispatch-isolation-sentinel.json', 'model-escalation-gsd-executor.json', '.gitignore', '.gitignore.tmp-1-ab']) {
+          if (!f.startsWith('.gitignore')) assert.equal(fs.existsSync(path.join(project, '.gsd', f)), true, f);
+          const ci = runGit(['check-ignore', '-q', path.join('.gsd', f)], { cwd: project, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+          assert.equal(ci.exitCode, 0, `${order.join(' then ')}, pre ${JSON.stringify(pre)}: ${f} is ignored`);
+        }
+      }
+    }
+  });
+
+  test('hook process exit codes: warn exits 0 with additionalContext; deny exits 2', (t) => {
+    const project = modelProject(t);
+    const w = runHook(agentDispatch(project, 'gsd-planner', 'sonnet'), project);
+    assert.equal(w.status, 0, w.stderr);
+    const out = parsedObject(w.stdout);
+    assert.equal(out.hookSpecificOutput?.hookEventName, 'PreToolUse', w.stdout);
+    assert.equal(typeof out.hookSpecificOutput?.additionalContext, 'string', w.stdout);
+    writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
+    const d = runHook(agentDispatch(project, 'gsd-planner', 'sonnet'), project);
+    assert.equal(d.status, 2, d.stderr);
+    assert.equal(parsedObject(d.stdout).reason_code, REASON_CODE.AGENT_MODEL_MISMATCH, d.stdout);
+  });
+});

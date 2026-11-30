@@ -17,31 +17,24 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { runHook: runHookSeam, runGit, runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, runGsdTools, cleanup, TOOLS_PATH, saveSessionEnv, clearSessionEnv, restoreSessionEnv } = require('./helpers.cjs');
 const { REASON_CODE, REASON_INTERPOLATION_MAX_LEN } = require('../hooks/lib/isolation-deny-reason.js');
-const { runHook, mkProject, writeConfig } = require('./helpers/agent-isolation-guard-fixtures.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const {
+  mkProject, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
+} = require('./helpers/agent-isolation-guard-fixtures.cjs');
+const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () => {
   const guardModule = require('../hooks/gsd-agent-isolation-guard.js');
-  const { ESCALATION_WINDOW_MS, ESCALATION_SKEW_MS, escalationFile, sessionRoot, formatNotWritten, formatNotRecorded, writeEscalation } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const { ESCALATION_WINDOW_MS, ESCALATION_SKEW_MS, escalationFile, sessionRoot, writeEscalation } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const WIN32 = process.platform === 'win32';
-  const stderrLines = (stderr) => stderr.split('\n');
   // A runGsdTools result that must have succeeded, its error text in the failure.
   const succeeded = (r) => {
     assert.ok(r.success, r.error);
     return r;
-  };
-  // Parse process output; a failure shows the raw text, not an opaque SyntaxError or TypeError
-  // (RULESET.TESTS.diagnostics).
-  const parsedObject = (text) => {
-    const shown = text.slice(0, 200);
-    let value;
-    try { value = JSON.parse(text); } catch { assert.fail(`not JSON: ${shown}`); }
-    assert.ok(value !== null && typeof value === 'object', `not a JSON object: ${shown}`);
-    return value;
   };
   // The reason the owner (sessionRoot) gives when a CLI run in `cwd` names the project `root`.
   const rootMismatch = (t, root, cwd) => {
@@ -57,19 +50,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     t.after(() => cleanup(home));
     return isolatedEnv({ home, override: { ...PINNED, ...override } });
   };
-  // adaptive + dynamic_routing: executor/verifier resolve sonnet at first
-  // spawn (opus on attempt 1), plan-checker is pinned sonnet, planner opus.
-  const ISSUE_CONFIG = {
-    runtime: 'claude',
-    model_profile: 'adaptive',
-    model_overrides: { 'gsd-plan-checker': 'sonnet' },
-    dynamic_routing: {
-      enabled: true,
-      tier_models: { light: 'haiku', standard: 'sonnet', heavy: 'opus' },
-      escalate_on_failure: true,
-      max_escalations: 1,
-    },
-  };
   const WORKTREE = { isolation: 'worktree' };
   let project;
   let savedGsdRuntime;
@@ -83,15 +63,8 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     else process.env.GSD_RUNTIME = savedGsdRuntime;
   });
 
-  function setup(t, config = ISSUE_CONFIG) {
-    const dir = mkProject('gsd-aig-model-');
-    project = dir;
-    writeConfig(dir, JSON.stringify(config));
-    t.after(() => cleanup(dir));
-    return dir;
-  }
-  const dispatch = (subagent_type, model, extra = {}) =>
-    ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: project, tool_input: { subagent_type, ...(model ? { model } : {}), ...extra } });
+  const setup = (t, config) => (project = modelProject(t, config));
+  const dispatch = (subagent_type, model, extra) => agentDispatch(project, subagent_type, model, extra);
   const recorded = () => fs.existsSync(escalationFile(project, 'gsd-executor'));
   const recordOf = () =>
     parsedObject(fs.readFileSync(escalationFile(project, 'gsd-executor'), 'utf8'));
@@ -99,16 +72,8 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], cwd, env);
   const executorAt = (ms) =>
     evaluate(dispatch('gsd-executor', 'opus', WORKTREE), { now: () => ms }).action;
-  const plantEscalation = (root, agent, rec) => {
-    fs.mkdirSync(path.join(root, '.gsd'), { recursive: true });
-    fs.writeFileSync(escalationFile(root, agent), typeof rec === 'string' ? rec : JSON.stringify(rec));
-  };
   const evaluate = (payload, clock) => guardModule.evaluateDispatch(payload, { clock: clock || { now: () => PIN } });
   const dispatchVerdict = (m) => evaluate(dispatch('gsd-planner', m));
-  // RULESET.TESTS.clock-seam: subprocesses stamp records at PIN (GSD_TEST_MODE + GSD_NOW_MS pin realClock)
-  // and the check evaluates at PIN, so no test depends on the wall clock.
-  const PIN = 1_700_000_000_000;
-  const PINNED = { GSD_TEST_MODE: '1', GSD_NOW_MS: String(PIN) };
   const atPin = { now: () => PIN };
 
   test('parsedObject returns an object; any other output fails with its raw text', () => {
@@ -146,7 +111,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'warn', 'control: Agent');
   });
 
-  test('a non-string model is named as such in the mismatch text', (t) => {
+  test('the verdict\'s passedKind tells a non-string model from no model', (t) => {
     setup(t, { ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } });
     for (const [model, kind] of [[5, 'non-string'], [null, 'non-string'], [[], 'non-string'], [undefined, 'none'], ['', 'none'], ['sonnet', 'model']]) {
       const got = evaluate({ ...dispatch('gsd-planner'), tool_input: { subagent_type: 'gsd-planner', ...(model === undefined ? {} : { model }) } });
@@ -247,9 +212,16 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('GSD_RUNTIME outranks config.runtime: one runtime chain decides whether the guard runs', (t) => {
     setup(t, { ...ISSUE_CONFIG, runtime: 'codex' });
-    process.env.GSD_RUNTIME = 'claude';
-    t.after(() => { delete process.env.GSD_RUNTIME; });
+    setEnvForTest(t, { GSD_RUNTIME: 'claude' });
     assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'warn');
+  });
+
+  test('a plugin-namespaced agent type is checked and escalated under its bare name', (t) => {
+    setup(t);
+    assert.equal(evaluate(dispatch('gsd-core:gsd-planner', 'sonnet')).action, 'warn');
+    assert.equal(evaluate(dispatch('gsd-core:gsd-planner', 'opus')).action, 'allow');
+    plantEscalation(project, 'gsd-planner', { model: 'sonnet', written_at: PIN });
+    assert.equal(evaluate(dispatch('gsd-core:gsd-planner', 'sonnet'), atPin).action, 'allow');
   });
 
   test('isolation block wins over a model mismatch', (t) => {
@@ -268,19 +240,12 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(dispatch('gsd-planner', 'opus')).action, 'allow');
   });
 
-  // Set (or, with undefined, clear) GSD_WORKSTREAM for one test; the runner's value comes back after it.
-  function pinWorkstreamEnv(t, value) {
-    const ambient = process.env.GSD_WORKSTREAM;
-    if (value === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = value;
-    t.after(() => { if (ambient === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = ambient; });
-  }
-
   function setupWorkstream(t, rootConfig, wsConfig) {
     setup(t, rootConfig);
     const dir = path.join(project, '.planning', 'workstreams', 'alpha');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(wsConfig));
-    pinWorkstreamEnv(t, 'alpha');
+    setEnvForTest(t, { GSD_WORKSTREAM: 'alpha' });
   }
 
   test('workstream runtime decides the native-alias gate, like the expected-model path', (t) => {
@@ -325,21 +290,28 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(recordOf().model, 'gpt-5');
   });
 
-  // runGsdTools drops stderr on success, so these spawn the CLI directly from a directory other than the project (--cwd names the project).
+  // The two guard warnings go to stderr through the owner's formatters: these tests read the formatter call (its reason
+  // and value), not the rendered text. --cwd names the project from a directory other than it.
+  const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const escalateFrom = (t, cwd, from, agent = 'gsd-executor') => {
+    const r = runGsdTools(['resolve-execution', agent, '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', cwd], from, childEnv(t));
+    assert.ok(r.success, r.error);
+    return parsedObject(r.output);
+  };
   test('resolve-execution prints no guard warning where the guard does not apply, and one where it applies but the root differs', (t) => {
     const escalating = { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, provider_escalation: ['gpt-5'] } };
     const elsewhere = createTempDir('gsd-aig-elsewhere-');
     t.after(() => cleanup(elsewhere));
-    const env = childEnv(t);
-    // other stderr lines (a global-defaults warning) may appear, so look for the exact line
+    const warning = t.mock.method(esc, 'formatNotWritten');
     const warns = (agent) => {
-      const r = runNode([TOOLS_PATH, 'resolve-execution', agent, '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', project], { cwd: elsewhere, env, timeoutMs: PROBE_TIMEOUT_MS });
-      assert.equal(r.exitCode, 0, r.stderr);
-      assert.equal(parsedObject(r.stdout).model, 'gpt-5', 'the escalation itself proceeds');
-      return stderrLines(r.stderr).includes(mismatch);
+      warning.mock.resetCalls();
+      assert.equal(escalateFrom(t, project, elsewhere, agent).model, 'gpt-5', 'the escalation itself proceeds');
+      if (warning.mock.callCount() === 0) return false;
+      assert.deepEqual(warning.mock.calls.map((c) => c.arguments), [[mismatch, 'gpt-5']]);
+      return true;
     };
     setup(t, escalating);
-    const mismatch = formatNotWritten(rootMismatch(t, project, elsewhere), 'gpt-5');
+    const mismatch = rootMismatch(t, project, elsewhere);
     assert.equal(warns('gsd-executor'), true, 'positive control: a guarded type with the guard on warns when the root differs');
     assert.equal(warns('gsd-debugger'), false, 'an agent type the hook never checks');
     assert.equal(warns('x/../../escape'), false, 'a traversal-shaped agent type: the CLI guard returns before the record is tried');
@@ -354,11 +326,13 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const elsewhere = createTempDir('gsd-aig-hostile-');
     t.after(() => cleanup(elsewhere));
     setup(t, { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, provider_escalation: [hostile] } });
-    const r = runNode([TOOLS_PATH, 'resolve-execution', 'gsd-executor', '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', project], { cwd: elsewhere, env: childEnv(t), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.equal(r.exitCode, 0, r.stderr);
-    const echoed = `gpt-5??[2K?FORGED?${'z'.repeat(REASON_INTERPOLATION_MAX_LEN - 'gpt-5??[2K?FORGED?'.length)}`;
-    assert.deepEqual(stderrLines(r.stderr).filter(Boolean), [formatNotWritten(rootMismatch(t, project, elsewhere), echoed)],
-      'positive control: the warning prints once, on one line, with the model filtered and capped');
+    const warning = t.mock.method(esc, 'formatNotWritten');
+    escalateFrom(t, project, elsewhere);
+    assert.deepEqual(warning.mock.calls.map((c) => c.arguments), [[rootMismatch(t, project, elsewhere), hostile]],
+      'positive control: one warning, for the hostile model');
+    const line = warning.mock.calls[0].result;
+    assert.doesNotMatch(line, /\p{Cc}/u, 'no line break or escape byte');
+    assert.ok(!line.includes('z'.repeat(REASON_INTERPOLATION_MAX_LEN)), 'the model is capped');
   });
 
   test('the not-written warning prints a hostile session directory name on one line', { skip: WIN32 }, (t) => {
@@ -368,10 +342,10 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const elsewhere = path.join(parent, 'a\n\u001b[2K FORGED');
     fs.mkdirSync(elsewhere);
     setup(t, escalating);
-    const r = runNode([TOOLS_PATH, 'resolve-execution', 'gsd-executor', '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', project], { cwd: elsewhere, env: childEnv(t), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.deepEqual(stderrLines(r.stderr).filter(Boolean), [formatNotWritten(rootMismatch(t, project, elsewhere), 'gpt-5')],
-      'the directory name reaches stderr filtered, on the one warning line');
+    const warning = t.mock.method(esc, 'formatNotWritten');
+    escalateFrom(t, project, elsewhere);
+    assert.deepEqual(warning.mock.calls.map((c) => c.arguments), [[rootMismatch(t, project, elsewhere), 'gpt-5']]);
+    assert.doesNotMatch(warning.mock.calls[0].result, /\p{Cc}/u, 'the directory name is filtered: no line break or escape byte');
   });
 
   test('a --cwd naming the session project through a symlink still records and prints no warning', { skip: WIN32 }, (t) => {
@@ -381,9 +355,9 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const link = path.join(parent, 'project-link');
     setup(t, escalating);
     fs.symlinkSync(project, link, 'dir');
-    const r = runNode([TOOLS_PATH, 'resolve-execution', 'gsd-executor', '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', link], { cwd: project, env: childEnv(t), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.deepEqual(stderrLines(r.stderr).filter(Boolean), [], 'the same directory through a symlink is not another root: no warning of any wording');
+    const warning = t.mock.method(esc, 'formatNotWritten');
+    escalateFrom(t, link, project);
+    assert.equal(warning.mock.callCount(), 0, 'the same directory through a symlink is not another root: no warning');
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), true);
   });
 
@@ -466,25 +440,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).expected, 'claude-opus-4-1@20250805');
   });
 
-  // Claude Code sets CLAUDE_CODE_SESSION_ID in Bash tool subprocesses to the hook JSON's session_id
-  // (Claude Code environment-variables reference, CLAUDE_CODE_SESSION_ID); this pins GSD's side of that equality.
-  test('hook process: a session-less record is honoured, a record for session X only for X', (t) => {
-    setup(t);
-    succeeded(escalate(project, { ...PINNED, CLAUDE_CODE_SESSION_ID: 'sess-x' }));
-    const warned = (session_id) => {
-      const r = runHook({ ...dispatch('gsd-executor', 'opus', WORKTREE), session_id }, project, PINNED);
-      assert.equal(r.status, 0, r.stderr);
-      const out = r.stdout.trim() ? parsedObject(r.stdout) : undefined;
-      const ctx = out?.hookSpecificOutput?.additionalContext;
-      return typeof ctx === 'string' && ctx.length > 0;
-    };
-    assert.equal(warned('sess-x'), false);
-    assert.equal(warned('sess-y'), true);
-    succeeded(escalate(project, { ...PINNED, CLAUDE_CODE_SESSION_ID: '' }));
-    assert.equal(warned('sess-x'), false, 'a session-less record is honoured');
-    assert.equal(warned(undefined), false);
-  });
-
   test('a symlinked escalation record is not followed', { skip: WIN32 }, (t) => {
     setup(t);
     const planted = path.join(project, 'planted.json');
@@ -495,40 +450,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     fs.unlinkSync(escalationFile(project, 'gsd-executor'));
     fs.copyFileSync(planted, escalationFile(project, 'gsd-executor'));
     assert.equal(executorAt(1_000_000), 'allow', 'positive control: the same content, regular');
-  });
-
-  test('a FIFO escalation record is refused without hanging', { skip: WIN32 }, (t) => {
-    setup(t);
-    fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
-    const made = runHookSeam(escalationFile(project, 'gsd-executor'), [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
-    if (made.exitCode !== 0) return t.skip('mkfifo unavailable');
-    const hook = () => runHook(dispatch('gsd-executor', 'opus', WORKTREE), project, PINNED);
-    const refused = hook();
-    assert.equal(refused.status, 0, refused.stderr);
-    const out = parsedObject(refused.stdout);
-    assert.equal(out.hookSpecificOutput.hookEventName, 'PreToolUse', 'the hook warns');
-    fs.unlinkSync(escalationFile(project, 'gsd-executor'));
-    plantEscalation(project, 'gsd-executor', { model: 'opus', written_at: PIN });
-    const honoured = hook();
-    assert.equal(honoured.status, 0, honoured.stderr);
-    assert.equal(honoured.stdout.trim(), '', 'positive control: a regular file is honoured');
-  });
-
-  test('a non-regular config.json fails open without an unbounded read', { skip: WIN32 || !fs.existsSync('/dev/zero') }, (t) => {
-    setup(t);
-    const config = path.join(project, '.planning', 'config.json');
-    fs.unlinkSync(config);
-    fs.symlinkSync('/dev/zero', config);
-    const hook = () => runHook(dispatch('gsd-planner', 'sonnet'), project, PINNED);
-    const failedOpen = hook();
-    assert.equal(failedOpen.status, 0, failedOpen.stderr);
-    assert.equal(failedOpen.stdout.trim(), '', 'no warning from an unreadable config');
-    fs.unlinkSync(config);
-    writeConfig(project, JSON.stringify(ISSUE_CONFIG));
-    const warned = hook();
-    assert.equal(warned.status, 0, warned.stderr);
-    assert.equal(parsedObject(warned.stdout).hookSpecificOutput.hookEventName, 'PreToolUse',
-      'positive control: a regular config warns');
   });
 
   // Regression pin, not a fix proof: POSIX tmp+rename never followed it; win32 cannot plant symlinks unprivileged.
@@ -690,7 +611,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   });
 
   test('a workstream activated only by the stored pointer decides the expected model, as init resolves it', (t) => {
-    pinWorkstreamEnv(t, undefined); // the pointer alone must select the workstream
+    setEnvForTest(t, { GSD_WORKSTREAM: undefined }); // the pointer alone must select the workstream
     setup(t);
     const ws = path.join(project, '.planning', 'workstreams', 'alpha');
     fs.mkdirSync(ws, { recursive: true });
@@ -717,12 +638,10 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
     process.env.CLAUDE_CODE_SESSION_ID = 'sess-ws';
     store.setActiveWorkstream(project, name);
+    // Made while the project exists: its path keys the pointer file, and the project is removed before this clear runs.
+    const pointer = store.createSessionScopedPointerAdapter(project);
     delete process.env.CLAUDE_CODE_SESSION_ID;
-    t.after(() => {
-      process.env.CLAUDE_CODE_SESSION_ID = 'sess-ws';
-      store.setActiveWorkstream(project, null);
-      delete process.env.CLAUDE_CODE_SESSION_ID;
-    });
+    t.after(() => pointer.clear());
   }
 
   test('a session-scoped pointer selects the workstream from the payload session_id, as init resolves it', (t) => {
@@ -747,11 +666,12 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   // The init --ws carry lives under os.tmpdir(), keyed by project and session: clear every one a test makes.
   const carryStore = () => require('../gsd-core/bin/lib/active-workstream-store.cjs');
   function clearCarries(t, ...sessions) {
-    const dir = project;
-    t.after(() => { for (const s of sessions) carryStore().createSessionScopedPointerAdapter(dir, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${s}`).clear(); });
+    // Made while the project exists: its path keys the carry files, and the project is removed before these clears run.
+    const adapters = sessions.map((s) => carryStore().createSessionScopedPointerAdapter(project, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${s}`));
+    t.after(() => adapters.forEach((a) => a.clear()));
   }
   function setupCarry(t, rootConfig, ...sessions) {
-    pinWorkstreamEnv(t, undefined);
+    setEnvForTest(t, { GSD_WORKSTREAM: undefined });
     setup(t, rootConfig);
     const ws = path.join(project, '.planning', 'workstreams', 'alpha');
     fs.mkdirSync(ws, { recursive: true });
@@ -989,46 +909,24 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   });
 
   test('init --ws without a session id records nothing and leaves the init output unchanged', (t) => {
-    const run = (session) => runNode([TOOLS_PATH, 'query', 'init.quick', 't', '--ws=alpha'],
-      { cwd: project, env: childEnv(t, { CLAUDE_CODE_SESSION_ID: session }), timeoutMs: PROBE_TIMEOUT_MS });
-    const says = (r) => stderrLines(r.stderr).includes(formatNotRecorded('alpha'));
+    const warning = t.mock.method(esc, 'formatNotRecorded');
+    // The init output and the workstream names it warned about.
+    const run = (session) => {
+      warning.mock.resetCalls();
+      const r = runGsdTools(['query', 'init.quick', 't', '--ws=alpha'], project, childEnv(t, { CLAUDE_CODE_SESSION_ID: session }));
+      assert.ok(r.success, r.error);
+      return { out: parsedObject(r.output), said: warning.mock.calls.map((c) => c.arguments) };
+    };
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');
     const bare = run('');
-    assert.equal(bare.exitCode, 0, bare.stderr);
-    assert.equal(says(bare), true, 'no session id: the carry is skipped and says so');
+    assert.deepEqual(bare.said, [['alpha']], 'no session id: the carry is skipped and says so');
     const withSession = run('sess-ws');
-    assert.equal(withSession.exitCode, 0, withSession.stderr);
-    assert.equal(says(withSession), false);
-    assert.deepEqual(parsedObject(bare.stdout), parsedObject(withSession.stdout));
+    assert.deepEqual(withSession.said, []);
+    assert.deepEqual(bare.out, withSession.out);
     assert.deepEqual(carryStore().peekInitWorkstream(project, 'sess-ws', PIN), ['alpha']);
     for (const config of [{ ...ISSUE_CONFIG, runtime: 'codex' }, { ...ISSUE_CONFIG, hooks: { agent_model_guard: false } }]) {
       setupCarry(t, config);
-      const quiet = run('');
-      assert.equal(quiet.exitCode, 0, quiet.stderr);
-      assert.equal(says(quiet), false, 'where the guard does not apply nothing is recorded and nothing is said');
-    }
-  });
-
-  test('both .gsd/.gitignore writers: the dispatch sentinel and the escalation record are git-ignored whichever writes first', (t) => {
-    for (const order of [['sentinel', 'escalation'], ['escalation', 'sentinel']]) {
-      for (const pre of [null, '# user\n/notes\n', '*\n', '']) {
-        setup(t);
-        if (pre !== null) {
-          fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
-          fs.writeFileSync(path.join(project, '.gsd', '.gitignore'), pre);
-        }
-        for (const w of order) {
-          const r = w === 'sentinel'
-            ? runGsdTools(['record-dispatch-isolation', '--isolation', 'harness-worktree'], project)
-            : runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED);
-          assert.ok(r.success, `${w}: ${r.error}`);
-        }
-        for (const f of ['dispatch-isolation-sentinel.json', 'model-escalation-gsd-executor.json', '.gitignore', '.gitignore.tmp-1-ab']) {
-          if (!f.startsWith('.gitignore')) assert.equal(fs.existsSync(path.join(project, '.gsd', f)), true, f);
-          const ci = runGit(['check-ignore', '-q', path.join('.gsd', f)], { cwd: project, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-          assert.equal(ci.exitCode, 0, `${order.join(' then ')}, pre ${JSON.stringify(pre)}: ${f} is ignored`);
-        }
-      }
+      assert.deepEqual(run('').said, [], 'where the guard does not apply nothing is recorded and nothing is said');
     }
   });
 
@@ -1115,8 +1013,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const parent = createTempDir('gsd-aig-linked-');
     t.after(() => cleanup(parent));
     const wt = path.join(parent, 'wt');
-    const add = runGit(['worktree', 'add', '--detach', wt], { cwd: project, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-    assert.equal(add.exitCode, 0, add.stderr);
+    gitOrThrow(['worktree', 'add', '--detach', wt], { cwd: project });
     cleanup(path.join(wt, '.planning')); // force the worktree-root remap branch (no-op when .planning is untracked)
     const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], wt, PINNED);
     assert.ok(r.success, r.error);
@@ -1133,18 +1030,5 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       assert.equal(w.action, 'warn', agent);
       assert.equal(w.expected, parsedObject(r.output).model, agent);
     }
-  });
-
-  test('hook process: warn exits 0 with additionalContext; deny exits 2', (t) => {
-    setup(t);
-    const w = runHook(dispatch('gsd-planner', 'sonnet'), project);
-    assert.equal(w.status, 0, w.stderr);
-    const out = parsedObject(w.stdout);
-    assert.equal(out.hookSpecificOutput?.hookEventName, 'PreToolUse', w.stdout);
-    assert.equal(typeof out.hookSpecificOutput?.additionalContext, 'string', w.stdout);
-    writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
-    const d = runHook(dispatch('gsd-planner', 'sonnet'), project);
-    assert.equal(d.status, 2, d.stderr);
-    assert.equal(parsedObject(d.stdout).reason_code, REASON_CODE.AGENT_MODEL_MISMATCH, d.stdout);
   });
 });

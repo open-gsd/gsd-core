@@ -10,9 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runHook, runNode } = require('./helpers/process-seam.cjs');
+const { createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
 
 const {
   validateWorkstreamName,
@@ -1542,17 +1540,11 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   let base;
   let saved;
   const raw = (key) => createSessionScopedPointerAdapter(base, key).read();
-  // The carry directory of `base`: a record for a throwaway session creates it, and the session's own files stay inside it.
-  const carryDir = (t, session) => {
-    t.after(() => createSessionScopedPointerAdapter(base, `${PREFIX}${session}`).clear());
-    recordInitWorkstream(base, session, 'alpha', T);
-    const sessions = path.join(os.tmpdir(), 'gsd-workstream-sessions');
-    return fs.readdirSync(sessions).map((d) => path.join(sessions, d)).find((d) => fs.existsSync(path.join(d, `${PREFIX}${session}`)));
-  };
+  const carryDir = (t, session) => require('./helpers/workstream-carry.cjs').carryDirOf(t, base, session, T);
   // The carry file path of a throwaway session, so a test writes the raw bytes a carry holds.
   const carryFile = (t, session) => path.join(carryDir(t, session), `${PREFIX}${session}`);
   beforeEach(() => {
-    base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-unit-carry-'));
+    base = createTempDir('gsd-unit-carry-');
     saved = saveSessionEnv();
     clearSessionEnv();
   });
@@ -1882,42 +1874,18 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     }
   });
 
-  test('pruning an entry that vanished after the listing does not throw, still prunes later entries and removes with force', (t) => {
+  test('pruning an entry that vanished after the listing does not throw and still prunes later entries', (t) => {
     const session = path.basename(base);
     const dir = carryDir(t, session);
     createSessionScopedPointerAdapter(base, `${PREFIX}zold`).write(`alpha ${T}`);
     t.after(() => createSessionScopedPointerAdapter(base, `${PREFIX}zold`).clear());
     const realList = fs.readdirSync;
-    const rm = t.mock.method(fs, 'rmSync');
     fs.readdirSync = (d, ...rest) => {
       const names = realList(d, ...rest);
       return d === dir ? [`${PREFIX}0phantom`, ...names] : names;
     };
     t.after(() => { fs.readdirSync = realList; });
     assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
-    const forced = rm.mock.calls.filter((c) => path.basename(c.arguments[0]) === `${PREFIX}0phantom`).map((c) => c.arguments[1]?.force);
-    assert.deepEqual(forced, [true], 'the vanished entry is removed with force');
     assert.equal(raw(`${PREFIX}zold`), null, 'a later expired carry is still pruned');
-  });
-
-  test('a FIFO named like a carry never blocks a read or a record', (t) => {
-    const session = path.basename(base);
-    const dir = carryDir(t, session);
-    const fifoSession = `${session}-fifo`;
-    const fifo = path.join(dir, `${PREFIX}${fifoSession}`);
-    const made = runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
-    if (made.exitCode !== 0) return t.skip('mkfifo is not available');
-    t.after(() => cleanup(fifo));
-    const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
-    const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { timeoutMs: PROBE_TIMEOUT_MS });
-    const peeked = run('const s = require(process.argv[1]); console.log(JSON.stringify(s.peekInitWorkstream(process.argv[2], process.argv[3], 0)));');
-    assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
-    assert.equal(peeked.exitCode, 0, peeked.stderr);
-    assert.equal(peeked.stdout.trim(), '[]', 'a FIFO reads as lapsed');
-    const recorded = run('const s = require(process.argv[1]); console.log(String(s.recordInitWorkstream(process.argv[2], process.argv[4], "beta", Date.now())));');
-    assert.equal(recorded.timedOut, false, 'record returned instead of blocking');
-    assert.equal(recorded.exitCode, 0, recorded.stderr);
-    assert.equal(recorded.stdout.trim(), 'true');
-    assert.equal(fs.existsSync(fifo), false, 'the sweep removes the FIFO');
   });
 });

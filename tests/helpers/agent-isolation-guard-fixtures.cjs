@@ -15,6 +15,7 @@ const { toLegacyResult } = require('./git-fixture.cjs');
 const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
+const { cleanup } = require('../helpers.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', '..', 'hooks', 'gsd-agent-isolation-guard.js');
 
@@ -48,6 +49,53 @@ function writeConfig(dir, content) {
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), content);
 }
 
+/** Parse process output; a failure shows the raw text, not an opaque SyntaxError or TypeError (RULESET.TESTS.diagnostics). */
+function parsedObject(text) {
+  const shown = text.slice(0, 200);
+  let value;
+  try { value = JSON.parse(text); } catch { assert.fail(`not JSON: ${shown}`); }
+  assert.ok(value !== null && typeof value === 'object', `not a JSON object: ${shown}`);
+  return value;
+}
+
+// #5328 Agent-model check fixtures. adaptive + dynamic_routing: executor/verifier resolve sonnet at first spawn
+// (opus on attempt 1), plan-checker is pinned sonnet, planner opus.
+const ISSUE_CONFIG = {
+  runtime: 'claude',
+  model_profile: 'adaptive',
+  model_overrides: { 'gsd-plan-checker': 'sonnet' },
+  dynamic_routing: {
+    enabled: true,
+    tier_models: { light: 'haiku', standard: 'sonnet', heavy: 'opus' },
+    escalate_on_failure: true,
+    max_escalations: 1,
+  },
+};
+// RULESET.TESTS.clock-seam: subprocesses stamp records at PIN (GSD_TEST_MODE + GSD_NOW_MS pin realClock)
+// and the check evaluates at PIN, so no test depends on the wall clock.
+const PIN = 1_700_000_000_000;
+const PINNED = { GSD_TEST_MODE: '1', GSD_NOW_MS: String(PIN) };
+
+/** A model-authored Agent() dispatch from `cwd`. */
+function agentDispatch(cwd, subagent_type, model, extra = {}) {
+  return { hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd, tool_input: { subagent_type, ...(model ? { model } : {}), ...extra } };
+}
+
+/** A project holding `config`, removed after the test. */
+function modelProject(t, config = ISSUE_CONFIG) {
+  const dir = mkProject('gsd-aig-model-');
+  writeConfig(dir, JSON.stringify(config));
+  t.after(() => cleanup(dir));
+  return dir;
+}
+
+/** Write an escalation record (an object, or raw text) at the path the owner names. */
+function plantEscalation(root, agent, rec) {
+  const { escalationFile } = require('../../gsd-core/bin/lib/model-escalation.cjs');
+  fs.mkdirSync(path.join(root, '.gsd'), { recursive: true });
+  fs.writeFileSync(escalationFile(root, agent), typeof rec === 'string' ? rec : JSON.stringify(rec));
+}
+
 /**
  * #5328: a suite pins hooks.agent_model_guard off in `dir`, so its verdicts are the isolation ones.
  * Control: the same wrong-model dispatch warns once the pin is gone.
@@ -60,11 +108,14 @@ function assertModelGuardPinnedOff(dir) {
   assert.equal(runHook(dispatch, dir).stdout, '', 'the pinned config keeps the model guard silent');
   try {
     writeConfig(dir, JSON.stringify(unpinned));
-    const warned = JSON.parse(runHook(dispatch, dir).stdout || '{}');
+    const warned = parsedObject(runHook(dispatch, dir).stdout || '{}');
     assert.ok(warned.hookSpecificOutput?.additionalContext, 'without the pin, a mismatched model warns');
   } finally {
     writeConfig(dir, pinned);
   }
 }
 
-module.exports = { HOOK_PATH, runHook, mkProject, writeConfig, assertModelGuardPinnedOff };
+module.exports = {
+  HOOK_PATH, runHook, mkProject, writeConfig, assertModelGuardPinnedOff,
+  parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
+};

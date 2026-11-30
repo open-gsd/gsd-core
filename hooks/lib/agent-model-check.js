@@ -78,8 +78,10 @@ function checkAgentModel(data, { clock } = {}) {
   try {
     if (!data || (data.tool_name !== 'Agent' && data.tool_name !== 'Task')) return ALLOW;
     const toolInput = data.tool_input;
-    const type = toolInput && toolInput.subagent_type;
-    if (typeof type !== 'string' || !GUARDED_TYPES.has(type)) return ALLOW;
+    const raw = toolInput && toolInput.subagent_type;
+    // A plugin install names the agent `<plugin>:<name>`; config, baseline and escalation record use the bare name.
+    const type = typeof raw === 'string' ? raw.slice(raw.lastIndexOf(':') + 1) : '';
+    if (!GUARDED_TYPES.has(type)) return ALLOW;
 
     // #3582 seam (lint-hooks-runtime-build-seam), but never compile here: on a cold tree
     // tscScript null throws (caught below: allow) instead of running tsc inside the hook.
@@ -97,7 +99,7 @@ function checkAgentModel(data, { clock } = {}) {
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
     const carried = store.peekInitWorkstream(root, session, now);
-    // A carry that cannot be trusted (unreadable, or with an expired or unparseable entry): the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
+    // A carry that cannot be trusted (unreadable, with an expired entry, or with no parseable entry): the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
     if (carried && carried.length === 0) return ALLOW;
     const expected = [];
     for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
@@ -111,7 +113,7 @@ function checkAgentModel(data, { clock } = {}) {
     // An omitted model is denied too: no stock agent pins a model in its frontmatter, so the subagent
     // would inherit the orchestrator's model, which is the drift #5328 reports.
     // tool_input.model is model-authored and the expected model comes from repo config: verdict() passes both through
-    // sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach additionalContext. (No product name here: this file installs to every runtime, tests/install.test.cjs:723.)
+    // sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach additionalContext. (No product name here: this file installs to every runtime, and the full tree scan test of tests/install.test.cjs reads it.)
     const passed = typeof toolInput.model === 'string' ? toolInput.model : '';
     if (passed && expected.some((m) => esc.modelFamily(m) === esc.modelFamily(passed))) return ALLOW;
     if (passed) {

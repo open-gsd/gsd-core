@@ -18,6 +18,7 @@ const { spawnSync } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
 const { findTableWithColumns } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -471,7 +472,7 @@ test('issue 5328 has one ADR row, Accepted, with the carry amendment (#5328)', (
   const rows = table.rows.filter((r) => r.ADR.startsWith('[ADR-5328]'));
   assert.deepEqual(rows.map((r) => [r.ADR, r.Status]), [['[ADR-5328](5328-agent-model-guard.md)', 'Accepted']]);
   const adrText = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'adr', '5328-agent-model-guard.md'), 'utf8');
-  assert.match(adrText, /^## Amendment \(2026-11-11\): workstream carry$/m);
+  assert.ok(tokenizeHeadings(adrText).some((h) => h.level === 2 && h.text === 'Amendment (2026-11-11): workstream carry'));
 });
 
 // --- insert-only invariant (#3251) ------------------------------------------
