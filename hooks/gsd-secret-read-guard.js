@@ -6187,13 +6187,17 @@ function readXargsSource(upstreamWords, mention, subIsShell, subOperands, replac
   for (const written of reconstructedScripts(upstreamWords, ctx)) texts.push(written);
   for (const text of texts) {
     charge(ctx, text.length + 1);
-    // A blank inside a `${…}` default does not cut it (splitOutsideParams, as for xargs's here-string, #6433): its
-    // default is read whole (#6132), not as a piece that never closes.
-    const pieces = !XARGS_BLANK_RE.test(text) ? [text]
-      : text.includes('${') ? splitOutsideParams(text.replace(/\0/g, ' ')) : text.split(XARGS_BLANKS_RE);
-    for (const piece of pieces) {
-      for (const received of new Set([piece, xargsUnquoted(piece)])) {
-        if (operandNamesSecret(received) || (subIsDd && ddInputNamesSecret(received))) return secretRead(received);
+    // Each piece of the blank split is judged as the word xargs hands on, its defaults read (#6132) unless a `${` in
+    // it never closes: cut out of a default (`${x:-a`), it would fail closed. Where the text holds a `${`, a second
+    // split keeps a blank inside a default (splitOutsideParams, as for xargs's here-string, #6433).
+    const blank = XARGS_BLANK_RE.test(text);
+    const split = [[blank ? text.split(XARGS_BLANKS_RE) : [text], blank ? blankPieceNamesSecret : operandNamesSecret]];
+    if (blank && text.includes('${')) split.push([splitOutsideParams(text.replace(/\0/g, ' ')), operandNamesSecret]);
+    for (const [pieces, names] of split) {
+      for (const piece of pieces) {
+        for (const received of new Set([piece, xargsUnquoted(piece)])) {
+          if (names(received) || (subIsDd && ddInputNamesSecret(received))) return secretRead(received);
+        }
       }
     }
   }
@@ -6205,6 +6209,16 @@ function readXargsSource(upstreamWords, mention, subIsShell, subOperands, replac
   return null;
 }
 const XARGS_BLANK_RE = /[\s\0]/;
+// operandNamesSecret for a piece of a blank split, whose `${` may have lost its `}` to the split: then the piece is
+// judged as a plain word.
+function blankPieceNamesSecret(piece) {
+  for (let i = piece.indexOf('${'); i !== -1; i = piece.indexOf('${', i + 2)) {
+    const close = paramCloseIndex(piece, i + 2);
+    if (close === -1) return operandWordNamesSecret(piece);
+    i = close - 1;
+  }
+  return operandNamesSecret(piece);
+}
 const XARGS_BLANKS_RE = /[\s\0]+/;
 
 // A secret name a piped stage's words mention, as they are or as xargs unquotes them, or what it writes does.
