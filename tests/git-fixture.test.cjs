@@ -30,7 +30,12 @@ const { OUTCOME } = processSeam;
 const runGitSpy = mock.method(processSeam, 'runGit');
 after(() => mock.restoreAll());
 
-const { gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const {
+  gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS,
+  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, readExclude, writeInfoAttributes,
+} = require('./helpers/git-fixture.cjs');
+const childProcess = require('node:child_process');
+const { createTempGitProject } = require('./helpers.cjs');
 
 /**
  * Deliberately NOT DEFAULT_GIT_TIMEOUT_MS or any real class norm — chosen
@@ -359,5 +364,77 @@ describe('toLegacyResult', () => {
       code: null,
     });
     assert.deepEqual(Object.keys(r).sort(), ['status', 'stderr', 'stdout']);
+  });
+});
+
+describe('fakeGit and failedGit', () => {
+  test('fakeGit builds the spawnSync result shape, defaulting to an empty success', () => {
+    assert.deepEqual(fakeGit(), { status: 0, stdout: '', stderr: '', signal: null, pid: 0, output: [null, '', ''] });
+    assert.deepEqual(fakeGit('out', 2, 'err'), { status: 2, stdout: 'out', stderr: 'err', signal: null, pid: 0, output: [null, 'out', 'err'] });
+  });
+
+  test('failedGit is an exit 1 with the message on stderr and no stdout', () => {
+    assert.deepEqual(failedGit('fatal: nope'), fakeGit('', 1, 'fatal: nope'));
+  });
+});
+
+describe('isFsLegalName', () => {
+  const asPlatform = (platform, fn) => {
+    const real = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: platform });
+    try { return fn(); } finally { Object.defineProperty(process, 'platform', real); }
+  };
+  const NAMES = [['plain', 'abc', true], ['a colon', 'a:b', false], ['a backslash', 'a\\b', false], ['a trailing dot', 'a.', false],
+    ['a trailing space', 'a ', false], ['a control character', 'a\u0001b', false], ['a newline', 'a\nb', false], ['a dot inside', 'a.b', true]];
+  for (const [label, name, legalOnWindows] of NAMES) {
+    test(`${label}: ${legalOnWindows ? 'legal' : 'illegal'} on win32, legal on linux`, () => {
+      assert.equal(asPlatform('win32', () => isFsLegalName(name)), legalOnWindows);
+      assert.equal(asPlatform('linux', () => isFsLegalName(name)), true);
+    });
+  }
+});
+
+describe('interceptGit', () => {
+  test('fakes a git spawn, passes any other command through, and is restored when the test ends', async (t) => {
+    await t.test('inside', (inner) => {
+      const seen = [];
+      interceptGit(inner, (args) => { seen.push(args); return fakeGit('faked'); });
+      assert.equal(childProcess.spawnSync('git', ['--version']).stdout, 'faked');
+      assert.equal(childProcess.execFileSync('git', ['--version']).stdout, 'faked');
+      assert.deepEqual(seen, [['--version'], ['--version']]);
+      assert.equal(String(childProcess.spawnSync(process.execPath, ['-e', 'process.stdout.write("real")']).stdout), 'real');
+      assert.equal(seen.length, 2, 'a command other than git never reaches the callback');
+    });
+    assert.match(String(childProcess.spawnSync('git', ['--version']).stdout), /^git version /);
+  });
+
+  test('an undefined answer runs the real command', (t) => {
+    interceptGit(t, () => undefined);
+    assert.match(String(childProcess.spawnSync('git', ['--version']).stdout), /^git version /);
+  });
+});
+
+describe('excludeFile, readExclude and writeInfoAttributes', () => {
+  test('resolve info/ as git does and create its directory', (t) => {
+    const dir = createTempGitProject();
+    t.after(() => cleanup(dir));
+    const info = path.join(dir, '.git', 'info');
+    fs.rmSync(info, { recursive: true, force: true });
+    assert.equal(excludeFile(dir), path.join(info, 'exclude'));
+    assert.ok(fs.existsSync(info), 'the directory is created');
+    assert.equal(readExclude(dir), '', 'a missing file reads as empty');
+    fs.writeFileSync(excludeFile(dir), 'x\n');
+    assert.equal(readExclude(dir), 'x\n');
+    writeInfoAttributes(dir, 'a.txt -diff\n');
+    assert.match(gitOrThrow(['check-attr', 'diff', '--', 'a.txt'], { cwd: dir }), /diff: unset/);
+  });
+
+  test('a linked worktree resolves to the shared info/exclude', (t) => {
+    const dir = createTempGitProject();
+    const linked = `${dir}-linked`;
+    t.after(() => { cleanup(linked); cleanup(dir); });
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'linked', linked], { cwd: dir });
+    const real = (file) => path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+    assert.equal(real(excludeFile(linked)), real(excludeFile(dir)));
   });
 });
