@@ -8,16 +8,12 @@
  * export the #5505 state-contract tests use. Covers matrix
  * section E of .gsd/phase/chore-3143-no-unbounded-spawn-guard/50-test-matrix.md.
  *
- * E10 needs to observe the exact `timeoutMs` value `gitOrThrow` forwards to
- * the seam without any wall-clock measurement (both the documented default
- * and the seam's own bare default would let a normal git command succeed,
- * so a black-box timing test cannot distinguish them). This file installs a
- * pass-through call-recording spy on `process-seam.cjs`'s `runGit` *before*
- * `helpers/git-fixture.cjs` is required for the first time in this process,
- * so `gitOrThrow`'s own `const { runGit } = require('./process-seam.cjs')`
- * destructures the spy. With no custom implementation, `mock.method()`
- * calls straight through to the real `runGit` — every test below still
- * exercises real git — while additionally recording each call's arguments.
+ * E10 observes the exact `timeoutMs` that `gitOrThrow` forwards to the seam
+ * with no wall-clock measurement: a normal git command succeeds under both
+ * the documented default and the seam's bare default, so timing cannot tell
+ * them apart. This file installs a pass-through spy on `process-seam.cjs`'s
+ * `runGit` *before* `helpers/git-fixture.cjs` is first required, so
+ * `gitOrThrow` destructures the spy; it calls through to the real `runGit`.
  */
 
 const { describe, test, mock, after, beforeEach, afterEach } = require('node:test');
@@ -374,7 +370,7 @@ describe('fakeGit and failedGit', () => {
   });
 
   test('failedGit is an exit 1 with the message on stderr and no stdout', () => {
-    assert.deepEqual(failedGit('fatal: nope'), fakeGit('', 1, 'fatal: nope'));
+    assert.deepEqual(failedGit('fatal: nope'), { status: 1, stdout: '', stderr: 'fatal: nope', signal: null, pid: 0, output: [null, '', 'fatal: nope'] });
   });
 });
 
