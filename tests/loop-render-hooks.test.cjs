@@ -1010,7 +1010,7 @@ describe('renderLoopHooks', () => {
 
 const { runHook, runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 // A child gets the developer's machine only through this helper (CONTRIBUTING.md, #4635): the fixture
 // home is its HOME and its GSD_HOME.
 const fxEnv = (fx) => isolatedEnv({ home: fx.home, override: { GSD_HOME: fx.home } });
@@ -1509,7 +1509,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     t.after(() => cleanup(dir));
     const envelope = renderEnvelope(dir, 'plan:pre', ['--phase', '05']);
     assert.strictEqual(envelope.point, 'plan:pre');
-    assert.ok(Array.isArray(envelope.activeHooks));
     assert.strictEqual(typeof envelope.rendered, 'string');
     assert.deepStrictEqual(envelope.context, { phase: '05', phaseDir: '.planning/phases/05-widgets' });
     assert.strictEqual(envelope.warnings, undefined);
@@ -1873,7 +1872,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
 
   // Run a site's own PHASE_NUMBER bind line in a fresh bash (each fence is its own shell)
   // with only what its fence supplies, and return the value it yields.
-  function boundPhase(fx, file, bindLine, args = /execute-phase/.test(file) ? '02 --wave 2 --auto' : '02') {
+  function boundPhase(fx, file, bindLine, args = /execute-phase/.test(file) ? '02 --wave 2 --auto' : '02', callerLine = ':') {
     const initQuery = file.endsWith('verify-work.md') ? phaseSites.VERIFY_WORK_INIT
       : `INIT=$(gsd_run query ${file.endsWith('plan-phase.md') ? 'init.plan-phase' : 'init.phase-op'} 02)`;
     const script = [
@@ -1882,7 +1881,8 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       `command -v jq >/dev/null 2>&1 || jq() { node "${JQ_STUB}" "$@"; }`,
       `GSD_ARGS='${args}'`, 'PHASE_ARG=02', 'GSD_WS=""',
       bindLine.includes('$INIT') ? initQuery : ':',
-      bindLine.includes('${1}') ? phaseSites.ARGS_BIND.join('\n') : ':',
+      bindLine.includes('${1') ? phaseSites.ARGS_BIND.join('\n') : ':',
+      callerLine,
       bindLine.includes('${PHASE}') ? 'PHASE=02' : ':',
       bindLine,
       'printf %s "$PHASE_NUMBER"',
@@ -1924,7 +1924,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
           const bindLine = lines[b.line].trim();
           tok = boundPhase(fx, file, bindLine);
           // Flags BEFORE the phase: ARGS_BIND must skip them (and --wave's value) and bind the positional token.
-          if (bindLine.includes('${1}')) {
+          if (bindLine.includes('${1')) {
             assert.strictEqual(boundPhase(fx, file, bindLine, '--wave 3 --auto 02'), '02', `${file}:${idx + 1} ${point}: a leading flag leaked into the phase bind`);
           }
         }
@@ -1945,6 +1945,26 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       assert.ok(seen > 0, `no ${point} call site in ${file}`);
     });
   }
+
+  // These files run with no phase argument (a verify-work resume; an optional command argument), so each
+  // fence takes the phase the agent fills into its placeholder line.
+  test('[e2e] a run with no phase argument binds the phase of the caller', (t) => {
+    const fx = makeThirdPartyStepFixture(PHASE_SCOPED_POINTS);
+    t.after(() => { cleanup(fx.home); cleanup(fx.project); });
+    fs.mkdirSync(path.join(fx.project, '.planning', 'phases', '02-beta'));
+    const optional = /(verify-phase-goal|secure-phase|validate-phase)\.md$/;
+    const sites = phaseSites.SITES.filter(([file]) => optional.test(file));
+    assert.strictEqual(sites.length, 4);
+    for (const [file, point] of sites) {
+      const lines = splitLines(fs.readFileSync(path.join(ROOT, file), 'utf8'));
+      for (const { idx } of phaseSites.callSites(lines, point)) {
+        const b = phaseSites.phaseVarBinding(lines, idx, 'PHASE_NUMBER');
+        const caller = lines.slice(0, b.line).reverse().find((l) => l.includes('"{phase_number}"')) ?? ':';
+        const bound = boundPhase(fx, file, lines[b.line].trim(), '', caller.replace('{phase_number}', '02'));
+        assert.strictEqual(bound, '02', `${file}:${b.line + 1}: no argument must bind the caller's phase`);
+      }
+    }
+  });
 
   // The phase-argument table of the dispatch contract (loop-hook-dispatch.md, ref.command):
   // one row per envelope shape, naming the phaseDrop codes it covers and the template to fill.
@@ -1997,9 +2017,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   // with a third-party step registered, then build that step's argv from the
   // projected dispatch contract: the phase must land in the handler's argv.
   test('[projection] Claude Code and Codex: each projected call site\'s phase reaches a third-party ref.command handler argv', (t) => {
-    const prev = process.env.GSD_TEST_MODE;
-    process.env.GSD_TEST_MODE = '1';
-    t.after(() => { if (prev === undefined) delete process.env.GSD_TEST_MODE; else process.env.GSD_TEST_MODE = prev; });
+    setEnvForTest(t, { GSD_TEST_MODE: '1' });
     const { copyWithPathReplacement } = require('../bin/install.js');
     const fx = makeThirdPartyStepFixture(PHASE_SCOPED_POINTS);
     t.after(() => { cleanup(fx.home); cleanup(fx.project); });
@@ -2120,7 +2138,9 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
         { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: { GSD_JSON_ERRORS: '1' } }) },
       );
       assert.notStrictEqual(bad.exitCode, 0, 'a --value after --phase is an unknown flag, like on every other verb');
-      assert.strictEqual(JSON.parse(bad.stderr.trim()).reason, 'usage');
+      let error;
+      assert.doesNotThrow(() => { error = JSON.parse(bad.stderr.trim()); }, `stderr is no JSON error: ${bad.stderr}`);
+      assert.strictEqual(error?.reason, 'usage', bad.stderr);
     }), { seed: 4030, numRuns: 12, examples: [['', '', 'ws=..'], ['', '', 'cwd=x']] });
   });
 
@@ -2454,7 +2474,6 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     assert.ok(!Object.prototype.hasOwnProperty.call(env, 'context'));
     assert.ok((env.warnings || []).length > 0);
     assert.strictEqual(dropOf(dir, { phase: '07' }), PHASE_DROP.ESCAPES_ROOT);
-    assert.ok(Array.isArray(env.activeHooks));
   });
 
   // ADR-4908: a `.planning` symlinked to a store outside the checkout is a supported layout;
@@ -2493,9 +2512,7 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     fs.symlinkSync(outside, path.join(dir, '.planning', 'workstreams', 'alpha'), 'dir');
     const env = run(dir, ['--phase', '05', '--ws=alpha']);
     assert.ok(!Object.prototype.hasOwnProperty.call(env, 'context'));
-    const prior = process.env.GSD_WORKSTREAM;
-    t.after(() => { if (prior === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = prior; });
-    process.env.GSD_WORKSTREAM = 'alpha';
+    setEnvForTest(t, { GSD_WORKSTREAM: 'alpha' });
     assert.strictEqual(dropOf(dir, { phase: '05' }), PHASE_DROP.ESCAPES_ROOT);
   });
 

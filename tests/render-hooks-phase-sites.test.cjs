@@ -101,6 +101,13 @@ describe('render-hooks phase-site static check: counts, unlisted, dead-store', (
     assert.deepStrictEqual(codes(phaseSites.scanUnlistedSites(root, [[F, 'plan:pre', 1], [F, 'plan:post', 1]], [])), [[F, 'STALE_SITE']]);
   });
 
+  test('unlisted: the scan reads the prompt layer, so a call under commands, agents or skills is a row', (t) => {
+    for (const file of ['commands/gsd/a.md', 'agents/a.md', 'skills/a/SKILL.md']) {
+      const root = fixture(t, { [F]: carries, [file]: lacks });
+      assert.deepStrictEqual(codes(phaseSites.scanUnlistedSites(root, [[F, 'plan:pre', 1]], [])), [[file, 'UNLISTED_SITE']]);
+    }
+  });
+
   // A binding that a later binding in the same file overwrites before anything reads it is a
   // dead store and a wasted init query. The last binding is exempt: a Read-loaded step may consume it.
   test('DEAD_PHASE_STORE: a PHASE_NUMBER overwritten before it is read is reported, a read in between is not', (t) => {
@@ -347,7 +354,7 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     const bashOnly = 'read -ra _gsd_argv <<<"$GSD_ARGS"; set -- "${_gsd_argv[@]}"';
     const mutant = shippedFence().map((l) => (l === phaseSites.ARGS_BIND[0] ? bashOnly : l));
     assert.ok(mutant.includes(bashOnly), 'the fixture must carry the ARGS_BIND split');
-    assert.notDeepStrictEqual(scanShipped(t, mutant), []);
+    assert.deepStrictEqual(scanShipped(t, mutant), ['FENCE_LINE']);
   });
 
   test('every deletion, adjacent swap and suffix of a shipped pre-call line is a row', (t) => {
@@ -360,7 +367,10 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
         suffix: shipped.map((l, j) => (j === i ? `${l} x` : l)),
         swap: shipped.map((l, j) => (j === i ? shipped[i + 1] : j === i + 1 ? shipped[i] : l)),
       };
-      for (const [kind, mutant] of Object.entries(mutants)) assert.notDeepStrictEqual(scanShipped(t, mutant), [], `${kind} of line ${i}: ${shipped[i]}`);
+      for (const [kind, mutant] of Object.entries(mutants)) {
+        const found = scanShipped(t, mutant);
+        assert.ok(found.includes('FENCE_LINE') || found.includes('PHASE_BIND'), `${kind} of line ${i}: ${shipped[i]}: ${found}`);
+      }
     }
   });
 
@@ -373,7 +383,8 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     const fromPhase = (earlier) => `${raw(earlier)}${fence(ws, phaseBind, call)}`;
     assert.deepStrictEqual(scan(fromPhase('PHASE="${BASH_REMATCH[1]}"')), []);
     assert.deepStrictEqual(scan(fromPhase('PHASE=7')), ['CARRY']);
-    assert.deepStrictEqual(scan(fence(ws, phaseBind, call)), ['PIN_STALE']);
+    assert.deepStrictEqual(scan(fence(ws, phaseBind, call)), ['CARRY'], 'no fence assigns PHASE');
+    assert.deepStrictEqual(scan(fence(ws, ...bind, call)), ['PIN_STALE']);
   });
 
   test('CARRY and PIN_STALE: a source variable a bind reads from another fence must be pinned, unchanged and in use', (t) => {
@@ -386,6 +397,7 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(codesOf(t, fromInit(phaseSites.VERIFY_WORK_INIT), opts), []);
     assert.deepStrictEqual(codesOf(t, fromInit('INIT=$(something else)'), opts), ['CARRY']);
     assert.deepStrictEqual(codesOf(t, fromInit('INIT=1'), { ...opts, pins: {} }), ['CARRY']);
+    assert.deepStrictEqual(codesOf(t, fromInit(':'), opts), ['CARRY'], 'no fence assigns INIT');
     // the earlier-fence line a CARRY row quotes is escaped: a control byte never reaches the report
     const rows = phaseSites.scanSiteFences(fixture(t, { [VW]: fromInit('INIT=\u001b[31m1') }), [[VW, 'verify:post', 1]], pins);
     assert.ok(rows.length > 0, `scan returned no rows: ${JSON.stringify(rows)}`);
