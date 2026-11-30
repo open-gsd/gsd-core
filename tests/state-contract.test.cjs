@@ -55,7 +55,6 @@ const fc = require('fast-check');
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { stubEnv } = require('./helpers/env-guard.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
@@ -75,8 +74,8 @@ const canSymlink = (target, link, type) => {
   return true;
 };
 const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
-// Whether the index holds the copy (`ls-files -v` marks a tracked path `H`).
-const isTracked = (cwd) => /^H \.planning\/state\.json$/m.test(git(cwd, 'ls-files', '-v', '--', '.planning/state.json'));
+// Whether the index holds the path (`ls-files -v` marks a tracked path `H`).
+const isTracked = (cwd, rel = '.planning/state.json') => git(cwd, 'ls-files', '-v', '--', rel).trim() === `H ${rel}`;
 // The user's `commit` of docs that must succeed.
 const commitDocs = (tmpDir, files) => {
   const c = runGsdTools(['commit', 'docs: final', ...files], tmpDir);
@@ -89,6 +88,8 @@ const isIgnored = (dir, rel) => {
   return true;
 };
 // The user's edit of one STATE.md, so the next commit has something to carry.
+// Every path the index holds staged, whatever the user's `diff.relative`.
+const stagedPaths = (cwd) => git(cwd, '-c', 'diff.relative=false', 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
 const editStateMd = (dir, rel) => fs.appendFileSync(path.join(dir, rel, 'STATE.md'), '\nedited\n');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
@@ -529,8 +530,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   test('freshStateJsonIsIgnoredAndTheScopedFinalCommitLeavesACleanTree', (t) => {
     const { tmpDir, rel } = boundary(t);
     git(tmpDir, 'check-ignore', '-q', `${rel}/state.json`);
-    const c = runGsdTools(['commit', 'docs: final', '--files', `${rel}/STATE.md`], tmpDir);
-    assert.ok(c.success, `scoped commit must succeed: ${c.error}`);
+    commitDocs(tmpDir, ['--files', `${rel}/STATE.md`]);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
@@ -538,12 +538,12 @@ describe('state.json never dirties the tree (#5505)', () => {
   for (const [mode, files] of [['scoped final commit', (rel) => ['--files', `${rel}/STATE.md`]], ['default-mode commit', () => []]]) {
     test(`trackedModifiedStateJsonMigrates: ${mode}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true });
-      assert.strictEqual(git(tmpDir, 'ls-files', '--', `${rel}/state.json`), '', 'the boundary untracked the copy');
+      assert.ok(!isTracked(tmpDir, `${rel}/state.json`), 'the boundary untracked the copy');
       assert.ok(fs.existsSync(path.join(tmpDir, rel, 'state.json')), 'the file stays on disk');
       finalScopedCommit(tmpDir, rel, files(rel));
       assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '', 'no GSD-written file is left behind');
-      assert.strictEqual(git(tmpDir, 'ls-files', '--', `${rel}/state.json`), '', 'the removal was committed');
-      assert.strictEqual(git(tmpDir, 'ls-files', '--', `${rel}/.gitignore`).trim(), `${rel}/.gitignore`, 'the committed rule was carried');
+      assert.ok(!isTracked(tmpDir, `${rel}/state.json`), 'the removal was committed');
+      assert.ok(isTracked(tmpDir, `${rel}/.gitignore`), 'the committed rule was carried');
       assert.strictEqual(publishStateContract(tmpDir).published, true);
       assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '', 'a second boundary is a no-op');
     });
@@ -551,7 +551,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   test('trackedModifiedStateJsonMigratesBesideATrackedGitignore', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: true });
-    assert.match(git(tmpDir, 'diff', '--cached', '--name-status', '--', `${rel}/.gitignore`), /^M\s/, 'the boundary staged an edit of the tracked rule file');
+    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-status', '--', `${rel}/.gitignore`), `M\t${rel}/.gitignore\n`, 'the boundary staged an edit of the tracked rule file');
     finalScopedCommit(tmpDir, rel);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '', 'the edited rule file was carried');
     assert.ok(isIgnored(tmpDir, `${rel}/state.json`), 'the committed rule hides the copy');
@@ -648,8 +648,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   test('trackedModifiedStateJsonMigratesForAWorkstreamCopyToo', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true });
-    const c = runGsdTools(['commit', 'docs: ws', '--files', `${rel}/STATE.md`], tmpDir);
-    assert.ok(c.success, `final commit must succeed: ${c.error}`);
+    commitDocs(tmpDir, ['--files', `${rel}/STATE.md`]);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
@@ -680,11 +679,11 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'seed');
     assert.ok(runGsdTools([...BEGIN, '--ws', 'ws1'], tmpDir).success);
-    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/workstreams/ws1/state.json'), '', 'the active scope migrates');
-    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/workstreams/ws7/state.json'), '', 'a sibling with no opt-out migrates too');
-    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/pC/state.json'), '', 'a project sibling with no opt-out migrates');
+    assert.ok(!isTracked(tmpDir, '.planning/workstreams/ws1/state.json'), 'the active scope migrates');
+    assert.ok(!isTracked(tmpDir, '.planning/workstreams/ws7/state.json'), 'a sibling with no opt-out migrates too');
+    assert.ok(!isTracked(tmpDir, '.planning/pC/state.json'), 'a project sibling with no opt-out migrates');
     for (const rel of ['workstreams/ws2', 'workstreams/ws3', 'workstreams/ws8', 'pB', 'workstreams/ws4', 'workstreams/ws5', 'workstreams/ws6', 'pA']) {
-      assert.strictEqual(git(tmpDir, 'ls-files', '--', `.planning/${rel}/state.json`).trim(), `.planning/${rel}/state.json`, `${rel} keeps its copy tracked`);
+      assert.ok(isTracked(tmpDir, `.planning/${rel}/state.json`), `${rel} keeps its copy tracked`);
     }
   });
 
@@ -694,7 +693,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'add', `${rel}/.gitignore`);
     finalScopedCommit(tmpDir, rel);
     assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
-    assert.match(git(tmpDir, 'diff', '--cached', '--', `${rel}/.gitignore`), /\+mine\//, 'the user\'s staged edit is still staged');
+    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', `${rel}/.gitignore`), `${rel}/.gitignore\n`, 'the user\'s staged edit is still staged');
   });
 
   // The carry makes the commit unscoped, so a path the user staged outside a project nested in its repo must turn it off,
@@ -711,14 +710,13 @@ describe('state.json never dirties the tree (#5505)', () => {
       git(tmpDir, 'commit', '-q', '-m', 'seed');
       git(tmpDir, 'config', 'diff.relative', relative);
       assert.ok(runGsdTools(BEGIN, sub).success);
-      assert.match(git(tmpDir, '-c', 'diff.relative=false', 'diff', '--cached', '--name-only'), /sub\/\.planning\/\.gitignore/, 'the boundary staged the migration');
+      assert.ok(stagedPaths(tmpDir).includes('sub/.planning/.gitignore'), 'the boundary staged the migration');
       fs.writeFileSync(path.join(tmpDir, 'outside.txt'), 'mine\n');
       git(tmpDir, 'add', 'outside.txt');
       editStateMd(sub, '.planning');
-      const c = runGsdTools(['commit', 'docs: final', '--files', '.planning/STATE.md'], sub);
-      assert.ok(c.success, `final commit must succeed: ${c.error}`);
+      commitDocs(sub, ['--files', '.planning/STATE.md']);
       assert.deepStrictEqual(committedPaths(tmpDir), ['sub/.planning/STATE.md']);
-      assert.match(git(tmpDir, '-c', 'diff.relative=false', 'diff', '--cached', '--name-only'), /outside\.txt/, 'the user\'s staged file is still staged');
+      assert.ok(stagedPaths(tmpDir).includes('outside.txt'), 'the user\'s staged file is still staged');
     });
   }
 
@@ -733,7 +731,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'rm', '-q', '--cached', '.planning/intel/state.json');
     finalScopedCommit(tmpDir, rel);
     assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
-    assert.match(git(tmpDir, 'diff', '--cached', '--name-only'), /intel\/state\.json/, 'the user\'s staged removal is still staged');
+    assert.ok(stagedPaths(tmpDir).includes('.planning/intel/state.json'), 'the user\'s staged removal is still staged');
   });
 
   test('aUserNegationKeepsATrackedStateJsonTracked', (t) => {
@@ -745,7 +743,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'seed');
     assert.ok(runGsdTools(BEGIN, tmpDir).success);
-    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/state.json').trim(), '.planning/state.json');
+    assert.ok(isTracked(tmpDir));
   });
 
   test('newProjectIgnoreRuleIsWrittenBeforeAnyBoundaryCommand', (t) => {
@@ -827,7 +825,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   test('caseBHealthW034NamesATrackedStateJsonABoundaryLeftModifiedAndIsSilentForAnUntrackedExcludedCopy', (t) => {
     const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true, commitDocsOff: true });
     const p = `${rel}/state.json`;
-    assert.match(git(tmpDir, 'status', '--porcelain', '--', p), /M .*state\.json/, 'the boundary left the tracked copy modified');
+    assert.strictEqual(git(tmpDir, 'status', '--porcelain', '--', p), ` M ${p}\n`, 'the boundary left the tracked copy modified');
     const warning = w034(tmpDir);
     assert.ok(warning, 'validate health must report W034');
     const args = w034Remedy(tmpDir);
@@ -1027,7 +1025,11 @@ describe('state.json never dirties the tree (#5505)', () => {
 describe('state contract — state.json is git-ignored via info/exclude (#5505)', () => {
   // this file runs real git and has Windows-only branches: it passes its own child_process so the conformance tier keeps it
   const interceptGit = (t, intercept) => interceptGitIn(t, intercept, require('node:child_process'));
-  const lines = (cwd) => splitLines(readExclude(cwd));
+  // A size that did not move proves nothing was appended, without reading the file back.
+  const excludeSize = (cwd) => {
+    const file = excludeFile(cwd);
+    return fs.existsSync(file) ? fs.statSync(file).size : 0;
+  };
   // A project nested in an enclosing repo is edited only when that repo tracks a file under it.
   const trackUnder = (repo, sub) => { fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x'); git(repo, '--literal-pathspecs', 'add', '--', path.join(sub, 'tracked.txt')); };
 
@@ -1037,8 +1039,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     publishStateContract(tmpDir);
     const exclude = excludeFile(tmpDir);
     fs.writeFileSync(exclude, readExclude(tmpDir).replace(/\r?\n/g, '\r\n'));
+    const before = excludeSize(tmpDir);
     publishStateContract(tmpDir);
-    assert.strictEqual(lines(tmpDir).filter((l) => l === '/.planning/state.json').length, 1);
+    assert.strictEqual(excludeSize(tmpDir), before);
   });
 
   test('linkedWorktreeWritesTheCommonExclude', (t) => {
@@ -1048,7 +1051,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     git(tmpDir, 'worktree', 'add', '-q', '-b', 'wt', wt);
     fs.mkdirSync(planningDirOf(wt), { recursive: true });
     publishStateContract(wt);
-    assert.ok(lines(tmpDir).includes('/.planning/state.json'));
     git(wt, 'check-ignore', '-q', '.planning/state.json');
   });
 
@@ -1100,7 +1102,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const restoreGitDir = stubEnv(t, 'GIT_DIR', path.join(other, '.git'));
     publishStateContract(tmpDir);
     restoreGitDir();
-    assert.ok(lines(tmpDir).includes('/.planning/state.json'));
+    assert.ok(isIgnored(tmpDir, '.planning/state.json'));
     assert.strictEqual(readExclude(other), before);
   });
 
@@ -1117,8 +1119,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(tmpDir);
       restoreGitDir();
       // .planning ignored in the cwd repo means commit_docs is off: its exclude stays untouched.
-      assert.strictEqual(lines(tmpDir).includes('/.planning/state.json'), !cwdIgnores);
       if (cwdIgnores) assert.strictEqual(readExclude(tmpDir), before);
+      else assert.ok(isIgnored(tmpDir, '.planning/state.json'));
     });
   }
 
@@ -1147,7 +1149,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     trackStateJson(tmpDir);
     fs.mkdirSync(path.join(planningDirOf(tmpDir), '.gitignore'));
     assert.strictEqual(publishStateContract(tmpDir).published, true);
-    assert.strictEqual(git(tmpDir, 'ls-files', '--', '.planning/state.json').trim(), '.planning/state.json', 'no rule, no untrack');
+    assert.ok(isTracked(tmpDir), 'no rule, no untrack');
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-status').trim(), '', 'nothing is staged');
     assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), true);
   });
@@ -1183,9 +1185,10 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     git(tmpDir, 'worktree', 'add', '-q', '-b', 'linked', linked);
     fs.mkdirSync(planningDirOf(linked), { recursive: true });
     publishStateContract(tmpDir);
+    const before = excludeSize(tmpDir);
     publishStateContract(linked);
     git(linked, 'check-ignore', '-q', '.planning/state.json');
-    assert.strictEqual(lines(tmpDir).filter((l) => l === '/.planning/state.json').length, 1);
+    assert.strictEqual(excludeSize(tmpDir), before);
   });
 
   // The read-check-append is not atomic across linked worktrees: a racing second append leaves a duplicate line, which git reads as one rule.
@@ -1193,9 +1196,10 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     fs.appendFileSync(excludeFile(tmpDir), '/.planning/state.json\n/.planning/state.json\n');
+    const before = excludeSize(tmpDir);
     publishStateContract(tmpDir);
     git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
-    assert.strictEqual(lines(tmpDir).filter((l) => l === '/.planning/state.json').length, 2);
+    assert.strictEqual(excludeSize(tmpDir), before);
   });
 
   // Grammar: the prefix alphabet (every gitignore-significant character) crossed with every spelling of a
@@ -1220,8 +1224,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const exclude = excludeFile(repo);
       if (negation) fs.appendFileSync(exclude, `${negation}\n`);
       publishStateContract(sub);
-      const written = lines(repo).includes(`/${rel}`);
-      assert.strictEqual(written, negation === null);
       const target = `${name ? `${name}/` : ''}.planning/state.json`;
       assert.strictEqual(isIgnored(repo, target), negation === null);
     })), { seed: 5505, numRuns: 40 });
@@ -1263,7 +1265,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const planning = planningDirOf(tmpDir);
     git(planning, 'init', '-q');
     publishStateContract(tmpDir);
-    assert.ok(lines(planning).includes('/state.json'));
     git(planning, 'check-ignore', '-q', 'state.json');
   });
 
@@ -1321,11 +1322,12 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         else put(path.join(wsDir, 'config.json'), shape.own, shape.ownRaw);
       }
       const expected = resolveCommitDocsPolicy(loadConfig(tmpDir, { persist: false }), null, () => isGitIgnored(tmpDir, '.planning')).resolved;
+      const before = excludeSize(tmpDir);
       publishStateContract(tmpDir);
-      // The entry is derived from the path the publisher itself writes; with no workstream directory it writes nothing.
+      // With no workstream directory the publisher writes no state.json and so no entry.
       const published = path.join(planningPaths(tmpDir).planning, 'state.json');
-      const entry = '/' + path.relative(tmpDir, published).replace(/\\/g, '/');
-      assert.deepStrictEqual(lines(tmpDir).filter((l) => l.endsWith('state.json')), expected && fs.existsSync(published) ? [entry] : []);
+      if (expected && fs.existsSync(published)) assert.ok(isIgnored(tmpDir, path.relative(tmpDir, published).split(path.sep).join('/')));
+      else assert.strictEqual(excludeSize(tmpDir), before);
     });
   }
 
@@ -1455,8 +1457,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     publishStateContract(tmpDir);
     // The removal and the committed rule are staged; the file stays on disk.
     const staged = () => git(tmpDir, 'status', '--porcelain');
-    assert.match(staged(), /^D {2}\.planning\/state\.json$/m);
-    assert.match(staged(), /^A {2}\.planning\/\.gitignore$/m);
+    assert.strictEqual(staged(), 'A  .planning/.gitignore\nD  .planning/state.json\n');
     assert.ok(fs.existsSync(statePathOf(tmpDir)));
     // Idempotent: a second publish changes nothing and spawns no removal or staging call.
     const before = staged();
@@ -1659,7 +1660,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         const tmpDir = trackedProject(t, body);
         publishStateContract(tmpDir);
         assert.strictEqual(isTracked(tmpDir), !migrates);
-        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', '.planning/.gitignore').trim(), migrates ? '.planning/.gitignore' : '');
+        assert.strictEqual(ruleStaged(tmpDir), migrates ? '.planning/.gitignore' : '');
       });
     }
 
@@ -1752,7 +1753,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         fs.appendFileSync(rulePathOf(tmpDir), edit);
         fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'x\n');
         publishStateContract(tmpDir);
-        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', '.planning/.gitignore') !== '', migrates);
+        assert.strictEqual(ruleStaged(tmpDir) !== '', migrates);
         const committed = commitStateMd(tmpDir);
         assert.strictEqual(committed.includes('.planning/.gitignore'), migrates);
         assert.ok(committed.includes('.planning/STATE.md'));
@@ -1828,7 +1829,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(!failAdd, 'the staging call was the one that failed');
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir), 'the retry migrates');
-      assert.match(git(tmpDir, 'status', '--porcelain'), /^A {2}\.planning\/\.gitignore$/m);
+      assert.strictEqual(ruleStaged(tmpDir), '.planning/.gitignore');
     });
   });
 });

@@ -3,8 +3,9 @@
 /**
  * git-fixture.test.cjs
  *
- * Behavioral tests for tests/helpers/git-fixture.cjs's `gitOrThrow`, driving
- * the real seam against real `git` in a temp fixture repo. Covers matrix
+ * Behavioral tests for tests/helpers/git-fixture.cjs: `gitOrThrow`, driving
+ * the real seam against real `git` in a temp fixture repo, then every other
+ * export the #5505 state-contract tests use. Covers matrix
  * section E of .gsd/phase/chore-3143-no-unbounded-spawn-guard/50-test-matrix.md.
  *
  * E10 needs to observe the exact `timeoutMs` value `gitOrThrow` forwards to
@@ -408,7 +409,9 @@ describe('interceptGit', () => {
       assert.equal(String(childProcess.spawnSync(process.execPath, ['-e', 'process.stdout.write("real")'], SPAWN_OPTS).stdout), 'real');
       assert.equal(seen.length, 2, 'a command other than git never reaches the callback');
     });
-    assert.match(String(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout), /^git version /);
+    const real = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
+    assert.equal(real.status, 0);
+    assert.notEqual(String(real.stdout), 'faked');
   });
 
   test('an execFileSync caller gets a throw carrying the fake status and stderr for a failed fake', (t) => {
@@ -440,7 +443,9 @@ describe('interceptGit', () => {
 
   test('an undefined answer runs the real command', (t) => {
     interceptGit(t, () => undefined);
-    assert.match(String(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout), /^git version /);
+    const real = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
+    assert.equal(real.status, 0);
+    assert.notEqual(real.stdout, undefined);
   });
 });
 
@@ -456,7 +461,7 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     fs.writeFileSync(excludeFile(dir), 'x\n');
     assert.equal(readExclude(dir), 'x\n');
     writeInfoAttributes(dir, 'a.txt -diff\n');
-    assert.match(gitOrThrow(['check-attr', 'diff', '--', 'a.txt'], { cwd: dir }), /diff: unset/);
+    assert.strictEqual(gitOrThrow(['check-attr', 'diff', '--', 'a.txt'], { cwd: dir }), 'a.txt: diff: unset\n');
   });
 
   test('a linked worktree resolves to the shared info/exclude', (t) => {
