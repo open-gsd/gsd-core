@@ -1799,7 +1799,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const file = carryFile(t, session);
     const cap = B;
     const sized = (n) => `alpha ${T}`.padEnd(n, ' ');
-    for (const [n, expected] of [[cap - 1, ['alpha']], [cap, ['alpha']], [cap + 1, null]]) {
+    for (const [n, expected] of [[cap - 1, ['alpha']], [cap, ['alpha']], [cap + 1, []]]) {
       fs.writeFileSync(file, sized(n));
       assert.equal(fs.statSync(file).size, n);
       assert.deepEqual(peekInitWorkstream(base, session, T), expected, `${n} bytes`);
@@ -1814,7 +1814,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     fs.writeFileSync(file, `alpha ${T}`);
     const spy = t.mock.method(projection, 'readBoundedRegularFile');
     assert.deepEqual(peekInitWorkstream(base, session, T), ['alpha']);
-    assert.deepEqual(spy.mock.calls.map((c) => c.arguments), [[file, 'utf-8', B]]);
+    assert.deepEqual(spy.mock.calls.map((c) => c.arguments), [[file, 'utf-8', B, true]]);
   });
 
   test('the carry cap counts bytes, not characters', (t) => {
@@ -1823,7 +1823,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const text = `${'\u00a0'.repeat(Math.ceil(B / 2) + 1)}alpha ${T}`;
     assert.ok(text.length <= B && Buffer.byteLength(text, 'utf-8') > B);
     fs.writeFileSync(file, text);
-    assert.equal(peekInitWorkstream(base, session, T), null);
+    assert.deepEqual(peekInitWorkstream(base, session, T), []);
   });
 
   test('an oversized carry is refused on its size without any byte being read', (t) => {
@@ -1835,17 +1835,29 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     assert.ok(read.mock.callCount() > 0, 'positive control: a valid carry is read through the spied fs.readSync');
     read.mock.resetCalls();
     fs.writeFileSync(file, `alpha ${T}`.padEnd(1024 * 1024, ' '));
-    assert.equal(peekInitWorkstream(base, session, T), null);
+    assert.deepEqual(peekInitWorkstream(base, session, T), []);
     assert.equal(read.mock.callCount(), 0);
   });
 
-  test('a directory at the carry path reads as no carry', (t) => {
+  test('a carry path that cannot be read as a carry reads as lapsed, not as absent', (t) => {
     const session = path.basename(base);
     const file = carryFile(t, session);
-    cleanup(file);
-    fs.mkdirSync(file);
+    const target = path.join(base, 'target');
+    fs.writeFileSync(target, `alpha ${T}`);
     t.after(() => cleanup(file));
-    assert.equal(peekInitWorkstream(base, session, T), null);
+    const plant = {
+      directory: () => fs.mkdirSync(file),
+      oversized: () => fs.writeFileSync(file, `alpha ${T}`.padEnd(B + 1, ' ')),
+      // win32 cannot plant symlinks unprivileged
+      ...(process.platform === 'win32' ? {} : { 'symlink to a valid carry': () => fs.symlinkSync(target, file) }),
+    };
+    for (const [kind, make] of Object.entries(plant)) {
+      cleanup(file);
+      make();
+      assert.deepEqual(peekInitWorkstream(base, session, T), [], kind);
+    }
+    cleanup(file);
+    assert.equal(peekInitWorkstream(base, session, T), null, 'a missing carry');
   });
 
   test('a read releases its descriptor whether the carry is small or oversized', (t) => {
@@ -1889,10 +1901,10 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     t.after(() => cleanup(fifo));
     const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
     const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { timeoutMs: PROBE_TIMEOUT_MS });
-    const peeked = run('const s = require(process.argv[1]); console.log(String(s.peekInitWorkstream(process.argv[2], process.argv[3], 0)));');
+    const peeked = run('const s = require(process.argv[1]); console.log(JSON.stringify(s.peekInitWorkstream(process.argv[2], process.argv[3], 0)));');
     assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
     assert.equal(peeked.exitCode, 0, peeked.stderr);
-    assert.equal(peeked.stdout.trim(), 'null');
+    assert.equal(peeked.stdout.trim(), '[]', 'a FIFO reads as lapsed');
     const recorded = run('const s = require(process.argv[1]); console.log(String(s.recordInitWorkstream(process.argv[2], process.argv[4], "beta", Date.now())));');
     assert.equal(recorded.timedOut, false, 'record returned instead of blocking');
     assert.equal(recorded.exitCode, 0, recorded.stderr);

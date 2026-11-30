@@ -318,8 +318,9 @@ model only when set to `"deny"`. Its baseline is recomputed at every
 dispatch, for every workstream an `init --ws` of the same session recorded
 (names only, the newest eight, only where the workstream's planning directory exists) and for the one `GSD_WORKSTREAM` or the session's pointer
 selects; a model that matches any of them passes. The check allows where it cannot
-establish the workstream `init` used: a session whose record holds an entry older
-than 12 hours, and, where workstreams exist, a dispatch with no session id.
+establish the workstream `init` used: a session whose record cannot be read (a
+link, a non-regular, unreadable or oversized file) or holds an entry older than
+12 hours, and, where workstreams exist, a dispatch with no session id.
 Each `init` where the guard applies removes this project's record files
 that hold no readable entry from the last 7 days, an empty, unreadable or
 oversized file included.

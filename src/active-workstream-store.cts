@@ -519,7 +519,7 @@ function applyResolvedWorkstreamEnv(
 
 // #5328: the workstreams an `init --ws` of `session` used, kept session-scoped beside the pointer files as lines of
 // "<name> <written at, ms>" (names, never models) so the Agent model guard compares against what `init` reported.
-// A carry with an entry older than INIT_WORKSTREAM_MAX_AGE_MS cannot establish the workstream (the guard allows);
+// A carry that cannot be read as one, or with an entry older than INIT_WORKSTREAM_MAX_AGE_MS, cannot establish the workstream (the guard allows);
 // `init` prunes a file with no readable entry from the last INIT_WORKSTREAM_PRUNE_AGE_MS. No session id: nothing is kept.
 /** Key prefix of an `init --ws` carry file: the writer and the sweep share it. */
 const INIT_WORKSTREAM_KEY_PREFIX = 'init-ws-';
@@ -555,9 +555,9 @@ function parseInitWorkstream(raw: string | null): InitWorkstreamEntry[] {
 
 const withinAge = (at: number, now: number, limit: number): boolean => now - at >= 0 && now - at < limit;
 
-/** The carry file's text, or null when it is missing, not a regular file, unreadable or longer than INIT_WORKSTREAM_MAX_BYTES bytes: the bounded read (O_NONBLOCK, `fstat` on the opened descriptor, refusal on the size before any byte is read) is readBoundedRegularFile's, so a FIFO, a device or an oversized file planted at the path never blocks, streams or is loaded. */
+/** The carry file's text, or null when it is missing, a link, not a regular file, unreadable or longer than INIT_WORKSTREAM_MAX_BYTES bytes: the bounded read (O_NONBLOCK, `fstat` on the opened descriptor, refusal on the size before any byte is read) is readBoundedRegularFile's, so a FIFO, a device or an oversized file planted at the path never blocks, streams or is loaded. */
 function readCarry(file: string): string | null {
-  return readBoundedRegularFile(file, 'utf-8', INIT_WORKSTREAM_MAX_BYTES) ?? null;
+  return readBoundedRegularFile(file, 'utf-8', INIT_WORKSTREAM_MAX_BYTES, true) ?? null;
 }
 
 /** Removes this project's carry files with no readable entry from the last INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort, one entry at a time). `init` calls it where the guard applies, so a session that never runs `init --ws` again still sweeps. */
@@ -596,13 +596,14 @@ function recordInitWorkstream(cwd: string, session: string | undefined, name: st
   }
 }
 
-/** The workstream names `session` recorded, oldest first; null when no carry is readable; [] when one exists and cannot be trusted: no parseable entry, or any entry older than INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream cannot be established). */
+/** The workstream names `session` recorded, oldest first; null when nothing is at the carry path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or oversized file, no parseable entry, or any entry older than INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream cannot be established). */
 function peekInitWorkstream(cwd: string, session: string | undefined, now: number): string[] | null {
   const key = initWorkstreamKey(session);
   const scoped = key ? getSessionScopedWorkstreamFile(cwd, key) : null;
-  const raw = scoped ? readCarry(scoped.filePath) : null;
-  if (raw === null) return null;
-  const entries = parseInitWorkstream(raw);
+  const stat = scoped ? fs.lstatSync(scoped.filePath, { throwIfNoEntry: false }) : undefined;
+  if (!scoped || !stat) return null;
+  // The type check refuses a link where O_NOFOLLOW is absent (Windows).
+  const entries = stat.isFile() ? parseInitWorkstream(readCarry(scoped.filePath)) : [];
   return entries.length > 0 && entries.every((e) => withinAge(e.at, now, INIT_WORKSTREAM_MAX_AGE_MS)) ? entries.map((e) => e.name) : [];
 }
 

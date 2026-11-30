@@ -1648,7 +1648,7 @@ const MAX_PRIOR_BYTES = 2 * 1024 * 1024;
  * bound is enforced on the bytes actually read from one open descriptor, so a
  * file that grows after the check cannot exceed it. Callers: the scoped Markdown
  * write's read of the `prior` document it replaces, readCarry's read of the
- * `init --ws` carry file in active-workstream-store, and readEscalation's read of the escalation record (`noFollow`: a link at the path is refused, O_NOFOLLOW where the platform has it).
+ * `init --ws` carry file in active-workstream-store, and readEscalation's read of the escalation record. The last two pass `noFollow`: a link at the path is refused, O_NOFOLLOW where the platform has it.
  */
 export function readBoundedRegularFile(filePath: string, encoding: BufferEncoding, maxBytes = MAX_PRIOR_BYTES, noFollow = false): string | undefined {
   let fd: number | undefined;
