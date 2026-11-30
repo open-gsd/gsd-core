@@ -1392,8 +1392,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const calls = [];
     interceptGit(t, (args, opts) => { calls.push({ args, timeout: opts && opts.timeout }); });
     assert.strictEqual(publishStateContract(project).published, true);
-    // Windows asks git for the layout of a repo outside the user's home (ownedByThisUser); that call is not the budget's.
-    return process.platform === 'win32' ? calls.filter(({ args }) => !args.includes('--git-common-dir')) : calls;
+    // Windows asks git for the layout of a repo outside the user's home (ownedByThisUser), and from a nested project git's
+    // spelling of the git dir can differ from the start's, which adds `worktree list` (readGitFacts); those calls are not the budget's.
+    return process.platform === 'win32' ? calls.filter(({ args }) => !args.includes('--git-common-dir') && !args.includes('worktree')) : calls;
   };
 
   for (const [label, projectDir, budget] of [['a project at the repo root', '', 9], ['a project nested in its repo', 'sub', 9]]) {
