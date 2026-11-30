@@ -73,6 +73,7 @@ const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecyc
 const { locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -1264,7 +1265,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   test('appendsTheAnchoredEntryToTheRepoExclude', (t) => {
     const { tmpDir, exclude } = fakeRepo(t);
     assert.strictEqual(publishStateContract(tmpDir).published, true);
-    assert.ok(fs.statSync(exclude).size > 0, 'the publisher wrote an entry; its exact text is the exclude owner\'s test');
+    assert.ok(splitLines(fs.readFileSync(exclude, 'utf8')).includes('/.planning/state.json'));
   });
 
   test('aCommitDocsOffConfigWritesNoEntryAndRunsNoExcludeProbe', (t) => {

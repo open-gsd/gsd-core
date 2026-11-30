@@ -975,12 +975,41 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  test('commitFilesAssignedWithAnEqualsSignIsNotAFilesListAndStagesNothing', (t) => {
-    const { tmpDir, rel } = boundary(t);
-    editStateMd(tmpDir, rel);
-    const c = runGsdTools(['commit', 'docs: assigned', `--files=${rel}/STATE.md`], tmpDir);
-    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', c.output || c.error);
-  });
+  // A malformed `--files` spelling is refused: nothing is staged or committed and no stack trace shows.
+  const MALFORMED_FILES = [
+    ['an equals assignment', (rel) => [`--files=${rel}/STATE.md`]],
+    ['an empty equals assignment', () => ['--files=']],
+    ['a doubled equals assignment', () => ['--files==x']],
+  ];
+  for (const [label, argv] of MALFORMED_FILES) {
+    test(`commitFilesWithAMalformedSpellingCommitsNothing: ${label}`, (t) => {
+      const { tmpDir, rel } = boundary(t);
+      editStateMd(tmpDir, rel);
+      const head = git(tmpDir, 'rev-parse', 'HEAD');
+      const c = runGsdTools(['commit', 'docs: malformed', ...argv(rel)], tmpDir);
+      assert.ok(!/\n\s+at /.test(`${c.output}\n${c.error}`), `no stack trace: ${c.output} ${c.error}`);
+      assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head, 'no commit was made');
+      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
+      assert.match(git(tmpDir, 'status', '--porcelain'), /^ M .*STATE\.md$/m, 'the edit stays uncommitted');
+    });
+  }
+
+  // No usable list (a bare `--files`, or a value that is a flag) is the default `.planning/` commit, as on the base.
+  const NO_LIST_FILES = [
+    ['a missing value', () => ['--files']],
+    ['a flag-shaped value', (rel) => ['--files', '-n', `${rel}/STATE.md`]],
+  ];
+  for (const [label, argv] of NO_LIST_FILES) {
+    test(`commitFilesWithNoUsableListCommitsTheDefaultScope: ${label}`, (t) => {
+      const { tmpDir, rel } = boundary(t);
+      editStateMd(tmpDir, rel);
+      const c = runGsdTools(['commit', 'docs: no list', ...argv(rel)], tmpDir);
+      assert.ok(!/\n\s+at /.test(`${c.output}\n${c.error}`), `no stack trace: ${c.output} ${c.error}`);
+      assert.strictEqual(JSON.parse(c.output).committed, true, c.output);
+      assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
+      assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
+    });
+  }
 
   test('commitFilesWithAnEmptyValueFailsClosedAndStagesNothing', (t) => {
     const { tmpDir, rel } = boundary(t);
