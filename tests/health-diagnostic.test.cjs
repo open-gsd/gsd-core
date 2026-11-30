@@ -30,6 +30,7 @@ const healthDiagnostic = require('../gsd-core/bin/lib/health-diagnostic.cjs');
 const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 const { cmdValidateHealth } = require('../gsd-core/bin/lib/verify.cjs');
 const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
+const { quoteShellArg } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
@@ -625,6 +626,12 @@ describe('W034 remedy under bash (#5505)', () => {
   const bash = resolveInterpreter('bash');
   const hasBash = bash !== null && runHook('-s', [], { interpreter: 'bash', input: 'true', timeoutMs: GIT_TIMEOUT_MS }).exitCode === 0;
 
+  // A backtick would end the markdown code span around the command and RLO could reorder the shown path: both leave as ANSI-C bytes.
+  test('W034 remedy quotes a backtick and a format character as ANSI-C bytes', () => {
+    assert.equal(quoteShellArg('.planning/back`tick/state.json'), "$'.planning/back\\x60tick/state.json'");
+    assert.equal(quoteShellArg(`.planning/rlo${String.fromCodePoint(0x202e)}name/state.json`), "$'.planning/rlo\\xe2\\x80\\xaename/state.json'");
+  });
+
   test('W034 remedy untracks exactly the tracked paths under bash', { skip: !hasBash }, (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-bash-');
     t.after(() => cleanup(cwd));
@@ -657,8 +664,7 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.deepEqual(tracked.filter((f) => f.endsWith('/state.json')), ['.planning/intel/state.json'], `still tracked: ${tracked}`);
     assert.equal(tracked.filter((f) => f.endsWith('/STATE.md')).length, projects.length);
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
-    const [label] = configValidation.w034Listing([`.planning/rlo${rlo}name/state.json`]).shown;
-    assert.ok(label.includes('\\u{202e}') && !label.includes(rlo), 'the listing escapes the format character');
+    assert.deepEqual(configValidation.w034Listing([`.planning/rlo${rlo}name/state.json`]).shown, ['.planning/rlo\\u{202e}name/state.json'], 'the listing escapes the format character');
   });
 });
 
