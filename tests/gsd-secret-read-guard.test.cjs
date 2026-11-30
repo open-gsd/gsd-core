@@ -1859,6 +1859,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     ["echo 'x .env' | xargs -I{} cat {}", '.env'],
   ]) blocks([cmd], { path: expectedPath });
   allows(["echo 'x if=x.txt' | xargs dd", "echo 'a .env.example' | xargs cat", "echo 'see .env' | xargs echo"]);
+  // A piece cut out of a `${…}` default at a blank is no expansion of its own: the default is read whole (#6132).
+  allows(["echo '${x:-a b}' | xargs cat", "xargs cat <<< '${x:-a b}'"]);
+  blocks(["echo '${x:-a .env}' | xargs cat"], { path: '${x:-a .env}' });
 
   // A stage between a producer and a shell that is neither a pass-through (`cat`, `tee`) nor a producer itself
   // (`head`, `sort`, `uniq`, `pv`, `grep`, `sed` …) changes the text in a way the scan does not compute, so from it
