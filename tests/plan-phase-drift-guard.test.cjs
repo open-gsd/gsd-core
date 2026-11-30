@@ -63,6 +63,11 @@ describe('plan-phase workflow: intel.enabled gate for API-SURFACE injection (#22
   });
 
   test('workflow runs gsd-tools intel api-surface to regenerate surface', () => {
+    // The combined reader also sees an orphaned step file, so pin the host pointer.
+    assert.ok(
+      workflow.includes('plan-phase/steps/api-surface-regen.md'),
+      'plan-phase.md must point at the API-surface regeneration step file'
+    );
     assert.ok(
       readPlanPhaseCombined().includes('intel api-surface'),
       'workflow must call `gsd_run intel api-surface` (or equivalent) to regenerate API-SURFACE.md'
