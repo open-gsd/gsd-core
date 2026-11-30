@@ -13,8 +13,9 @@
  *   - node:path (project config path for the #2297 omit gate; read via config-loader's bounded reader, #5759)
  *   - ./runtime-name-policy.cjs (canonicalizeRuntimeName, hostBehaviorsFor — the active runtime and its native-alias behaviour)
  *   - ./runtime-slash.cjs    (resolveActiveRuntime; imports further modules)
- *   - ./planning-workspace.cjs  (planningDir — workstream/project-aware project-config path; imports further modules)
  *   - ./config-loader.cjs    (loadConfig)
+ *   - ./config-value-resolver.cjs (resolveConfigValue)
+ *   - ./invocation-scope.cjs (registerInvocationReset)
  *   - ./configuration.cjs    (CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS)
  *   - ./model-profiles.cjs   (MODEL_PROFILES, AGENT_TO_PHASE_TYPE, AGENT_DEFAULT_TIERS, VALID_AGENT_TIERS, nextTier)
  *   - ./model-catalog.cjs    (MODEL_ALIAS_MAP, RUNTIME_PROFILE_MAP, PROVIDER_PRESETS, VALID_TIERS,

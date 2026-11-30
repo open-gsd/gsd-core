@@ -26,11 +26,11 @@ The issue suggested persisting resolved models when `init.*` runs. A persisted c
 
 ### Decision 4 — warn by default; deny blocks a wrong or omitted model
 
-`hooks.agent_model_guard`: `"warn"` (default), `"deny"`, `false`. Under `"deny"` an omitted `model` blocks too: no stock guarded agent pins a model in its frontmatter and every stock spawn site passes `model=` when the resolved model is concrete, so an omitted one means the subagent inherits the orchestrator's model, which is the drift #5328 reports. Runtime gating reads the descriptor fact `hostBehaviors.nativeModelAliases` over the one runtime chain (`resolveActiveRuntime`: `GSD_RUNTIME` > `config.runtime` > install marker), never a runtime-name literal (ADR-5057 §5).
+`hooks.agent_model_guard`: `"warn"` (default), `"deny"`, `false`. Under `"deny"` an omitted `model` blocks too: no stock guarded agent pins a model in its frontmatter and every stock spawn site passes `model=` when the resolved model is concrete, so an omitted one means the subagent inherits the orchestrator's model, which is the drift #5328 reports. Runtime gating reads the descriptor fact `hostBehaviors.nativeModelAliases` over the one runtime chain (`resolveActiveRuntime`: `GSD_RUNTIME` > `config.runtime` > install marker), never a runtime-name literal ([ADR-5057](5057-one-owner-per-workflow-verdict.md) §5).
 
 ## Alternatives rejected
 
-- **A new hook.** Two owners of the dispatch decision (ADR-4630, ADR-3473).
+- **A new hook.** Two owners of the dispatch decision ([ADR-4630](4630-dispatch-identity-and-isolation-decision-seam.md), [ADR-3473](3473-enforcement-by-construction.md)).
 - **Persist the baseline at `init` time.** Goes stale; needs invalidation on every config write.
 - **Per-plan escalation keys.** `resolve-execution` has no plan identity today; the session id gives "same run" without a new argument.
 
@@ -55,6 +55,8 @@ The workflows select a workstream with `--ws` on the `init` call (`gsd-core/work
 3. When the project has workstreams and the dispatch carries no session id, the guard cannot establish the workstream `init` used, and allows. The same holds for a session whose carry holds a line older than 12 hours or no parseable line, and for a carry path that cannot be read as a carry (a link, a non-regular file, an unreadable or oversized file): the run that line stands for may still dispatch, so the guard allows instead of denying a workstream it cannot tell apart. A record keeps expired lines until they pass 7 days (`INIT_WORKSTREAM_PRUNE_AGE_MS`), and keeps a future-dated line, so a clock that steps back drops nothing. Every `init` where the guard applies sweeps this project's carry files that hold no readable line newer than 7 days (an empty, unreadable or oversized file included).
 4. Nothing is persisted but a workstream name. Models are recomputed at dispatch, as Decision 2 above requires.
 5. `.gsd/.gitignore` has one owner, `ensureToolOwnedGsdDir` (`src/gsd-tool-dir.cts`, #5757). The escalation-record writer (`writeEscalation`, `src/model-escalation.cts`) calls it with its own marker and rules, as the dispatch-sentinel writer and the fork-probe cache do, so no second copy of the directory checks or the ignore merge exists. The owner's open of an existing `.gsd/.gitignore` has no `O_NONBLOCK`: a FIFO there blocks every caller, tracked as [#5857](https://github.com/open-gsd/gsd-core/issues/5857) and out of this ADR.
+
+6. Decision 3 compares tier families, not model ids (added 2026-11-30). `resolve-execution` writes the record when the model it resolves, with `--attempt N` or `--failure-class`, is of another tier family than the baseline (`modelFamily`). The guard accepts any model of the recorded model's tier family (`escalationAllows`).
 
 ### Alternatives rejected
 
