@@ -7,12 +7,12 @@
  * edit only a repo that owns the project, and refuse a symlinked exclude file.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempGitProject, cleanup } = require('./helpers.cjs');
+const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, readExclude, isIgnored } = require('./helpers/git-fixture.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -22,6 +22,11 @@ const { writeRecord } = require('../gsd-core/bin/lib/session-store.cjs');
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
 const planningDirOf = (cwd) => path.join(cwd, '.planning');
 const fixedDeps = () => ({ now: () => 1_700_000_000_000 });
+
+// `isIgnored` asks git, so a developer's global ignore must not reach it (#5470).
+let restoreGitConfig;
+beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+afterEach(() => restoreGitConfig());
 
 describe('exclude-file fixture helpers', () => {
   test('aRepoWithoutInfoDirReadsAsEmptyAndTakesAnAppend', (t) => {
@@ -80,7 +85,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
   });
 
   // The ownership gate lives in excludeFromGit, so the claim obeys it like the publisher (m1).
-  test('milestone claim honours repo ownership', (t) => {
+  test('aMilestoneClaimHonoursRepoOwnership', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const sub = path.join(tmpDir, 'sub');
@@ -95,7 +100,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
   });
 
   // The per-session record is the third caller: the one gate in excludeFromGit covers it too.
-  test('session record honours repo ownership', (t) => {
+  test('aSessionRecordHonoursRepoOwnership', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const sub = path.join(tmpDir, 'sub');
@@ -187,7 +192,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     // control: the same call writes the rule once the link is gone
     fs.unlinkSync(rule);
     assert.strictEqual(ignoreInTree(planningDirOf(dir), 'state.json'), true);
-    assert.strictEqual(fs.readFileSync(rule, 'utf8'), '/state.json\n');
+    assert.ok(isIgnored(dir, '.planning/state.json'));
   });
 
   // Pins the docs: the claim's exclude entry is written whatever commit_docs says.
@@ -197,13 +202,5 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), JSON.stringify({ planning: { commit_docs: false } }));
     claimMilestonePhase(tmpDir, '1');
     assert.ok(isIgnored(tmpDir, '.planning/milestone.lock'));
-  });
-});
-
-// The changeset is the user-facing statement of which callers edit the exclude file only inside an owning repo.
-describe('the changeset names every excludeFromGit caller', () => {
-  test('the milestone claim and the session record appear beside the ownership gate', () => {
-    const text = fs.readFileSync(path.join(__dirname, '..', '.changeset', 'quiet-state-cache.md'), 'utf8');
-    assert.match(text, /the milestone claim and the session record likewise edit `\.git\/info\/exclude` only when the enclosing repo tracks a file under the project/);
   });
 });

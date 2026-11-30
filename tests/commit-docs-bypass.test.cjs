@@ -1300,7 +1300,8 @@ describe('#3587 per-phase commit_docs override', () => {
 
     // The state-contract publisher's exclude gate is the commit policy's answer for every config shape (#5505):
     // commit_docs, then an ignored .planning/; and `quiet` changes only stderr, never the value.
-    test('F2: the state-contract exclude gate equals resolveCommitDocsPolicy', () => {
+    test('F2: the state-contract exclude gate equals resolveCommitDocsPolicy', (t) => {
+      t.after(isolateGitConfigEnv());
       const valueArb = fc.oneof(fc.constant(undefined), fc.boolean(), fc.string({ maxLength: 4 }), fc.integer({ min: -1, max: 2 }));
       fc.assert(
         fc.property(valueArb, valueArb, fc.boolean(), fc.boolean(), (flat, nested, hasConfig, ignored) => withTempGitProject((cwd) => {

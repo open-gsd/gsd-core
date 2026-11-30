@@ -46,13 +46,13 @@
  * into the shard. The duplication is isolation, not drift.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { stubEnv } = require('./helpers/env-guard.cjs');
 const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -66,6 +66,10 @@ const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-va
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
+// `isIgnored` asks git, so a developer's global ignore must not reach any test of this file (#5470).
+let restoreGitConfig;
+beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+afterEach(() => restoreGitConfig());
 // The paths the newest commit carries.
 const committedPaths = (tmpDir) => git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
 // false: the host forbids symlinks (unprivileged Windows raises EPERM), so the caller skips.

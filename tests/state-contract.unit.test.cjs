@@ -72,6 +72,7 @@ const {
 const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
 const { locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
@@ -1235,7 +1236,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add` the exit statuses of
   // `git rm` and `git add`, `removed` the NUL-separated staged removals, `show` the status of `git show :<rule file>`
   // and `ruleDiff` the `git diff` text of that rule file (status 0).
-  const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', show = 1, ruleDiff = null, config } = {}) => {
+  const fakeRepo = (t, { tracked = '', rm = 0, add = 0, removed = '', show = 1, ruleDiff = null, config, excludeName = 'exclude' } = {}) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     fs.mkdirSync(path.join(tmpDir, '.git'));
@@ -1243,7 +1244,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     const calls = [];
     interceptGit(t, (args) => {
       calls.push(args);
-      if (args[0] === 'rev-parse') return fakeGit('../.git/info/exclude\n.planning/\n');
+      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n`);
       if (args[0] === 'ls-files') return fakeGit(tracked);
       if (args.includes('rm')) return fakeGit('', rm);
       if (args.includes('--diff-filter=D')) return fakeGit(removed);
@@ -1253,7 +1254,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
       if (args.includes('reset')) return fakeGit('');
       return fakeGit('', 1); // check-ignore: no rule speaks, nothing is ignored
     });
-    return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', 'exclude') };
+    return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', excludeName) };
   };
   const ruleFile = (tmpDir) => path.join(planningDirOf(tmpDir), '.gitignore');
   // Captured from real git: `git diff --no-color --no-ext-diff --no-textconv --text -U0 -- .planning/.gitignore` after
@@ -1262,12 +1263,12 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
 
   // This file stays spawn-free, so git's own answer on the entry is asserted in tests/state-contract.test.cjs
-  // (`writesTheRepoExcludeFile`); here the exclude file exists only when git was asked where it lives.
-  test('asksGitWhereTheExcludeFileLivesBeforeWritingIt', (t) => {
-    const { tmpDir, calls, exclude } = fakeRepo(t);
+  // (`writesTheRepoExcludeFile`). Here the entry goes where git said, not where a hand-built path would put it.
+  test('writesTheExcludeFileGitNamed', (t) => {
+    const { tmpDir, exclude } = fakeRepo(t, { excludeName: 'named-by-git' });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
-    assert.ok(calls.some((args) => args[0] === 'rev-parse' && args.includes('--git-path')));
     assert.ok(fs.existsSync(exclude));
+    assert.ok(!fs.existsSync(path.join(tmpDir, '.git', 'info', 'exclude')));
   });
 
   test('aCommitDocsOffConfigWritesNoEntryAndRunsNoExcludeProbe', (t) => {
@@ -1284,7 +1285,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     assert.deepStrictEqual(calls.find((args) => args.includes('rm')),
       ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '-q', '--', '.planning/state.json']);
     assert.deepStrictEqual(calls.find((args) => args.includes('add')), ['--literal-pathspecs', 'add', '--', ruleFile(tmpDir)]);
-    assert.ok(fs.statSync(ruleFile(tmpDir)).size > 0, 'the rule file holds the entry the `add` stages');
+    assert.strictEqual(inspectIgnoreRule(planningDirOf(tmpDir), 'state.json').state, 'present', 'the rule file holds the entry the `add` stages');
     assert.ok(!calls.some((args) => args.includes('reset')), 'a staged rule needs no rollback');
   });
 

@@ -45,7 +45,7 @@ const childProcess = require('node:child_process');
  * assert.notEqual(..., DEFAULT_GIT_TIMEOUT_MS) a few lines below.
  */
 const ARBITRARY_OVERRIDE_TIMEOUT_MS = 12345;
-const { createTempDir, createTempGitProject, cleanup } = require('./helpers.cjs');
+const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 
 /**
  * Runs `fn`, returning the error it throws. Fails the calling test with a
@@ -465,6 +465,7 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
   });
 
   test('isIgnored answers as git does and excludeSize tracks the file', (t) => {
+    t.after(isolateGitConfigEnv());
     const dir = createTempGitProject();
     t.after(() => cleanup(dir));
     const before = excludeSize(dir);
