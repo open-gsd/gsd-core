@@ -71,6 +71,6 @@ The workflows select a workstream with `--ws` on the `init` call (`gsd-core/work
 
 ## Amendment (2026-11-30): tier-family escalation
 
-Written 2026-11-30 and amends Decision 3. No maintainer has accepted this amendment. The 2026-11-01 review of [PR #5413](https://github.com/open-gsd/gsd-core/pull/5413) checked the tier-family match of `escalationAllows` under Decision 3.
+Written 2026-11-30 and amends Decision 3. It records two behaviours that the 2026-11-01 maintainer review of [PR #5413](https://github.com/open-gsd/gsd-core/pull/5413) checked and passed: the record is written on a tier-family difference only, and `escalationAllows` matches by tier family.
 
 `resolve-execution` writes the record when the model it resolves, with `--attempt N` or `--failure-class`, is of another tier family than the baseline (`modelFamily`). The guard accepts any model of the recorded model's tier family (`escalationAllows`).
