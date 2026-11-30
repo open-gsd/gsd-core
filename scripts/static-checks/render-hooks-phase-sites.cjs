@@ -5,8 +5,8 @@
  * carries `--phase`. Four read-only scans (ADR-6315 item 19: a check that only reads repo
  * content is a static check run by scripts/run-static-checks.cjs, never a test):
  *   1. counts     — each SITES row has exactly `count` call sites.
- *   2. unlisted   — every call site under gsd-core/ is a SITES row or a named PHASE_LESS_SITES
- *                   exemption; a named row that no longer exists is a violation too.
+ *   2. unlisted   — every call site under a PROMPT_ROOTS directory is a SITES row or a named
+ *                   PHASE_LESS_SITES exemption; a named row that no longer exists is a violation too.
  *   3. dead-store — a PHASE_NUMBER binding that a later one in the same file overwrites before
  *                   anything reads it. The last binding is exempt: a Read-loaded step may use it.
  *   4. fences     — each SITES call passes a quoted phase variable and the --ws forward, and its
@@ -130,14 +130,19 @@ function scanSiteCounts(root, sites = SITES) {
   return violations;
 }
 
+// The prompt layer (ADR-3473): the directories whose markdown an agent runs.
+const PROMPT_ROOTS = ['gsd-core', 'commands', 'agents', 'skills'];
+
 // Scan 2: a call site must be a SITES row or a named phase-less site, and each named row must exist.
 function scanUnlistedSites(root, sites = SITES, phaseLess = PHASE_LESS_SITES) {
   const found = new Map();
-  for (const rel of fs.readdirSync(path.join(root, 'gsd-core'), { recursive: true })) {
-    if (!rel.endsWith('.md')) continue;
-    const file = `gsd-core/${rel.split(path.sep).join('/')}`;
-    for (const { text } of callLines(splitLines(readRel(root, file)))) {
-      for (const m of text.matchAll(new RegExp(CALL_POINT_RE.source, 'g'))) found.set(`${file} :: ${m[1]}`, file);
+  for (const dir of PROMPT_ROOTS.filter((d) => fs.existsSync(path.join(root, d)))) {
+    for (const rel of fs.readdirSync(path.join(root, dir), { recursive: true })) {
+      if (!rel.endsWith('.md')) continue;
+      const file = `${dir}/${rel.split(path.sep).join('/')}`;
+      for (const { text } of callLines(splitLines(readRel(root, file)))) {
+        for (const m of text.matchAll(new RegExp(CALL_POINT_RE.source, 'g'))) found.set(`${file} :: ${m[1]}`, file);
+      }
     }
   }
   const named = new Map([...sites, ...phaseLess].map(([f, p]) => [`${f} :: ${p}`, f]));
@@ -204,11 +209,11 @@ function firstMissing(own, need) {
 // Each fence runs as its own shell, so every site binds its phase variable in the call's own fence
 // (a missed bind degrades to `--phase ""`, which warns and omits context, ADR-4030). A fence with no
 // INIT takes the first positional token of $GSD_ARGS: it drops every flag, the value of --ws, --wave
-// and --force-mvp-gate, and a --batch size when a later token can be the phase. The variables a binding
-// reads from an earlier fence are pinned in SRC_CROSS_FENCE. `sed` and a scalar `read` behave the same
-// in bash and zsh.
+// and --force-mvp-gate, and a --batch size when a later token can be the phase. A file that can run with
+// no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
+// are pinned in SRC_CROSS_FENCE. `sed` and a scalar `read` behave the same in bash and zsh.
 const ARGS_BIND = [
-  'read -r _p _x <<<"$(sed -E \'s/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Z])/\\1/;s/(^|[[:space:]])-[^ ]*//g\' <<<"$GSD_ARGS")"; set -- "$_p"',
+  'read -r _p _x <<<"$(sed -E \'s/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\\1/;s/(^|[[:space:]])-[^ ]*//g\' <<<"$GSD_ARGS")"; set -- "$_p"',
 ];
 
 // Sites that pass the autonomous driver's own loop variable. It is never
@@ -239,7 +244,10 @@ const PHASE_VAR_QUERY = PHASE_QUERY.replace('"${1}"', '"${PHASE}"');
 const GSD_ARGS_CAPTURE = "IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true";
 const GSD_ARGS_TRIM = "GSD_ARGS=${GSD_ARGS%$'\\n'}";
 const GSD_WS_LINE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)`;
-const OWN_BINDS = [`PHASE_NUMBER=$(${PHASE_QUERY})`, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_QUERY})}`, INIT_JQ_BIND, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_VAR_QUERY})}`];
+// The agent fills the placeholder; an unfilled one resolves to no phase.
+const CALLER_PHASE_LINE = 'CALLER_PHASE="{phase_number}" # the phase the caller resolved, for a run with no phase argument';
+const PHASE_CALLER_QUERY = PHASE_QUERY.replace('"${1}"', '"${1:-$CALLER_PHASE}"');
+const OWN_BINDS = [`PHASE_NUMBER=$(${PHASE_QUERY})`, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_QUERY})}`, INIT_JQ_BIND, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_VAR_QUERY})}`, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_CALLER_QUERY})}`];
 // For the variable the phase binding READS: a binding that reads $INIT still
 // relies on the host carrying it from an earlier fence. Keyed `file :: point` -> exact line.
 // verify-work binds PHASE_NUMBER from $INIT (#5289), which its first fence assigns.
@@ -261,7 +269,8 @@ const WS_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
 function fenceProblem(own, before, { file, positionalBind }) {
   if (own === null) return 'the call sits in no bash fence';
   const readLoaded = path.posix.dirname(file) !== 'gsd-core/workflows';
-  const need = [[GSD_ARGS_CAPTURE, '$ARGUMENTS', 'GSD_ARGS_END'].join('\n'), GSD_ARGS_TRIM, GSD_WS_LINE, ...(positionalBind ? [[...ARGS_BIND, positionalBind].join('\n')] : [])];
+  const caller = positionalBind?.includes('$CALLER_PHASE') ? [CALLER_PHASE_LINE] : [];
+  const need = [[GSD_ARGS_CAPTURE, '$ARGUMENTS', 'GSD_ARGS_END'].join('\n'), GSD_ARGS_TRIM, GSD_WS_LINE, ...caller, ...(positionalBind ? [[...ARGS_BIND, positionalBind].join('\n')] : [])];
   const gap = firstMissing(own.slice(0, before), need);
   if (gap !== null) return `the fence must carry, in order before the call: ${formatDiagnosticToken(gap)}`;
   if (readLoaded && !own.includes(READ_LOADED_NOTE)) return "a Read-loaded file's fence must carry the #4772 note for its $ARGUMENTS capture";
@@ -307,15 +316,18 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
         bindLine = lines[b.line].trim();
       }
       const fence = bash.find((f) => f.from <= idx && idx < f.to);
-      const problem = fenceProblem(fence ? lines.slice(fence.from, fence.to).map((l) => l.trim()) : null, fence ? idx - fence.from : 0, { file, positionalBind: bindLine?.includes('${1}') ? bindLine : null });
+      const problem = fenceProblem(fence ? lines.slice(fence.from, fence.to).map((l) => l.trim()) : null, fence ? idx - fence.from : 0, { file, positionalBind: bindLine?.includes('${1') ? bindLine : null });
       if (problem !== null) bad(idx, 'FENCE_LINE', problem);
       if (bindLine === null) continue;
       // The phase binding also reads source variables ($INIT, $PHASE, ...): each one assigned in another fence is pinned.
       for (const name of new Set([...bindLine.matchAll(/\$\{?(\w+)/g)].map((r) => r[1]))) {
         const src = phaseVarBinding(lines, b.line, name);
-        if (name === phaseVar || src.line === -1 || src.sameFence) continue;
+        // INIT and PHASE come from a workflow fence: with no assignment the call gets an empty --phase.
+        const unassigned = src.line === -1 && (name === 'INIT' || name === 'PHASE');
+        if (name === phaseVar || src.sameFence || (src.line === -1 && !unassigned)) continue;
         pinUsed.add(key);
-        if (pins[key] === undefined) bad(idx, 'CARRY', `${name} is bound in another fence (line ${src.line + 1}); list the site in SRC_CROSS_FENCE`);
+        if (unassigned) bad(idx, 'CARRY', `${name} is assigned in no bash block before the bind`);
+        else if (pins[key] === undefined) bad(idx, 'CARRY', `${name} is bound in another fence (line ${src.line + 1}); list the site in SRC_CROSS_FENCE`);
         else if (pins[key] !== lines[src.line].trim()) {
           const echoed = formatDiagnosticToken(lines[src.line].trim());
           bad(idx, 'CARRY', `the ${name} binding this site relies on changed (now: ${echoed})`, { echoed });
@@ -340,5 +352,5 @@ module.exports = {
   callRe, callSites, phaseVarOf, phaseSiteCounts, assignRe, CALL_POINT_RE, fences, phaseVarBinding,
   scanSiteCounts, scanUnlistedSites, scanDeadPhaseStores, scanSiteFences,
   ARGS_BIND, HOST_BOUND, VERIFY_WORK_INIT, WS_EXPANSION,
-  GSD_ARGS_CAPTURE, GSD_ARGS_TRIM, GSD_WS_LINE, READ_LOADED_NOTE,
+  GSD_ARGS_CAPTURE, GSD_ARGS_TRIM, GSD_WS_LINE, READ_LOADED_NOTE, CALLER_PHASE_LINE,
 };
