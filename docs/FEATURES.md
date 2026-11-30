@@ -4702,7 +4702,37 @@ default location.
 
 **Purpose:** Catch an orchestrator that dispatches a guarded GSD agent on a model other than the one GSD resolved for it (#5328).
 
-PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compares the `model` passed to `Agent()`/`Task()` for `gsd-executor`, `gsd-verifier`, `gsd-plan-checker` and `gsd-planner` with the resolved model (tier level: `claude-sonnet-4-6` equals `sonnet`). `hooks.agent_model_guard`: `"warn"` (default; any other stored value behaves as warn) adds model-visible context on mismatch, `"deny"` blocks a wrong or an omitted model, `false` disables, and `resolve-execution` then writes no record. A pinned `model_overrides` id is compared by tier family too, so `claude-sonnet-4-5` passes for a pinned `claude-sonnet-4-6`. A deliberate escalation via `resolve-execution <agent>` (`--attempt N` or `--failure-class`) writes a single-slot `.gsd/model-escalation-<agent>.json` that the guard honours for 10 minutes, only for a model of the same tier family and, when both the dispatch and the record carry a session id, only if `resolve-execution` ran in that session; nothing clears it earlier. `--attempt N` records only when `dynamic_routing` `tier_models` or a quota `--failure-class` resolves a model of another tier family than the baseline; otherwise it resolves the baseline and records nothing, so under `"deny"` pass the resolved model. When `init` runs with `--ws`, it records that workstream name for the session (`recordInitWorkstream`; the hook reads it with `peekInitWorkstream`), only where the guard applies and the workstream's planning directory exists; the session keeps its newest eight workstreams, each for 12 hours and refreshed by naming it again with `init --ws`; a model matching any of them or the one `GSD_WORKSTREAM` or the session's pointer selects passes, the mismatch text names every such model, and a session whose record cannot be read (a link, a non-regular, unreadable or oversized file) or holds an entry older than 12 hours, or, where workstreams exist, a dispatch with no session id, is allowed, as the workstream `init` used cannot be established. Each `init` where the guard applies removes this project's carry files that hold no readable entry newer than 7 days (an empty, unreadable or oversized file included). Two plans in one wave that escalate the same agent type to different models overwrite each other's single-slot record, so under `"deny"` the first one's dispatch is blocked when the replacement model is in a different tier family (a same-family escalation passes). `resolve-execution` writes no record, and prints a stderr line, when `.gsd` or `.gsd/.gitignore` is a symlink, the directory is unwritable, or `--project-dir`/`--cwd` names another project than the session's working directory (the hook reads the record at that directory's project root); under `"deny"` the escalated model is then blocked. The hook reads `hooks.agent_model_guard` from the root `.planning/config.json` only (a workstream-scoped `config-set` does not reach it), as strict JSON: a root config it cannot parse (comments, trailing commas) disables the guard, `"deny"` included, and writes a stderr warning that names the file. Fails open on any inability to verify, including a root `.planning/config.json` larger than 1 MiB, so `"deny"` is not enforced then.
+PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compares the `model` passed to `Agent()`/`Task()` for `gsd-executor`, `gsd-verifier`, `gsd-plan-checker` and `gsd-planner` with the resolved model.
+
+**Comparison and modes:**
+
+- Models compare at tier level: `claude-sonnet-4-6` equals `sonnet`. A pinned `model_overrides` id is compared by tier family too, so `claude-sonnet-4-5` passes for a pinned `claude-sonnet-4-6`.
+- `hooks.agent_model_guard: "warn"` (default; any other stored value behaves as warn) adds model-visible context on mismatch.
+- `"deny"` blocks a wrong or an omitted model.
+- `false` disables the guard, and `resolve-execution` then writes no record.
+
+**Escalation records:**
+
+- A deliberate escalation via `resolve-execution <agent>` (`--attempt N` or `--failure-class`) writes a single-slot `.gsd/model-escalation-<agent>.json`.
+- The guard honours it for 10 minutes, only for a model of the same tier family; nothing clears it earlier.
+- When both the dispatch and the record carry a session id, the guard honours it only if `resolve-execution` ran in that session.
+- `--attempt N` records only when `dynamic_routing` `tier_models` or a quota `--failure-class` resolves a model of another tier family than the baseline. Otherwise it resolves the baseline and records nothing, so under `"deny"` pass the resolved model.
+- Two plans in one wave that escalate the same agent type to different models overwrite each other's single-slot record. Under `"deny"` the first one's dispatch is blocked when the replacement model is in a different tier family (a same-family escalation passes).
+- `resolve-execution` writes no record, and prints a stderr line, when `.gsd` or `.gsd/.gitignore` is a symlink, the directory is unwritable, or `--project-dir`/`--cwd` names another project than the session's working directory (the hook reads the record at that directory's project root). Under `"deny"` the escalated model is then blocked.
+
+**Workstreams:**
+
+- When `init` runs with `--ws`, it records that workstream name for the session (`recordInitWorkstream`; the hook reads it with `peekInitWorkstream`), only where the guard applies and the workstream's planning directory exists.
+- The session keeps its newest eight workstreams, each for 12 hours and refreshed by naming it again with `init --ws`.
+- A model matching any of them or the one `GSD_WORKSTREAM` or the session's pointer selects passes, and the mismatch text names every such model.
+- The guard allows a session whose record cannot be read (a link, a non-regular, unreadable or oversized file) or holds an entry older than 12 hours, as the workstream `init` used cannot be established. Where workstreams exist, it allows a dispatch with no session id for the same reason.
+- Each `init` where the guard applies removes this project's carry files that hold no readable entry newer than 7 days (an empty, unreadable or oversized file included).
+
+**Config reading:**
+
+- The hook reads `hooks.agent_model_guard` from the root `.planning/config.json` only (a workstream-scoped `config-set` does not reach it), as strict JSON.
+- A root config it cannot parse (comments, trailing commas) disables the guard, `"deny"` included, and writes a stderr warning that names the file.
+- The guard fails open on any inability to verify, including a root `.planning/config.json` larger than 1 MiB, so `"deny"` is not enforced then.
 
 
 ---
