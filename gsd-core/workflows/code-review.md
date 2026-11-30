@@ -603,9 +603,6 @@ An empty `REVIEW_FILES` (#3661) means nothing new to re-review — NOT a phase w
 
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-# #5019: a previous run's persisted lane evidence (and its kept lane dir) is stale on every
-# `--fix` route, including the recovery below that skips commit_review. Runs without `--fix` keep
-# their old cleanup.
 [ "$FIX_FLAG" = "true" ] && { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; }
 if [ "${#REVIEW_FILES[@]}" -ne 0 ]; then
   # non-empty scope: no-op
@@ -767,8 +764,6 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
 fi
 ```
 
-#5019: `--fix --auto` persists the block for the fixer loop; an empty block removes the lane dir.
-
 Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set — to the evidence block, or to the empty
 string. Both are success; there is no other outcome.
 </step>
@@ -902,10 +897,8 @@ Error: Code review agent failed: ${error_message}
 No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check agent logs.
 ```
 
-A `--fix --auto` run persisted its lane evidence; remove it so it cannot leak into a later `code-review-fix` run:
-```bash
-# #5019: the reviewer agent failed, so commit_review never runs
-if [ "${FIX_AUTO:-}" = "true" ]; then gsd_run lane-evidence-clear "$REVIEW_PATH" || true; fi
+```
+[ "${FIX_AUTO:-}" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 ```
 
 Do NOT proceed to commit_review step. Do NOT create a partial or empty REVIEW.md. Exit workflow.

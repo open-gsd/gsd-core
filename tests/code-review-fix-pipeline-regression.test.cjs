@@ -418,7 +418,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
   const CALL_FLAG = '[ "$FIX_FLAG" = "true" ] && { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; }';
-  const CALL_AUTO = 'if [ "${FIX_AUTO:-}" = "true" ]; then gsd_run lane-evidence-clear "$REVIEW_PATH" || true; fi';
+  const CALL_AUTO = '[ "${FIX_AUTO:-}" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -445,7 +445,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     'check_review_status': () => lines(stepRegion(FIX, 'check_review_status'), CALL, CALL),
     'spawn_fixer': () => lines(stepRegion(FIX, 'spawn_fixer'), CALL, CALL),
     // the reviewer-failure exit reuses the REVIEW_PATH spawn_reviewer's step already derived
-    'spawn_reviewer': () => lines(stepRegion(REVIEW, 'spawn_reviewer'), '# #5019: the reviewer agent failed', CALL_AUTO),
+    'spawn_reviewer': () => lines(stepRegion(REVIEW, 'spawn_reviewer'), CALL_AUTO, CALL_AUTO),
   };
 
   for (const [name, snippet] of Object.entries(REMOVALS)) {
