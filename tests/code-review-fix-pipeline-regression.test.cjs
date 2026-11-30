@@ -692,7 +692,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   });
 
   // Hostile argv reaches the verb as opaque data (no shell sits between the test and the verb):
-  // each must exit cleanly, never leak a stack.
+  // each pins its verdict, exit 0 or the typed `usage` error, and a usage error leaves no state behind.
   test('lane-evidence verbs: empty, whitespace, shell-metacharacter and flag-shaped argv fail soft', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
@@ -700,20 +700,23 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
     const env = { ...hermeticTmp(dir), GSD_JSON_ERRORS: '1' };
     const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors', 'a'.repeat(4096), 'é中\u{1F600}'];
-    // persist is fed a lone hostile review path (missing suffix and mode), then each hostile value
-    // in turn as review path, suffix and mode with the other two slots valid. Stdin is empty;
-    // a bad suffix or mode stops at the persistLaneEvidence usage error.
-    const argvs = [];
-    for (const verb of ['lane-evidence-clear', 'lane-evidence-read', 'lane-evidence-persist']) {
-      for (const arg of hostile) argvs.push([verb, arg]);
+    // A review path is opaque data except the empty string and a lone flag name.
+    const asPath = (arg) => (arg === '' || arg === '--json-errors' ? 'usage' : 'ok');
+    // [argv, verdict]. A lone-argument persist lacks suffix and mode; a bad suffix or mode is a
+    // usage error from persistLaneEvidence; a hostile review path with valid suffix and mode is data.
+    const cases = [];
+    for (const arg of hostile) {
+      cases.push([['lane-evidence-clear', arg], asPath(arg)], [['lane-evidence-read', arg], asPath(arg)], [['lane-evidence-persist', arg], 'usage']);
+      cases.push([['lane-evidence-persist', arg, 'abc123', 'auto'], asPath(arg)], [['lane-evidence-persist', review, arg, 'auto'], 'usage'], [['lane-evidence-persist', review, 'abc123', arg], 'usage']);
     }
-    for (const arg of hostile) argvs.push(['lane-evidence-persist', arg, 'abc123', 'auto'], ['lane-evidence-persist', review, arg, 'auto'], ['lane-evidence-persist', review, 'abc123', arg]);
-    // flag shapes: a repeated flag and malformed `--flag=value` assignments
-    for (const flag of [['--keep-auto', '--keep-auto'], ['--keep-auto='], ['--keep-auto==1']]) argvs.push(['lane-evidence-clear', review, ...flag]);
-    for (const argv of argvs) {
+    // flag shapes: a repeated flag is accepted; malformed `--flag=value` assignments are usage errors
+    cases.push([['lane-evidence-clear', review, '--keep-auto', '--keep-auto'], 'ok'], [['lane-evidence-clear', review, '--keep-auto='], 'usage'], [['lane-evidence-clear', review, '--keep-auto==1'], 'usage']);
+    for (const [argv, verdict] of cases) {
+      const before = fs.readdirSync(dir).sort();
       const r = runGsdToolsCaptured(argv, dir, env);
-      // a failure is the typed usage error (a stack trace would not parse as one)
-      assert.ok(r.exitCode === 0 || reasonOf(r, argv) === 'usage', `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
+      // a stack trace would not parse as the typed usage error
+      assert.deepStrictEqual([r.exitCode === 0 ? 'ok' : reasonOf(r, argv)], [verdict], `${JSON.stringify(argv)}: exit ${r.exitCode}, ${r.stderr}`);
+      if (verdict === 'usage') assert.deepStrictEqual(fs.readdirSync(dir).sort(), before, `${JSON.stringify(argv)}: a usage error leaves no file behind`);
     }
     assert.strictEqual(fs.existsSync(probe), false, 'argv was never shell-evaluated');
   });
