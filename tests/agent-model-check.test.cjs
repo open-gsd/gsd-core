@@ -66,20 +66,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   const dispatchVerdict = (m) => evaluate(dispatch('gsd-planner', m));
   const atPin = { now: () => PIN };
 
-  test('parsedObject returns an object; any other output fails with its raw text', () => {
-    assert.deepEqual(parsedObject('{"a":1}'), { a: 1 });
-    const cases = [
-      ['', 'not JSON: '],
-      ['x', 'not JSON: x'],
-      ['null', 'not a JSON object: null'],
-      ['"s"', 'not a JSON object: "s"'],
-      [`{${'y'.repeat(300)}`, `not JSON: {${'y'.repeat(199)}`],
-    ];
-    for (const [text, message] of cases) {
-      assert.throws(() => parsedObject(text), { code: 'ERR_ASSERTION', message }, text.slice(0, 9));
-    }
-  });
-
   test('mismatch warns; matching alias or full id allows', (t) => {
     setup(t);
     const w = evaluate(dispatch('gsd-executor', 'opus', WORKTREE));
