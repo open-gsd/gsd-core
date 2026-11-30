@@ -38,7 +38,8 @@
  *
  * The #5505 state-contract tests also use `interceptGit` (record or fake the
  * `git` spawns), `fakeGit` and `failedGit` (the fake result of a spawn), `excludeFile`,
- * `readExclude` and `writeInfoAttributes` (the repo's `info/` files) and `isFsLegalName`
+ * `readExclude`, `excludeSize` and `writeInfoAttributes` (the repo's `info/` files), `isIgnored`
+ * (git's answer on a path) and `isFsLegalName`
  * (a name the platform accepts).
  */
 
@@ -275,6 +276,35 @@ function readExclude(cwd) {
 }
 
 /**
+ * Git's own answer on whether a path is ignored, tracked or not: the proof that a rule was written,
+ * in place of reading the rule file back. Exit 1 is git's "not ignored"; any other failure (128, a
+ * timeout) is no answer and throws.
+ * @param {string} cwd
+ * @param {string} rel
+ * @returns {boolean}
+ */
+function isIgnored(cwd, rel) {
+  try {
+    gitOrThrow(['check-ignore', '--no-index', '-q', '--', rel], { cwd });
+  } catch (err) {
+    if (err.status === 1) return false;
+    throw err;
+  }
+  return true;
+}
+
+/**
+ * The size of `info/exclude` in bytes, 0 when the file does not exist: a size that did not move
+ * proves nothing was appended, and one that grew proves a write, without reading the text back.
+ * @param {string} cwd
+ * @returns {number}
+ */
+function excludeSize(cwd) {
+  const file = excludeFile(cwd);
+  return fs.existsSync(file) ? fs.statSync(file).size : 0;
+}
+
+/**
  * Write the repo's `info/attributes` (path from `infoFile`, directory created).
  * @param {string} cwd
  * @param {string} text
@@ -285,6 +315,8 @@ function writeInfoAttributes(cwd, text) {
 
 module.exports = {
   excludeFile,
+  excludeSize,
+  isIgnored,
   fakeGit,
   failedGit,
   writeInfoAttributes,

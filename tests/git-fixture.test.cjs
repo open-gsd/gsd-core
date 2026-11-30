@@ -33,7 +33,7 @@ after(() => mock.restoreAll());
 
 const {
   gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS,
-  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, readExclude, writeInfoAttributes,
+  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, excludeSize, isIgnored, readExclude, writeInfoAttributes,
 } = require('./helpers/git-fixture.cjs');
 const childProcess = require('node:child_process');
 
@@ -462,6 +462,19 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     assert.equal(readExclude(dir), 'x\n');
     writeInfoAttributes(dir, 'a.txt -diff\n');
     assert.strictEqual(gitOrThrow(['check-attr', 'diff', '--', 'a.txt'], { cwd: dir }), 'a.txt: diff: unset\n');
+  });
+
+  test('isIgnored answers as git does and excludeSize tracks the file', (t) => {
+    const dir = createTempGitProject();
+    t.after(() => cleanup(dir));
+    const before = excludeSize(dir);
+    assert.equal(isIgnored(dir, 'a.txt'), false);
+    fs.appendFileSync(excludeFile(dir), '/a.txt\n');
+    assert.equal(isIgnored(dir, 'a.txt'), true);
+    assert.equal(excludeSize(dir), before + '/a.txt\n'.length);
+    cleanup(excludeFile(dir));
+    assert.equal(excludeSize(dir), 0, 'a missing file has size 0');
+    assert.throws(() => isIgnored(path.join(dir, 'missing'), 'a.txt'), 'no answer from git is no "not ignored"');
   });
 
   test('a linked worktree resolves to the shared info/exclude', (t) => {

@@ -13,12 +13,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
-const { gitOrThrow, excludeFile, readExclude } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, readExclude, isIgnored } = require('./helpers/git-fixture.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { claimMilestonePhase } = require('../gsd-core/bin/lib/milestone-lock.cjs');
 const { writeRecord } = require('../gsd-core/bin/lib/session-store.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
 const planningDirOf = (cwd) => path.join(cwd, '.planning');
@@ -67,7 +66,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     t.after(() => cleanup(tmpDir));
     fs.appendFileSync(excludeFile(tmpDir), '!other.json\n!*.log\n');
     publishStateContract(tmpDir, fixedDeps());
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/.planning/state.json'));
+    assert.ok(isIgnored(tmpDir, '.planning/state.json'));
   });
 
   test('anEnclosingRepoThatTracksNothingUnderTheProjectIsLeftAlone', (t) => {
@@ -92,7 +91,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x');
     git(tmpDir, 'add', '--', path.join(sub, 'tracked.txt'));
     claimMilestonePhase(sub, '1');
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/sub/.planning/milestone.lock'));
+    assert.ok(isIgnored(tmpDir, 'sub/.planning/milestone.lock'));
   });
 
   // The per-session record is the third caller: the one gate in excludeFromGit covers it too.
@@ -107,7 +106,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x');
     git(tmpDir, 'add', '--', path.join(sub, 'tracked.txt'));
     writeRecord(planningDirOf(sub), { session_id: 's1' });
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/sub/.planning/sessions'));
+    assert.ok(isIgnored(tmpDir, 'sub/.planning/sessions'));
   });
 
   test('aProjectNestedInAnEnclosingRepoThatTracksItGetsTheEntry', (t) => {
@@ -118,7 +117,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x');
     git(tmpDir, 'add', '--', path.join(sub, 'tracked.txt'));
     publishStateContract(sub, fixedDeps());
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/sub/.planning/state.json'));
+    assert.ok(isIgnored(tmpDir, 'sub/.planning/state.json'));
   });
 
   test('aNestedProjectWhoseEnclosingRepoTracksOnlyItsPlanningFilesGetsTheEntry', (t) => {
@@ -130,7 +129,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.writeFileSync(roadmap, '# Roadmap\n');
     git(tmpDir, 'add', '--', roadmap);
     publishStateContract(sub, fixedDeps());
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/sub/.planning/state.json'));
+    assert.ok(isIgnored(tmpDir, 'sub/.planning/state.json'));
   });
 
   test('aProjectRootWithItsOwnGitDirGetsTheEntry', (t) => {
@@ -140,7 +139,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     git(sub, 'init', '-q');
     publishStateContract(sub, fixedDeps());
-    assert.ok(splitLines(readExclude(sub)).includes('/.planning/state.json'));
+    assert.ok(isIgnored(sub, '.planning/state.json'));
   });
 
   // The exclude file is opened the way the committed `.gitignore` is (#5505 review): a symlink is refused, so no caller writes through it.
@@ -166,7 +165,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     // control: the same call writes once the link is gone
     fs.unlinkSync(exclude);
     assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), true);
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/.planning/state.json'));
+    assert.ok(isIgnored(tmpDir, '.planning/state.json'));
   });
 
   // The committed rule writer opens `.gitignore` the way the exclude writer opens its file: a symlink is refused (the new-project command and the migration reach it through the same function).
@@ -197,7 +196,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     t.after(() => cleanup(tmpDir));
     fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), JSON.stringify({ planning: { commit_docs: false } }));
     claimMilestonePhase(tmpDir, '1');
-    assert.ok(splitLines(readExclude(tmpDir)).includes('/.planning/milestone.lock'));
+    assert.ok(isIgnored(tmpDir, '.planning/milestone.lock'));
   });
 });
 

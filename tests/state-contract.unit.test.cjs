@@ -1261,10 +1261,13 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   const ONE_APPEND = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..5ee0a4a 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2 @@ scratch/\n+/state.json\n';
   const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
 
-  test('writesTheRepoExcludeFile', (t) => {
-    const { tmpDir, exclude } = fakeRepo(t);
+  // This file stays spawn-free, so git's own answer on the entry is asserted in tests/state-contract.test.cjs
+  // (`writesTheRepoExcludeFile`); here the exclude file exists only when git was asked where it lives.
+  test('asksGitWhereTheExcludeFileLivesBeforeWritingIt', (t) => {
+    const { tmpDir, calls, exclude } = fakeRepo(t);
     assert.strictEqual(publishStateContract(tmpDir).published, true);
-    assert.ok(fs.statSync(exclude).size > 0, 'the exclude file was written');
+    assert.ok(calls.some((args) => args[0] === 'rev-parse' && args.includes('--git-path')));
+    assert.ok(fs.existsSync(exclude));
   });
 
   test('aCommitDocsOffConfigWritesNoEntryAndRunsNoExcludeProbe', (t) => {

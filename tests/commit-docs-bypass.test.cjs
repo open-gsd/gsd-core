@@ -846,7 +846,7 @@ const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, createTempGitProject, withTempGitProject, captureFdSync, isolateGitConfigEnv } = require('./helpers.cjs');
 const { seedPhase } = require('./fixtures/index.cjs');
-const { gitOrThrow, interceptGit, failedGit, excludeFile, readExclude } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, interceptGit, failedGit, excludeFile, excludeSize, isIgnored } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const commands = require('../gsd-core/bin/lib/commands.cjs');
@@ -854,7 +854,6 @@ const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.c
 const configCli = require('../gsd-core/bin/lib/config.cjs');
 const { loadConfig, loadConfigResolved, isGitIgnored, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const io = require('../gsd-core/bin/lib/io.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE } = require('../gsd-core/bin/lib/phase-id.cjs');
@@ -1315,9 +1314,10 @@ describe('#3587 per-phase commit_docs override', () => {
             const config = loadConfig(cwd, { persist: false });
             const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(cwd, '.planning')).resolved;
             assert.deepStrictEqual(loadConfig(cwd, { persist: false, quiet: true }).commit_docs, config.commit_docs);
+            const before = excludeSize(cwd);
             assert.strictEqual(publishStateContract(cwd).published, true);
-            const exclude = splitLines(readExclude(cwd));
-            assert.strictEqual(exclude.includes('/.planning/state.json'), Boolean(expected));
+            assert.strictEqual(excludeSize(cwd) > before, Boolean(expected));
+            if (expected) assert.ok(isIgnored(cwd, '.planning/state.json'));
         })),
         { numRuns: 30, seed: 5505 },
       );

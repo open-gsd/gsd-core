@@ -53,7 +53,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
-const { gitOrThrow, excludeFile, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { stubEnv } = require('./helpers/env-guard.cjs');
 const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
@@ -80,12 +80,6 @@ const isTracked = (cwd, rel = '.planning/state.json') => git(cwd, 'ls-files', '-
 const commitDocs = (tmpDir, files) => {
   const c = runGsdTools(['commit', 'docs: final', ...files], tmpDir);
   assert.ok(c.success, `final commit must succeed: ${c.error}`);
-};
-// What git says of the rules, tracked or not: the proof that a rule file was written, in place of reading it back.
-// Exit 1 is git's "not ignored"; any other failure (128, a timeout) is no answer and throws.
-const isIgnored = (dir, rel) => {
-  try { git(dir, 'check-ignore', '--no-index', '-q', '--', rel); } catch (err) { if (err.status === 1) return false; throw err; }
-  return true;
 };
 // Every path the index holds staged, whatever the user's `diff.relative`.
 const stagedPaths = (cwd) => git(cwd, '-c', 'diff.relative=false', 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
@@ -1062,13 +1056,18 @@ describe('state.json never dirties the tree (#5505)', () => {
 describe('state contract — state.json is git-ignored via info/exclude (#5505)', () => {
   // this file runs real git and has Windows-only branches: it passes its own child_process so the conformance tier keeps it
   const interceptGit = (t, intercept) => interceptGitIn(t, intercept, require('node:child_process'));
-  // A size that did not move proves nothing was appended, without reading the file back.
-  const excludeSize = (cwd) => {
-    const file = excludeFile(cwd);
-    return fs.existsSync(file) ? fs.statSync(file).size : 0;
-  };
   // A project nested in an enclosing repo is edited only when that repo tracks a file under it.
   const trackUnder = (repo, sub) => { fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x'); git(repo, '--literal-pathspecs', 'add', '--', path.join(sub, 'tracked.txt')); };
+
+  test('writesTheRepoExcludeFile', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    const before = excludeSize(tmpDir);
+    assert.strictEqual(isIgnored(tmpDir, '.planning/state.json'), false);
+    assert.strictEqual(publishStateContract(tmpDir).published, true);
+    assert.strictEqual(isIgnored(tmpDir, '.planning/state.json'), true);
+    assert.ok(excludeSize(tmpDir) > before, 'the entry went into info/exclude');
+  });
 
   test('isIdempotentEvenOnACrlfExclude', (t) => {
     const tmpDir = createTempGitProject();
