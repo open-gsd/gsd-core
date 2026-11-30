@@ -277,9 +277,9 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     fail(raw(`# ${CAPTURE[0]}`, '$ARGUMENTS', 'GSD_ARGS_END', TRIM, ws, ...bind, call)); // commented capture
     fail(raw(...CAPTURE, ws, TRIM, ...bind, call)); // capture, derive, trim
     fail(raw(TRIM, ...CAPTURE, ws, ...bind, call)); // trim, capture
-    fail(raw(...CAPTURE, TRIM, ...bind.slice(0, 2), ws, bind[2], call)); // derive after the ARGS_BIND
-    fail(fence(ws, bind[2], call)); // no ARGS_BIND
-    fail(fence(ws, bind[0], bind[1], 'shift', bind[2], call)); // a line between ARGS_BIND and the bind
+    fail(raw(...CAPTURE, TRIM, bind[0], ws, bind[1], call)); // derive after the ARGS_BIND
+    fail(fence(ws, bind[1], call)); // no ARGS_BIND
+    fail(fence(ws, bind[0], 'shift', bind[1], call)); // a line between ARGS_BIND and the bind
     fail(fence(...bind, call, ws)); // GSD_WS read before the fence assigns it
     fail(fence(ws, ...bind, call, 'GSD_WS=other')); // a rebind after the call
     fail(fence(ws, 'GSD_ARGS=other', ...bind, call));
