@@ -2686,7 +2686,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       const dir = createTempGitProject('gsd-4904-gate-held-guard-');
       t.after(() => cleanup(dir));
       // A GSD project on a harness-worktree host: without config.json the guard is inert.
-      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude', workflow: { use_worktrees: true } }));
+      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), pinnedConfig({ runtime: 'claude', workflow: { use_worktrees: true } }));
       const heldWrittenAt = shellDegradesToNone(dir, ['--phase', '7', '--plan', 'plan-a']);
       const run = runResolveBlock(dir, file, `gsd_run() { node ${JSON.stringify(TOOLS)} "$@"; }`);
       assert.equal(run.exitCode, 0, run.stderr);
@@ -2695,7 +2695,7 @@ describe('#4561 — a plain re-query holds a fresh shell-computed `none` degrade
       t.after(() => { if (savedRuntime === undefined) delete process.env.GSD_RUNTIME; else process.env.GSD_RUNTIME = savedRuntime; });
       const dispatch = (description, nowMs) => guardModule.evaluateDispatch({
         tool_name: 'Agent', cwd: dir,
-        tool_input: { subagent_type: 'gsd-executor', description, prompt: 'do the work' },
+        tool_input: { ...agentPayload().tool_input, description, prompt: 'do the work' },
       }, nowMs === undefined ? {} : { clock: { now: () => nowMs } });
       // A quick task's description is user text; this one parses as phase 7 — the held record's own phase.
       assert.equal(dispatch('Execute: fix the crash when we execute plan 01 of phase 7').action, 'allow');
@@ -3175,7 +3175,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
     // Not a git project: in a fresh one, with no fork base to resolve, #4232's base check
     // degrades the unscoped forced write to `none`.
     const dir = project(t);
-    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ runtime: 'claude', workflow: { use_worktrees: true } }));
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), pinnedConfig({ runtime: 'claude', workflow: { use_worktrees: true } }));
     const savedRuntime = process.env.GSD_RUNTIME;
     process.env.GSD_RUNTIME = 'claude';
     t.after(() => { if (savedRuntime === undefined) delete process.env.GSD_RUNTIME; else process.env.GSD_RUNTIME = savedRuntime; });
@@ -3183,7 +3183,7 @@ describe('#5682/#4904: the hold reads the record at the query\'s own scope, so a
   };
   const dispatch = (dir, now, extra = {}) => require('../hooks/gsd-agent-isolation-guard.js').evaluateDispatch({
     tool_name: 'Agent', cwd: dir,
-    tool_input: { subagent_type: 'gsd-executor', prompt: `[gsd:dispatch phase="${A.phase}" plan="${A.plan}"] do the work`, ...extra },
+    tool_input: { ...agentPayload().tool_input, prompt: `[gsd:dispatch phase="${A.phase}" plan="${A.plan}"] do the work`, ...extra },
   }, { clock: { now: () => now } });
 
   test('a newer unscoped write makes the guard demand the flag of a held plan, and only the sequential gate\'s forced re-record hands the plan back', (t) => {

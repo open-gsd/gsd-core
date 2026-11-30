@@ -17,11 +17,11 @@ import { retryRenameSync, readBoundedRegularFile } from './shell-command-project
 import { resolveProjectContext } from './project-context.cjs';
 import { CLAUDE_AGENT_ALIASES, MODEL_ID_CHARSET_BODY, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import configFileReadMod = require('./config-file-read.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import modelResolverMod = require('./model-resolver.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import configLoaderMod = require('./config-loader.cjs');
 import { resolveActiveRuntime } from './runtime-slash.cjs';
 
@@ -69,7 +69,7 @@ export function escalationRoot(cwd: string): string {
  */
 export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
   try {
-    const text = configFileReadMod.readConfigFileBounded(path.join(root, '.planning', 'config.json'));
+    const text = configFileReadMod.readConfigFileBounded(path.join(root, '.planning', 'config.json')); // allow-adhoc-config-merge: #5328 the guard reads the root file only, as strict JSON, with no inheritance or defaults
     return text === null ? { skip: true } : { mode: ((JSON.parse(text) as { hooks?: Record<string, unknown> }).hooks || {})['agent_model_guard'] };
   } catch {
     return { skip: true };
