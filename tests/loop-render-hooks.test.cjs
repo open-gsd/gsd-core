@@ -2120,7 +2120,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
         { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: { GSD_JSON_ERRORS: '1' } }) },
       );
       assert.notStrictEqual(bad.exitCode, 0, 'a --value after --phase is an unknown flag, like on every other verb');
-      assert.ok(bad.stderr.trim().startsWith('{'), `stderr is not a JSON error: ${bad.stderr}`);
       assert.strictEqual(JSON.parse(bad.stderr.trim()).reason, 'usage');
     }), { seed: 4030, numRuns: 12, examples: [['', '', 'ws=..'], ['', '', 'cwd=x']] });
   });
