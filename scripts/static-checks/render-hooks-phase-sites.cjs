@@ -57,6 +57,8 @@ const PHASE_LESS_SITES = [
   ['gsd-core/workflows/audit-milestone.md', 'verify:post'],
   // advisory reviewer rules, read at execute:post or execute:wave:post; takes no phase context (ADR-4030 Scope notes)
   ['gsd-core/workflows/code-review.md', '${REVIEWER_POINT}'],
+  // contribution fragments only (ADR-3997 D3); no step handler receives context (ADR-4030 Scope notes)
+  ['gsd-core/workflows/review.md', 'review:pre'],
 ];
 
 // Matches one `render-hooks <point>` call site and captures its argument tail. The call grammar
