@@ -34,12 +34,12 @@ export const ESCALATION_WINDOW_MS = 10 * 60 * 1000;
 export const ESCALATION_SKEW_MS = 5000;
 /** An escalation record is a few hundred bytes; anything bigger is not ours. */
 export const MAX_READ_BYTES = 64 * 1024;
-/** The model-id charset is the Model Catalog Module's (a leaf); re-exported so the hook and gsd-tools keep one require. */
+/** The model-id charset is the Model Catalog Module's (a leaf); re-exported so the hook keeps one require. */
 export { MODEL_ID_CHARSET_BODY, sanitizeModelForMessage };
 
 /**
- * The stderr lines of the two guard warnings, formatted here (the one owner); a test compares a line with the
- * formatter's output. Every interpolated value is filtered on the way in, as in the hook's reason.
+ * The stderr lines of the two guard warnings, formatted here (the one owner). Every interpolated value is
+ * filtered on the way in, as in the hook's reason.
  */
 export const formatNotWritten = (reason: string, model: string): string =>
   `gsd: model-escalation record not written: ${configFileReadMod.printablePath(reason)}; under hooks.agent_model_guard "deny" the guard blocks ${sanitizeModelForMessage(model)}`;
@@ -86,7 +86,7 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
 /**
  * Does the Agent model guard apply at `root` under the current GSD_WORKSTREAM: it is on (readGuardMode), and the runtime of the
  * config the expected model resolves through (GSD_RUNTIME > config.runtime > marker) resolves native tier aliases. The hook
- * (per candidate workstream) and the `init --ws` warning both ask it here.
+ * (per candidate workstream), `resolve-execution` and `init` ask it here.
  */
 export function guardApplies(root: string): boolean {
   const { mode, skip } = readGuardMode(root);
