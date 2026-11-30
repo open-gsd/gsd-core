@@ -394,23 +394,25 @@ describe('isFsLegalName', () => {
   }
 });
 
+const SPAWN_OPTS = { timeout: DEFAULT_GIT_TIMEOUT_MS };
+
 describe('interceptGit', () => {
   test('fakes a git spawn, passes any other command through, and is restored when the test ends', async (t) => {
     await t.test('inside', (inner) => {
       const seen = [];
       interceptGit(inner, (args) => { seen.push(args); return fakeGit('faked'); });
-      assert.equal(childProcess.spawnSync('git', ['--version']).stdout, 'faked');
-      assert.equal(childProcess.execFileSync('git', ['--version']).stdout, 'faked');
+      assert.equal(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout, 'faked');
+      assert.equal(childProcess.execFileSync('git', ['--version'], SPAWN_OPTS).stdout, 'faked');
       assert.deepEqual(seen, [['--version'], ['--version']]);
-      assert.equal(String(childProcess.spawnSync(process.execPath, ['-e', 'process.stdout.write("real")']).stdout), 'real');
+      assert.equal(String(childProcess.spawnSync(process.execPath, ['-e', 'process.stdout.write("real")'], SPAWN_OPTS).stdout), 'real');
       assert.equal(seen.length, 2, 'a command other than git never reaches the callback');
     });
-    assert.match(String(childProcess.spawnSync('git', ['--version']).stdout), /^git version /);
+    assert.match(String(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout), /^git version /);
   });
 
   test('an undefined answer runs the real command', (t) => {
     interceptGit(t, () => undefined);
-    assert.match(String(childProcess.spawnSync('git', ['--version']).stdout), /^git version /);
+    assert.match(String(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout), /^git version /);
   });
 });
 
@@ -419,7 +421,7 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     const dir = createTempGitProject();
     t.after(() => cleanup(dir));
     const info = path.join(dir, '.git', 'info');
-    fs.rmSync(info, { recursive: true, force: true });
+    cleanup(info);
     assert.equal(excludeFile(dir), path.join(info, 'exclude'));
     assert.ok(fs.existsSync(info), 'the directory is created');
     assert.equal(readExclude(dir), '', 'a missing file reads as empty');
