@@ -659,7 +659,7 @@ const COVERED = {
     excludeTests: ['state-contract.test.cjs'],
     // #5764: CI run 40800623930, job 123207881000, `Stryker (state-contract)`: measured 70.43%
     // once the checklist fallback ran through the phase-entry grammar; floor(70.43)-1.
-    // #5505: CI run 46404875204, job 141800790322: measured 74.86%; floor(74.86)-1.
+    // #5505: floor(74.86)-1; run record in docs/research/data/2026-11-30-state-contract-mutation-score.tsv.
     minScore: 73,
   },
   // #4998 review (trek-e 5563202317 Nit 6, 5608265301 Minor 4): the STATE.md and

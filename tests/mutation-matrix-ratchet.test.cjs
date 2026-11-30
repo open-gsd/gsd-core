@@ -224,8 +224,8 @@ const RATCHET_BASELINE = {
                                    // floor(75.26)-1. Supersedes the #3007 59.62% measurement
                                    // (248 killed / 168 survived) — see scripts/mutation-matrix.cjs
                                    // for the RuntimeError classification-change diagnosis.
-  'state-contract':          73,  // #5505: CI run 46404875204, job 141800790322: measured 74.86%;
-                                   // floor(74.86)-1. (#5764 set 69 from 70.43%; #3227 set 65 from 66.25%.)
+  'state-contract':          73,  // #5505: floor(74.86)-1; run record in
+                                   // docs/research/data/2026-11-30-state-contract-mutation-score.tsv.
                                    // Below TARGET_MUTATION_SCORE (80) — ratchet candidate like
                                    // planning-inspect / model-catalog above; raise as tests improve.
   'state-document':          50,  // #4998: CI 50.47% (run 39742269013); range minimum
