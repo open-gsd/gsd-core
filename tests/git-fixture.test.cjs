@@ -474,7 +474,7 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     assert.equal(excludeSize(dir), before + '/a.txt\n'.length);
     cleanup(excludeFile(dir));
     assert.equal(excludeSize(dir), 0, 'a missing file has size 0');
-    assert.throws(() => isIgnored(path.join(dir, 'missing'), 'a.txt'), (err) => err.outcome === 'spawn_failed');
+    assert.throws(() => isIgnored(path.join(dir, 'missing'), 'a.txt'), (err) => err.outcome === OUTCOME.SPAWN_FAILED);
   });
 
   test('a linked worktree resolves to the shared info/exclude', (t) => {

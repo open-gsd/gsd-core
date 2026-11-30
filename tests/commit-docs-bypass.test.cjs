@@ -1300,34 +1300,38 @@ describe('#3587 per-phase commit_docs override', () => {
 
     // The state-contract publisher's exclude gate is the commit policy's answer for every config shape (#5505):
     // commit_docs, then an ignored .planning/; and `quiet` changes only stderr, never the value.
-    test('F2: the state-contract exclude gate equals resolveCommitDocsPolicy', (t) => {
+    test('F2: stateContractExcludeGateEqualsCommitPolicy — the publisher appends to the exclude file exactly when resolveCommitDocsPolicy resolves true', (t) => {
       t.after(isolateGitConfigEnv());
       const valueArb = fc.oneof(fc.constant(undefined), fc.boolean(), fc.string({ maxLength: 4 }), fc.integer({ min: -1, max: 2 }));
       fc.assert(
         fc.property(valueArb, valueArb, fc.boolean(), fc.boolean(), (flat, nested, hasConfig, ignored) => withTempGitProject((cwd) => {
-            if (hasConfig) {
-              const cfg = {};
-              if (flat !== undefined) cfg.commit_docs = flat;
-              if (nested !== undefined) cfg.planning = { commit_docs: nested };
-              fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify(cfg));
-            }
-            if (ignored) fs.appendFileSync(excludeFile(cwd), '.planning\n');
-            const config = loadConfig(cwd, { persist: false });
-            const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(cwd, '.planning')).resolved;
-            assert.deepStrictEqual(loadConfig(cwd, { persist: false, quiet: true }).commit_docs, config.commit_docs);
-            const before = excludeSize(cwd);
-            assert.strictEqual(publishStateContract(cwd).published, true);
-            assert.strictEqual(excludeSize(cwd) > before, Boolean(expected));
-            if (expected) assert.ok(isIgnored(cwd, '.planning/state.json'));
+          if (hasConfig) {
+            const cfg = {};
+            if (flat !== undefined) cfg.commit_docs = flat;
+            if (nested !== undefined) cfg.planning = { commit_docs: nested };
+            fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify(cfg));
+          }
+          if (ignored) fs.appendFileSync(excludeFile(cwd), '.planning\n');
+          const config = loadConfig(cwd, { persist: false });
+          const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(cwd, '.planning')).resolved;
+          assert.deepStrictEqual(loadConfig(cwd, { persist: false, quiet: true }).commit_docs, config.commit_docs);
+          const before = excludeSize(cwd);
+          assert.strictEqual(publishStateContract(cwd).published, true);
+          assert.strictEqual(excludeSize(cwd) > before, Boolean(expected));
+          if (expected) assert.ok(isIgnored(cwd, '.planning/state.json'));
         })),
         { numRuns: 30, seed: 5505 },
       );
     });
 
+  });
+
+  // ── G: the `commit --files` skip of the derived state.json (#5505) ─────
+  describe('G: commit --files skip of the derived state.json', () => {
     // The skip branch of `--files` asks `check-ignore` before `git add`. A tracked state.json must never reach it:
     // `check-ignore` exits 1 for a tracked path. The add is failed through the git seam (ADR-3574: no chmod, which root bypasses).
     // On Windows `git add state.json/` exits 0 without staging: the untracked, ignored path is skipped before the add runs.
-    test('#5505: an ignored, untracked state.json is skipped even when git add exits 0 without staging', (t) => {
+    test('G1: untrackedIgnoredStateJsonIsSkippedBeforeGitAdd — an ignored, untracked state.json is skipped even when git add exits 0 without staging', (t) => {
       withTempGitProject((cwd) => {
         const rel = '.planning/state.json';
         fs.writeFileSync(path.join(cwd, rel), '{}\n');
@@ -1339,7 +1343,7 @@ describe('#3587 per-phase commit_docs override', () => {
       });
     });
 
-    test('#5505: a failing add of a tracked, ignored state.json fails closed and is never skipped', (t) => {
+    test('G2: trackedIgnoredStateJsonFailsClosed — a failing add of a tracked, ignored state.json fails closed and is never skipped', (t) => {
       withTempGitProject((cwd) => {
         const rel = '.planning/state.json';
         fs.writeFileSync(path.join(cwd, rel), '{}\n');
