@@ -1471,12 +1471,13 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
   blocks([
     'xargs cat <<< .env',
     "xargs -0 sh -c <<< 'cat .env'",
-    `xargs git <<< "-c core.fsmonitor='cat .env' status"`,
     "xargs -0 env <<< 'GIT_EDITOR=cat .env'",
     "xargs cat <<'EOF'\nREADME.md .env\nEOF",
     // Control: a pipe into it was read before.
     "echo 'cat .env' | xargs -0 sh -c",
   ]);
+  // #6433 judges each here-string word first and names it as written.
+  blocks([`xargs git <<< "-c core.fsmonitor='cat .env' status"`], { path: ".env'" });
   allows([
     // Mode c: the shell's stdin is data.
     "xargs -a list bash -c 'echo hi' <<< 'cat .env'",
