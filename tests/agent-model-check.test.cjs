@@ -148,12 +148,10 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('a non-string model is named as such in the mismatch text', (t) => {
     setup(t, { ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } });
-    const nonString = /was passed a non-string model,/;
-    const none = /was passed no model,/;
-    for (const [model, text] of [[5, nonString], [null, nonString], [[], nonString], [undefined, none], ['', none]]) {
+    for (const [model, kind] of [[5, 'non-string'], [null, 'non-string'], [[], 'non-string'], [undefined, 'none'], ['', 'none'], ['sonnet', 'model']]) {
       const got = evaluate({ ...dispatch('gsd-planner'), tool_input: { subagent_type: 'gsd-planner', ...(model === undefined ? {} : { model }) } });
       assert.equal(got.action, 'block', JSON.stringify(model));
-      assert.match(got.reason, text, JSON.stringify(model));
+      assert.equal(got.passedKind, kind, JSON.stringify(model));
     }
   });
 

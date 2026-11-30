@@ -22,14 +22,16 @@ const GUARDED_TYPES = new Set(['gsd-executor', 'gsd-verifier', 'gsd-plan-checker
 function verdict(esc, mode, type, rawPassed, rawExpected) {
   const sanitise = esc.sanitizeModelForMessage;
   const passed = typeof rawPassed === 'string' ? sanitise(rawPassed) : '';
-  const none = typeof rawPassed === 'string' || rawPassed === undefined ? 'no model' : 'a non-string model';
+  const passedKind = passed ? 'model' : typeof rawPassed === 'string' || rawPassed === undefined ? 'none' : 'non-string';
+  const said = { model: `model="${passed}"`, none: 'no model', 'non-string': 'a non-string model' }[passedKind];
   const models = [...new Set(rawExpected.map(sanitise))];
   const named = models.map((m) => `model="${m}"`).join(' or ');
   return {
     action: mode === 'deny' ? 'block' : 'warn',
     passed,
+    passedKind,
     expected: models.join(' or '),
-    reason: `Agent model guard: subagent_type="${type}" was passed ${passed ? `model="${passed}"` : none}, ` +
+    reason: `Agent model guard: subagent_type="${type}" was passed ${said}, ` +
       `but GSD resolved ${named}. Pass ${models.length > 1 ? 'one of them' : 'it'} (or, when dynamic_routing escalates ` +
       `tiers or a quota --failure-class applies, run \`resolve-execution ${type} --attempt N\` first to escalate deliberately).`,
   };
@@ -69,7 +71,7 @@ function baselineFor(store, root, type, session, args) {
 }
 
 /**
- * @returns {{action:'allow'}|{action:'warn'|'block', passed:string, expected:string, reason:string}}
+ * @returns {{action:'allow'}|{action:'warn'|'block', passed:string, passedKind:'model'|'none'|'non-string', expected:string, reason:string}}
  * `passed` and `expected` are the sanitised values `reason` renders (`passed` is '' for no model and for a non-string one).
  */
 function checkAgentModel(data, { clock } = {}) {
