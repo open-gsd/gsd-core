@@ -70,7 +70,7 @@ function baselineFor(store, root, type, session, args) {
 
 /**
  * @returns {{action:'allow'}|{action:'warn'|'block', passed:string, expected:string, reason:string}}
- * `passed` and `expected` are the sanitised values `reason` renders ('' = no model passed).
+ * `passed` and `expected` are the sanitised values `reason` renders (`passed` is '' for no model and for a non-string one).
  */
 function checkAgentModel(data, { clock } = {}) {
   try {
