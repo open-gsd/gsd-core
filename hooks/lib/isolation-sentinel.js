@@ -315,8 +315,8 @@ function resolveSentinelRoot(cwd) {
     ensureRuntimeBuild();
     // #6043 (ADR-4908): the dispatcher resolves non-skip commands through the
     // same seam, so the reader looks where the writer wrote.
-    const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
-    return resolveProjectContext(cwd).projectRoot;
+    const { guardRecordRoot } = require('../../gsd-core/bin/lib/project-context.cjs');
+    return guardRecordRoot(cwd);
   } catch {
     return cwd;
   }

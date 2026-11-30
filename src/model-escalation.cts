@@ -14,7 +14,7 @@ import path from 'node:path';
 import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
 import { realClock, type Clock } from './clock.cjs';
 import { retryRenameSync, readBoundedRegularFile } from './shell-command-projection.cjs';
-import { resolveProjectContext } from './project-context.cjs';
+import { guardRecordRoot } from './project-context.cjs';
 import { CLAUDE_AGENT_ALIASES, MODEL_ID_CHARSET_BODY, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
@@ -54,10 +54,10 @@ export interface EscalationRecord {
 export const escalationFile = (root: string, agentType: string): string =>
   path.join(root, '.gsd', `model-escalation-${agentType}.json`);
 
-/** The root a record for `cwd` lives at: the root hooks/lib/isolation-sentinel.js resolveSentinelRoot gives the hook, raw `cwd` on a resolution error included (a test pins the two equal). */
+/** The root a record for `cwd` lives at: guardRecordRoot, which hooks/lib/isolation-sentinel.js resolveSentinelRoot also asks, raw `cwd` on a resolution error. */
 export function escalationRoot(cwd: string): string {
   try {
-    return fs.existsSync(path.join(cwd, '.planning')) ? cwd : resolveProjectContext(cwd).projectRoot;
+    return guardRecordRoot(cwd);
   } catch {
     return cwd;
   }

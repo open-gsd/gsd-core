@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 // #5328: the shared hardened lock primitive serialises the carry's read-modify-write (recordInitWorkstream).
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import lockMod = require('./capability-lock.cjs');
+import { splitLines } from './text-lines.cjs';
 import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir, readBoundedRegularFile } from './shell-command-projection.cjs';
 import {
   isValidActiveWorkstreamName,
@@ -547,7 +548,7 @@ const INIT_WORKSTREAM_MAX_BYTES = INIT_WORKSTREAM_MAX_ENTRIES * (INIT_WORKSTREAM
 interface InitWorkstreamEntry { name: string; at: number }
 
 function parseInitWorkstream(raw: string | null): InitWorkstreamEntry[] {
-  return (raw ?? '').split('\n').flatMap((line) => {
+  return splitLines(raw ?? '').flatMap((line) => {
     const [name, at] = line.trim().split(' ');
     return name && Number.isFinite(Number(at)) ? [{ name, at: Number(at) }] : [];
   });

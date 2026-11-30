@@ -132,7 +132,7 @@ test('modelFamily escapes catalog tier names', (t) => {
 });
 
 test('escalationRoot degrades to the raw cwd on a resolution error, as resolveSentinelRoot does', (t) => {
-  const mock = t.mock.method(require('../gsd-core/bin/lib/project-context.cjs'), 'resolveProjectContext', () => { throw new Error('git unavailable'); });
+  const mock = t.mock.method(require('../gsd-core/bin/lib/project-context.cjs'), 'guardRecordRoot', () => { throw new Error('git unavailable'); });
   const { escalationRoot } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const { resolveSentinelRoot } = require('../hooks/lib/isolation-sentinel.js');
   const root = createTempDir('gsd-esc-degrade-');
