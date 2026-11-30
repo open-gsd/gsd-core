@@ -5317,7 +5317,8 @@ describe('gsd-secret-read-guard: xargs options and launcher sub-commands (#6282)
 // as those words, and so is what an echo or printf piped in prints, with `%s` filled and `\n` read as a newline.
 // A source the guard cannot read (`< list`, `<&3`, `-a list`, `-a <( )`, a printf escape or conversion it does not
 // render) is denied as `xargs-input-unseen` unless the sub-command reads nothing (`echo`) or is a shell whose `-c`
-// script is literal and takes no word. Every block row exits 0 on `next`.
+// script is literal and takes no word. Every block row exits 0 on the merge base; on `next`, #6433 blocks the rows
+// whose here-string or heredoc words name the file as they stand or as xargs unquotes them.
 describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an unseen source (#6282)', () => {
   const READS = [
     "printf '.env\\n' | xargs cat",
@@ -5335,9 +5336,6 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     "xargs -d '\\x78' cat <<< .envxb",
     "printf 'a\\0.env\\0' | xargs -0 cat",
     // Without -d or -0, xargs removes the quotes and backslashes in what it reads.
-    "xargs cat <<< '.e\"n\"v'",
-    "xargs cat <<< '.e\\nv'",
-    "xargs cat <<'EOF'\n.e\"n\"v\nEOF",
     "printf '.e%sn%sv' '\"' '\"' | xargs cat",
     // #6408 Major 2: the shell removes `\<newline>` from an unquoted heredoc body before xargs reads it, as it does
     // from a here-string word, an echo or printf operand and a shell's heredoc script (blocked at the parent too).
@@ -5425,6 +5423,13 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     'echo .env |\n\nxargs cat',
     'echo .env |  # c\nxargs cat',
     "printf '.env' |\nsh -c 'xargs cat'",
+  ];
+  // Without -d or -0, xargs removes the quotes and backslashes in what it reads. #6433 judges a here-string's or
+  // heredoc's words first and names the word as written.
+  const READS_AS_WRITTEN = [
+    ["xargs cat <<< '.e\"n\"v'", '.e"n"v'],
+    ["xargs cat <<< '.e\\nv'", '.e\\nv'],
+    ["xargs cat <<'EOF'\n.e\"n\"v\nEOF", '.e"n"v'],
   ];
   const UNSEEN = [
     ['xargs cat < names', 'names'],
@@ -5593,6 +5598,11 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
   for (const cmd of READS) {
     test(`blocks: ${JSON.stringify(cmd)}`, () => {
       assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+    });
+  }
+  for (const [cmd, word] of READS_AS_WRITTEN) {
+    test(`blocks: ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: word });
     });
   }
   for (const [cmd, source] of UNSEEN) {
