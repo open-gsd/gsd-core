@@ -31,8 +31,10 @@ Dry run without a reviewer: after step 2, write any `01-REVIEW.md` with a `statu
 |---|---|
 | base-1 .. base-6 | `RETAINED=0 TAGGED=0` each |
 | head-1 .. head-6 | `RETAINED=1 TAGGED=1` each |
-| iter3 head-1 .. head-3 | `RETAINED=1 TAGGED=1` each |
+| iter3 head-1 | VOID-CAPPED (3 voids) |
+| iter3 head-2 | VOID-CAPPED (3 voids) |
+| iter3 head-3 | 1 void, then `RETAINED=1 TAGGED=1` |
 
-No trial was void.
+No iteration-2 trial was void. Each iteration-3 void was `check.sh` exit 2 (`reviewer wrote no new review`).
 
-Trial order (seed 5456): `base:6 base:4 base:3 head:1 head:5 base:5 base:2 base:1 head:4 head:3 head:2 head:6`. Iteration-3 chain ran on head trials 1, 2, 3 (iteration-2 outputs saved as `01-REVIEW.iter2.md`).
+Trial order (seed 5456): `base:6 base:4 base:3 head:1 head:5 base:5 base:2 base:1 head:4 head:3 head:2 head:6`. Iteration-3 chain ran on head trials 1, 2, 3 (a void reruns the same prompt on the same trial dir, up to 3 voids per slot) (iteration-2 outputs saved as `01-REVIEW.iter2.md`).
