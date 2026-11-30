@@ -75,6 +75,8 @@ const canSymlink = (target, link, type) => {
   return true;
 };
 const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
+// Whether the index holds the copy (`ls-files -v` marks a tracked path `H`).
+const isTracked = (cwd) => /^H \.planning\/state\.json$/m.test(git(cwd, 'ls-files', '-v', '--', '.planning/state.json'));
 // What git says of the rules, tracked or not: the proof that a rule file was written, in place of reading it back.
 // Exit 1 is git's "not ignored"; any other failure (128, a timeout) is no answer and throws.
 const isIgnored = (dir, rel) => {
@@ -1073,7 +1075,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     git(tmpDir, 'check-ignore', '-q', ' notes/.planning/state.json');
   });
 
-  test('aNewlineInThePlanningPathIsRejected', { skip: !isFsLegalName('a\nb') }, (t) => {
+  test('aNewlineInThePlanningPathIsRejected', { skip: isFsLegalName('a\nb') ? false : 'this platform rejects a newline in a directory name' }, (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const before = readExclude(tmpDir);
@@ -1469,7 +1471,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     trackStateJson(tmpDir);
     fs.appendFileSync(excludeFile(tmpDir), '!/.planning/*.json\n');
     publishStateContract(tmpDir);
-    assert.match(git(tmpDir, 'ls-files', '-v', '--', '.planning/state.json'), /^H \.planning\/state\.json$/m);
+    assert.ok(isTracked(tmpDir), 'the user\'s negation keeps the copy tracked');
     assert.ok(!fs.existsSync(path.join(planningDirOf(tmpDir), '.gitignore')));
   });
 
@@ -1501,7 +1503,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(c.success, `final commit must succeed: ${c.error}`);
       return committedPaths(tmpDir);
     };
-    const isTracked = (cwd) => /^H \.planning\/state\.json$/m.test(git(cwd, 'ls-files', '-v', '--', '.planning/state.json'));
     /** A project whose state.json (and, when given, `.gitignore`) is committed. */
     function trackedProject(t, ruleText) {
       const tmpDir = createTempGitProject();

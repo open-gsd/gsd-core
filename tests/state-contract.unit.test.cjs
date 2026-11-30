@@ -56,7 +56,7 @@ const fc = require('fast-check');
 
 const { createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { stubEnv } = require('./helpers/env-guard.cjs');
-const { interceptGit } = require('./helpers/git-fixture.cjs');
+const { interceptGit, fakeGit } = require('./helpers/git-fixture.cjs');
 
 const {
   buildStateContract,
@@ -1232,7 +1232,6 @@ describe('state contract — write mechanics', () => {
 // answer every git call from a table instead of spawning, so the shard still kills mutants in the new branches.
 
 describe('state contract — exclude and untrack branches, git faked (#5505)', () => {
-  const answer = (stdout, status = 0) => ({ status, signal: null, stdout, stderr: '', output: [null, stdout, ''], pid: 0 });
   // A project whose `.git` exists; `tracked` is the NUL-separated `ls-files` answer, `rm` and `add` the exit statuses of
   // `git rm` and `git add`, `removed` the NUL-separated staged removals, `show` the status of `git show :<rule file>`
   // and `ruleDiff` the `git diff` text of that rule file (status 0).
@@ -1244,19 +1243,23 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     const calls = [];
     interceptGit(t, (args) => {
       calls.push(args);
-      if (args[0] === 'rev-parse') return answer('../.git/info/exclude\n.planning/\n');
-      if (args[0] === 'ls-files') return answer(tracked);
-      if (args.includes('rm')) return answer('', rm);
-      if (args.includes('--diff-filter=D')) return answer(removed);
-      if (args.includes('show')) return answer('', show);
-      if (args.includes('diff')) return ruleDiff === null ? answer('', 1) : answer(ruleDiff);
-      if (args.includes('add')) return answer('', add);
-      if (args.includes('reset')) return answer('');
-      return answer('', 1); // check-ignore: no rule speaks, nothing is ignored
+      if (args[0] === 'rev-parse') return fakeGit('../.git/info/exclude\n.planning/\n');
+      if (args[0] === 'ls-files') return fakeGit(tracked);
+      if (args.includes('rm')) return fakeGit('', rm);
+      if (args.includes('--diff-filter=D')) return fakeGit(removed);
+      if (args.includes('show')) return fakeGit('', show);
+      if (args.includes('diff')) return ruleDiff === null ? fakeGit('', 1) : fakeGit(ruleDiff);
+      if (args.includes('add')) return fakeGit('', add);
+      if (args.includes('reset')) return fakeGit('');
+      return fakeGit('', 1); // check-ignore: no rule speaks, nothing is ignored
     });
     return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', 'exclude') };
   };
   const ruleFile = (tmpDir) => path.join(planningDirOf(tmpDir), '.gitignore');
+  // Captured from real git: `git diff --no-color --no-ext-diff --no-textconv --text -U0 -- .planning/.gitignore` after
+  // appending one line (`/state.json`) and two lines (`/state.json`, `mine/`) to a committed `scratch/` rule file.
+  const ONE_APPEND = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..5ee0a4a 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2 @@ scratch/\n+/state.json\n';
+  const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
 
   test('appendsTheAnchoredEntryToTheRepoExclude', (t) => {
     const { tmpDir, exclude } = fakeRepo(t);
@@ -1325,14 +1328,14 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
 
   // A tracked rule file is judged by its diff against the index: one added `/state.json` line is ours.
   test('aTrackedRuleFileWhoseOnlyChangeIsOurLineLetsTheCopyMigrate', (t) => {
-    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: '@@ -1 +1,2 @@\n scratch/\n+/state.json\n' });
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: ONE_APPEND });
     fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     assert.ok(calls.some((args) => args.includes('rm')));
   });
 
   test('aTrackedRuleFileWithAnotherChangeKeepsTheCopyTracked', (t) => {
-    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: '@@ -1 +1,3 @@\n scratch/\n+/state.json\n+mine/\n' });
+    const { tmpDir, calls } = fakeRepo(t, { tracked: '.planning/state.json\0', show: 0, ruleDiff: TWO_APPENDS });
     fs.writeFileSync(ruleFile(tmpDir), 'scratch/\n');
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     assert.ok(!calls.some((args) => args.includes('rm')));

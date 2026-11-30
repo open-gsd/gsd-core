@@ -37,7 +37,7 @@
  * underneath.
  *
  * The #5505 state-contract tests also use `interceptGit` (record or fake the
- * `git` spawns), `failedGit` (the fake result of one that failed), `excludeFile`,
+ * `git` spawns), `fakeGit` and `failedGit` (the fake result of a spawn), `excludeFile`,
  * `readExclude` and `writeInfoAttributes` (the repo's `info/` files) and `isFsLegalName`
  * (a name the platform accepts).
  */
@@ -216,12 +216,22 @@ function interceptGit(t, intercept, childProcess = require('node:child_process')
 }
 
 /**
- * The fake result of a `git` spawn that exited 1 with `stderr`, for an `interceptGit` callback.
- * @param {string} stderr
+ * The fake result of a `git` spawn, for an `interceptGit` callback: the one owner of the result shape.
+ * @param {string} [stdout]
+ * @param {number} [status]
+ * @param {string} [stderr]
  * @returns {{ status: number, stdout: string, stderr: string, signal: null, pid: number, output: [null, string, string] }}
  */
+function fakeGit(stdout = '', status = 0, stderr = '') {
+  return { status, stdout, stderr, signal: null, pid: 0, output: [null, stdout, stderr] };
+}
+
+/**
+ * The fake result of a `git` spawn that exited 1 with `stderr`.
+ * @param {string} stderr
+ */
 function failedGit(stderr) {
-  return { status: 1, stdout: '', stderr, signal: null, pid: 0, output: [null, '', stderr] };
+  return fakeGit('', 1, stderr);
 }
 
 /**
@@ -267,6 +277,7 @@ function writeInfoAttributes(cwd, text) {
 
 module.exports = {
   excludeFile,
+  fakeGit,
   failedGit,
   writeInfoAttributes,
   gitOrThrow,
