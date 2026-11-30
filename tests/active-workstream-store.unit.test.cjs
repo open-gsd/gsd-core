@@ -1713,9 +1713,10 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   });
 
   test('a name of N bytes is recorded, one of N + 1 bytes is not', () => {
+    assert.equal(recordInitWorkstream(base, 's1', 'c'.repeat(N - 1), T), true);
     assert.equal(recordInitWorkstream(base, 's1', 'a'.repeat(N), T), true);
     assert.equal(recordInitWorkstream(base, 's1', 'b'.repeat(N + 1), T + 1), false);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + 1), ['a'.repeat(N)]);
+    assert.deepEqual(peekInitWorkstream(base, 's1', T + 1), ['c'.repeat(N - 1), 'a'.repeat(N)]);
   });
 
   test('a record keeps only planted entries that pass the name rule and the name cap, so a rewritten carry stays within the read cap', (t) => {
