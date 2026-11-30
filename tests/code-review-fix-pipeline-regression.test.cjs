@@ -692,24 +692,28 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   });
 
   // Hostile argv reaches the verb as opaque data (no shell sits between the test and the verb):
-  // each pins its verdict, exit 0 or the typed `usage` error, and a usage error leaves no state behind.
+  // each pins its verdict, exit 0 or the typed `usage` error, and a usage error leaves no
+  // state behind.
+  const hostilePaths = (probe) => ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors', 'a'.repeat(4096), 'é中\u{1F600}', '/', 'a//b'];
   test('lane-evidence verbs: empty, whitespace, shell-metacharacter and flag-shaped argv fail soft', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
     const review = path.join(dir, '01-REVIEW.md');
     // an empty-stdin persist removes a lane dir under TMPDIR: keep it inside `dir`
     const env = { ...hermeticTmp(dir), GSD_JSON_ERRORS: '1' };
-    const hostile = ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors', 'a'.repeat(4096), 'é中\u{1F600}'];
+    const hostile = hostilePaths(probe);
     // A review path is opaque data except the empty string and a lone flag name.
     const asPath = (arg) => (arg === '' || arg === '--json-errors' ? 'usage' : 'ok');
     // [argv, verdict]. A lone-argument persist lacks suffix and mode; a bad suffix or mode is a
-    // usage error from persistLaneEvidence; a hostile review path with valid suffix and mode is data.
+    // usage error from persistLaneEvidence; a hostile review path with valid suffix and mode
+    // is data.
     const cases = [];
     for (const arg of hostile) {
       cases.push([['lane-evidence-clear', arg], asPath(arg)], [['lane-evidence-read', arg], asPath(arg)], [['lane-evidence-persist', arg], 'usage']);
       cases.push([['lane-evidence-persist', arg, 'abc123', 'auto'], asPath(arg)], [['lane-evidence-persist', review, arg, 'auto'], 'usage'], [['lane-evidence-persist', review, 'abc123', arg], 'usage']);
     }
-    // flag shapes: a repeated flag is accepted; malformed `--flag=value` assignments are usage errors
+    // flag shapes: a repeated flag is accepted; malformed `--flag=value` assignments are usage
+    // errors
     cases.push([['lane-evidence-clear', review, '--keep-auto', '--keep-auto'], 'ok'], [['lane-evidence-clear', review, '--keep-auto='], 'usage'], [['lane-evidence-clear', review, '--keep-auto==1'], 'usage']);
     for (const [argv, verdict] of cases) {
       const before = fs.readdirSync(dir).sort();
@@ -719,6 +723,20 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       if (verdict === 'usage') assert.deepStrictEqual(fs.readdirSync(dir).sort(), before, `${JSON.stringify(argv)}: a usage error leaves no file behind`);
     }
     assert.strictEqual(fs.existsSync(probe), false, 'argv was never shell-evaluated');
+  });
+
+  // The CLI rows above persist an empty block (empty stdin), which only removes a lane dir; a
+  // non-empty block reaches the state-path and write code.
+  test('lane-evidence-persist: a hostile review path with a block is stored as data under tmp', (t) => {
+    const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
+    const probe = path.join(dir, 'pwned');
+    for (const arg of hostilePaths(probe).filter((a) => a !== '' && a !== '--json-errors')) {
+      persistLaneEvidence(arg, 'abc123', 'auto', 'BLOCK', dir);
+      const file = laneStatePath(arg, dir);
+      assert.strictEqual(path.dirname(file), dir, JSON.stringify(arg));
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'abc123\nauto\nBLOCK', JSON.stringify(arg));
+    }
+    assert.strictEqual(fs.existsSync(probe), false, 'the review path was never shell-evaluated');
   });
 
   test('lane-evidence verbs: an unknown flag or one positional past the registry bound is a usage error', (t) => {
