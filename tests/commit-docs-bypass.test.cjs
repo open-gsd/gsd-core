@@ -846,7 +846,7 @@ const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, createTempGitProject, withTempGitProject, captureFdSync, isolateGitConfigEnv } = require('./helpers.cjs');
 const { seedPhase } = require('./fixtures/index.cjs');
-const { gitOrThrow, interceptGit, failedGit, excludeFile, excludeSize, isIgnored } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, interceptGit, failedGit, fakeGit, excludeFile, excludeSize, isIgnored } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const commands = require('../gsd-core/bin/lib/commands.cjs');
@@ -1324,8 +1324,21 @@ describe('#3587 per-phase commit_docs override', () => {
       );
     });
 
-    // The skip branch of `--files` runs only after `git add` fails. A tracked state.json must never reach it: `check-ignore`
-    // exits 1 for a tracked path. The add is failed through the git seam (ADR-3574: no chmod, which root bypasses).
+    // The skip branch of `--files` asks `check-ignore` before `git add`. A tracked state.json must never reach it:
+    // `check-ignore` exits 1 for a tracked path. The add is failed through the git seam (ADR-3574: no chmod, which root bypasses).
+    // On Windows `git add state.json/` exits 0 without staging: the untracked, ignored path is skipped before the add runs.
+    test('#5505: an ignored, untracked state.json is skipped even when git add exits 0 without staging', (t) => {
+      withTempGitProject((cwd) => {
+        const rel = '.planning/state.json';
+        fs.writeFileSync(path.join(cwd, rel), '{}\n');
+        fs.appendFileSync(excludeFile(cwd), '/.planning/state.json\n');
+        interceptGit(t, (args, _opts, fn) => (fn === 'spawnSync' && args[0] === 'add' ? fakeGit() : undefined));
+        const out = runCommit(cwd, 'docs: n', [rel]);
+        t.mock.restoreAll();
+        assert.deepStrictEqual(out.skipped_files, [rel]);
+      });
+    });
+
     test('#5505: a failing add of a tracked, ignored state.json fails closed and is never skipped', (t) => {
       withTempGitProject((cwd) => {
         const rel = '.planning/state.json';
