@@ -192,10 +192,7 @@ type ScopedConfigValue = { present: boolean; value: unknown };
 
 const CONFIG_VALUE_ABSENT: ScopedConfigValue = Object.freeze({ present: false, value: undefined });
 
-/**
- * One config file's parsed top-level object; null when it is absent, unreadable, unparseable, or
- * not a plain object.
- */
+/** One config file's parsed top-level object; null when it is absent, unreadable, unparseable, or not a plain object. */
 function readConfigObject(configPath: string): Record<string, unknown> | null {
   try {
     // Bounded read (#5759): null (absent) and any throw (FIFO, device, directory, oversized,

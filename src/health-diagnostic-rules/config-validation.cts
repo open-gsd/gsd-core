@@ -340,18 +340,12 @@ function w034Label(name: string): string {
   return sanitizeLabel(cut).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
 }
 
-/**
- * The labels the W034 message names and how many tracked paths it leaves out (typed, so tests
- * assert on values, not prose).
- */
+/** The labels the W034 message names and how many tracked paths it leaves out (typed, so tests assert on values, not prose). */
 function w034Listing(paths: readonly string[]): { shown: string[]; more: number } {
   return { shown: paths.slice(0, W034_MAX_PATHS).map(w034Label), more: Math.max(0, paths.length - W034_MAX_PATHS) };
 }
 
-/**
- * The one command W034 advises for these tracked paths; `remedy.args.paths` and
- * `remedy.args.untrack` carry the paths and this command as typed values.
- */
+/** The one command W034 advises for these tracked paths; `remedy.args.paths` and `remedy.args.untrack` carry the paths and this command as typed values. */
 function w034UntrackCommand(paths: readonly string[]): string {
   return `git --literal-pathspecs rm --cached --ignore-unmatch -- ${paths.map(quoteShellArg).join(' ')}`;
 }

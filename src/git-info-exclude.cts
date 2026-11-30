@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 CJS interop
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 CJS interop import, as in the sibling config modules
 import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
@@ -30,10 +30,7 @@ function escapeGitignore(s: string): string {
   return s.replace(/[\\*?[]/g, '\\$&');
 }
 
-/**
- * True when the repo that git-ignores via info/exclude owns the project: a `.git` entry between
- * `dir` and the project root, else a tracked file under the project.
- */
+/** True when the repo that git-ignores via info/exclude owns the project: a `.git` entry between `dir` and the project root, else a tracked file under the project. */
 function repoOwnsProject(projectRoot: string, dir: string): boolean {
   const root = path.resolve(projectRoot);
   for (let d = path.resolve(dir); ; d = path.dirname(d)) {
@@ -57,10 +54,7 @@ function plainEntry(p: string, kind: 'file' | 'dir'): boolean {
   return st === undefined || (kind === 'file' ? st.isFile() : st.isDirectory());
 }
 
-/**
- * The text of an ignore file, '' when absent. Throws on a symlink, a non-regular file or one over
- * the config size cap.
- */
+/** The text of an ignore file, '' when absent. Throws on a symlink, a non-regular file or one over the config size cap. */
 function readIgnoreFile(file: string): string {
   if (!plainEntry(file, 'file')) throw new Error(`not a regular file: ${file}`);
   return readConfigFileBounded(file) ?? '';
@@ -118,10 +112,7 @@ export function excludeFromGit(projectRoot: string, dir: string, filename: strin
   }
 }
 
-/**
- * The anchored rule line `ignoreInTree` writes: the one builder, so a reader of the rule file
- * (cmdCommit's migration carry) cannot drift from the writer.
- */
+/** The anchored rule line `ignoreInTree` writes: the one builder, so a reader of the rule file (cmdCommit's migration carry) cannot drift from the writer. */
 export function ignoreRuleLine(filename: string, subpath = ''): string {
   return `/${subpath}${escapeGitignore(filename)}`;
 }
