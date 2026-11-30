@@ -401,9 +401,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     try { return JSON.parse(r.stderr).reason; } catch { return assert.fail(`${JSON.stringify(argv)}: stderr is not JSON: ${r.stderr}`); }
   };
   // The JSON list a run printed; a failed run or non-JSON stdout fails with its raw output.
-  const printed = (r) => {
-    assert.strictEqual(r.exitCode, 0, `fence failed: ${r.stderr}`);
-    try { return JSON.parse(r.stdout); } catch { return assert.fail(`stdout is not JSON: ${r.stdout} ${r.stderr}`); }
+  const printed = (r, what = 'fence') => {
+    assert.strictEqual(r.exitCode, 0, `${what} failed: ${r.stderr}`);
+    try { return JSON.parse(r.stdout); } catch { return assert.fail(`${what}: stdout is not JSON: ${r.stdout} ${r.stderr}`); }
   };
   // The env a fresh workflow shell has: the phase layout the real REVIEW_PATH expression derives
   // from.
@@ -557,7 +557,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     sandbox(t, (sb) => {
       const sites = [assignOf(REVIEW, 'check_empty_scope'), assignOf(REVIEW, 'dispatch_reviewer_lanes'),
         assignOf(REVIEW, 'spawn_reviewer'), assignOf(FIX)];
-      const got = sites.map((site) => printed(bash(`${envOf(sb)}; ${site}\n${PRINT_VARS('REVIEW_PATH')}`))[0]);
+      const got = sites.map((site) => printed(bash(`${envOf(sb)}; ${site}\n${PRINT_VARS('REVIEW_PATH')}`), site)[0]);
       assert.deepStrictEqual(got, sites.map(() => `${sb.dir}/01-REVIEW.md`));
     });
   });
