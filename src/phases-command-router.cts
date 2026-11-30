@@ -29,7 +29,7 @@ interface PhaseModule {
 }
 
 interface MilestoneModule {
-  cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void;
+  cmdPhasesClear(ctx: unknown, raw: boolean, args: string[]): void;
 }
 
 interface RoutePhasesCommandOptions {
@@ -39,11 +39,13 @@ interface RoutePhasesCommandOptions {
   cwd: string;
   raw: boolean;
   error: (message: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routePhasesCommand({ phase, milestone, args, cwd, raw, error }: RoutePhasesCommandOptions): void {
+function routePhasesCommand({ phase, milestone, args, cwd, raw, error, ctx }: RoutePhasesCommandOptions): void {
   routeCjsCommandFamily({
     args,
     // #2684: `phases archive` is deliberately excluded — it is an internal
@@ -62,7 +64,7 @@ function routePhasesCommand({ phase, milestone, args, cwd, raw, error }: RoutePh
         };
         phase.cmdPhasesList(cwd, options, raw);
       },
-      clear: () => milestone.cmdPhasesClear(cwd, raw, args.slice(2)),
+      clear: () => milestone.cmdPhasesClear(ctx, raw, args.slice(2)),
     },
   });
 }
