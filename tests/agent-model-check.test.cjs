@@ -11,7 +11,7 @@
 
 process.env.GSD_TEST_MODE = '1';
 
-const { describe, test, before, after } = require('node:test');
+const { describe, test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -50,16 +50,8 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   };
   const WORKTREE = { isolation: 'worktree' };
   let project;
-  let savedGsdRuntime;
 
-  before(() => {
-    savedGsdRuntime = process.env.GSD_RUNTIME;
-    delete process.env.GSD_RUNTIME;
-  });
-  after(() => {
-    if (savedGsdRuntime === undefined) delete process.env.GSD_RUNTIME;
-    else process.env.GSD_RUNTIME = savedGsdRuntime;
-  });
+  beforeEach((t) => setEnvForTest(t, { GSD_RUNTIME: undefined }));
 
   const setup = (t, config) => (project = modelProject(t, config));
   const dispatch = (subagent_type, model, extra) => agentDispatch(project, subagent_type, model, extra);
