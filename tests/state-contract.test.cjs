@@ -87,9 +87,9 @@ const isIgnored = (dir, rel) => {
   try { git(dir, 'check-ignore', '--no-index', '-q', '--', rel); } catch (err) { if (err.status === 1) return false; throw err; }
   return true;
 };
-// The user's edit of one STATE.md, so the next commit has something to carry.
 // Every path the index holds staged, whatever the user's `diff.relative`.
 const stagedPaths = (cwd) => git(cwd, '-c', 'diff.relative=false', 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
+// The user's edit of one STATE.md, so the next commit has something to carry.
 const editStateMd = (dir, rel) => fs.appendFileSync(path.join(dir, rel, 'STATE.md'), '\nedited\n');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
@@ -1128,8 +1128,6 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const exclude = excludeFile(tmpDir);
-    fs.writeFileSync(exclude, '');
-    fs.unlinkSync(exclude);
     fs.mkdirSync(exclude, { recursive: true });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     // No partial write: the blocking directory is left as it was, empty.

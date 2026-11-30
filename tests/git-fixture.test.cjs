@@ -426,7 +426,6 @@ describe('interceptGit', () => {
     assert.equal(childProcess.spawnSync('git.exe', ['--version'], SPAWN_OPTS).stdout, 'faked');
     assert.equal(childProcess.execFileSync('git.exe', ['--version'], SPAWN_OPTS), 'faked');
     assert.deepEqual(seen, ['spawnSync', 'spawnSync', 'execFileSync']);
-    assert.notEqual(childProcess.spawnSync(process.execPath, ['-e', ''], SPAWN_OPTS).stdout, 'faked', 'a name that only ends in git is not git');
     assert.equal(seen.length, 3);
   });
 
@@ -438,7 +437,8 @@ describe('interceptGit', () => {
     assert.equal(mod.execFileSync('git', [], SPAWN_OPTS), 'faked');
     assert.equal(mod.spawnSync('node', [], SPAWN_OPTS), 'real-spawn');
     assert.equal(mod.execFileSync('node', [], SPAWN_OPTS), 'real-exec');
-    assert.deepEqual(calls, ['node', 'node']);
+    assert.equal(mod.spawnSync('notgit', [], SPAWN_OPTS), 'real-spawn', 'a name that only ends in git is not git');
+    assert.deepEqual(calls, ['node', 'node', 'notgit']);
   });
 
   test('an undefined answer runs the real command', (t) => {
