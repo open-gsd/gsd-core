@@ -4692,6 +4692,19 @@ describe('gsd-secret-read-guard: the command inside an env -S string (#5514)', (
     });
   }
 
+  // #5492: the launched sub-command of xargs, find -exec and watch -x is read as a command line,
+  // so an env -S string there is read too (a gap #5514 named; allowed on next before this PR).
+  const SUBCOMMAND_READS = [
+    ['in the sub-command of xargs', "xargs env -S 'cat .env'"],
+    ['in a find -exec action', "find . -exec env -S 'cat .env' \\;"],
+    ['in the sub-command of watch -x', "watch -x env -S 'cat .env'"],
+  ];
+  for (const [label, command] of SUBCOMMAND_READS) {
+    test(`blocks: an env -S read ${label}`, () => {
+      assertBlocked(runHook(bash(command)), label, { tool: 'Bash', path: '.env' });
+    });
+  }
+
   const ALLOWS = [
     ['a template name in the string', "env -S 'cat .env.example'"],
     ['an existence check in the string', "env -S 'ls -la .env'"],
