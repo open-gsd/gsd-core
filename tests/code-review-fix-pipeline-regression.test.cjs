@@ -694,7 +694,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // Hostile argv reaches the verb as opaque data (no shell sits between the test and the verb):
   // each pins its verdict, exit 0 or the typed `usage` error, and a usage error leaves no
   // state behind.
-  const hostilePaths = (probe) => ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors', 'a'.repeat(4096), 'é中\u{1F600}', '/', 'a//b'];
+  const hostilePaths = (probe) => ['', '   ', `;touch ${probe};`, '$(touch ' + probe + ')', '--json-errors', 'a'.repeat(4096), 'é中\u{1F600}', '/', 'a//b', 'a b/01-REVIEW.md', 'a\nb'];
   test('lane-evidence verbs: empty, whitespace, shell-metacharacter and flag-shaped argv fail soft', (t) => {
     const dir = createTempDir('gsd-5019-'); t.after(() => cleanup(dir));
     const probe = path.join(dir, 'pwned');
