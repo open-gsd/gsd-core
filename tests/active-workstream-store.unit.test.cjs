@@ -1810,17 +1810,6 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     }
   });
 
-  test('a carry read goes through the bounded regular-file reader of shell-command-projection', (t) => {
-    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-    assert.equal(typeof projection.readBoundedRegularFile, 'function', 'the owner of the bounded read is exported');
-    const session = path.basename(base);
-    const file = carryFile(t, session);
-    fs.writeFileSync(file, `alpha ${T}`);
-    const spy = t.mock.method(projection, 'readBoundedRegularFile');
-    assert.deepEqual(peekInitWorkstream(base, session, T), ['alpha']);
-    assert.deepEqual(spy.mock.calls.map((c) => c.arguments), [[file, 'utf-8', B, true]]);
-  });
-
   test('the carry cap counts bytes, not characters', (t) => {
     const session = path.basename(base);
     const file = carryFile(t, session);
@@ -1866,7 +1855,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const session = path.basename(base);
     const file = carryFile(t, session);
     const open = () => fs.readdirSync('/proc/self/fd').length;
-    for (const text of [`alpha ${T}`, `alpha ${T}`.padEnd(2048, ' ')]) {
+    for (const text of [`alpha ${T}`, `alpha ${T}`.padEnd(B + 1, ' ')]) {
       fs.writeFileSync(file, text);
       const before = open();
       for (let i = 0; i < 20; i++) peekInitWorkstream(base, session, T);

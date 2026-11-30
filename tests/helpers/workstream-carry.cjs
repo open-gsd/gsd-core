@@ -1,7 +1,6 @@
 'use strict';
 
-// Fixtures of the `init --ws` carry (#5328), shared by the Active Workstream Store unit suite and the
-// Agent model check process suite.
+// Fixtures of the `init --ws` carry (#5328), shared by its test files.
 
 const fs = require('node:fs');
 const os = require('node:os');

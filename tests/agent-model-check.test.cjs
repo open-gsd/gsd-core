@@ -3,10 +3,10 @@
 /**
  * hooks/lib/agent-model-check.js — the Agent() model check behind hooks/gsd-agent-isolation-guard.js (#5328).
  *
- * Seam: `evaluateDispatch`, the exported core of the guard (isolation verdict first, then this check), the hook
- * process itself, and the `resolve-execution` / `init --ws` CLI writers of the records the check reads. The isolation
- * rows of the same hook stay in tests/gsd-agent-isolation-guard.test.cjs; the hook runner and fixtures are shared
- * through tests/helpers/agent-isolation-guard-fixtures.cjs.
+ * Seam: `evaluateDispatch`, the exported core of the guard (isolation verdict first, then this check), and the
+ * `resolve-execution` / `init --ws` CLI writers of the records the check reads. Cases that need a real process are in
+ * tests/agent-model-check.process.test.cjs; the isolation rows of the same hook stay in
+ * tests/gsd-agent-isolation-guard.test.cjs; fixtures are shared through tests/helpers/agent-isolation-guard-fixtures.cjs.
  */
 
 process.env.GSD_TEST_MODE = '1';
@@ -14,7 +14,6 @@ process.env.GSD_TEST_MODE = '1';
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
@@ -23,6 +22,7 @@ const { REASON_CODE, REASON_INTERPOLATION_MAX_LEN } = require('../hooks/lib/isol
 const {
   mkProject, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
 } = require('./helpers/agent-isolation-guard-fixtures.cjs');
+const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () => {
@@ -801,9 +801,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const session = path.basename(project);
     clearCarries(t, session);
     const key = `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${session}`;
-    carryStore().createSessionScopedPointerAdapter(project, key).write(`alpha ${PIN}`);
-    const sessions = path.join(os.tmpdir(), 'gsd-workstream-sessions');
-    const file = fs.readdirSync(sessions).map((d) => path.join(sessions, d, key)).find((f) => fs.existsSync(f));
+    const file = path.join(carryDirOf(t, project, session, PIN), key);
     assert.deepEqual(carryStore().peekInitWorkstream(project, session, PIN), ['alpha'], 'positive control: a regular carry');
     const target = path.join(project, 'target');
     fs.renameSync(file, target);

@@ -1,8 +1,7 @@
 'use strict';
 
 /**
- * Fixtures shared by the two test files of hooks/gsd-agent-isolation-guard.js: the isolation suite
- * (tests/gsd-agent-isolation-guard.test.cjs) and the Agent-model check suite (tests/agent-model-check.test.cjs, #5328).
+ * Fixtures shared by the test files of hooks/gsd-agent-isolation-guard.js, its Agent model check (#5328) included.
  * One owner of the hook runner, the git-inited project fixture and the config writer.
  */
 

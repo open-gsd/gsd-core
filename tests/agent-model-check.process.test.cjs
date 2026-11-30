@@ -14,6 +14,7 @@ const { runHook: runHookSeam, runGit, runNode } = require('./helpers/process-sea
 const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runGsdTools, isolateGitConfigEnv, createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   runHook, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -78,7 +79,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     if (made.exitCode !== 0) return t.skip('mkfifo is not available');
     t.after(() => cleanup(fifo));
     const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
-    const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { timeoutMs: PROBE_TIMEOUT_MS });
+    const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { env: isolatedEnv({ home: base }), timeoutMs: PROBE_TIMEOUT_MS });
     const peeked = run('const s = require(process.argv[1]); console.log(JSON.stringify(s.peekInitWorkstream(process.argv[2], process.argv[3], 0)));');
     assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
     assert.equal(peeked.exitCode, 0, peeked.stderr);
