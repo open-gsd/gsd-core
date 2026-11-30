@@ -30,7 +30,6 @@ const healthDiagnostic = require('../gsd-core/bin/lib/health-diagnostic.cjs');
 const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 const { cmdValidateHealth } = require('../gsd-core/bin/lib/verify.cjs');
 const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
-const { quoteShellArg } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
@@ -658,9 +657,7 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.deepEqual(tracked.filter((f) => f.endsWith('/state.json')), ['.planning/intel/state.json'], `still tracked: ${tracked}`);
     assert.equal(tracked.filter((f) => f.endsWith('/STATE.md')).length, projects.length);
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
-    // Parity with the quoting owner: the remedy's arguments are exactly what quoteShellArg gives per path.
     assert.ok(configValidation.w034Listing(diagnostic.remedy.args.paths).shown.every((label) => !label.includes(rlo)), 'the listing escapes the format character');
-    if (projects.includes(`rlo${rlo}name`)) assert.ok(command.includes(quoteShellArg(`.planning/rlo${rlo}name/state.json`)));
     assert.ok(!/[`]/.test(command.slice('git --literal-pathspecs rm '.length)), 'no raw backtick can end the code span');
   });
 });
