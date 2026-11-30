@@ -28,17 +28,6 @@ let restoreGitConfig;
 beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
 afterEach(() => restoreGitConfig());
 
-describe('exclude-file fixture helpers', () => {
-  test('aRepoWithoutInfoDirReadsAsEmptyAndTakesAnAppend', (t) => {
-    const tmpDir = createTempGitProject();
-    t.after(() => cleanup(tmpDir));
-    cleanup(path.join(tmpDir, '.git', 'info'));
-    assert.strictEqual(readExclude(tmpDir), '');
-    fs.appendFileSync(excludeFile(tmpDir), '.planning\n');
-    assert.strictEqual(readExclude(tmpDir), '.planning\n');
-  });
-});
-
 describe('excludeFromGit callers agree (#5505, #5551)', () => {
   const spellings = ['!state.json', '!.planning/state.json', '!/.planning/state.json'];
 

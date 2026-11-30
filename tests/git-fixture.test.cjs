@@ -426,7 +426,6 @@ describe('interceptGit', () => {
     assert.equal(childProcess.spawnSync('git.exe', ['--version'], SPAWN_OPTS).stdout, 'faked');
     assert.equal(childProcess.execFileSync('git.exe', ['--version'], SPAWN_OPTS), 'faked');
     assert.deepEqual(seen, ['spawnSync', 'spawnSync', 'execFileSync']);
-    assert.equal(seen.length, 3);
   });
 
   test('wraps the module it is given, not only the real child_process', (t) => {
@@ -445,7 +444,7 @@ describe('interceptGit', () => {
     interceptGit(t, () => undefined);
     const real = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
     assert.equal(real.status, 0);
-    assert.notEqual(real.stdout, undefined);
+    assert.match(String(real.stdout), /^git version /);
   });
 });
 
@@ -475,7 +474,7 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     assert.equal(excludeSize(dir), before + '/a.txt\n'.length);
     cleanup(excludeFile(dir));
     assert.equal(excludeSize(dir), 0, 'a missing file has size 0');
-    assert.throws(() => isIgnored(path.join(dir, 'missing'), 'a.txt'), 'no answer from git is no "not ignored"');
+    assert.throws(() => isIgnored(path.join(dir, 'missing'), 'a.txt'), /gitOrThrow: .*outcome=spawn_failed/);
   });
 
   test('a linked worktree resolves to the shared info/exclude', (t) => {
