@@ -41,6 +41,7 @@ import { decisionMentioned, extractPlanDesignatedSections } from './decision-cov
 import { readAutoModeState } from './check-auto-mode.cjs';
 import { evaluateSchemaDriftGate } from './gate-schema-drift.cjs';
 import { evaluateCodebaseDriftGate } from './gate-codebase-drift.cjs';
+import type { ProjectContext } from './gate-codebase-drift.cjs';
 import { evaluateContextDriftGate } from './gate-context-drift.cjs';
 import { evaluateProhibitionEnforcementGate } from './gate-prohibition-enforcement.cjs';
 
@@ -125,8 +126,8 @@ function cmdSchemaDriftGate(projectDir: string, args: string[], raw: boolean, en
   emitGateResult(evaluateSchemaDriftGate({ projectDir, args: args.slice(2), env }), raw);
 }
 
-function cmdCodebaseDriftGate(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateCodebaseDriftGate({ projectDir, args: args.slice(2) }), raw);
+function cmdCodebaseDriftGate(ctx: ProjectContext | undefined, args: string[], raw: boolean): void {
+  emitGateResult(evaluateCodebaseDriftGate({ ctx, args: args.slice(2) }), raw);
 }
 
 function cmdContextDriftGate(projectDir: string, args: string[], raw: boolean): void {
@@ -143,9 +144,14 @@ interface RouteCheckCommandOptions {
   raw: boolean;
   /** The environment the gates' flags are read from; the process environment when absent. */
   env?: NodeJS.ProcessEnv;
+  /**
+   * The resolved ProjectContext (ADR-4908). The gates that run git (`verify-codebase-drift`) take it;
+   * the others still resolve from `cwd`. A gate that needs it and gets none throws a TypeError.
+   */
+  ctx?: ProjectContext;
 }
 
-function routeCheckCommand({ args, cwd, raw, env = process.env }: RouteCheckCommandOptions): void {
+function routeCheckCommand({ args, cwd, raw, env = process.env, ctx }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
   // directly runnable as `gsd_run check ui.plan-gate` — the dot is normalized to
@@ -210,7 +216,7 @@ function routeCheckCommand({ args, cwd, raw, env = process.env }: RouteCheckComm
     case 'verify-codebase-drift':
       // The drift capability's gate at execute:wave:post (non-blocking; src/gate-codebase-drift.cts).
       // Dot-to-hyphen normalization means query "verify.codebase-drift" routes here.
-      cmdCodebaseDriftGate(cwd, args, raw);
+      cmdCodebaseDriftGate(ctx, args, raw);
       return;
     case 'verify-context-drift':
       // The drift capability's gate at plan:pre (non-blocking; src/gate-context-drift.cts).
