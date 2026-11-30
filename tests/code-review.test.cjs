@@ -737,6 +737,8 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     const [fence] = extractDispatchReviewerLanesFences();
     const tmpDir = createTempGitProject();
     const dispatchArgsPath = path.join(tmpDir, 'dispatch-args.txt');
+    const persistArgsPath = path.join(tmpDir, 'persist-args.txt');
+    const reviewPath = path.join(tmpDir, '01-REVIEW.md');
     try {
       // `review-lane dispatch-step --explicit codex` would spawn the REAL `codex` CLI (present on
       // this machine) via runner.runLane, which then blocks on interactive auth with no stdin —
@@ -749,7 +751,13 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
       const driver = [
         `GSD_TOOLS=${JSON.stringify(GSD_TOOLS_BIN)}`,
         `DISPATCH_ARGS_PATH=${JSON.stringify(dispatchArgsPath)}`,
+        `PERSIST_ARGS_PATH=${JSON.stringify(persistArgsPath)}`,
         'gsd_run() {',
+        '  if [ "$1" = "lane-evidence-persist" ]; then',
+        '    printf \'%s\\n\' "$@" > "$PERSIST_ARGS_PATH"',
+        '    cat >/dev/null',
+        '    return 0',
+        '  fi',
         '  if [ "$1" = "review-lane" ] && [ "$2" = "dispatch-step" ]; then',
         '    printf \'%s\\n\' "$@" > "$DISPATCH_ARGS_PATH"',
         '    cat >/dev/null',
@@ -762,6 +770,9 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
         'REVIEW_DEPTH=standard',
         'DIFF_BASE=deadbeef',
         'REVIEW_FILES=(src/foo.ts)',
+        'FIX_AUTO=true',
+        `PHASE_DIR=${JSON.stringify(tmpDir)}`,
+        'PADDED_PHASE=01',
         'set -- --codex',
         fence,
         'echo "===RESULT==="',
@@ -785,6 +796,12 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
       assert.ok(dispatchArgs.includes('--explicit'), `dispatch-step argv missing --explicit: ${dispatchArgs.join(' ')}`);
       assert.equal(dispatchArgs[dispatchArgs.indexOf('--explicit') + 1], 'codex',
         `dispatch-step must receive the SAME EXPLICIT_JOINED the fence computed, got argv: ${dispatchArgs.join(' ')}`);
+      // #5019: under --fix --auto the same fence hands the review path and the lane-dir suffix to
+      // lane-evidence-persist, so the suffix must come from the dir it gave dispatch-step.
+      assert.ok(fs.existsSync(persistArgsPath), 'the fence must call lane-evidence-persist under FIX_AUTO=true');
+      const persistArgs = splitLines(fs.readFileSync(persistArgsPath, 'utf-8')).filter(Boolean);
+      const runDir = dispatchArgs[dispatchArgs.indexOf('--run-dir') + 1];
+      assert.deepEqual(persistArgs, ['lane-evidence-persist', reviewPath, runDir.slice(runDir.lastIndexOf('-') + 1), 'auto']);
     } finally {
       cleanup(tmpDir);
     }
