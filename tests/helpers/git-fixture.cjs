@@ -193,7 +193,10 @@ function isFsLegalName(name) {
     || (!/[<>:"|?*\\]|[ .]$/.test(name) && [...name].every((c) => c.charCodeAt(0) > 0x1f));
 }
 
-/** What `execFileSync` makes of a spawn result: its stdout, or a throw carrying `status`, `stdout` and `stderr`. */
+/**
+ * What `execFileSync` makes of a spawn result: its stdout, or a throw carrying `status`, `stdout`
+ * and `stderr`.
+ */
 function stdoutOrThrow(result) {
   throwIfFailed({ outcome: OUTCOME.EXITED, exitCode: result.status, stdout: result.stdout, stderr: result.stderr, signal: result.signal, timedOut: false }, 'git');
   return result.stdout;

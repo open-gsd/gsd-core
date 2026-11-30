@@ -488,7 +488,11 @@ function scopeOptsOutOfCommitDocs(cwd: string, dir: string): boolean {
   return owners().commitDocsOptedOut(cwd, ws, project);
 }
 
-/** Hide the derived file when the commit policy keeps planning in git: append the per-clone exclude entry (the owner applies the repo-ownership gate), then migrate a tracked copy (the publisher passes no phase override: it has no phase context, D13). */
+/**
+ * Hide the derived file when the commit policy keeps planning in git: append the per-clone exclude
+ * entry (the owner applies the repo-ownership gate), then migrate a tracked copy (the publisher
+ * passes no phase override: it has no phase context, D13).
+ */
 function excludeWhenGitOwns(cwd: string, stateDir: string): void {
   const commitDocs = owners().loadConfig(cwd, { persist: false, quiet: true })['commit_docs'];
   if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().isGitIgnored(cwd, '.planning')).resolved) return;

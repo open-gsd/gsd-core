@@ -581,7 +581,10 @@ function planRowPattern(planId: string, opts: { anchored?: boolean; anyState?: b
   );
 }
 
-/** Files whose presence marks `.planning/<name>/` as a project directory (see `isStateJsonPublishPath`). */
+/**
+ * Files whose presence marks `.planning/<name>/` as a project directory (see
+ * `isStateJsonPublishPath`).
+ */
 const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams']);
 
 /**

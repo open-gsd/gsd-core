@@ -422,7 +422,10 @@ function isGitIgnored(cwd: string, targetPath: string, env?: Record<string, stri
   return ignored;
 }
 
-/** The commit_docs tiers for one decision: phase override, then commit_docs, then an ignored `.planning/`, then the default (#3587, #5505). */
+/**
+ * The commit_docs tiers for one decision: phase override, then commit_docs, then an ignored
+ * `.planning/`, then the default (#3587, #5505).
+ */
 function resolveCommitDocsTiers(
   phaseOverride: boolean | undefined,
   commitDocs: unknown,

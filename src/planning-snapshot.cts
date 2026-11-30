@@ -719,7 +719,10 @@ function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ig
   }
 }
 
-/** Tracked copies of the derived state.json (#5505); a listing git cannot answer is UNREADABLE, not empty. */
+/**
+ * Tracked copies of the derived state.json (#5505); a listing git cannot answer is UNREADABLE, not
+ * empty.
+ */
 function buildStateJsonTracked(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
   try {
     const r = execGit(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
