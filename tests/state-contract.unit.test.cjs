@@ -1267,7 +1267,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     assert.ok(fs.statSync(exclude).size > 0, 'the publisher wrote an entry; its exact text is the exclude owner\'s test');
   });
 
-  test('aCommitDocsOffConfigWritesNoEntryAndAsksGitNothing', (t) => {
+  test('aCommitDocsOffConfigWritesNoEntryAndRunsNoExcludeProbe', (t) => {
     const { tmpDir, calls, exclude } = fakeRepo(t, { config: { commit_docs: false } });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     assert.ok(!fs.existsSync(exclude));

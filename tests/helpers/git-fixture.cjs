@@ -194,8 +194,8 @@ function isFsLegalName(name) {
 
 /** What `execFileSync` makes of a spawn result: its stdout, or a throw carrying `status`, `stdout` and `stderr`. */
 function stdoutOrThrow(result) {
-  if (result.status === 0) return result.stdout;
-  throw Object.assign(new Error(`Command failed: git\n${result.stderr}`), { status: result.status, stdout: result.stdout, stderr: result.stderr });
+  throwIfFailed({ outcome: OUTCOME.EXITED, exitCode: result.status, stdout: result.stdout, stderr: result.stderr, signal: result.signal, timedOut: false }, 'git');
+  return result.stdout;
 }
 
 /**

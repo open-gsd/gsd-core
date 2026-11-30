@@ -846,7 +846,7 @@ const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, createTempGitProject, withTempGitProject, captureFdSync, isolateGitConfigEnv } = require('./helpers.cjs');
 const { seedPhase } = require('./fixtures/index.cjs');
-const { gitOrThrow, interceptGit, excludeFile, readExclude } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, interceptGit, failedGit, excludeFile, readExclude } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const commands = require('../gsd-core/bin/lib/commands.cjs');
@@ -1334,7 +1334,7 @@ describe('#3587 per-phase commit_docs override', () => {
         fs.appendFileSync(excludeFile(cwd), '/.planning/state.json\n');
         fs.appendFileSync(path.join(cwd, rel), '\n');
         interceptGit(t, (args, _opts, fn) => (fn === 'spawnSync' && args[0] === 'add'
-          ? { status: 1, signal: null, stdout: '', stderr: 'fatal: index busy', output: [null, '', 'fatal: index busy'], pid: 0 }
+          ? failedGit('fatal: index busy')
           : undefined));
         const out = runCommit(cwd, 'docs: n', [rel]);
         t.mock.restoreAll();
