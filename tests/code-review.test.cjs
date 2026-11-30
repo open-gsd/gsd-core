@@ -738,7 +738,8 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     const tmpDir = createTempGitProject();
     const dispatchArgsPath = path.join(tmpDir, 'dispatch-args.txt');
     const persistArgsPath = path.join(tmpDir, 'persist-args.txt');
-    const reviewPath = path.join(tmpDir, '01-REVIEW.md');
+    // The fence joins PHASE_DIR and the file name with `/`, also on win32.
+    const reviewPath = `${tmpDir}/01-REVIEW.md`;
     try {
       // `review-lane dispatch-step --explicit codex` would spawn the REAL `codex` CLI (present on
       // this machine) via runner.runLane, which then blocks on interactive auth with no stdin —

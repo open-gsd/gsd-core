@@ -7,10 +7,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('../helpers.cjs');
 
-// lane-evidence.cjs is new in this PR. A tree without it (the base) must still load the suites that use
-// this helper, so their lane-evidence cases fail on their assertions there instead of at require.
+// lane-evidence.cjs is new in this PR. A tree without it (the base) must still load the suites
+// that use this helper, so their cases fail on their assertions there, not at require. Any other
+// load error (a syntax error, a broken inner require) still throws.
 const laneEvidence = (() => {
-  try { return require('../../gsd-core/bin/lib/lane-evidence.cjs'); } catch { return {}; }
+  try { return require('../../gsd-core/bin/lib/lane-evidence.cjs'); } catch (err) {
+    if (err.code === 'MODULE_NOT_FOUND' && err.message.includes('lane-evidence.cjs')) return {};
+    throw err;
+  }
 })();
 
 module.exports = function laneSandbox(t) {
