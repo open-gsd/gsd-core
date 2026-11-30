@@ -417,8 +417,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const CALL = 'gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
-  const CALL_FLAG = '[ "$FIX_FLAG" = "true" ] && { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; }';
-  const CALL_AUTO = '[ "${FIX_AUTO:-}" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_FLAG = '[ "$FIX_FLAG" = true ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const CALL_AUTO = '[ "${FIX_AUTO:-}" = true ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -626,8 +626,9 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       // the other removal points leave a state they do not own alone when the run is not
       // --fix / --fix --auto
       persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
-      bash(`${envOf(sb)}; FIX_FLAG=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.check_empty_scope()}`);
-      bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${REMOVALS.spawn_reviewer()}`);
+      const emptyScope = bash(`${envOf(sb)}; FIX_FLAG=false; ${REVIEW_PATH_EXPR}\n${REMOVALS.check_empty_scope()}`);
+      const failed = bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\n${REMOVALS.spawn_reviewer()}`);
+      assert.deepStrictEqual([emptyScope.exitCode, failed.exitCode], [0, 0], 'a run without the flag must not end on a failing test');
       assert.strictEqual(fs.existsSync(sb.state), true);
       // commit_review of a run without --fix --auto, with no lane dir of its own, leaves another
       // run's state alone
