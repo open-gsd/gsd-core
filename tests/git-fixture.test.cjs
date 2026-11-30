@@ -426,14 +426,14 @@ describe('interceptGit', () => {
 
   test('wraps the module it is given, not only the real child_process', (t) => {
     const calls = [];
-    const mod = { spawnSync: (cmd) => { calls.push(cmd); return 'real-spawn'; }, execFileSync: (cmd) => { calls.push(cmd); return 'real-exec'; } };
+    const mod = { spawnSync: (...call) => { calls.push(call); return 'real-spawn'; }, execFileSync: (...call) => { calls.push(call); return 'real-exec'; } };
     interceptGit(t, () => fakeGit('faked'), mod);
     assert.equal(mod.spawnSync('git', [], SPAWN_OPTS).stdout, 'faked');
     assert.equal(mod.execFileSync('git', [], SPAWN_OPTS), 'faked');
-    assert.equal(mod.spawnSync('node', [], SPAWN_OPTS), 'real-spawn');
-    assert.equal(mod.execFileSync('node', [], SPAWN_OPTS), 'real-exec');
+    assert.equal(mod.spawnSync('node', ['-v'], SPAWN_OPTS), 'real-spawn');
+    assert.equal(mod.execFileSync('node', ['-p'], SPAWN_OPTS), 'real-exec');
     assert.equal(mod.spawnSync('notgit', [], SPAWN_OPTS), 'real-spawn', 'a name that only ends in git is not git');
-    assert.deepEqual(calls, ['node', 'node', 'notgit']);
+    assert.deepEqual(calls, [['node', ['-v'], SPAWN_OPTS], ['node', ['-p'], SPAWN_OPTS], ['notgit', [], SPAWN_OPTS]]);
   });
 
   test('an undefined answer runs the real command', (t) => {
@@ -471,6 +471,19 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     cleanup(excludeFile(dir));
     assert.equal(excludeSize(dir), 0, 'a missing file has size 0');
     assert.throws(() => isIgnored(path.join(dir, 'missing'), 'a.txt'), (err) => err.outcome === OUTCOME.SPAWN_FAILED);
+    const notRepo = createTempDir('gsd-not-repo-');
+    t.after(() => cleanup(notRepo));
+    assert.throws(() => isIgnored(notRepo, 'a.txt'), (err) => err.status === 128, 'git exit 128 is no answer');
+  });
+
+  test('isIgnored answers for a tracked path too (--no-index)', (t) => {
+    t.after(isolateGitConfigEnv());
+    const dir = createTempGitProject();
+    t.after(() => cleanup(dir));
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'x\n');
+    gitOrThrow(['add', '-f', 'a.txt'], { cwd: dir });
+    fs.appendFileSync(excludeFile(dir), '/a.txt\n');
+    assert.equal(isIgnored(dir, 'a.txt'), true);
   });
 
   test('a linked worktree resolves to the shared info/exclude', (t) => {
