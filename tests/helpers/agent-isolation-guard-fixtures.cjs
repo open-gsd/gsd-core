@@ -7,35 +7,24 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { runHook: runHookSeam } = require('./process-seam.cjs');
 const { toLegacyResult } = require('./git-fixture.cjs');
 const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
+const { isolatedEnv } = require('./isolated-env.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', '..', 'hooks', 'gsd-agent-isolation-guard.js');
 
 /**
  * Run the hook with a given payload against a given cwd.
- * GSD_RUNTIME is deleted by default so ambient environment can never leak a
- * runtime override into a test that expects the config.json `runtime` key
- * (or the 'claude' default) to be used instead.
+ * isolatedEnv strips every ambient GSD_*, so no runtime override leaks into a test that expects the config.json
+ * `runtime` key (or the 'claude' default). The runner's sandbox GSD_HOME stays unless `extraEnv` names one (#5017).
  */
 function runHook(payload, cwd, extraEnv = {}) {
-  const env = { ...process.env };
-  delete env.GSD_RUNTIME;
-  Object.assign(env, extraEnv);
-  // Production code resolves the home directory via `os.homedir()` (correct,
-  // cross-platform), which on Windows reads `USERPROFILE`, not `HOME` —
-  // `os.homedir()` never honors `HOME` there. Tests below override `HOME` to
-  // redirect `os.homedir()` hermetically; mirror the override onto
-  // `USERPROFILE` too so that redirection actually takes effect on Windows
-  // instead of silently leaking the real CI runner's profile directory.
-  if ('HOME' in extraEnv) env.USERPROFILE = extraEnv.HOME;
-  // #5017: the defaults store root is GSD_HOME when set, and the test runner exports a sandbox
-  // GSD_HOME to every test — so redirecting only HOME no longer redirects the store. A test that
-  // redirects HOME redirects the store with it, unless it names GSD_HOME itself.
-  if ('HOME' in extraEnv && !('GSD_HOME' in extraEnv)) env.GSD_HOME = extraEnv.HOME;
+  const home = os.homedir();
+  const env = isolatedEnv({ home, override: { GSD_TEST_MODE: '1', GSD_HOME: process.env.GSD_HOME || home, ...extraEnv } });
   const r = runHookSeam(HOOK_PATH, [], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     cwd,

@@ -46,7 +46,8 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
-import { requireSafePath, sanitizeForDisplay, PathAcceptance } from './security.cjs';
+import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
+import { requirePlanningArtifactPath, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -432,13 +433,14 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
 
 // ─── cmdRenderCheckpoint ──────────────────────────────────────────────────────
 
-function cmdRenderCheckpoint(cwd: string, options: { file?: string } = {}, raw: boolean): void {
+function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {}, raw: boolean): void {
   const filePath = options.file;
   if (!filePath) {
     error('UAT file required: use uat render-checkpoint --file <path>');
+    return;
   }
 
-  const resolvedPath = requireSafePath(filePath, cwd, 'UAT file', PathAcceptance.AbsoluteInsideRoot);
+  const { resolved: resolvedPath, display } = requirePlanningArtifactPath(ctx, filePath, 'UAT file', PathAcceptance.AbsoluteInsideRoot);
   if (!fs.existsSync(resolvedPath)) {
     error(`UAT file not found: ${filePath}`);
   }
@@ -450,11 +452,11 @@ function cmdRenderCheckpoint(cwd: string, options: { file?: string } = {}, raw: 
     error('UAT session is already complete; no pending checkpoint to render');
   }
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx.projectRoot);
   const responseLanguage = typeof config.response_language === 'string' ? config.response_language : undefined;
   const checkpoint = buildCheckpoint(currentTest as Required<Omit<CurrentTest, 'complete'>> & { complete: false }, responseLanguage);
   output({
-    file_path: toPosixPath(path.relative(cwd, resolvedPath)),
+    file_path: toPosixPath(display),
     test_number: currentTest.number,
     test_name: currentTest.name,
     checkpoint,
@@ -773,16 +775,18 @@ function readBaselineAtHead(absPath: string): string | null {
  * still a no-op from git's perspective (see `completeUatSession`'s own doc).
  */
 function cmdUatCompleteSession(
-  cwd: string,
+  ctx: ProjectContext,
   uatPathArg: string | undefined,
   options: { message?: string } = {},
   raw: boolean,
 ): void {
+  // ADR-4908 §3: the UAT path is a project-relative planning artifact; the commit below takes the same context.
+  const cwd = ctx.projectRoot;
   if (!uatPathArg) {
     error('UAT file required: use uat.complete-session <uatPath>');
     return;
   }
-  const resolvedPath = requireSafePath(uatPathArg, cwd, 'UAT file', PathAcceptance.AbsoluteInsideRoot);
+  const resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
   if (!fs.existsSync(resolvedPath)) {
     error(`UAT file not found: ${uatPathArg}`);
     return;
@@ -816,8 +820,22 @@ function cmdUatCompleteSession(
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const commandsMod = require('./commands.cjs') as {
-    cmdCommit(cwd: string, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean): void;
+    cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean): void;
+    commitRefusal(ctx: ProjectContext, planningCwd: string, files: string[] | undefined, filesRemoved: string[] | undefined): { reason: string; message: string } | null;
+    commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown>, files: string[] | undefined): { resolved: boolean };
   };
+  // The UAT file is already written, so a commit the context refuses (not a git repository, or a file
+  // outside the worktree) is reported in the envelope, never raised: this command's exit code answers
+  // "did the session complete", and `committed:false` + `reason` answers the commit. cmdCommit's own order
+  // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
+  // commit; otherwise cmdCommit below reports the skip itself.
+  const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx.projectRoot), [relPath]).resolved;
+  const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, ctx.projectRoot, [relPath], undefined) : null;
+  if (refusal) {
+    process.stderr.write(`${refusal.message}\n`);
+    output({ changed: true, status: result.status, committed: false, reason: refusal.reason }, raw);
+    return;
+  }
   // `raw: false` — cmdCommit's `raw: true` shape emits only a bare hash/reason
   // STRING (its own `output(result, raw, hash || 'committed')` rawValue arm),
   // not the structured `{ committed, reason }` object this command needs to
@@ -827,7 +845,7 @@ function cmdUatCompleteSession(
   // so the capture returns its text and this command finishes before it
   // returns (#6333): a synchronous in-process call can serve it.
   const captured = captureStdoutMaybeSync(() => {
-    commandsMod.cmdCommit(cwd, message, [relPath], false, false, false);
+    commandsMod.cmdCommit(ctx, message, [relPath], false, false, false);
   }) as string;
 
   let committed = false;
@@ -3084,9 +3102,9 @@ interface FenceScan {
   unterminatedFrom: number;
 }
 
-function scanFencesFrom(lines: string[], from: number): FenceScan {
+function scanFencesFrom(lines: string[], from: number, to: number = lines.length): FenceScan {
   const scan: FenceScan = { fenced: new Set<number>(), openers: new Set<number>(), unterminatedFrom: -1 };
-  for (const block of scanFencedBlocks(deindentedForFences(lines.slice(from)))) {
+  for (const block of scanFencedBlocks(deindentedForFences(lines.slice(from, to)))) {
     const open = block.openLineIdx + from;
     scan.openers.add(open);
     if (block.closeLineIdx === -1) {
@@ -3227,8 +3245,9 @@ function matchListOpener(line: string, markers: BulletMarkers, inList: boolean):
  * one-bullet-per-item files byte-for-byte on the pre-#3457 path.
  *
  * A heading is a CONTAINER (group/provenance/title label, contributes no
- * entry) iff the NEXT heading is deeper — a deeper heading lives inside its
- * span. Otherwise it is a LEAF: an entry boundary. This handles all three
+ * entry) iff a deeper heading follows it that is not a closure record (below)
+ * — a deeper heading lives inside its span. Otherwise it is a LEAF: an entry
+ * boundary. This handles all three
  * corpus shapes without hardcoding a depth: flat `#` title + `##` entries
  * (title's next heading is deeper → container; each `##` followed by a
  * same-or-shallower heading → leaf), a `##` container with `###` entries
@@ -3237,6 +3256,10 @@ function matchListOpener(line: string, markers: BulletMarkers, inList: boolean):
  * childless heading is a leaf at whatever depth it is written. The shallower
  * rules the issue reports as already tried (split on every heading; shallowest
  * level; deepest level) each mis-count one of these shapes.
+ *
+ * A heading whose deeper headings are ALL closure records (`### Resolution`, `Resolved`, `Closure`) is
+ * a LEAF too: those headings and their bodies join its entry, so a closed item stays one closed
+ * entry (#6239).
  *
  * A leaf entry is [heading text, ...body lines up to the next heading] and is
  * kept only when its body (minus table lines) contains at least one list item
@@ -3286,6 +3309,22 @@ function lineOffsets(lines: string[]): { lineStarts: number[]; lineEnds: number[
   return { lineStarts, lineEnds };
 }
 
+/** A heading that only records its parent's closure (`### Resolution`, `Resolved`, `Closure`), #6239. */
+const CLOSURE_HEADING = /^(?:resolution|resolved|closure)(?:\s*[:–—-])?(?:\s*\(?v?\d[\d.\-/]*\)?)?$/i;
+
+/**
+ * Whether a heading's text only records a closure: the word (`Resolution`, `Resolved`, `Closure`), optionally
+ * followed by a colon or dash and a version or date reference, with emphasis or code marks around it. Free text
+ * after the word makes it a real child entry, so a heading like `Resolved — 2 blockers still open` is not one.
+ */
+function isClosureHeading(text: string): boolean {
+  let from = 0;
+  let to = text.length;
+  while (from < to && '*_`'.includes(text.charAt(from))) from++;
+  while (to > from && '*_`'.includes(text.charAt(to - 1))) to--;
+  return CLOSURE_HEADING.test(text.slice(from, to));
+}
+
 /**
  * The heading-delimited split, carrying the per-line opener flags the deferred
  * field-extraction path needs (#3702 round 2, round review): the heading path
@@ -3303,13 +3342,37 @@ function splitDeferredHeadingEntriesDetailed(sectionBody: string): DeferredHeadi
 
   const lines = sectionBody.split('\n');
   const { lineStarts, lineEnds } = lineOffsets(lines);
-  const headingByLine = new Map<number, { text: string; isContainer: boolean }>();
+  const headingByLine = new Map<number, { text: string; isContainer: boolean; absorbed: boolean; end: number }>();
+  // #6239: a heading whose deeper headings ALL only record its closure (`### Resolution`) is the entry itself, not
+  // a container of entries: its body bullets are its own fields, and the closure heading and its body belong to
+  // it, so a closed item is one closed entry and not one open entry per bullet. The headings under it are
+  // `absorbed` into the entry instead of opening one.
+  let absorbingLevel: number | null = null;
   for (let i = 0; i < headings.length; i++) {
-    // Container iff the next heading is deeper (see doc comment). An empty
-    // heading text (`##` alone) does not itself mean container — the flag is
-    // carried explicitly so a bare LEAF heading still opens an entry.
-    const isContainer = i + 1 < headings.length && headings[i + 1].level > headings[i].level;
-    headingByLine.set(headings[i].line, { text: headings[i].text, isContainer });
+    const level = headings[i].level;
+    // The entry this heading opens (or joins) ends at the next heading, or at the end of the body, and the fence
+    // scans below read only the lines up to it (#6239: a scan to the end of the body per heading was quadratic).
+    // The heading tokenizer tolerates at most three spaces of fence indent while the scan strips all of it, so
+    // a fence indented deeper that is left open now ends at the heading instead of pairing with a later fence:
+    // the entry's list items count, which only ever reports more items, never fewer.
+    const entryEnd = i + 1 < headings.length ? headings[i + 1].line - 1 : lines.length;
+    if (absorbingLevel !== null && level > absorbingLevel) {
+      headingByLine.set(headings[i].line, { text: headings[i].text, isContainer: false, absorbed: true, end: entryEnd });
+      continue;
+    }
+    absorbingLevel = null;
+    let end = i + 1;
+    while (end < headings.length && headings[end].level > level) end++;
+    const deeper = headings.slice(i + 1, end);
+    // Closure-only is decided from the DIRECT children (the shallowest level below this heading): whatever sits
+    // below a closure heading is part of that closure record.
+    const childLevel = deeper.reduce((least, h) => Math.min(least, h.level), Infinity);
+    const closureOnly = deeper.length > 0 && deeper.every((h) => h.level !== childLevel || isClosureHeading(h.text));
+    if (closureOnly) absorbingLevel = level;
+    // Container iff a deeper heading follows that is not only a closure record (see doc comment). An empty
+    // heading text (`##` alone) does not itself mean container — the flag is carried explicitly so a bare
+    // LEAF heading still opens an entry.
+    headingByLine.set(headings[i].line, { text: headings[i].text, isContainer: deeper.length > 0 && !closureOnly, absorbed: false, end: entryEnd });
   }
 
   const entries: DeferredHeadingEntry[] = [];
@@ -3341,7 +3404,10 @@ function splitDeferredHeadingEntriesDetailed(sectionBody: string): DeferredHeadi
     const ind = indentOf(line);
     return bodyBase !== null && ind <= bodyBase ? bodyBase : ind;
   };
-  let scan = scanFencesFrom(lines, 0);
+  // The preamble runs to the first heading; each entry's fence scan then runs to the next one (#6239: one
+  // scan to the end of the body per heading was quadratic in the heading count).
+  let entryEnd = headings[0].line - 1;
+  let scan = scanFencesFrom(lines, 0, entryEnd);
 
   const flushCurrent = (): void => {
     // Keep the leaf entry only when its body carries a list item; the heading
@@ -3403,6 +3469,19 @@ function splitDeferredHeadingEntriesDetailed(sectionBody: string): DeferredHeadi
   for (let i = 0; i < lines.length; i++) {
     const lineNo = i + 1;
     const heading = headingByLine.get(lineNo);
+    if (heading !== undefined && heading.absorbed) {
+      // A closure heading inside its parent's entry: the entry continues (no flush) and its line stays in the entry,
+      // so the raw span and `lines` remain one-to-one. In this walk it ends the list/indent state and restarts the
+      // fence scan; the field reader scans the merged entry as one run, so a fence left open above it still hides
+      // the closure's fields there (the item then reads open, the fail-safe direction).
+      runs.clear();
+      blankSeen = false;
+      bodyBase = null;
+      entryEnd = heading.end;
+      scan = scanFencesFrom(lines, i + 1, entryEnd);
+      push(lines[i].replace(/\r$/, ''), i, false);
+      continue;
+    }
     if (heading !== undefined) {
       flushCurrent();
       // Headless-shaped region (preamble / container-direct bullets) ends at
@@ -3413,7 +3492,8 @@ function splitDeferredHeadingEntriesDetailed(sectionBody: string): DeferredHeadi
       blankSeen = false;
       bodyBase = null;
       // A heading ends the entry, and with it any unterminated fence (B1).
-      scan = scanFencesFrom(lines, i + 1);
+      entryEnd = heading.end;
+      scan = scanFencesFrom(lines, i + 1, entryEnd);
       if (!heading.isContainer) {
         // Leaf heading: open an entry with the heading text as line 0.
         current = { lines: [heading.text], opener: [false], startLine: i, endLine: i };
@@ -3434,7 +3514,7 @@ function splitDeferredHeadingEntriesDetailed(sectionBody: string): DeferredHeadi
     // shaped like a top-level item ends it — rescan from there, so a later
     // delimiter is read on its own terms (see `scanFencesFrom`).
     if (scan.unterminatedFrom !== -1 && i > scan.unterminatedFrom && topLevelItemShape(line, DEFERRED_BULLET_MARKERS, bodyBase)) {
-      scan = scanFencesFrom(lines, i);
+      scan = scanFencesFrom(lines, i, entryEnd);
     }
     if (scan.fenced.has(i) || (scan.unterminatedFrom !== -1 && i >= scan.unterminatedFrom)) {
       // Fence content is body text, never list-item evidence (M2) — and

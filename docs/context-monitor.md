@@ -16,7 +16,7 @@ The statusline shows context usage to the **user**, but the **agent** has no awa
 The hook is also registered for other lifecycle events on some hosts — including
 `PreCompact` (#772). Those events never emit a warning, because only the
 injection-capable events accept the `additionalContext` envelope. `PreCompact` is
-handled specially: it resets the per-session state described under
+handled specially: for a top-level input it resets the per-session state described under
 [Debounce](#debounce) and returns immediately, without running the debounce or
 breadcrumb bookkeeping.
 
@@ -38,81 +38,13 @@ top-level, else the model window) minus the 33k auto-compact buffer `/context` s
 lowered further when `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` sets an earlier point. With
 auto-compact off, it is the model window.
 
-### Tuning the fire-points
+### The fire-points are defaults
 
-35 and 25 are defaults, not fixed points. How much runway "35% remaining" buys
-depends on the window size and on what the phase is doing, so both are
-overridable per project in `.planning/config.json` (#4285):
+35 and 25 are defaults, not fixed points. How much runway "35% remaining" buys depends on the window size and on what the phase is doing, so both are overridable per project with `hooks.context_warning_threshold` and `hooks.context_critical_threshold` in the root `.planning/config.json` (#4285). To change them, follow [How to tune the context monitor's fire-points](how-to/tune-the-context-monitor.md).
 
-```jsonc
-{
-  "hooks": {
-    "context_warnings": true,
-    "context_warning_threshold": 45,
-    "context_critical_threshold": 30
-  }
-}
-```
+The resolution rules are built around one constraint: the hook never blocks a tool call, so it never throws on a bad value. An unusable value falls back to its own default first, and only the resulting pair is checked. An inconsistent pair (`critical >= warning`) falls back to **both** defaults, because it has no coherent reading and honouring one side would silently discard the other. `warning` 0 and `critical` 100 are in range but have no legal partner, so they always resolve to both defaults. The how-to lists each case.
 
-Editing the constants in `gsd-context-monitor.js` instead does not survive: the
-file is in the managed-hooks registry, so the next install re-stages the
-vendored body and the edit is gone without a conflict or a warning. A config key
-survives by construction.
-
-Both keys are optional and both are percentages of context **remaining** before auto-compaction,
-so a *larger* number fires *earlier*. Absent keys resolve to the defaults above,
-which is what every existing project gets.
-
-**Both keys require an installed monitor.** They are read by
-`hooks/gsd-context-monitor.js` and by nothing else, so on a runtime where that
-hook is not installed they are inert — `config-set` still stores them and still
-validates them, but no hook consumes them. Codex is that case today: the hook is
-deliberately not staged for it, because the metrics bridge it reads is written
-only by `hooks/gsd-statusline.js`, which Codex never installs (#2586). Storing a
-value is therefore not evidence that a fire-point moved; check that the monitor
-is installed for the runtime first.
-
-The hook never blocks a tool call, so it never throws on a bad value — it
-degrades:
-
-| config | resolved |
-|---|---|
-| key absent | the default (35 / 25) |
-| not a number, or outside 0-100 | the default for that key |
-| `critical >= warning` after resolution | **both** defaults — an inconsistent pair has no coherent reading, and honouring one side would silently discard the other |
-| `warning` 0, or `critical` 100 | **both** defaults, always. These are in range but have no legal partner — nothing is below 0 and nothing is above 100 — so `critical < warning` can never hold. `config-set` refuses them at write time rather than storing a value the hook will always discard |
-
-Note the two rows are different rules and compose in this order: an unusable
-value is replaced by ITS OWN default first, and only the resulting pair is
-checked. So `context_warning_threshold: 150` with `context_critical_threshold:
-30` resolves to 35 / 30 — not 35 / 25 — because 30 is usable and 30 < 35 holds.
-
-The pair check compares resolved values, so overriding only one key is still
-checked against the other's default: `context_warning_threshold: 20` on its own
-is inconsistent with the default critical of 25 and resolves back to 35 / 25.
-Move both when either crosses the other. `gsd-tools config-set` validates the
-0-100 domain per key but deliberately does not enforce the pair, because it
-writes one key per call and a two-step retune *can* be transiently inconsistent
-on disk — 35 / 25 to 20 / 10 is valid throughout if critical goes first, and
-inconsistent in between if warning does. A pair check in the setter would reject
-that intermediate write and force one particular order.
-
-### Scope: the root project config only
-
-The monitor reads `<cwd>/.planning/config.json` and nothing else. It does not
-consult a sub-project or workstream config, but `gsd-tools config-set` does
-write to one when the environment selects it — so a scoped write succeeds and
-the monitor keeps using the root value, or the default when the root has none:
-
-| environment | `config-set` writes to |
-|---|---|
-| neither variable | `.planning/config.json` — the file the monitor reads |
-| `GSD_PROJECT=p` | `.planning/p/config.json` |
-| `GSD_WORKSTREAM=w` | `.planning/workstreams/w/config.json` |
-| both | `.planning/p/workstreams/w/config.json` |
-
-That is the same root-only scope `hooks.context_warnings` has always had; tune
-these keys in the root `.planning/config.json`.
+The keys live in the root project config only. The monitor reads `<cwd>/.planning/config.json`, the same scope `hooks.context_warnings` has always had, and ignores sub-project and workstream configs. The keys are also read by `hooks/gsd-context-monitor.js` and nothing else, so on a runtime without the monitor they are inert; Codex is that case today, because the metrics bridge the monitor reads is written only by `hooks/gsd-statusline.js`, which Codex never installs (#2586).
 
 ## Debounce
 
@@ -120,7 +52,7 @@ To avoid spamming the agent with repeated warnings:
 - First warning always fires immediately
 - Subsequent warnings require 5 tool uses between them
 - Severity escalation (WARNING -> CRITICAL) bypasses debounce
-- A context compaction (`PreCompact`) resets this state, so the cycle after a
+- For a top-level input, a context compaction (`PreCompact`) resets this state, so the cycle after a
   compact behaves like a fresh session: its first warning fires immediately and
   its WARNING -> CRITICAL escalation bypasses debounce again. Without the reset
   both rules above would be dead for the rest of the session once a CRITICAL had
@@ -128,7 +60,7 @@ To avoid spamming the agent with repeated warnings:
 
 ### PreCompact reset
 
-The compaction reset does four things together:
+For a top-level input the compaction reset does four things together (a subagent's `PreCompact` touches none of them; see [Safety](#safety)):
 
 | what | why |
 |---|---|
@@ -194,6 +126,8 @@ percentages are then Claude Code's own, against the model window.
 
 GSD's `/gsd-pause-work` command saves execution state. The WARNING message suggests using it. The CRITICAL message instructs immediate state save.
 
+At CRITICAL in a GSD project the hook also records a `Stopped At` breadcrumb (`context exhaustion at N% (date)`) once per session by running `state record-session --stopped-at <text> --session <session_id>` (#6797). The `--session` argument is the hook payload's `session_id`; it attributes the breadcrumb to the session that ran out of context, so `.planning/sessions/<session_id>.json` carries it and a second session on the same `.planning/` is not read as the one that exhausted. The STATE.md `## Session` block is written exactly as before. See [CLI-TOOLS.md](CLI-TOOLS.md#state-commands) for the per-session pause verbs.
+
 ## Setup
 
 Both hooks are registered automatically during `npx @opengsd/gsd-core` installation — no manual steps are needed under normal circumstances. For hook configuration details, threshold overrides, and manual registration examples, see [Configuration](CONFIGURATION.md).
@@ -205,7 +139,8 @@ As a brief reference: the statusline hook registers as `statusLine` in `settings
 - The hook wraps everything in try/catch and exits silently on error
 - It never blocks tool execution — a broken monitor should not break the agent's workflow
 - Stale metrics (older than 60s) are ignored
-- Missing bridge files are handled gracefully (subagents, fresh sessions)
+- Missing bridge files are handled gracefully (fresh sessions)
+- Subagents get no advisory (#6360): their hook input carries the parent's `session_id`, so the only reading the hook could find is the parent's. An input whose `agent_id` is a non-empty string exits before any bridge or sentinel read or write, on every event; a top-level `--agent` session (`agent_type` only) is monitored as before
 
 ### Supported hosts (#4840)
 
@@ -225,7 +160,7 @@ earlier install and leaves any hook you wrote yourself in place. The install log
 says so in one line. A host with its own statusline can gain support by wiring a
 bridge writer and dropping the declaration.
 
-The debounce counter (`callsSinceWarn`, written on `PreCompact`) is a
+The debounce counter (`callsSinceWarn`, written on a top-level `PreCompact`) is a
 read-modify-write that assumes one session's hooks run one at a time. That is
 verified for Claude Code, the only host the tool-event monitor is registered on; it is the
 reason the assumption does not need to hold for other hosts, and a host that
