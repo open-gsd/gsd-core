@@ -495,13 +495,13 @@ export function shellSingleQuote(value: string): string {
 const ANSI_C_BYTES = /[\p{Cf}\p{Zl}\p{Zp}\u0080-\u009f`]/u;
 
 /**
- * #5505: one shell token for text that comes from the repository (a tracked file name) and sits in
- * a command printed for a person to paste, as the health remedies do. Plain when it holds only
+ * #5505: one shell token for text that comes from the repository (a tracked file name) and sits in a
+ * command printed for a person to paste, as the health remedies do. Plain when it holds only
  * `[\w./-]`; POSIX single quotes otherwise; ANSI-C `$'..'` when it holds a control character, a
- * format character (Cf, U+2028/2029: invisible, or able to reorder the displayed text) or a
- * backtick (ends the markdown code span around the command). In `$'..'`, `\` and `'` are
- * backslashed, Cf, U+2028/2029, C1 and backtick become their UTF-8 bytes, and C0/DEL keep their
- * `\n`, `\t`, `\x1b` forms through `sanitizeLabel`.
+ * format character (Cf, U+2028/2029: invisible, or able to reorder the displayed text) or a backtick
+ * (ends the markdown code span around the command). In `$'..'`, `\` and `'` are backslashed, Cf,
+ * U+2028/2029, C1 and backtick become their UTF-8 bytes, and C0/DEL keep their `\n`, `\t`, `\x1b`
+ * forms through `sanitizeLabel`.
  */
 export function quoteShellArg(value: string): string {
   if (/^[\w./-]+$/.test(value)) return value;
@@ -736,8 +736,7 @@ export function execGit(args: string[], opts: { cwd?: string; env?: Record<strin
     encoding: 'utf-8',
     stdio: 'pipe',
     timeout: opts.timeout ?? 10_000,
-    // a caller that only asks "is there any output" caps it: spawnSync kills git at the first byte
-    // past the cap (ENOBUFS)
+    // a caller that only asks "is there any output" caps it: spawnSync kills git at the first byte past the cap (ENOBUFS)
     ...(opts.maxBuffer === undefined ? {} : { maxBuffer: opts.maxBuffer }),
     windowsHide: true,
   });

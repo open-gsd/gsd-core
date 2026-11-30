@@ -1617,8 +1617,7 @@ describe('state.json publish paths (#5505)', () => {
     ]);
   });
 
-  // Parity with the layout owner: whatever `planningDir` resolves for a scope is a publish path of
-  // that scope.
+  // Parity with the layout owner: whatever `planningDir` resolves for a scope is a publish path of that scope.
   test('the directory planningDir resolves for every scope holds a publish path', (t) => {
     const cwd = fresh(t);
     mkdirs(cwd, '.planning/proj');

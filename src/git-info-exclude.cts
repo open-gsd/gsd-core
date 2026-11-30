@@ -20,9 +20,8 @@ import { splitLines } from './text-lines.cjs';
 import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
-// The one bound for the git calls on a boundary command's hot path (exclude, ownership probe,
-// check-ignore, state.json migration): a hung git fails fast there instead of waiting out execGit's
-// 10 s default.
+// The one bound for the git calls on a boundary command's hot path (exclude, ownership probe, check-ignore,
+// state.json migration): a hung git fails fast there instead of waiting out execGit's 10 s default.
 export const GIT_PROBE_TIMEOUT_MS = 5_000;
 
 /** Escape gitignore metacharacters so a directory or file name matches literally. */
@@ -37,17 +36,15 @@ function repoOwnsProject(projectRoot: string, dir: string): boolean {
     if (fs.existsSync(path.join(d, '.git'))) return true;
     if (d === root || d === path.dirname(d)) break;
   }
-  // One byte of output answers the question: git is killed at the first tracked path (ENOBUFS), so
-  // a large repo costs one path, not a listing.
+  // One byte of output answers the question: git is killed at the first tracked path (ENOBUFS), so a large repo costs one path, not a listing.
   const r = execGit(['ls-files', '-z', '--', '.'], { cwd: root, timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: 1 });
   return (r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOBUFS' || (r.exitCode === 0 && r.stdout.length > 0);
 }
 
 /**
- * The ignore files are repository content (a hostile clone can commit `.gitignore` as a symlink to
- * a file outside the tree, a FIFO or a huge file), so both writers check them with these two
- * helpers: `lstat` sees the entry itself, so a symlink or any non-regular file is refused, and the
- * read is bounded (#5505, #5759).
+ * The ignore files are repository content (a hostile clone can commit `.gitignore` as a symlink to a file
+ * outside the tree, a FIFO or a huge file), so both writers check them with these two helpers: `lstat` sees
+ * the entry itself, so a symlink or any non-regular file is refused, and the read is bounded (#5505, #5759).
  */
 function plainEntry(p: string, kind: 'file' | 'dir'): boolean {
   const st = fs.lstatSync(p, { throwIfNoEntry: false });
@@ -67,8 +64,7 @@ function readIgnoreFile(file: string): string {
  */
 function ignoreVerdict(dir: string, filename: string): 'ignored' | 'negated' | 'open' {
   const r = execGit(['check-ignore', '--no-index', '-v', '--', filename], { cwd: dir, timeout: GIT_PROBE_TIMEOUT_MS });
-  // `-v` prints the deciding rule as `<source>:<line>:<pattern>\t<path>` and exits 0 for a `!` rule
-  // too.
+  // `-v` prints the deciding rule as `<source>:<line>:<pattern>\t<path>` and exits 0 for a `!` rule too.
   const rule = /:\d+:([^\t]*)\t/.exec(String(r.stdout));
   if (!rule) return 'open';
   return rule[1].startsWith('!') ? 'negated' : 'ignored';
@@ -90,17 +86,14 @@ export function excludeFromGit(projectRoot: string, dir: string, filename: strin
     const revParse = execGit(['rev-parse', '--git-path', 'info/exclude', '--show-prefix'], { cwd: dir, timeout: GIT_PROBE_TIMEOUT_MS });
     const [excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
     if (revParse.exitCode !== 0 || !excludeRel) return false;
-    // The target is whatever path git itself resolves for info/exclude (a linked worktree,
-    // core.hooksPath-style layouts and GIT_DIR all move it); nothing here builds a `.git/...` path
-    // by hand.
+    // The target is whatever path git itself resolves for info/exclude (a linked worktree, core.hooksPath-style
+    // layouts and GIT_DIR all move it); nothing here builds a `.git/...` path by hand.
     const exclude = path.resolve(dir, excludeRel);
     const entry = `/${escapeGitignore(prefix)}${escapeGitignore(filename)}`;
-    // git decides first: our own entry reads as 'ignored', and a later `!` rule (in-tree or global)
-    // still wins over a stale entry.
+    // git decides first: our own entry reads as 'ignored', and a later `!` rule (in-tree or global) still wins over a stale entry.
     const verdict = ignoreVerdict(dir, filename);
     if (verdict !== 'open') return verdict === 'ignored';
-    // linked worktrees share this file: two racing publishes may both append the entry, and git
-    // reads a duplicated line as one
+    // linked worktrees share this file: two racing publishes may both append the entry, and git reads a duplicated line as one
     if (!plainEntry(path.dirname(exclude), 'dir')) return false;
     const existing = readIgnoreFile(exclude);
     fs.mkdirSync(path.dirname(exclude), { recursive: true });
@@ -119,12 +112,12 @@ export function ignoreRuleLine(filename: string, subpath = ''): string {
 
 /**
  * How the ignore file `rel` (relative to `cwd`) differs from the index, or from HEAD with `staged`:
- * 'none', 'ours' (the one added `ignoreRuleLine` and nothing else) or 'edited' (anything else, or a
- * git failure). The one reader of that diff, so the migration's gate and cmdCommit's carry cannot
- * disagree about what counts as the user's edit. The diff, unlike `git show` output, survives
- * execGit's trimming of a trailing blank line and an empty file; whitespace edits stay visible.
- * `--no-color --no-ext-diff --no-textconv --text`: the text is parsed, so the user's
- * color.ui=always, diff.external, textconv driver or `-diff`/`binary` attribute must not reach it.
+ * 'none', 'ours' (the one added `ignoreRuleLine` and nothing else) or 'edited' (anything else, or a git
+ * failure). The one reader of that diff, so the migration's gate and cmdCommit's carry cannot disagree
+ * about what counts as the user's edit. The diff, unlike `git show` output, survives execGit's trimming of
+ * a trailing blank line and an empty file; whitespace edits stay visible. `--no-color --no-ext-diff
+ * --no-textconv --text`: the text is parsed, so the user's color.ui=always, diff.external, textconv driver
+ * or `-diff`/`binary` attribute must not reach it.
  */
 export function ruleFileChange(cwd: string, rel: string, filename: string, staged: boolean): 'none' | 'ours' | 'edited' {
   const diff = execGit(['--literal-pathspecs', 'diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-U0', '--', rel], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
@@ -132,8 +125,7 @@ export function ruleFileChange(cwd: string, rel: string, filename: string, stage
   const body = diff.stdout.split('\n');
   const hunk = body.findIndex((l) => l.startsWith('@@'));
   const changed = hunk < 0 ? [] : body.slice(hunk).filter((l) => /^[+-]/.test(l));
-  // a last line without its newline shows as the same line removed and added: that pair is the
-  // append itself, not an edit
+  // a last line without its newline shows as the same line removed and added: that pair is the append itself, not an edit
   if (changed.length === 3 && changed[0].slice(1) === changed[1].slice(1) && changed[0][0] === '-' && changed[1][0] === '+') changed.splice(0, 2);
   if (changed.length === 0) return 'none';
   return changed.length === 1 && changed[0] === `+${ignoreRuleLine(filename)}` ? 'ours' : 'edited';
@@ -143,8 +135,7 @@ export function ruleFileChange(cwd: string, rel: string, filename: string, stage
  * Write the committed counterpart of `excludeFromGit`: an anchored `/<filename>` line in
  * `<dir>/.gitignore`, created or extended once (idempotent). `subpath` is a raw glob prefix below
  * `dir` (`workstreams/* /` without the space), for copies the file has in nested directories. A `!`
- * line the user wrote for the file is kept as their decision. Returns true when the rule is in
- * place.
+ * line the user wrote for the file is kept as their decision. Returns true when the rule is in place.
  */
 export function ignoreInTree(dir: string, filename: string, subpath = ''): boolean {
   try {
@@ -160,11 +151,10 @@ export function ignoreInTree(dir: string, filename: string, subpath = ''): boole
 }
 
 /**
- * What `<dir>/.gitignore` says about the file, without writing: 'present' (our rule is there),
- * 'negated' (the user's `!` line names it), 'absent' (the rule may be written) or 'unsafe' (the
- * file or its directory is a symlink or not a regular file, or is over the size cap: never
- * touched). `existing` is the text read. The migration asks before it untracks, so a copy it cannot
- * ignore is never taken out of the index.
+ * What `<dir>/.gitignore` says about the file, without writing: 'present' (our rule is there), 'negated' (the
+ * user's `!` line names it), 'absent' (the rule may be written) or 'unsafe' (the file or its directory is a
+ * symlink or not a regular file, or is over the size cap: never touched). `existing` is the text read. The
+ * migration asks before it untracks, so a copy it cannot ignore is never taken out of the index.
  */
 export function inspectIgnoreRule(dir: string, filename: string, subpath = ''): { state: 'present' | 'negated' | 'absent' | 'unsafe'; line: string; existing: string } {
   const line = ignoreRuleLine(filename, subpath);
@@ -172,8 +162,7 @@ export function inspectIgnoreRule(dir: string, filename: string, subpath = ''): 
     if (!plainEntry(dir, 'dir')) return { state: 'unsafe', line, existing: '' };
     const existing = readIgnoreFile(path.join(dir, '.gitignore'));
     const present = splitLines(existing);
-    // Git decides what a negation is: `!state.json`, an `info/exclude` line or a parent
-    // `.gitignore` all count, not only our literal spelling.
+    // Git decides what a negation is: `!state.json`, an `info/exclude` line or a parent `.gitignore` all count, not only our literal spelling.
     const state = present.includes(`!${line}`) ? 'negated' : present.includes(line) ? 'present' : subpath === '' && ignoreVerdict(dir, filename) === 'negated' ? 'negated' : 'absent';
     return { state, line, existing };
   } catch {

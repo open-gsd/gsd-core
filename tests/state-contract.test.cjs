@@ -66,8 +66,7 @@ const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-va
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 
 const git = (cwd, ...args) => gitOrThrow(args, { cwd });
-// `isIgnored` asks git, so a developer's global ignore must not reach any test of this file
-// (#5470).
+// `isIgnored` asks git, so a developer's global ignore must not reach any test of this file (#5470).
 let restoreGitConfig;
 beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
 afterEach(() => restoreGitConfig());
@@ -494,11 +493,9 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.ok(Array.isArray(warnings), output);
     return warnings.find((w) => w.code === 'W034');
   };
-  // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps
-  // typed `remedy.args`.
+  // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
   const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(cwd))[0].remedy.args;
-  // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for
-  // the default mode.
+  // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for the default mode.
   const finalScopedCommit = (tmpDir, rel, files = ['--files', `${rel}/STATE.md`]) => {
     editStateMd(tmpDir, rel);
     commitDocs(tmpDir, files);
@@ -512,8 +509,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     t.after(() => cleanup(tmpDir));
     // autocrlf=true would stage a CRLF rule file as LF and change what the carry check sees
     git(tmpDir, 'config', 'core.autocrlf', 'false');
-    // commit_docs false keeps GSD from touching the index, so a tracked copy stays tracked (what
-    // W034 reports)
+    // commit_docs false keeps GSD from touching the index, so a tracked copy stays tracked (what W034 reports)
     if (commitDocsOff) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
     const dir = wsName ? path.join(tmpDir, '.planning', 'workstreams', wsName) : path.join(tmpDir, '.planning');
     fs.mkdirSync(dir, { recursive: true });
@@ -536,8 +532,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // A scoped commit and a default-mode commit must both carry the migration (the staged removal and
-  // the rule file).
+  // A scoped commit and a default-mode commit must both carry the migration (the staged removal and the rule file).
   for (const [mode, files] of [['scoped final commit', (rel) => ['--files', `${rel}/STATE.md`]], ['default-mode commit', () => []]]) {
     test(`trackedModifiedStateJsonMigrates: ${mode}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true });
@@ -573,8 +568,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
   });
 
-  // A whitespace-only edit of an existing rule line is the user's own: it must not ride into the
-  // unscoped commit.
+  // A whitespace-only edit of an existing rule line is the user's own: it must not ride into the unscoped commit.
   for (const [label, edited] of [['trailing spaces', 'scratch/  \n'], ['CRLF', 'scratch/\r\n']]) {
     test(`aStagedEditOfAnExistingRuleLineIsNotCarried: ${label}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
@@ -591,8 +585,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // execGit trims stdout: a rule file ending in a blank line, or an empty one, must still read as
-  // "only the added rule"
+  // execGit trims stdout: a rule file ending in a blank line, or an empty one, must still read as "only the added rule"
   for (const [shape, priorIgnore] of [['a trailing blank line', 'scratch/\n\n'], ['an empty file', '']]) {
     test(`theMigrationIsCarriedWhenTheTrackedRuleFileIs: ${shape}`, (t) => {
       const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore });
@@ -601,8 +594,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  // The carry check reads the rule file's diff text: under color.ui=always (and an external diff
-  // driver) the text carries ANSI codes and the check must still see the one added line.
+  // The carry check reads the rule file's diff text: under color.ui=always (and an external diff driver) the text carries ANSI codes
+  // and the check must still see the one added line.
   test('theMigrationIsCarriedUnderColorAlwaysAndAnExternalDiffDriver', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
     git(tmpDir, 'config', 'color.ui', 'always');
@@ -611,8 +604,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // textconv rewrites the diff text too: a user `diff=<driver>` attribute on the rule file must not
-  // reach the parsed text.
+  // textconv rewrites the diff text too: a user `diff=<driver>` attribute on the rule file must not reach the parsed text.
   test('theMigrationIsCarriedUnderAUserTextconvDriverOnTheRuleFile', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
     writeInfoAttributes(tmpDir, '.gitignore diff=scrub\n');
@@ -621,8 +613,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // A `-diff` attribute makes git print "Binary files differ" with no hunk: the parsed text must
-  // not depend on it.
+  // A `-diff` attribute makes git print "Binary files differ" with no hunk: the parsed text must not depend on it.
   test('theMigrationIsCarriedUnderADiffAttributeOnTheRuleFile', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true, priorIgnore: 'scratch/\n' });
     writeInfoAttributes(tmpDir, '.gitignore -diff\n');
@@ -630,9 +621,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // Property: whatever the rule file held before, a scoped commit carries the migration iff the
-  // staged change of the rule file is the single added `/state.json` line. Any extra staged line
-  // (blank, trailing spaces, CR) is the user's own and stays staged.
+  // Property: whatever the rule file held before, a scoped commit carries the migration iff the staged change of the rule file is
+  // the single added `/state.json` line. Any extra staged line (blank, trailing spaces, CR) is the user's own and stays staged.
   test('theRuleFileIsCarriedIffItsStagedChangeIsOnlyTheAddedStateJsonLine', async (t) => {
     const line = fc.constantFrom('scratch/', '*.log', '');
     const extra = fc.constantFrom('', 'mine/', 'x  ', 'y\r');
@@ -660,8 +650,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // The migration is per scope: a sibling workstream copy is untracked only when its own scope
-  // allows it.
+  // The migration is per scope: a sibling workstream copy is untracked only when its own scope allows it.
   test('theMigrationUntracksEverySiblingCopyButThoseWhoseScopeOptsOutOrNegatesTheRule', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
@@ -705,9 +694,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only', '--', `${rel}/.gitignore`), `${rel}/.gitignore\n`, 'the user\'s staged edit is still staged');
   });
 
-  // The carry makes the commit unscoped, so a path the user staged outside a project nested in its
-  // repo must turn it off, also under the user's `diff.relative=true` (it makes a plain `git diff
-  // --cached` list paths relative to cwd too).
+  // The carry makes the commit unscoped, so a path the user staged outside a project nested in its repo must turn it off,
+  // also under the user's `diff.relative=true` (it makes a plain `git diff --cached` list paths relative to cwd too).
   for (const relative of ['false', 'true']) {
     test(`aFileStagedOutsideANestedProjectIsNotCarriedBesideTheMigration: diff.relative=${relative}`, (t) => {
       const tmpDir = createTempGitProject();
@@ -730,8 +718,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  // A `.planning/<dir>/` that is no project matches the migration's pathspecs too: a staged
-  // state.json removal or rule-file edit there is the user's.
+  // A `.planning/<dir>/` that is no project matches the migration's pathspecs too: a staged state.json removal or rule-file edit there is the user's.
   test('aStagedStateJsonRemovalUnderANonProjectPlanningDirIsNotCarriedIntoAScopedCommit', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true });
     fs.mkdirSync(path.join(tmpDir, '.planning', 'intel'), { recursive: true });
@@ -859,8 +846,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'commit', '-q', '-m', 'seed');
     const warning = w034(sub);
     assert.ok(warning, 'validate health must report W034');
-    // paths are relative to the project directory, not the repo root: that is what the "from the
-    // project directory" advice rests on
+    // paths are relative to the project directory, not the repo root: that is what the "from the project directory" advice rests on
     const args = w034Remedy(sub);
     assert.deepStrictEqual(args.paths, ['.planning/state.json']);
     assert.strictEqual(args.untrack, 'git --literal-pathspecs rm --cached --ignore-unmatch -- .planning/state.json');
@@ -877,8 +863,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
   });
 
-  // The skip decision uses the normalized path; `check-ignore` gets the spelling as given. Both
-  // must agree.
+  // The skip decision uses the normalized path; `check-ignore` gets the spelling as given. Both must agree.
   const SPELLINGS = [
     ['an empty path segment', (p) => p.replace('/state.json', '//state.json')],
     ['a leading dot segment', (p) => `./${p}`],
@@ -906,8 +891,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  // git adds a symlink itself, not its target, so the leaf stays lexical: a state.json that links
-  // outside the project is still the publish path.
+  // git adds a symlink itself, not its target, so the leaf stays lexical: a state.json that links outside the project is still the publish path.
   test('commitFilesSkipsAnIgnoredStateJsonThatIsASymlinkOutsideTheProject', (t) => {
     const { tmpDir, rel } = boundary(t);
     const outside = `${tmpDir}-outside.json`;
@@ -967,9 +951,8 @@ describe('state.json never dirties the tree (#5505)', () => {
     assert.strictEqual(git(tmpDir, 'show', `HEAD:${rel}/state.json`), '{}\n\n', 'the edit committed; the file stays tracked');
   });
 
-  // Input matrix of the `--files` parse the skip branch sits behind: a value that is blank or full
-  // of shell metacharacters is data (skipped like any missing file), never a command. An empty
-  // value fails closed (below).
+  // Input matrix of the `--files` parse the skip branch sits behind: a value that is blank or full of shell
+  // metacharacters is data (skipped like any missing file), never a command. An empty value fails closed (below).
   const ODD_FILES = [
     ['a blank value', '   '],
     ['shell metacharacters', '$(touch pwned); `touch pwned2` | x'],
@@ -990,8 +973,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  // A malformed `--files` spelling is refused: nothing is staged or committed and no stack trace
-  // shows.
+  // A malformed `--files` spelling is refused: nothing is staged or committed and no stack trace shows.
   const MALFORMED_FILES = [
     ['an equals assignment', (rel) => [`--files=${rel}/STATE.md`]],
     ['an empty equals assignment', () => ['--files=']],
@@ -1010,8 +992,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  // No usable list (a bare `--files`, or a value that is a flag) is the default `.planning/`
-  // commit, as on the base.
+  // No usable list (a bare `--files`, or a value that is a flag) is the default `.planning/` commit, as on the base.
   const NO_LIST_FILES = [
     ['a missing value', () => ['--files']],
     ['a flag-shaped value', () => ['--files', '--no-verify']],
@@ -1077,8 +1058,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 // ─── 14b. Git-ignore of the derived cache (#5505) ─────────────────────────────
 
 describe('state contract — state.json is git-ignored via info/exclude (#5505)', () => {
-  // this file runs real git and has Windows-only branches: it passes its own child_process so the
-  // conformance tier keeps it
+  // this file runs real git and has Windows-only branches: it passes its own child_process so the conformance tier keeps it
   const interceptGit = (t, intercept) => interceptGitIn(t, intercept, require('node:child_process'));
   // A project nested in an enclosing repo is edited only when that repo tracks a file under it.
   const trackUnder = (repo, sub) => { fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x'); git(repo, '--literal-pathspecs', 'add', '--', path.join(sub, 'tracked.txt')); };
@@ -1117,8 +1097,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
   test('globCharsInThePrefixAreEscaped', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
-    // The entry is always `/<prefix>state.json` and the prefix starts with `d`, so `#`, `!` and
-    // space sit mid-pattern. Windows forbids backslash, `*` and `?` in file names (isFsLegalName).
+    // The entry is always `/<prefix>state.json` and the prefix starts with `d`, so `#`, `!` and space
+    // sit mid-pattern. Windows forbids backslash, `*` and `?` in file names (isFsLegalName).
     const meta = fc.constantFrom('\\', '*', '?', ' ', '[', ']', '#', '!', 'a', 'b');
     const names = fc.array(meta, { minLength: 1, maxLength: 6 }).map((cs) => `d${cs.join('')}`).filter(isFsLegalName);
     fc.assert(fc.property(names, (name) => {
@@ -1150,8 +1130,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     trackUnder(tmpDir, sub);
     assert.strictEqual(publishStateContract(sub).published, true);
-    // gitignore cannot express a newline in a pattern: the path is rejected, no truncated entry is
-    // written.
+    // gitignore cannot express a newline in a pattern: the path is rejected, no truncated entry is written.
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
@@ -1250,8 +1229,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.strictEqual(excludeSize(tmpDir), before);
   });
 
-  // The read-check-append is not atomic across linked worktrees: a racing second append leaves a
-  // duplicate line, which git reads as one rule.
+  // The read-check-append is not atomic across linked worktrees: a racing second append leaves a duplicate line, which git reads as one rule.
   test('aDuplicatedExcludeEntryIsHarmless', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
@@ -1262,17 +1240,14 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.strictEqual(excludeSize(tmpDir), before);
   });
 
-  // Grammar: the prefix alphabet (every gitignore-significant character) crossed with every
-  // spelling of a user's negation. The entry is written iff no spelling names the file, and git
-  // agrees with the outcome.
+  // Grammar: the prefix alphabet (every gitignore-significant character) crossed with every spelling of a
+  // user's negation. The entry is written iff no spelling names the file, and git agrees with the outcome.
   test('prefixEscapeAndNegationProperty', () => {
     const esc = (x) => x.replace(/[\\*?[]/g, '\\$&');
     const chars = fc.constantFrom('\\', '*', '?', '[', ']', '#', '!', ' ', 'a', 'b');
-    // Windows strips a trailing space from a directory name and rejects the glob characters; POSIX
-    // keeps every case (isFsLegalName).
+    // Windows strips a trailing space from a directory name and rejects the glob characters; POSIX keeps every case (isFsLegalName).
     const legal = isFsLegalName;
-    // Samples the generator: the project at the repo root (empty), a one-character prefix and
-    // longer prefixes. The module caps no name length.
+    // Samples the generator: the project at the repo root (empty), a one-character prefix and longer prefixes. The module caps no name length.
     const names = fc.oneof(
       fc.constant(''),
       ...[1, 6, 7].map((n) => fc.array(chars, { minLength: n - 1, maxLength: n - 1 }).map((cs) => `d${cs.join('')}`).filter(legal)),
@@ -1341,8 +1316,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
   });
 
   // Parity: the publisher's exclude gate must agree with loadConfig's commit_docs for every
-  // config shape (one resolver; a divergence reopens #5505's "never edit a repo that keeps planning
-  // out of git").
+  // config shape (one resolver; a divergence reopens #5505's "never edit a repo that keeps planning out of git").
   const gateShapes = {
     flatFalseNestedTrue: { root: { commit_docs: false, planning: { commit_docs: true } } },
     flatTrueNestedFalse: { root: { commit_docs: true, planning: { commit_docs: false } } },
@@ -1360,8 +1334,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     unusableOwnConfigUnderWs: { ws: 'ws1', root: {}, ownRaw: '{ not json' },
     unusableRootConfigUnderWs: { ws: 'ws1', rootRaw: '{ not json', own: { commit_docs: true } },
     absentWsDir: { ws: 'ws1', root: {}, noWsDir: true },
-    // GSD_PROJECT + GSD_WORKSTREAM with no workstream config: loadConfig falls back to the
-    // PROJECT's config, not the planning root's.
+    // GSD_PROJECT + GSD_WORKSTREAM with no workstream config: loadConfig falls back to the PROJECT's config, not the planning root's.
     projectWsConfigAbsent: { project: 'proj', ws: 'ws1', root: { commit_docs: false }, noOwnConfig: true },
   };
   const put = (file, obj, raw) => {
@@ -1396,12 +1369,10 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     });
   }
 
-  // The exact budget, which the feature doc
-  // (docs/features/machine-readable-state-contract-planningstatejson.md) states in words and points
-  // here for: nine bounded git calls per boundary. A nested project trades the state-head
-  // `rev-parse HEAD` for the ownership `ls-files`, so it spends the same nine. The fixture is
-  // clean, has an upstream and keeps commit_docs truthy, so every call the budget lists runs.
-  // `projectDir` is the project's directory under the repo ('' for a project at the repo root).
+  // The exact budget, which the feature doc (docs/features/machine-readable-state-contract-planningstatejson.md) states
+  // in words and points here for: nine bounded git calls per boundary. A nested project trades the state-head `rev-parse HEAD` for the ownership `ls-files`, so it spends the
+  // same nine. The fixture is clean, has an upstream and keeps commit_docs truthy, so every call the budget lists runs. `projectDir` is the project's
+  // directory under the repo ('' for a project at the repo root).
   const countedBoundary = (t, projectDir) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
@@ -1420,9 +1391,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     git(tmpDir, 'push', '-q', '-u', 'origin', 'HEAD');
     const calls = [];
     interceptGit(t, (args, opts) => { calls.push({ args, timeout: opts && opts.timeout }); });
-    // The canonical spelling: on Windows a start with a short (8.3) name makes the layout reader
-    // ask git `rev-parse --show-toplevel` (project-context.cts, readGitLayout), which is not part
-    // of this budget.
+    // The canonical spelling: on Windows a start with a short (8.3) name makes the layout reader ask git `rev-parse --show-toplevel` (project-context.cts, readGitLayout), which is not part of this budget.
     assert.strictEqual(publishStateContract(fs.realpathSync.native(project)).published, true);
     return calls;
   };
@@ -1431,9 +1400,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     test(`aBoundaryCommandSpawnsExactlyTheBudgetedGitCalls: ${label}`, (t) => {
       const calls = countedBoundary(t, projectDir);
       assert.strictEqual(calls.length, budget, JSON.stringify(calls.map(({ args }) => args.join(' '))));
-      // the calls this change adds to every boundary command (the ignore probes, the exclude
-      // rev-parse, the tracked-copy listing and the staged-removal listing) are bounded by an
-      // explicit timeout
+      // the calls this change adds to every boundary command (the ignore probes, the exclude rev-parse, the tracked-copy
+      // listing and the staged-removal listing) are bounded by an explicit timeout
       const added = calls.filter(({ args }) => args.includes('check-ignore') || args.includes('info/exclude') || args.includes('ls-files') || args.includes('--diff-filter=D'));
       assert.ok(added.length >= 2);
       assert.ok(added.every(({ timeout }) => timeout > 0 && timeout <= GIT_PROBE_TIMEOUT_MS), JSON.stringify(added));
@@ -1459,8 +1427,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const written = [];
     t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
-    // classifyProject reads sub_repos through loadConfig: that read must neither migrate the file
-    // nor warn.
+    // classifyProject reads sub_repos through loadConfig: that read must neither migrate the file nor warn.
     assert.strictEqual(fs.readFileSync(cfg, 'utf8'), '{"branching_strategy":"none"}');
     assert.deepStrictEqual(written, []);
   });
@@ -1490,9 +1457,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.deepStrictEqual(written, []);
   });
 
-  // REQ-SC-04: every stderr diagnostic of a read sits behind `quiet`. One fixture per guard; the
-  // loud read afterwards proves the fixture reaches its guard and that the quiet read did not
-  // consume the once-per-process dedupe slot of a later loud read.
+  // REQ-SC-04: every stderr diagnostic of a read sits behind `quiet`. One fixture per guard; the loud
+  // read afterwards proves the fixture reaches its guard and that the quiet read did not consume the
+  // once-per-process dedupe slot of a later loud read.
   describe('quietReadStaysSilentAtEveryGuard', () => {
     const shapes = {
       rootConfigUnusable: { ws: 'ws', build: ({ planning }) => { put(path.join(planning, 'config.json'), null, '{ not json'); put(path.join(planning, 'workstreams', 'ws', 'config.json'), {}); } },
@@ -1569,13 +1536,11 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
-  // The migration's refusals (#5505 review of 2026-11-18). Each refusal keeps the copy tracked and
-  // writes nothing; the control in the same test clears the one cause and shows the migration then
-  // runs.
+  // The migration's refusals (#5505 review of 2026-11-18). Each refusal keeps the copy tracked and writes
+  // nothing; the control in the same test clears the one cause and shows the migration then runs.
   describe('migrationRefusals', () => {
     const rulePathOf = (cwd) => path.join(planningDirOf(cwd), '.gitignore');
-    // What git holds staged for the rule file: the proof the migration wrote and staged it, in
-    // place of reading it back.
+    // What git holds staged for the rule file: the proof the migration wrote and staged it, in place of reading it back.
     const ruleStaged = (cwd) => git(cwd, 'diff', '--cached', '--name-only', '--', '.planning/.gitignore').trim();
     // The user's scoped final commit of STATE.md alone; returns the paths it carried.
     const commitStateMd = (tmpDir) => {
@@ -1586,8 +1551,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     function trackedProject(t, ruleText) {
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
-      // Git for Windows defaults to core.autocrlf=true, which would hide a CRLF work tree behind an
-      // LF blob
+      // Git for Windows defaults to core.autocrlf=true, which would hide a CRLF work tree behind an LF blob
       git(tmpDir, 'config', 'core.autocrlf', 'false');
       trackStateJson(tmpDir);
       if (ruleText !== undefined) {
@@ -1602,8 +1566,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const tmpDir = trackedProject(t);
       const outside = createTempDir('gsd-5505-outside-');
       t.after(() => cleanup(outside));
-      // empty, so the user-edit gate (aRuleFileWithTheUsersOwnEditIsNotStaged) cannot be what
-      // refuses the link
+      // empty, so the user-edit gate (aRuleFileWithTheUsersOwnEditIsNotStaged) cannot be what refuses the link
       const target = path.join(outside, 'target.txt');
       fs.writeFileSync(target, '');
       if (!canSymlink(target, rulePathOf(tmpDir))) return t.skip(SYMLINK_SKIP);
@@ -1627,18 +1590,15 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(tmpDir);
       assert.strictEqual(fs.existsSync(target), false, 'the link target is still absent');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
-      // control: a dangling link is the only thing that differs from the plain rule file, which
-      // takes the migration
+      // control: a dangling link is the only thing that differs from the plain rule file, which takes the migration
       fs.unlinkSync(rulePathOf(tmpDir));
       publishStateContract(tmpDir);
       assert.ok(!isTracked(tmpDir));
     });
 
-    // The per-copy probes of one tracked copy over two boundaries: [count of check-ignore -v, git
-    // show, rule-file git diff] per boundary. The publisher's own rule probe is one of the
-    // check-ignore -v calls, so the per-copy one is the count above 1. `stagedRemoval`: the user's
-    // own `git rm --cached` of the copy instead of a tracked one; the edit of the rule file keeps
-    // it theirs.
+    // The per-copy probes of one tracked copy over two boundaries: [count of check-ignore -v, git show, rule-file git diff] per boundary.
+    // The publisher's own rule probe is one of the check-ignore -v calls, so the per-copy one is the count above 1.
+    // `stagedRemoval`: the user's own `git rm --cached` of the copy instead of a tracked one; the edit of the rule file keeps it theirs.
     const perCopyProbes = (t, ruleText, userEdit, stagedRemoval = false) => {
       const tmpDir = trackedProject(t, ruleText);
       if (stagedRemoval) git(tmpDir, 'rm', '--cached', '-q', '--', '.planning/state.json');
@@ -1658,8 +1618,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         ]);
       }
       assert.strictEqual(isTracked(tmpDir), !stagedRemoval, 'the copy stays as the user left it');
-      // every per-copy git call is bounded by the probe timeout (the doc says "Each call is
-      // timeout-bounded")
+      // every per-copy git call is bounded by the probe timeout (the doc says "Each call is timeout-bounded")
       const bounded = calls.flatMap((a, i) => (a.some((x) => x.includes('.planning/.gitignore')) ? [timeouts[i]] : []));
       assert.ok(bounded.length >= 4 && bounded.every((ms) => ms > 0 && ms <= GIT_PROBE_TIMEOUT_MS), JSON.stringify(bounded));
       return perBoundary;
@@ -1691,8 +1650,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
       const wsDir = (name) => path.join(tmpDir, '.planning', 'workstreams', name);
-      // control: a copy with a plain tracked rule file takes the show and the diff; a negation, an
-      // opted-out scope, an over-cap rule file and an untracked rule file each take fewer
+      // control: a copy with a plain tracked rule file takes the show and the diff; a negation, an opted-out scope,
+      // an over-cap rule file and an untracked rule file each take fewer
       const rules = { plain: '# mine\n', literal: '!/state.json\n', other: '!state.json\n', optedOut: '# mine\n', overCap: `${'#'.repeat(CONFIG_MAX_BYTES)}\n` };
       for (const [name, rule] of Object.entries(rules)) {
         fs.mkdirSync(wsDir(name), { recursive: true });
@@ -1776,8 +1735,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
     });
 
-    // A tracked rule file differs from the index by a blank line or by line endings: the user's
-    // edit, whatever its size.
+    // A tracked rule file differs from the index by a blank line or by line endings: the user's edit, whatever its size.
     for (const [label, edit] of [
       ['aBlankLine', (text) => `${text}\n`],
       ['CrlfOverTheWholeFile', (text) => text.replace(/\n/g, '\r\n')],
@@ -1796,8 +1754,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       });
     }
 
-    // An untracked rule file is the user's unless it is what an interrupted migration wrote (the
-    // retry test below).
+    // An untracked rule file is the user's unless it is what an interrupted migration wrote (the retry test below).
     for (const [label, body] of [['OnlyABlankLine', '\n'], ['ALineOfTheirOwn', 'scratch/\n']]) {
       test(`anUntrackedRuleFileWith:${label}IsNotStaged`, (t) => {
         const tmpDir = trackedProject(t);
@@ -1814,8 +1771,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       });
     }
 
-    // Parity of the two readers of the rule file's diff (the migration's gate and cmdCommit's
-    // carry): the next scoped commit takes the rule file exactly when the migration staged it.
+    // Parity of the two readers of the rule file's diff (the migration's gate and cmdCommit's carry): the next scoped
+    // commit takes the rule file exactly when the migration staged it.
     for (const [label, ruleText, edit, migrates] of [
       ['pristine', 'scratch/\n', '', true],
       ['aCommittedTrailingBlankLine', 'scratch/\n\n', '', true],
@@ -1834,10 +1791,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       });
     }
 
-    // The last line has no newline, so the migration's append shows as that line removed and added.
-    // A user's rewrite of that same line, staged after the migration, is an edit: the carry must
-    // leave the rule file out (the control above, aFinalLineWithoutNewline, is the same shape with
-    // identical text, and does carry it).
+    // The last line has no newline, so the migration's append shows as that line removed and added. A user's rewrite of
+    // that same line, staged after the migration, is an edit: the carry must leave the rule file out (the control above,
+    // aFinalLineWithoutNewline, is the same shape with identical text, and does carry it).
     test('aRewriteOfTheUnterminatedLastLineIsNotCarried', (t) => {
       const tmpDir = trackedProject(t, 'scratch');
       fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'x\n');
@@ -1847,8 +1803,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.deepStrictEqual(commitStateMd(tmpDir), ['.planning/STATE.md']);
     });
 
-    // A diff git cannot answer is an edit we cannot rule out: the gate must refuse, not migrate
-    // over it.
+    // A diff git cannot answer is an edit we cannot rule out: the gate must refuse, not migrate over it.
     test('aRuleFileDiffThatFailsKeepsTheCopyTracked', (t) => {
       const tmpDir = trackedProject(t, 'scratch/\n');
       let failDiff = true;
@@ -1864,9 +1819,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(!isTracked(tmpDir));
     });
 
-    // One index.lock fails both the `add` and the rollback `reset`: the removal stays staged and
-    // nothing is tracked, so the retry must not depend on the tracked listing. A new rule file
-    // (untracked, only our line) and a tracked one both finish.
+    // One index.lock fails both the `add` and the rollback `reset`: the removal stays staged and nothing is tracked, so the
+    // retry must not depend on the tracked listing. A new rule file (untracked, only our line) and a tracked one both finish.
     for (const [label, ruleText] of [['aNewRuleFile', undefined], ['aTrackedRuleFile', 'scratch/\n']]) {
       test(`aFailedStagingAndAFailedRollbackAreFinishedByTheNextBoundary:${label}`, (t) => {
         const tmpDir = trackedProject(t, ruleText);

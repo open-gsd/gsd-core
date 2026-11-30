@@ -1298,9 +1298,8 @@ describe('#3587 per-phase commit_docs override', () => {
       );
     });
 
-    // The state-contract publisher's exclude gate is the commit policy's answer for every config
-    // shape (#5505): commit_docs, then an ignored .planning/; and `quiet` changes only stderr,
-    // never the value.
+    // The state-contract publisher's exclude gate is the commit policy's answer for every config shape (#5505):
+    // commit_docs, then an ignored .planning/; and `quiet` changes only stderr, never the value.
     test('F2: the state-contract exclude gate equals resolveCommitDocsPolicy', (t) => {
       t.after(isolateGitConfigEnv());
       const valueArb = fc.oneof(fc.constant(undefined), fc.boolean(), fc.string({ maxLength: 4 }), fc.integer({ min: -1, max: 2 }));
@@ -1325,9 +1324,8 @@ describe('#3587 per-phase commit_docs override', () => {
       );
     });
 
-    // The skip branch of `--files` runs only after `git add` fails. A tracked state.json must never
-    // reach it: `check-ignore` exits 1 for a tracked path. The add is failed through the git seam
-    // (ADR-3574: no chmod, which root bypasses).
+    // The skip branch of `--files` runs only after `git add` fails. A tracked state.json must never reach it: `check-ignore`
+    // exits 1 for a tracked path. The add is failed through the git seam (ADR-3574: no chmod, which root bypasses).
     test('#5505: a failing add of a tracked, ignored state.json fails closed and is never skipped', (t) => {
       withTempGitProject((cwd) => {
         const rel = '.planning/state.json';

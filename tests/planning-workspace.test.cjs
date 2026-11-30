@@ -988,9 +988,8 @@ describe('planning-workspace: the phase SPEC predicate (#5629)', () => {
   });
 });
 
-// #5505: commitDocsOptedOut is the ONE flat-then-nested `commit_docs` lookup for a named scope. It
-// must read a value as off exactly when the commit policy's own resolver (resolveCommitDocsTiers)
-// does, for every value shape and scope.
+// #5505: commitDocsOptedOut is the ONE flat-then-nested `commit_docs` lookup for a named scope. It must read a value
+// as off exactly when the commit policy's own resolver (resolveCommitDocsTiers) does, for every value shape and scope.
 describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () => {
   const { commitDocsOptedOut } = planningWorkspaceDirect;
   const VALUES = [false, 0, null, '', true, 1, 'no', 'false'];
@@ -1021,9 +1020,8 @@ describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () 
     }
   }
 
-  // Hostile and layered shapes (CONTRIBUTING.md:830): the answer must equal
-  // `!loadConfig(...).commit_docs` for the same scope, whatever the files hold. Each file is a raw
-  // string so an unparseable body is a fixture too.
+  // Hostile and layered shapes (CONTRIBUTING.md:830): the answer must equal `!loadConfig(...).commit_docs` for the
+  // same scope, whatever the files hold. Each file is a raw string so an unparseable body is a fixture too.
   const OFF = '{"commit_docs":false}';
   const ON = '{"commit_docs":true}';
   const LAYERS = {

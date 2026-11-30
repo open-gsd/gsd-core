@@ -43,8 +43,7 @@ describe('resolveCommitDocsTiers (#5505)', () => {
 });
 
 describe('isGitIgnored (#5505)', () => {
-  // #5505: the cwd repo, not an inherited GIT_DIR, decides what is ignored (git hooks export
-  // GIT_DIR).
+  // #5505: the cwd repo, not an inherited GIT_DIR, decides what is ignored (git hooks export GIT_DIR).
   for (const [name, cwdIgnores, expected] of [['otherRepoIgnoresOnly', false, false], ['cwdRepoIgnoresOnly', true, true]]) {
     test(`isGitIgnoredIgnoresInheritedGitDir:${name}`, (t) => {
       const tmpDir = createTempGitProject();
@@ -56,8 +55,7 @@ describe('isGitIgnored (#5505)', () => {
     });
   }
 
-  // loadConfig's own commit_docs (no explicit value) is tiers 2-4 of the one resolver, with the
-  // manifest default as tier 2.
+  // loadConfig's own commit_docs (no explicit value) is tiers 2-4 of the one resolver, with the manifest default as tier 2.
   for (const [name, config, ignored] of [
     ['defaultOnNotIgnored', {}, false],
     ['defaultOnIgnored', {}, true],

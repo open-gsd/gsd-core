@@ -287,15 +287,16 @@ describe('evaluateRuleTable — duplicate-code guard (row 13)', () => {
 // `RULES` array: root-existence (4: E002/E003/E004/W001) + state-consistency
 // (6: W024/W002/W011/W021/W026/W031 — W031 is #5830's STATE.md size advisory)
 // + config-validation (12: W003/E005/W004/
-// W008/W016/W012/W013/W014/W015/W022/W029/W034 — W034 is #5505's tracked state.json) +
-// phase-structure (5: W005/W023/ I001/W009/W030 — W030 is #5118's out-of-set verification report
-// status) + agent-install (1: W010) + roadmap-disk-consistency (2: W006/ W007) + worktree-health
-// (3: W020/W017/W027) + milestone-archive-hygiene (2: W018/W019) + install-surface-shadowing (1:
-// W028, #2873 epic #2866 Phase 4a) + context-bridge (1: W032, #6430) + project-skills-budget (1:
-// W033, #5249) = 38. config-validation.cts's W029 (#3586, epic #2292) is registered there per this
-// batch's brief even though its subject (`.planning/` tracked-but-ignored) is not
-// config.json-sourced. E001 and the home-directory guard (E010/I010) are deliberately NOT rows
-// (design doc, "Two guards that stay OUTSIDE the rule table entirely").
+// W008/W016/W012/W013/W014/W015/W022/W029/W034 — W034 is #5505's tracked state.json) + phase-structure (5: W005/W023/
+// I001/W009/W030 — W030 is #5118's out-of-set verification report status) +
+// agent-install (1: W010) + roadmap-disk-consistency (2: W006/
+// W007) + worktree-health (3: W020/W017/W027) + milestone-archive-hygiene
+// (2: W018/W019) + install-surface-shadowing (1: W028, #2873 epic #2866
+// Phase 4a) + context-bridge (1: W032, #6430) + project-skills-budget (1: W033, #5249) = 38. config-validation.cts's W029 (#3586, epic #2292) is
+// registered there per this batch's brief even though its subject
+// (`.planning/` tracked-but-ignored) is not config.json-sourced. E001 and
+// the home-directory guard (E010/I010) are deliberately NOT rows (design
+// doc, "Two guards that stay OUTSIDE the rule table entirely").
 
 describe('RULES', () => {
   test('is the full, frozen 38-rule table with every code unique', () => {
@@ -628,10 +629,9 @@ describe('W034 remedy under bash (#5505)', () => {
   test('W034 remedy untracks exactly the tracked paths under bash', { skip: !hasBash }, (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-bash-');
     t.after(() => cleanup(cwd));
-    // '*' is a legal POSIX project name: unquoted-literal, its pathspec would also match the
-    // unrelated intel/state.json. Names Windows rejects ('*', newline) run only where the
-    // filesystem accepts them. A backtick would end the markdown code span around the command; a
-    // format character (here RLO) could reorder the shown path.
+    // '*' is a legal POSIX project name: unquoted-literal, its pathspec would also match the unrelated intel/state.json.
+    // Names Windows rejects ('*', newline) run only where the filesystem accepts them.
+    // A backtick would end the markdown code span around the command; a format character (here RLO) could reorder the shown path.
     const rlo = String.fromCodePoint(0x202e);
     const projects = ['my proj', "it's", 'a\nb', 'plain', '*', 'back`tick', `rlo${rlo}name`].filter(isFsLegalName);
     const rels = [];
@@ -658,8 +658,7 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.deepEqual(tracked.filter((f) => f.endsWith('/state.json')), ['.planning/intel/state.json'], `still tracked: ${tracked}`);
     assert.equal(tracked.filter((f) => f.endsWith('/STATE.md')).length, projects.length);
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
-    // Parity with the quoting owner: the remedy's arguments are exactly what quoteShellArg gives
-    // per path.
+    // Parity with the quoting owner: the remedy's arguments are exactly what quoteShellArg gives per path.
     assert.ok(configValidation.w034Listing(diagnostic.remedy.args.paths).shown.every((label) => !label.includes(rlo)), 'the listing escapes the format character');
     if (projects.includes(`rlo${rlo}name`)) assert.ok(command.includes(quoteShellArg(`.planning/rlo${rlo}name/state.json`)));
     assert.ok(!/[`]/.test(command.slice('git --literal-pathspecs rm '.length)), 'no raw backtick can end the code span');

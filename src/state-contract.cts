@@ -431,20 +431,19 @@ export function buildStateContract(cwd: string, deps?: StateContractDeps): State
  * else was written and the copy stays tracked for W034 to name. A rule that cannot be written or
  * staged rolls the removal back, so the next boundary retries. When that rollback fails too (one
  * `index.lock` blocks both), the removal stays staged with its rule written but not staged: the
- * next boundary finds that half-done state (a staged removal whose rule file holds our line and
- * nothing else new) and finishes it, whatever the tracked listing says. `--ignore-unmatch` and the
- * rule writer are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and
- * rules into the next scoped commit. A listing git cannot answer is empty here: nothing to do.
+ * next boundary finds that half-done state (a staged removal whose rule file holds our line and nothing
+ * else new) and finishes it, whatever the tracked listing says. `--ignore-unmatch` and the rule writer
+ * are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and rules into the
+ * next scoped commit. A listing git cannot answer is empty here: nothing to do.
  */
 function untrackTrackedStateJson(cwd: string): void {
   const git = (args: string[]) => owners().execGit(['--literal-pathspecs', ...args], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS });
   const tracked = owners().buildStateJsonTracked(cwd, owners().GIT_PROBE_TIMEOUT_MS).value;
   const halfDone = owners().listStagedStateJsonRemovals(cwd, owners().GIT_PROBE_TIMEOUT_MS);
-  // Each copy answers for its own scope: a sibling workstream/project whose `commit_docs` is false,
-  // whose `.gitignore` carries a `!` line for the file or is not a plain file, or holds edits of
-  // the user's own (staging it would take them), keeps its copy tracked. A staged removal is ours
-  // only with the half-done signature: the user's own `git rm --cached` leaves their rule file
-  // alone.
+  // Each copy answers for its own scope: a sibling workstream/project whose `commit_docs` is false, whose
+  // `.gitignore` carries a `!` line for the file or is not a plain file, or holds edits of the user's own (staging
+  // it would take them), keeps its copy tracked. A staged removal is ours only with the half-done signature: the
+  // user's own `git rm --cached` leaves their rule file alone.
   const untrack = [...tracked, ...halfDone].filter((f) => {
     const dir = path.dirname(path.resolve(cwd, f));
     if (scopeOptsOutOfCommitDocs(cwd, dir)) return false;
@@ -461,11 +460,10 @@ function untrackTrackedStateJson(cwd: string): void {
 }
 
 /**
- * How the rule file of `dir`'s `state.json` stands against the index: 'none' (nothing to stage
- * yet), 'ours' (the work tree holds our rule line and nothing else new), or 'edited' (the rule is
- * negated, the file is not plain, or it holds the user's own change). One reader of the diff with
- * cmdCommit's carry (`ruleFileChange`). An untracked `.gitignore` is the user's unless it is absent
- * or holds only our line (a file an interrupted migration wrote).
+ * How the rule file of `dir`'s `state.json` stands against the index: 'none' (nothing to stage yet), 'ours' (the
+ * work tree holds our rule line and nothing else new), or 'edited' (the rule is negated, the file is not plain, or it
+ * holds the user's own change). One reader of the diff with cmdCommit's carry (`ruleFileChange`). An untracked
+ * `.gitignore` is the user's unless it is absent or holds only our line (a file an interrupted migration wrote).
  */
 function ruleFileVsIndex(cwd: string, dir: string, git: (args: string[]) => ReturnType<Owners['execGit']>): 'none' | 'ours' | 'edited' {
   const rule = owners().inspectIgnoreRule(dir, 'state.json');
@@ -477,9 +475,8 @@ function ruleFileVsIndex(cwd: string, dir: string, git: (args: string[]) => Retu
 }
 
 /**
- * True when the commit policy turns `commit_docs` off for the scope whose copy sits in `dir`: the
- * scope (workstream, project) comes from the path, the lookup is planning-workspace's
- * `commitDocsOptedOut`.
+ * True when the commit policy turns `commit_docs` off for the scope whose copy sits in `dir`: the scope (workstream,
+ * project) comes from the path, the lookup is planning-workspace's `commitDocsOptedOut`.
  */
 function scopeOptsOutOfCommitDocs(cwd: string, dir: string): boolean {
   const parts = path.relative(path.resolve(cwd, '.planning'), dir).split(path.sep).filter(Boolean);

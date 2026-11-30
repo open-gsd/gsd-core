@@ -532,8 +532,7 @@ export function writeRecord(
     };
     platformWriteSync(file, `${JSON.stringify(record, null, 2)}\n`, { atomic: true });
     // The record is per-machine state, never project content (cf. milestone.lock, #5551).
-    // `planningDir` is the project's `.planning/` (state.cts passes `planningRoot(cwd)`), so its
-    // parent is the project root.
+    // `planningDir` is the project's `.planning/` (state.cts passes `planningRoot(cwd)`), so its parent is the project root.
     excludeFromGit(path.dirname(planningDir), planningDir, SESSIONS_DIR);
     return { written: true, path: `${displayDir}/${SESSIONS_DIR}/${sessionId}${HANDOFF_SUFFIX}` };
   } catch (err) {

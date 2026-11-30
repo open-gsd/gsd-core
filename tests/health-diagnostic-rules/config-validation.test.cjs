@@ -865,8 +865,8 @@ describe('W029 — .planning/ ignored but still tracked', () => {
 // ─── W034 — derived state.json still tracked by git (#5505 Case B) ─────────
 //
 // Pure predicate over `snapshot.stateJsonTracked`, which runs its own bounded
-// `git ls-files` probe (`buildStateJsonTracked`), separate from W029's. Driven through the REAL
-// buildPlanningSnapshot against a REAL temp git repo, like the W029 group above.
+// `git ls-files` probe (`buildStateJsonTracked`), separate from W029's. Driven through the REAL buildPlanningSnapshot against
+// a REAL temp git repo, like the W029 group above.
 
 describe('W034 — derived state.json still tracked by git', () => {
   function trackStateJson(cwd, rels) {
@@ -877,9 +877,8 @@ describe('W034 — derived state.json still tracked by git', () => {
     commitAll(cwd, 'track state.json');
   }
 
-  // Runs the advised command in the project and lists what git still tracks: the remedy is judged
-  // by what it does, not by its wording. The command is the typed `remedy.args.untrack`, built from
-  // `remedy.args.paths`.
+  // Runs the advised command in the project and lists what git still tracks: the remedy is judged by what it
+  // does, not by its wording. The command is the typed `remedy.args.untrack`, built from `remedy.args.paths`.
   function runAdvisedThenListTracked(cwd, diagnostic) {
     const command = diagnostic.remedy.args.untrack;
     const out = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd });
@@ -903,8 +902,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     runAdvisedThenListTracked(cwd, diagnostics[0]); // idempotent: --ignore-unmatch makes a rerun succeed
   });
 
-  // The remedy states when GSD migrates by itself; the .gitignore and info/exclude refusals are
-  // cases it must name.
+  // The remedy states when GSD migrates by itself; the .gitignore and info/exclude refusals are cases it must name.
   test('W034 remedy names the .gitignore and .git/info/exclude cases that stop the migration', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-remedy-');
     t.after(() => cleanup(cwd));
@@ -962,10 +960,9 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.deepEqual(configValidation.w034Listing(snapshot.stateJsonTracked.value).shown, ['.planning/proj/state.json', '.planning/proj/workstreams/ws1/state.json']);
   });
 
-  // Property: for any single-segment name, `.planning/<name>[/workstreams/ws1]/state.json` is a
-  // publish path exactly when `<name>` holds a marker file or directory from the owner's own export
-  // (a workstream directory is itself the `workstreams` marker); the matcher has no reserved-name
-  // list to drift.
+  // Property: for any single-segment name, `.planning/<name>[/workstreams/ws1]/state.json` is a publish path
+  // exactly when `<name>` holds a marker file or directory from the owner's own export (a workstream
+  // directory is itself the `workstreams` marker); the matcher has no reserved-name list to drift.
   test('W034 property: publish-path matcher over the owner\'s markers', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-prop-');
     t.after(() => cleanup(cwd));
@@ -1018,10 +1015,9 @@ describe('W034 — derived state.json still tracked by git', () => {
     }
   });
 
-  // Property: over every `.planning/<segments>/state.json` shape, git lists a path through the
-  // owner's STATE_JSON_PATHSPECS exactly when the owner's matcher accepts it (every possible
-  // project directory holds a marker, so only the path shape decides); the pathspecs and the
-  // matcher are one grammar.
+  // Property: over every `.planning/<segments>/state.json` shape, git lists a path through the owner's
+  // STATE_JSON_PATHSPECS exactly when the owner's matcher accepts it (every possible project directory
+  // holds a marker, so only the path shape decides); the pathspecs and the matcher are one grammar.
   test('W034 property: STATE_JSON_PATHSPECS and the matcher accept the same paths (one scope list)', (t) => {
     const names = ['p', 'workstreams', 'w'];
     const shapes = [[]];
@@ -1045,8 +1041,7 @@ describe('W034 — derived state.json still tracked by git', () => {
         gitOrThrow(['add', '-f', '--', '.planning'], { cwd });
         const listed = gitOrThrow(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd }).split('\0').filter(Boolean).sort();
         gitOrThrow(['rm', '-rq', '--cached', '--', '.planning'], { cwd });
-        // `.planning/workstreams/state.json` is the one path the pathspec lists and the matcher
-        // refuses on purpose (GSD's own directory)
+        // `.planning/workstreams/state.json` is the one path the pathspec lists and the matcher refuses on purpose (GSD's own directory)
         const reserved = '.planning/workstreams/state.json';
         return JSON.stringify(listed.filter((rel) => rel !== reserved)) === JSON.stringify(chosen.filter((rel) => rel !== reserved && isStateJsonPublishPath(cwd, rel)).sort());
       }),
@@ -1074,9 +1069,8 @@ describe('W034 — derived state.json still tracked by git', () => {
       fc.property(fc.array(fc.constantFrom(...alphabet), { minLength: 1, maxLength: 8 }), (chars) => {
         const name = chars.join('');
         const [diagnostic] = ruleFor('W034').check({ stateJsonTracked: { value: [name], scope: SCOPE.COMPLETE, reason: 'ok' } });
-        // A shell function stands in for git and prints the path argument bash parsed out of the
-        // advised command. The script goes in on stdin: Windows re-quotes argv for a child process,
-        // which mangles a newline next to a backslash.
+        // A shell function stands in for git and prints the path argument bash parsed out of the advised command.
+        // The script goes in on stdin: Windows re-quotes argv for a child process, which mangles a newline next to a backslash.
         const out = bash(`git() { shift 5; printf %s "$1"; }\n${diagnostic.remedy.args.untrack}`);
         return out.outcome === OUTCOME.EXITED && out.exitCode === 0 && out.stdout === name;
       }),

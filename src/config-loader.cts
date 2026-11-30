@@ -402,10 +402,9 @@ interface ParsedConfig {
 const _gitIgnoredCache = new Map<string, boolean>();
 
 /**
- * #5505: the state-contract publisher reaches this at every boundary command (its commit_docs
- * tier), so a hung git must fail fast there instead of waiting out execGit's 10 s default, and a
- * timeout must not be cached as "not ignored". The bound is GIT_PROBE_TIMEOUT_MS
- * (git-info-exclude.cts).
+ * #5505: the state-contract publisher reaches this at every boundary command (its commit_docs tier),
+ * so a hung git must fail fast there instead of waiting out execGit's 10 s default, and a timeout
+ * must not be cached as "not ignored". The bound is GIT_PROBE_TIMEOUT_MS (git-info-exclude.cts).
  */
 function isGitIgnored(cwd: string, targetPath: string, env?: Record<string, string>): boolean {
   // #2206: strip trailing slashes — `git check-ignore` has a quirk where a
@@ -1259,8 +1258,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
         // global defaults supply, which would otherwise commit docs the user keeps out of git (#4071).
         const projectExplicit = _getConfigValue(projectParsed, 'commit_docs', { section: 'planning', field: 'commit_docs' });
         if (projectExplicit !== undefined) return projectExplicit;
-        // tiers 3-4 through the one tier resolver (tier 2 is the default value, so a false default
-        // stays false)
+        // tiers 3-4 through the one tier resolver (tier 2 is the default value, so a false default stays false)
         return resolveCommitDocsTiers(undefined, getAliased('commit_docs') ?? defaults.commit_docs, () => isGitIgnored(cwd, '.planning/')).resolved;
       })(),
       search_gitignored: getAliased('search_gitignored') ?? defaults.search_gitignored,
