@@ -17,10 +17,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { createTempDir, runGsdTools, cleanup, TOOLS_PATH, saveSessionEnv, clearSessionEnv, restoreSessionEnv } = require('./helpers.cjs');
+const { createTempDir, runGsdTools, cleanup, saveSessionEnv, clearSessionEnv, restoreSessionEnv } = require('./helpers.cjs');
 const { REASON_CODE, REASON_INTERPOLATION_MAX_LEN } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   mkProject, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -493,15 +491,13 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const elsewhere = createTempDir('gsd-aig-elsewhere-');
     t.after(() => cleanup(elsewhere));
     fs.symlinkSync(elsewhere, path.join(project, '.gsd'));
-    const r = runNode([TOOLS_PATH, 'resolve-execution', 'gsd-executor', '--attempt', '1'], { cwd: project, env: childEnv(t), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(parsedObject(r.stdout).model, 'opus');
+    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, childEnv(t));
+    assert.ok(r.success, r.error);
+    assert.equal(parsedObject(r.output).model, 'opus');
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), false, 'no record');
     assert.deepEqual(fs.readdirSync(elsewhere), []);
     fs.unlinkSync(path.join(project, '.gsd'));
-    const control = runNode([TOOLS_PATH, 'resolve-execution', 'gsd-executor', '--attempt', '1'],
-      { cwd: project, env: childEnv(t), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.equal(control.exitCode, 0, control.stderr);
+    succeeded(runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, childEnv(t)));
     assert.equal(recorded(), true, 'positive control: no link, a record');
   });
 

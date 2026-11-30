@@ -301,6 +301,7 @@ function sentinelPath(cwd) {
  */
 function resolveSentinelRoot(cwd) {
   try {
+    // guardRecordRoot's first answer, given here so that it needs no runtime build.
     if (fs.existsSync(path.join(cwd, '.planning'))) {
       return cwd;
     }
