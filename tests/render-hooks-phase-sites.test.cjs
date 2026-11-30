@@ -343,7 +343,7 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(scanShipped(t, shipped), []);
   });
 
-  test('the bash-only `read -ra` split is a row: zsh rejects `read -a` and the bind yields no phase', (t) => {
+  test('the bash-only `read -ra` split is a row', (t) => {
     const bashOnly = 'read -ra _gsd_argv <<<"$GSD_ARGS"; set -- "${_gsd_argv[@]}"';
     const mutant = shippedFence().map((l) => (l === phaseSites.ARGS_BIND[0] ? bashOnly : l));
     assert.ok(mutant.includes(bashOnly), 'the fixture must carry the ARGS_BIND split');

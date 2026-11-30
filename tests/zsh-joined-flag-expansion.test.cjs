@@ -191,6 +191,17 @@ describe('each fixed site passes the flag and its value as two arguments under b
   });
 });
 
+describe('the positional phase bind of a hook fence yields the phase under bash and zsh (#4030)', () => {
+  for (const shell of SHELLS) {
+    test(`${shell}: the phase is the first positional argument, and nothing globs`, () => {
+      const { ARGS_BIND } = require('../scripts/static-checks/render-hooks-phase-sites.cjs');
+      const bind = (args) => runInShell(shell, `GSD_ARGS='${args}'\n${ARGS_BIND.join('\n')}\nprintf '<%s>' "$1"`);
+      assert.equal(bind('--wave 2 --ws a 05 --auto'), '<05>');
+      assert.equal(bind('* 5'), '<*>');
+      assert.equal(bind(''), '<>');
+    });
+  }
+});
 // ─── 5. /gsd-code-review --files under zsh, bash and a BSD userland (#6152) ───────────────────────────────────
 //
 // The `--files` list was split with `read -a` (bash-only: zsh `bad option: -a`) in a different fence from the Tier 1 block
