@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { createTempDir, runGsdTools, cleanup, saveSessionEnv, clearSessionEnv, restoreSessionEnv } = require('./helpers.cjs');
+const { createTempDir, runGsdTools, cleanup, SESSION_ENV_KEYS } = require('./helpers.cjs');
 const { REASON_CODE, REASON_INTERPOLATION_MAX_LEN } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   mkProject, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -617,18 +617,16 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   // A process.env free of session and workstream identity for one test, restored after it.
   function isolateSessionEnv(t) {
-    const saved = saveSessionEnv();
-    clearSessionEnv();
-    t.after(() => restoreSessionEnv(saved));
+    setEnvForTest(t, Object.fromEntries(SESSION_ENV_KEYS.map((k) => [k, undefined])));
   }
   // Selects `name` as the workstream of session 'sess-ws' through the session-scoped pointer, cleared after the test.
   function pointSessionAt(t, name) {
     const store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
-    process.env.CLAUDE_CODE_SESSION_ID = 'sess-ws';
+    setEnvForTest(t, { CLAUDE_CODE_SESSION_ID: 'sess-ws' });
     store.setActiveWorkstream(project, name);
     // Made while the project exists: its path keys the pointer file, and the project is removed before this clear runs.
     const pointer = store.createSessionScopedPointerAdapter(project);
-    delete process.env.CLAUDE_CODE_SESSION_ID;
+    setEnvForTest(t, { CLAUDE_CODE_SESSION_ID: undefined });
     t.after(() => pointer.clear());
   }
 
@@ -644,7 +642,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(parsedObject(r.output).model, 'haiku', 'init resolves the session workstream');
     assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'sess-ws' }).action, 'allow');
     assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'other' }).action, 'warn');
-    process.env.GSD_SESSION_KEY = 'hook-env'; // ranks above CLAUDE_CODE_SESSION_ID in WORKSTREAM_SESSION_ENV_KEYS
+    setEnvForTest(t, { GSD_SESSION_KEY: 'hook-env' }); // ranks above CLAUDE_CODE_SESSION_ID in WORKSTREAM_SESSION_ENV_KEYS
     assert.equal(evaluate({ ...dispatch('gsd-planner', 'haiku'), session_id: 'sess-ws' }).action, 'allow', 'the payload session keys the pointer, not GSD_SESSION_KEY');
     assert.equal(process.env.GSD_SESSION_KEY, 'hook-env', 'the hook restores the environment');
     assert.equal(process.env.CLAUDE_CODE_SESSION_ID, undefined, 'the hook restores the environment');
@@ -731,7 +729,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       'positive control: with a session id');
   });
 
-  test('an init without --ws neither writes nor clears the carry', (t) => {
+  test('an init without --ws writes no carry and keeps a fresh one', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-ws', 'fresh');
     succeeded(initQuick('sess-ws'));
     succeeded(initQuick('sess-ws', false));
