@@ -1906,7 +1906,9 @@ describe('[4030] phase token and argument properties', () => {
     'gsd-core/workflows/execute-phase.md',
     'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md',
   ];
-  const ARGS_FIRST = 'read -ra _gsd_argv <<<"$GSD_ARGS"; set -- "${_gsd_argv[@]}"';
+  const [ARGS_FIRST] = require('../scripts/static-checks/render-hooks-phase-sites.cjs').ARGS_BIND;
+  // zsh is the macOS default shell; a shell that is not installed is left out (bash always runs).
+  const SHELLS = ['bash', 'zsh'].filter((sh) => runHook('--version', [], { interpreter: sh, timeoutMs: PROBE_TIMEOUT_MS }).exitCode === 0);
 
   // The two lines are read verbatim from each site, never copied here.
   function argsBind(file) {
@@ -1959,27 +1961,30 @@ describe('[4030] phase token and argument properties', () => {
     let isoHome;
     beforeEach(() => { isoHome = createTempDir('gsd-4030-extractor-'); });
     afterEach(() => cleanup(isoHome));
-    const run = (file, gsdArgs) => {
-      const r = runHook('-c', [`${argsBind(file)}\nprintf %s "\${1}"`], {
-        interpreter: 'bash', env: isolatedEnv({ home: isoHome, override: { GSD_ARGS: gsdArgs } }), timeoutMs: PROBE_TIMEOUT_MS,
+    const run = (shell, file, gsdArgs) => {
+      const flags = shell === 'zsh' ? ['-f', '-c'] : ['--noprofile', '--norc', '-c'];
+      const r = runHook(flags[0], [...flags.slice(1), `${argsBind(file)}\nprintf %s "\${1}"`], {
+        interpreter: shell, env: isolatedEnv({ home: isoHome, override: { GSD_ARGS: gsdArgs } }), timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.strictEqual(r.exitCode, 0, r.stderr);
       return r.stdout;
     };
 
-    for (const file of SITES) {
-      test(`positional-token extractor returns the phase for any flag tail (${path.basename(file)})`, () => {
-        fc.assert(fc.property(
-          fc.oneof(numeric, prefixed), fc.array(flag, { maxLength: 3 }), fc.array(flag, { maxLength: 3 }), ws, ws,
-          (tok, head, tail, lead, trail) => run(file, `${lead}${[...head, tok, ...tail].join(' ')}${trail}`) === tok,
-        ), { numRuns: 25 });
-        // flag guard: flags only, or nothing, give the empty string
-        assert.strictEqual(run(file, ''), '');
-        assert.strictEqual(run(file, '--wave'), '');
-        assert.strictEqual(run(file, '--auto --tdd'), '');
-        // read -ra never globs
-        assert.strictEqual(run(file, '* 5'), '*');
-      });
+    for (const shell of SHELLS) {
+      for (const file of SITES) {
+        test(`positional-token extractor returns the phase for any flag tail (${path.basename(file)}, ${shell})`, () => {
+          fc.assert(fc.property(
+            fc.oneof(numeric, prefixed), fc.array(flag, { maxLength: 3 }), fc.array(flag, { maxLength: 3 }), ws, ws,
+            (tok, head, tail, lead, trail) => run(shell, file, `${lead}${[...head, tok, ...tail].join(' ')}${trail}`) === tok,
+          ), { numRuns: 25 });
+          // flag guard: flags only, or nothing, give the empty string
+          assert.strictEqual(run(shell, file, ''), '');
+          assert.strictEqual(run(shell, file, '--wave'), '');
+          assert.strictEqual(run(shell, file, '--auto --tdd'), '');
+          // the split never globs
+          assert.strictEqual(run(shell, file, '* 5'), '*');
+        });
+      }
     }
   });
 });

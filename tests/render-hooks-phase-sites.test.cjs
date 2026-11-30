@@ -343,6 +343,13 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(scanShipped(t, shipped), []);
   });
 
+  test('the bash-only `read -ra` split is a row: zsh rejects `read -a` and the bind yields no phase', (t) => {
+    const bashOnly = 'read -ra _gsd_argv <<<"$GSD_ARGS"; set -- "${_gsd_argv[@]}"';
+    const mutant = shippedFence().map((l) => (l === phaseSites.ARGS_BIND[0] ? bashOnly : l));
+    assert.ok(mutant.includes(bashOnly), 'the fixture must carry the ARGS_BIND split');
+    assert.notDeepStrictEqual(scanShipped(t, mutant), []);
+  });
+
   test('every deletion, adjacent swap and suffix of a shipped pre-call line is a row', (t) => {
     const shipped = shippedFence();
     const call = shipped.findIndex((l) => phaseSites.CALL_POINT_RE.test(l));

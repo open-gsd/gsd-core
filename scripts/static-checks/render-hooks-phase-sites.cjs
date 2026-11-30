@@ -205,8 +205,9 @@ function firstMissing(own, need) {
 // (a missed bind degrades to `--phase ""`, which warns and omits context, ADR-4030). A fence with no
 // INIT takes the first positional token of $GSD_ARGS: it skips every flag and the value of --ws and
 // --wave. The variables a binding reads from an earlier fence are pinned in SRC_CROSS_FENCE.
+// The split reads into an array with the flag of the running shell: zsh spells it -A, bash -a.
 const ARGS_BIND = [
-  'read -ra _gsd_argv <<<"$GSD_ARGS"; set -- "${_gsd_argv[@]}"',
+  'read -r${ZSH_VERSION+A}${BASH_VERSION+a} _a <<<"$GSD_ARGS"; set -- "${_a[@]}"',
   'while [ "$#" -gt 0 ]; do case "$1" in --ws|--wave) shift; [ "$#" -gt 0 ] && shift;; -*) shift;; *) break;; esac; done',
 ];
 
