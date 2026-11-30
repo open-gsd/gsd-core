@@ -1391,9 +1391,11 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     git(tmpDir, 'push', '-q', '-u', 'origin', 'HEAD');
     const calls = [];
     interceptGit(t, (args, opts) => { calls.push({ args, timeout: opts && opts.timeout }); });
-    // The canonical spelling: on Windows a start with a short (8.3) name makes the layout reader ask git `rev-parse --show-toplevel` (project-context.cts, readGitLayout), which is not part of this budget.
-    assert.strictEqual(publishStateContract(fs.realpathSync.native(project)).published, true);
-    return calls;
+    assert.strictEqual(publishStateContract(project).published, true);
+    // The layout reader (project-context.cts, readGitLayout) answers from the filesystem and spawns no git. On Windows it leaves a
+    // repository outside the user's home (ownedByThisUser) to git, and the CI temp directory is outside it: that one
+    // `rev-parse --git-common-dir` is the resolver's, not a boundary call, so the budget does not count it.
+    return calls.filter(({ args }) => !args.includes('--git-common-dir'));
   };
 
   for (const [label, projectDir, budget] of [['a project at the repo root', '', 9], ['a project nested in its repo', 'sub', 9]]) {
