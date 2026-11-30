@@ -10,9 +10,10 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runHook: runHookSeam, runGit } = require('./helpers/process-seam.cjs');
+const { runHook: runHookSeam, runGit, runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { runGsdTools, isolateGitConfigEnv } = require('./helpers.cjs');
+const { runGsdTools, isolateGitConfigEnv, createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
+const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   runHook, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -60,6 +61,33 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     const honoured = hook();
     assert.equal(honoured.status, 0, honoured.stderr);
     assert.equal(honoured.stdout.trim(), '', 'positive control: a regular file is honoured');
+  });
+
+  test('a FIFO named like an init --ws carry never blocks a read or a record (child processes bound the named-pipe read)', (t) => {
+    const { INIT_WORKSTREAM_KEY_PREFIX: PREFIX } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    const saved = saveSessionEnv();
+    clearSessionEnv();
+    t.after(() => restoreSessionEnv(saved));
+    const base = createTempDir('gsd-carry-fifo-');
+    const session = path.basename(base);
+    const dir = carryDirOf(t, base, session, PIN);
+    t.after(() => cleanup(base));
+    const fifoSession = `${session}-fifo`;
+    const fifo = path.join(dir, `${PREFIX}${fifoSession}`);
+    const made = runHookSeam(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+    if (made.exitCode !== 0) return t.skip('mkfifo is not available');
+    t.after(() => cleanup(fifo));
+    const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
+    const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { timeoutMs: PROBE_TIMEOUT_MS });
+    const peeked = run('const s = require(process.argv[1]); console.log(JSON.stringify(s.peekInitWorkstream(process.argv[2], process.argv[3], 0)));');
+    assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
+    assert.equal(peeked.exitCode, 0, peeked.stderr);
+    assert.equal(peeked.stdout.trim(), '[]', 'a FIFO reads as lapsed');
+    const recorded = run('const s = require(process.argv[1]); console.log(String(s.recordInitWorkstream(process.argv[2], process.argv[4], "beta", Date.now())));');
+    assert.equal(recorded.timedOut, false, 'record returned instead of blocking');
+    assert.equal(recorded.exitCode, 0, recorded.stderr);
+    assert.equal(recorded.stdout.trim(), 'true');
+    assert.equal(fs.existsSync(fifo), false, 'the sweep removes the FIFO');
   });
 
   test('a non-regular config.json fails open without an unbounded read (hook child process bounds the device read)', { skip: WIN32 || !fs.existsSync('/dev/zero') }, (t) => {
