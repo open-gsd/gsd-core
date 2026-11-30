@@ -9,6 +9,7 @@ const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { splitTableRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 
 const VOCAB = ['`"warn"`', '`"deny"`', '`false`'];
 const row = (file) => splitLines(fs.readFileSync(path.join(__dirname, '..', file), 'utf8')).find((l) => l.startsWith('| `hooks.agent_model_guard` |'));
@@ -21,7 +22,7 @@ test('hooks.agent_model_guard vocabulary: config-set, both doc rows and the hook
   config('warn');
   for (const v of ['warn', 'deny', 'false']) assert.ok(runGsdTools(['config-set', 'hooks.agent_model_guard', v], project).success, v);
   assert.equal(runGsdTools(['config-set', 'hooks.agent_model_guard', 'block'], project).success, false);
-  assert.deepEqual(row('gsd-core/references/planning-config.md').split(/(?<!\\)\|/)[4].match(/`[^`]+`/g), VOCAB);
+  assert.deepEqual(splitTableRow(row('gsd-core/references/planning-config.md'))[3].match(/`[^`]+`/g), VOCAB);
   const conf = row('docs/CONFIGURATION.md');
   for (const v of VOCAB) assert.ok(conf.includes(v), v);
   setEnvForTest(t, { GSD_RUNTIME: undefined });
