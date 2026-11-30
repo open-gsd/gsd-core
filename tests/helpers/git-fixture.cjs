@@ -192,7 +192,7 @@ function isFsLegalName(name) {
     || (!/[<>:"|?*\\]|[ .]$/.test(name) && [...name].every((c) => c.charCodeAt(0) > 0x1f));
 }
 
-/** What `execFileSync` makes of a spawn result: its stdout, or a throw carrying its fields. */
+/** What `execFileSync` makes of a spawn result: its stdout, or a throw carrying `status`, `stdout` and `stderr`. */
 function stdoutOrThrow(result) {
   if (result.status === 0) return result.stdout;
   throw Object.assign(new Error(`Command failed: git\n${result.stderr}`), { status: result.status, stdout: result.stdout, stderr: result.stderr });
@@ -202,11 +202,10 @@ function stdoutOrThrow(result) {
  * Watch (and optionally fake) every `git` child the code under test spawns, through the
  * `child_process` module object, restored by the test context. `intercept(args, opts, fn)`
  * returns a fake `spawnSync` result to replace the call, or `undefined` to run it for real. An
- * `execFileSync` caller gets what the real call gives: the fake's stdout, or a thrown error that
- * carries `status`, `stdout` and `stderr` when the fake exited non-zero.
+ * `execFileSync` caller gets what the real call gives: the fake's stdout, or a thrown error that carries
+ * `status`, `stdout` and `stderr` when the fake exited non-zero.
  * `childProcess` defaults to the real module; a file that has Windows-sensitive branches passes
- * its own `require('node:child_process')`, so the conformance-tier classifier still sees it
- * spawn git.
+ * its own `require('node:child_process')`, so the conformance-tier classifier still sees it spawn git.
  * @param {{mock: {method: Function}}} t - the node:test context
  * @param {(args: string[], opts: object|undefined, fn: string) => (object|undefined)} intercept
  * @param {typeof import('node:child_process')} [childProcess]
@@ -225,13 +224,11 @@ function interceptGit(t, intercept, childProcess = require('node:child_process')
 }
 
 /**
- * The fake result of a `git` spawn, for an `interceptGit` callback: the one owner of the result
- * shape.
+ * The fake result of a `git` spawn, for an `interceptGit` callback: the one owner of the result shape.
  * @param {string} [stdout]
  * @param {number} [status]
  * @param {string} [stderr]
- * @returns {{status: number, stdout: string, stderr: string, signal: null, pid: number,
- *   output: [null, string, string]}}
+ * @returns {{ status: number, stdout: string, stderr: string, signal: null, pid: number, output: [null, string, string] }}
  */
 function fakeGit(stdout = '', status = 0, stderr = '') {
   return { status, stdout, stderr, signal: null, pid: 0, output: [null, stdout, stderr] };
