@@ -19,9 +19,7 @@ ESC_TRIED=$(echo "$ESC_JSON" | jq -r '.escalation.attempted | join(" -> ")')
 ```
 
 - **`ESCALATED == "true"`** — log the switch, honor the provider's own backoff
-  (`sleep "$RETRY_AFTER"` when `RETRY_AFTER` is set), run the `resolve-execution` command above
-  again after the sleep (the Agent model guard trusts its escalation record for a limited time),
-  then re-dispatch the failed plan with
+  (`sleep "$RETRY_AFTER"` when `RETRY_AFTER` is set), then re-dispatch the failed plan with
   `executor_model` overridden to `$ESC_TO` and `QUOTA_ATTEMPT` incremented. Do not prompt —
   this is the configured, opt-in path.
 
