@@ -7,10 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('../helpers.cjs');
 
-// lane-evidence.cjs is new in this PR. A tree without it (the base) must still load the suites
-// that use this helper, so their cases fail on their assertions there, not at require. Any other
-// load error (a syntax error, a broken inner require) still throws: resolve() fails only for the
-// file itself, and the require runs outside the catch.
+// lane-evidence.cjs is new in this PR. On a tree without it (the base) the workflow-fence suite,
+// which reads `laneEvidence` from this helper, still loads, so its cases fail on their assertions
+// there, not at require. Any other load error (a syntax error, a broken inner require) still
+// throws: resolve() fails only for the file itself, and the require runs outside the catch.
 const laneEvidence = (() => {
   let file;
   try { file = require.resolve('../../gsd-core/bin/lib/lane-evidence.cjs'); } catch { return {}; }
