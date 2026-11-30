@@ -265,7 +265,7 @@ NODE
       # Extract key_files.created and key_files.modified using node for reliable YAML parsing
       # This avoids fragile awk parsing that breaks on indentation differences
       EXTRACTED=$(extract_summary_files "$summary")
-      
+
       # Add extracted files to REVIEW_FILES array
       if [ -n "$EXTRACTED" ]; then
         while IFS= read -r file; do
@@ -275,7 +275,7 @@ NODE
         done <<< "$EXTRACTED"
       fi
     done
-    
+
     if [ ${#REVIEW_FILES[@]} -eq 0 ]; then
       echo "Warning: SUMMARY artifacts found but contained no file paths. Falling back to the phase evaluation scope."
     fi
@@ -603,7 +603,7 @@ An empty `REVIEW_FILES` (#3661) means nothing new to re-review — NOT a phase w
 
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
-[ "$FIX_FLAG" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 if [ "${#REVIEW_FILES[@]}" -ne 0 ]; then
   # non-empty scope: no-op
   true
@@ -899,7 +899,7 @@ No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check 
 
 Run:
 ```bash
-[ "${FIX_AUTO:-}" = "true" ] && gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+[ "${FIX_AUTO:-}" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true
 ```
 
 Do NOT proceed to commit_review step. Do NOT create a partial or empty REVIEW.md. Exit workflow.
