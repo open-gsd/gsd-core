@@ -662,17 +662,18 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
 
   test('a failed state write in persist still lets commit_review remove the lane dir it was given', { skip: SKIP_BASH_BLOCK }, (t) => {
     const fence = stepFence(REVIEW, 'commit_review');
-    const drive = (reviewText) => sandbox(t, (sb) => {
+    const drive = (reviewText, writeFails = true) => sandbox(t, (sb) => {
       const lanes = sb.lane('abc123');
       // A non-empty directory at the state path makes the persist's rename fail on every platform.
-      fs.mkdirSync(sb.state); fs.writeFileSync(path.join(sb.state, 'x'), 'x');
+      if (writeFails) { fs.mkdirSync(sb.state); fs.writeFileSync(path.join(sb.state, 'x'), 'x'); }
       bash(`${envOf(sb)}; ${REVIEW_PATH_EXPR}\nprintf '%s' blk | gsd_run lane-evidence-persist "$REVIEW_PATH" abc123 auto || true`);
       fs.writeFileSync(sb.review, reviewText);
       bash(`${envOf(sb)}; FIX_AUTO=true; ${REVIEW_PATH_EXPR}; COMMIT_DOCS=false; LANE_RUN_DIR="${lanes}"\n${fence}`);
       return fs.existsSync(lanes);
     });
     assert.strictEqual(drive('# no frontmatter\n'), false, 'no state names the dir, so commit_review removes it itself');
-    assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), true, 'control: a valid REVIEW.md keeps the dir for the fixer loop');
+    assert.strictEqual(drive('---\nstatus: issues_found\n---\n'), false, 'a valid REVIEW.md: no state, so no loop reads the dir');
+    assert.strictEqual(drive('---\nstatus: issues_found\n---\n', false), true, 'control: a persisted state keeps the dir for the fixer loop');
   });
 
   test('lane-evidence-clear: no argument is a usage error; an absent file is a quiet no-op', (t) => {
