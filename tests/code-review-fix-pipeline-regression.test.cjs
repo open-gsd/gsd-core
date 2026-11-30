@@ -28,11 +28,8 @@ const SKIP_BASH_BLOCK = skipUnless('bash', 'node');
 const lines = require('./helpers/lines.cjs');
 const { stepFence, stepRegion } = lines;
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
-// lane-evidence.cjs is new in this PR. A tree without it (the base) must still load this file, so the
-// lane-evidence cases fail on their assertions there instead of the whole file failing at require.
-const { persistLaneEvidence, readLaneEvidence, laneStatePath } = (() => {
-  try { return require('../gsd-core/bin/lib/lane-evidence.cjs'); } catch { return {}; }
-})();
+// The helper loads lane-evidence.cjs (new in this PR) so a tree without it still loads this file.
+const { persistLaneEvidence, readLaneEvidence, laneStatePath } = laneSandbox.laneEvidence;
 const {
   createTempDir, createTempGitProject, cleanup, TOOLS_PATH, runGsdToolsCaptured,
 } = require('./helpers.cjs');
