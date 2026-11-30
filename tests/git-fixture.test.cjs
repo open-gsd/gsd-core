@@ -417,11 +417,11 @@ describe('interceptGit', () => {
 
   test('matches git by its basename, with or without .exe, and tells the callback which function ran', (t) => {
     const seen = [];
-    interceptGit(t, (args, opts, fn) => { seen.push(fn); return fakeGit('faked'); });
+    interceptGit(t, (args, opts, fn) => { seen.push([opts, fn]); return fakeGit('faked'); });
     assert.equal(childProcess.spawnSync('/usr/bin/git', ['--version'], SPAWN_OPTS).stdout, 'faked');
     assert.equal(childProcess.spawnSync('git.exe', ['--version'], SPAWN_OPTS).stdout, 'faked');
     assert.equal(childProcess.execFileSync('git.exe', ['--version'], SPAWN_OPTS), 'faked');
-    assert.deepEqual(seen, ['spawnSync', 'spawnSync', 'execFileSync']);
+    assert.deepEqual(seen, [[SPAWN_OPTS, 'spawnSync'], [SPAWN_OPTS, 'spawnSync'], [SPAWN_OPTS, 'execFileSync']]);
   });
 
   test('wraps the module it is given, not only the real child_process', (t) => {
@@ -437,10 +437,11 @@ describe('interceptGit', () => {
   });
 
   test('an undefined answer runs the real command', (t) => {
+    const expected = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
     interceptGit(t, () => undefined);
     const real = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
     assert.equal(real.status, 0);
-    assert.match(String(real.stdout), /^git version /);
+    assert.equal(String(real.stdout), String(expected.stdout), "git's own answer, not a fake");
   });
 });
 
