@@ -1905,14 +1905,15 @@ describe('[4030] phase token and argument properties', () => {
   const SITES = [
     'gsd-core/workflows/execute-phase.md',
     'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md',
+    'gsd-core/workflows/discuss-phase.md',
   ];
-  // The two lines are read verbatim from each site, never copied here.
+  // The bind lines are read verbatim from each site, never copied here.
   function argsBind(file) {
-    const [ARGS_FIRST] = require('../scripts/static-checks/render-hooks-phase-sites.cjs').ARGS_BIND;
+    const { ARGS_BIND } = require('../scripts/static-checks/render-hooks-phase-sites.cjs');
     const lines = splitLines(fs.readFileSync(path.join(ROOT, file), 'utf8')).map((l) => l.trim());
-    const at = lines.indexOf(ARGS_FIRST);
+    const at = lines.indexOf(ARGS_BIND[0]);
     assert.notStrictEqual(at, -1, `${file} lost the ARGS_BIND normalizer`);
-    return lines.slice(at, at + 2).join('\n');
+    return lines.slice(at, at + ARGS_BIND.length).join('\n');
   }
 
   const digit = fc.integer({ min: 0, max: 9 }).map(String);
@@ -1952,6 +1953,8 @@ describe('[4030] phase token and argument properties', () => {
       wide.map((n) => `--ws ${n}`),
       wide.map((n) => `--ws=${n}`),
       fc.constantFrom('--gaps-only', '--interactive', '--tdd', '--mvp', '--auto'),
+      fc.integer({ min: 2, max: 5 }).map((n) => `--batch ${n}`),
+      fc.constantFrom('--force-mvp-gate "needed now"', '--force-mvp-gate="5 rows"'),
     );
     const ws = fc.constantFrom('', ' ', '\t', '  ');
     // The child's env comes from isolatedEnv (CONTRIBUTING.md, #4635); its HOME is a fixture directory.
@@ -1972,6 +1975,10 @@ describe('[4030] phase token and argument properties', () => {
           fc.oneof(numeric, prefixed), fc.array(flag, { maxLength: 3 }), fc.array(flag, { maxLength: 3 }), ws, ws,
           (tok, head, tail, lead, trail) => run(file, `${lead}${[...head, tok, ...tail].join(' ')}${trail}`) === tok,
         ), { numRuns: 25 });
+        assert.strictEqual(run(file, '--batch 3 05'), '05');
+        assert.strictEqual(run(file, '--force-mvp-gate "skip it" 05'), '05');
+        // a lone number after --batch still names the phase
+        assert.strictEqual(run(file, '--batch 2'), '2');
         // flag guard: flags only, or nothing, give the empty string
         assert.strictEqual(run(file, ''), '');
         assert.strictEqual(run(file, '--wave'), '');
