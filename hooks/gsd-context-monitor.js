@@ -28,7 +28,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
-const { readConfigFileBounded } = require('./lib/config-read.js');
+const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
 
 // This hook only injects an advisory context-usage warning; it never blocks
 // the tool call it rides in on. A crash here (e.g. a malformed bridge file)
@@ -249,6 +249,14 @@ const handleStdinEnd = () => {
       allow(undefined);
     }
 
+    // #6360: a subagent's input carries the PARENT's session_id plus agent_id,
+    // and every path below is keyed on session_id alone, so exit before any of
+    // them is read or written, on every event. Only a non-empty string counts;
+    // the why and the agent_type-only case: docs/context-monitor.md, "Safety".
+    if (typeof data.agent_id === 'string' && data.agent_id !== '') {
+      allow(undefined);
+    }
+
     const tmpDir = os.tmpdir();
     const warnPath = path.join(tmpDir, `claude-ctx-${sessionId}-warned.json`);
     const metricsPath = path.join(tmpDir, `claude-ctx-${sessionId}.json`);
@@ -334,7 +342,7 @@ const handleStdinEnd = () => {
     const cwd = data.cwd || process.cwd();
     let thresholds = { warning: WARNING_THRESHOLD, critical: CRITICAL_THRESHOLD };
     try {
-      const configPath = path.join(cwd, '.planning', 'config.json');
+      const configPath = projectConfigPath(cwd);
       const config = JSON.parse(readConfigFileBounded(configPath, { required: true }));
       if (config.hooks?.context_warnings === false) {
         allow(undefined);
@@ -349,7 +357,7 @@ const handleStdinEnd = () => {
       // enabled, thresholds at the constants above, which `thresholds` already holds)
     }
 
-    // If no metrics file, this is a subagent or fresh session -- exit silently.
+    // If no metrics file, this is a fresh session -- exit silently.
     // Collapsed existsSync+readFileSync: ENOENT → exit 0 (identical to old !existsSync branch),
     // other errors rethrow to the outer catch (swallowed → exit 0, as before).
     //
@@ -491,9 +499,13 @@ const handleStdinEnd = () => {
         // Kilo, etc. without hardcoding ~/.claude/.
         const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
         const stoppedAt = criticalStoppedAt(usedPct);
+        // #6797 (ADR-4962): attribute the breadcrumb to the session that ran out of context, so a second session on
+        // this .planning/ is not read as the one that did. argv, never a shell: the id is data. A dash-led id would be
+        // read as a flag by the CLI's argument parser and lose the breadcrumb, so it is not passed.
+        const sessionArgs = String(sessionId).startsWith('-') ? [] : ['--session', sessionId];
         spawn(
           process.execPath,
-          [gsdTools, 'state', 'record-session', '--stopped-at', stoppedAt],
+          [gsdTools, 'state', 'record-session', '--stopped-at', stoppedAt, ...sessionArgs],
           { cwd, detached: true, stdio: 'ignore', windowsHide: true }
         ).unref();
         warnData.criticalRecorded = true;
