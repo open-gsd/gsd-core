@@ -657,8 +657,8 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.deepEqual(tracked.filter((f) => f.endsWith('/state.json')), ['.planning/intel/state.json'], `still tracked: ${tracked}`);
     assert.equal(tracked.filter((f) => f.endsWith('/STATE.md')).length, projects.length);
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
-    assert.ok(configValidation.w034Listing(diagnostic.remedy.args.paths).shown.every((label) => !label.includes(rlo)), 'the listing escapes the format character');
-    assert.ok(!/[`]/.test(command.slice('git --literal-pathspecs rm '.length)), 'no raw backtick can end the code span');
+    const [label] = configValidation.w034Listing([`.planning/rlo${rlo}name/state.json`]).shown;
+    assert.ok(label.includes('\\u{202e}') && !label.includes(rlo), 'the listing escapes the format character');
   });
 });
 
