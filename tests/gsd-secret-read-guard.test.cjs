@@ -1862,6 +1862,14 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   // A piece cut out of a `${…}` default at a blank is no expansion of its own: the default is read whole (#6132).
   allows(["echo '${x:-a b}' | xargs cat", "xargs cat <<< '${x:-a b}'"]);
   blocks(["echo '${x:-a .env}' | xargs cat"], { path: '${x:-a .env}' });
+  // A `${` that never closes does not hold the blanks after it: each piece xargs cuts there is still judged.
+  blocks([
+    "echo '${x .env' | xargs cat",
+    "xargs cat <<< '${x .env'",
+    "printf '%s' '${x .env' | xargs cat",
+    "xargs cat <<'EOF'\n${x .env\nEOF",
+  ]);
+  blocks(["echo '${x if=.env' | xargs dd", "xargs dd <<< '${x if=.env'"], { path: 'if=.env' });
 
   // A stage between a producer and a shell that is neither a pass-through (`cat`, `tee`) nor a producer itself
   // (`head`, `sort`, `uniq`, `pv`, `grep`, `sed` …) changes the text in a way the scan does not compute, so from it
