@@ -2420,6 +2420,19 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
           timed_out: isSpawnTimeout(rmResult),
         });
       }
+    } else if (
+      explicitFiles &&
+      // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope the env selects.
+      // Both sides are canonical (git resolves the path the same way): an absolute spelling through a symlink or a Windows 8.3 name stays inside the project.
+      isStateJsonPublishPath(cwd, path.relative(canonicalPath(cwd), canonicalPath(fullPath, false))) &&
+      execGit(['check-ignore', '-q', '--', file], { cwd, timeout: GIT_PROBE_TIMEOUT_MS }).exitCode === 0
+    ) {
+      // #5505: the derived state.json, untracked and ignored, cannot stage; like a missing
+      // file it is skipped and recorded, not a failure. Any other ignored path still fails
+      // (naming it is a user error), and check-ignore exits 0 only for UNTRACKED paths.
+      // It is asked before `git add`: on Windows `git add state.json/` exits 0 without staging
+      // anything, and the path would then reach the commit pathspec.
+      skippedFiles.push(file);
     } else {
       const addResult = execGit(['add', file], { cwd });
       // Only record paths that actually staged — a failed `git add` (permissions,
@@ -2427,17 +2440,6 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // cmdCommitToSubrepo's exitCode-gated push.
       if (addResult.exitCode === 0) {
         stagedPaths.push(file);
-      } else if (
-        explicitFiles &&
-        // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope the env selects.
-        // Both sides are canonical (git resolves the path the same way): an absolute spelling through a symlink or a Windows 8.3 name stays inside the project.
-        isStateJsonPublishPath(cwd, path.relative(canonicalPath(cwd), canonicalPath(fullPath, false))) &&
-        execGit(['check-ignore', '-q', '--', file], { cwd, timeout: GIT_PROBE_TIMEOUT_MS }).exitCode === 0
-      ) {
-        // #5505: the derived state.json, untracked and ignored, cannot stage; like a missing
-        // file it is skipped and recorded, not a failure. Any other ignored path still fails
-        // (naming it is a user error), and check-ignore exits 0 only for UNTRACKED paths.
-        skippedFiles.push(file);
       } else {
         stagingFailures.push({
           file,

@@ -1391,7 +1391,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     git(tmpDir, 'push', '-q', '-u', 'origin', 'HEAD');
     const calls = [];
     interceptGit(t, (args, opts) => { calls.push({ args, timeout: opts && opts.timeout }); });
-    assert.strictEqual(publishStateContract(project).published, true);
+    // The canonical spelling: on Windows a start with a short (8.3) name makes the layout reader ask git `rev-parse --show-toplevel` (project-context.cts, readGitLayout), which is not part of this budget.
+    assert.strictEqual(publishStateContract(fs.realpathSync.native(project)).published, true);
     return calls;
   };
 

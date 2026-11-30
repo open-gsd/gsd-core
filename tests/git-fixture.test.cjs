@@ -482,7 +482,7 @@ describe('excludeFile, readExclude and writeInfoAttributes', () => {
     const linked = `${dir}-linked`;
     t.after(() => { cleanup(linked); cleanup(dir); });
     gitOrThrow(['worktree', 'add', '-q', '-b', 'linked', linked], { cwd: dir });
-    const real = (file) => path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+    const real = (file) => path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
     assert.equal(real(excludeFile(linked)), real(excludeFile(dir)));
   });
 });
