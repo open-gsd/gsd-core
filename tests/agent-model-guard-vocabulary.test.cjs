@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -23,9 +24,7 @@ test('hooks.agent_model_guard vocabulary: config-set, both doc rows and the hook
   assert.deepEqual(row('gsd-core/references/planning-config.md').split(/(?<!\\)\|/)[4].match(/`[^`]+`/g), VOCAB);
   const conf = row('docs/CONFIGURATION.md');
   for (const v of VOCAB) assert.ok(conf.includes(v), v);
-  const saved = process.env.GSD_RUNTIME;
-  delete process.env.GSD_RUNTIME;
-  t.after(() => { if (saved === undefined) delete process.env.GSD_RUNTIME; else process.env.GSD_RUNTIME = saved; });
+  setEnvForTest(t, { GSD_RUNTIME: undefined });
   const { evaluateDispatch } = require('../hooks/gsd-agent-isolation-guard.js');
   const wrong = { hook_event_name: 'PreToolUse', tool_name: 'Agent', cwd: project, tool_input: { subagent_type: 'gsd-planner', model: 'claude-haiku-4-5' } };
   for (const [mode, action] of [['warn', 'warn'], ['deny', 'block'], [false, 'allow'], [true, 'warn'], ['off', 'warn']]) {
