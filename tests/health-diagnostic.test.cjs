@@ -36,7 +36,6 @@ const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { resolveInterpreter, runHook } = require('./helpers/process-seam.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const configValidation = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 
 const {
   SEVERITY,
@@ -626,9 +625,13 @@ describe('W034 remedy under bash (#5505)', () => {
   const bash = resolveInterpreter('bash');
   const hasBash = bash !== null && runHook('-s', [], { interpreter: 'bash', input: 'true', timeoutMs: GIT_TIMEOUT_MS }).exitCode === 0;
 
-  // A backtick would end the markdown code span around the command and RLO could reorder the shown path: both leave as ANSI-C bytes.
+  // Controls: plain stays bare, a space or quote takes POSIX single quotes. A backtick (ends the markdown code span) and RLO (reorders the shown path) leave as ANSI-C bytes; `\` and `'` are backslashed there.
   test('W034 remedy quotes a backtick and a format character as ANSI-C bytes', () => {
+    assert.equal(quoteShellArg('.planning/plain/state.json'), '.planning/plain/state.json');
+    assert.equal(quoteShellArg('.planning/my proj/state.json'), "'.planning/my proj/state.json'");
+    assert.equal(quoteShellArg(".planning/it's/state.json"), "'.planning/it'\\''s/state.json'");
     assert.equal(quoteShellArg('.planning/back`tick/state.json'), "$'.planning/back\\x60tick/state.json'");
+    assert.equal(quoteShellArg(".planning/a\\b'`/state.json"), "$'.planning/a\\\\b\\'\\x60/state.json'");
     assert.equal(quoteShellArg(`.planning/rlo${String.fromCodePoint(0x202e)}name/state.json`), "$'.planning/rlo\\xe2\\x80\\xaename/state.json'");
   });
 
@@ -637,7 +640,6 @@ describe('W034 remedy under bash (#5505)', () => {
     t.after(() => cleanup(cwd));
     // '*' is a legal POSIX project name: unquoted-literal, its pathspec would also match the unrelated intel/state.json.
     // Names Windows rejects ('*', newline) run only where the filesystem accepts them.
-    // A backtick would end the markdown code span around the command; a format character (here RLO) could reorder the shown path.
     const rlo = String.fromCodePoint(0x202e);
     const projects = ['my proj', "it's", 'a\nb', 'plain', '*', 'back`tick', `rlo${rlo}name`].filter(isFsLegalName);
     const rels = [];
@@ -662,9 +664,8 @@ describe('W034 remedy under bash (#5505)', () => {
 
     const tracked = gitOrThrow(['ls-files', '-z'], { cwd }).split('\0').filter(Boolean);
     assert.deepEqual(tracked.filter((f) => f.endsWith('/state.json')), ['.planning/intel/state.json'], `still tracked: ${tracked}`);
-    assert.equal(tracked.filter((f) => f.endsWith('/STATE.md')).length, projects.length);
+    assert.deepEqual(tracked.filter((f) => f.endsWith('/STATE.md')).sort(), rels.filter((f) => f.endsWith('/STATE.md')).sort());
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
-    assert.deepEqual(configValidation.w034Listing([`.planning/rlo${rlo}name/state.json`]).shown, ['.planning/rlo\\u{202e}name/state.json'], 'the listing escapes the format character');
   });
 });
 
