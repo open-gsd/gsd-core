@@ -117,6 +117,18 @@ test('property: readGuardMode gives skip for an absent, unparseable or over-cap 
   assert.equal(readGuardMode(root).skip, true, 'unparseable skips');
 });
 
+test('readGuardMode reads the config file that rootConfigPath names', (t) => {
+  const { readGuardMode } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const root = createTempDir('gsd-esc-owner-');
+  t.after(() => cleanup(root));
+  const named = path.join(root, 'named.json');
+  fs.writeFileSync(named, JSON.stringify({ hooks: { agent_model_guard: 'deny' } }));
+  const owner = t.mock.method(require('../gsd-core/bin/lib/planning-workspace.cjs'), 'rootConfigPath', () => named);
+  assert.deepEqual(readGuardMode(root), { mode: 'deny' });
+  owner.mock.restore();
+  assert.deepEqual(readGuardMode(root), { skip: true }, 'the owner names .planning/config.json, which is absent');
+});
+
 test('modelFamily escapes catalog tier names', (t) => {
   const { CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-catalog.cjs');
   const mod = require.resolve('../gsd-core/bin/lib/model-escalation.cjs');

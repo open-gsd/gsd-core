@@ -23,6 +23,8 @@ import configFileReadMod = require('./config-file-read.cjs');
 import modelResolverMod = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import configLoaderMod = require('./config-loader.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
+import planningWorkspaceMod = require('./planning-workspace.cjs');
 import { resolveActiveRuntime } from './runtime-slash.cjs';
 
 export const ESCALATION_WINDOW_MS = 10 * 60 * 1000;
@@ -69,7 +71,7 @@ export function escalationRoot(cwd: string): string {
  */
 export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
   try {
-    const text = configFileReadMod.readConfigFileBounded(path.join(root, '.planning', 'config.json')); // allow-adhoc-config-merge: #5328 the guard reads the root file only, as strict JSON, with no inheritance or defaults
+    const text = configFileReadMod.readConfigFileBounded(planningWorkspaceMod.rootConfigPath(root));
     return text === null ? { skip: true } : { mode: ((JSON.parse(text) as { hooks?: Record<string, unknown> }).hooks || {})['agent_model_guard'] };
   } catch {
     return { skip: true };
