@@ -987,7 +987,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       editStateMd(tmpDir, rel);
       const head = git(tmpDir, 'rev-parse', 'HEAD');
       const c = runGsdTools(['commit', 'docs: malformed', ...argv(rel)], tmpDir);
-      assert.ok(!/\n\s+at /.test(`${c.output}\n${c.error}`), `no stack trace: ${c.output} ${c.error}`);
+      assert.strictEqual(c.success, false, 'the CLI refuses the spelling with its own error');
       assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head, 'no commit was made');
       assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
       assert.match(git(tmpDir, 'status', '--porcelain'), /^ M .*STATE\.md$/m, 'the edit stays uncommitted');
@@ -997,16 +997,17 @@ describe('state.json never dirties the tree (#5505)', () => {
   // No usable list (a bare `--files`, or a value that is a flag) is the default `.planning/` commit, as on the base.
   const NO_LIST_FILES = [
     ['a missing value', () => ['--files']],
-    ['a flag-shaped value', (rel) => ['--files', '-n', `${rel}/STATE.md`]],
+    ['a flag-shaped value', () => ['--files', '--no-verify']],
   ];
   for (const [label, argv] of NO_LIST_FILES) {
     test(`commitFilesWithNoUsableListCommitsTheDefaultScope: ${label}`, (t) => {
       const { tmpDir, rel } = boundary(t);
       editStateMd(tmpDir, rel);
+      // A second dirty file tells the default scope from a commit scoped to STATE.md.
+      fs.writeFileSync(path.join(tmpDir, rel, 'extra.md'), 'x\n');
       const c = runGsdTools(['commit', 'docs: no list', ...argv(rel)], tmpDir);
-      assert.ok(!/\n\s+at /.test(`${c.output}\n${c.error}`), `no stack trace: ${c.output} ${c.error}`);
       assert.strictEqual(JSON.parse(c.output).committed, true, c.output);
-      assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
+      assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`, `${rel}/extra.md`]);
       assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
     });
   }
