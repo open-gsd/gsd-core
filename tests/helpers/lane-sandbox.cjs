@@ -6,7 +6,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('../helpers.cjs');
-const { laneStatePath } = require('../../gsd-core/bin/lib/lane-evidence.cjs');
+
+// lane-evidence.cjs is new in this PR. A tree without it (the base) must still load the suites that use
+// this helper, so their lane-evidence cases fail on their assertions there instead of at require.
+const laneEvidence = (() => {
+  try { return require('../../gsd-core/bin/lib/lane-evidence.cjs'); } catch { return {}; }
+})();
 
 module.exports = function laneSandbox(t) {
   const dir = createTempDir('gsd-5019-');
@@ -16,5 +21,6 @@ module.exports = function laneSandbox(t) {
   fs.writeFileSync(path.join(victim, 'keep'), 'x');
   const review = path.join(dir, '01-REVIEW.md');
   const lane = (suffix) => { const d = path.join(tmp, `gsd-review-lanes-${suffix}`); fs.mkdirSync(d); return d; };
-  return { dir, tmp, victim, review, lane, state: laneStatePath(review, tmp) };
+  return { dir, tmp, victim, review, lane, state: laneEvidence.laneStatePath?.(review, tmp) };
 };
+module.exports.laneEvidence = laneEvidence;
