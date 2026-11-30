@@ -14,6 +14,7 @@ process.env.GSD_TEST_MODE = '1';
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook: runHookSeam, runGit, runNode } = require('./helpers/process-seam.cjs');
@@ -879,6 +880,21 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     carry.write(`alpha ${PIN}`);
     assert.equal(evaluate(inSession('sonnet', 'sess-bad')).action, 'warn',
       'positive control: a valid name');
+  });
+
+  test('a symlinked carry is not followed: it reads as lapsed', { skip: WIN32 }, (t) => {
+    setupCarry(t, ISSUE_CONFIG);
+    const session = path.basename(project);
+    clearCarries(t, session);
+    const key = `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${session}`;
+    carryStore().createSessionScopedPointerAdapter(project, key).write(`alpha ${PIN}`);
+    const sessions = path.join(os.tmpdir(), 'gsd-workstream-sessions');
+    const file = fs.readdirSync(sessions).map((d) => path.join(sessions, d, key)).find((f) => fs.existsSync(f));
+    assert.deepEqual(carryStore().peekInitWorkstream(project, session, PIN), ['alpha'], 'positive control: a regular carry');
+    const target = path.join(project, 'target');
+    fs.renameSync(file, target);
+    fs.symlinkSync(target, file);
+    assert.deepEqual(carryStore().peekInitWorkstream(project, session, PIN), []);
   });
 
   test('a carry older than INIT_WORKSTREAM_MAX_AGE_MS cannot establish the workstream: the hook allows, even under deny', (t) => {

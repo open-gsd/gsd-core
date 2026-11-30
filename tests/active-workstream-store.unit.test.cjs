@@ -1853,14 +1853,11 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   test('a carry path that cannot be read as a carry reads as lapsed, not as absent', (t) => {
     const session = path.basename(base);
     const file = carryFile(t, session);
-    const target = path.join(base, 'target');
-    fs.writeFileSync(target, `alpha ${T}`);
     t.after(() => cleanup(file));
+    // The link case is in tests/agent-model-check.test.cjs, which the platform lanes run.
     const plant = {
       directory: () => fs.mkdirSync(file),
       oversized: () => fs.writeFileSync(file, `alpha ${T}`.padEnd(B + 1, ' ')),
-      // win32 cannot plant symlinks unprivileged
-      ...(process.platform === 'win32' ? {} : { 'symlink to a valid carry': () => fs.symlinkSync(target, file) }),
     };
     for (const [kind, make] of Object.entries(plant)) {
       cleanup(file);
