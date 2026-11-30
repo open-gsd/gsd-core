@@ -5,6 +5,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { escalationAllows } = require('../gsd-core/bin/lib/model-escalation.cjs');
 
 test('property: a record counts for a dispatch iff either side has no session or both carry the same one', () => {
@@ -75,15 +76,26 @@ test('property: the CLI pin accept regex is exactly "alphanumeric first, then MO
     MODEL_ID_CHARSET_RE.test(id) === (/^[A-Za-z0-9]/.test(id) && body.test(id))));
 });
 
+test('readGuardMode: an unusable config is one stderr diagnostic, an absent one none (#5328)', (t) => {
+  const { readGuardMode } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const unusable = require('../gsd-core/bin/lib/unusable-input.cjs');
+  unusable._resetUnusableInputWarningsForTests();
+  const root = createTempDir('gsd-esc-mode-');
+  t.after(() => cleanup(root));
+  assert.deepEqual(readGuardMode(root), { skip: true });
+  assert.equal(unusable._unusableInputEmissionCountForTests(), 0, 'absent is silent');
+  fs.mkdirSync(path.join(root, '.planning'));
+  fs.writeFileSync(path.join(root, '.planning', 'config.json'), '{not json');
+  assert.deepEqual(readGuardMode(root), { skip: true });
+  assert.deepEqual(readGuardMode(root), { skip: true });
+  assert.equal(unusable._unusableInputEmissionCountForTests(), 1);
+});
+
 test('guardApplies: false when the guard is off, the root config is unreadable, or the runtime has no native tier aliases; true for warn and deny on claude', (t) => {
   const { guardApplies } = require('../gsd-core/bin/lib/model-escalation.cjs');
-  const saved = process.env.GSD_RUNTIME;
-  delete process.env.GSD_RUNTIME;
+  setEnvForTest(t, { GSD_RUNTIME: undefined });
   const root = createTempDir('gsd-esc-applies-');
-  t.after(() => {
-    if (saved === undefined) delete process.env.GSD_RUNTIME; else process.env.GSD_RUNTIME = saved;
-    cleanup(root);
-  });
+  t.after(() => cleanup(root));
   const config = path.join(root, '.planning', 'config.json');
   fs.mkdirSync(path.dirname(config), { recursive: true });
   const at = (text) => { fs.writeFileSync(config, text); return guardApplies(root); };

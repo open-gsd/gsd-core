@@ -25,6 +25,8 @@ import modelResolverMod = require('./model-resolver.cjs');
 import configLoaderMod = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import planningWorkspaceMod = require('./planning-workspace.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
+import unusableInputMod = require('./unusable-input.cjs');
 import { resolveActiveRuntime } from './runtime-slash.cjs';
 
 export const ESCALATION_WINDOW_MS = 10 * 60 * 1000;
@@ -67,13 +69,16 @@ export function escalationRoot(cwd: string): string {
 
 /**
  * `hooks.agent_model_guard` from the root `.planning/config.json` only, as strict JSON through readConfigFileBounded (the 1 MiB config cap), like the other
- * hooks.* keys; `skip` when absent, unreadable, oversized or unparseable. The hook and resolve-execution both read it here.
+ * hooks.* keys; `skip` when absent, unreadable, oversized or unparseable. All but absent also report through warnUnusableInput.
+ * The hook and resolve-execution both read it here.
  */
 export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
+  const file = planningWorkspaceMod.rootConfigPath(root);
   try {
-    const text = configFileReadMod.readConfigFileBounded(planningWorkspaceMod.rootConfigPath(root));
+    const text = configFileReadMod.readConfigFileBounded(file);
     return text === null ? { skip: true } : { mode: ((JSON.parse(text) as { hooks?: Record<string, unknown> }).hooks || {})['agent_model_guard'] };
   } catch {
+    unusableInputMod.warnUnusableInput({ reason: unusableInputMod.UNUSABLE_REASON.CONFIG_UNREADABLE, source: file });
     return { skip: true };
   }
 }
