@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
 import { realClock, type Clock } from './clock.cjs';
-import { retryRenameSync, readBoundedRegularFile } from './shell-command-projection.cjs';
+import { platformWriteSync, readBoundedRegularFile } from './shell-command-projection.cjs';
 import { guardRecordRoot } from './project-context.cjs';
 import { CLAUDE_AGENT_ALIASES, MODEL_ID_CHARSET_BODY, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
@@ -119,23 +119,6 @@ export function modelFamily(model: unknown): string {
   return (FAMILY_RES[0].exec(s) ?? FAMILY_RES[1].exec(s))?.[1] ?? s;
 }
 
-/**
- * tmp + rename: a reader never sees a half-written file, and rename replaces a symlink planted at
- * `file` instead of following it. 'wx': nor is one at `tmp` followed. Not platformWriteSync: its
- * tmp-failure fallback writes `file` directly, which follows exactly that planted link.
- */
-function writeAtomic(file: string, content: string): void {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.rmSync(tmp, { force: true }); // left by a crashed writer whose pid was reused
-  try {
-    fs.writeFileSync(tmp, content, { flag: 'wx' });
-    retryRenameSync(tmp, file); // Windows: a reader can hold `file` open briefly
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-}
-
 /** The `.gsd/.gitignore` block of this writer; the directory checks and the merge are ensureToolOwnedGsdDir's (#5757). */
 const GSD_IGNORE_BLOCK = { marker: '# gsd-core model guard', rules: ['/model-escalation-*', '/.gitignore', '/.gitignore.tmp-*'] } as const;
 
@@ -150,7 +133,8 @@ export function writeEscalation(
   if (!GUARDED_AGENT_TYPES.has(agentType)) return; // also keeps agentType, a file name, from traversing
   ensureToolOwnedGsdDir(root, GSD_IGNORE_BLOCK);
   const rec: EscalationRecord = { model, written_at: clock.now(), ...(session ? { session } : {}) };
-  writeAtomic(escalationFile(root, agentType), JSON.stringify(rec));
+  // atomic: temp file + rename only, so a symlink planted at the record path is replaced, never written through.
+  platformWriteSync(escalationFile(root, agentType), JSON.stringify(rec), { atomic: true });
 }
 
 /** Parsed record, or null when absent, a symlink, non-regular, oversized or unparseable. */

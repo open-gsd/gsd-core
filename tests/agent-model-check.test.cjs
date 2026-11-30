@@ -441,15 +441,22 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(dispatch('gsd-executor', 'opus', WORKTREE), atPin).action, 'allow');
   });
 
-  test('writeEscalation stamps the injected clock and recovers from a stale tmp file', (t) => {
+  test('writeEscalation stamps the injected clock', (t) => {
     setup(t);
     const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
-    const tmp = `${escalationFile(project, 'gsd-executor')}.${process.pid}.tmp`;
-    fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
-    fs.writeFileSync(tmp, 'left by a crashed writer');
     esc.writeEscalation(project, 'gsd-executor', 'opus', undefined, { now: () => 42 });
     assert.deepEqual(recordOf(), { model: 'opus', written_at: 42 });
-    assert.equal(fs.existsSync(tmp), false);
+  });
+
+  test('writeEscalation keeps the permission bits of the record it replaces', (t) => {
+    setup(t);
+    const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
+    const file = escalationFile(project, 'gsd-executor');
+    esc.writeEscalation(project, 'gsd-executor', 'opus');
+    fs.chmodSync(file, 0o600);
+    esc.writeEscalation(project, 'gsd-executor', 'sonnet');
+    assert.equal(recordOf().model, 'sonnet');
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   });
 
   test('writeEscalation throws when the record cannot be written, leaving no tmp file', { skip: WIN32 }, (t) => {
@@ -458,7 +465,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const file = escalationFile(project, 'gsd-executor');
     fs.mkdirSync(file, { recursive: true }); // rename of a file onto a directory fails
     assert.throws(() => esc.writeEscalation(project, 'gsd-executor', 'opus'));
-    assert.equal(fs.existsSync(`${file}.${process.pid}.tmp`), false);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith(`${path.basename(file)}.`)), []);
     fs.rmdirSync(file);
     esc.writeEscalation(project, 'gsd-executor', 'opus');
     assert.equal(fs.existsSync(file), true, 'positive control: a free path takes the record');
