@@ -31,7 +31,8 @@ const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot
 const { cmdValidateHealth } = require('../gsd-core/bin/lib/verify.cjs');
 const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
 const { quoteShellArg } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
+const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole, isolateGitConfigEnv } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { resolveInterpreter, runHook } = require('./helpers/process-seam.cjs');
@@ -626,7 +627,7 @@ describe('W034 remedy under bash (#5505)', () => {
   const hasBash = bash !== null && runHook('-s', [], { interpreter: 'bash', input: 'true', timeoutMs: GIT_TIMEOUT_MS }).exitCode === 0;
 
   // Controls: plain stays bare, a space or quote takes POSIX single quotes. A backtick (ends the markdown code span) and RLO (reorders the shown path) leave as ANSI-C bytes; `\` and `'` are backslashed there.
-  test('W034 remedy quotes a backtick and a format character as ANSI-C bytes', () => {
+  test('quoteShellArg: plain stays bare, a space or quote takes single quotes, a backtick and a format character take ANSI-C bytes', () => {
     assert.equal(quoteShellArg('.planning/plain/state.json'), '.planning/plain/state.json');
     assert.equal(quoteShellArg('.planning/my proj/state.json'), "'.planning/my proj/state.json'");
     assert.equal(quoteShellArg(".planning/it's/state.json"), "'.planning/it'\\''s/state.json'");
@@ -635,7 +636,8 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.equal(quoteShellArg(`.planning/rlo${String.fromCodePoint(0x202e)}name/state.json`), "$'.planning/rlo\\xe2\\x80\\xaename/state.json'");
   });
 
-  test('W034 remedy untracks exactly the tracked paths under bash', { skip: !hasBash }, (t) => {
+  test('W034 remedy untracks exactly the tracked paths under bash', { skip: hasBash ? false : 'bash is not available' }, (t) => {
+    t.after(isolateGitConfigEnv());
     const cwd = createTempGitProject('gsd-5505-w034-bash-');
     t.after(() => cleanup(cwd));
     // '*' is a legal POSIX project name: unquoted-literal, its pathspec would also match the unrelated intel/state.json.
@@ -659,7 +661,7 @@ describe('W034 remedy under bash (#5505)', () => {
     const w034 = RULES.find((r) => r.code === 'W034');
     const [diagnostic] = w034.check(buildPlanningSnapshot(cwd));
     const command = diagnostic.remedy.args.untrack;
-    const run = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd });
+    const run = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd, env: isolatedEnv({ home: cwd }) });
     assert.equal(run.exitCode, 0, run.stderr);
 
     const tracked = gitOrThrow(['ls-files', '-z'], { cwd }).split('\0').filter(Boolean);
