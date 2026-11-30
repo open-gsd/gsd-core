@@ -33,7 +33,7 @@ function verdict(esc, mode, type, rawPassed, rawExpected) {
     expected: models.join(' or '),
     reason: `Agent model guard: subagent_type="${type}" was passed ${said}, ` +
       `but GSD resolved ${named}. Pass ${models.length > 1 ? 'one of them' : 'it'} (or, when dynamic_routing escalates ` +
-      `tiers or a quota --failure-class applies, run \`resolve-execution ${type} --attempt N\` first to escalate deliberately).`,
+      `tiers or a quota --failure-class applies, run \`resolve-execution ${type} --attempt N [--failure-class quota-exceeded]\` first to escalate deliberately).`,
   };
 }
 
