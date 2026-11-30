@@ -564,8 +564,8 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
 
   test('a dispatch with no evidence leaves no state and no lane dir', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
-      dispatch(sb, [{ ok: false, slug: 'codex', reason: 'spawn_failed' }], true);
-      assert.deepStrictEqual([laneDirs(sb), states(sb)], [[], []], 'no evidence: nothing for the fixer loop to read, so nothing is kept');
+      const [block] = printed(dispatch(sb, [{ ok: false, slug: 'codex', reason: 'spawn_failed' }], true), 'dispatch');
+      assert.deepStrictEqual([block, laneDirs(sb), states(sb)], ['', [], []], 'no evidence: nothing for the fixer loop to read, so nothing is kept');
     });
   });
 
@@ -733,9 +733,11 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     fs.mkdirSync(path.join(dir, 'gsd-review-lanes-abc123'));
     for (const arg of hostilePaths(probe).filter((a) => a !== '' && a !== '--json-errors')) {
       persistLaneEvidence(arg, 'abc123', 'auto', 'BLOCK', dir);
-      assert.strictEqual(path.dirname(laneStatePath(arg, dir)), dir, JSON.stringify(arg));
       assert.strictEqual(readLaneEvidence(arg, dir), 'BLOCK', JSON.stringify(arg));
+      assert.ok(fs.existsSync(laneStatePath(arg, dir)), JSON.stringify(arg));
     }
+    assert.strictEqual(fs.readdirSync(dir).filter((n) => n.startsWith('gsd-review-lane-evidence-')).length,
+      new Set(hostilePaths(probe).filter((a) => a !== '' && a !== '--json-errors')).size, 'one state file per distinct path, all under dir');
     assert.strictEqual(fs.existsSync(probe), false, 'the review path was never shell-evaluated');
   });
 
