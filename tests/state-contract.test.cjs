@@ -505,13 +505,13 @@ describe('state.json never dirties the tree (#5505)', () => {
   const STATE_MD = '# Project State\n\n**Current Phase:** 2\n**Current Phase Name:** Hardening\n**Total Phases:** 3\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n**Status:** Ready to plan\n**Last Activity:** 2024-01-01\n';
 
   // Seeds a committed repo, runs one boundary command, returns paths.
-  function boundary(t, { wsName, preTracked, commitDocs, priorIgnore } = {}) {
+  function boundary(t, { wsName, preTracked, commitDocsOff, priorIgnore } = {}) {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     // autocrlf=true would stage a CRLF rule file as LF and change what the carry check sees
     git(tmpDir, 'config', 'core.autocrlf', 'false');
     // commit_docs false keeps GSD from touching the index, so a tracked copy stays tracked (what W034 reports)
-    if (commitDocs === false) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
+    if (commitDocsOff) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
     const dir = wsName ? path.join(tmpDir, '.planning', 'workstreams', wsName) : path.join(tmpDir, '.planning');
     fs.mkdirSync(dir, { recursive: true });
     const rel = path.relative(tmpDir, dir).split(path.sep).join('/');
@@ -825,7 +825,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   });
 
   test('caseBHealthW034NamesATrackedStateJsonABoundaryLeftModifiedAndIsSilentForAnUntrackedExcludedCopy', (t) => {
-    const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true, commitDocs: false });
+    const { tmpDir, rel } = boundary(t, { wsName: 'ws1', preTracked: true, commitDocsOff: true });
     const p = `${rel}/state.json`;
     assert.match(git(tmpDir, 'status', '--porcelain', '--', p), /M .*state\.json/, 'the boundary left the tracked copy modified');
     const warning = w034(tmpDir);

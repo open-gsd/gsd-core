@@ -1271,7 +1271,8 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     const { tmpDir, calls, exclude } = fakeRepo(t, { config: { commit_docs: false } });
     assert.strictEqual(publishStateContract(tmpDir).published, true);
     assert.ok(!fs.existsSync(exclude));
-    assert.ok(!calls.some((args) => args[0] === 'ls-files' || args[0] === 'rev-parse'));
+    // The exclude and untrack machinery asks git nothing; the smart-entry classifier's own read-only probes (`status`, `log`, `rev-parse --is-inside-work-tree`) are not its.
+    assert.ok(!calls.some((args) => args[0] === 'ls-files' || args.includes('--git-path')));
   });
 
   test('aTrackedCopyIsUntrackedAndGetsItsRuleStaged', (t) => {

@@ -192,10 +192,18 @@ function isFsLegalName(name) {
     || (!/[<>:"|?*\\]|[ .]$/.test(name) && [...name].every((c) => c.charCodeAt(0) > 0x1f));
 }
 
+/** What `execFileSync` makes of a spawn result: its stdout, or a throw carrying `status`, `stdout` and `stderr`. */
+function stdoutOrThrow(result) {
+  if (result.status === 0) return result.stdout;
+  throw Object.assign(new Error(`Command failed: git\n${result.stderr}`), { status: result.status, stdout: result.stdout, stderr: result.stderr });
+}
+
 /**
  * Watch (and optionally fake) every `git` child the code under test spawns, through the
  * `child_process` module object, restored by the test context. `intercept(args, opts, fn)`
- * returns a fake `spawnSync` result to replace the call, or `undefined` to run it for real.
+ * returns a fake `spawnSync` result to replace the call, or `undefined` to run it for real. An
+ * `execFileSync` caller gets what the real call gives: the fake's stdout, or a thrown error that carries
+ * `status`, `stdout` and `stderr` when the fake exited non-zero.
  * `childProcess` defaults to the real module; a file that has Windows-sensitive branches passes
  * its own `require('node:child_process')`, so the conformance-tier classifier still sees it spawn git.
  * @param {{mock: {method: Function}}} t - the node:test context
@@ -208,7 +216,7 @@ function interceptGit(t, intercept, childProcess = require('node:child_process')
     t.mock.method(childProcess, fn, function (cmd, args, opts, ...rest) {
       if (path.basename(String(cmd)).replace(/\.exe$/, '') === 'git') {
         const fake = intercept(args, opts, fn);
-        if (fake !== undefined) return fake;
+        if (fake !== undefined) return fn === 'spawnSync' ? fake : stdoutOrThrow(fake);
       }
       return real.call(this, cmd, args, opts, ...rest);
     });

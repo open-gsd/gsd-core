@@ -35,7 +35,6 @@ const {
   fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, readExclude, writeInfoAttributes,
 } = require('./helpers/git-fixture.cjs');
 const childProcess = require('node:child_process');
-const { createTempGitProject } = require('./helpers.cjs');
 
 /**
  * Deliberately NOT DEFAULT_GIT_TIMEOUT_MS or any real class norm — chosen
@@ -45,7 +44,7 @@ const { createTempGitProject } = require('./helpers.cjs');
  * assert.notEqual(..., DEFAULT_GIT_TIMEOUT_MS) a few lines below.
  */
 const ARBITRARY_OVERRIDE_TIMEOUT_MS = 12345;
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, createTempGitProject, cleanup } = require('./helpers.cjs');
 
 /**
  * Runs `fn`, returning the error it throws. Fails the calling test with a
@@ -385,7 +384,9 @@ describe('isFsLegalName', () => {
     try { return fn(); } finally { Object.defineProperty(process, 'platform', real); }
   };
   const NAMES = [['plain', 'abc', true], ['a colon', 'a:b', false], ['a backslash', 'a\\b', false], ['a trailing dot', 'a.', false],
-    ['a trailing space', 'a ', false], ['a control character', 'a\u0001b', false], ['a newline', 'a\nb', false], ['a dot inside', 'a.b', true]];
+    ['a trailing space', 'a ', false], ['a control character', 'a\u0001b', false], ['a newline', 'a\nb', false], ['a dot inside', 'a.b', true],
+    ['a less-than sign', 'a<b', false], ['a greater-than sign', 'a>b', false], ['a double quote', 'a"b', false], ['a pipe', 'a|b', false],
+    ['a question mark', 'a?b', false], ['an asterisk', 'a*b', false], ['the last control character (0x1f)', 'a\u001fb', false], ['a space inside (0x20)', 'a b', true]];
   for (const [label, name, legalOnWindows] of NAMES) {
     test(`${label}: ${legalOnWindows ? 'legal' : 'illegal'} on win32, legal on linux`, () => {
       assert.equal(asPlatform('win32', () => isFsLegalName(name)), legalOnWindows);
@@ -402,12 +403,39 @@ describe('interceptGit', () => {
       const seen = [];
       interceptGit(inner, (args) => { seen.push(args); return fakeGit('faked'); });
       assert.equal(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout, 'faked');
-      assert.equal(childProcess.execFileSync('git', ['--version'], SPAWN_OPTS).stdout, 'faked');
+      assert.equal(childProcess.execFileSync('git', ['--version'], SPAWN_OPTS), 'faked', 'execFileSync returns the stdout string');
       assert.deepEqual(seen, [['--version'], ['--version']]);
       assert.equal(String(childProcess.spawnSync(process.execPath, ['-e', 'process.stdout.write("real")'], SPAWN_OPTS).stdout), 'real');
       assert.equal(seen.length, 2, 'a command other than git never reaches the callback');
     });
     assert.match(String(childProcess.spawnSync('git', ['--version'], SPAWN_OPTS).stdout), /^git version /);
+  });
+
+  test('an execFileSync caller gets a throw carrying the fake status and stderr for a failed fake', (t) => {
+    interceptGit(t, () => failedGit('fatal: nope'));
+    assert.throws(() => childProcess.execFileSync('git', ['status'], SPAWN_OPTS), (err) => err.status === 1 && err.stderr === 'fatal: nope' && err.stdout === '');
+  });
+
+  test('matches git by its basename, with or without .exe, and tells the callback which function ran', (t) => {
+    const seen = [];
+    interceptGit(t, (args, opts, fn) => { seen.push(fn); return fakeGit('faked'); });
+    assert.equal(childProcess.spawnSync('/usr/bin/git', ['--version'], SPAWN_OPTS).stdout, 'faked');
+    assert.equal(childProcess.spawnSync('git.exe', ['--version'], SPAWN_OPTS).stdout, 'faked');
+    assert.equal(childProcess.execFileSync('git.exe', ['--version'], SPAWN_OPTS), 'faked');
+    assert.deepEqual(seen, ['spawnSync', 'spawnSync', 'execFileSync']);
+    assert.notEqual(childProcess.spawnSync(process.execPath, ['-e', ''], SPAWN_OPTS).stdout, 'faked', 'a name that only ends in git is not git');
+    assert.equal(seen.length, 3);
+  });
+
+  test('wraps the module it is given, not only the real child_process', (t) => {
+    const calls = [];
+    const mod = { spawnSync: (cmd) => { calls.push(cmd); return 'real-spawn'; }, execFileSync: (cmd) => { calls.push(cmd); return 'real-exec'; } };
+    interceptGit(t, () => fakeGit('faked'), mod);
+    assert.equal(mod.spawnSync('git', []).stdout, 'faked');
+    assert.equal(mod.execFileSync('git', []), 'faked');
+    assert.equal(mod.spawnSync('node', []), 'real-spawn');
+    assert.equal(mod.execFileSync('node', []), 'real-exec');
+    assert.deepEqual(calls, ['node', 'node']);
   });
 
   test('an undefined answer runs the real command', (t) => {
