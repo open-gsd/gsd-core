@@ -4640,6 +4640,7 @@ different phases that are *both* inside the project.
   envelope's typed `phaseDrop` code. `--phase` degrades; it never fails a render. A
   `ref.command` handler keeps the host's `${PHASE_NUMBER}` for the four drops that come from
   project state (`UNRESOLVED`, `ARCHIVED`, `AMBIGUOUS`, `CONFIG_FAULT`) and gets none for the rest.
+  The handler also receives the `--ws` of the render call, when that call has one.
 - `ship:pre`/`ship:post` are not given `--phase` by this change (`ship.md`
   resolves its own phase argument); `audit-milestone.md`, `quick.md`,
   `quick-batch` and the code-review reviewer lane hold no phase to pass either.
