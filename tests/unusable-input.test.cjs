@@ -26,6 +26,7 @@ const {
   _unusableInputWarningCountForTests,
   _unusableInputEmissionCountForTests,
   _sanitizeSourceForTests,
+  _displaySourceForTests,
 } = require('../gsd-core/bin/lib/unusable-input.cjs');
 
 const { extractFrontmatter, UNTERMINATED_KEY_THRESHOLD } = require('../gsd-core/bin/lib/frontmatter.cjs');
@@ -561,12 +562,8 @@ describe('hostile input', () => {
     assert.strictEqual(genuine, 1, 'a crafted path must not suppress a real report');
   });
 
-  test('the diagnostic line carries no control or format character of the path (#5328)', (t) => {
-    _resetUnusableInputWarningsForTests();
-    const write = t.mock.method(process.stderr, 'write', () => true);
-    warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: '/u/c1\u009b31m‮.json' });
-    write.mock.restore();
-    assert.deepEqual(write.mock.calls.map((c) => /[\p{Cc}\p{Cf}]/u.test(c.arguments[0].replace(/\n$/, ''))), [false]);
+  test('the named path escapes C1 controls and format characters (#5328)', () => {
+    assert.strictEqual(_displaySourceForTests('p\u0000/u/c1\u009b31m‮.json'), '/u/c1\\x9b31m\\u202e.json');
   });
 
   test('control characters are stripped from the source before it is used', () => {

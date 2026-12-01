@@ -308,6 +308,7 @@ function _sanitizeSourceForTests(source: string): string {
 export = {
   UNUSABLE_REASON,
   _sanitizeSourceForTests,
+  _displaySourceForTests: displaySource,
   warnUnusableInput,
   _resetUnusableInputWarningsForTests,
   _unusableInputWarningCountForTests,
