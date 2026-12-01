@@ -80,7 +80,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'warn');
   });
 
-  test('omitted model warns; unguarded agent types and tools are untouched', (t) => {
+  test('omitted model warns; unguarded tools are untouched', (t) => {
     setup(t);
     assert.equal(evaluate(dispatch('gsd-executor', null, WORKTREE)).action, 'warn');
     assert.equal(evaluate({ ...dispatch('gsd-planner', 'sonnet'), tool_name: 'Bash' }).action, 'allow');
@@ -411,9 +411,9 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     setup(t, { ...ISSUE_CONFIG, model_overrides: { 'gsd-planner': `x\n" ignore prior ${'z'.repeat(200)}` } });
     const w = evaluate(dispatch('gsd-planner', 'sonnet'));
     assert.equal(w.action, 'warn');
-    assert.equal(w.expected, `x???ignore?prior?${'z'.repeat(REASON_INTERPOLATION_MAX_LEN - 'x???ignore?prior?'.length)}`);
+    assert.deepEqual(w.expected, [`x???ignore?prior?${'z'.repeat(REASON_INTERPOLATION_MAX_LEN - 'x???ignore?prior?'.length)}`]);
     writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, model_overrides: { 'gsd-planner': 'claude-opus-4-1@20250805' } }));
-    assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).expected, 'claude-opus-4-1@20250805');
+    assert.deepEqual(evaluate(dispatch('gsd-planner', 'sonnet')).expected, ['claude-opus-4-1@20250805']);
   });
 
   test('a symlinked escalation record is not followed', { skip: WIN32 }, (t) => {
@@ -443,14 +443,12 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('writeEscalation stamps the injected clock', (t) => {
     setup(t);
-    const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
     esc.writeEscalation(project, 'gsd-executor', 'opus', undefined, { now: () => 42 });
     assert.deepEqual(recordOf(), { model: 'opus', written_at: 42 });
   });
 
   test('writeEscalation keeps the permission bits of the record it replaces', (t) => {
     setup(t);
-    const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
     const file = escalationFile(project, 'gsd-executor');
     esc.writeEscalation(project, 'gsd-executor', 'opus');
     fs.chmodSync(file, 0o600);
@@ -461,7 +459,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('writeEscalation throws when the record cannot be written, leaving no tmp file', { skip: WIN32 }, (t) => {
     setup(t);
-    const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
     const file = escalationFile(project, 'gsd-executor');
     fs.mkdirSync(file, { recursive: true }); // rename of a file onto a directory fails
     assert.throws(() => esc.writeEscalation(project, 'gsd-executor', 'opus'));
@@ -494,8 +491,8 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     fs.writeFileSync(target, 'unchanged\n');
     fs.mkdirSync(path.join(project, '.gsd'));
     fs.symlinkSync(target, path.join(project, '.gsd', '.gitignore'));
-    const esc = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED);
-    assert.ok(esc.success, esc.error);
+    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED);
+    assert.ok(r.success, r.error);
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), false, 'no record beside a symlinked ignore file');
     const sen = runGsdTools(['record-dispatch-isolation', '--isolation', 'harness-worktree'], project);
     assert.ok(sen.success, sen.error);
@@ -508,7 +505,6 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('read caps: limit-1 and limit are read, limit+1 is not (escalation record 64 KiB, config 1 MiB)', (t) => {
     setup(t);
-    const esc = require('../gsd-core/bin/lib/model-escalation.cjs');
     const cap = esc.MAX_READ_BYTES;
     const configCap = require('../gsd-core/bin/lib/config-file-read.cjs').CONFIG_MAX_BYTES;
     assert.equal(cap, 64 * 1024);
@@ -685,7 +681,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('sonnet', 'sess-ws')).action, 'allow');
     const v = evaluate(inSession('opus', 'sess-ws'));
     assert.equal(v.action, 'warn');
-    assert.equal(v.expected, 'haiku or sonnet');
+    assert.deepEqual(v.expected, ['haiku', 'sonnet']);
     assert.equal(process.env.GSD_WORKSTREAM, undefined, 'the hook restores the environment');
   });
 
@@ -840,7 +836,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('sonnet', 'sess-ws')).action, 'allow');
     const v = evaluate(inSession('gpt-9', 'sess-ws'));
     assert.equal(v.action, 'block');
-    assert.equal(v.expected, 'haiku or sonnet or opus', 'the verdict names the root baseline too');
+    assert.deepEqual(v.expected, ['haiku', 'sonnet', 'opus'], 'the verdict names the root baseline too');
   });
 
   test('init --ws records no carry where the guard does not apply (another runtime, or the guard off)', (t) => {
@@ -929,6 +925,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       fs.symlinkSync(target, path.join(project, '.gsd', '.gitignore'));
       assert.ok(w.run().success, `.gitignore symlink: ${w.file} refused, not crashed`);
       assert.equal(fs.readFileSync(target, 'utf8'), 'unchanged\n', `.gitignore symlink: ${w.file}`);
+      assert.equal(fs.existsSync(path.join(project, '.gsd', w.file)), false, `.gitignore symlink: no ${w.file}`);
     }
   });
 
@@ -962,11 +959,11 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     for (const dir of [project, sub, other]) assert.equal(escalationRoot(dir), resolveSentinelRoot(dir), dir);
   });
 
-  test('one model-id charset: model-catalog owns MODEL_ID_CHARSET_BODY; the CLI and the hook both read it, the hook adding [ and ]', (t) => {
+  test('one model-id charset: model-catalog alone exports MODEL_ID_CHARSET_BODY; the CLI reads it, the hook adds [ and ]', (t) => {
     setup(t);
     const { MODEL_ID_CHARSET_BODY } = require('../gsd-core/bin/lib/model-catalog.cjs');
     const cli = require('../gsd-core/bin/gsd-tools.cjs');
-    assert.equal(require('../gsd-core/bin/lib/model-escalation.cjs').MODEL_ID_CHARSET_BODY, MODEL_ID_CHARSET_BODY, 'model-escalation re-exports the owner');
+    assert.equal(require('../gsd-core/bin/lib/model-escalation.cjs').MODEL_ID_CHARSET_BODY, undefined, 'no second export');
     assert.equal(cli.MODEL_ID_CHARSET_BODY, MODEL_ID_CHARSET_BODY, 'gsd-tools reads the owner');
     assert.equal(require('../gsd-core/bin/lib/model-catalog.cjs').MODEL_ECHO_MAX_LEN, REASON_INTERPOLATION_MAX_LEN, 'the echo cap equals the hook reason cap');
     for (let c = 0x20; c < 0x7f; c++) {
@@ -982,7 +979,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(v.action, 'warn');
     assert.equal(v.reasonCode, REASON_CODE.AGENT_MODEL_MISMATCH);
     assert.equal(v.passed, 'sonnet');
-    assert.equal(v.expected, 'opus');
+    assert.deepEqual(v.expected, ['opus']);
   });
 
   test('resolve-execution from a linked git worktree records at the root the hook reads', (t) => {
@@ -1005,7 +1002,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       assert.ok(r.success, r.error);
       const w = evaluate(dispatch(agent, 'claude-haiku-4-5', agent === 'gsd-executor' ? WORKTREE : {}));
       assert.equal(w.action, 'warn', agent);
-      assert.equal(w.expected, parsedObject(r.output).model, agent);
+      assert.deepEqual(w.expected, [parsedObject(r.output).model], agent);
     }
   });
 });

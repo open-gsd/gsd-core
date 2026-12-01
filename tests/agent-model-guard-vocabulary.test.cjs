@@ -29,8 +29,8 @@ test('hooks.agent_model_guard vocabulary: config-set, both doc rows and the hook
   }
   assert.equal(runGsdTools(['config-set', 'hooks.agent_model_guard', 'block'], project).success, false);
   assert.deepEqual(splitTableRow(row('gsd-core/references/planning-config.md'))[3].match(/`[^`]+`/g), VOCAB);
-  const conf = row('docs/CONFIGURATION.md');
-  for (const v of VOCAB) assert.ok(conf.includes(v), v);
+  const modes = splitTableRow(row('docs/CONFIGURATION.md'))[3].match(/`(?:"[^"`]*"|true|false)`/g);
+  assert.deepEqual([...new Set(modes)], VOCAB);
   for (const [mode, action] of [['warn', 'warn'], ['deny', 'block'], [false, 'allow'], [true, 'warn'], ['off', 'warn']]) {
     config(mode);
     assert.equal(evaluateDispatch(wrong).action, action, String(mode));

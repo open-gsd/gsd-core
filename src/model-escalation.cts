@@ -15,7 +15,7 @@ import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
 import { realClock, type Clock } from './clock.cjs';
 import { platformWriteSync, readBoundedRegularFile } from './shell-command-projection.cjs';
 import { guardRecordRoot } from './project-context.cjs';
-import { CLAUDE_AGENT_ALIASES, MODEL_ID_CHARSET_BODY, sanitizeModelForMessage } from './model-catalog.cjs';
+import { CLAUDE_AGENT_ALIASES, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import configFileReadMod = require('./config-file-read.cjs');
@@ -34,8 +34,8 @@ export const ESCALATION_WINDOW_MS = 10 * 60 * 1000;
 export const ESCALATION_SKEW_MS = 5000;
 /** An escalation record is a few hundred bytes; anything bigger is not ours. */
 export const MAX_READ_BYTES = 64 * 1024;
-/** The model-id charset is the Model Catalog Module's (a leaf); re-exported so the hook keeps one require. */
-export { MODEL_ID_CHARSET_BODY, sanitizeModelForMessage };
+/** The echo filter is the Model Catalog Module's (a leaf); re-exported so the hook keeps one require. */
+export { sanitizeModelForMessage };
 
 /**
  * The stderr lines of the two guard warnings, formatted here (the one owner). Every interpolated value is

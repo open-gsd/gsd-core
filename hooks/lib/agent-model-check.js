@@ -3,8 +3,8 @@
 // Agent()/Task() call passes match the one GSD resolved for that agent?
 // The baseline is resolveModelInternal, recomputed at dispatch (docs/adr/5328-agent-model-guard.md, Decision 2).
 // It covers each workstream an `init --ws` of this session recorded (that ADR's workstream carry amendment) and
-// the one GSD_WORKSTREAM or the stored pointer selects. A carry that cannot be read, or that holds an expired
-// entry, cannot establish the workstream: allow.
+// the one GSD_WORKSTREAM or the stored pointer selects. A carry with no readable entry, or with an expired or
+// future-dated one, cannot establish the workstream: allow.
 // A fresh `resolve-execution --attempt N` record (gsd-core/bin/lib/model-escalation.cjs; the same session when
 // both sides know one) legitimises the escalated model.
 // Never fails closed: any inability to verify is an allow.
@@ -30,7 +30,7 @@ function verdict(esc, mode, type, rawPassed, rawExpected) {
     action: mode === 'deny' ? 'block' : 'warn',
     passed,
     passedKind,
-    expected: models.join(' or '),
+    expected: models,
     reason: `Agent model guard: subagent_type="${type}" was passed ${said}, ` +
       `but GSD resolved ${named}. Pass ${models.length > 1 ? 'one of them' : 'it'} (or, when dynamic_routing escalates ` +
       `tiers or a quota --failure-class applies, run \`resolve-execution ${type} --attempt N [--failure-class <class>]\` first to escalate deliberately).`,
@@ -71,7 +71,7 @@ function baselineFor(store, root, type, session, args) {
 }
 
 /**
- * @returns {{action:'allow'}|{action:'warn'|'block', passed:string, passedKind:'model'|'none'|'non-string', expected:string, reason:string}}
+ * @returns {{action:'allow'}|{action:'warn'|'block', passed:string, passedKind:'model'|'none'|'non-string', expected:string[], reason:string}}
  * `passed` and `expected` are the sanitised values `reason` renders (`passed` is '' for no model and for a non-string one).
  */
 function checkAgentModel(data, { clock } = {}) {
@@ -99,7 +99,7 @@ function checkAgentModel(data, { clock } = {}) {
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
     const carried = store.peekInitWorkstream(root, session, now);
-    // A carry that cannot be trusted (unreadable, with an expired entry, or with no parseable entry): the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
+    // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with no parseable entry): the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
     if (carried && carried.length === 0) return ALLOW;
     const expected = [];
     for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
