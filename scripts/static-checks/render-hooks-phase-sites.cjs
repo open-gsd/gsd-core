@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * #4030: every phase-scoped `loop render-hooks <point>` call site carries `--phase`. Five
- * read-only scans (ADR-6315 item 19: a static check of scripts/run-static-checks.cjs, never a test):
+ * #4030: every phase-scoped `loop render-hooks <point>` call site carries `--phase`.
+ * Read-only scans (ADR-6315 item 19: a static check of scripts/run-static-checks.cjs, never a test):
  *   1. counts     — each SITES row has exactly `count` call sites.
  *   2. unlisted   — every call site under a PROMPT_ROOTS directory is a SITES row or a named
  *                   PHASE_LESS_SITES exemption; a named row that no longer exists is a violation too.
@@ -12,7 +12,7 @@
  *                   own bash fence (each fence is its own shell) carries the pinned lines that
  *                   capture GSD_ARGS, derive GSD_WS and bind the phase variable; a variable the
  *                   bind reads from another fence is pinned in SRC_CROSS_FENCE.
- *   5. probes     — each of the PROBE_COUNT workflow mode probes derives and passes GSD_WS.
+ *   5, 6. probes, handler — mode probes and HANDLER_FILE keep scan 4's fence and pass GSD_WS.
  * The call grammar is `renderHooksCallRe` of lint-verify-lifecycle-writes.cjs: one owner.
  */
 
@@ -358,7 +358,8 @@ function scanModeProbes(root, count = PROBE_COUNT) {
         const line = f.from + i + 1;
         const bad = (code, message) => violations.push(row(file, line, code, `${file}:${line}: ${message}`));
         if (!text.includes(WS_EXPANSION)) bad('PROBE_WS', `the mode probe lost the ${WS_EXPANSION} expansion`);
-        if (!own.slice(0, i).includes(GSD_WS_LINE)) bad('PROBE_DERIVE', 'the fence derives no GSD_WS before the mode probe');
+        const problem = fenceProblem(own, i, { file, positionalBind: null });
+        if (problem !== null) bad('PROBE_DERIVE', problem);
       });
     }
   }
@@ -367,20 +368,27 @@ function scanModeProbes(root, count = PROBE_COUNT) {
   return violations;
 }
 
-// Scan 6: the plan:pre ref.command handler fence is no render site, yet it derives GSD_WS from its own
-// capture, so it follows the same fence contract (fenceProblem).
+// Scan 6: no fence of HANDLER_FILE is a render site, yet each one that captures GSD_ARGS or runs the
+// ref.command handler follows the same fence contract (fenceProblem), and the handler call passes --ws.
 const HANDLER_FILE = 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md';
 function scanHandlerFence(root) {
-  const bad = (line, message) => [row(HANDLER_FILE, line, 'HANDLER_FENCE', `${HANDLER_FILE}:${line}: ${message}`)];
+  const violations = [];
+  const bad = (line, message) => violations.push(row(HANDLER_FILE, line, 'HANDLER_FENCE', `${HANDLER_FILE}:${line}: ${message}`));
   const lines = splitLines(readRel(root, HANDLER_FILE) ?? '');
+  let handled = false;
   for (const f of fences(lines).filter((b) => b.bash)) {
     const own = lines.slice(f.from, f.to).map((l) => l.trim());
     const i = own.findIndex((l) => l.startsWith('gsd_run ${ref.command}'));
+    if (i === -1 && !own.includes(GSD_ARGS_CAPTURE)) continue;
+    const before = i === -1 ? own.length : i;
+    const problem = fenceProblem(own, before, { file: HANDLER_FILE, positionalBind: null });
+    if (problem !== null) bad(f.from + before + 1, problem);
     if (i === -1) continue;
-    const problem = fenceProblem(own, i, { file: HANDLER_FILE, positionalBind: null });
-    return problem === null ? [] : bad(f.from + i + 1, problem);
+    handled = true;
+    if (!own[i].includes(WS_EXPANSION)) bad(f.from + i + 1, `the handler call lost the ${WS_EXPANSION} expansion`);
   }
-  return bad(0, 'no bash fence runs the ref.command handler');
+  if (!handled) bad(0, 'no bash fence runs the ref.command handler');
+  return violations;
 }
 
 function run({ root }) {

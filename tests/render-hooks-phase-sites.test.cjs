@@ -295,20 +295,27 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(codesOf(t, [call, ''].join('\n')), ['PHASE_BIND', 'FENCE_LINE']); // the call sits in no fence at all
   });
 
+  // Fixture provenance (CONTRIBUTING.md): the ref.command handler fence of
+  // gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md as shipped, copied byte for byte.
+  const handlerFence = () => splitLines(fs.readFileSync(path.join(__dirname, 'fixtures', 'render-hooks-phase-sites', 'handler-fence.sh'), 'utf8')).filter((l) => l !== '');
+
   test('FENCE_LINE: the #4772 note is required in the fence of a Read-loaded file only', (t) => {
     const G = 'gsd-core/workflows/x/steps/b.md';
+    const note = handlerFence().find((l) => l.startsWith('# #4772'));
     assert.deepStrictEqual(codesOf(t, fence(ws, ...bind, call), { file: G }), ['FENCE_LINE']);
-    assert.deepStrictEqual(codesOf(t, fence(phaseSites.READ_LOADED_NOTE, ws, ...bind, call), { file: G }), []);
+    assert.deepStrictEqual(codesOf(t, fence(note, ws, ...bind, call), { file: G }), []);
   });
 
   test('the ref.command handler fence of plan-pre-dispatch.md follows the fence contract, #4772 note included', (t) => {
     const H = 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md';
-    const handler = 'gsd_run ${ref.command} --raw';
-    const scan = (text) => phaseSites.scanHandlerFence(fixture(t, { [H]: text })).map((r) => r.code);
-    assert.deepStrictEqual(scan(raw(...CAPTURE, TRIM, phaseSites.READ_LOADED_NOTE, ws, handler)), []);
-    assert.deepStrictEqual(scan(raw(...CAPTURE, TRIM, ws, handler)), ['HANDLER_FENCE']);
-    assert.deepStrictEqual(scan(raw(phaseSites.READ_LOADED_NOTE, handler)), ['HANDLER_FENCE']);
-    assert.deepStrictEqual(scan(raw('echo')), ['HANDLER_FENCE'], 'the handler call is gone');
+    const shipped = handlerFence();
+    const scan = (...fences) => phaseSites.scanHandlerFence(fixture(t, { [H]: fences.map((f) => raw(...f)).join('') })).map((r) => r.code);
+    const without = (prefix) => shipped.filter((l) => !l.startsWith(prefix));
+    assert.deepStrictEqual(scan(shipped), []);
+    for (const prefix of ['# #4772', 'IFS=', 'GSD_WS=']) assert.deepStrictEqual(scan(without(prefix)), ['HANDLER_FENCE'], prefix);
+    assert.deepStrictEqual(scan(shipped.map((l) => l.replace(` ${WS}`, ''))), ['HANDLER_FENCE'], 'the call drops --ws');
+    assert.deepStrictEqual(scan(without('# #4772').slice(0, -1), shipped), ['HANDLER_FENCE'], 'another capturing fence lacks the note');
+    assert.deepStrictEqual(scan(['echo']), ['HANDLER_FENCE'], 'the handler call is gone');
   });
 
   test('a fence the parser does not read as bash binds nothing: ~~~, four backticks and a non-bash info string fail closed', (t) => {
@@ -433,8 +440,9 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(scan(raw(...noWs.map((l) => l.replace('${PHASE_NUMBER}', '${phase_number}')))), ['PROBE_WS', 'PROBE_WS']);
     assert.deepStrictEqual(scan(raw(...rest, ...derive)), ['PROBE_DERIVE', 'PROBE_DERIVE']);
     assert.deepStrictEqual(scan(`${raw(...derive)}${raw(...rest)}`), ['PROBE_DERIVE', 'PROBE_DERIVE'], 'the derive sits in another fence');
-    // every prompt root is scanned
-    assert.deepStrictEqual(scan(raw(...noWs), 2, 'commands/gsd/x.md'), ['PROBE_WS', 'PROBE_WS']);
+    assert.deepStrictEqual(scan(raw(...shipped.filter((l) => !l.startsWith('IFS=')))), ['PROBE_DERIVE', 'PROBE_DERIVE'], 'no capture');
+    // every prompt root is scanned; a file outside gsd-core/workflows is Read-loaded, so its fence owes the #4772 note
+    assert.deepStrictEqual(scan(raw(...noWs), 2, 'commands/gsd/x.md'), ['PROBE_WS', 'PROBE_DERIVE', 'PROBE_WS', 'PROBE_DERIVE']);
     for (const count of [1, 3]) assert.deepStrictEqual(scan(raw(...shipped), count), ['PROBE_COUNT']);
   });
 });
