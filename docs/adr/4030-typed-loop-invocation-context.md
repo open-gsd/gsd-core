@@ -20,7 +20,8 @@ The maintainer review of PR #5265 (2026-11-17, Nit 3) asked for the status to fo
 ## Decision
 
 `cmdLoopRenderHooks` (`src/loop-resolver.cts`) accepts two new optional flags, `--phase <token>` and
-`--phase-dir` (a cross-check only; see below). `--phase` is supplied by the invoking workflow at phase-scoped points
+`--phase-dir` (a cross-check only; see below). `--phase` is supplied by the hook dispatch call sites of the plan,
+discuss, execute, verify, secure, validate and autonomous workflows at these points
 (`discuss:pre`, `discuss:post`, `plan:pre`, `plan:post`, `execute:pre`, `execute:wave:pre`,
 `execute:wave:post`, `execute:post`, `verify:pre`, `verify:post`). `<token>` uses the same
 bare-tolerant grammar every phase-scoped workflow already holds
