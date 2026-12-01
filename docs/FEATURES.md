@@ -4602,10 +4602,7 @@ about what this call is scoped to.
 `context` is **authoritative for task-local phase identity** — a capability
 must prefer it over `STATE.current_phase` or artifact inference when both
 are available. Every phase-scoped call site now passes the phase it is
-operating on, across `plan-phase.md`, `execute-phase.md`,
-`execute-phase/steps/verify-phase-goal.md`, `verify-work.md`, `secure-phase.md`,
-`validate-phase.md`, `discuss-phase.md`, `autonomous.md`,
-and `autonomous-ui-design-contract.md`, and
+operating on, and
 `gsd-core/references/loop-hook-dispatch.md` tells every `step` dispatch how to
 project it onto the unit it invokes (`gate` and `contribution` dispatch do not
 project it).
@@ -4641,9 +4638,6 @@ different phases that are *both* inside the project.
   `ref.command` handler keeps the host's `${PHASE_NUMBER}` for the four drops that come from
   project state (`UNRESOLVED`, `ARCHIVED`, `AMBIGUOUS`, `CONFIG_FAULT`) and gets none for the rest.
   The handler also receives the `--ws` of the render call, when that call has one.
-- `ship:pre`/`ship:post` are not given `--phase` by this change (`ship.md`
-  resolves its own phase argument); `audit-milestone.md`, `quick.md`,
-  `quick-batch` and the code-review reviewer lane hold no phase to pass either.
 
 ---
 
