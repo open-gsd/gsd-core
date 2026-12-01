@@ -146,11 +146,11 @@ diverges from it whenever one phase plans/verifies while another executes.
   optional, defaults to last completed phase." — silently falls back to
   artifact-order inference exactly like the originating issue describes, precisely because the
   generic dispatch path gave it nothing else to use. `plan-phase.md`'s
-  `plan:pre`/`plan:post`
-  points are the exception, not the rule: its own "Generic step hook
-  dispatch contract" (§5.6) already hand-fills `${PHASE}` for `ref.skill`
-  args and `ref.agent` prompts, and does so correctly: `$PHASE` there is the
-  raw token this file resolves from `$ARGUMENTS` (`PHASE="${BASH_REMATCH[1]}"`),
+  `plan:pre`
+  point is the exception, not the rule: the `ref.skill` calls of its §5.6
+  (in `plan-phase.md` and `plan-phase/steps/plan-pre-dispatch.md`) already
+  hand-fill `${PHASE}`, and do so correctly: `$PHASE` there is the
+  raw token `plan-phase.md` resolves from `$ARGUMENTS` (`PHASE="${BASH_REMATCH[1]}"`),
   the same bare-tolerant spelling `guardedFindPhase` accepts as input and
   denotes the same phase this ADR's `context.phase` derives — not literally
   identical (`5` vs the normalized `05`), but the same phase either way — so
