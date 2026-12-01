@@ -82,9 +82,9 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
   try {
     const text = configFileReadMod.readConfigFileBounded(file);
     if (text === null) return { skip: true };
-    const root: unknown = JSON.parse(text);
-    if (!isConfigSection(root)) throw new Error('the config root is not an object');
-    return { mode: ((root.hooks || {}) as Record<string, unknown>)['agent_model_guard'] };
+    const parsed: unknown = JSON.parse(text);
+    if (!isConfigSection(parsed)) throw new Error('the config root is not an object');
+    return { mode: ((parsed.hooks || {}) as Record<string, unknown>)['agent_model_guard'] };
   } catch {
     unusableInputMod.warnUnusableInput({ reason: unusableInputMod.UNUSABLE_REASON.CONFIG_UNREADABLE, source: file });
     return { skip: true };

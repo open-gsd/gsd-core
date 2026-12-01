@@ -1284,7 +1284,8 @@ function validateConfigValue(cwd: string, kp: string, parsedValue: unknown, val:
 
   // #5328: warn|deny|false (config-set parses "false" to the boolean). The hook treats any other stored value as warn.
   if (kp === 'hooks.agent_model_guard' && parsedValue === 'false') parsedValue = false; // a config-new-project JSON choice
-  if (kp === 'hooks.agent_model_guard') assertEnumValue(parsedValue === false ? 'false' : parsedValue, val, ['warn', 'deny', 'false'], 'hooks.agent_model_guard');
+  const VALID_AGENT_MODEL_GUARD_VALUES = ['warn', 'deny', 'false'];
+  if (kp === 'hooks.agent_model_guard') assertEnumValue(parsedValue === false ? 'false' : parsedValue, val, VALID_AGENT_MODEL_GUARD_VALUES, 'hooks.agent_model_guard');
 
   // Context position enum validation (#2937)
   const VALID_CONTEXT_POSITIONS = ['front', 'end'];
