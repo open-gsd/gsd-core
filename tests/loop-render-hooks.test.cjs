@@ -1612,6 +1612,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.ok(!Object.prototype.hasOwnProperty.call(envelope, 'context'));
     assert.ok(Array.isArray(envelope.warnings) && envelope.warnings.length > 0,
       'an explicit empty --phase= must warn, not go silent');
+    assert.strictEqual(envelope.phaseDrop, PHASE_DROP.INVALID_TOKEN);
   });
 
   test('[negative] resolveActiveHooksForPoint called in-process with phase: \'\' warns the same way', (t) => {
@@ -2634,5 +2635,6 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     if (fs.existsSync(path.join(dir, '.planning', 'PHASES'))) { t.skip('case-insensitive filesystem'); return; }
     const env = run(dir, ['--phase', '05', '--phase-dir', '.planning/PHASES/05-Widgets']);
     assert.ok(!('context' in env));
+    assert.strictEqual(env.phaseDrop, PHASE_DROP.DIR_MISMATCH);
   });
 });
