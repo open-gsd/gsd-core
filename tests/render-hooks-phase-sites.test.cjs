@@ -54,12 +54,12 @@ describe('render-hooks phase-site static check: counts, unlisted, dead-store', (
     assert.deepStrictEqual({ file: first.file, line: first.line, code: first.code }, { file: phaseSites.SITES[0][0], line: 0, code: 'SITES_FILE_MISSING' });
   });
 
-  test('run runs all five scans: removing any one of them from run drops a code', (t) => {
+  test('run runs all six scans: removing any one of them from run drops a code', (t) => {
     const [file, point] = phaseSites.SITES[0];
     const call = `X=$(gsd_run loop render-hooks ${point} --raw --phase "$PHASE_NUMBER")`;
     const root = fixture(t, { [file]: `PHASE_NUMBER=1\nPHASE_NUMBER=2\n${call}\n${call}\n`, 'gsd-core/workflows/other.md': lacks });
     const found = new Set(phaseSites.run({ root }).map((r) => r.code));
-    for (const code of ['SITE_COUNT', 'UNLISTED_SITE', 'DEAD_PHASE_STORE', 'FENCE_LINE', 'PROBE_COUNT']) assert.ok(found.has(code), `${code} missing from ${[...found]}`);
+    for (const code of ['SITE_COUNT', 'UNLISTED_SITE', 'DEAD_PHASE_STORE', 'FENCE_LINE', 'PROBE_COUNT', 'HANDLER_FENCE']) assert.ok(found.has(code), `${code} missing from ${[...found]}`);
   });
 
   test('SITE_COUNT: a missing, an extra and a same-line duplicate call are each reported; a call without --phase still counts as a site (the fence scan reports its missing --phase)', (t) => {
@@ -299,6 +299,17 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     const G = 'gsd-core/workflows/x/steps/b.md';
     assert.deepStrictEqual(codesOf(t, fence(ws, ...bind, call), { file: G }), ['FENCE_LINE']);
     assert.deepStrictEqual(codesOf(t, fence(phaseSites.READ_LOADED_NOTE, ws, ...bind, call), { file: G }), []);
+  });
+
+  test('the ref.command handler fence of plan-pre-dispatch.md follows the fence contract, #4772 note included', (t) => {
+    const H = 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md';
+    const handler = 'gsd_run ${ref.command} --raw';
+    const scan = (text) => phaseSites.scanHandlerFence(fixture(t, { [H]: text })).map((r) => r.code);
+    assert.deepStrictEqual(scan(raw(...CAPTURE, TRIM, phaseSites.READ_LOADED_NOTE, ws, handler)), []);
+    assert.deepStrictEqual(scan(raw(...CAPTURE, TRIM, ws, handler)), ['HANDLER_FENCE']);
+    assert.deepStrictEqual(scan(raw(phaseSites.READ_LOADED_NOTE, handler)), ['HANDLER_FENCE']);
+    assert.deepStrictEqual(scan(raw('echo')), ['HANDLER_FENCE'], 'the handler call is gone');
+    assert.deepStrictEqual(phaseSites.scanHandlerFence(path.join(__dirname, '..')), []);
   });
 
   test('a fence the parser does not read as bash binds nothing: ~~~, four backticks and a non-bash info string fail closed', (t) => {
