@@ -459,7 +459,7 @@
         "runtime": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "eq": [
         "active-cap",
         "after-fingerprint",
