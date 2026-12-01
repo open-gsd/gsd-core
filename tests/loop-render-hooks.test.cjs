@@ -2549,11 +2549,12 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
   // Every echoed value in a warning is a JSON string capped at 80 characters
   // with no control characters. Read them from the typed `phaseEchoed` field and
   // assert on length and code points, never on prose or raw stdout bytes.
-  const echoed = (out) => {
-    const { phaseEchoed } = JSON.parse(out.trim());
-    assert.ok(Array.isArray(phaseEchoed), `envelope has no phaseEchoed array: ${out.slice(0, 200)}`);
-    return phaseEchoed.map((v) => v.slice(1, -1)); // the escaped form as printed, never decoded back
+  const atLeast = (list, min, shown) => {
+    assert.ok(Array.isArray(list) && list.length >= min, `expected at least ${min} phaseEchoed value(s): ${shown.slice(0, 200)}`);
+    return list;
   };
+  const echoed = (out, min = 1) => atLeast(JSON.parse(out.trim()).phaseEchoed, min, out)
+    .map((v) => v.slice(1, -1)); // the escaped form as printed, never decoded back
   // The error codes a filesystem uses to refuse a directory name; any other setup error fails the test.
   const FS_REFUSED_NAME = new Set(['EINVAL', 'ENOENT', 'EILSEQ']);
   const hasControl = (v) => [...v].some((c) => { const n = c.codePointAt(0); return n <= 0x1f || (n >= 0x7f && n <= 0x9f); });
@@ -2585,7 +2586,7 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
         const name = '05-' + 'a'.repeat(n - prefix.length - 3);
         const dir = project(t, name);
         assert.strictEqual(dropOf(dir, { phase: '05' }), drop);
-        const values = echoed(runText(dir, ['--phase', '05']));
+        const values = echoed(runText(dir, ['--phase', '05']), 2);
         assert.strictEqual(values[1].length, Math.min(n, 80));
         assert.ok(values.every((v) => v.length <= 80));
       });
@@ -2595,8 +2596,8 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
       let dir;
       try { dir = project(t, name); } catch (err) { if (!FS_REFUSED_NAME.has(err.code)) throw err; t.skip('FS refuses control characters'); return; }
       assert.strictEqual(dropOf(dir, { phase: '05' }), drop);
-      const values = echoed(runText(dir, ['--phase', '05']));
-      assert.ok(values.length > 1 && values.every((v) => !hasControl(v)), 'echoed values (token and directory) must be single-line and escaped');
+      const values = echoed(runText(dir, ['--phase', '05']), 2);
+      assert.ok(values.every((v) => !hasControl(v)), 'echoed values (token and directory) must be single-line and escaped');
     });
   }
 
@@ -2631,15 +2632,15 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     try { dir = ambiguousProject(t, '05-a\u001b[31m\nb'); } catch (err) { if (!FS_REFUSED_NAME.has(err.code)) throw err; t.skip('FS refuses control characters'); return; }
     assert.strictEqual(dropOf(dir, { phase: '05' }), PHASE_DROP.AMBIGUOUS);
     const values = echoed(runText(dir, ['--phase', '05']));
-    assert.ok(values.length > 0 && values.every((v) => !hasControl(v)), 'echoed values must be escaped');
+    assert.ok(values.every((v) => !hasControl(v)), 'echoed values must be escaped');
   });
   test('[hostile] INVALID_TOKEN and DIR_MISMATCH echo no control characters', (t) => {
     const token = '9a\u001b[31m\nb';
     assert.strictEqual(dropOf(unresolvedProject(t), { phase: token }), PHASE_DROP.INVALID_TOKEN);
     const unresolved = echoed(runText(unresolvedProject(t), ['--phase', token]));
-    assert.ok(unresolved.length > 0 && unresolved.every((v) => !hasControl(v)));
+    assert.ok(unresolved.every((v) => !hasControl(v)));
     const mismatch = echoed(runText(mismatchProject(t, '05-x'), ['--phase', '05', '--phase-dir', token]));
-    assert.ok(mismatch.length > 0 && mismatch.every((v) => !hasControl(v)));
+    assert.ok(mismatch.every((v) => !hasControl(v)));
   });
 
   test('[hostile] a bidi override and a zero-width character in --phase are escaped in the warning', (t) => {
@@ -2647,7 +2648,7 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     const token = `9a${bidi}b${zeroWidth}c`;
     const r = resolveActiveHooksForPoint(unresolvedProject(t), 'plan:pre', { phase: token });
     assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN);
-    const [w] = r.phaseEchoed;
+    const [w] = atLeast(r.phaseEchoed, 1, JSON.stringify(r));
     assert.ok(!w.includes(bidi) && !w.includes(zeroWidth), 'no raw bidi or zero-width character in the echoed token');
     assert.ok(w.includes('\\u202e') && w.includes('\\u200b'), 'both are escaped as \\uXXXX');
   });
