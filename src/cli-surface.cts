@@ -249,6 +249,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     emptyEqFlags: ['phase', 'phase-dir'],
     // Only the `=` form was ever trimmed; a space-form value reaches the handler as typed.
     trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'phase', 'phase-dir', 'runtime'],
+    workstreamScoped: true,
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
