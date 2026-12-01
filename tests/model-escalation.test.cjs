@@ -89,6 +89,8 @@ test('readGuardMode: an unusable config is one stderr diagnostic, an absent one 
   assert.deepEqual(readGuardMode(root), { skip: true });
   assert.deepEqual(readGuardMode(root), { skip: true });
   assert.equal(unusable._unusableInputEmissionCountForTests(), 1);
+  fs.writeFileSync(path.join(root, '.planning', 'config.json'), '[]');
+  assert.deepEqual(readGuardMode(root), { skip: true }, 'a root that is not an object');
 });
 
 test('readEscalation: an unusable record is one stderr diagnostic, an absent or expired one none (#5328)', (t) => {

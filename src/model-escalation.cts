@@ -17,6 +17,7 @@ import { platformWriteSync, readBoundedRegularFile } from './shell-command-proje
 import { guardRecordRoot } from './project-context.cjs';
 import { CLAUDE_AGENT_ALIASES, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { isConfigSection } from './configuration.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import configFileReadMod = require('./config-file-read.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
@@ -80,7 +81,10 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
   const file = planningWorkspaceMod.rootConfigPath(root);
   try {
     const text = configFileReadMod.readConfigFileBounded(file);
-    return text === null ? { skip: true } : { mode: ((JSON.parse(text) as { hooks?: Record<string, unknown> }).hooks || {})['agent_model_guard'] };
+    if (text === null) return { skip: true };
+    const root: unknown = JSON.parse(text);
+    if (!isConfigSection(root)) throw new Error('the config root is not an object');
+    return { mode: ((root.hooks || {}) as Record<string, unknown>)['agent_model_guard'] };
   } catch {
     unusableInputMod.warnUnusableInput({ reason: unusableInputMod.UNUSABLE_REASON.CONFIG_UNREADABLE, source: file });
     return { skip: true };
