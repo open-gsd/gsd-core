@@ -15,7 +15,7 @@ The maintainer review of PR #5265 (2026-11-17, Nit 3) asked for the status to fo
 - The resolver and the typed envelope: `resolvePhaseContext` and `PHASE_DROP` in `src/loop-resolver.cts`.
 - The flag seam: `CLI_SURFACE['loop.render-hooks']` declares `phase` and `phase-dir` (`src/cli-surface.cts`).
 - The dispatch contract: the phase-argument table in `gsd-core/references/loop-hook-dispatch.md`.
-- The tests: `tests/loop-render-hooks.test.cjs` (`cmdLoopRenderHooks --phase (#4030)`).
+- The tests: `tests/loop-render-hooks.test.cjs` (`cmdLoopRenderHooks --phase (#4030)`) and `tests/render-hooks-phase-bind.process.test.cjs` (the shell side).
 
 ## Decision
 
@@ -124,7 +124,7 @@ diverges from it whenever one phase plans/verifies while another executes.
   where it got the host's `${PHASE_NUMBER}` before. Mapping it to the host's value would not help: the
   dispatch contract checks every phase value against the same grammar before it reaches a shell
   command (a custom id may carry `$`, a backtick or a quote), so the host's own value fails that check
-  too. The test `[projection]` in `tests/loop-render-hooks.test.cjs` pins the dropped argv.
+  too. The test `[projection]` in `tests/render-hooks-phase-bind.process.test.cjs` pins the dropped argv.
 
 ## Rationale
 

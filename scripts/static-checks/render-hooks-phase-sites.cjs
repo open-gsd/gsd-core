@@ -279,7 +279,7 @@ function fenceProblem(own, before, { file, positionalBind }) {
 }
 
 // Scan 4: the fence structure of each call site. `pins` is SRC_CROSS_FENCE: `file :: point` -> the exact line
-// of each variable the phase bind reads from another fence. The e2e tests in tests/loop-render-hooks.test.cjs
+// of each variable the phase bind reads from another fence. The e2e tests in tests/render-hooks-phase-bind.process.test.cjs
 // run the bind lines this scan accepts.
 function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
   const violations = [];
