@@ -296,7 +296,7 @@ function assertTestHomeSandboxed(
   const markerId = marker ? identify(marker) : { kind: 'unknown' as const };
   if (marker && markerId.kind === 'ok' && sameDirectory(marker, osMod.homedir())) {
     const stale = overriding.find(
-      (kind) => !isInside(resolveThroughLinks(path.resolve(path.join(kind.home as string, kind.destSubpath ?? ''))), markerId),
+      (kind) => !isInside(resolveThroughLinks(path.resolve(path.join(kind.home as string, kind.destSubpath ?? ''))), markerId, marker),
     );
     if (!stale) return;
     throw refusal(
@@ -453,12 +453,16 @@ function derivesFromSandboxedHome(
  * is about to be created) while its ancestors do. A prefix test would miss a
  * case-variant or symlinked spelling of the same ancestor, which is the exact
  * class this guard exists to catch.
+ *
+ * A caller that reads TRUE as permission passes `grantRoot`, so `sameDirectory`'s ino-0 rule
+ * applies. Without it ino 0 matches more, which only refuses more.
  */
-function isInside(child: string, rootId: { dev: bigint; ino: bigint }): boolean {
+function isInside(child: string, rootId: { dev: bigint; ino: bigint }, grantRoot?: string): boolean {
   let cur = path.resolve(child);
   for (;;) {
     const id = identify(cur);
-    if (id.kind === 'ok' && id.dev === rootId.dev && id.ino === rootId.ino) return true;
+    if (id.kind === 'ok' && id.dev === rootId.dev && id.ino === rootId.ino
+      && (grantRoot === undefined || sameDirectory(cur, grantRoot))) return true;
     const parent = path.dirname(cur);
     if (parent === cur) return false;
     cur = parent;
