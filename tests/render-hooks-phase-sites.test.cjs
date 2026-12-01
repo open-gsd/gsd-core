@@ -3,9 +3,10 @@
 /**
  * #4030: pins each code of scripts/static-checks/render-hooks-phase-sites.cjs on failing input.
  * The static check itself runs in scripts/run-static-checks.cjs (ADR-6315 item 19); these tests
- * hold its detection cases, as tests/fold-helper-shadowing.test.cjs does for its check. Every
- * assertion reads the typed `code` of a row, never its prose; the passing fence of each pair is
- * the positive control.
+ * hold its detection cases, as tests/fold-helper-shadowing.test.cjs does for its check. Each
+ * detection assertion reads the typed `code` of a row, never its prose; the passing fence of each
+ * pair is the positive control. The last block reads the shipped workflows: each mode probe
+ * follows --ws.
  */
 
 const { describe, test } = require('node:test');
