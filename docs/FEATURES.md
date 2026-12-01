@@ -4716,7 +4716,7 @@ PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compar
 - A deliberate escalation via `resolve-execution <agent>` (`--attempt N`, optionally with `--failure-class`) writes a single-slot `.gsd/model-escalation-<agent>.json`.
 - The guard honours it for 10 minutes, only for a model of the same tier family; nothing clears it earlier.
 - When both the dispatch and the record carry a session id, the guard honours it only if `resolve-execution` ran in that session.
-- `--attempt N` records only when `dynamic_routing` `tier_models` or a quota `--failure-class` resolves a model of another tier family than the baseline. Otherwise it resolves the baseline and records nothing, so under `"deny"` pass the resolved model.
+- `--attempt N` records only when `dynamic_routing` `tier_models` or a quota `--failure-class` resolves a model of another tier family than the baseline. Otherwise it records nothing, so under `"deny"` pass the resolved model.
 - Two plans in one wave that escalate the same agent type to different models overwrite each other's single-slot record. Under `"deny"` the first one's dispatch is blocked when the replacement model is in a different tier family (a same-family escalation passes).
 - Where the guard applies at the project that `--project-dir`/`--cwd` names (else the working directory's), `resolve-execution` writes no record, and prints a stderr line, when `.gsd` or `.gsd/.gitignore` is a symlink, the directory is unwritable, or that project is not the session's working directory's (the hook reads the record there). Under `"deny"` the escalated model is then blocked.
 
