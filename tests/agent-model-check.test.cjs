@@ -903,7 +903,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     }
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');
     t.mock.method(carryStore(), 'recordInitWorkstream', () => { throw new Error('disk full'); });
-    assert.deepEqual(run('sess-ws').said, [['alpha', 'disk full']], 'a failing carry write is reported and init still succeeds');
+    assert.deepEqual(run('').said, [['alpha', 'disk full']], 'a failing carry write is reported and init still succeeds');
   });
 
   test('both .gsd writers refuse a symlinked .gsd and a symlinked .gsd/.gitignore through the one owner (ensureToolOwnedGsdDir)', { skip: WIN32 }, (t) => {
