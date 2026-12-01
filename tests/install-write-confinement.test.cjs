@@ -3729,8 +3729,9 @@ describe('#3712 in-process home confinement', () => {
     });
 
     test('sandbox containment: with ino 0 another directory of the sandbox volume does not exempt a real-home write', (t) => {
-      const realHome = createTempDir('gsd-4030-ino0-real-');
-      const sandbox = createTempDir('gsd-4030-ino0-sandbox-');
+      // realpath: the guard walks resolved paths, and the macOS temp directory sits behind a symlink.
+      const realHome = fs.realpathSync.native(createTempDir('gsd-4030-ino0-real-'));
+      const sandbox = fs.realpathSync.native(createTempDir('gsd-4030-ino0-sandbox-'));
       t.after(() => { cleanup(realHome); cleanup(sandbox); });
       const mounted = path.join(realHome, 'mounted');
       fs.mkdirSync(mounted);
