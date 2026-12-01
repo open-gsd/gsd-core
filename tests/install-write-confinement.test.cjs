@@ -3712,6 +3712,22 @@ describe('#3712 in-process home confinement', () => {
       assert.strictEqual(testHomeGuard.sameDirectory(a, link), false, 'a realpath that throws answers no');
     });
 
+    test('marker branch: with ino 0 a destination outside the sandbox is still refused', (t) => {
+      const sandbox = createTempDir('gsd-4030-ino0-marker-');
+      const outside = createTempDir('gsd-4030-ino0-outside-');
+      t.after(() => { cleanup(sandbox); cleanup(outside); });
+      const real = fs.statSync;
+      t.mock.method(fs, 'statSync', (p, o) => Object.assign(Object.create(real(p, o)), { ino: 0n }));
+      const deps = {
+        os: { homedir: () => sandbox, userInfo: () => { throw new Error('no passwd entry'); } },
+        env: { ...underTest, [testHomeGuard.SANDBOX_MARKER]: sandbox },
+      };
+      const guard = (dir) => testHomeGuard.assertTestHomeSandboxed(
+        'installRuntimeArtifacts', 'codex', escapingKinds(path.join(dir, '.agents')), deps);
+      assert.doesNotThrow(() => guard(sandbox), 'positive control: inside the marked home');
+      assert.throws(() => guard(outside), (err) => testHomeGuard.isTestHomeGuardRefusal(err));
+    });
+
     // Review of #3725, Major 2, raised as a question rather than a finding: on
     // Windows Node derives st_dev/st_ino from BY_HANDLE_FILE_INFORMATION, and the
     // uniqueness guarantees are weaker than POSIX. If dev collapsed to a per-volume
