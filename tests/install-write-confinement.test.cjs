@@ -3722,10 +3722,10 @@ describe('#3712 in-process home confinement', () => {
         os: { homedir: () => sandbox, userInfo: () => { throw new Error('no passwd entry'); } },
         env: { ...underTest, [testHomeGuard.SANDBOX_MARKER]: sandbox },
       };
-      const guard = (dir) => testHomeGuard.assertTestHomeSandboxed(
-        'installRuntimeArtifacts', 'codex', escapingKinds(path.join(dir, '.agents')), deps);
-      assert.doesNotThrow(() => guard(sandbox), 'positive control: inside the marked home');
-      assert.throws(() => guard(outside), (err) => testHomeGuard.isTestHomeGuardRefusal(err));
+      assert.doesNotThrow(() => testHomeGuard.assertTestHomeSandboxed('installRuntimeArtifacts', 'codex',
+        escapingKinds(path.join(sandbox, '.agents')), deps), 'positive control: inside the marked home');
+      assert.throws(() => testHomeGuard.assertTestHomeSandboxed('installRuntimeArtifacts', 'codex',
+        escapingKinds(path.join(outside, '.agents')), deps), (err) => testHomeGuard.isTestHomeGuardRefusal(err));
     });
 
     // Review of #3725, Major 2, raised as a question rather than a finding: on

@@ -2309,11 +2309,14 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   }
 
   test('every ref.command handler template forwards the host workstream', () => {
-    const run = (envelope, phaseNumber) => runHandler(
-      dispatchMdOnce(), envelope, { ref: { command: 'phase probe' } }, phaseNumber, { GSD_WS: '--ws feat' });
-    assert.deepStrictEqual(run({ context: { phase: '02' } }), ['phase', 'probe', '--phase', '02', '--ws=feat', '--raw']);
-    assert.deepStrictEqual(run({}, '07'), ['phase', 'probe', '--phase', '07', '--ws=feat', '--raw']);
-    assert.deepStrictEqual(run({}), ['phase', 'probe', '--ws=feat', '--raw']);
+    for (const [envelope, phaseNumber, phaseArgs] of [
+      [{ context: { phase: '02' } }, undefined, ['--phase', '02']],
+      [{}, '07', ['--phase', '07']],
+      [{}, undefined, []],
+    ]) {
+      const argv = runHandler(dispatchMdOnce(), envelope, { ref: { command: 'phase probe' } }, phaseNumber, { GSD_WS: '--ws feat' });
+      assert.deepStrictEqual(argv, ['phase', 'probe', ...phaseArgs, '--ws=feat', '--raw']);
+    }
   });
 
   test('[phaseDrop] envelope carries phaseDrop for a dropped token', (t) => {
