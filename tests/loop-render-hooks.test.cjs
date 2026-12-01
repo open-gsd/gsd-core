@@ -2324,7 +2324,9 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     // lines stay untrimmed: an indented here-document terminator does not end the document
     const call = lines.findIndex((l) => l.trim().startsWith('gsd_run ${ref.command}'));
     assert.notStrictEqual(call, -1, 'plan-pre-dispatch.md lost the ref.command handler call');
-    const filled = lines.slice(lines.findLastIndex((l, i) => i < call && l.trim() === '```bash') + 1, call + 1).join('\n')
+    const fence = phaseSites.fences(lines).find((f) => f.bash && f.from <= call && call < f.to);
+    assert.ok(fence, 'the ref.command handler call sits in no bash fence');
+    const filled = lines.slice(fence.from, call + 1).join('\n')
       .replace('$ARGUMENTS', '2 --ws feat').replace('${ref.command}', 'phase probe').replace('${context.phase}', '02');
     const recDir = createTempDir('loop-handler-fence-');
     t.after(() => cleanup(recDir));
