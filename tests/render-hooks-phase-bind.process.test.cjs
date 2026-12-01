@@ -218,7 +218,7 @@ describe('[4030] dispatch contract and call-site binds under a real bash, becaus
     assert.ok(r.success, `${point} ${argv.join(' ')}: ${r.error}`);
     let envelope;
     assert.doesNotThrow(() => { envelope = JSON.parse(r.output); }, `${point}: stdout is no JSON: ${r.output}`);
-    assert.ok(Array.isArray(envelope.activeHooks), `${point}: envelope shape: ${r.output}`);
+    assert.ok(Array.isArray(envelope?.activeHooks), `${point}: envelope shape: ${r.output}`);
     return envelope;
   }
 
