@@ -29,7 +29,7 @@ PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compar
 - When `init` runs with `--ws`, it records that workstream name for the session (`recordInitWorkstream`; the hook reads it with `peekInitWorkstream`), only where the guard applies and the workstream's planning directory exists.
 - The session keeps its newest eight workstreams, each for 12 hours and refreshed by naming it again with `init --ws`.
 - A model matching any of them or the one `GSD_WORKSTREAM` or the session's pointer selects passes, and the mismatch text names every such model.
-- The guard allows a session whose record cannot be read (a link, a non-regular, unreadable or oversized file), holds no readable entry, or holds a future-dated entry or one older than 12 hours, as the workstream `init` used cannot be established. Where workstreams exist, it allows a dispatch with no session id for the same reason.
+- The guard allows a session whose carry file cannot be read (a link, a non-regular, unreadable or oversized file), holds no readable entry, or holds a future-dated entry or one older than 12 hours, as the workstream `init` used cannot be established. Where workstreams exist, it allows a dispatch with no session id for the same reason.
 - Each `init` where the guard applies removes this project's carry files that hold no readable entry newer than 7 days (an empty, unreadable or oversized file included).
 
 **Config reading:**

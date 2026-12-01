@@ -320,11 +320,11 @@ dispatch, for every workstream an `init --ws` of the same session recorded
 directory exists) and for the one `GSD_WORKSTREAM` or the session's
 pointer selects; a model that matches any of them passes. The check allows
 where it cannot establish the workstream `init` used: a session whose
-record cannot be read (a link, a non-regular, unreadable or oversized
+carry file cannot be read (a link, a non-regular, unreadable or oversized
 file), holds no readable entry, or holds a future-dated entry or one
 older than 12 hours, and, where workstreams exist, a dispatch with no
 session id. Each `init` where the guard applies removes this project's
-record files that hold no readable entry newer than 7 days, an empty,
+carry files that hold no readable entry newer than 7 days, an empty,
 unreadable or oversized file included. The legitimate-escalation record
 `.gsd/model-escalation-<agent>.json` is unauthenticated, so any
 orchestrator that passes a model of the same tier family within its
