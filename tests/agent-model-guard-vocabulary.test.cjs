@@ -30,7 +30,8 @@ test('hooks.agent_model_guard vocabulary: config-set, both doc rows and the hook
   assert.equal(runGsdTools(['config-set', 'hooks.agent_model_guard', 'block'], project).success, false);
   cleanup(path.join(project, '.planning', 'config.json'));
   assert.ok(runGsdTools(['config-new-project', JSON.stringify({ hooks: { agent_model_guard: 'false' } })], project).success);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.planning', 'config.json'), 'utf8')).hooks.agent_model_guard, false, 'config-new-project');
+  const created = fs.readFileSync(path.join(project, '.planning', 'config.json'), 'utf8');
+  assert.equal(JSON.parse(created).hooks?.agent_model_guard, false, `config-new-project wrote ${created.slice(0, 400)}`);
   assert.deepEqual(splitTableRow(row('gsd-core/references/planning-config.md'))[3].match(/`[^`]+`/g), VOCAB);
   const modes = splitTableRow(row('docs/CONFIGURATION.md'))[3].match(/`(?:"[^"`]*"|true|false)`/g);
   assert.deepEqual([...new Set(modes)], VOCAB);
