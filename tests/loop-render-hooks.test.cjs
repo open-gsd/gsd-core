@@ -1441,7 +1441,7 @@ function render(dir, argv = [], point = 'plan:pre') {
   assert.strictEqual(r.exitCode, 0, shown);
   let envelope;
   assert.doesNotThrow(() => { envelope = JSON.parse(r.stdout); }, shown);
-  assert.ok(Array.isArray(envelope.activeHooks), shown);
+  assert.ok(Array.isArray(envelope?.activeHooks), shown);
   return envelope;
 }
 
