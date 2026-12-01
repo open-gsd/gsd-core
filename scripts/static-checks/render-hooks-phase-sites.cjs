@@ -367,8 +367,24 @@ function scanModeProbes(root, count = PROBE_COUNT) {
   return violations;
 }
 
+// Scan 6: the plan:pre ref.command handler fence is no render site, yet it derives GSD_WS from its own
+// capture, so it follows the same fence contract (fenceProblem).
+const HANDLER_FILE = 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md';
+function scanHandlerFence(root) {
+  const bad = (line, message) => [row(HANDLER_FILE, line, 'HANDLER_FENCE', `${HANDLER_FILE}:${line}: ${message}`)];
+  const lines = splitLines(readRel(root, HANDLER_FILE) ?? '');
+  for (const f of fences(lines).filter((b) => b.bash)) {
+    const own = lines.slice(f.from, f.to).map((l) => l.trim());
+    const i = own.findIndex((l) => l.startsWith('gsd_run ${ref.command}'));
+    if (i === -1) continue;
+    const problem = fenceProblem(own, i, { file: HANDLER_FILE, positionalBind: null });
+    return problem === null ? [] : bad(f.from + i + 1, problem);
+  }
+  return bad(0, 'no bash fence runs the ref.command handler');
+}
+
 function run({ root }) {
-  return [...scanSiteCounts(root), ...scanUnlistedSites(root), ...scanDeadPhaseStores(root), ...scanSiteFences(root), ...scanModeProbes(root)];
+  return [...scanSiteCounts(root), ...scanUnlistedSites(root), ...scanDeadPhaseStores(root), ...scanSiteFences(root), ...scanModeProbes(root), ...scanHandlerFence(root)];
 }
 
 module.exports = {
@@ -376,7 +392,7 @@ module.exports = {
   run,
   SITES, PHASE_LESS_SITES,
   callRe, callSites, phaseVarOf, phaseSiteCounts, assignRe, CALL_POINT_RE, fences, phaseVarBinding,
-  scanSiteCounts, scanUnlistedSites, scanDeadPhaseStores, scanSiteFences, scanModeProbes,
+  scanSiteCounts, scanUnlistedSites, scanDeadPhaseStores, scanSiteFences, scanModeProbes, scanHandlerFence,
   ARGS_BIND, HOST_BOUND, VERIFY_WORK_INIT, WS_EXPANSION,
   GSD_ARGS_CAPTURE, GSD_ARGS_TRIM, GSD_WS_LINE, READ_LOADED_NOTE, CALLER_PHASE_LINE,
 };
