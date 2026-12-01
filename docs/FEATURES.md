@@ -4732,7 +4732,7 @@ PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compar
 
 - The hook reads `hooks.agent_model_guard` from the root `.planning/config.json` only (a workstream-scoped `config-set` does not reach it), as strict JSON.
 - A root config it cannot parse (comments, trailing commas) disables the guard, `"deny"` included, and writes a stderr warning that names the file.
-- An escalation record or session workstream record that is present but unusable also writes one stderr warning that names the file. An absent or expired one writes none.
+- An escalation record or carry file that is present but unusable also writes one stderr warning that names the file. An absent or expired one writes none.
 - The guard fails open on any inability to verify, including a root `.planning/config.json` larger than 1 MiB, so `"deny"` is not enforced then.
 
 
