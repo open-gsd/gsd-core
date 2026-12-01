@@ -293,6 +293,10 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     fail(raw(...CAPTURE, TRIM, ...CAPTURE, ws, ...bind, call)); // a second capture
     fail(`${fence()}${raw(ws, ...bind, call)}`); // the prelude sits in another fence
     assert.deepStrictEqual(codesOf(t, [call, ''].join('\n')), ['PHASE_BIND', 'FENCE_LINE']); // the call sits in no fence at all
+    // a bind that falls back to the caller's phase needs the placeholder line too
+    const fallback = [...phaseSites.ARGS_BIND, `PHASE_NUMBER=\${PHASE_NUMBER:-$(gsd_run query init.phase-op ${WS} "\${1:-$CALLER_PHASE}" --pick phase_number)}`];
+    assert.deepStrictEqual(codesOf(t, fence(ws, phaseSites.CALLER_PHASE_LINE, ...fallback, call)), []);
+    fail(fence(ws, ...fallback, call));
   });
 
   // Fixture provenance (CONTRIBUTING.md): the ref.command handler fence of
