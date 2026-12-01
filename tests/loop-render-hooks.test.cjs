@@ -1587,6 +1587,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.ok(!Object.prototype.hasOwnProperty.call(envelope, 'context'));
     assert.ok(!Object.prototype.hasOwnProperty.call(envelope, 'warnings'),
       'a bare --phase must be silent, exactly like omitting the flag entirely');
+    assert.ok(!Object.prototype.hasOwnProperty.call(envelope, 'phaseDrop'));
   });
 
   test('[negative] --phase "" (explicit empty string, space form) warns, never a hard error', (t) => {
@@ -2228,9 +2229,8 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     for (const dirArgs of [['--phase-dir='], ['--phase-dir', ''], ['--phase-dir', '/']]) {
       const envelope = renderEnvelope(dir, 'plan:pre', ['--phase', '05', ...dirArgs]);
       assert.ok(!Object.prototype.hasOwnProperty.call(envelope, 'context'), dirArgs.join(' '));
+      assert.strictEqual(envelope.phaseDrop, PHASE_DROP.DIR_MISMATCH, dirArgs.join(' '));
     }
-    assert.strictEqual(dropOf(dir, { phase: '05', phaseDir: '' }), PHASE_DROP.DIR_MISMATCH);
-    assert.strictEqual(dropOf(dir, { phase: '05', phaseDir: '/' }), PHASE_DROP.DIR_MISMATCH);
   });
 
   test('[bva] an ambiguous token yields no context even when --phase-dir names a candidate', (t) => {
