@@ -1623,6 +1623,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const result = resolveActiveHooksForPoint(dir, 'plan:pre', { phase: '' });
     assert.strictEqual(result.context, undefined);
     assert.strictEqual(result.phaseDrop, PHASE_DROP.INVALID_TOKEN);
+    assert.ok(result.warnings.length > 0, 'a drop carries a warning');
   });
 
   test('[negative] resolveActiveHooksForPoint called in-process with phaseDir: \'\' and no phase warns', (t) => {
@@ -1631,6 +1632,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const result = resolveActiveHooksForPoint(dir, 'plan:pre', { phaseDir: '' });
     assert.strictEqual(result.context, undefined);
     assert.strictEqual(result.phaseDrop, PHASE_DROP.PHASE_DIR_ALONE);
+    assert.ok(result.warnings.length > 0, 'a drop carries a warning');
   });
 
   // The #6100 flag seam (CLI_SURFACE['loop.render-hooks']) owns the occurrence rule, like
@@ -2664,6 +2666,7 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     const r = resolveActiveHooksForPoint(mk(t), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/05-x' });
     assert.strictEqual(r.context, undefined);
     assert.strictEqual(r.phaseDrop, PHASE_DROP.UNRESOLVED);
+    assert.ok(r.warnings.length > 0, 'a drop carries a warning');
   });
   test('[bva] 1 match + matching --phase-dir: context', (t) => {
     const env = run(mk(t, '05-x'), ['--phase', '05', '--phase-dir', '.planning/phases/05-x']);
@@ -2673,6 +2676,7 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     const r = resolveActiveHooksForPoint(mk(t, '05-x'), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/05-nope' });
     assert.strictEqual(r.context, undefined);
     assert.strictEqual(r.phaseDrop, PHASE_DROP.DIR_MISMATCH);
+    assert.ok(r.warnings.length > 0, 'a drop carries a warning');
   });
   test('[bva] 2 matches + matching --phase-dir: ambiguous, no context', (t) => {
     const r = resolveActiveHooksForPoint(mk(t, '05-x', '05-y'), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/05-x' });
