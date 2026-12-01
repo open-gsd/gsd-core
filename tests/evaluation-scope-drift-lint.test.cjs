@@ -23,6 +23,10 @@ afterEach(() => { while (dirs.length > 0) cleanup(dirs.pop()); });
 
 const rulesOf = (found) => found.map((v) => v.rule).sort();
 
+test('the line-continuation join has one owner, the lifecycle-writes lint', () => {
+  assert.strictEqual(guard.joinContinuations, require('../scripts/lint-verify-lifecycle-writes.cjs').joinContinuations);
+});
+
 describe('lint-evaluation-scope-drift — each rule fails on its shape', () => {
   const shell = (text) => guard.scanText('gsd-core/workflows/x.md', text, 'shell');
   const ts = (text) => guard.scanText('src/gate-x.cts', text, 'ts');
