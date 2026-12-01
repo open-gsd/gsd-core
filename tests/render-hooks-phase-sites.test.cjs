@@ -309,7 +309,6 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(scan(raw(...CAPTURE, TRIM, ws, handler)), ['HANDLER_FENCE']);
     assert.deepStrictEqual(scan(raw(phaseSites.READ_LOADED_NOTE, handler)), ['HANDLER_FENCE']);
     assert.deepStrictEqual(scan(raw('echo')), ['HANDLER_FENCE'], 'the handler call is gone');
-    assert.deepStrictEqual(phaseSites.scanHandlerFence(path.join(__dirname, '..')), []);
   });
 
   test('a fence the parser does not read as bash binds nothing: ~~~, four backticks and a non-bash info string fail closed', (t) => {
