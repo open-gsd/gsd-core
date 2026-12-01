@@ -211,5 +211,5 @@ if (require.main === module) runMain(main);
 
 module.exports = {
   scanText, scanRepo, listHosts, filterAllowedViolations, validateAllowlist, parseAllowlist,
-  SHELL_RULES, TS_RULES, RESOLVER_FILE,
+  SHELL_RULES, TS_RULES, RESOLVER_FILE, joinContinuations,
 };
