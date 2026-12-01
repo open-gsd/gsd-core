@@ -1283,6 +1283,7 @@ function validateConfigValue(cwd: string, kp: string, parsedValue: unknown, val:
   if (kp === 'workflow.context_guard_mode') assertEnumValue(parsedValue, val, VALID_CONTEXT_GUARD_MODES, 'workflow.context_guard_mode');
 
   // #5328: warn|deny|false (config-set parses "false" to the boolean). The hook treats any other stored value as warn.
+  if (kp === 'hooks.agent_model_guard' && parsedValue === 'false') parsedValue = false; // a config-new-project JSON choice
   if (kp === 'hooks.agent_model_guard') assertEnumValue(parsedValue === false ? 'false' : parsedValue, val, ['warn', 'deny', 'false'], 'hooks.agent_model_guard');
 
   // Context position enum validation (#2937)
