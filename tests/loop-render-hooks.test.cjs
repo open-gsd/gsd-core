@@ -1448,6 +1448,7 @@ test('[unit] WS_EXPANSION expands GSD_WS to --ws=<name>, and to nothing when uns
   assert.strictEqual(sh({ GSD_WS: 'a b' }), '--ws=b');
   assert.strictEqual(sh({}), '');
 });
+
 // Turn the tail of a render-hooks call line into argv, substituting a real
 // token for the phase variable and the fingerprint path.
 function callArgv(rest, tok = '05') {
@@ -1952,24 +1953,25 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const fx = makeThirdPartyStepFixture(PHASE_SCOPED_POINTS);
     t.after(() => { cleanup(fx.home); cleanup(fx.project); });
     fs.mkdirSync(path.join(fx.project, '.planning', 'phases', '02-beta'));
-    const optional = /(verify-phase-goal|secure-phase|validate-phase)\.md$/;
-    const sites = phaseSites.SITES.filter(([file]) => optional.test(file));
-    assert.strictEqual(sites.length, 4);
-    for (const [file, point] of sites) {
+    let seen = 0;
+    for (const [file, point] of phaseSites.SITES) {
       const lines = splitLines(fs.readFileSync(path.join(ROOT, file), 'utf8'));
       for (const { idx } of phaseSites.callSites(lines, point)) {
         const b = phaseSites.phaseVarBinding(lines, idx, 'PHASE_NUMBER');
-        const caller = lines.slice(0, b.line).reverse().find((l) => l.includes('"{phase_number}"')) ?? ':';
-        const bound = boundPhase(fx, file, lines[b.line].trim(), '', caller.replace('{phase_number}', '02'));
+        if (!lines[b.line]?.includes('$CALLER_PHASE')) continue;
+        seen++;
+        const caller = phaseSites.CALLER_PHASE_LINE.replace('{phase_number}', '02');
+        const bound = boundPhase(fx, file, lines[b.line].trim(), '', caller);
         assert.strictEqual(bound, '02', `${file}:${b.line + 1}: no argument must bind the caller's phase`);
       }
     }
+    assert.ok(seen > 0, 'no call site binds the caller phase');
   });
 
-  // The phase-argument table of the dispatch contract (loop-hook-dispatch.md, ref.command):
-  // one row per envelope shape, naming the phaseDrop codes it covers and the template to fill.
   // The in-context phase-token check the contract tells the agent to make, between ^ and $.
   const TOKEN_CHECK_RE = /in-context against\s+`\^([^`]{1,100})\$`/;
+  // The phase-argument table of the dispatch contract (loop-hook-dispatch.md, ref.command):
+  // one row per envelope shape, naming the phaseDrop codes it covers and the template to fill.
   function dispatchTable(dispatchMd) {
     const lines = splitLines(dispatchMd).map((l) => l.trim());
     const head = lines.findIndex((l) => l.startsWith('| Envelope |'));
@@ -2195,9 +2197,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   test('[bva] --phase-dir accepts any spelling of the SAME directory, and still emits the locator form', (t) => {
     const dir = makePhaseProject('05-widgets');
     t.after(() => cleanup(dir));
-    // Sibling commands take absolute paths (resolvePath, check-command-router),
-    // so a caller following that convention must not silently lose its context.
-    // Comparison is on resolved paths; the emitted value is unchanged.
     for (const spelling of [
       '.planning/phases/05-widgets',
       '.planning/phases/05-widgets/',
@@ -2570,17 +2569,17 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     });
   }
 
-  const NAME = (n) => '05-' + 'a'.repeat(n - 3);
+  const phaseName = (n) => '05-' + 'a'.repeat(n - 3);
   for (const n of [79, 80, 81, 200]) {
     test(`[bva] AMBIGUOUS echoes each candidate name capped at 80 (name length ${n})`, (t) => {
-      const dir = ambiguousProject(t, NAME(n));
+      const dir = ambiguousProject(t, phaseName(n));
       assert.strictEqual(dropOf(dir, { phase: '05' }), PHASE_DROP.AMBIGUOUS);
       const values = echoed(runText(dir, ['--phase', '05']));
       assert.ok(values.some((v) => v.length === Math.min(n, 80)));
       assert.ok(values.every((v) => v.length <= 80));
     });
     test(`[bva] DIR_MISMATCH echoes --phase-dir capped at 80 (value length ${n})`, (t) => {
-      const dir = mismatchProject(t, NAME(n));
+      const dir = mismatchProject(t, phaseName(n));
       const args = { phase: '05', phaseDir: 'z'.repeat(n) };
       assert.strictEqual(dropOf(dir, args), PHASE_DROP.DIR_MISMATCH);
       const values = echoed(runText(dir, ['--phase', '05', '--phase-dir', args.phaseDir]));

@@ -207,10 +207,10 @@ function firstMissing(own, need) {
 }
 
 // Each fence runs as its own shell, so every site binds its phase variable in the call's own fence
-// (a missed bind degrades to `--phase ""`, which warns and omits context, ADR-4030). A fence with no
-// INIT takes the first positional token of $GSD_ARGS: it drops every flag, the value of --ws, --wave
-// and --force-mvp-gate, and a --batch size when a later token can be the phase. A file that can run with
-// no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
+// (a missed bind degrades to `--phase ""`, which warns and omits context, ADR-4030). A bind that
+// reads `${1}` takes the first positional token of $GSD_ARGS: ARGS_BIND drops every flag, the value
+// of --ws, --wave and --force-mvp-gate, and a --batch size when a later token can be the phase. A file
+// that can run with no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
 // are pinned in SRC_CROSS_FENCE. `sed` and a scalar `read` behave the same in bash and zsh.
 const ARGS_BIND = [
   'read -r _p _x <<<"$(sed -E \'s/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\\1/;s/(^|[[:space:]])-[^ ]*//g\' <<<"$GSD_ARGS")"; set -- "$_p"',
@@ -232,9 +232,6 @@ const HOST_BOUND = new Set([
 // fences that captures $ARGUMENTS tells the agent to write the parent's argument string there.
 const READ_LOADED_NOTE = "# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.";
 
-// The PHASE_NUMBER binds a site may use in its own fence: the positional token of
-// $GSD_ARGS (after ARGS_BIND) through gsd-tools' own `--pick` field extractor, kept
-// if already set or not, or verify-work's `jq` read of its own $INIT (#5289).
 const PHASE_QUERY = 'gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${1}" --pick phase_number';
 const INIT_JQ_BIND = `PHASE_NUMBER=$(printf '%s' "$INIT" | jq -r '.phase_number // empty')`;
 const PHASE_VAR_QUERY = PHASE_QUERY.replace('"${1}"', '"${PHASE}"');
@@ -247,6 +244,7 @@ const GSD_WS_LINE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +
 // The agent fills the placeholder; an unfilled one resolves to no phase.
 const CALLER_PHASE_LINE = 'CALLER_PHASE="{phase_number}" # the phase the caller resolved, for a run with no phase argument';
 const PHASE_CALLER_QUERY = PHASE_QUERY.replace('"${1}"', '"${1:-$CALLER_PHASE}"');
+// The PHASE_NUMBER binds a site may use in its own fence.
 const OWN_BINDS = [`PHASE_NUMBER=$(${PHASE_QUERY})`, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_QUERY})}`, INIT_JQ_BIND, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_VAR_QUERY})}`, `PHASE_NUMBER=\${PHASE_NUMBER:-$(${PHASE_CALLER_QUERY})}`];
 // For the variable the phase binding READS: a binding that reads $INIT still
 // relies on the host carrying it from an earlier fence. Keyed `file :: point` -> exact line.

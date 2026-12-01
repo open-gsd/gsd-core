@@ -69,7 +69,7 @@ describe('plan-phase workflow: intel.enabled gate for API-SURFACE injection (#22
       'plan-phase.md must point at the API-surface regeneration step file'
     );
     assert.ok(
-      readPlanPhaseCombined().includes('intel api-surface'),
+      readPlanPhaseCombined().includes('gsd_run intel api-surface'),
       'workflow must call `gsd_run intel api-surface` (or equivalent) to regenerate API-SURFACE.md'
     );
   });
