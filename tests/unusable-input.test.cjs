@@ -563,7 +563,7 @@ describe('hostile input', () => {
   });
 
   test('the named path escapes C1 controls and format characters (#5328)', () => {
-    assert.strictEqual(_displaySourceForTests('p\u0000/u/c1\u009b31m‮.json'), '/u/c1\\x9b31m\\u202e.json');
+    assert.strictEqual(_displaySourceForTests('p\u0000/u/c1\u009b31m\u{202e}.json'), '/u/c1\\x9b31m\\u202e.json');
   });
 
   test('control characters are stripped from the source before it is used', () => {
