@@ -102,13 +102,13 @@ Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.c
   for a missing token:
 
   ```bash
-  # placeholders are filled in by you from the envelope, not by the shell
+  # you fill the placeholders from the envelope; give GSD_WS the value your render call used
   # context present
-  gsd_run ${ref.command} --phase "${context.phase}" --raw
+  gsd_run ${ref.command} --phase "${context.phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw
   # context absent, host binds PHASE_NUMBER
-  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw
+  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw
   # context absent, no PHASE_NUMBER
-  gsd_run ${ref.command} --raw
+  gsd_run ${ref.command} ${GSD_WS:+--ws=${GSD_WS##* }} --raw
   ```
 
   `context.phaseDir` is not passed here — a capability that needs the directory, not just
