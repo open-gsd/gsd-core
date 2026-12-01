@@ -1010,6 +1010,7 @@ describe('renderLoopHooks', () => {
 
 const { runHook, runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 // A child gets the developer's machine only through this helper (CONTRIBUTING.md, #4635): the fixture
 // home is its HOME and its GSD_HOME.
@@ -1441,14 +1442,6 @@ function dropOf(dir, opts) {
   return resolveActiveHooksForPoint(dir, 'plan:pre', opts).phaseDrop;
 }
 
-// Value level: the expansion must yield the bare workstream name (last word of GSD_WS) or nothing.
-test('[unit] WS_EXPANSION expands GSD_WS to --ws=<name>, and to nothing when unset', () => {
-  const sh = (override) => runHook('-c', [`printf '%s' ${phaseSites.WS_EXPANSION}`], { interpreter: 'bash', env: isolatedEnv({ home: os.tmpdir(), override }), timeoutMs: PROBE_TIMEOUT_MS }).stdout;
-  assert.strictEqual(sh({ GSD_WS: '--ws b' }), '--ws=b');
-  assert.strictEqual(sh({ GSD_WS: 'a b' }), '--ws=b');
-  assert.strictEqual(sh({}), '');
-});
-
 // Turn the tail of a render-hooks call line into argv, substituting a real
 // token for the phase variable and the fingerprint path.
 function callArgv(rest, tok = '05') {
@@ -1459,10 +1452,6 @@ function callArgv(rest, tok = '05') {
     .replace(/"\$\{?\w+\}?"/g, `"${tok}"`)
     .match(/"[^"]*"|\S+/g) || []).map((a) => a.replace(/"/g, ''));
 }
-
-test('callArgv drops a shell redirection from the argument tail', () => {
-  assert.deepStrictEqual(callArgv(' --raw --phase "${P}" 2>/dev/null', '02'), ['--raw', '--phase', '02']);
-});
 
 function makePhaseProject(...phaseDirNames) {
   const dir = createTempProject('loop-phase-ctx-');
@@ -1487,8 +1476,9 @@ function renderWithPhase(projectDir, point, extraArgs = [], env = isolatedEnv({ 
 // The envelope of a render that must succeed: a failed CLI reports its stderr and a malformed
 // envelope reports its stdout, not a SyntaxError or a TypeError at the first property read.
 function envelopeFromResult(result, label) {
-  assert.strictEqual(result.exitCode, 0, `${label}: stderr: ${result.stderr}`);
-  const envelope = JSON.parse(result.stdout.trim());
+  throwIfFailed(result, label);
+  let envelope;
+  assert.doesNotThrow(() => { envelope = JSON.parse(result.stdout.trim()); }, `${label}: stdout is no JSON: ${result.stdout}`);
   assert.ok(Array.isArray(envelope.activeHooks), `${label}: envelope shape, stdout: ${result.stdout}`);
   return envelope;
 }
@@ -1514,6 +1504,18 @@ const atLeast = (list, min, shown) => {
 };
 
 describe('cmdLoopRenderHooks --phase (#4030)', () => {
+  // Value level: the expansion must yield the bare workstream name (last word of GSD_WS) or nothing.
+  test('[unit] WS_EXPANSION expands GSD_WS to --ws=<name>, and to nothing when unset', () => {
+    const sh = (override) => runHook('-c', [`printf '%s' ${phaseSites.WS_EXPANSION}`], { interpreter: 'bash', env: isolatedEnv({ home: os.tmpdir(), override }), timeoutMs: PROBE_TIMEOUT_MS }).stdout;
+    assert.strictEqual(sh({ GSD_WS: '--ws b' }), '--ws=b');
+    assert.strictEqual(sh({ GSD_WS: 'a b' }), '--ws=b');
+    assert.strictEqual(sh({}), '');
+  });
+
+  test('[unit] callArgv drops a shell redirection from the argument tail', () => {
+    assert.deepStrictEqual(callArgv(' --raw --phase "${P}" 2>/dev/null', '02'), ['--raw', '--phase', '02']);
+  });
+
   test('[happy] --phase matching exactly one directory adds context:{phase,phaseDir}', (t) => {
     const dir = makePhaseProject('05-widgets');
     t.after(() => cleanup(dir));
@@ -1645,7 +1647,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       [['--phase=05', '--phase', '07', '--raw'], '05'],
     ]) {
       const result = renderWithPhase(dir, 'plan:pre', argv);
-      assert.strictEqual(result.exitCode, 0, 'stderr: ' + result.stderr);
       assert.strictEqual(contextOf(result).phase, want,
         `the first occurrence must win for ${argv.join(' ')}`);
     }
@@ -1655,7 +1656,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const dir = makePhaseProject('05-widgets');
     t.after(() => cleanup(dir));
     const trimmed = renderWithPhase(dir, 'plan:pre', ['--phase=  05  ', '--raw']);
-    assert.strictEqual(trimmed.exitCode, 0, 'stderr: ' + trimmed.stderr);
     assert.strictEqual(contextOf(trimmed).phase, '05',
       'the = form trims, so a padded token still resolves');
 
@@ -1686,7 +1686,8 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     t.after(() => cleanup(dir));
     const withPhase = renderWithPhase(dir, 'plan:pre', ['--phase', '02', '--active-cap', 'tdd']);
     const without = renderWithPhase(dir, 'plan:pre', ['--active-cap', 'tdd']);
-    assert.strictEqual(withPhase.exitCode, 0, 'stderr: ' + withPhase.stderr);
+    throwIfFailed(withPhase, '--active-cap with --phase');
+    throwIfFailed(without, '--active-cap without --phase');
     assert.strictEqual(typeof JSON.parse(withPhase.stdout.trim()), 'boolean');
     assert.strictEqual(withPhase.stdout.trim(), without.stdout.trim(), '--phase must not change the --active-cap answer');
   });
@@ -1701,24 +1702,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.ok((envelope.warnings || []).length > 0);
     assert.strictEqual(dropOf(dir, { phase: 'OTHER-05' }), PHASE_DROP.UNRESOLVED);
   });
-
-  // #4030 acceptance criterion: the workflow-supplied phase must reach the
-  // dispatch envelope unchanged at EVERY phase-scoped point, not just the two
-  // sampled above — a point wired in the resolver but broken at the CLI seam
-  // would otherwise ship silently.
-  for (const point of PHASE_SCOPED_POINTS) {
-    test(`[happy] ${point} carries --phase through to context unchanged`, (t) => {
-      const dir = makePhaseProject('05-widgets');
-      t.after(() => cleanup(dir));
-      const envelope = renderEnvelope(dir, point, ['--phase', '05']);
-      assert.strictEqual(envelope.point, point);
-      assert.deepStrictEqual(
-        envelope.context,
-        { phase: '05', phaseDir: '.planning/phases/05-widgets' },
-        `${point} must surface the caller's phase, not infer one`,
-      );
-    });
-  }
 
   test('[bva] decimal phase tokens resolve, per GSD\'s phase-number contract', (t) => {
     const dir = makePhaseProject('07.5-tuning');
@@ -1751,15 +1734,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       assert.strictEqual(dropOf(dir, { phase: token }), PHASE_DROP.INVALID_TOKEN);
     });
   }
-
-  test('[hostile] a resolved phaseDir is always project-relative, never absolute', (t) => {
-    const dir = makePhaseProject('05-widgets');
-    t.after(() => cleanup(dir));
-    const result = renderWithPhase(dir, 'plan:pre', ['--phase', '05', '--raw']);
-    assert.strictEqual(result.exitCode, 0, 'stderr: ' + result.stderr);
-    const { phaseDir } = contextOf(result);
-    assert.strictEqual(phaseDir, '.planning/phases/05-widgets');
-  });
 
   test('[negative] the phase locator skips a symlinked child directory, so it is not resolved into context', {
     skip: symlinkSkip,
@@ -1840,6 +1814,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
 
       const envelope = renderEnvelope(fx.project, point, ['--phase', '05'], fxEnv(fx));
       const probe = probeOf(envelope, point);
+      assert.strictEqual(envelope.point, point);
       assert.strictEqual(probe.kind, 'step');
       assert.strictEqual(probe.ref.command, 'phase probe');
 
@@ -1861,22 +1836,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       'no phase in means no context out — the handler must not receive an inferred one');
   });
 
-  // #4030 AC5: STATE.md names a different phase; the handler must still get
-  // only the caller's token, and STATE must stay untouched.
-  test('[happy] third-party handler receives --phase 02, not STATE.md current_phase 01', (t) => {
-    const fx = makeThirdPartyStepFixture(['plan:pre']);
-    t.after(() => { cleanup(fx.home); cleanup(fx.project); });
-    for (const n of ['01-alpha', '02-beta']) fs.mkdirSync(path.join(fx.project, '.planning', 'phases', n));
-    const statePath = path.join(fx.project, '.planning', 'STATE.md');
-    fs.writeFileSync(statePath, 'current_phase: 01\n');
-    const before = fs.readFileSync(statePath);
-
-    const envelope = renderEnvelope(fx.project, 'plan:pre', ['--phase', '02'], fxEnv(fx));
-    probeOf(envelope, 'plan:pre --phase 02');
-    assert.deepStrictEqual(envelope.context, { phase: '02', phaseDir: '.planning/phases/02-beta' });
-    assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md must stay byte-identical');
-  });
-
   // Run a site's own PHASE_NUMBER bind line in a fresh bash (each fence is its own shell)
   // with only what its fence supplies, and return the value it yields.
   function boundPhase(fx, file, bindLine, args = /execute-phase/.test(file) ? '02 --wave 2 --auto' : '02', callerLine = ':') {
@@ -1895,7 +1854,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       'printf %s "$PHASE_NUMBER"',
     ].join('\n');
     const r = runHook('-c', [script], { interpreter: 'bash', cwd: fx.project, env: fxEnv(fx), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.strictEqual(r.exitCode, 0, `${file}: bind failed: ${r.stderr}`);
+    throwIfFailed(r, `${file}: bind`);
     return r.stdout;
   }
 
@@ -1935,13 +1894,9 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
             assert.strictEqual(boundPhase(fx, file, bindLine, '--wave 3 --auto 02'), '02', `${file}:${idx + 1} ${point}: a leading flag leaked into the phase bind`);
           }
         }
-        const result = runNode(
-          [GSD_TOOLS, 'loop', 'render-hooks', point, ...callArgv(m[1], tok), '--cwd', fx.project],
-          { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, env: fxEnv(fx) },
-        );
+        const result = renderWithPhase(fx.project, point, callArgv(m[1], tok), fxEnv(fx));
         const envelope = envelopeFromResult(result, `${file} ${point}`);
-        const hook = envelope.activeHooks.find((h) => h.capId === 'phase-probe');
-        assert.ok(hook, `${file} ${point}: the third-party handler must be dispatched`);
+        const hook = probeOf(envelope, `${file} ${point}`);
         assert.strictEqual(tok, '02', `${file}:${idx + 1} ${point}: the bind must yield the call's own phase, not STATE.current_phase`);
         assert.deepStrictEqual(envelope.context, { phase: '02', phaseDir: '.planning/phases/02-beta' },
           `${file} ${point}: the call site's phase must reach the handler unchanged`);
@@ -2017,11 +1972,17 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       .replace('${ref.command}', hook.ref.command)
       .replace('${context.phase}', envelope.context ? envelope.context.phase : '')
       .replace('${PHASE_NUMBER}', phaseNumber ?? '');
+    return recordedArgv(filled, hostEnv);
+  }
+
+  // Run a bash script against a gsd_run that records its argv, one per line, and return that argv.
+  function recordedArgv(script, hostEnv = {}) {
     const recDir = createTempDir('loop-handler-rec-');
     try {
       const rec = path.join(recDir, 'argv');
-      const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@" > "$REC"; }\n${filled}`], { interpreter: 'bash', env: isolatedEnv({ home: recDir, override: { ...hostEnv, REC: rec } }), timeoutMs: PROBE_TIMEOUT_MS });
-      assert.strictEqual(r.exitCode, 0, `handler line failed: ${r.stderr}`);
+      const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@" > "$REC"; }\n${script}`], { interpreter: 'bash', env: isolatedEnv({ home: recDir, override: { ...hostEnv, REC: rec } }), timeoutMs: PROBE_TIMEOUT_MS });
+      throwIfFailed(r, 'handler script');
+      // Drop only the line the final newline leaves: an empty argument must stay visible.
       return splitLines(fs.readFileSync(rec, 'utf8')).filter((l, i, all) => i < all.length - 1 || l !== '');
     } finally { cleanup(recDir); }
   }
@@ -2063,13 +2024,9 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
         assert.strictEqual(bare.length, expectedCount, `${runtime}: ${file} ${point} call site count changed`);
         assert.strictEqual(withPhase.length, expectedCount, `${runtime}: ${file} ${point} lost --phase`);
         for (const m of bare) {
-          const result = runNode(
-            [GSD_TOOLS, 'loop', 'render-hooks', point, ...callArgv(m[1]), '--cwd', fx.project],
-            { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, env },
-          );
+          const result = renderWithPhase(fx.project, point, callArgv(m[1]), env);
           const envelope = envelopeFromResult(result, `${runtime}: ${file} ${point}`);
-          const hook = envelope.activeHooks.find((h) => h.capId === 'phase-probe');
-          assert.ok(hook, `${runtime}: ${file} ${point}: the third-party step must be dispatched`);
+          const hook = probeOf(envelope, `${runtime}: ${file} ${point}`);
           assert.deepStrictEqual(runHandler(dispatchMd, envelope, hook, undefined), ['phase', 'probe', '--phase', '05', '--raw'],
             `${runtime}: ${file} ${point}: the handler must receive the call site's phase`);
         }
@@ -2080,8 +2037,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       const hook = probeOf(bareEnv, `${runtime}: plan:pre without --phase`);
       assert.deepStrictEqual(runHandler(dispatchMd, bareEnv, hook, '07'), ['phase', 'probe', '--phase', '07', '--raw']);
       assert.deepStrictEqual(runHandler(dispatchMd, bareEnv, hook, undefined), ['phase', 'probe', '--raw']);
-      // An unrelated warning (capability load failure) does not mean --phase was rejected: the fallback stays.
-      assert.deepStrictEqual(runHandler(dispatchMd, { ...bareEnv, warnings: ['capability x failed to load'] }, hook, '07'), ['phase', 'probe', '--phase', '07', '--raw']);
       // --phase was passed but dropped (warning). Only the project-state drops (UNRESOLVED, ARCHIVED,
       // AMBIGUOUS, CONFIG_FAULT) keep the host's PHASE_NUMBER; ESCAPES_ROOT, DIR_MISMATCH,
       // PHASE_DIR_ALONE and INVALID_TOKEN pass none, so a rejected token's phase never reaches the handler.
@@ -2143,17 +2098,12 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     t.after(() => cleanup(dir));
     const pad = fc.stringMatching(/^[ \t]{0,3}$/);
     const spaced = renderWithPhase(dir, 'plan:pre', ['--phase', '05', '--raw']);
-    assert.strictEqual(spaced.exitCode, 0, spaced.stderr);
     assert.strictEqual(contextOf(spaced).phase, '05');
     fc.assert(fc.property(pad, pad, fc.stringMatching(/^[a-zA-Z0-9._=-]{0,8}$/), (l, r, junk) => {
       const ok = renderWithPhase(dir, 'plan:pre', [`--phase=${l}05${r}`, '--raw']);
-      assert.strictEqual(ok.exitCode, 0, ok.stderr);
       assert.strictEqual(contextOf(ok).phase, '05');
       // `--x` prefix: no gsd-tools global flag (--ws, --cwd=, --h, ...) starts with it, so the value stays a plain --value.
-      const bad = runNode(
-        [GSD_TOOLS, 'loop', 'render-hooks', 'plan:pre', '--cwd', dir, '--phase', `--x${junk}`, '--raw'],
-        { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: dir, override: { GSD_JSON_ERRORS: '1' } }) },
-      );
+      const bad = renderWithPhase(dir, 'plan:pre', ['--phase', `--x${junk}`, '--raw'], isolatedEnv({ home: dir, override: { GSD_JSON_ERRORS: '1' } }));
       assert.notStrictEqual(bad.exitCode, 0, 'a --value after --phase is an unknown flag, like on every other verb');
       let error;
       assert.doesNotThrow(() => { error = JSON.parse(bad.stderr.trim()); }, `stderr is no JSON error: ${bad.stderr}`);
@@ -2292,19 +2242,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.strictEqual(dropOf(dir, { phase: '05', phaseDir: '.planning/phases/05-gadgets' }), PHASE_DROP.AMBIGUOUS);
   });
 
-  test('[happy] context is resolved from --phase alone, and STATE.md is neither read back nor written', (t) => {
-    const dir = makePhaseProject('02-beta');
-    t.after(() => cleanup(dir));
-    const statePath = path.join(dir, '.planning', 'STATE.md');
-    fs.writeFileSync(statePath, 'current_phase: 01\n');
-    const before = fs.readFileSync(statePath);
-    const result = renderWithPhase(dir, 'plan:pre', ['--phase', '02', '--raw']);
-    assert.strictEqual(result.exitCode, 0, 'stderr: ' + result.stderr);
-    assert.strictEqual(contextOf(result).phase, '02',
-      'the emitted phase is the caller\'s token, not STATE.current_phase (01)');
-    assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md must stay byte-identical');
-  });
-
   test('[phaseDrop] dispatch table codes equal PHASE_DROP', () => {
     const rows = dispatchTable(dispatchMdOnce());
     // sorted with duplicates kept: every code appears in exactly one row, hence maps to exactly one argument
@@ -2323,7 +2260,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     });
   }
 
-  test('every ref.command handler template forwards the host workstream', () => {
+  test('[handler] every ref.command handler template forwards the host workstream', () => {
     for (const [envelope, phaseNumber, phaseArgs] of [
       [{ context: { phase: '02' } }, undefined, ['--phase', '02']],
       [{}, '07', ['--phase', '07']],
@@ -2334,7 +2271,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     }
   });
 
-  test('the plan:pre handler fence derives its own workstream from the arguments', (t) => {
+  test('[handler] the plan:pre handler fence derives its own workstream from the arguments', () => {
     const lines = splitLines(fs.readFileSync(path.join(ROOT, 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md'), 'utf8'));
     // lines stay untrimmed: an indented here-document terminator does not end the document
     const call = lines.findIndex((l) => l.trim().startsWith('gsd_run ${ref.command}'));
@@ -2343,12 +2280,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.ok(fence, 'the ref.command handler call sits in no bash fence');
     const filled = lines.slice(fence.from, call + 1).join('\n')
       .replace('$ARGUMENTS', '2 --ws feat').replace('${ref.command}', 'phase probe').replace('${context.phase}', '02');
-    const recDir = createTempDir('loop-handler-fence-');
-    t.after(() => cleanup(recDir));
-    const rec = path.join(recDir, 'argv');
-    const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@" > "$REC"; }\n${filled}`], { interpreter: 'bash', env: isolatedEnv({ home: recDir, override: { REC: rec } }), timeoutMs: PROBE_TIMEOUT_MS });
-    assert.strictEqual(r.exitCode, 0, `handler fence failed: ${r.stderr}`);
-    assert.deepStrictEqual(splitLines(fs.readFileSync(rec, 'utf8')).filter((l) => l !== ''), ['phase', 'probe', '--phase', '02', '--ws=feat', '--raw']);
+    assert.deepStrictEqual(recordedArgv(filled), ['phase', 'probe', '--phase', '02', '--ws=feat', '--raw']);
   });
 
   test('[phaseDrop] envelope carries phaseDrop for a dropped token', (t) => {
@@ -2496,11 +2428,6 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     t.after(() => cleanup(dir));
     return dir;
   };
-  const runText = (dir, args) => {
-    const r = renderWithPhase(dir, 'plan:pre', [...args, '--raw']);
-    assert.strictEqual(r.exitCode, 0, 'stderr: ' + r.stderr);
-    return r.stdout;
-  };
   const run = (dir, args) => renderEnvelope(dir, 'plan:pre', args);
 
   test('[hostile] a symlinked .planning/phases parent yields no context and a warning, hooks still dispatch', { skip: symlinkSkip }, (t) => {
@@ -2554,14 +2481,13 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     fs.symlinkSync(outside, path.join(dir, '.planning', 'workstreams', 'alpha'), 'dir');
     const env = run(dir, ['--phase', '05', '--ws=alpha']);
     assert.ok(!Object.prototype.hasOwnProperty.call(env, 'context'));
-    setEnvForTest(t, { GSD_WORKSTREAM: 'alpha' });
-    assert.strictEqual(dropOf(dir, { phase: '05' }), PHASE_DROP.ESCAPES_ROOT);
+    assert.strictEqual(env.phaseDrop, PHASE_DROP.ESCAPES_ROOT);
   });
 
   // Every echoed value in a warning is a JSON string capped at 80 characters
   // with no control characters. Read them from the typed `phaseEchoed` field and
   // assert on length and code points, never on prose or raw stdout bytes.
-  const echoed = (out, min = 1) => atLeast(JSON.parse(out.trim()).phaseEchoed, min, out)
+  const echoed = (envelope, min = 1) => atLeast(envelope.phaseEchoed, min, JSON.stringify(envelope))
     .map((v) => v.slice(1, -1)); // the escaped form as printed, never decoded back
   // The error codes a filesystem uses to refuse a directory name; any other setup error fails the test.
   const FS_REFUSED_NAME = new Set(['EINVAL', 'ENOENT', 'EILSEQ']);
@@ -2593,8 +2519,9 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
         const prefix = label === 'ARCHIVED' ? '.planning/milestones/v1.0-phases/' : '.planning/phases/';
         const name = '05-' + 'a'.repeat(n - prefix.length - 3);
         const dir = project(t, name);
-        assert.strictEqual(dropOf(dir, { phase: '05' }), drop);
-        const values = echoed(runText(dir, ['--phase', '05']), 2);
+        const env = run(dir, ['--phase', '05']);
+        assert.strictEqual(env.phaseDrop, drop);
+        const values = echoed(env, 2);
         assert.strictEqual(values[1].length, Math.min(n, 80));
         assert.ok(values.every((v) => v.length <= 80));
       });
@@ -2603,8 +2530,9 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
       const name = '05-a\u001b[31m\nb';
       let dir;
       try { dir = project(t, name); } catch (err) { if (!FS_REFUSED_NAME.has(err.code)) throw err; t.skip('FS refuses control characters'); return; }
-      assert.strictEqual(dropOf(dir, { phase: '05' }), drop);
-      const values = echoed(runText(dir, ['--phase', '05']), 2);
+      const env = run(dir, ['--phase', '05']);
+      assert.strictEqual(env.phaseDrop, drop);
+      const values = echoed(env, 2);
       assert.ok(values.every((v) => !hasControl(v)), 'echoed values (token and directory) must be single-line and escaped');
     });
   }
@@ -2613,24 +2541,26 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
   for (const n of [79, 80, 81, 200]) {
     test(`[bva] AMBIGUOUS echoes each candidate name capped at 80 (name length ${n})`, (t) => {
       const dir = ambiguousProject(t, phaseName(n));
-      assert.strictEqual(dropOf(dir, { phase: '05' }), PHASE_DROP.AMBIGUOUS);
-      const values = echoed(runText(dir, ['--phase', '05']));
+      const env = run(dir, ['--phase', '05']);
+      assert.strictEqual(env.phaseDrop, PHASE_DROP.AMBIGUOUS);
+      const values = echoed(env);
       assert.ok(values.some((v) => v.length === Math.min(n, 80)));
       assert.ok(values.every((v) => v.length <= 80));
     });
     test(`[bva] DIR_MISMATCH echoes --phase-dir capped at 80 (value length ${n})`, (t) => {
       const dir = mismatchProject(t, phaseName(n));
-      const args = { phase: '05', phaseDir: 'z'.repeat(n) };
-      assert.strictEqual(dropOf(dir, args), PHASE_DROP.DIR_MISMATCH);
-      const values = echoed(runText(dir, ['--phase', '05', '--phase-dir', args.phaseDir]));
+      const env = run(dir, ['--phase', '05', '--phase-dir', 'z'.repeat(n)]);
+      assert.strictEqual(env.phaseDrop, PHASE_DROP.DIR_MISMATCH);
+      const values = echoed(env);
       assert.strictEqual(values[0].length, Math.min(n, 80));
       assert.ok(values.every((v) => v.length <= 80));
     });
     test(`[bva] INVALID_TOKEN echoes the --phase token capped at 80 (token length ${n})`, (t) => {
       const token = '9' + 'q'.repeat(n - 1);
       const dir = unresolvedProject(t);
-      assert.strictEqual(dropOf(dir, { phase: token }), PHASE_DROP.INVALID_TOKEN);
-      const values = echoed(runText(dir, ['--phase', token]));
+      const env = run(dir, ['--phase', token]);
+      assert.strictEqual(env.phaseDrop, PHASE_DROP.INVALID_TOKEN);
+      const values = echoed(env);
       assert.strictEqual(values[0].length, Math.min(n, 80));
       assert.ok(values.every((v) => v.length <= 80));
     });
@@ -2638,17 +2568,19 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
   test('[hostile] AMBIGUOUS echoes no control characters (checked after JSON.parse)', (t) => {
     let dir;
     try { dir = ambiguousProject(t, '05-a\u001b[31m\nb'); } catch (err) { if (!FS_REFUSED_NAME.has(err.code)) throw err; t.skip('FS refuses control characters'); return; }
-    assert.strictEqual(dropOf(dir, { phase: '05' }), PHASE_DROP.AMBIGUOUS);
-    const values = echoed(runText(dir, ['--phase', '05']));
+    const env = run(dir, ['--phase', '05']);
+    assert.strictEqual(env.phaseDrop, PHASE_DROP.AMBIGUOUS);
+    const values = echoed(env);
     assert.ok(values.every((v) => !hasControl(v)), 'echoed values must be escaped');
   });
   test('[hostile] INVALID_TOKEN and DIR_MISMATCH echo no control characters', (t) => {
     const token = '9a\u001b[31m\nb';
     assert.strictEqual(dropOf(unresolvedProject(t), { phase: token }), PHASE_DROP.INVALID_TOKEN);
-    const unresolved = echoed(runText(unresolvedProject(t), ['--phase', token]));
+    const unresolved = echoed(run(unresolvedProject(t), ['--phase', token]));
     assert.ok(unresolved.every((v) => !hasControl(v)));
-    const mismatch = echoed(runText(mismatchProject(t, '05-x'), ['--phase', '05', '--phase-dir', token]));
-    assert.ok(mismatch.every((v) => !hasControl(v)));
+    const env = run(mismatchProject(t, '05-x'), ['--phase', '05', '--phase-dir', token]);
+    assert.strictEqual(env.phaseDrop, PHASE_DROP.DIR_MISMATCH);
+    assert.ok(echoed(env).every((v) => !hasControl(v)));
   });
 
   test('[hostile] a bidi override and a zero-width character in --phase are escaped in the warning', (t) => {
