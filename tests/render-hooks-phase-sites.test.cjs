@@ -5,8 +5,7 @@
  * The static check itself runs in scripts/run-static-checks.cjs (ADR-6315 item 19); these tests
  * hold its detection cases, as tests/fold-helper-shadowing.test.cjs does for its check. Each
  * detection assertion reads the typed `code` of a row, never its prose; the passing fence of each
- * pair is the positive control. The last block reads the shipped workflows: each mode probe
- * follows --ws.
+ * pair is the positive control.
  */
 
 const { describe, test } = require('node:test');
@@ -55,12 +54,12 @@ describe('render-hooks phase-site static check: counts, unlisted, dead-store', (
     assert.deepStrictEqual({ file: first.file, line: first.line, code: first.code }, { file: phaseSites.SITES[0][0], line: 0, code: 'SITES_FILE_MISSING' });
   });
 
-  test('run runs all four scans: removing any one of them from run drops a code', (t) => {
+  test('run runs all five scans: removing any one of them from run drops a code', (t) => {
     const [file, point] = phaseSites.SITES[0];
     const call = `X=$(gsd_run loop render-hooks ${point} --raw --phase "$PHASE_NUMBER")`;
     const root = fixture(t, { [file]: `PHASE_NUMBER=1\nPHASE_NUMBER=2\n${call}\n${call}\n`, 'gsd-core/workflows/other.md': lacks });
     const found = new Set(phaseSites.run({ root }).map((r) => r.code));
-    for (const code of ['SITE_COUNT', 'UNLISTED_SITE', 'DEAD_PHASE_STORE', 'FENCE_LINE']) assert.ok(found.has(code), `${code} missing from ${[...found]}`);
+    for (const code of ['SITE_COUNT', 'UNLISTED_SITE', 'DEAD_PHASE_STORE', 'FENCE_LINE', 'PROBE_COUNT']) assert.ok(found.has(code), `${code} missing from ${[...found]}`);
   });
 
   test('SITE_COUNT: a missing, an extra and a same-line duplicate call are each reported; a call without --phase still counts as a site (the fence scan reports its missing --phase)', (t) => {
@@ -409,26 +408,16 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(codesOf(t, fence(ws, ...bind, post), opts), ['PIN_STALE']);
     assert.deepStrictEqual(phaseSites.scanSiteFences(fixture(t, {}), [], { [key]: 'x' }).map((r) => r.code), ['PIN_STALE']);
   });
-});
 
-describe('[4030] mode probes read the workstream their renders read', () => {
-  // A probe that gates a hook dispatch must follow --ws, as the phase-scoped render beside it does.
-  const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{PHASE_NUMBER\}"/;
-  test('each shipped probe derives GSD_WS in its fence and passes it', () => {
-    const dir = path.join(__dirname, '..', 'gsd-core', 'workflows');
-    const probes = [];
-    for (const rel of fs.readdirSync(dir, { recursive: true }).filter((r) => r.endsWith('.md'))) {
-      const lines = splitLines(fs.readFileSync(path.join(dir, rel), 'utf8'));
-      for (const f of phaseSites.fences(lines).filter((b) => b.bash)) {
-        const own = lines.slice(f.from, f.to).map((l) => l.trim());
-        own.forEach((line, i) => {
-          if (!PROBE_RE.test(line)) return;
-          probes.push(`${rel.split(path.sep).join('/')}:${f.from + i + 1}`);
-          assert.ok(line.includes(phaseSites.WS_EXPANSION), `${probes.at(-1)} passes no --ws`);
-          assert.ok(own.slice(0, i).includes(phaseSites.GSD_WS_LINE), `${probes.at(-1)} derives no GSD_WS before the probe`);
-        });
-      }
-    }
-    assert.strictEqual(probes.length, 4, `probes found: ${probes.join(', ')}`);
+  test('PROBE_WS, PROBE_DERIVE, PROBE_COUNT: a mode probe passes --ws, derives GSD_WS before it and is counted', (t) => {
+    const cap = (tail) => `X=$(gsd_run loop render-hooks execute:wave:pre --active-cap tdd ${tail})`;
+    const mvp = `M=$(gsd_run query phase.mvp-mode "\${PHASE_NUMBER}" ${WS})`;
+    const scan = (text, count = 1) => phaseSites.scanModeProbes(fixture(t, { [F]: text }), count).map((r) => r.code);
+    assert.deepStrictEqual(scan(fence(ws, cap(WS))), []);
+    assert.deepStrictEqual(scan(fence(ws, mvp)), []);
+    assert.deepStrictEqual(scan(fence(ws, cap(''))), ['PROBE_WS']);
+    assert.deepStrictEqual(scan(fence(cap(WS), ws)), ['PROBE_DERIVE']);
+    assert.deepStrictEqual(scan(`${fence(ws)}${raw(cap(WS))}`), ['PROBE_DERIVE'], 'the derive sits in another fence');
+    for (const count of [0, 2]) assert.deepStrictEqual(scan(fence(ws, cap(WS)), count), ['PROBE_COUNT']);
   });
 });

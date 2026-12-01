@@ -1,9 +1,8 @@
 'use strict';
 
 /**
- * #4030: every phase-scoped `loop render-hooks <point>` call site in the shipped workflow text
- * carries `--phase`. Four read-only scans (ADR-6315 item 19: a check that only reads repo
- * content is a static check run by scripts/run-static-checks.cjs, never a test):
+ * #4030: every phase-scoped `loop render-hooks <point>` call site carries `--phase`. Five
+ * read-only scans (ADR-6315 item 19: a static check of scripts/run-static-checks.cjs, never a test):
  *   1. counts     — each SITES row has exactly `count` call sites.
  *   2. unlisted   — every call site under a PROMPT_ROOTS directory is a SITES row or a named
  *                   PHASE_LESS_SITES exemption; a named row that no longer exists is a violation too.
@@ -13,6 +12,7 @@
  *                   own bash fence (each fence is its own shell) carries the pinned lines that
  *                   capture GSD_ARGS, derive GSD_WS and bind the phase variable; a variable the
  *                   bind reads from another fence is pinned in SRC_CROSS_FENCE.
+ *   5. probes     — each of the PROBE_COUNT workflow mode probes derives and passes GSD_WS.
  * The call grammar is `renderHooksCallRe` of lint-verify-lifecycle-writes.cjs: one owner.
  */
 
@@ -133,16 +133,16 @@ function scanSiteCounts(root, sites = SITES) {
 // The prompt layer (ADR-3473): the directories whose markdown an agent runs.
 const PROMPT_ROOTS = ['gsd-core', 'commands', 'agents', 'skills'];
 
+// The markdown files under `dir`, repo-relative with `/`; none when the directory is absent.
+const markdownFiles = (root, dir) => (fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir), { recursive: true }) : [])
+  .filter((rel) => rel.endsWith('.md')).map((rel) => `${dir}/${rel.split(path.sep).join('/')}`);
+
 // Scan 2: a call site must be a SITES row or a named phase-less site, and each named row must exist.
 function scanUnlistedSites(root, sites = SITES, phaseLess = PHASE_LESS_SITES) {
   const found = new Map();
-  for (const dir of PROMPT_ROOTS.filter((d) => fs.existsSync(path.join(root, d)))) {
-    for (const rel of fs.readdirSync(path.join(root, dir), { recursive: true })) {
-      if (!rel.endsWith('.md')) continue;
-      const file = `${dir}/${rel.split(path.sep).join('/')}`;
-      for (const { text } of callLines(splitLines(readRel(root, file)))) {
-        for (const m of text.matchAll(new RegExp(CALL_POINT_RE.source, 'g'))) found.set(`${file} :: ${m[1]}`, file);
-      }
+  for (const file of PROMPT_ROOTS.flatMap((d) => markdownFiles(root, d))) {
+    for (const { text } of callLines(splitLines(readRel(root, file)))) {
+      for (const m of text.matchAll(new RegExp(CALL_POINT_RE.source, 'g'))) found.set(`${file} :: ${m[1]}`, file);
     }
   }
   const named = new Map([...sites, ...phaseLess].map(([f, p]) => [`${f} :: ${p}`, f]));
@@ -339,8 +339,36 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
   return violations;
 }
 
+// A probe that gates a hook dispatch follows --ws, as the phase-scoped render beside it does.
+const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{PHASE_NUMBER\}"/;
+const PROBE_COUNT = 4;
+
+// Scan 5: each mode probe of a workflow bash fence derives GSD_WS before it and passes it. The pinned
+// count reports a probe that PROBE_RE no longer matches.
+function scanModeProbes(root, count = PROBE_COUNT) {
+  const dir = 'gsd-core/workflows';
+  const violations = [];
+  let found = 0;
+  for (const file of markdownFiles(root, dir)) {
+    const lines = splitLines(readRel(root, file));
+    for (const f of fences(lines).filter((b) => b.bash)) {
+      const own = lines.slice(f.from, f.to).map((l) => l.trim());
+      own.forEach((text, i) => {
+        if (!PROBE_RE.test(text)) return;
+        found += 1;
+        const line = f.from + i + 1;
+        const bad = (code, message) => violations.push(row(file, line, code, `${file}:${line}: ${message}`));
+        if (!text.includes(WS_EXPANSION)) bad('PROBE_WS', `the mode probe lost the ${WS_EXPANSION} expansion`);
+        if (!own.slice(0, i).includes(GSD_WS_LINE)) bad('PROBE_DERIVE', 'the fence derives no GSD_WS before the mode probe');
+      });
+    }
+  }
+  if (found !== count) violations.push(row(dir, 0, 'PROBE_COUNT', `${dir}: expected ${count} mode probe(s), found ${found} — update PROBE_COUNT if the number genuinely changed`));
+  return violations;
+}
+
 function run({ root }) {
-  return [...scanSiteCounts(root), ...scanUnlistedSites(root), ...scanDeadPhaseStores(root), ...scanSiteFences(root)];
+  return [...scanSiteCounts(root), ...scanUnlistedSites(root), ...scanDeadPhaseStores(root), ...scanSiteFences(root), ...scanModeProbes(root)];
 }
 
 module.exports = {
@@ -348,7 +376,7 @@ module.exports = {
   run,
   SITES, PHASE_LESS_SITES,
   callRe, callSites, phaseVarOf, phaseSiteCounts, assignRe, CALL_POINT_RE, fences, phaseVarBinding,
-  scanSiteCounts, scanUnlistedSites, scanDeadPhaseStores, scanSiteFences,
+  scanSiteCounts, scanUnlistedSites, scanDeadPhaseStores, scanSiteFences, scanModeProbes,
   ARGS_BIND, HOST_BOUND, VERIFY_WORK_INIT, WS_EXPANSION,
   GSD_ARGS_CAPTURE, GSD_ARGS_TRIM, GSD_WS_LINE, READ_LOADED_NOTE, CALLER_PHASE_LINE,
 };
