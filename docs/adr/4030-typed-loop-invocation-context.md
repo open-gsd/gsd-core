@@ -96,7 +96,7 @@ Generic `step` dispatch (`gsd-core/references/loop-hook-dispatch.md`)
 hands `context` to the handler by kind: a `ref.skill` gets `context.phase` as
 its args, a `ref.agent` gets `context.phase` and `context.phaseDir` in its
 prompt, and a `ref.command` gets `--phase "<context.phase>"` (never
-`context.phaseDir`). `gate`
+`context.phaseDir`) and the render call's `--ws`. `gate`
 and `contribution` dispatch do not: a contribution is injected verbatim and
 invokes no handler.
 **Invocation context is authoritative for task-local phase identity.** A
