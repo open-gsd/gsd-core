@@ -4718,14 +4718,14 @@ PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compar
 - When both the dispatch and the record carry a session id, the guard honours it only if `resolve-execution` ran in that session.
 - `--attempt N` records only when `dynamic_routing` `tier_models` or a quota `--failure-class` resolves a model of another tier family than the baseline. Otherwise it resolves the baseline and records nothing, so under `"deny"` pass the resolved model.
 - Two plans in one wave that escalate the same agent type to different models overwrite each other's single-slot record. Under `"deny"` the first one's dispatch is blocked when the replacement model is in a different tier family (a same-family escalation passes).
-- `resolve-execution` writes no record, and prints a stderr line, when `.gsd` or `.gsd/.gitignore` is a symlink, the directory is unwritable, or `--project-dir`/`--cwd` names another project than the session's working directory (the hook reads the record at that directory's project root). Under `"deny"` the escalated model is then blocked.
+- Where the guard applies at the project that `--project-dir`/`--cwd` names (else the working directory's), `resolve-execution` writes no record, and prints a stderr line, when `.gsd` or `.gsd/.gitignore` is a symlink, the directory is unwritable, or that project is not the session's working directory's (the hook reads the record there). Under `"deny"` the escalated model is then blocked.
 
 **Workstreams:**
 
 - When `init` runs with `--ws`, it records that workstream name for the session (`recordInitWorkstream`; the hook reads it with `peekInitWorkstream`), only where the guard applies and the workstream's planning directory exists.
 - The session keeps its newest eight workstreams, each for 12 hours and refreshed by naming it again with `init --ws`.
 - A model matching any of them or the one `GSD_WORKSTREAM` or the session's pointer selects passes, and the mismatch text names every such model.
-- The guard allows a session whose record cannot be read (a link, a non-regular, unreadable or oversized file) or holds an entry older than 12 hours, as the workstream `init` used cannot be established. Where workstreams exist, it allows a dispatch with no session id for the same reason.
+- The guard allows a session whose record cannot be read (a link, a non-regular, unreadable or oversized file), holds no readable entry, or holds a future-dated entry or one older than 12 hours, as the workstream `init` used cannot be established. Where workstreams exist, it allows a dispatch with no session id for the same reason.
 - Each `init` where the guard applies removes this project's carry files that hold no readable entry newer than 7 days (an empty, unreadable or oversized file included).
 
 **Config reading:**
