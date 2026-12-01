@@ -64,7 +64,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     assert.equal(honoured.stdout.trim(), '', 'positive control: a regular file is honoured');
   });
 
-  test('a FIFO named like an init --ws carry never blocks a read or a record (child processes bound the named-pipe read)', (t) => {
+  test('a FIFO named like an init --ws carry never blocks a read or a record (child processes bound the named-pipe read)', { skip: WIN32 }, (t) => {
     const { INIT_WORKSTREAM_KEY_PREFIX: PREFIX } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
     const saved = saveSessionEnv();
     clearSessionEnv();
