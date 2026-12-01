@@ -98,7 +98,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('resolve-execution --attempt 1 records the escalated model; guard allows it only for that agent', (t) => {
     setup(t);
-    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED);
+    const r = escalate();
     assert.ok(r.success, r.error);
     assert.equal(parsedObject(r.output).model, 'opus');
     assert.equal(evaluate(dispatch('gsd-executor', 'opus', WORKTREE), atPin).action, 'allow');
@@ -252,7 +252,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     setup(t);
     const sub = path.join(project, 'sub', 'dir');
     fs.mkdirSync(sub, { recursive: true });
-    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], sub, PINNED);
+    const r = escalate(sub);
     assert.ok(r.success, r.error);
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), true);
     assert.equal(evaluate({ ...dispatch('gsd-executor', 'opus', WORKTREE), cwd: sub }, atPin).action, 'allow');
@@ -473,13 +473,13 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const elsewhere = createTempDir('gsd-aig-elsewhere-');
     t.after(() => cleanup(elsewhere));
     fs.symlinkSync(elsewhere, path.join(project, '.gsd'));
-    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, childEnv(t));
+    const r = escalate(project, childEnv(t));
     assert.ok(r.success, r.error);
     assert.equal(parsedObject(r.output).model, 'opus');
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), false, 'no record');
     assert.deepEqual(fs.readdirSync(elsewhere), []);
     fs.unlinkSync(path.join(project, '.gsd'));
-    succeeded(runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, childEnv(t)));
+    succeeded(escalate(project, childEnv(t)));
     assert.equal(recorded(), true, 'positive control: no link, a record');
   });
 
@@ -491,7 +491,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     fs.writeFileSync(target, 'unchanged\n');
     fs.mkdirSync(path.join(project, '.gsd'));
     fs.symlinkSync(target, path.join(project, '.gsd', '.gitignore'));
-    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED);
+    const r = escalate();
     assert.ok(r.success, r.error);
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), false, 'no record beside a symlinked ignore file');
     const sen = runGsdTools(['record-dispatch-isolation', '--isolation', 'harness-worktree'], project);
@@ -791,7 +791,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   test('a carry older than INIT_WORKSTREAM_MAX_AGE_MS cannot establish the workstream: the hook allows, even under deny', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');
     writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
-    const r = runGsdTools(['query', 'init.quick', 't', '--ws=alpha'], project, { ...PINNED, GSD_WORKSTREAM: '', CLAUDE_CODE_SESSION_ID: 'sess-ws' });
+    const r = initQuick('sess-ws');
     assert.ok(r.success, r.error);
     const W = carryStore().INIT_WORKSTREAM_MAX_AGE_MS;
     assert.equal(evaluate(inSession('haiku', 'sess-ws'), { now: () => PIN + W - 1 }).action, 'allow');
@@ -864,8 +864,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       // a flagged init with no session id records nothing but sweeps all the same
       adapter('sw-at').write(`alpha ${PIN - P}`);
       adapter('sw-plus').write(`alpha ${PIN - P - 1}`);
-      succeeded(runGsdTools(['query', 'init.quick', 't', '--ws=alpha'], project,
-        { ...PINNED, GSD_WORKSTREAM: '', CLAUDE_CODE_SESSION_ID: '' }));
+      succeeded(initQuick(''));
       assert.deepEqual(sessions.filter((s) => adapter(s).read() !== null), config === ISSUE_CONFIG ? ['sw-minus'] : sessions, `flagged, no session: ${JSON.stringify(config.hooks || config.runtime)}`);
     }
   });
@@ -912,7 +911,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const target = path.join(outside, 'target.txt');
     const writers = {
       sentinel: { file: 'dispatch-isolation-sentinel.json', run: () => runGsdTools(['record-dispatch-isolation', '--isolation', 'harness-worktree'], project) },
-      escalation: { file: 'model-escalation-gsd-executor.json', run: () => runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED) },
+      escalation: { file: 'model-escalation-gsd-executor.json', run: () => escalate() },
     };
     for (const w of Object.values(writers)) {
       setup(t);
@@ -934,7 +933,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('a guard that is off: resolve-execution writes nothing and the hook allows; warn writes the record', (t) => {
     setup(t, { ...ISSUE_CONFIG, hooks: { agent_model_guard: false } });
-    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], project, PINNED);
+    const r = escalate();
     assert.ok(r.success, r.error);
     assert.equal(parsedObject(r.output).model, 'opus');
     assert.equal(fs.existsSync(path.join(project, '.gsd')), false);
@@ -992,7 +991,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const wt = path.join(parent, 'wt');
     gitOrThrow(['worktree', 'add', '--detach', wt], { cwd: project });
     cleanup(path.join(wt, '.planning')); // force the worktree-root remap branch (no-op when .planning is untracked)
-    const r = runGsdTools(['resolve-execution', 'gsd-executor', '--attempt', '1'], wt, PINNED);
+    const r = escalate(wt);
     assert.ok(r.success, r.error);
     assert.equal(fs.existsSync(escalationFile(project, 'gsd-executor')), true);
     assert.equal(evaluate({ ...dispatch('gsd-executor', 'opus', WORKTREE), cwd: wt }, atPin).action, 'allow');
