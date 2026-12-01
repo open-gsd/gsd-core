@@ -24,7 +24,8 @@ about what this call is scoped to.
 
 `context` is **authoritative for task-local phase identity** — a capability
 must prefer it over `STATE.current_phase` or artifact inference when both
-are available. Every phase-scoped call site now passes the phase it is
+are available. The hook dispatch call sites of the plan, discuss, execute,
+verify, secure, validate and autonomous workflows now pass the phase they are
 operating on, and
 `gsd-core/references/loop-hook-dispatch.md` tells every `step` dispatch how to
 project it onto the unit it invokes (`gate` and `contribution` dispatch do not

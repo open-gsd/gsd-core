@@ -28,8 +28,8 @@ bare-tolerant grammar every phase-scoped workflow already holds
 display form. Workstream scoping adds no resolver of its own: `gsd-tools.cjs`
 already resolves `--ws`/`GSD_WORKSTREAM` generically for every command before
 dispatch (`resolveActiveWorkstream` / `applyResolvedWorkstreamEnv`), but only when
-it is told which workstream. Each phase-scoped
-`render-hooks` call site now forwards `${GSD_WS:+--ws=${GSD_WS##* }}`, so phase
+it is told which workstream. Each
+`render-hooks` call site that passes `--phase` now forwards `${GSD_WS:+--ws=${GSD_WS##* }}`, so phase
 resolution and hook activation use the invoking workstream.
 
 The resolver never treats a caller-supplied directory as a source of truth. It
