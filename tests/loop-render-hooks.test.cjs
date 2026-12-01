@@ -2320,9 +2320,10 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   });
 
   test('the plan:pre handler fence derives its own workstream from the arguments', (t) => {
-    const lines = splitLines(fs.readFileSync(path.join(ROOT, 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md'), 'utf8')).map((l) => l.trim());
-    const call = lines.findIndex((l) => l.startsWith('gsd_run ${ref.command}'));
-    const filled = lines.slice(lines.lastIndexOf('```bash', call) + 1, call + 1).join('\n')
+    const lines = splitLines(fs.readFileSync(path.join(ROOT, 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md'), 'utf8'));
+    // lines stay untrimmed: an indented here-document terminator does not end the document
+    const call = lines.findIndex((l) => l.trim().startsWith('gsd_run ${ref.command}'));
+    const filled = lines.slice(lines.findLastIndex((l, i) => i < call && l.trim() === '```bash') + 1, call + 1).join('\n')
       .replace('$ARGUMENTS', '2 --ws feat').replace('${ref.command}', 'phase probe').replace('${context.phase}', '02');
     const recDir = createTempDir('loop-handler-fence-');
     t.after(() => cleanup(recDir));
