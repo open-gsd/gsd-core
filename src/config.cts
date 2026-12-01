@@ -1159,9 +1159,9 @@ function normalizeSecretReadExemptEntry(entry: unknown): string | null {
  *
  * `parsedValue` is the typed value about to be persisted and `val` its text
  * form, used only in error messages. Returns the value to persist for `kp`:
- * the input itself, or its normalized form where a rule normalizes
- * (`review.default_reviewers`). A value the key does not accept has no value
- * to persist, so it is refused through `error()` instead.
+ * the input itself, or its normalized form where a rule normalizes. A value
+ * the key does not accept has no value to persist, so it is refused through
+ * `error()` instead.
  */
 function validateConfigValue(cwd: string, kp: string, parsedValue: unknown, val: string): unknown {
   // #1581: project_code is an identifier, and config-set stores it as the text
