@@ -1811,10 +1811,15 @@ describe('cmdLoopRenderHooks --phase echoed values (#4030)', () => {
   test('[hostile] a bidi override and a zero-width character in --phase are escaped in the warning', (t) => {
     const [bidi, zeroWidth] = [String.fromCharCode(0x202e), String.fromCharCode(0x200b)];
     const token = `9a${bidi}b${zeroWidth}c`;
-    const r = resolveActiveHooksForPoint(plain('01-x').make(t), 'plan:pre', { phase: token });
+    const dir = plain('01-x').make(t);
+    const r = resolveActiveHooksForPoint(dir, 'plan:pre', { phase: token });
     assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN);
     const [w] = atLeast(r.phaseEchoed, 1, JSON.stringify(r));
     assert.ok(!w.includes(bidi) && !w.includes(zeroWidth), 'no raw bidi or zero-width character in the echoed token');
     assert.ok(w.includes('\\u202e') && w.includes('\\u200b'), 'both are escaped as \\uXXXX');
+    // The warning also reaches stderr, for a host that reads only stdout JSON.
+    // Presence only: the same render without --phase writes nothing there.
+    assert.strictEqual(renderRaw(dir, ['--raw']).stderr, '');
+    assert.notStrictEqual(renderRaw(dir, ['--phase', token, '--raw']).stderr, '', 'the drop warning is missing on stderr');
   });
 });
