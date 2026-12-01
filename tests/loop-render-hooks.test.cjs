@@ -16,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { cleanup, createTempDir, createTempProject } = require('./helpers.cjs');
+const { cleanup, createTempDir, createTempProject, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const {
@@ -2023,6 +2023,9 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const { copyWithPathReplacement } = require('../bin/install.js');
     const fx = makeThirdPartyStepFixture(PHASE_SCOPED_POINTS);
     t.after(() => { cleanup(fx.home); cleanup(fx.project); });
+    // The installer call below runs in-process and reads the runtime's settings.json.
+    sandboxHome(t, fx.home);
+    t.after(scrubConfigLocationEnv());
     const env = fxEnv(fx);
     for (const [runtime, prefix] of [['claude', '~/.claude/'], ['codex', '~/.codex/']]) {
       const dest = createTempDir(`loop-phase-proj-${runtime}-`);
