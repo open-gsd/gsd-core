@@ -116,8 +116,8 @@ const SANDBOX_MARKER = 'GSD_TEST_HOME_SANDBOX';
  * job is refusing writes into the real home. `{ bigint: true }` reports the
  * true 64-bit values with no precision loss.
  *
- * Fails CLOSED, and "closed" here means returning FALSE. Both callers read a true as
- * permission to proceed: the passwd-less marker branch, and loop-resolver's `--phase-dir`
+ * Fails CLOSED, and "closed" here means returning FALSE. A caller can read a true as
+ * permission to proceed: `isInside` with a `grantRoot`, the passwd-less marker branch, and loop-resolver's `--phase-dir`
  * cross-check (#4030, "this input names that directory"). The marker branch:
  *
  *     if (marker && sameDirectory(marker, osMod.homedir())) return;   // allows
@@ -442,7 +442,7 @@ function derivesFromSandboxedHome(
   // destination. Reported in review of #3725 as the one leaking cell of a
   // six-row truth table.
   if (isInside(passwdHome, eff)) return false;
-  return isInside(dest, eff);
+  return isInside(dest, eff, effectiveHome);
 }
 
 /**

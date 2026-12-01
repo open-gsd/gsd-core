@@ -3728,6 +3728,23 @@ describe('#3712 in-process home confinement', () => {
         escapingKinds(path.join(outside, '.agents')), deps), (err) => testHomeGuard.isTestHomeGuardRefusal(err));
     });
 
+    test('sandbox containment: with ino 0 another directory of the sandbox volume does not exempt a real-home write', (t) => {
+      const realHome = createTempDir('gsd-4030-ino0-real-');
+      const sandbox = createTempDir('gsd-4030-ino0-sandbox-');
+      t.after(() => { cleanup(realHome); cleanup(sandbox); });
+      const mounted = path.join(realHome, 'mounted');
+      fs.mkdirSync(mounted);
+      const real = fs.statSync;
+      // `sandbox` and `mounted` sit on one ino-0 volume (dev 2), everything else on dev 1.
+      const volume = new Set([sandbox, mounted]);
+      t.mock.method(fs, 'statSync', (p, o) => Object.assign(Object.create(real(p, o)),
+        { ino: 0n, dev: volume.has(path.resolve(String(p))) ? 2n : 1n }));
+      assert.throws(() => testHomeGuard.assertTestHomeSandboxed('installRuntimeArtifacts', 'codex',
+        escapingKinds(path.join(mounted, '.agents')),
+        { os: { homedir: () => sandbox, userInfo: () => ({ homedir: realHome }) }, env: underTest }),
+      (err) => testHomeGuard.isTestHomeGuardRefusal(err));
+    });
+
     // Review of #3725, Major 2, raised as a question rather than a finding: on
     // Windows Node derives st_dev/st_ino from BY_HANDLE_FILE_INFORMATION, and the
     // uniqueness guarantees are weaker than POSIX. If dev collapsed to a per-volume
