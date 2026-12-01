@@ -24,6 +24,7 @@ afterEach(() => { while (dirs.length > 0) cleanup(dirs.pop()); });
 const rulesOf = (found) => found.map((v) => v.rule).sort();
 
 test('the line-continuation join has one owner, the lifecycle-writes lint', () => {
+  assert.strictEqual(typeof guard.joinContinuations, 'function');
   assert.strictEqual(guard.joinContinuations, require('../scripts/lint-verify-lifecycle-writes.cjs').joinContinuations);
 });
 
