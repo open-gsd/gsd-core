@@ -1849,7 +1849,7 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
 //
 // #4030 moved this out of init.cts and exported it, because `loop render-hooks
 // --phase` resolves through the SAME guard `init.*` uses rather than the bare
-// findPhaseInternal it wraps. Two callers now depend on these three behaviours.
+// findPhaseInternal it wraps. Two callers now depend on these behaviours.
 
 describe('guardedFindPhase (#4030)', () => {
   let tmpDir;
