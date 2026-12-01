@@ -19,7 +19,7 @@ describe('[4030] positional-token extractor under a real bash, because the bind 
     wide.map((n) => `--ws=${n}`),
     fc.constantFrom('--gaps-only', '--interactive', '--tdd', '--mvp', '--auto'),
     fc.integer({ min: 2, max: 5 }).map((n) => `--batch ${n}`),
-    fc.constantFrom('--force-mvp-gate "needed now"', '--force-mvp-gate="5 rows"'),
+    fc.constantFrom('--force-mvp-gate "needed now"', '--force-mvp-gate="5 rows"', "--force-mvp-gate 'skip 5 now'", "--force-mvp-gate='5 rows'"),
   );
   // One --batch per list: ARGS_BIND drops one size, as one command line carries one --batch.
   const flags = fc.array(flag, { maxLength: 3 }).filter((list) => list.filter((f) => f.startsWith('--batch')).length < 2);
@@ -43,6 +43,7 @@ describe('[4030] positional-token extractor under a real bash, because the bind 
     ), { numRuns: 25 });
     assert.strictEqual(run('--batch 3 05'), '05');
     assert.strictEqual(run('--force-mvp-gate "skip it" 05'), '05');
+    assert.strictEqual(run("--force-mvp-gate 'skip it' 05"), '05');
     // a lone number after --batch still names the phase
     assert.strictEqual(run('--batch 2'), '2');
     // flag guard: flags only, or nothing, give the empty string

@@ -409,3 +409,25 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     assert.deepStrictEqual(phaseSites.scanSiteFences(fixture(t, {}), [], { [key]: 'x' }).map((r) => r.code), ['PIN_STALE']);
   });
 });
+
+describe('[4030] mode probes read the workstream their renders read', () => {
+  // A probe that gates a hook dispatch must follow --ws, as the phase-scoped render beside it does.
+  const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{PHASE_NUMBER\}"/;
+  test('each shipped probe derives GSD_WS in its fence and passes it', () => {
+    const dir = path.join(__dirname, '..', 'gsd-core', 'workflows');
+    const probes = [];
+    for (const rel of fs.readdirSync(dir, { recursive: true }).filter((r) => r.endsWith('.md'))) {
+      const lines = splitLines(fs.readFileSync(path.join(dir, rel), 'utf8'));
+      for (const f of phaseSites.fences(lines).filter((b) => b.bash)) {
+        const own = lines.slice(f.from, f.to).map((l) => l.trim());
+        own.forEach((line, i) => {
+          if (!PROBE_RE.test(line)) return;
+          probes.push(`${rel.split(path.sep).join('/')}:${f.from + i + 1}`);
+          assert.ok(line.includes(phaseSites.WS_EXPANSION), `${probes.at(-1)} passes no --ws`);
+          assert.ok(own.slice(0, i).includes(phaseSites.GSD_WS_LINE), `${probes.at(-1)} derives no GSD_WS before the probe`);
+        });
+      }
+    }
+    assert.strictEqual(probes.length, 4, `probes found: ${probes.join(', ')}`);
+  });
+});
