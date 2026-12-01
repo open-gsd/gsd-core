@@ -1820,7 +1820,7 @@ Control whether fast_mode is propagated to agent invocations. Only accepts real 
 
 `node gsd-tools.cjs resolve-execution <agent-type> [--effort <level>] [--fast-mode <true|false>] [--attempt <n>]` returns the resolved model, profile, effort and fast-mode for an agent. `effort_requested` is the level asked for before any clamp, `effort_rendered` is what shipped, `effort_clamped` is `true` only when they differ (with `effort_clamp_reason`), and `fast_mode_supported` reports per-agent fast_mode propagation. The flags and the full field list are in [CLI Tools](CLI-TOOLS.md#execution-settings).
 
-`--attempt <n>`, optionally with `--failure-class`, writes the escalation record `.gsd/model-escalation-<agent>.json` in the project, git-ignored through `.gsd/.gitignore`, when the model escalates past the baseline family. Only `gsd-executor`, `gsd-verifier`, `gsd-plan-checker` and `gsd-planner` write it, only where `hooks.agent_model_guard` applies (guard not `false`, a runtime with native tier aliases), and only when the project root is the session's working directory. See `hooks.agent_model_guard` in the config table above.
+`--attempt <n>`, optionally with `--failure-class`, writes the escalation record `.gsd/model-escalation-<agent>.json` in the project, git-ignored through `.gsd/.gitignore`, when the model escalates past the baseline family. Only `gsd-executor`, `gsd-verifier`, `gsd-plan-checker` and `gsd-planner` write it, only where `hooks.agent_model_guard` applies (guard not `false`, a runtime with native tier aliases), and only when the named project (`--project-dir`/`--cwd`, else the working directory's) resolves to the same project root as the session's working directory. See `hooks.agent_model_guard` in the config table above.
 
 ---
 
