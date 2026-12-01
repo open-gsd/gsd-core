@@ -1747,6 +1747,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const unusable = require('../gsd-core/bin/lib/unusable-input.cjs');
     const session = path.basename(base);
     const file = carryFile(t, session);
+    t.after(() => cleanup(file));
     const text = (body) => () => fs.writeFileSync(file, body);
     for (const [label, plant, now, names, warnings] of [
       ['absent is silent', () => cleanup(file), T, null, 0],
@@ -1761,6 +1762,16 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
       unusable._resetUnusableInputWarningsForTests();
       assert.deepEqual([peekInitWorkstream(base, session, now), unusable._unusableInputEmissionCountForTests()], [names, warnings], label);
     }
+  });
+
+  test('the sweep leaves a carry writer\'s temp file alone (#5328)', (t) => {
+    const file = carryFile(t, path.basename(base));
+    const temp = `${file}.tmp.1.0123456789ab`;
+    t.after(() => cleanup(temp));
+    fs.writeFileSync(file, '');
+    fs.writeFileSync(temp, '');
+    recordInitWorkstream(base, 's2', 'gamma', T);
+    assert.deepEqual([fs.existsSync(file), fs.existsSync(temp)], [false, true], 'the empty carry goes, the temp stays');
   });
 
   test('a record prunes expired carries, keeps fresh ones and leaves non-carry files alone', () => {

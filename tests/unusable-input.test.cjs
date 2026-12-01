@@ -561,6 +561,14 @@ describe('hostile input', () => {
     assert.strictEqual(genuine, 1, 'a crafted path must not suppress a real report');
   });
 
+  test('the diagnostic line carries no control or format character of the path (#5328)', (t) => {
+    _resetUnusableInputWarningsForTests();
+    const write = t.mock.method(process.stderr, 'write', () => true);
+    warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: '/u/c1\u009b31m‮.json' });
+    write.mock.restore();
+    assert.deepEqual(write.mock.calls.map((c) => /[\p{Cc}\p{Cf}]/u.test(c.arguments[0].replace(/\n$/, ''))), [false]);
+  });
+
   test('control characters are stripped from the source before it is used', () => {
     // Asserted on the sanitizer's RETURN VALUE, not by capturing what reached stderr.
     // Scraping the rendered stream and regex-testing it is the shape CONTRIBUTING.md bans

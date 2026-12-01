@@ -24,6 +24,8 @@
  */
 
 import crypto from 'node:crypto';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
+import configFileReadMod = require('./config-file-read.cjs');
 
 // ─── Reason vocabulary ────────────────────────────────────────────────────────
 
@@ -123,7 +125,7 @@ const REASON_PROSE: Readonly<Record<UnusableReason, string>> = Object.freeze({
   [UNUSABLE_REASON.ESCALATION_RECORD_UNUSABLE]:
     'the model-escalation record exists but cannot be used; the Agent model guard ignores it',
   [UNUSABLE_REASON.WORKSTREAM_CARRY_UNUSABLE]:
-    'the init --ws workstream carry exists but cannot be read in full; with no readable entry the Agent model guard allows the dispatch',
+    'the init --ws workstream carry exists but cannot be read in full',
 });
 
 // ─── Dedup state ──────────────────────────────────────────────────────────────
@@ -202,7 +204,7 @@ function sourceKey(source?: string, content?: string): string {
 
 /** Human-facing name for the offending input, derived from the same key. */
 function displaySource(key: string): string {
-  return key.startsWith('p\u0000') ? key.slice(2) : `<unnamed:${key.slice(2)}>`;
+  return key.startsWith('p\u0000') ? configFileReadMod.printablePath(key.slice(2)) : `<unnamed:${key.slice(2)}>`;
 }
 
 // ─── Emission ─────────────────────────────────────────────────────────────────

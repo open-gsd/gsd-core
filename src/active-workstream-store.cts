@@ -522,7 +522,7 @@ function applyResolvedWorkstreamEnv(
 
 // #5328: the workstreams an `init --ws` of `session` used, kept session-scoped beside the pointer files as lines of
 // "<name> <written at, ms>" (names, never models) so the Agent model guard compares against what `init` reported.
-// A carry that cannot be read as one, or with an entry older than INIT_WORKSTREAM_MAX_AGE_MS, cannot establish the workstream (the guard allows);
+// A carry with no readable entry, a future-dated one or one older than INIT_WORKSTREAM_MAX_AGE_MS cannot establish the workstream (the guard allows);
 // `init` prunes a file with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS. No session id: nothing is kept.
 /** Key prefix of an `init --ws` carry file: the writer and the sweep share it. */
 const INIT_WORKSTREAM_KEY_PREFIX = 'init-ws-';
@@ -589,7 +589,7 @@ function pruneInitWorkstreams(cwd: string, now: number): void {
   try {
     const { dirPath } = getSessionScopedWorkstreamFile(cwd, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
     for (const f of fs.readdirSync(dirPath)) {
-      if (!f.startsWith(INIT_WORKSTREAM_KEY_PREFIX)) continue;
+      if (!f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) || f.includes('.tmp.')) continue; // a writer's temp (openExclusiveTempSync) is no carry
       const file = path.join(dirPath, f);
       try {
         if (!readCarry(file)?.some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
@@ -620,7 +620,7 @@ function recordInitWorkstream(cwd: string, session: string | undefined, name: st
   }
 }
 
-/** The workstream names `session` recorded, oldest first; null when nothing is at the carry path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or oversized file, no parseable entry, or any entry older than INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream cannot be established). */
+/** The workstream names `session` recorded, oldest first; null when nothing is at the carry path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or oversized file, no parseable entry, a future-dated entry, or any entry older than INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream cannot be established). */
 function peekInitWorkstream(cwd: string, session: string | undefined, now: number): string[] | null {
   const key = initWorkstreamKey(session);
   const scoped = key ? getSessionScopedWorkstreamFile(cwd, key) : null;
