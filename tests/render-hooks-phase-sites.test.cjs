@@ -410,14 +410,21 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
   });
 
   test('PROBE_WS, PROBE_DERIVE, PROBE_COUNT: a mode probe passes --ws, derives GSD_WS before it and is counted', (t) => {
-    const cap = (tail) => `X=$(gsd_run loop render-hooks execute:wave:pre --active-cap tdd ${tail})`;
-    const mvp = `M=$(gsd_run query phase.mvp-mode "\${PHASE_NUMBER}" ${WS})`;
-    const scan = (text, count = 1) => phaseSites.scanModeProbes(fixture(t, { [F]: text }), count).map((r) => r.code);
-    assert.deepStrictEqual(scan(fence(ws, cap(WS))), []);
-    assert.deepStrictEqual(scan(fence(ws, mvp)), []);
-    assert.deepStrictEqual(scan(fence(ws, cap(''))), ['PROBE_WS']);
-    assert.deepStrictEqual(scan(fence(cap(WS), ws)), ['PROBE_DERIVE']);
-    assert.deepStrictEqual(scan(`${fence(ws)}${raw(cap(WS))}`), ['PROBE_DERIVE'], 'the derive sits in another fence');
-    for (const count of [0, 2]) assert.deepStrictEqual(scan(fence(ws, cap(WS)), count), ['PROBE_COUNT']);
+    // Fixture provenance (CONTRIBUTING.md): the mode-resolution fence of gsd-core/workflows/execute-phase.md as
+    // shipped, copied byte for byte; it holds one probe of each kind. The mutators below are generic.
+    const shipped = splitLines(fs.readFileSync(path.join(__dirname, 'fixtures', 'render-hooks-phase-sites', 'execute-probe-fence.sh'), 'utf8')).filter((l) => l !== '');
+    const scan = (text, count = 2, file = F) => phaseSites.scanModeProbes(fixture(t, { [file]: text }), count).map((r) => r.code);
+    const derive = shipped.filter((l) => l.startsWith('GSD_WS='));
+    const rest = shipped.filter((l) => !derive.includes(l));
+    const noWs = shipped.map((l) => (l.includes('_MODE=$(') ? l.replace(` ${WS}`, '') : l));
+    assert.deepStrictEqual(scan(raw(...shipped)), []);
+    assert.deepStrictEqual(scan(raw(...noWs)), ['PROBE_WS', 'PROBE_WS']);
+    // verify-work.md spells the phase in lower case
+    assert.deepStrictEqual(scan(raw(...noWs.map((l) => l.replace('${PHASE_NUMBER}', '${phase_number}')))), ['PROBE_WS', 'PROBE_WS']);
+    assert.deepStrictEqual(scan(raw(...rest, ...derive)), ['PROBE_DERIVE', 'PROBE_DERIVE']);
+    assert.deepStrictEqual(scan(`${raw(...derive)}${raw(...rest)}`), ['PROBE_DERIVE', 'PROBE_DERIVE'], 'the derive sits in another fence');
+    // every prompt root is scanned
+    assert.deepStrictEqual(scan(raw(...noWs), 2, 'commands/gsd/x.md'), ['PROBE_WS', 'PROBE_WS']);
+    for (const count of [1, 3]) assert.deepStrictEqual(scan(raw(...shipped), count), ['PROBE_COUNT']);
   });
 });

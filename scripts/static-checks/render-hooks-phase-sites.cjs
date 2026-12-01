@@ -340,16 +340,15 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
 }
 
 // A probe that gates a hook dispatch follows --ws, as the phase-scoped render beside it does.
-const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{PHASE_NUMBER\}"/;
-const PROBE_COUNT = 4;
+const PROBE_RE = /--active-cap [a-z]+|query phase\.mvp-mode "\$\{(?:PHASE_NUMBER|phase_number)\}"/;
+const PROBE_COUNT = 5;
 
-// Scan 5: each mode probe of a workflow bash fence derives GSD_WS before it and passes it. The pinned
+// Scan 5: each mode probe of a prompt-layer bash fence derives GSD_WS before it and passes it. The pinned
 // count reports a probe that PROBE_RE no longer matches.
 function scanModeProbes(root, count = PROBE_COUNT) {
-  const dir = 'gsd-core/workflows';
   const violations = [];
   let found = 0;
-  for (const file of markdownFiles(root, dir)) {
+  for (const file of PROMPT_ROOTS.flatMap((d) => markdownFiles(root, d))) {
     const lines = splitLines(readRel(root, file));
     for (const f of fences(lines).filter((b) => b.bash)) {
       const own = lines.slice(f.from, f.to).map((l) => l.trim());
@@ -363,6 +362,7 @@ function scanModeProbes(root, count = PROBE_COUNT) {
       });
     }
   }
+  const dir = PROMPT_ROOTS.join(', ');
   if (found !== count) violations.push(row(dir, 0, 'PROBE_COUNT', `${dir}: expected ${count} mode probe(s), found ${found} — update PROBE_COUNT if the number genuinely changed`));
   return violations;
 }
