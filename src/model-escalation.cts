@@ -41,10 +41,13 @@ export { sanitizeModelForMessage };
  * The stderr lines of the two guard warnings, formatted here (the one owner). Every interpolated value is
  * filtered on the way in, as in the hook's reason.
  */
-export const formatNotWritten = (reason: string, model: string): string =>
-  `gsd: model-escalation record not written: ${configFileReadMod.printablePath(reason)}; under hooks.agent_model_guard "deny" the guard blocks ${sanitizeModelForMessage(model)}`;
-export const formatNotRecorded = (ws: string, reason?: string): string =>
-  `gsd: --ws ${configFileReadMod.printablePath(ws)} not recorded for the Agent model guard${reason === undefined ? '' : `: ${configFileReadMod.printablePath(reason)}`}`;
+export function formatNotWritten(reason: string, model: string): string {
+  return `gsd: model-escalation record not written: ${configFileReadMod.printablePath(reason)}; under hooks.agent_model_guard "deny" the guard blocks ${sanitizeModelForMessage(model)}`;
+}
+
+export function formatNotRecorded(ws: string, reason?: string): string {
+  return `gsd: --ws ${configFileReadMod.printablePath(ws)} not recorded for the Agent model guard${reason === undefined ? '' : `: ${configFileReadMod.printablePath(reason)}`}`;
+}
 
 /** The agent types the guard checks; also the only ones an escalation record is written for. */
 export const GUARDED_AGENT_TYPES: ReadonlySet<string> = new Set(['gsd-executor', 'gsd-verifier', 'gsd-plan-checker', 'gsd-planner']);
@@ -55,8 +58,9 @@ export interface EscalationRecord {
   session?: string;
 }
 
-export const escalationFile = (root: string, agentType: string): string =>
-  path.join(root, '.gsd', `model-escalation-${agentType}.json`);
+export function escalationFile(root: string, agentType: string): string {
+  return path.join(root, '.gsd', `model-escalation-${agentType}.json`);
+}
 
 /** The root a record for `cwd` lives at: guardRecordRoot, which hooks/lib/isolation-sentinel.js resolveSentinelRoot also asks, raw `cwd` on a resolution error. */
 export function escalationRoot(cwd: string): string {

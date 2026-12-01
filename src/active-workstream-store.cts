@@ -556,9 +556,14 @@ function parseInitWorkstream(lines: string[]): InitWorkstreamEntry[] {
   });
 }
 
-const withinAge = (at: number, now: number, limit: number): boolean => now - at >= 0 && now - at < limit;
+function withinAge(at: number, now: number, limit: number): boolean {
+  return now - at >= 0 && now - at < limit;
+}
+
 /** Retention has no lower bound, unlike withinAge: the peek reads a future-dated entry as lapsed, and the file must stay for it to do so. */
-const retained = (at: number, now: number): boolean => now - at < INIT_WORKSTREAM_PRUNE_AGE_MS;
+function retained(at: number, now: number): boolean {
+  return now - at < INIT_WORKSTREAM_PRUNE_AGE_MS;
+}
 
 /**
  * The carry's readable entries, or null when nothing is at `file`. A link, a non-regular or unreadable file and one longer
@@ -598,7 +603,7 @@ function pruneInitWorkstreams(cwd: string, now: number): void {
   } catch { /* pruning is cleanup only */ }
 }
 
-/** Records `name` for `session` at `now` beside the session's other entries (those older than INIT_WORKSTREAM_PRUNE_AGE_MS go; an expired one stays, so a lapse remains visible); sweeps this project's old carries first; false when nothing was recorded (no session id, an invalid name, or one longer than INIT_WORKSTREAM_NAME_MAX_BYTES). */
+/** Records `name` for `session` at `now` beside the session's other entries (those older than INIT_WORKSTREAM_PRUNE_AGE_MS go; an expired one stays, so a lapse remains visible); sweeps this project's old carries first; false when nothing was recorded (no session id, an invalid name, one longer than INIT_WORKSTREAM_NAME_MAX_BYTES, or a carry lock that cannot be taken). */
 function recordInitWorkstream(cwd: string, session: string | undefined, name: string, now: number): boolean {
   pruneInitWorkstreams(cwd, now); // before any early return: an init without a session id still sweeps
   const key = initWorkstreamKey(session);
