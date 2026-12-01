@@ -1504,6 +1504,15 @@ function contextOf(result) {
   return context;
 }
 
+// Creating a directory symlink on Windows needs elevation or Developer Mode (tests/capability-consent.test.cjs).
+const symlinkSkip = process.platform === 'win32' ? 'directory symlinks require elevation on Windows' : false;
+
+// RULESET.TESTS.diagnostics: assert the phaseEchoed shape, with the output, before a test indexes it.
+const atLeast = (list, min, shown) => {
+  assert.ok(Array.isArray(list) && list.length >= min, `expected at least ${min} phaseEchoed value(s): ${shown.slice(0, 200)}`);
+  return list;
+};
+
 describe('cmdLoopRenderHooks --phase (#4030)', () => {
   test('[happy] --phase matching exactly one directory adds context:{phase,phaseDir}', (t) => {
     const dir = makePhaseProject('05-widgets');
@@ -1748,15 +1757,10 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.strictEqual(result.exitCode, 0, 'stderr: ' + result.stderr);
     const { phaseDir } = contextOf(result);
     assert.strictEqual(phaseDir, '.planning/phases/05-widgets');
-    assert.ok(!path.isAbsolute(phaseDir), 'phaseDir must never be absolute');
-    assert.ok(!phaseDir.includes('..'), 'phaseDir must never contain a parent-dir segment');
   });
 
-  // Skipped on Windows: creating a DIRECTORY symlink needs elevation or
-  // Developer Mode there, so setup would throw EPERM before the assertion runs.
-  // Same guard the sibling symlink tests use (tests/capability-consent.test.cjs).
   test('[negative] the phase locator skips a symlinked child directory, so it is not resolved into context', {
-    skip: process.platform === 'win32' ? 'directory symlinks require elevation on Windows' : false,
+    skip: symlinkSkip,
   }, (t) => {
     const dir = makePhaseProject('05-widgets');
     const outside = createTempDir('loop-phase-outside-');
@@ -1953,19 +1957,25 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const fx = makeThirdPartyStepFixture(PHASE_SCOPED_POINTS);
     t.after(() => { cleanup(fx.home); cleanup(fx.project); });
     fs.mkdirSync(path.join(fx.project, '.planning', 'phases', '02-beta'));
-    let seen = 0;
+    const seen = [];
     for (const [file, point] of phaseSites.SITES) {
       const lines = splitLines(fs.readFileSync(path.join(ROOT, file), 'utf8'));
       for (const { idx } of phaseSites.callSites(lines, point)) {
         const b = phaseSites.phaseVarBinding(lines, idx, 'PHASE_NUMBER');
         if (!lines[b.line]?.includes('$CALLER_PHASE')) continue;
-        seen++;
+        seen.push(`${file} :: ${point}`);
         const caller = phaseSites.CALLER_PHASE_LINE.replace('{phase_number}', '02');
         const bound = boundPhase(fx, file, lines[b.line].trim(), '', caller);
         assert.strictEqual(bound, '02', `${file}:${b.line + 1}: no argument must bind the caller's phase`);
       }
     }
-    assert.ok(seen > 0, 'no call site binds the caller phase');
+    assert.deepStrictEqual(seen, [
+      'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md :: execute:post',
+      'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md :: execute:post',
+      'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md :: verify:post',
+      'gsd-core/workflows/secure-phase.md :: verify:post',
+      'gsd-core/workflows/validate-phase.md :: verify:post',
+    ], 'every call site that can run with no phase argument binds the phase of the caller');
   });
 
   // The in-context phase-token check the contract tells the agent to make, between ^ and $.
@@ -2218,7 +2228,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
 
   // The comparison is filesystem identity (dev+ino), not pathname equality: a symlink spelling of the same
   // directory matches. Positive control: a symlink to ANOTHER phase directory is a DIR_MISMATCH.
-  test('[bva] --phase-dir given as a symlink to the same directory matches; to another directory it does not', { skip: process.platform === 'win32' && 'symlinks need privileges on Windows' }, (t) => {
+  test('[bva] --phase-dir given as a symlink to the same directory matches; to another directory it does not', { skip: symlinkSkip }, (t) => {
     const dir = makePhaseProject('05-widgets', '06-gadgets');
     t.after(() => cleanup(dir));
     fs.symlinkSync(path.join(dir, '.planning', 'phases', '05-widgets'), path.join(dir, 'same-link'), 'dir');
@@ -2467,9 +2477,8 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       t.after(() => cleanup(dir));
       const env = renderEnvelope(dir, 'plan:pre', ['--phase', '05']);
       assert.strictEqual(env.phaseDrop, PHASE_DROP.AMBIGUOUS);
-      assert.ok(Array.isArray(env.phaseEchoed), `envelope has no phaseEchoed array: ${JSON.stringify(env).slice(0, 200)}`);
       // phaseEchoed leads with the --phase token; the candidates follow, at most 5.
-      return { listed: env.phaseEchoed.length - 1, more: env.phaseMore };
+      return { listed: atLeast(env.phaseEchoed, 1, JSON.stringify(env)).length - 1, more: env.phaseMore };
     };
     assert.deepStrictEqual(echoedMore(4), { listed: 4, more: undefined });
     assert.deepStrictEqual(echoedMore(5), { listed: 5, more: undefined });
@@ -2480,7 +2489,6 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
 
 // #4030: confinement by realpath, same-directory by dev+ino, boundary rows.
 describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030)', () => {
-  const symlinkSkip = process.platform === 'win32' ? 'directory symlinks require elevation on Windows' : false;
   const mk = (t, ...names) => {
     const dir = makePhaseProject(...names);
     t.after(() => cleanup(dir));
@@ -2504,6 +2512,8 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
     assert.ok(!Object.prototype.hasOwnProperty.call(env, 'context'));
     assert.ok((env.warnings || []).length > 0);
     assert.strictEqual(dropOf(dir, { phase: '07' }), PHASE_DROP.ESCAPES_ROOT);
+    assert.ok(env.activeHooks.length > 0, 'the drop of the phase must not drop the hooks');
+    assert.deepStrictEqual(env.activeHooks, run(dir, []).activeHooks);
   });
 
   // ADR-4908: a `.planning` symlinked to a store outside the checkout is a supported layout;
@@ -2549,10 +2559,6 @@ describe('cmdLoopRenderHooks --phase confinement and --phase-dir identity (#4030
   // Every echoed value in a warning is a JSON string capped at 80 characters
   // with no control characters. Read them from the typed `phaseEchoed` field and
   // assert on length and code points, never on prose or raw stdout bytes.
-  const atLeast = (list, min, shown) => {
-    assert.ok(Array.isArray(list) && list.length >= min, `expected at least ${min} phaseEchoed value(s): ${shown.slice(0, 200)}`);
-    return list;
-  };
   const echoed = (out, min = 1) => atLeast(JSON.parse(out.trim()).phaseEchoed, min, out)
     .map((v) => v.slice(1, -1)); // the escaped form as printed, never decoded back
   // The error codes a filesystem uses to refuse a directory name; any other setup error fails the test.
