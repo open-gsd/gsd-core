@@ -1987,7 +1987,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   // Run the handler line the projected dispatch contract builds from an envelope: pick the table row,
   // check the phase value in-context (as the contract tells the agent), fill the template under the row's
   // comment, and run it with bash against a recording gsd_run (a synthetic third-party handler).
-  function runHandler(dispatchMd, envelope, hook, phaseNumber) {
+  function runHandler(dispatchMd, envelope, hook, phaseNumber, hostEnv = {}) {
     const rows = dispatchTable(dispatchMd);
     const row = envelope.context ? rows.find((x) => x.env.startsWith('`context` present'))
       : envelope.phaseDrop ? rows.find((x) => x.codes.includes(envelope.phaseDrop))
@@ -2008,7 +2008,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const recDir = createTempDir('loop-handler-rec-');
     try {
       const rec = path.join(recDir, 'argv');
-      const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@" > "$REC"; }\n${filled}`], { interpreter: 'bash', env: isolatedEnv({ home: recDir, override: { REC: rec } }), timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@" > "$REC"; }\n${filled}`], { interpreter: 'bash', env: isolatedEnv({ home: recDir, override: { ...hostEnv, REC: rec } }), timeoutMs: PROBE_TIMEOUT_MS });
       assert.strictEqual(r.exitCode, 0, `handler line failed: ${r.stderr}`);
       return splitLines(fs.readFileSync(rec, 'utf8')).filter((l, i, all) => i < all.length - 1 || l !== '');
     } finally { cleanup(recDir); }
@@ -2307,6 +2307,14 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       );
     });
   }
+
+  test('every ref.command handler template forwards the host workstream', () => {
+    const run = (envelope, phaseNumber) => runHandler(
+      dispatchMdOnce(), envelope, { ref: { command: 'phase probe' } }, phaseNumber, { GSD_WS: '--ws feat' });
+    assert.deepStrictEqual(run({ context: { phase: '02' } }), ['phase', 'probe', '--phase', '02', '--ws=feat', '--raw']);
+    assert.deepStrictEqual(run({}, '07'), ['phase', 'probe', '--phase', '07', '--ws=feat', '--raw']);
+    assert.deepStrictEqual(run({}), ['phase', 'probe', '--ws=feat', '--raw']);
+  });
 
   test('[phaseDrop] envelope carries phaseDrop for a dropped token', (t) => {
     const dir = makePhaseProject('01-alpha', '02-beta');

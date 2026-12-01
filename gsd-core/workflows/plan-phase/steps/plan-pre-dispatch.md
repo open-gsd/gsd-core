@@ -42,7 +42,7 @@ For each remaining active entry where `kind == "step"` (exactly one of `ref.skil
 
   ```bash
   # shellcheck disable=SC2086 # the validated command is a family and subcommand: splitting it into two words is intended
-  gsd_run ${ref.command} --phase "${context.phase}" --raw
+  gsd_run ${ref.command} --phase "${context.phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw
   ```
 
   Phase argument: that table decides. With no `context`, take the table row for the envelope's `phaseDrop`: that row gives `--phase "${PHASE_NUMBER}"` or no `--phase` at all.
