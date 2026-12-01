@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-// The helper pins the seed (42) and numRuns (200) of every fc.assert in this file.
+// The helper sets the default seed (42) and numRuns (200); an assert may lower numRuns.
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { cleanup, createTempDir, createTempProject, runGsdToolsCaptured } = require('./helpers.cjs');
