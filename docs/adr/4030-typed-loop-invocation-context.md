@@ -142,9 +142,9 @@ diverges from it whenever one phase plans/verifies while another executes.
   `{"ref":{"skill":"validate-phase"}}`, dispatched through `verify-work.md`'s
   generic `kind == "step"` loop (no bespoke phase-filling there, unlike
   `plan-phase.md`). `gsd-validate-phase`'s own argument contract —
-  `argument-hint: "[phase number]", "Phase: $ARGUMENTS — optional, defaults
-  to last completed phase"` — silently falls back to artifact-order inference
-  exactly like the originating issue describes, precisely because the
+  `argument-hint: "[phase number]"` and "Phase: the `<arguments>` block —
+  optional, defaults to last completed phase." — silently falls back to
+  artifact-order inference exactly like the originating issue describes, precisely because the
   generic dispatch path gave it nothing else to use. `plan-phase.md`'s
   `plan:pre`/`plan:post`
   points are the exception, not the rule: its own "Generic step hook
