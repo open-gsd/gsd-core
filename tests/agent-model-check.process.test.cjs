@@ -43,7 +43,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     assert.equal(warned('sess-x'), false);
     assert.equal(warned('sess-y'), true);
     succeeded(escalate(project, { ...PINNED, CLAUDE_CODE_SESSION_ID: '' }));
-    assert.equal(warned('sess-x'), false, 'a session-less record is honoured');
+    assert.equal(warned('sess-y'), false, 'a session-less record is honoured');
     assert.equal(warned(undefined), false);
   });
 
@@ -56,7 +56,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     const refused = hook();
     assert.equal(refused.status, 0, refused.stderr);
     const out = parsedObject(refused.stdout);
-    assert.equal(out.hookSpecificOutput.hookEventName, 'PreToolUse', 'the hook warns');
+    assert.equal(out.hookSpecificOutput?.hookEventName, 'PreToolUse', `the hook warns: ${refused.stdout}`);
     fs.unlinkSync(escalationFile(project, 'gsd-executor'));
     plantEscalation(project, 'gsd-executor', { model: 'opus', written_at: PIN });
     const honoured = hook();
@@ -104,8 +104,8 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     writeConfig(project, JSON.stringify(ISSUE_CONFIG));
     const warned = hook();
     assert.equal(warned.status, 0, warned.stderr);
-    assert.equal(parsedObject(warned.stdout).hookSpecificOutput.hookEventName, 'PreToolUse',
-      'positive control: a regular config warns');
+    assert.equal(parsedObject(warned.stdout).hookSpecificOutput?.hookEventName, 'PreToolUse',
+      `positive control: a regular config warns: ${warned.stdout}`);
   });
 
   test('both .gsd/.gitignore writers: git ignores the dispatch sentinel and the escalation record whichever writes first', (t) => {
