@@ -213,7 +213,7 @@ function firstMissing(own, need) {
 // no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
 // are pinned in SRC_CROSS_FENCE. `sed` and a scalar `read` behave the same in bash and zsh.
 const ARGS_BIND = [
-  'read -r _p _x <<<"$(sed -E \'s/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\\1/;s/(^|[[:space:]])-[^ ]*//g\' <<<"$GSD_ARGS")"; set -- "$_p"',
+  'read -r _p _x <<<"$(sed -E \'s/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\\1/;s/(^|[[:space:]])-[^ ]*//g\' <<<"$GSD_ARGS")"; set -- "$_p"',
 ];
 
 // Sites that pass the autonomous driver's own loop variable. It is never
