@@ -41,6 +41,11 @@ For each remaining active entry where `kind == "step"` (exactly one of `ref.skil
 - **`ref.command`** → validate it IN-CONTEXT before any shell use: the value must match `^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`. Check it yourself — never by pasting it into a shell command to be tested there. A value that fails is a malformed manifest: record a warning naming the `capId`, skip it, continue. Only a value that passed is run, and `context.phase` is checked against the token pattern of the table under `ref.command` in `gsd-core/references/loop-hook-dispatch.md` BEFORE it goes into the command:
 
   ```bash
+  IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+  $ARGUMENTS
+  GSD_ARGS_END
+  GSD_ARGS=${GSD_ARGS%$'\n'}
+  GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
   # shellcheck disable=SC2086 # the validated command is a family and subcommand: splitting it into two words is intended
   gsd_run ${ref.command} --phase "${context.phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw
   ```

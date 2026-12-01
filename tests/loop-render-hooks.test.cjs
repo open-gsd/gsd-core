@@ -2319,6 +2319,19 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     }
   });
 
+  test('the plan:pre handler fence derives its own workstream from the arguments', (t) => {
+    const lines = splitLines(fs.readFileSync(path.join(ROOT, 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md'), 'utf8')).map((l) => l.trim());
+    const call = lines.findIndex((l) => l.startsWith('gsd_run ${ref.command}'));
+    const filled = lines.slice(lines.lastIndexOf('```bash', call) + 1, call + 1).join('\n')
+      .replace('$ARGUMENTS', '2 --ws feat').replace('${ref.command}', 'phase probe').replace('${context.phase}', '02');
+    const recDir = createTempDir('loop-handler-fence-');
+    t.after(() => cleanup(recDir));
+    const rec = path.join(recDir, 'argv');
+    const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@" > "$REC"; }\n${filled}`], { interpreter: 'bash', env: isolatedEnv({ home: recDir, override: { REC: rec } }), timeoutMs: PROBE_TIMEOUT_MS });
+    assert.strictEqual(r.exitCode, 0, `handler fence failed: ${r.stderr}`);
+    assert.deepStrictEqual(splitLines(fs.readFileSync(rec, 'utf8')).filter((l) => l !== ''), ['phase', 'probe', '--phase', '02', '--ws=feat', '--raw']);
+  });
+
   test('[phaseDrop] envelope carries phaseDrop for a dropped token', (t) => {
     const dir = makePhaseProject('01-alpha', '02-beta');
     t.after(() => cleanup(dir));
