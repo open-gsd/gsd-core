@@ -91,6 +91,28 @@ test('readGuardMode: an unusable config is one stderr diagnostic, an absent one 
   assert.equal(unusable._unusableInputEmissionCountForTests(), 1);
 });
 
+test('readEscalation: an unusable record is one stderr diagnostic, an absent or expired one none (#5328)', (t) => {
+  const { readEscalation, escalationFile, MAX_READ_BYTES } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const unusable = require('../gsd-core/bin/lib/unusable-input.cjs');
+  const root = createTempDir('gsd-esc-record-');
+  t.after(() => cleanup(root));
+  const file = escalationFile(root, 'gsd-executor');
+  const expired = { model: 'opus', written_at: 0 };
+  const text = (body) => () => fs.writeFileSync(file, body);
+  const bad = ['{not json', 'null', '{}', '{"model":1,"written_at":0}', '{"model":"opus","written_at":"0"}',
+    '{"model":"opus","written_at":0,"session":1}', ' '.repeat(MAX_READ_BYTES + 1)];
+  for (const [label, plant, want, warnings] of [
+    ['absent is silent', () => fs.mkdirSync(path.dirname(file)), null, 0],
+    ['expired is silent', text(JSON.stringify(expired)), expired, 0],
+    ...bad.map((body) => [body.slice(0, 60), text(body), null, 1]),
+    ['a directory at the record path', () => { cleanup(file); fs.mkdirSync(file); }, null, 1],
+  ]) {
+    plant();
+    unusable._resetUnusableInputWarningsForTests();
+    assert.deepEqual([readEscalation(root, 'gsd-executor'), unusable._unusableInputEmissionCountForTests()], [want, warnings], label);
+  }
+});
+
 test('guardApplies: false when the guard is off, the root config is unreadable, or the runtime has no native tier aliases; true for warn and deny on claude', (t) => {
   const { guardApplies } = require('../gsd-core/bin/lib/model-escalation.cjs');
   setEnvForTest(t, { GSD_RUNTIME: undefined });

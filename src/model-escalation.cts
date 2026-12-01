@@ -137,17 +137,28 @@ export function writeEscalation(
   platformWriteSync(escalationFile(root, agentType), JSON.stringify(rec), { atomic: true });
 }
 
-/** Parsed record, or null when absent, a symlink, non-regular, oversized or unparseable. */
+/** The one shape test of a parsed record. */
+function isRecord(value: unknown): value is EscalationRecord {
+  const rec = value as Partial<EscalationRecord> | null | undefined;
+  return typeof rec?.model === 'string' && Number.isFinite(rec.written_at) && (rec.session === undefined || typeof rec.session === 'string');
+}
+
+/**
+ * Parsed record, or null when absent or unusable: a symlink, non-regular, unreadable, oversized, unparseable or another
+ * shape. An unusable one also reports through warnUnusableInput.
+ */
 export function readEscalation(root: string, agentType: string): EscalationRecord | null {
+  const file = escalationFile(root, agentType);
   // win32 has no O_NOFOLLOW: there the lstat alone refuses a link, and a swap after it needs repo write access, which forges a record anyway.
   try {
-    const file = escalationFile(root, agentType);
-    if (fs.lstatSync(file).isSymbolicLink()) return null;
-    const text = readBoundedRegularFile(file, 'utf-8', MAX_READ_BYTES, true);
-    return text === undefined ? null : JSON.parse(text) as EscalationRecord;
-  } catch {
-    return null;
-  }
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    const text = stat.isSymbolicLink() ? undefined : readBoundedRegularFile(file, 'utf-8', MAX_READ_BYTES, true);
+    const rec: unknown = text === undefined ? null : JSON.parse(text);
+    if (isRecord(rec)) return rec;
+  } catch { /* reported below */ }
+  unusableInputMod.warnUnusableInput({ reason: unusableInputMod.UNUSABLE_REASON.ESCALATION_RECORD_UNUSABLE, source: file });
+  return null;
 }
 
 /** Does `rec` legitimise `passedModel` now, for the dispatching `session` (undefined = unknown)? */
@@ -156,9 +167,9 @@ export function escalationAllows(
   passedModel: string,
   { now, session }: { now: number; session?: string },
 ): boolean {
-  if (!rec || typeof rec.model !== 'string' || !Number.isFinite(rec.written_at)) return false;
+  if (!isRecord(rec)) return false;
   const age = now - rec.written_at;
   if (!(age > -ESCALATION_SKEW_MS && age < ESCALATION_WINDOW_MS)) return false;
-  if (typeof rec.session === 'string' && session !== undefined && rec.session !== session) return false;
+  if (rec.session !== undefined && session !== undefined && rec.session !== session) return false;
   return modelFamily(rec.model) === modelFamily(passedModel);
 }

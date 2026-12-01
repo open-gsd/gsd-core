@@ -16,6 +16,8 @@ import crypto from 'node:crypto';
 // #5328: the shared hardened lock primitive serialises the carry's read-modify-write (recordInitWorkstream).
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
 import lockMod = require('./capability-lock.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
+import unusableInputMod = require('./unusable-input.cjs');
 import { splitLines } from './text-lines.cjs';
 import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir, readBoundedRegularFile } from './shell-command-projection.cjs';
 import {
@@ -547,8 +549,8 @@ const INIT_WORKSTREAM_MAX_BYTES = INIT_WORKSTREAM_MAX_ENTRIES * (INIT_WORKSTREAM
 
 interface InitWorkstreamEntry { name: string; at: number }
 
-function parseInitWorkstream(raw: string | null): InitWorkstreamEntry[] {
-  return splitLines(raw ?? '').flatMap((line) => {
+function parseInitWorkstream(lines: string[]): InitWorkstreamEntry[] {
+  return lines.flatMap((line) => {
     const [name, at] = line.trim().split(' ');
     return name && Number.isFinite(Number(at)) ? [{ name, at: Number(at) }] : [];
   });
@@ -558,9 +560,28 @@ const withinAge = (at: number, now: number, limit: number): boolean => now - at 
 /** Retention has no lower bound, unlike withinAge: the peek reads a future-dated entry as lapsed, and the file must stay for it to do so. */
 const retained = (at: number, now: number): boolean => now - at < INIT_WORKSTREAM_PRUNE_AGE_MS;
 
-/** The carry file's text, or null when it is missing, a link, not a regular file, unreadable or longer than INIT_WORKSTREAM_MAX_BYTES bytes: the bounded read (O_NONBLOCK, `fstat` on the opened descriptor, refusal on the size before any byte is read) is readBoundedRegularFile's, so a FIFO, a device or an oversized file planted at the path never blocks, streams or is loaded. */
-function readCarry(file: string): string | null {
-  return readBoundedRegularFile(file, 'utf-8', INIT_WORKSTREAM_MAX_BYTES, true) ?? null;
+/**
+ * The carry's readable entries, or null when nothing is at `file`. A link, a non-regular or unreadable file and one longer
+ * than INIT_WORKSTREAM_MAX_BYTES bytes read as no entry: the bounded read (O_NONBLOCK, `fstat` on the opened descriptor,
+ * refusal on the size before any byte is read) is readBoundedRegularFile's, so a FIFO, a device or an oversized file
+ * planted at the path never blocks, streams or is loaded. A file with no readable entry, or with a line that is none,
+ * also reports through warnUnusableInput.
+ */
+function readCarry(file: string): InitWorkstreamEntry[] | null {
+  let entries: InitWorkstreamEntry[] = [];
+  let lines: string[] = [];
+  try {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    // The type check refuses a link where O_NOFOLLOW is absent (Windows).
+    const text = stat.isFile() ? readBoundedRegularFile(file, 'utf-8', INIT_WORKSTREAM_MAX_BYTES, true) : undefined;
+    lines = splitLines(text ?? '').filter((line) => line.trim() !== '');
+    entries = parseInitWorkstream(lines);
+  } catch { /* reported below */ }
+  if (entries.length === 0 || entries.length < lines.length) {
+    unusableInputMod.warnUnusableInput({ reason: unusableInputMod.UNUSABLE_REASON.WORKSTREAM_CARRY_UNUSABLE, source: file });
+  }
+  return entries;
 }
 
 /** Removes this project's carry files with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort, one entry at a time). `init` calls it where the guard applies, so a session that never runs `init --ws` again still sweeps. */
@@ -571,7 +592,7 @@ function pruneInitWorkstreams(cwd: string, now: number): void {
       if (!f.startsWith(INIT_WORKSTREAM_KEY_PREFIX)) continue;
       const file = path.join(dirPath, f);
       try {
-        if (!parseInitWorkstream(readCarry(file)).some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
+        if (!readCarry(file)?.some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
       } catch { /* an entry that cannot be removed does not stop the sweep */ }
     }
   } catch { /* pruning is cleanup only */ }
@@ -590,7 +611,7 @@ function recordInitWorkstream(cwd: string, session: string | undefined, name: st
   const lock = lockMod.acquireLock(path.join(scoped.dirPath, `.lock-${key}`), { waitForFresh: true });
   if (!lock) return false;
   try {
-    const kept = parseInitWorkstream(readCarry(scoped.filePath)).filter((e) => e.name !== value && recordable(e.name) && retained(e.at, now));
+    const kept = (readCarry(scoped.filePath) ?? []).filter((e) => e.name !== value && recordable(e.name) && retained(e.at, now));
     kept.push({ name: value, at: now });
     adapter.write(kept.slice(-INIT_WORKSTREAM_MAX_ENTRIES).map((e) => `${e.name} ${e.at}`).join('\n'));
     return true;
@@ -603,10 +624,8 @@ function recordInitWorkstream(cwd: string, session: string | undefined, name: st
 function peekInitWorkstream(cwd: string, session: string | undefined, now: number): string[] | null {
   const key = initWorkstreamKey(session);
   const scoped = key ? getSessionScopedWorkstreamFile(cwd, key) : null;
-  const stat = scoped ? fs.lstatSync(scoped.filePath, { throwIfNoEntry: false }) : undefined;
-  if (!scoped || !stat) return null;
-  // The type check refuses a link where O_NOFOLLOW is absent (Windows).
-  const entries = stat.isFile() ? parseInitWorkstream(readCarry(scoped.filePath)) : [];
+  const entries = scoped ? readCarry(scoped.filePath) : null;
+  if (entries === null) return null;
   return entries.length > 0 && entries.every((e) => withinAge(e.at, now, INIT_WORKSTREAM_MAX_AGE_MS)) ? entries.map((e) => e.name) : [];
 }
 

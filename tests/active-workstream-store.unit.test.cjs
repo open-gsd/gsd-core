@@ -1626,9 +1626,11 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
     const read = projection.readBoundedRegularFile;
     let inner;
-    // The first read of the session's carry happens inside recordInitWorkstream's read-modify-write: a second record arriving there is the parallel `init --ws`.
+    // With a carry present, recordInitWorkstream reads it twice: its sweep, then its read-modify-write. A second record arriving at the second read is the parallel `init --ws`.
+    recordInitWorkstream(base, 's1', 'alpha', T);
+    let reads = 0;
     t.mock.method(projection, 'readBoundedRegularFile', (file, ...rest) => {
-      if (inner === undefined && file.endsWith(`${PREFIX}s1`)) inner = recordInitWorkstream(base, 's1', 'beta', T + 1);
+      if (file.endsWith(`${PREFIX}s1`) && ++reads === 2) inner = recordInitWorkstream(base, 's1', 'beta', T + 1);
       return read(file, ...rest);
     });
     assert.equal(recordInitWorkstream(base, 's1', 'alpha', T), true);
@@ -1739,6 +1741,26 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const session = path.basename(base);
     fs.writeFileSync(carryFile(t, session), 'garbage');
     assert.deepEqual(peekInitWorkstream(base, session, T), []);
+  });
+
+  test('an unusable carry is one stderr diagnostic, an absent or expired one none', (t) => {
+    const unusable = require('../gsd-core/bin/lib/unusable-input.cjs');
+    const session = path.basename(base);
+    const file = carryFile(t, session);
+    const text = (body) => () => fs.writeFileSync(file, body);
+    for (const [label, plant, now, names, warnings] of [
+      ['absent is silent', () => cleanup(file), T, null, 0],
+      ['expired is silent', text(`alpha ${T}\n`), T + W, [], 0],
+      ['empty', text(''), T, [], 1],
+      ['unparseable', text('garbage'), T, [], 1],
+      ['over the read cap', text(`alpha ${T}`.padEnd(B + 1, ' ')), T, [], 1],
+      ['one unparseable line', text(`alpha ${T}\ngarbage`), T, ['alpha'], 1],
+      ['a directory at the carry path', () => { cleanup(file); fs.mkdirSync(file); }, T, [], 1],
+    ]) {
+      plant();
+      unusable._resetUnusableInputWarningsForTests();
+      assert.deepEqual([peekInitWorkstream(base, session, now), unusable._unusableInputEmissionCountForTests()], [names, warnings], label);
+    }
   });
 
   test('a record prunes expired carries, keeps fresh ones and leaves non-carry files alone', () => {

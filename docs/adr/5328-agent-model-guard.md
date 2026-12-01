@@ -87,3 +87,11 @@ Written 2026-11-30 and amends the 2026-11-11 amendment. The first two items answ
 ## Amendment (2026-11-30): quota recovery renews the escalation record
 
 Written 2026-11-30, by decision of the PR author. A provider backoff of 10 minutes or more outlasts the record of Decision 3. The quota recovery step (`gsd-core/references/execute-phase-quota-recovery.md`) therefore runs its `resolve-execution` command again after the backoff sleep, before the re-dispatch. The re-run adds no marker and no carry mechanism, and Decision 3 holds unchanged. This permits that one sentence of workflow prose, an exception to "Workflow prose is out of this enhancement's scope" in the 2026-11-11 amendment.
+
+## Amendment (2026-12-01): unusable records and carries write a warning
+
+Written 2026-12-01. [ADR-1411](1411-resolution-provenance.md) requires that a present, unusable input differs from an absent one.
+
+- An escalation record that is present but unusable (a link, a non-regular, unreadable, oversized or unparseable file, or another shape) is still ignored. It now writes one stderr warning that names the file. A record with a `session` that is not a string is now ignored.
+- A carry that cannot be read in full still reads as before: with no readable line it reads as lapsed, and its readable lines count otherwise. It now writes one stderr warning that names the file, also when the sweep removes it or a record rewrites it.
+- An absent record or carry, and an expired one, write nothing.
