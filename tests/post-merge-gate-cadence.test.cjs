@@ -30,7 +30,7 @@ const EXECUTE_PHASE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md
 
 const STEP_A = '**Step A — Build gate:**';
 const STEP_B = '**Step B — Test gate:**';
-const SKIP_REASON = '(workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD is not a merge commit';
+const SKIP_REASON = '(workflow.post_merge_gate=on_merge): workflow.use_worktrees=false (serial mode) and HEAD^2 does not resolve';
 const BUILD_SKIP = `○ Post-merge build gate skipped ${SKIP_REASON}\n`;
 const TEST_SKIP = `○ Post-merge test gate skipped ${SKIP_REASON}\n`;
 
@@ -118,7 +118,7 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     assert.equal(fs.existsSync(path.join(tmpDir, '.git', 'gsd-handoff', 'wave-failures')), false, 'a skip records no wave failure');
   });
 
-  test('on_merge with use_worktrees false runs both gates when HEAD is a merge commit', () => {
+  test('on_merge with use_worktrees false runs both gates when HEAD^2 resolves', () => {
     writeWorkflowConfig(tmpDir, { post_merge_gate: 'on_merge', use_worktrees: false });
     mergeABranch(tmpDir);
     const r = runGate(tmpDir);
