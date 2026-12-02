@@ -2,8 +2,8 @@
 
 // The workflow side of the #5482 close backstop: `milestone complete --confirm` refuses on a blocking ship:pre gate, so
 // ship.md names the two gates the engine skips, complete-milestone.md previews the close and branches on the refusal reason,
-// and audit-milestone step 5.6 lists the open work in the report. Was G11b, G16h, G28 and G29 of tests/milestone-archive.test.cjs
-// and tests/audit-milestone-open-work.test.cjs; the CLI side (the keys and the reason a real run returns) stays in the former.
+// and audit-milestone step 5.6 lists the open work in the report. The CLI side (the keys and the reason
+// a real run returns) is pinned in tests/milestone-archive.test.cjs.
 
 const { isDeepStrictEqual } = require('node:util');
 const { collectSection, extractFencedBlock } = require('../../../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -70,7 +70,6 @@ module.exports = {
       const named = [...text.matchAll(/capId == "([a-z-]{1,40})"/g)].map((m) => m[1]).sort();
       return isDeepStrictEqual(named, SHIP_MD_OWNED) || `named ${named.join(', ')}`;
     }, 'ship.md step 6 must hand-enforce exactly security and broken-windows, the two capabilities the engine skips');
-    ctx.doc('src/io.cts').has("MILESTONE_GATE_BLOCKED: 'milestone_gate_blocked'", 'the reason the workflow branches on is the one the command fails with');
     ctx.doc('gsd-core/workflows/complete-milestone.md')
       .satisfies(closePreflight, 'the workflow must preview the close and stop on would_refuse before PROJECT.md, tags or archive')
       .satisfies(refusalReason, 'the close step must branch on milestone_gate_blocked')
