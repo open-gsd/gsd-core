@@ -22,6 +22,9 @@ const CONTRIBUTING_ANCHOR = new RegExp(
   '^https://github\\.com/open-gsd/gsd-core/blob/[^/#]+/CONTRIBUTING\\.md#(.+)$',
 );
 
+// `?plain=1#L274` and `blame/...#L10-L12` name lines, not headings.
+const LINE_ANCHOR = /^L\d{1,9}(?:-L\d{1,9})?$/;
+
 // Inline links come from the one owner (`extractLinks`); it stops at a `(` inside the
 // destination, so `](dest(1).md)` is read here with one level of balanced parentheses.
 // `href=`/`src=`, `srcset=` candidates and reference definitions `[t]: dest` are the other
@@ -65,7 +68,7 @@ function findTemplateLinkViolations(templates, contributingMd) {
   const headings = headingSlugs(contributingMd);
   return templates.flatMap(({ name, md }) => [
     ...destinationsOf(md).filter(isRelative).map((dest) => ({ name, kind: 'relative', dest })),
-    ...anchorsOf(md).filter((anchor) => !headings.has(anchor))
+    ...anchorsOf(md).filter((anchor) => !headings.has(anchor) && !LINE_ANCHOR.test(anchor))
       .map((dest) => ({ name, kind: 'dead-anchor', dest })),
   ]);
 }

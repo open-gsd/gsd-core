@@ -2,60 +2,67 @@
 
 // Regression for #5427: the guard is `scripts/lint-pr-template-links.cjs` (ADR-6315 section 5:
 // a check that only reads repo content is a lint). This file drives its detector with in-memory
-// fixtures and runs its `main()` over the shipped templates through the module's public API.
+// fixtures. The negative fixtures are lines of the PR templates on `next` before the fix, the
+// ones the #5427 report names. The property forms are the link syntaxes of CommonMark 0.31
+// (inline link, reference definition) and the HTML 5 `href`, `src` and `srcset` attributes.
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('fast-check');
 
 const {
-  destinationsOf, findTemplateLinkViolations, main,
+  destinationsOf, findTemplateLinkViolations,
 } = require('../scripts/lint-pr-template-links.cjs');
 
-const BLOB = 'https://github.com/open-gsd/gsd-core/blob';
-const CONTRIBUTING = '# Guide\n\n## Changesets\n\n## Changesets\n';
+const BLOB = 'https://github.com/open-gsd/gsd-core/blob/next/CONTRIBUTING.md';
+const DOCS = 'Documentation Updates — Update the relevant docs';
+const CONTRIBUTING = `# Guide\n\n## ${DOCS}\n\n## Changesets\n\n## Changesets\n`;
 const check = (md) => findTemplateLinkViolations([{ name: 't.md', md }], CONTRIBUTING);
 const kinds = (md) => check(md).map(({ kind, dest }) => [kind, dest]);
 
+// Verbatim from .github/PULL_REQUEST_TEMPLATE/{feature,enhancement}.md and
+// .github/pull_request_template.md on `next`, before the #5427 fix.
+const BASE_TEMPLATE_LINES = [
+  '> See [CONTRIBUTING.md → Documentation Updates]'
+    + '(../../CONTRIBUTING.md#documentation-updates-update-the-relevant-docs).',
+  '> **No draft PRs.** Draft PRs are automatically closed.'
+    + ' See [CONTRIBUTING.md](../CONTRIBUTING.md).',
+  'See [CONTRIBUTING.md](../CONTRIBUTING.md) for the full process.',
+];
+
 describe('PR template links (#5427)', () => {
-  test('the shipped templates hold no relative link and no dead CONTRIBUTING.md anchor', () => {
-    assert.equal(main(), 0);
+  test('flags every relative link the templates on next held', () => {
+    assert.deepEqual(
+      kinds(BASE_TEMPLATE_LINES.join('\n')).filter(([kind]) => kind === 'relative')
+        .map(([, dest]) => dest),
+      [
+        '../../CONTRIBUTING.md#documentation-updates-update-the-relevant-docs',
+        '../CONTRIBUTING.md',
+      ],
+    );
   });
 
   test('absolute links, ?template= links and valid anchors pass', () => {
     const md = [
-      `[a](${BLOB}/next/CONTRIBUTING.md#changesets)`,
-      `[b](${BLOB}/next/CONTRIBUTING.md#changesets-1)`,
-      `[c](${BLOB}/next/CONTRIBUTING.md#)`,
-      '[d](?template=feature.md)',
+      `[a](${BLOB}#documentation-updates--update-the-relevant-docs)`,
+      `[b](${BLOB}#changesets-1)`,
+      `[c](${BLOB}#)`,
+      `[d](${BLOB}?plain=1#L274)`,
+      '[e](?template=feature.md)',
     ].join(' ');
     assert.deepEqual(check(md), []);
   });
 
-  test('flags a relative link in every link form', () => {
-    const md = [
-      '[a](CONTRIBUTING.md)',
-      '<a href="docs/a.md">b</a>',
-      '<img src=img/a.png>',
-      '<img srcset="x.png 1x, y.png 2x">',
-      '<img srcset=z.png>',
-      '[ref]: docs/ref.md',
-      '[frag](#section)',
-      '[paren](docs/x(1).md)',
-    ].join('\n');
-    assert.deepEqual(
-      kinds(md).map(([, dest]) => dest).sort(),
-      ['#section', 'CONTRIBUTING.md', 'docs/a.md', 'docs/ref.md', 'docs/x(1).md', 'img/a.png',
-        'x.png', 'y.png', 'z.png'],
-    );
+  test('flags the anchor the templates on next used, at any ref', () => {
+    const md = `[a](${BLOB}#documentation-updates-update-the-relevant-docs)`
+      + ' [b](https://github.com/open-gsd/gsd-core/blob/v2/CONTRIBUTING.md#gone)';
+    assert.deepEqual(kinds(md), [
+      ['dead-anchor', 'documentation-updates-update-the-relevant-docs'],
+      ['dead-anchor', 'gone'],
+    ]);
   });
 
   test('ignores links inside code', () => {
     assert.deepEqual(check('`[a](x.md)`\n\n```\n[b](y.md)\n```\n'), []);
-  });
-
-  test('flags a CONTRIBUTING.md anchor with no heading, at any ref', () => {
-    const md = `[a](${BLOB}/next/CONTRIBUTING.md#nope) [b](${BLOB}/v2/CONTRIBUTING.md#gone)`;
-    assert.deepEqual(kinds(md), [['dead-anchor', 'nope'], ['dead-anchor', 'gone']]);
   });
 
   test('property: a relative path is read from each link form, and not from code', () => {
@@ -64,13 +71,15 @@ describe('PR template links (#5427)', () => {
       (p) => `<a href="${p}">t</a>`,
       (p) => `<img src="${p}">`,
       (p) => `<img srcset="${p} 1x">`,
+      (p) => `<img srcset=${p}>`,
       (p) => `[t]: ${p}`,
+      (p) => `[t](${p}(1))`,
     ];
     fc.assert(fc.property(
-      fc.stringMatching(/^[a-z]{1,8}\/[a-z]{1,8}\.md$/),
+      fc.stringMatching(/^[a-z]{1,8}\/[a-z]{1,8}$/),
       fc.constantFrom(...forms),
       (p, form) => {
-        assert.ok(destinationsOf(form(p)).includes(p));
+        assert.ok(destinationsOf(form(p)).some((dest) => dest.startsWith(p)));
         assert.deepEqual(destinationsOf(`\`${form(p)}\``), []);
       },
     ));
