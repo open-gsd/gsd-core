@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { cleanup } = require('./helpers.cjs');
 const { findViolations, scan } = require('../scripts/lint-changeset-fragment-pin.cjs');
 
 // Fixture lines are assembled so this file never holds a repository-rooted fragment path itself.
@@ -45,9 +46,29 @@ describe('#6911 lint-changeset-fragment-pin', () => {
     assert.equal(findViolations(`${line} // allow-changeset-pin:`).length, 1, 'a bare marker with no reason does not exempt');
   });
 
+  test('flags a lowercase or compound root name, a wrapped call, a backslash path and extra segments', () => {
+    assert.equal(findViolations(joinForm('root', 'a.md')).length, 1, 'root');
+    assert.equal(findViolations(joinForm('projectRoot', 'a.md')).length, 1, 'projectRoot');
+    assert.equal(findViolations(joinForm('PROJECT_ROOT', 'a.md')).length, 1, 'PROJECT_ROOT');
+    const wrapped = [`fs.readFileSync(path.join(${ROOT_TOKEN},`, `  '${DIR}', 'a.md'))`].join('\n');
+    assert.equal(findViolations(wrapped).length, 1, 'root on the previous line');
+    assert.equal(findViolations(`read(${ROOT_TOKEN} + '${DIR}\\\\a.md')`).length, 1, 'backslash form');
+    assert.equal(findViolations(`read(path.join(${ROOT_TOKEN}, '${DIR}', 'sub', 'a.md'))`).length, 1, 'extra segment');
+  });
+
+  test('a marker on a code line does not exempt the next line, and prose lines are never flagged', () => {
+    const marked = `${joinForm(ROOT_TOKEN, 'a.md')} // allow-changeset-pin: reason`;
+    assert.deepEqual(findViolations([marked, joinForm(ROOT_TOKEN, 'b.md')].join('\n')), [{ line: 2, fragment: 'b.md' }]);
+    assert.deepEqual(findViolations(`// ${ROOT_TOKEN}/${DIR}/a.md is deleted on release`), []);
+  });
+
+  test('handles CRLF line endings', () => {
+    assert.deepEqual(findViolations([joinForm(ROOT_TOKEN, 'a.md'), joinForm(ROOT_TOKEN, 'b.md')].join('\r\n')).map((v) => v.line), [1, 2]);
+  });
+
   test('scan() walks tests/ and scripts/ of a tree and names the file', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cfp-'));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'tests'));
     fs.mkdirSync(path.join(root, 'scripts'));
     fs.mkdirSync(path.join(root, 'notes'));
