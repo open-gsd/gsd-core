@@ -324,7 +324,8 @@ export function splitsWithXargs(command: string): boolean {
 function isUnreadConstruct(command: string, i: number, quote: string, depth: number): boolean {
   const c = command[i];
   const two = command.slice(i, i + 2);
-  if (two === '$(' || two === "$'" || two === '<<' || c === '`') return true;
+  if (two === '$(' || c === '`') return true;
+  if (quote === '' && (two === "$'" || two === '<<')) return true;
   if (depth > 0) return c === "'" || c === '"';
   return c === '#' && quote === '' && (i === 0 || /[\s;&|()<>]/.test(command[i - 1]));
 }
