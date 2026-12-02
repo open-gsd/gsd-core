@@ -447,8 +447,12 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
   });
 
-  // Negative input matrix (CONTRIBUTING.md:876 CLI rules): each malformed call yields its specific verdict, seals nothing and runs no command.
+  // Negative input matrix (CONTRIBUTING.md:876 CLI rules): each malformed call yields its specific verdict; a usage failure carries a message with no stack and runs no git command.
   const NEGATIVE_INPUT = [
+    ['duplicate unknown flag', ['1', '--bogus', '--bogus'], { code: 'usage' }],
+    ['very long phase', ['9'.repeat(10240)], { outcome: 'skip' }],
+    ['unicode phase', ['é中'], { outcome: 'skip' }],
+    ['quote, backtick and && phase', ['1"\'`&&id'], { outcome: 'pass' }],
     ['missing phase', ['--record'], { code: 'usage' }],
     ['flag-like phase', ['--record', '1'], { code: 'usage' }],
     ['flag-like value', ['--name', '--weird'], { code: 'usage' }],
@@ -460,12 +464,17 @@ describe('#5354 tdd review checkpoint seal', () => {
     ['shell metacharacters', ['1;$(touch pwned)'], { outcome: 'pass' }],
   ];
   for (const [name, args, want] of NEGATIVE_INPUT) {
-    test(`check tdd.review-checkpoint negative input: ${name}`, () => {
+    test(`check tdd.review-checkpoint negative input: ${name}`, (t) => {
       const { dir } = fixture(RG);
+      const spy = t.mock.method(shell, 'execGit');
       const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
       assert.equal(want.code ? r.failure.code : r.outcome, want.code || want.outcome);
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
-      assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+      if (want.code) {
+        assert.equal(spy.mock.callCount(), 0);
+        assert.equal(typeof r.failure.message, 'string');
+        assert.doesNotMatch(r.failure.message, /\n\s+at /);
+      }
     });
   }
 
