@@ -161,8 +161,17 @@ node gsd-tools.cjs state add-blocker --text "..."
 node gsd-tools.cjs state add-blocker --text-file path
 node gsd-tools.cjs state resolve-blocker --text "..."
 
-# Record session continuity (at least one of --stopped-at / --resume-file is required)
-node gsd-tools.cjs state record-session --stopped-at "..." [--resume-file path]
+# Record session continuity (at least one of --stopped-at / --resume-file is required).
+# --session also writes .planning/sessions/<session_id>.json beside the STATE.md ## Session block;
+# --role / --role-id label the session (role_id is the ASCII slug the CLI derives).
+node gsd-tools.cjs state record-session --stopped-at "..." [--resume-file path] [--session ID] [--role TEXT] [--role-id SLUG]
+
+# Per-session pause (ADR-4962): the resumed session records "Session resumed, proceeding to <action>",
+# repairs a legacy frontmatter-only `status: paused`, and removes only its own handoff.
+node gsd-tools.cjs state session-resume [--session ID] [--role TEXT] [--role-id SLUG] [--action TEXT] [--handoff NAME] [--keep-handoff]
+
+# Read-only: every handoff and session record under .planning/, who owns each, and whether this session is paused
+node gsd-tools.cjs state sessions [--session ID] [--role TEXT] [--role-id SLUG]
 
 # Phase start — update STATE.md Status/Last activity for a new phase. When some of the phase's plans
 # already have summaries (a gap-closure re-entry), Current Plan and `Plan: N of M` start at the first
@@ -178,6 +187,16 @@ node gsd-tools.cjs state signal-resume
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
 
 `state record-session` lists the fields it wrote under `updated`, and under `replacedRecord` any Stopped At / Resume File value the write displaced (the `None` placeholder is not a record). In the session section, a line inside a fenced code block is an example: no session writer (`record-session`, `state update`/`patch` of a session field, `phase complete`) changes it, and neither the frontmatter sync nor `state-snapshot` reads it as a field. A field whose current value continues onto the next line is left unchanged, because a single-line write would orphan the rest (a line directly below shaped `words: text` counts as a continuation unless its label is bold or one STATE.md defines, such as `Resume file` or `Status`, since a wrapped sentence can take that shape): it is listed under `skipped` as `{ "field", "reason": "wrapped_value", "continuation" }` with a warning on stderr (the continuation is echoed up to 200 characters, then `…`), and when every field to update was skipped the call reports `"recorded": false`. With no session heading, Last session, Last Date and Resume file are not written in place — `state-snapshot` reads them from a session section only — and the call appends a `## Session` section (reported as `"created": true`, which an insert into an existing section is not) holding the new Last session and Stopped at, and the passed Resume file or else the body's existing one rather than `None` (a Stopped at skipped as wrapped carries its existing value); a carried value holding U+2028/U+2029 is left out and listed as `{ "field", "reason": "line_separator" }`, and when the document ends inside an unclosed code fence nothing is appended (it would land inside the fence) and each field the call writes (Last session, and Stopped at or Resume file when passed) that was not written in place or skipped for another reason is listed with `"reason": "unclosed_fence"`. `state record-session`, `state update` and `state patch` write a session field (Stopped At, Paused At, Resume File, Last session, Last Date) inside the session section — not a fenced example there, and not a copy in another section such as `## Session Continuity Archive` — which is where the frontmatter sync and `state-snapshot` read it. `record-session` inserts a field the section lacks; `state update` and `state patch` report it updated, and a document whose session section lacks the field, or that has no session section, reports it not found and is left unchanged. `state patch`, like `state update`, reports a field that already holds the requested value as updated. `state update` and `state patch` replace a field's first line only and do not check for a wrapped value, so a continuation line below it stays in place: fold a wrapped value onto one line before updating it with them.
+
+**Per-session pause (ADR-4962).** A session is paused when a handoff file that belongs to it exists under `.planning/`. The handoff filename grammar is owned by `src/session-store.cts`: `HANDOFF.latest.<role_id>.json` (one slot per role, with `.continue-here.latest.<role_id>.md`), `HANDOFF.<session_id>.json` (a session without a role), `HANDOFF.claimed.<role_id>.<session_id>.json` (a resume in progress), and the legacy `HANDOFF.json` + `.continue-here.md`, which stays resumable. A keyed file is owned by its filename; the legacy file is owned by any session unless its body names a different role. The session id comes from `--session`, else the first set of `GSD_SESSION_KEY`, `CODEX_THREAD_ID`, `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `OPENCODE_SESSION_ID`, `GEMINI_SESSION_ID`, `CURSOR_SESSION_ID`, `WINDSURF_SESSION_ID` (the workstream store's own list in its own order, minus the terminal-identity keys, so one session never gets two ids); a terminal, tmux or TTY identity is never used, so with none of these set `session_id` is `null` and `session-resume` writes and deletes nothing.
+
+**Readers of the pause marker (#6797).** Three surfaces read the handoff files and agree with the store: the **statusline** shows `paused` (`PAUSED` in the compact format) when the calling session owns a handoff and appends `⏸N` for the N readable handoffs other sessions hold, reading at most 64 handoff files per render (the files the calling session could own are read first, so the bound never hides its own handoff) and skipping oversized, invalid, symlinked or non-regular entries; with no handoff its output is unchanged. **`smart-entry`** (`/gsd-next`) routes to resume only when the calling session owns a handoff; with no session id a handoff owns nobody there, so the legacy STATE.md `paused_at` is then the only pause signal. **`gsd-health`** treats every name the grammar recognizes as a known `.planning/` file. A legacy `HANDOFF.json` names a role only through a `body.role_id` that is already a valid slug (`[a-z0-9]+(-[a-z0-9]+)*`, at most 80 characters); a free-text `role` is not read, so a file whose body names no valid role belongs to any session. The statusline cannot require the compiled CLI, so it carries an inline copy of the grammar, registered in `tests/fixtures/session-handoff-cases.json` and held to the store by `tests/session-handoff-parity.test.cjs` and the `handoff-grammar-readers-registered` text contract.
+
+`state record-session --session S` also writes `.planning/sessions/S.json` (`session_id`, `role`, `role_id`, `stopped_at`, `last_session`, `resume_file`; a field the call does not pass keeps its earlier value) and adds `session_record: { written, path | reason }` to its output. Without `--session` the output and STATE.md are unchanged and no record is written, even when a runtime key is set. A `sessions/` directory or record path that is a symlink or not a regular file is not written through: the record is reported `written: false` with a `reason` and the STATE.md write stands.
+
+`state session-resume` reports `{ session_id, role_id, recorded, status, handoff }`. `status` is `{ before, after, cleared }`, plus `reason` when nothing changed: a legacy frontmatter `status: paused` is repaired from the body `Status:` line only when no `Paused At:` line (or frontmatter `paused_at`) claims the pause. `handoff` is `{ removed, failed, refused? }`: `removed` lists the caller's own handoff and its `.continue-here` companion, `failed` any unlink that could not complete (for example `EBUSY` on Windows), and `refused` a `--handoff` name that is not a plain handoff file name. `--handoff NAME` adopts that one file instead, including another session's (a role-less session after `/clear` takes over its old session's file), except a `HANDOFF.claimed.*` file held by a different session, which is a resume in progress and is refused with `refused: "claimed by another session"`; `--keep-handoff` removes nothing. The legacy status repair does not depend on owning a handoff: any caller with a session id may clear a stuck frontmatter `paused`, since the value is project-wide and no shipped workflow clears it.
+
+`state sessions` is read-only and reports `{ session_id, role_id, paused, handoffs, records, skipped }`: each handoff carries `kind`, `role_id`, `session_id`, `is_self` and `continue_here_path`; `skipped` lists files that were not read, each with a `reason` (`symlink`, `not a regular file`, `EFBIG` over 256 KiB, `invalid JSON`, `not a JSON object`, or the errno).
 
 ### State Snapshot
 
@@ -1252,10 +1271,10 @@ signal absence, because omission is itself something callers come to depend on.
 | `generated_from` | Resolved `cwd` and `.planning/` root (`null` when there is no planning root) |
 | `milestone` | `version`, `name`, and the `scope` of that answer |
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
-| `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, plan and task rows |
+| `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
-| `progress` | `accepted_phases` and `completed_plans`, as independent fractions |
+| `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |
 
 #### Three kinds of evidence, never folded together
@@ -1292,13 +1311,184 @@ When a task's planned and changed file sets both exist and disagree,
 
 #### Percentages are withheld rather than guessed
 
-`progress.accepted_phases` and `progress.completed_plans` are independent
-fractions, each `{completed, total, percent, scope}`. `percent` is `null`
+`progress.accepted_phases`, `progress.completed_plans` and
+`progress.halted_plans` are independent fractions, each
+`{completed, total, percent, scope}`. `percent` is `null`
 whenever `scope` is anything other than `complete` — the same rule the roadmap
 and progress surfaces follow, for the same reason. See
 [A non-`COMPLETE` scope withholds the percentage entirely](#a-non-complete-scope-withholds-the-percentage-entirely-3217).
 
-`0` is a real answer under a `complete` scope and is never withheld.
+`0` is a real answer under a `complete` scope and is never withheld. For
+`halted_plans` that holds only while no `summary_unreadable` diagnostic stands:
+a SUMMARY that could not be read counts as not halted (below).
+
+#### Halted plans: counted as completed, flagged beside the count (#5823)
+
+A plan that stops at a designed halt still writes a SUMMARY, with
+`status: halted` in its frontmatter (#2830). That SUMMARY is a completion
+record, so `summary_count` and `progress.completed_plans` keep counting the
+plan, exactly as before. `hasSummary` is unchanged too: it keeps its own,
+older filename pairing (below). Four additive fields report the halt:
+
+| Field | Where | Meaning |
+|---|---|---|
+| `halted` | each plan row | `true` when the SUMMARY this plan's halt is read from declares `status: halted` (which SUMMARY that is, and the limits, below) |
+| `blocked_by` | each plan row | The halted plan ids upstream of this plan, directly or transitively, over its `depends_on` edges; `[]` when nothing upstream halted. In or behind a `depends_on` cycle a non-halted plan names its own direct `depends_on` plans among the phase's live, canonically named plans instead, completed ones included (below) |
+| `halted_count` | each phase row, beside `summary_count` | Live (non-superseded) plans whose `halted` is `true` |
+| `progress.halted_plans` | beside `progress.completed_plans` | `{completed, total, percent, scope}`: Σ `halted_count` over Σ `plan_count`, under the same percent rule as the other fractions (a withheld percentage gets its own `percent_withheld` diagnostic) |
+
+The existing `diagnostics[]` can also gain entries of two kinds from these
+fields: a `percent_withheld` entry for `progress.halted_plans` whenever its
+scope is not `complete`, and a `summary_unreadable` entry for each SUMMARY the
+halt read finds and `readDocument` refuses, when no plan row's own SUMMARY read
+had already reported it (below).
+
+`halted` and `blocked_by` are computed the way `phase-plan-index` computes its
+fields of the same name: the same SUMMARY pairing and lookup, the same halt
+predicate (`isSummaryFileHalted`), the same `depends_on` resolution over the
+same plans (the live, canonically named ones, in the same sorted order), and
+the same propagation. These are the cases where the two commands are known to
+give different answers:
+
+- **A SUMMARY that resolves outside the planning root** (a symlink out of
+  it). `phase-plan-index` reads it for its halt. `planning inspect` does not:
+  it names the file in a `summary_unreadable` diagnostic, and the plan reads
+  `halted: false` and blocks nothing. A SUMMARY that cannot be read at all (a
+  directory with a SUMMARY's name, or a file without read permission) is not a
+  difference: both commands read it as not halted, and `planning inspect` also
+  names it in a `summary_unreadable` diagnostic. A SUMMARY too large for
+  `planning inspect` to read whole differs the way an outside-root one does.
+- **A PLAN that cannot be read, or that resolves outside the planning root.**
+  `planning inspect` reports `plan_unreadable` and still reads the plan's own
+  SUMMARY for its halt, but the plan's `depends_on` is unknown: its own
+  `blocked_by` is `[]`, and the plans downstream of it are blocked by its own
+  halt but not, through it, by one further upstream. `phase-plan-index` fails
+  on an unreadable PLAN and reads one outside the root.
+- **A PLAN with lone-CR (`\r`) line endings.** `planning inspect` normalizes
+  line endings before it reads a document (#3707); `phase-plan-index` does not,
+  so the two can read a different `depends_on` from the same file.
+- **A `depends_on` cycle.** `phase-plan-index` refuses the phase. `planning
+  inspect` still answers: a non-halted plan in or behind the cycle gets a
+  non-empty `blocked_by` naming its own direct `depends_on` plans among the
+  phase's live, canonically named plans, sorted, completed ones included (a
+  plan that depends on itself names itself), so it does not read as runnable.
+- **Two plan ids that differ only in case** (`A-01-PLAN.md` and
+  `a-01-PLAN.md`). `phase-plan-index` refuses the phase as ambiguous. `planning
+  inspect` answers: a `depends_on` token naming either plan's id, or a
+  canonical id they share, resolves to the plan that sorts last, and a
+  short-form token (the plan number alone, such as `01`) to the first plan in
+  sort order with that plan number, which can be a third plan; an exact or
+  canonical match to another plan is taken before the short form.
+- **A phase directory that cannot be listed, or that resolves outside the
+  planning root.** For one that cannot be listed, `phase-plan-index` throws;
+  `planning inspect` reports the phase `unreadable` with no plan rows
+  (`phase_scope_degraded`). When `phases/` is a symlink out of the planning
+  root, the phase directories under it resolve outside the root:
+  `phase-plan-index` reads such a directory and reports its plans, with their
+  `halted` and `blocked_by`; `planning inspect` reports the phase `unreadable`
+  with no plan rows and a `halted_count` of `0` (`phase_scope_degraded`). A
+  phase directory that is itself a symlink is not a difference: both commands
+  skip it when they list phase directories.
+- **A `depends_on` token that resolves to a plan whose id is empty** (a bare
+  `PLAN.md`, named by `depends_on: [""]`). `phase-plan-index` leaves that edge
+  out of its wave order but keeps it in the halt propagation it runs in that
+  order, so a plan behind it can read `blocked_by: []` there. `planning
+  inspect` orders and propagates over the same edges: with a halted `01-01`,
+  a bare `PLAN.md` depending on it, and `01-02` with `depends_on: [""]`, it
+  gives `01-02` `blocked_by: ["01-01"]` where `phase-plan-index` gives `[]`.
+- **A plan `phase-plan-index` does not list** (superseded, or not canonically
+  named). It still gets its own `halted`, but its `blocked_by` is always `[]`,
+  and, as in `phase-plan-index`, a `depends_on` token never resolves to it. (A
+  token naming a superseded plan can still resolve to a live plan with the
+  same canonical id.)
+
+**Which SUMMARY `halted` reads.** Both commands take the same two steps.
+First, the plan must have a completion record under the pairing rule
+`summary_count` counts by, which skips a SUMMARY at `status: blocked`; a plan
+without one reads `halted: false`. Second, the SUMMARY whose `status` is read
+is looked up by the plan's `id`, and by its canonical id only when no SUMMARY
+carries the plan's `id`. The lookup does not skip `status: blocked`, so the
+file read need not be the one that gave the plan its completion record:
+
+- A slug-named plan with a SUMMARY of its own reads that SUMMARY, whatever its
+  `status`. `01-06-scaffolding-PLAN.md` with `01-06-scaffolding-SUMMARY.md` at
+  `status: blocked` or `status: complete` reads `halted: false` beside a
+  halted `01-06-SUMMARY.md`. With its own SUMMARY `blocked`, the plan's
+  completion record comes from the bare-id SUMMARY alone, yet its own file is
+  the one read.
+- A slug-named plan with no SUMMARY of its own reads a SUMMARY of its
+  canonical id: `01-06-scaffolding-PLAN.md` with only `01-06-SUMMARY.md` reads
+  that bare-id SUMMARY, even when it was written for a superseded
+  `01-06-PLAN.md`.
+- When several SUMMARY files carry the id being looked up, as their own id or
+  as their canonical id, the last one in directory listing order decides,
+  whichever way it reads. For `01-06-PLAN.md`, a complete `01-06-SUMMARY.md`
+  beside a halted `01-06-review-SUMMARY.md` reads `halted: true` (and blocks
+  the plans that depend on `01-06`), and a halted `01-06-SUMMARY.md` beside a
+  complete `01-06-review-SUMMARY.md` reads `halted: false`. The other file can
+  be another plan's own: a halted `01-06-scaffolding-SUMMARY.md` beside a
+  complete `01-06-SUMMARY.md` makes both `01-06` and `01-06-scaffolding` read
+  `halted: true`, and `halted_count`, which counts plans, counts both. Neither
+  command sorts the listing: it holds the phase directory's SUMMARY files and
+  then those under `plans/`, each directory in the order Node lists it. On
+  Unix that is filename byte order (libuv's `uv_fs_scandir` sorts the names
+  with `strcmp`), so
+  among the phase directory's files the one whose name sorts last is read. A
+  SUMMARY under `plans/` takes part when the canonical id of its path is
+  the id being looked up (`plans/01-06-01-SUMMARY-01.md` for
+  `06-01-PLAN.md`), and is then read after all of them; an ordinary nested
+  SUMMARY such as `plans/SUMMARY-01.md` or `plans/01-06-SUMMARY-01.md` never
+  takes part. Taking part means being read in the lookup, not giving the
+  completion record: a `06-01` whose one SUMMARY is
+  `plans/01-06-01-SUMMARY-01.md` reads `halted: false` and is not counted in
+  `summary_count`, whatever that file says. Once another SUMMARY gives the
+  record, such as a `06-01-SUMMARY.md` in the phase directory, the halt is
+  read from the last match as above: that nested file, unless a later match
+  under `plans/` follows it.
+
+`hasSummary` keeps its older filename pairing, so a plan in the second case
+can read `hasSummary: false` with `halted: true`. Every plan counted in
+`halted_count` is also counted in `summary_count`, so
+`completed_plans.completed - halted_plans.completed` is the number of completed
+plans not reported as halted.
+
+**`halted: false` is meaningful only when no `summary_unreadable` diagnostic
+names the same SUMMARY file.** `isSummaryFileHalted` runs only on a SUMMARY
+`readDocument` has accepted (a regular file contained in the planning root);
+it then opens that file again by path, as `phase-plan-index` does, and a
+failure of that second read also reads as not halted, with no diagnostic. An unread
+halt can also be missing from the `blocked_by` of the plans downstream of it.
+
+That condition is necessary, not sufficient. Beyond the lookup above, the halt
+reader `planning inspect` shares with `phase-plan-index` reads these SUMMARY
+shapes as not halted, in both commands and with no entry in `diagnostics[]`:
+
+- the nested layout: `plans/PLAN-01.md` with `plans/SUMMARY-01.md`, which the
+  halt lookup never finds for that plan;
+- a SUMMARY with lone-CR (`\r`) line endings;
+- a SUMMARY whose frontmatter does not open with exactly `---` at byte 0,
+  after an optional BOM: a blank line before the opening `---`, or an opening
+  `--- ` with a trailing space (a CRLF line ending after the opening `---`
+  still opens it);
+- frontmatter that the first 64 KiB, the most the predicate reads, do not
+  close with a complete `---` line (trailing spaces or tabs allowed; a CRLF
+  `---` whose CR is the last byte read is not one), wherever `status` sits in
+  it. Within those 64 KiB, a line of four or more dashes, or a last line that
+  the limit cuts to `---` followed only by spaces or tabs, closes the
+  frontmatter instead, and the SUMMARY can then read as halted;
+- frontmatter that `extractFrontmatter` rejects as a whole, which then reads
+  as empty: one it cannot parse, such as an unclosed `[` before or after
+  `status` (it repairs some YAML errors, such as an unquoted `: ` inside a
+  value, and those parse), or one with an anchor (`&a`) or alias (`*a`)
+  anywhere in it;
+- a `status` whose value is not a string: a sequence, flow (`status: [halted]`)
+  or block (`- halted` on the line under `status:`), a mapping, or nothing;
+- a `status` nested under another key rather than at the top level;
+- a SUMMARY encoded as UTF-16, with or without a BOM.
+
+With more than one top-level `status` key, the last one decides, whichever
+way it reads: `status: halted` then `status: complete` reads as not halted,
+and the reverse reads as halted.
 
 #### Large payloads
 
