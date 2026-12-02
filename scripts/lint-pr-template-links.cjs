@@ -18,22 +18,27 @@ const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.c
 const ROOT = path.join(__dirname, '..');
 const TEMPLATE_FILES = ['.github/pull_request_template.md'];
 const TEMPLATE_DIR = '.github/PULL_REQUEST_TEMPLATE';
-const CONTRIBUTING_ANCHOR = /^https:\/\/github\.com\/open-gsd\/gsd-core\/blob\/[^/#]+\/CONTRIBUTING\.md#(.*)$/;
+const CONTRIBUTING_ANCHOR = new RegExp(
+  '^https://github\\.com/open-gsd/gsd-core/blob/[^/#]+/CONTRIBUTING\\.md#(.+)$',
+);
 
-// Inline links come from the one owner (`extractLinks`); `href=`/`src=`, `srcset=` candidates
-// and reference definitions `[t]: dest` are the forms it does not read.
+// Inline links come from the one owner (`extractLinks`); it stops at a `(` inside the
+// destination, so `](dest(1).md)` is read here with one level of balanced parentheses.
+// `href=`/`src=`, `srcset=` candidates and reference definitions `[t]: dest` are the other
+// forms it does not read. Every quantifier is bounded (ADR-3212).
 const OTHER_DESTINATIONS = [
-  /\b(?:href|src)\s*=\s*["']?([^"'\s>]*)/gi,
-  /^[ \t>]*\[[^\]]+\]:\s*<?([^\s>]*)/gm,
+  /\]\(\s{0,16}<?((?:[^()\s>]|\([^()\s]{0,2048}\)){1,2048})/g,
+  /\b(?:href|src)\s{0,16}=\s{0,16}["']?([^"'\s>]{0,2048})/gi,
+  /^[ \t>]{0,64}\[[^\]]{1,2048}\]:\s{0,16}<?([^\s>]{0,2048})/gm,
 ];
-const SRCSET = /\bsrcset\s*=\s*["']([^"']*)/gi;
+const SRCSET = /\bsrcset\s{0,16}=\s{0,16}["']?([^"'>]{0,8192})/gi;
 
-const destinationsOf = (md) => [
-  ...extractLinks(md).map(({ target }) => target.trim().replace(/^<?([^\s>]*).*$/, '$1')),
+const destinationsOf = (md) => [...new Set([
+  ...extractLinks(md).map(({ target }) => target.trim().replace(/^<?([^\s>]{0,2048}).*$/, '$1')),
   ...OTHER_DESTINATIONS.flatMap((re) => [...maskCode(md).matchAll(re)].map((m) => m[1])),
   ...[...maskCode(md).matchAll(SRCSET)]
     .flatMap((m) => m[1].split(',').map((candidate) => candidate.trim().split(/\s+/)[0])),
-];
+])];
 
 const isRelative = (dest) => !/^[a-z][a-z0-9+.-]*:/i.test(dest) && !dest.startsWith('?template=');
 
@@ -42,9 +47,22 @@ const anchorsOf = (md) => destinationsOf(md)
   .filter(Boolean)
   .map((match) => match[1]);
 
+// GitHub gives the second heading of a text the slug `text-1`, the third `text-2`, and so on.
+function headingSlugs(contributingMd) {
+  const seen = new Map();
+  const slugs = new Set();
+  for (const { text } of tokenizeHeadings(contributingMd)) {
+    const slug = slugify(text);
+    const count = seen.get(slug) ?? 0;
+    seen.set(slug, count + 1);
+    slugs.add(count === 0 ? slug : `${slug}-${count}`);
+  }
+  return slugs;
+}
+
 /** Violations of `[{ name, md }]` templates against the CONTRIBUTING.md text. */
 function findTemplateLinkViolations(templates, contributingMd) {
-  const headings = new Set(tokenizeHeadings(contributingMd).map(({ text }) => slugify(text)));
+  const headings = headingSlugs(contributingMd);
   return templates.flatMap(({ name, md }) => [
     ...destinationsOf(md).filter(isRelative).map((dest) => ({ name, kind: 'relative', dest })),
     ...anchorsOf(md).filter((anchor) => !headings.has(anchor))
@@ -55,7 +73,9 @@ function findTemplateLinkViolations(templates, contributingMd) {
 function main(rootDir = ROOT) {
   const files = [
     ...TEMPLATE_FILES,
-    ...fs.readdirSync(path.join(rootDir, TEMPLATE_DIR)).map((name) => `${TEMPLATE_DIR}/${name}`),
+    ...fs.readdirSync(path.join(rootDir, TEMPLATE_DIR), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => `${TEMPLATE_DIR}/${entry.name}`),
   ];
   const templates = files.map((name) => ({
     name,
@@ -70,7 +90,9 @@ function main(rootDir = ROOT) {
     return 0;
   }
   process.stderr.write(`ERROR lint-pr-template-links: ${violations.length} violation(s)\n`);
-  for (const { name, kind, dest } of violations) process.stderr.write(`  ${name}: ${kind} ${dest}\n`);
+  for (const { name, kind, dest } of violations) {
+    process.stderr.write(`  ${name}: ${kind} ${dest}\n`);
+  }
   return 1;
 }
 
