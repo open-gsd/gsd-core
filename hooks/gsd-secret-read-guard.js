@@ -3937,7 +3937,7 @@ function markCurlArguments(base, words, from, to, marks, depth) {
     const container = CONTAINER_LAUNCHERS.has(key);
     for (let k = start; k < to; k++) {
       if (CURL_COMMANDS.has(launchedCurlName(words[k].text, container))) {
-        marks.fill(1, k + 1, to);
+        if (depth > 0 || !launcherRunsSearch(key, words, from, to)) marks.fill(1, k + 1, to);
         return;
       }
     }
@@ -3950,6 +3950,37 @@ function markCurlArguments(base, words, from, to, marks, depth) {
       j = end;
     }
   }
+}
+
+// Launchers whose first operand is the command they run, and the container
+// runners whose `exec NAME` runs the word after.
+const COMMAND_FIRST_LAUNCHERS = new Set([
+  'watch', 'caffeinate', 'ionice', 'strace', 'ltrace', 'eatmydata', 'unbuffer', 'chronic', 'xvfb-run',
+  'torsocks', 'torify', 'tsocks', 'proxychains', 'proxychains4', 'npx', 'bunx', 'uvx',
+]);
+const EXEC_LAUNCHERS = new Set(['docker', 'podman', 'nerdctl']);
+
+// Whether the command the segment's own launcher runs is a search tool
+// (SEARCH_TOOLS), whose pattern a curl word then is
+// (`caffeinate grep curl 'x@.env' f`). Only where no option stands between, which
+// could take a word or not: the tool, by its bare name, is the first operand, or
+// the word after `uv run` or `exec NAME`. A launcher run by xargs, find or another
+// launcher is left out: xargs can put another word in the tool's place. `watch`
+// hands its words to a shell, so there none of the words after the tool may hold
+// what starts another command.
+function launcherRunsSearch(key, words, from, to) {
+  let at = from;
+  if (key === 'uv') {
+    if (words[from].text !== 'run') return false;
+    at = from + 1;
+  } else if (EXEC_LAUNCHERS.has(key)) {
+    if (words[from].text !== 'exec' || !/^[A-Za-z0-9][\w.-]*$/.test(words[from + 1].text)) return false;
+    at = from + 2;
+  } else if (!COMMAND_FIRST_LAUNCHERS.has(key)) {
+    return false;
+  }
+  if (at >= to || !SEARCH_TOOLS.has(words[at].text)) return false;
+  return key !== 'watch' || !words.slice(at + 1, to).some((w) => /[;&|<>(){}$`\n]/.test(w.text));
 }
 
 function launcherKey(base) {
@@ -6209,6 +6240,7 @@ function curlCertOpensSecretUnquoted(words, k) {
 // printedWords reads it, and a file (`xargs cat < list`) is not read.
 // It is found once per segment (xargsFedTextBySegMap): `find` runs many xargs
 // in one segment, and each would walk the same tokens again.
+const CAT_SHOW_ENDS_RE = /^-(?:[a-zA-Z]*[AeE]|-show-[ae])/;
 const xargsFedTextBySegMap = new WeakMap();
 function xargsFedText(s, bySeg, sepAfter) {
   let found = xargsFedTextBySegMap.get(bySeg);
@@ -6220,13 +6252,18 @@ function findXargsFedText(s, bySeg, sepAfter) {
   const own = segmentFedText(s, bySeg);
   if (own !== null) return { text: own, own: true };
   let seg = s;
+  let ends = false; // a cat on the way ends each line it prints with a `$`
   for (;;) {
     const { op, prevSeg } = precedingOp(seg, bySeg, sepAfter);
     if (!((op === '|' || op === '|&') && prevSeg >= 0)) return null;
     const cmd = resolveCommand(commandWords(bySeg.get(prevSeg) || []));
     if (!cmd || (cmd.base !== 'cat' && cmd.base !== 'tee')) return null;
+    ends = ends || (cmd.base === 'cat' && cmd.operands.some((w) => CAT_SHOW_ENDS_RE.test(w.text)));
     const fed = segmentFedText(prevSeg, bySeg);
-    if (fed !== null) return cmd.base === 'tee' || catPrintedText(cmd, { heredocs: [fed], hereStrings: [] }) !== null ? { text: fed, own: false } : null;
+    if (fed !== null) {
+      if (cmd.base === 'cat' && catPrintedText(cmd, { heredocs: [fed], hereStrings: [] }) === null) return null;
+      return { text: ends ? fed.replace(/\n|$/g, '$$$&') : fed, own: false };
+    }
     if (cmd.base === 'cat' && !cmd.operands.every((w) => w.text.startsWith('-'))) return null;
     seg = prevSeg;
   }
@@ -6277,9 +6314,8 @@ function ownFeedWords(s, bySeg) {
 // each line counts as a word too (`-I`, `-L`), which is every way xargs splits
 // it and more, so a reading this adds can deny a command xargs would hand an
 // argument other than the one judged; the words as written are still judged
-// (xargsPipedReadsSecret), so nothing denied before is allowed now. echo is
-// read with its escapes on unless `-E` is its last such option: zsh's echo
-// and bash's under `xpg_echo` decode them without `-e`. The printed text is
+// (xargsPipedReadsSecret), so nothing denied before is allowed now. echo's
+// escapes are decoded under `-e` only. The printed text is
 // charged to the reader budget (chargeReader), since printf repeats its format
 // while arguments are left.
 const printedWordsByPrev = new WeakMap();
@@ -6414,10 +6450,10 @@ function printfOutput(operands) {
 }
 
 // What echo prints for `operands`: its leading `-n`/`-e`/`-E` words are
-// options, and its escapes are decoded unless the last of `-e`/`-E` is `-E`.
+// options, and its escapes are decoded when the last of `-e`/`-E` is `-e`.
 function echoOutput(operands) {
   let start = 0;
-  let decode = true;
+  let decode = false;
   while (start < operands.length && /^-[neE]+$/.test(operands[start].text)) {
     const t = operands[start].text;
     const e = t.lastIndexOf('e');
