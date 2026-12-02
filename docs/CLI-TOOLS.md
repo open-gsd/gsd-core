@@ -177,7 +177,8 @@ node gsd-tools.cjs state sessions [--session ID] [--role TEXT] [--role-id SLUG]
 # already have summaries (a gap-closure re-entry), Current Plan and `Plan: N of M` start at the first
 # plan still to run instead of 1, and a **Current focus:** value that wraps onto further lines is
 # replaced whole. COUNT is a non-negative integer; anything else (e.g. 3.5, 3abc, -1) is rejected with a
-# usage error, as is any value above 9007199254740991.
+# usage error, as is any value above 9007199254740991. The position never passes COUNT, so
+# `--plans 0` writes `Plan: 0 of 0`.
 node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
