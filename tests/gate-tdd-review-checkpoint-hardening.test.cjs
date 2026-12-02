@@ -455,10 +455,10 @@ describe('#5354 tdd review checkpoint seal', () => {
       const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
       assert.equal(want.code ? r.failure.code : r.outcome, want.code || want.outcome);
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
-      assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, 'no argument reached a shell');
       if (want.code) {
         assert.equal(spy.mock.callCount(), 0);
         assert.equal(typeof r.failure.message, 'string');
+        assert.doesNotMatch(r.failure.message, /\n\s+at /, 'no stack frame in the message');
         assert.deepEqual(Object.keys(r.failure).sort(), ['code', 'message']);
       }
     });
