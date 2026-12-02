@@ -5575,9 +5575,8 @@ describe('#5320 plan-count / plan-position owner parity', () => {
   test('plannedPhase unit: a total continued by a separator or a glued word, or no total at all, is refused', () => {
     for (const tail of ['5.5', '5/7', '5,6', '5a', '?x', 'Bx', 'five', '']) assert.ok(refused(`Plan: 2 of ${tail}`.trimEnd()), tail);
     assert.ok(refused('Current Plan: 2 of 5.5'));
-    // `of` glued to the next character reads no total either; a word that only starts with `of` is plain trailing text
-    for (const line of ['Plan: 2 of5', 'Plan: 2 of: 5', 'Plan: 2 of-5']) assert.ok(refused(line), line);
-    assert.strictEqual(lineOf(planned('Plan: 2 offline', 6).content), 'Plan: 2 of 6 offline');
+    // `of` glued to the next character reads no total either, whether it is a digit, a separator or a letter
+    for (const line of ['Plan: 2 of5', 'Plan: 2 of: 5', 'Plan: 2 of-5', 'Plan: 2 ofx', 'Plan: 2 offline']) assert.ok(refused(line), line);
   });
 
   test('plannedPhase unit: a refusal echoes the STATE.md text it names through echoPlanText, with control and bidi characters escaped', () => {
