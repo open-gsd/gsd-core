@@ -29,6 +29,9 @@ const PAIRS = [
   { hazard: 'code', refused: 'eval "test -d \\"${GSD_PHASE_DIR}\\""', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
   { hazard: 'code', refused: 'trap "rm ${GSD_PHASE_DIR}" EXIT', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
   { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'ls "${GSD_PHASE_DIR}"' },
+  // Correct commands that the check cannot prove: no hazard, so only the unit test runs them.
+  { hazard: 'none', refused: 'test -d "${GSD_PHASE_DIR}" # exists', rewrite: 'test -d "${GSD_PHASE_DIR}"' },
+  { hazard: 'none', refused: 'test -z "$(ls -A "${GSD_PHASE_DIR}")"', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
 ];
 
 module.exports = { spell, ALLOWED, PAIRS };
