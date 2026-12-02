@@ -332,20 +332,10 @@ describe('evaluatePredicate — interpolation', () => {
         }
       }
     });
-    test('an indirect ${!NAME} reads the value as a variable name, so it is refused; a length ${#NAME} is plain text', () => {
+    test('an indirect ${!NAME} and a length ${#NAME} are refused: no expansion form is read', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
-        assert.throws(() => run(`echo "${'$'}{!${name}}"`), unprovable(name));
+        for (const form of ['!', '#']) assert.throws(() => run(`echo "${'$'}{${form}${name}}"`), unprovable(name));
         assert.throws(() => run(`echo ${'$'}{!${name}}`), unprovable(name));
-        assert.doesNotThrow(() => run(`echo "${'$'}{#${name}}"`));
-      }
-    });
-    test('a quote inside ${...} that holds a % operator is refused, and the same operator without the quote is not', () => {
-      for (const name of INTERPOLATION_VAR_NAMES) {
-        const command = String.raw`echo "${'$'}{${name}%'${'$'}{${name}}'}"`;
-        assert.ok(command.includes(`${name}%'`), command);
-        assert.throws(() => run(command), unprovable(name), command);
-        const unquoted = String.raw`echo "${'$'}{${name}%x}" "${'$'}{${name}}"`;
-        assert.doesNotThrow(() => run(unquoted), unquoted);
       }
     });
     test('a similar name, a construct without a placeholder and a non-GSD variable throw nothing', () => {
@@ -365,9 +355,10 @@ describe('evaluatePredicate — interpolation', () => {
         assert.doesNotThrow(() => run(rewrite), rewrite);
       }
     });
-    test('the beads ship gate (gsd-beads-i7e7) in its migrated spelling passes the check', () => {
-      const beads = '_B="${GSD_HOME:-${HOME:-}}"; case "$_B" in /?*) ;; *) echo "gsd-beads: no absolute GSD_HOME or HOME" >&2; exit 1;; esac; exec python3 -I "$_B/.gsd/capabilities/beads/scripts/sync.py" ship-gate "${GSD_PHASE_NUMBER}"';
-      assert.doesNotThrow(() => run(beads));
+    test('the beads ship gate (gsd-beads-i7e7) reads $_B and ${GSD_HOME:-...}, so only its script call passes the check', () => {
+      const beads = '_B="${GSD_HOME:-${HOME:-}}"; case "$_B" in /?*) ;; *) exit 1;; esac; exec python3 -I "$_B/.gsd/capabilities/beads/scripts/sync.py" ship-gate "${GSD_PHASE_NUMBER}"';
+      assert.throws(() => run(beads), unprovable('GSD_PHASE_NUMBER'));
+      assert.doesNotThrow(() => run('exec python3 -I .gsd/capabilities/beads/scripts/sync.py ship-gate "${GSD_PHASE_NUMBER}"'));
     });
     test('every ALLOWED row passes the check', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
@@ -376,12 +367,11 @@ describe('evaluatePredicate — interpolation', () => {
         }
       }
     });
-    test('a backslash-newline pair joins its lines after an odd run of backslashes only (0 to 3), so a `#` after it is a comment only after an even run', () => {
+    test('a backslash-newline pair refuses the text, whatever run of backslashes holds it', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
-        for (const backslashes of [0, 1, 2, 3]) {
+        for (const backslashes of [1, 2, 3]) {
           const command = spell(`echo a${'\\'.repeat(backslashes)}\n#b "@"`, name);
-          if (backslashes % 2 === 1) assert.doesNotThrow(() => run(command), JSON.stringify(command));
-          else assert.throws(() => run(command), unprovable(name), JSON.stringify(command));
+          assert.throws(() => run(command), unprovable(name), JSON.stringify(command));
         }
       }
     });

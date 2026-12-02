@@ -1576,10 +1576,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G14 ${GSD_PHASE_NUMBER} and ${GSD_PHASE_DIR} reach the gate per phase', () => {
-    writeGateCap(home, { command: 'printf "%s|%s" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_DIR}" > "${GSD_PHASE_DIR}/seen"; exit 3' });
+    writeGateCap(home, { command: 'printf %s:%s "${GSD_PHASE_NUMBER}" "${GSD_PHASE_DIR}" > "${GSD_PHASE_DIR}/seen"; exit 3' });
     assert.deepEqual(wouldRefuse().map((b) => b.phase), ['01', '02']);
     for (const [num, dir] of [['01', '01-foundation'], ['02', '02-build']]) {
-      assert.equal(fs.readFileSync(path.join(phaseDir(dir), 'seen'), 'utf-8'), `${num}|${fs.realpathSync(phaseDir(dir))}`);
+      assert.equal(fs.readFileSync(path.join(phaseDir(dir), 'seen'), 'utf-8'), `${num}:${fs.realpathSync(phaseDir(dir))}`);
     }
   });
 

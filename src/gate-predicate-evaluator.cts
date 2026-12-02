@@ -91,8 +91,6 @@ interface PredicateResult {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const namesPattern = (names: readonly string[]): string => `\\$(?:\\{[!#]?)?(${names.map(escapeRegex).join('|')})\\b`;
-const PLACEHOLDER_RE = new RegExp(namesPattern(INTERPOLATION_VAR_NAMES));
 // Only the braced spelling was ever a GSD placeholder; a bare `$PHASE_DIR` is the gate's own shell variable.
 const LEGACY_PLACEHOLDER_RE = new RegExp(`\\$\\{(${LEGACY_VAR_NAMES.map(escapeRegex).join('|')})\\}`);
 
@@ -117,9 +115,9 @@ function assertNoLegacyPlaceholder(command: string): void {
  * a position outside the allow rule of token-scanner.cts (`allowedPosition`) is refused too: the value could run as code there.
  */
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
-  const name = firstUnprovenMarker(command, PLACEHOLDER_RE);
+  const name = firstUnprovenMarker(command, INTERPOLATION_VAR_NAMES);
   if (name !== undefined) {
-    const message = `gate command uses \${${name}} in a position this check does not allow: write "\${${name}}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command (docs/reference/gate-predicates.md, "Allowed positions"); assign it first: d="\${${name}}", then use "$d"; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"; docs/reference/gate-predicates.md ("Phase environment values") lists the allowed positions and the rewrites`;
+    const message = `gate command uses \${${name}} in a position this check does not allow: write "\${${name}}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command (docs/reference/gate-predicates.md, "Allowed positions"); or pass it to a script as an argument: sh check.sh "\${${name}}"; docs/reference/gate-predicates.md ("Phase environment values") lists the allowed positions and the rewrites`;
     throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name });
   }
 }

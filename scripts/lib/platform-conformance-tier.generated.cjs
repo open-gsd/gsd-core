@@ -110,7 +110,7 @@ module.exports = {
   "tests/gate-decision-coverage-verify-stderr.test.cjs",
   "tests/gate-evaluation-scope.test.cjs",
   "tests/gate-predicate-evaluator.process.test.cjs",
-  "tests/gate-predicate-phase-env.test.cjs",
+  "tests/gate-predicate-phase-env.process.test.cjs",
   "tests/gate-predicate.unit.test.cjs",
   "tests/gate-tdd-red-evidence-containment.test.cjs",
   "tests/gate-tdd-review-checkpoint-hardening.test.cjs",
