@@ -209,7 +209,7 @@ describe('firstUnprovenMarker', () => {
       // A redirection before the command word is no command word: `>/dev/null`, `> out` (with its target) and `2>&1` come first.
       '>/dev/null eval "@"', '2>&1 eval "@"', '> out trap "@" EXIT', '>/dev/null sh -c "echo @"',
       // `>|`, `<(`, `>(` and `<&` are redirections too: the command goes on after them.
-      'eval echo >| out "@"', 'eval echo <(true) "@"', 'eval echo >(cat) "@"', 'eval echo 0<&3 "@"', 'eval cat <&3 "@"',
+      'eval echo >| out "@"', 'eval echo <(true) "@"', 'eval echo >(cat) "@"', 'cat <(eval "@")', 'cat <(sh -c "echo @")', 'echo "@" > >(xargs ls)', 'eval echo 0<&3 "@"', 'eval cat <&3 "@"',
       // The bounds of a letter in the cluster: `a`, `z`, `A` and `Z` are letters, so the `c` is read.
       'sh -ac "test -e @"', 'sh -zc "test -e @"', 'sh -Ac "test -e @"', 'sh -Zc "test -e @"', 'sh -Cc "test -e @"',
       // A redirection before `-c` is no option word and takes its target (`> out`, `2> file`, `< file`, `>| out`) as the next word.

@@ -92,6 +92,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
   let wordStart = 0;
   let commandStart = 0;
   const isRedirectionChar = redirectionTracker();
+  const outerStarts: number[] = [];
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
     const here = markerAt(i);
@@ -124,7 +125,12 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
     } else if (depth === 0 && /[\s;&|()]/.test(c)) {
       wordStart = i + 1;
       const redirects = isRedirectionChar(command, i);
-      if (/[;&|()\n]/.test(c) && !redirects) commandStart = i + 1;
+      // The text inside `<(...)` or `>(...)` is a command of its own; the `)` returns to the outer command.
+      if (redirects && c === '(') {
+        outerStarts.push(commandStart);
+        commandStart = i + 1;
+      } else if (redirects && c === ')') commandStart = outerStarts.pop() ?? commandStart;
+      else if (/[;&|()\n]/.test(c) && !redirects) commandStart = i + 1;
     }
   }
   return undefined;
@@ -192,7 +198,7 @@ const XARGS_LONG_ARG_OPTIONS = new Set(['--max-args', '--max-procs', '--max-line
 
 /**
  * The commands of a shell text, each as its words: split at command separators (`;`, `&`, `|`, parentheses, newline;
- * not the ones of a redirection) and at blanks outside quotes, with quotes and backslashes dropped (`"eval"`, `\sh`, `A="x y"` is the word `A=x y`).
+ * not the ones of a redirection, except the `(` of `<(` and `>(`) and at blanks outside quotes, with quotes and backslashes dropped (`"eval"`, `\sh`, `A="x y"` is the word `A=x y`).
  */
 function shellCommands(text: string): string[][] {
   const commands: string[][] = [[]];
@@ -216,9 +222,15 @@ function shellCommands(text: string): string[][] {
     } else if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
-    } else if (/[\s;&|()]/.test(c) && !isRedirectionChar(text, i)) {
-      endWord();
-      if (c !== ' ' && c !== '\t') commands.push([]);
+    } else if (/[\s;&|()]/.test(c)) {
+      // The `(` of `<(` and `>(` still starts a command: the text inside runs as one.
+      if (isRedirectionChar(text, i) && c !== '(') {
+        word += c;
+        inWord = true;
+      } else {
+        endWord();
+        if (c !== ' ' && c !== '\t') commands.push([]);
+      }
     } else {
       word += c;
       inWord = true;
