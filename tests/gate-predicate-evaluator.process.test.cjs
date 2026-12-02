@@ -33,7 +33,7 @@ describe('the placeholder check against the real shell', () => {
   const SPLITS = {
     [PAIRS[0].refused]: { name: 'GSD_PHASE_REQ_IDS', value: 'R-1 R-2', probe: String.raw`for id in $GSD_PHASE_REQ_IDS; do echo "[$id]"; done`, pieces: ['[R-1]', '[R-2]', ''] },
     [PAIRS[1].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`sh -c 'printf "%s\n" $GSD_PHASE_DIR'`, rewriteProbe: String.raw`sh -c 'printf "%s\n" "$GSD_PHASE_DIR"'`, pieces: ['a', 'b', ''] },
-    [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: String.raw`printf '%s\0' "${'$'}{GSD_PHASE_DIR}" | xargs -0 printf '%s\n'`, pieces: ['a', 'b', ''] },
+    [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: String.raw`d="${'$'}{GSD_PHASE_DIR}"; printf '%s\0' "$d" | xargs -0 printf '%s\n'`, pieces: ['a', 'b', ''] },
   };
   test('the real shell splits the hostile value in each docs spelling that reads it as words, and in none of the rewrites', () => {
     for (const { refused } of PAIRS.filter((pair) => pair.hazard === 'words')) {
@@ -125,7 +125,7 @@ describe('a consumer that re-parses its argument never runs the phase directory 
     // An EXIT trap's status never changes the shell's, so the supported trap bodies write TRAPPED when they read the value.
     ['trap', 'trap "test -e @/BLOCKER" EXIT', 'd="@"; trap \'test -n "$d" && touch TRAPPED\' EXIT'],
     // `xargs -I{}` pastes each input line into the script text; `-0` with a later argument hands it over as data.
-    ['xargs sh -c', 'echo "@" | xargs -I{} sh -c "test -e {}/BLOCKER"', 'printf "%s\\0" "@" | xargs -0 sh -c \'test -n "$1"\' sh'],
+    ['xargs sh -c', 'echo "@" | xargs -I{} sh -c "test -e {}/BLOCKER"', 'd="@"; printf "%s\\0" "$d" | xargs -0 sh -c \'test -n "$1"\' sh'],
     ['find -exec sh -c', 'find . -maxdepth 0 -exec sh -c "test -e @/BLOCKER" \\;', 'd="@"; find . -maxdepth 0 -exec sh -c \'test -n "$1"\' sh "$d" \\;'],
   ];
   const spell = (template) => template.replaceAll('@', '${GSD_PHASE_DIR}');

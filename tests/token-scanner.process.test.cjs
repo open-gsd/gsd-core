@@ -104,7 +104,7 @@ describe('firstUnprovenMarker against the real shell', () => {
       '2>/dev/null eval "echo @"', '2>&1 eval "echo @"', '2> /dev/null trap "echo @" EXIT',
       'trap "echo @" EXIT', 'echo x | xargs sh -c "echo @"', 'find . -prune -exec sh -c "echo @" \\;', 'echo x | xargs -0 sh -c "echo @"',
     ];
-    const SAFE = ['echo "@"', "sh -c 'echo \"$1\"' sh \"@\"", 'd="@"; eval \'echo "$d"\'', 'd="@"; trap \'echo "$d"\' EXIT', 'echo "@" | xargs -0 echo'];
+    const SAFE = ['echo "@"', "sh -c 'echo \"$1\"' sh \"@\"", 'd="@"; eval \'echo "$d"\'', 'd="@"; trap \'echo "$d"\' EXIT'];
     const env = isolatedEnv({ home: os.tmpdir(), override: { GSD_MARK: 'a$(echo RAN)' } });
     const spell = (text) => text.replaceAll('@', '${GSD_MARK}');
 

@@ -29,7 +29,7 @@
 import path from 'node:path';
 import { capCodeUnits } from './code-unit-cap.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { firstUnprovenMarker, runsXargs } from './token-scanner.cjs';
+import { firstUnprovenMarker } from './token-scanner.cjs';
 
 // ─── Public constants ─────────────────────────────────────────────────────────
 
@@ -119,10 +119,8 @@ function assertNoLegacyPlaceholder(command: string): void {
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
   const name = firstUnprovenMarker(command, PLACEHOLDER_RE);
   if (name !== undefined) {
-    // Only a gate that runs xargs without a delimiter option needs the xargs spelling: name it for that gate alone.
-    const xargsHint = runsXargs(command) ? `; a gate that runs xargs needs xargs -0 or -d, as in printf "%s\\0" "\${${name}}" | xargs -0 ls` : '';
-    const message = `gate command uses \${${name}} in a position this check does not allow: write "\${${name}}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command (docs/reference/gate-predicates.md, "Allowed positions"); assign it first: d="\${${name}}", then use "$d"; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"${xargsHint}; docs/reference/gate-predicates.md ("Phase environment values") lists the allowed positions and the rewrites`;
-    throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name, xargs: xargsHint !== '' });
+    const message = `gate command uses \${${name}} in a position this check does not allow: write "\${${name}}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command (docs/reference/gate-predicates.md, "Allowed positions"); assign it first: d="\${${name}}", then use "$d"; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"; docs/reference/gate-predicates.md ("Phase environment values") lists the allowed positions and the rewrites`;
+    throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name });
   }
 }
 

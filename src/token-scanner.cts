@@ -76,8 +76,8 @@ export function indentWidth(line: string): number {
  * - a marker after a construct whose quoting the walk does not follow: `$(`, a backtick, `<<`, `((`, `$'`, a quote
  *   inside `${...}`, or a `#` that starts a word;
  * - a double-quoted marker outside the allowed positions (`allowedPosition`, the one allow rule below);
- * - any marker in a text with an unsafe consumer: a command that reads a pipe or `<(...)` and is no data command, script runner or
- *   `xargs` with a delimiter option (`echo "${X}" | sh`, `source <(...)`; `safeConsumer`).
+ * - a marker in a command that feeds a pipe, `>(` or is itself inside `<(...)` (`echo "${X}" | sh`, `source <(echo "${X}")`): the reader is
+ *   never judged, so no list of consumers exists. A quoted or escaped `>` or `<` is a literal word, not a redirection.
  * A `&` or `|` of a redirection (`2>&1`, `&>`) does not end the command; the `(` of `<(` or `>(` starts a command that the matching `)` ends.
  */
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
@@ -87,16 +87,18 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
     const found = marker.exec(command.slice(i));
     return found?.index === 0 ? found[1] : undefined;
   };
-  const unsafeConsumer = hasUnsafeConsumer(command);
   let quote = '';
   let depth = 0;
   let wordStart = 0;
   let commandStart = 0;
   const isRedirectionChar = redirectionTracker();
-  const outerStarts: number[] = [];
+  // The marker that the command in progress carries, and the open `<(` and `>(` texts with the command that holds each.
+  let carried: string | undefined;
+  const procs: { outer: number; carried: string | undefined; reads: boolean }[] = [];
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
     const here = markerAt(i);
+    if (here && quote === '"') carried ??= here;
     if (quote === "'") {
       if (here) return here;
       if (c === "'") quote = '';
@@ -106,7 +108,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
       i++;
     } else if (here && (quote !== '"' || command[i - 1] === '$')) {
       return here;
-    } else if (here && quote === '"' && (unsafeConsumer || command.startsWith('${!', i) || (depth > 0 && !/^:[-=?+]$/.test(command.slice(i - 2, i))) || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
+    } else if (here && quote === '"' && (procs.some((p) => p.reads) || command.startsWith('${!', i) || (depth > 0 && !/^:[-=?+]$/.test(command.slice(i - 2, i))) || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
       return here;
     } else if (isUnreadConstruct(command, i, quote, depth)) {
       return marker.exec(command.slice(i))?.[1];
@@ -116,22 +118,34 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
       depth--;
     } else if (quote === '"') {
       if (c === '"') quote = '';
-    } else if (c === "'" && !unsafeConsumer && isScriptWord(command.slice(commandStart, wordStart))) {
+    } else if (c === "'" && !procs.some((p) => p.reads) && isScriptWord(command.slice(commandStart, wordStart))) {
       const end = command.indexOf("'", i + 1);
-      const unproven = firstUnprovenMarker(command.slice(i + 1, end < 0 ? undefined : end), marker);
+      const script = command.slice(i + 1, end < 0 ? undefined : end);
+      const unproven = firstUnprovenMarker(script, marker);
       if (unproven) return unproven;
+      // The script's marker is the command's own: a pipe after this command carries it on.
+      carried ??= marker.exec(script)?.[1];
       i = end < 0 ? command.length : end;
     } else if (c === "'" || c === '"') {
       quote = c;
     } else if (depth === 0 && /[\s;&|()]/.test(c)) {
       wordStart = i + 1;
       const redirects = isRedirectionChar(command, i);
+      // The command that carries the marker feeds a pipe, or `>(`: whatever reads it is never judged.
+      const feeds = (c === '|' && !redirects && command[i - 1] !== '|' && command[i + 1] !== '|') || (c === '(' && redirects && command[i - 1] === '>');
+      if (feeds && carried) return carried;
       // The text inside `<(...)` or `>(...)` is a command of its own; the `)` returns to the outer command.
       if (redirects && c === '(') {
-        outerStarts.push(commandStart);
+        procs.push({ outer: commandStart, carried, reads: command[i - 1] === '<' });
         commandStart = i + 1;
-      } else if (redirects && c === ')') commandStart = outerStarts.pop() ?? commandStart;
-      else if (/[;&|()\n]/.test(c) && !redirects) commandStart = i + 1;
+        carried = undefined;
+      } else if (redirects && c === ')') {
+        const open = procs.pop();
+        if (open) ({ outer: commandStart, carried } = open);
+      } else if (/[;&|()\n]/.test(c) && !redirects) {
+        commandStart = i + 1;
+        carried = undefined;
+      }
     }
   }
   return undefined;
@@ -169,27 +183,26 @@ function redirectionTracker(): (text: string, i: number) => boolean {
   };
 }
 
-const XARGS_WORD = /(?:^|\/)xargs$/;
-/** `xargs` short options whose argument is the rest of the group (`-n1`) or, when the group ends there, the next word (`-n 1`). */
-const XARGS_ARG_OPTIONS = 'nPILsEa';
-/** `xargs` short options whose optional argument is always attached (`-eEOF`, `-i{}`, `-l2`). */
-const XARGS_ATTACHED_OPTIONS = 'eil';
-/** `xargs` long options that take their argument as the next word (`--max-args 1`) unless it follows `=`. */
-const XARGS_LONG_ARG_OPTIONS = new Set(['--max-args', '--max-procs', '--max-lines', '--max-chars', '--arg-file', '--process-slot-var']);
+/** A quoted or escaped `<` or `>` is a literal character, not a redirection: the word keeps a NUL in its place, so `REDIRECTION_WORD` never reads it. */
+const literalWord = (c: string): string => (c === '<' || c === '>' ? '\0' : c);
 
 /**
  * The commands of a shell text, each as its words: split at command separators (`;`, `&`, `|`, parentheses, newline;
  * not the ones of a redirection, except the `(` of `<(` and `>(`) and at blanks outside quotes, with quotes and backslashes dropped (`"eval"`, `\sh`, `A="x y"` is the word `A=x y`).
  * `fed` marks a command that reads input: one that a `|` starts, and the one that `<(` or `>(` hands its text to.
+ * A quoted or escaped `<` or `>` is a literal character of the word (`literalWord`).
  */
 function shellCommands(text: string): { words: string[]; fed: boolean }[] {
   const commands: { words: string[]; fed: boolean }[] = [{ words: [], fed: false }];
+  // `cur` is the command that takes the next word; the words after a `)` that closes `<(` or `>(` go back to the command that holds it.
+  let cur = 0;
+  const holders: number[] = [];
   let word = '';
   let inWord = false;
   let quote = '';
   const isRedirectionChar = redirectionTracker();
   const endWord = (): void => {
-    if (inWord) commands[commands.length - 1].words.push(word);
+    if (inWord) commands[cur].words.push(word);
     word = '';
     inWord = false;
   };
@@ -197,26 +210,39 @@ function shellCommands(text: string): { words: string[]; fed: boolean }[] {
     const c = text[i];
     if (quote === "'" || (c !== '\\' && quote === '"')) {
       if (c === quote) quote = '';
-      else word += c;
+      else word += literalWord(c);
     } else if (c === '\\') {
-      word += text[++i] ?? '';
+      word += literalWord(text[++i] ?? '');
       inWord = true;
     } else if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
     } else if (/[\s;&|()]/.test(c)) {
-      // The `(` of `<(` and `>(` still starts a command: the text inside runs as one.
-      if (isRedirectionChar(text, i) && c !== '(') {
+      const redirects = isRedirectionChar(text, i);
+      if (redirects && c !== '(' && c !== ')') {
         word += c;
         inWord = true;
-      } else {
-        endWord();
-        const prev = text[i - 1] ?? '';
-        // `cmd <(...)` reads the text inside; `>(...)` is the command that reads what goes out.
-        if (c === '(' && prev === '<') commands[commands.length - 1].fed = true;
-        const reads = (c === '|' && prev !== '|' && text[i + 1] !== '|') || (c === '&' && prev === '|') || (c === '(' && prev === '>');
-        if (c !== ' ' && c !== '\t') commands.push({ words: [], fed: reads });
+        continue;
       }
+      // The `<` or `>` of `<(` and `>(` is no redirection word; the `(` still starts a command: the text inside runs as one.
+      const opens = redirects && c === '(';
+      if (opens) {
+        word = word.slice(0, -1);
+        inWord = word !== '';
+      }
+      endWord();
+      if (redirects && c === ')') {
+        cur = holders.pop() ?? cur;
+        continue;
+      }
+      const prev = text[i - 1] ?? '';
+      if (c === ' ' || c === '\t') continue;
+      // `cmd <(...)` reads the text inside; `>(...)` is the command that reads what goes out.
+      if (opens && prev === '<') commands[cur].fed = true;
+      if (opens) holders.push(cur);
+      const reads = (c === '|' && prev !== '|' && text[i + 1] !== '|') || (c === '&' && prev === '|') || (opens && prev === '>');
+      commands.push({ words: [], fed: reads });
+      cur = commands.length - 1;
     } else {
       word += c;
       inWord = true;
@@ -230,7 +256,7 @@ function shellCommands(text: string): { words: string[]; fed: boolean }[] {
 const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
 const redirectionSkip = (word: string): number => 1 + Number(/[<>|]$/.test(word));
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]{0,127}\+?=/;
-const KEYWORDS = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec']);
+export const KEYWORDS: readonly string[] = ['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec'];
 const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1);
 
 /**
@@ -242,25 +268,24 @@ const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1)
  * - a command behind `exec` or a reserved word, and a marker inside `${...}` only as the word after `:-`, `:=`, `:?` or `:+`;
  * - an argument that follows the script of a script runner: `node check.js "${X}"`, `sh check.sh "${X}"`, `sh -c 'script' name "${X}"`
  *   (the runner takes no option before the script, and a shell only the exact `-c`).
- * A command that reads a pipe or `<(...)` is a consumer; a placeholder anywhere in a text with an unsafe consumer is refused.
- * A consumer is safe when it is a DATA command, a script runner with a script word, or `xargs` with a delimiter option whose utility is safe.
+ * A command that carries a placeholder never feeds a pipe, `>(` or `<(...)`: the placeholder is refused there, whatever reads it.
  */
 export const DATA_COMMANDS: readonly string[] = ['test', '[', 'echo', 'printf', 'cat', 'head', 'tail', 'wc', 'ls', 'stat', 'cd', 'touch', 'grep', 'diff', 'cmp'];
 /** The flags of `python` that take no argument and run no code, so a script word may follow them (`python3 -I check.py`). */
 export const PYTHON_FLAGS: readonly string[] = ['-I', '-E', '-s', '-B', '-u', '-S', '-O'];
 export const SHELL_COMMANDS: readonly string[] = ['sh', 'bash', 'dash', 'ksh', 'zsh'];
 export const SCRIPT_COMMANDS: readonly string[] = [...SHELL_COMMANDS, 'node', 'python', 'python3', 'perl', 'ruby', 'php', 'Rscript'];
-const BLOCKED_DATA_OPTIONS: Readonly<Record<string, readonly string[]>> = { test: ['-v', '-R'], '[': ['-v', '-R'], printf: ['-v'] };
+export const BLOCKED_DATA_OPTIONS: Readonly<Record<string, readonly string[]>> = { test: ['-v', '-R'], '[': ['-v', '-R'], printf: ['-v'] };
 
 /** The options of `find` that may stand before its path operand. */
-const FIND_PATH_FLAGS: readonly string[] = ['-H', '-L', '-P'];
+export const FIND_PATH_FLAGS: readonly string[] = ['-H', '-L', '-P'];
 
 /** The words of a command that are arguments: leading assignments and reserved words, and every redirection with its target, dropped. */
 function commandWords(words: string[]): string[] {
   const out: string[] = [];
   for (let j = 0; j < words.length; j += REDIRECTION_WORD.test(words[j]) ? redirectionSkip(words[j]) : 1) {
     if (REDIRECTION_WORD.test(words[j])) continue;
-    if (out.length === 0 && (ASSIGNMENT.test(words[j]) || KEYWORDS.has(words[j]))) continue;
+    if (out.length === 0 && (ASSIGNMENT.test(words[j]) || KEYWORDS.includes(words[j]))) continue;
     out.push(words[j]);
   }
   return out;
@@ -269,8 +294,8 @@ function commandWords(words: string[]): string[] {
 /** True when `args` (the words of a command) hold a script runner and its script word: `node check.js`, `sh -c 'x'`. */
 function pastScript(args: string[]): boolean {
   const name = baseName(args[0]);
-  // The script of `sh -c` sees the later words as `$1`...: its own pipes must not split them (`sh -c 'echo "$1" | xargs ls' sh "${X}"`).
-  if (SHELL_COMMANDS.includes(name) && args[1] === '-c') return args.length >= 3 && !/^[-+]/.test(args[2]) && !hasUnsafeConsumer(args[2]);
+  // The script of `sh -c` sees the later words as `$1`...: its own pipes would carry them (`sh -c 'echo "$1" | sh' sh "${X}"`).
+  if (SHELL_COMMANDS.includes(name) && args[1] === '-c') return args.length >= 3 && !/^[-+]/.test(args[2]) && !feedsAny(args[2]);
   if (!SCRIPT_COMMANDS.includes(name)) return false;
   let script = 1;
   while (name.startsWith('python') && PYTHON_FLAGS.includes(args[script])) script++;
@@ -298,49 +323,8 @@ function isScriptWord(head: string): boolean {
   return (args.length === 1 && (name === 'eval' || name === 'trap')) || (args.length === 2 && args[1] === '-c' && SHELL_COMMANDS.includes(name));
 }
 
-/**
- * True when the xargs option word at `words[j]` (starting with `-`) sets a null or custom delimiter. `skip` is how many
- * following words the option takes as its argument, so `xargs -n 1 -0` and `xargs -0r` read as `-0` is the option.
- */
-function xargsOption(words: string[], j: number): { delimited: boolean; skip: number } {
-  const word = words[j];
-  if (word === '--null' || word.startsWith('--delimiter')) return { delimited: true, skip: 0 };
-  if (word.startsWith('--')) return { delimited: false, skip: XARGS_LONG_ARG_OPTIONS.has(word) ? 1 : 0 };
-  for (let k = 1; k < word.length; k++) {
-    if (word[k] === '0') return { delimited: true, skip: 0 };
-    if (word[k] === 'd') return { delimited: true, skip: k === word.length - 1 ? 1 : 0 };
-    if (XARGS_ATTACHED_OPTIONS.includes(word[k])) return { delimited: false, skip: 0 };
-    if (XARGS_ARG_OPTIONS.includes(word[k])) return { delimited: false, skip: k === word.length - 1 ? 1 : 0 };
-  }
-  return { delimited: false, skip: 0 };
-}
-
-/** True when a command that reads a pipe or `<(...)` takes that input as data (see the allow rule). */
-function safeConsumer(words: string[]): boolean {
-  const args = commandWords(words);
-  if (args.length === 0) return true;
-  if (DATA_COMMANDS.includes(baseName(args[0]))) return true;
-  if (!XARGS_WORD.test(args[0])) return pastScript(args);
-  let j = 1;
-  let delimited = false;
-  while (j < args.length && args[j].startsWith('-') && args[j] !== '--') {
-    const option = xargsOption(args, j);
-    delimited = delimited || option.delimited;
-    j += 1 + option.skip;
-  }
-  if (args[j] === '--') j++;
-  return delimited && (j >= args.length || safeConsumer(args.slice(j)));
-}
-
-/** True when a command of `text` reads a pipe or `<(...)` and is no safe consumer. */
-function hasUnsafeConsumer(text: string): boolean {
-  return shellCommands(text).some(({ words, fed }) => fed && !safeConsumer(words));
-}
-
-/** True when a command of the text runs `xargs` (a word of the command): the refusal message then names the `-0` spelling. */
-export function runsXargs(command: string): boolean {
-  return shellCommands(command).some(({ words }) => words.some((w) => XARGS_WORD.test(w)));
-}
+/** True when a command of `text` reads a pipe or `<(...)`. */
+const feedsAny = (text: string): boolean => shellCommands(text).some(({ fed }) => fed);
 
 /** A construct at `i` whose quoting `firstUnprovenMarker` does not follow: a marker after it is unprovable. */
 function isUnreadConstruct(command: string, i: number, quote: string, depth: number): boolean {
