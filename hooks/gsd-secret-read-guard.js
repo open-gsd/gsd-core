@@ -3709,10 +3709,40 @@ function curlAtValueOpensSecret(v) {
 // part, `--form-string f=@.env`, `--data-urlencode n=@.env`), pinned in tests. A
 // value the shell builds when it runs the line, from a variable, a command
 // substitution or a glob (`curl -d @$f`, `curl -T .e*`), is judged as written, as
-// every operand is (Documented gaps).
+// every operand is (Documented gaps); a `${…}` default is expanded (curlWordOpensSecret).
 function curlValueNamesSecret(text) {
   const option = CURL_LONG_OPTION_RE.exec(text);
   return curlWordNamesSecret(text) || (option !== null && curlWordNamesSecret(text.slice(option[0].length)));
+}
+
+// `check` over a curl word as written and over each expansion of its `${…}`
+// defaults (paramVariants, #6132), as an operand is judged: `curl -d@${f:-.env}`
+// opens `.env`. A word past the expansion's bounds is judged secret. The reader
+// budget is charged for building the expansions, before they are built, and for
+// each one judged.
+function curlExpansionMatches(text, check) {
+  if (check(text)) return true;
+  chargeReader(((text.split('${').length - 1) * text.length) >> 4);
+  const variant = paramVariantsMatch(text, (v) => { chargeReader(v.length); return check(v); });
+  if (variant === null) return false;
+  if (variant === text) curlOpened = text;
+  return true;
+}
+
+function curlWordOpensSecret(text) {
+  // Unquoted, a word with no blank of its own splits into fields at an expansion's blanks (paramVariantsMatch).
+  const splits = text.includes('${') && !/\s/.test(textOutsideParams(text));
+  return curlExpansionMatches(text, (v) => curlValueNamesSecret(v) || curlAttachedCertNamesSecret(v) || (splits && curlCertFieldNamesSecret(v)));
+}
+
+// Whether a cert option's value among the fields of `text` (`-E f:pw`) names a secret.
+function curlCertFieldNamesSecret(text) {
+  const fields = text.split(/\s+/);
+  return fields.some((f, i) => i > 0 && curlTakesCertValue(fields[i - 1]) && curlCertNamesSecret(f));
+}
+
+function curlCertValueOpensSecret(v) {
+  return curlExpansionMatches(v, curlCertNamesSecret);
 }
 
 const CURL_LONG_OPTION_RE = /^--[A-Za-z0-9-]+=/;
@@ -3788,11 +3818,16 @@ function curlCertNamesSecret(v) {
   return curlNameIsSecret(name);
 }
 
-// Whether curl, given words[k] as an argument, opens a secret through a cert
-// option's value in it or in the word before it.
+// Whether curl, given words[k] as an argument, opens a secret as the value of a
+// cert option in the word before it, a word that starts with `-` or a `${…}`.
+// curlWordOpensSecret judges a value in its option's own word.
 function curlCertOpensSecret(words, k) {
-  let v = curlAttachedCertValue(words[k].text);
-  if (v === null && k > 0 && curlTakesCertValue(words[k - 1].text)) v = words[k].text;
+  return k > 0 && /^(?:-|\$\{)/.test(words[k - 1].text) && curlExpansionMatches(words[k - 1].text, curlTakesCertValue)
+    && curlCertValueOpensSecret(words[k].text);
+}
+
+function curlAttachedCertNamesSecret(text) {
+  const v = curlAttachedCertValue(text);
   return v !== null && curlCertNamesSecret(v);
 }
 
@@ -3907,7 +3942,7 @@ function curlOperandOpensSecret(base, operands, k) {
     args = curlArguments(base, operands);
     curlArgumentsByOperands.set(operands, args);
   }
-  return Boolean(args[k]) && (curlValueNamesSecret(operands[k].text) || curlCertOpensSecret(operands, k));
+  return Boolean(args[k]) && (curlWordOpensSecret(operands[k].text) || curlCertOpensSecret(operands, k));
 }
 
 function curlArguments(base, operands) {
@@ -6175,7 +6210,7 @@ function xargsPipedReadsSecret(operands, prev, curl, printer = prev) {
   const printed = printer === null ? [] : printedWords(printer, operands, toCurl ? curl.runs : xargsCommandIndex(operands, 0, operands.length));
   if (toCurl && rep !== null && (certOptionPiped(piped) || certOptionPiped(printed))) {
     for (let k = subCmd + 1; k + 1 < operands.length; k++) {
-      if (operands[k].text.includes(rep) && curlCertNamesSecret(operands[k + 1].text)) return secretRead(curlOpened);
+      if (operands[k].text.includes(rep) && curlCertValueOpensSecret(operands[k + 1].text)) return secretRead(curlOpened);
     }
   }
   return pipedWordsReadSecret(piped, toCurl, certPiped) || pipedWordsReadSecret(printed, toCurl, certPiped);
@@ -6211,11 +6246,11 @@ function findPipedWordSecret(words, toCurl, certPiped) {
     const received = xargsUnquoted(w.text);
     if (received !== w.text && operandNamesSecret(received)) return secretRead(w.text);
     if (!toCurl) continue;
-    if (curlValueNamesSecret(w.text) || curlCertOpensSecret(words, j)) return secretRead(curlOpened);
+    if (curlWordOpensSecret(w.text) || curlCertOpensSecret(words, j)) return secretRead(curlOpened);
     // curl reads the quote-removed word's value too (`-d@".env"`, `--cert ".env":pw`).
-    if (received !== w.text && (curlValueNamesSecret(received) || (certPiped && curlCertNamesSecret(received)))) return secretRead(curlOpened);
+    if (received !== w.text && (curlWordOpensSecret(received) || (certPiped && curlCertValueOpensSecret(received)))) return secretRead(curlOpened);
     if (curlCertOpensSecretUnquoted(words, j)) return secretRead(curlOpened);
-    if (certPiped && curlCertNamesSecret(w.text)) return secretRead(curlOpened);
+    if (certPiped && curlCertValueOpensSecret(w.text)) return secretRead(curlOpened);
   }
   return null;
 }
@@ -6229,7 +6264,7 @@ function curlCertOpensSecretUnquoted(words, k) {
   if (t === words[k].text && (prev === null || prev === words[k - 1].text)) return false;
   let v = curlAttachedCertValue(t);
   if (v === null && prev !== null && curlTakesCertValue(prev)) v = t;
-  return v !== null && curlCertNamesSecret(v);
+  return v !== null && curlCertValueOpensSecret(v);
 }
 
 // The text an xargs in segment `s` reads on stdin from a here-string or a
