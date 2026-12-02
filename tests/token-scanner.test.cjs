@@ -243,7 +243,7 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
-  // The forms of rounds 14 to 16: each reads a quote or an escape as the shell does not, so no quote or escape is read at all.
+  // Forms that read a quote or an escape as the shell does not: no quote or escape is read at all.
   test('a text with a placeholder and a backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone pipe or `<<` is refused', () => {
     for (const bad of [
       "eval 'echo \"@\"' | sh", "sh -c 'echo \"@\"'\"| sh\"", "sh -c 'eval \"$0\"' \"@\"", "sh -c 'echo \"${!1}\"' sh \"@\"", 'echo a \\>& eval "@"', 'echo "@" \\|| sh',
