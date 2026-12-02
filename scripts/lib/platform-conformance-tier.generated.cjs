@@ -335,7 +335,6 @@ module.exports = {
   "tests/timeout-evidence.test.cjs",
   "tests/todos-workstream-scope.test.cjs",
   "tests/token-scanner.process.test.cjs",
-  "tests/token-scanner.test.cjs",
   "tests/uat-complete-session.test.cjs",
   "tests/ui-auditor-screenshot-block.test.cjs",
   "tests/ui-interaction-capture.test.cjs",

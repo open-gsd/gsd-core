@@ -235,7 +235,7 @@ describe('firstUnprovenMarker', () => {
       'A+=x eval "@"', 'A[0]=x eval "@"', 'A[i]+=x eval "@"',
       // The code word of each interpreter, remote shell and command runner.
       'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
-      'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'pwsh -c "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
+      'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
     ]) {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }

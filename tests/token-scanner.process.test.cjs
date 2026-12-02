@@ -15,6 +15,12 @@ describe('firstUnprovenMarker against the real shell', () => {
   const MARKER = /\$\{?(GSD_MARK)\b/;
   const first = (template) => firstUnprovenMarker(template.replaceAll('@', '${GSD_MARK}'), MARKER);
 
+  // Its own row here: a PowerShell word in tests/token-scanner.test.cjs would add that file to the Windows conformance tier.
+  test('a PowerShell command string is code: its word is refused, its script path is not', () => {
+    assert.equal(first('pwsh -c "@"'), 'GSD_MARK');
+    assert.equal(first('pwsh check.ps1 "@"'), undefined);
+  });
+
   test('a backslash-newline pair is deleted after an odd run of backslashes only: the real shell and the scan agree', () => {
     // 0 to 3 backslashes before the newline, then one row where a deleted pair is followed by an even run.
     const ROWS = [
