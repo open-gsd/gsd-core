@@ -59,4 +59,20 @@ describe('PR template links (#5427)', () => {
   test('ignores links inside code', () => {
     assert.deepEqual(check('`[a](x.md)`\n\n```\n[b](y.md)\n```\n'), []);
   });
+
+  test('boundary: the ref is matched up to 255 characters, the anchor up to the destination cap', () => {
+    const link = (ref, anchor) =>
+      `[t](https://github.com/open-gsd/gsd-core/blob/${ref}/CONTRIBUTING.md#${anchor})`;
+    for (const n of [254, 255]) {
+      assert.deepEqual(kinds(link('r'.repeat(n), 'gone')), [['dead-anchor', 'gone']]);
+    }
+    assert.deepEqual(kinds(link('r'.repeat(256), 'gone')), []);
+    const room = 2048 - `${BLOB}#`.length;
+    for (const n of [room - 1, room, room + 1]) {
+      assert.deepEqual(
+        kinds(link('next', 'a'.repeat(n))),
+        [['dead-anchor', 'a'.repeat(Math.min(n, room))]],
+      );
+    }
+  });
 });

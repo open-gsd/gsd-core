@@ -81,7 +81,7 @@ function main(rootDir = ROOT) {
   }
   process.stderr.write(`ERROR lint-pr-template-links: ${violations.length} violation(s)\n`);
   for (const { name, kind, dest } of violations) {
-    process.stderr.write(`  ${name}: ${kind} ${JSON.stringify(dest)}\n`);
+    process.stderr.write(`  ${JSON.stringify(name)}: ${kind} ${JSON.stringify(dest)}\n`);
   }
   return 1;
 }
@@ -90,4 +90,4 @@ if (require.main === module) {
   runMain(() => main());
 }
 
-module.exports = { destinationsOf, findTemplateLinkViolations, main };
+module.exports = { findTemplateLinkViolations, main };
