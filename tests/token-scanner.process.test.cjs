@@ -16,9 +16,9 @@ describe('firstUnprovenMarker against the real shell', () => {
   const first = (template) => firstUnprovenMarker(template.replaceAll('@', '${GSD_MARK}'), MARKER);
 
   // Its own row here: a PowerShell word in tests/token-scanner.test.cjs would add that file to the Windows conformance tier.
-  test('a PowerShell command string is code: its word is refused, its script path is not', () => {
+  test('PowerShell is no allowed command: its code word and its script path are both refused', () => {
     assert.equal(first('pwsh -c "@"'), 'GSD_MARK');
-    assert.equal(first('pwsh check.ps1 "@"'), undefined);
+    assert.equal(first('pwsh check.ps1 "@"'), 'GSD_MARK');
   });
 
   test('a backslash-newline pair is deleted after an odd run of backslashes only: the real shell and the scan agree', () => {
@@ -104,7 +104,7 @@ describe('firstUnprovenMarker against the real shell', () => {
       '2>/dev/null eval "echo @"', '2>&1 eval "echo @"', '2> /dev/null trap "echo @" EXIT',
       'trap "echo @" EXIT', 'echo x | xargs sh -c "echo @"', 'find . -prune -exec sh -c "echo @" \\;', 'echo x | xargs -0 sh -c "echo @"',
     ];
-    const SAFE = ['echo "@"', "sh -c 'echo \"$1\"' sh \"@\"", 'd="@"; eval \'echo "$d"\'', 'd="@"; trap \'echo "$d"\' EXIT', 'echo "@" | xargs -0 echo', "find . -prune -exec sh -c 'echo \"$1\"' sh \"@\" \\;"];
+    const SAFE = ['echo "@"', "sh -c 'echo \"$1\"' sh \"@\"", 'd="@"; eval \'echo "$d"\'', 'd="@"; trap \'echo "$d"\' EXIT', 'echo "@" | xargs -0 echo'];
     const env = isolatedEnv({ home: os.tmpdir(), override: { GSD_MARK: 'a$(echo RAN)' } });
     const spell = (text) => text.replaceAll('@', '${GSD_MARK}');
 

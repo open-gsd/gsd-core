@@ -20,6 +20,8 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { readFileSync } = require('node:fs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 // Seeded fast-check convention: require the shared setup helper (NOT
 // 'fast-check' directly) so numRuns/seed are configured globally before any
 // fc.assert() call — mirrors tests/pattern.test.cjs / tests/text-lines.test.cjs.
@@ -29,7 +31,7 @@ const path = require('node:path');
 // missed on first pass; both invariants below are added in response to it.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { tokenizeShellLike, indentWidth, firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
+const { tokenizeShellLike, indentWidth, firstUnprovenMarker, DATA_COMMANDS, SCRIPT_COMMANDS, PYTHON_FLAGS } = require('../gsd-core/bin/lib/token-scanner.cjs');
 const { tokenize: gitCmdTokenize } = require(path.join(__dirname, '..', 'hooks', 'lib', 'git-cmd.js'));
 
 // ─── tokenizeShellLike — rows 1-5 ──────────────────────────────────────────
@@ -190,150 +192,74 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
-  test('a double-quoted marker in the text eval, trap or sh -c parses again is refused, in each spelling of the consumer', () => {
-    for (const bad of [
-      'eval "@"', 'eval "test -e \\"@\\""', 'eval echo "@"', 'echo ok; eval "@"', 'trap "rm @" EXIT',
-      'sh -c "echo @"', 'bash -c "echo @"', 'dash -c "echo @"', '/bin/sh -c "echo @"', 'sh -ec "echo @"', 'sh -ce "echo @"',
-      'sh -o pipefail -c "echo @"', 'sh -c -e "echo @"', 'sh -c -- "echo @"', 'sh -c -o pipefail "echo @"', 'sh -c +e "echo @"', 'bash -ec +o errexit -O extglob "echo @"', 'sh -c "a-@"',
-      // A group with an `o` or `O` takes one word per such letter (`-eo pipefail`, `-oe pipefail`, `-oo a b`); a long option (`--noprofile`) has none.
-      'bash -eo pipefail -c "echo @"', 'bash -euo pipefail -c "echo @"', 'bash -xeuo pipefail -c "echo @"', 'bash -c -eo pipefail "echo @"', 'bash -oe pipefail -c "echo @"',
-      'bash -oo pipefail errexit -c "echo @"', 'bash -ceo pipefail "echo @"', 'bash -Oe extglob -c "echo @"', 'bash --noprofile -c "echo @"', 'bash --noprofile -eo pipefail -c "echo @"',
-      // The cluster has no length cap: 15, 16, 17 and 40 letters before the `c` are read alike.
-      `sh -${'e'.repeat(15)}c "echo @"`, `sh -${'e'.repeat(16)}c "echo @"`, `sh -${'e'.repeat(17)}c "echo @"`, `sh -${'e'.repeat(40)}c "echo @"`, `sh -c${'e'.repeat(40)} "echo @"`,
-      'printf x | xargs sh -c "echo @"', 'find . -exec sh -c "echo @" \\;', 'echo ok;sh -c "@"', '(sh -c "@")',
-      // A quoted or escaped command name is still the command; `;` inside quotes does not end it.
-      '"eval" "echo @"', "'eval' \"echo @\"", '\\eval "echo @"', '\\sh -c "echo @"', "'bash' -c \"echo @\"", '"sh" "-c" "echo @"', 'eval "a" "b;c" "@"',
-      'echo ok\nsh -c "@"', 'FOO=1 eval "@"', 'sudo -n sh -c "@"',
-      // The `&` of a redirection (`2>&1`, `>&2`, `&>`) does not end the command, so the consumer word still counts.
-      'eval echo 2>&1 "@"', 'sh 2>&1 -c "test -e @"', 'trap 2>&1 "rm @" EXIT', 'eval echo >&2 "@"', 'eval echo &> /dev/null "@"', 'echo x >&2; eval "@"',
-      // A redirection before the command word is no command word: `>/dev/null`, `> out` (with its target) and `2>&1` come first.
-      '>/dev/null eval "@"', '2>&1 eval "@"', '> out trap "@" EXIT', '>/dev/null sh -c "echo @"',
-      // `>|`, `<(`, `>(` and `<&` are redirections too: the command goes on after them.
-      'eval echo >| out "@"', 'eval echo <(true) "@"', 'eval echo >(cat) "@"', 'cat <(eval "@")', 'cat <(sh -c "echo @")', 'echo "@" > >(xargs ls)', 'eval echo 0<&3 "@"', 'eval cat <&3 "@"',
-      // The bounds of a letter in the cluster: `a`, `z`, `A` and `Z` are letters, so the `c` is read.
-      'sh -ac "test -e @"', 'sh -zc "test -e @"', 'sh -Ac "test -e @"', 'sh -Zc "test -e @"', 'sh -Cc "test -e @"',
-      // A redirection before `-c` is no option word and takes its target (`> out`, `2> file`, `< file`, `>| out`) as the next word.
-      'sh > out -c "test -e @"', 'sh 2> /dev/null -c "test -e @"', 'sh < /dev/null -c "test -e @"', 'sh >| out -c "test -e @"',
-      // Each shell prefix of SHELL_WORD (`ksh`, `zsh`, `ash`) is a consumer too.
-      'ksh -c "echo @"', 'zsh -c "echo @"', 'ash -c "echo @"',
-      // The command word follows `NAME=value` words (quoted value included) and the reserved words that start a command.
-      'if true; then eval "@"; fi', '{ trap "@" EXIT; }', 'A="x y" eval "@"', 'A="" eval "@"', '! eval "@"', 'while true; do eval "@"; done', 'if eval "@"; then :; fi', 'time eval "@"',
-      // A wrapper word (`command`, `builtin`, `exec`, `nohup`, `nice`, `env`, `sudo`) and its options do not change the command word.
-      'command eval "@"', 'builtin eval "echo @"', 'command trap "rm @" EXIT', 'command -- eval "@"', 'exec eval "@"', 'nice -n 5 eval "@"', 'env A=1 eval "@"', 'sudo -u root eval "@"',
-      'time -p eval "@"', 'timeout 5 eval "@"', 'stdbuf -oL eval "@"', 'ionice -c 3 eval "@"', 'setsid eval "@"', 'flock f eval "@"',
-      // `--rcfile` and `--init-file` take a file word, so the `-c` after it still stands.
-      'bash --rcfile f -c "echo @"', 'bash --init-file f -c "echo @"',
-      'if false; then :; elif eval "@"; then :; fi', 'if false; then :; else eval "@"; fi', 'until eval "@"; do :; done', 'while eval "@"; do :; done',
-    ]) {
-      assert.equal(first(bad), 'GSD_MARK', bad);
-    }
-  });
-  test('a double-quoted marker in a word of an interpreter, remote shell or assignment-prefixed eval is refused', () => {
-    for (const bad of [
-      'python3 -c "print(\'@\')"', 'python -c "@"', '/usr/bin/python3.12 -c "@"', 'node -e "@"', 'perl -e "@"', 'ruby -e "@"', 'php -r "@"', 'awk "@"', 'gawk "@"', 'su -c "@"', 'ssh host "@"',
-      'sudo -u root python3 -c "@"', 'mksh -c "echo @"', 'csh -c "echo @"', 'tcsh -c "echo @"',
-      'A+=x eval "@"', 'A[0]=x eval "@"', 'A[i]+=x eval "@"',
-      // The code word of each interpreter, remote shell and command runner.
-      'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'awk -v d="@" \'{print d}\'', 'awk -f p.awk "@"', 'ssh -p "@" host ls', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
-      'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
-      'perl -E "@"', 'ruby -C "@"', 'node --print "@"', 'lua --command "@"',
-      // The builtins that read a word as arithmetic or as a subscripted name, and a value read from input as a script.
-      '[[ "@" -eq 1 ]]', '(( n = "@" ))', 'let "x=@"', 'test -v "@"', '[ -v "@" ]', 'unset "@"',
-      'echo "@" | sh', 'printf "%s\\n" "@" | bash -s', 'echo "@" | python3 -', 'echo "@" | sudo node', 'echo "@" | sh -s -- a', 'source <(echo "@")', 'echo "@"; . /dev/stdin',
-    ]) {
-      assert.equal(first(bad), 'GSD_MARK', bad);
-    }
+  // The allow rule (#5482, D13): a double-quoted marker is accepted only in a listed position; every other position is refused.
+  test('a double-quoted marker is accepted in each allowed position', () => {
     for (const ok of [
-      'echo python3 "@"', 'grep node "@"', 'echo "@" | cat',
-      // A word that is no code word of its command: a script path or an argument after the code.
-      'python3 check.py "@"', 'node check.js "@"', 'python3 -c "x" "@"', 'su - user',
-      'test -d "@"', '[ "@" = x ]', 'echo "@" | sh script.sh', 'echo "@" | sh -c x', 'source ./env.sh "@"', 'echo "@" | cat > f',
+      // An assignment value, a redirection target.
+      'd="@"', 'A=1 B="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
+      // An argument of a data command, behind the reserved words that start a command.
+      'test -d "@"', '[ "@" = x ]', '[ -n "@" ]', 'echo "@"', 'printf "%s" "@"', 'cat "@"', 'ls -A "@"', 'grep -q x "@"', 'cd "@" && ls', 'FOO=1 echo "@"',
+      'if test -d "@"; then echo y; fi', '! test -d "@"', 'while test -d "@"; do :; done', '{ echo "@"; }', 'test -d "@" -a -c "@"',
+      // An argument after the script of a script runner.
+      'find "@" -maxdepth 0 -type d', 'find -L "@" -maxdepth 0', 'touch "@/ok"', 'exec python3 -I check.py "@"', 'exec python3 -I -B check.py "@"',
+      'node checks/pre-ship.js "@"', 'python3 check.py "@"', 'sh check.sh "@"', "sh -c 'test -d \"$1\"' sh \"@\"", 'bash -c "x" a "@"', 'sh -c "" "@"',
+      // A producer that feeds a safe consumer.
+      'echo "@" | cat', 'echo "@" | grep -q x', 'echo "@" | wc -c', 'echo "@" | node check.js', 'echo "@" | sh script.sh', 'diff <(echo "@") f',
+      'printf "%s\\0" "@" | xargs -0 ls', 'echo "@" | xargs -0 -- ls', 'echo "@" | xargs -n 1 -0 ls', 'echo "@" | xargs -d x ls', 'echo "@" | /usr/bin/xargs --null ls',
+      // The marker in a copy, then single-quoted text that reads the copy.
+      "d=\"@\"; eval 'echo \"$d\"'", "d=\"@\"; trap 'echo \"$d\"' EXIT",
     ]) assert.equal(first(ok), undefined, ok);
   });
-  test('a runner word anywhere in a command is read as the command: no wrapper table, an argument named like a runner is refused too', () => {
-    for (const bad of ['timeout 5 echo eval "@"', 'systemd-run --user eval "@"', 'grep -q trap "@"', 'echo eval "@"', 'if true; then echo eval "@"; fi', 'FOO=1 echo trap "@"', 'grep -q xargs "@"', 'echo "@" | anything -n 5 xargs ls']) {
-      assert.equal(first(bad), 'GSD_MARK', bad);
-    }
+  test('a double-quoted marker in any other position is refused', () => {
+    for (const bad of [
+      // Text a command runs as code, and the option a runner takes before its code word.
+      'eval "@"', 'eval echo "@"', 'trap "rm @" EXIT', 'sh -c "echo @"', 'sh -ec "echo @"', 'bash -o pipefail -c "echo @"', 'sh -c -- "echo @"',
+      'node -e "@"', 'node -r mod -e "@"', 'node --eval "@"', 'ruby -r json -e "@"', 'ruby -C dir -e "@"', "perl -e 'a' -e \"@\"", 'python3 -c "@"', 'python3 -m "@"', 'deno eval "@"',
+      'su -c "@"', 'flock f -c "@"', 'sh -x "@"', 'node "@"', 'sh "@"',
+      // A command with no allowed position: its words are text, a program or a subscripted name.
+      'awk "@"', 'awk -v d="@" \'{print d}\'', 'ssh host "@"', 'watch -n 1 "@"', 'parallel echo "@"', 'let "x=@"', 'unset "@"', '[[ "@" == y ]]',
+      'xargs ls "@"', 'find . -exec sh -c "@" \\;', 'find . -path "@"', 'python3 -I -c "@"', 'python3 -I "@"', 'sed "@" f', 'for x in "@"; do :; done',
+      // The options that make a data command read its word as a name.
+      'test -v "@"', '[ -v "@" ]', '[ -R "@" ]', 'printf -v "@" x',
+      // A wrapper is no data command: the allow rule knows no wrapper table.
+      'env A=1 echo "@"', 'timeout 5 echo "@"', 'command echo "@"', 'nice -n 5 echo "@"', 'sudo echo "@"', 'time echo "@"',
+      // The command word itself, and a word of a command after a separator.
+      '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', '(sh -c "@")', 'echo a 2>&1; eval "@"',
+      // Input that a consumer reads as text or splits.
+      'echo "@" | sh', 'echo "@" | bash -s', 'echo "@" | python3 -', 'echo "@" | sudo node', 'echo "@" | sh -s -- a', 'echo "@" |& sh', 'echo "@" | xargs ls',
+      'echo "@" | xargs -n 10 ls', 'echo "@" | xargs -ed ls', 'echo "@" | xargs -- -0', 'echo "@" | xargs -0 sh -x', 'echo "@" | xargs -I{} ls {}', 'echo "@" | nice xargs -0 ls',
+      'source <(echo "@")', 'echo "@"; . /dev/stdin <(true)', 'echo "@"; source <(true)', 'echo "@" > >(sh)', 'echo "@"; echo x | eval',
+    ]) assert.equal(first(bad), 'GSD_MARK', bad);
   });
-  test('a cluster whose neighbour of a letter is `@` (the char before `A`) is no -c cluster', () => {
-    // `@` is the placeholder of the other rows, so these two texts are written with the char code.
-    const at = String.fromCharCode(64);
-    for (const text of [`bash -c${at} "echo \${GSD_MARK}"`, `bash -${at}c "echo \${GSD_MARK}"`]) assert.equal(firstUnprovenMarker(text, MARKER), undefined, text);
-  });
-  test('a single-quoted marker is proven only as the script text of sh -c, eval or trap, and that text is checked on its own', () => {
-    for (const ok of [
-      "sh -c 'test -d \"@\"'", "bash -c 'test -d \"$GSD_MARK\"'", "sh -ec 'test -d \"@\"'", "eval 'test -d \"@\"'", "trap 'rm \"@\"' EXIT", "A=1 eval 'echo \"@\"'",
-      "find . -exec sh -c 'test -d \"@\"' \\;", "printf x | xargs -0 sh -c 'test -d \"@\"'", "sh -c 'echo \"@\"; echo \"@\"'", "sh -c 'echo a' 'b'; sh -c 'echo \"@\"'",
-    ]) {
+  test('a single-quoted marker is accepted only as the one script of sh -c, eval or trap, and that text is checked on its own', () => {
+    for (const ok of ["sh -c 'test -d \"@\"'", "bash -c 'test -d \"$GSD_MARK\"'", "eval 'test -d \"@\"'", "trap 'echo \"@\"' EXIT", "A=1 eval 'echo \"@\"'",
+      "sh -c 'echo \"@\"; echo \"@\"'", "sh -c 'echo a' 'b'; sh -c 'echo \"@\"'"]) {
       assert.equal(first(ok), undefined, ok);
     }
     for (const bad of [
-      // The inner shell reads the text, so an unquoted or nested use in it is refused like one outside.
+      // The inner shell reads the text, so an unquoted, nested or disallowed use in it is refused like one outside.
       "sh -c 'test -d @'", "eval 'test -d @'", "trap 'rm @' EXIT", "sh -c 'echo \"$(ls \"@\")\"'", "sh -c 'echo \"@\" | xargs ls'", "sh -c 'echo \"@\"' | xargs ls", "xargs sh -c 'test -d \"@\"'",
-      // Not the script word, or not a consumer: the marker is dead text.
-      "sh -c 'x' sh '@'", "sh script.sh '@'", "echo '@'", "eval true; echo '@'", "sh -c 'x'; echo '@'", "grep -q trap '@'",
+      "sh -c 'eval \"@\"'", "sh -c 'node -e \"@\"'",
+      // Not the script word, or not a script reader: the marker is dead text.
+      "sh -c 'x' sh '@'", "sh script.sh '@'", "echo '@'", "eval true; echo '@'", "sh -c 'x'; echo '@'", "grep -q trap '@'", "sh -ec 'test -d \"@\"'", "eval 'a' 'test -d \"@\"'",
+      "find . -exec sh -c 'test -d \"@\"' \\;", "printf x | xargs -0 sh -c 'test -d \"@\"'",
       // Dead text is refused even when the quoted text itself double-quotes the marker.
       "echo '\"@\"'", "sh -c 'x' sh '\"@\"'", "sh script.sh '\"@\"'", "eval true; echo '\"@\"'",
     ]) {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
-  test('a double-quoted marker that no consumer parses again is proven, whatever the command', () => {
-    const ok = [
-      'echo -c x "@"', 'grep -c x "@"', 'test -d "@" -a -c "@"', 'sh script.sh "@"', 'sh -x "@"', 'echo eval; echo "@"', 'echo eval; test -d "@"',
-      // The consumer ends at the command separator: a later command is read on its own.
-      "trap 'rm -f tmp' EXIT; test -d \"@\"", 'sh build.sh && wc -c "@"', 'sh -c true; echo "@"', 'sh -c true\necho "@"', 'echo "@" | wc -c',
-      // A `&` that is no redirection ends the command; a redirection before the separator leaves the next command on its own.
-      'eval true && echo "@"', 'eval true & echo "@"', 'eval true 2>&1; echo "@"', 'echo x >&2; eval true; echo "@"', 'eval true <&3; echo "@"',
-      // A runner word inside one word (`"eval x"`) is no runner word.
-      'A="eval x" echo "@"', 'command echo "@"', 'nice -n 5 echo "@"',
-      // A `-c` after the script word belongs to the script; a neighbour of a letter in the cluster (`@`, `[`, backtick, `{`) is no letter, so no `-c` stands.
-      'sh -c "a" -c "@"', 'bash scripts/check.sh -c "@"', 'bash -eo pipefail check.sh "@"', 'bash -oo pipefail errexit check.sh -c "@"', 'bash --noprofile -c "a" "@"', 'bash -c[ "echo @"', "bash '-c`' \"echo @\"", 'bash -c{ "echo @"', 'bash -[c "echo @"', "bash '-`c' \"echo @\"", 'bash -{c "echo @"',
-      // `xargs` inside a word of a command that is no shell is no command word.
-      'grep -q "xargs rm" "@"', 'sh -c; echo "@"',
-      // An empty word is a word: the empty script of `sh -c "" "@"` makes the value `$0`.
-      'sh -c "" "@"', "sh -c '' \"@\"",
-      // A value passed as a later argument or a variable is never parsed again.
-      "sh -c 'echo \"$1\"' sh \"@\"", "sh -ec 'echo \"$1\"' sh \"@\"", "bash -c 'echo \"$1\"' bash \"@\" \"@\"",
-      "find . -exec sh -c 'echo \"$1\"' sh \"@\" \\;", "printf x | xargs -0 sh -c 'echo \"$1\"' sh \"@\"", "d=\"@\"; eval 'echo \"$d\"'", "d=\"@\"; trap 'echo \"$d\"' EXIT",
-    ];
-    for (const text of ok) assert.equal(first(text), undefined, text);
-  });
-  test('a command that runs xargs without -0 or -d is refused for any marker, before or after it', () => {
-    for (const bad of [
-      'echo "@" | xargs ls', 'xargs ls < "@"', 'xargs -n1 echo "@"', 'echo "@" | xargs -I{} ls {}', '>/dev/null xargs ls "@"',
-      // `-d` of `test` and `-0` of another command are no delimiter option of xargs.
-      'test -d "@" && echo "@" | xargs ls', 'echo "@" | xargs ls -0', 'echo "@" | sort -d | xargs ls', '"xargs" ls "@"', 'echo "@" | xargs ls; echo "@" | xargs -0 ls',
-      // A path spells the command word as it does for `sh -c`.
-      'echo "@" | /usr/bin/xargs ls',
-      // A wrapper word and its options do not hide `xargs`.
-      'echo "@" | nice xargs ls', 'echo "@" | nice -n 5 xargs ls', 'echo "@" | command xargs ls', 'echo "@" | env A=1 xargs ls', 'echo "@" | sudo -u root xargs ls', 'echo "@" | nohup xargs ls',
-      'echo "@" | time -p xargs ls', 'echo "@" | timeout 5 xargs ls', 'echo "@" | timeout -s KILL 5 xargs ls', 'echo "@" | stdbuf -o L xargs ls', 'echo "@" | ionice -c 3 xargs ls', 'echo "@" | setsid xargs ls', 'echo "@" | flock f xargs ls', 'echo "@" | flock -w 5 f xargs ls',
-      // An option group without `0` or `d`, and the argument word of `-n`, `-P`, `-I`, `-L` or `-s`, is no delimiter.
-      'echo "@" | xargs -r ls', 'echo "@" | xargs -n 10 ls', 'echo "@" | xargs -n10 ls', 'echo "@" | xargs -P 0 ls', 'echo "@" | xargs -s 0 ls', 'echo "@" | xargs -I d ls d', 'echo "@" | xargs --max-args 0 ls', 'echo "@" | xargs -rt ls',
-      // Every short and long option of the argument tables takes its argument: `-ed` is the EOF string `d`, not a delimiter.
-      'echo "@" | xargs -ed ls', 'echo "@" | xargs -id ls', 'echo "@" | xargs -ld ls', 'echo "@" | xargs -L 1 ls', 'echo "@" | xargs -E x ls', 'echo "@" | xargs -a f ls',
-      'echo "@" | xargs --max-procs 2 ls', 'echo "@" | xargs --max-lines 1 ls', 'echo "@" | xargs --max-chars 9 ls', 'echo "@" | xargs --arg-file f ls',
-      // `--` ends the option words: the `-0` after it is the command, not a delimiter option.
-      'echo "@" | xargs -- ls', 'echo "@" | xargs -- -0',
-      // `--replace` and `--eof` take their argument only after `=`, so the next word is the command, not an argument.
-      'echo "@" | xargs --replace ls -0', 'echo "@" | xargs --eof ls -0', 'echo "@" | xargs --process-slot-var V ls -0',
-      // `xargs` is the command word after a separator or a reserved word, and after `NAME=value` words.
-      'echo a; xargs ls "@"', 'if true; then xargs ls "@"; fi', 'A="x y" xargs ls "@"', 'echo a | xargs ls "@"',
-      // The script word of `sh -c` is text too: the value passed as `$1` reaches the `xargs` inside it.
-      "sh -c 'echo \"$1\" | xargs ls' sh \"@\"", "bash -c 'echo \"$1\" | xargs -n 1 ls' bash \"@\"",
-    ]) {
-      assert.equal(first(bad), 'GSD_MARK', bad);
-    }
-    for (const ok of ['echo "@" | xargs -0 ls', 'echo "@" | xargs -d x ls', 'echo "@" | xargs -dx ls', 'echo "@" | xargs --null ls', 'echo "@" | xargs --delimiter=x ls', 'echo "@" | /usr/bin/xargs -0 ls', 'echo "@"; find . -delete', 'echo "@" xargsx',
-      // `xargs` as an argument or inside a quoted word is no command word.
-      'echo "uses xargs" "@"', 'echo "@" | xargs -0 -- ls', "sh -c 'echo \"$1\" | xargs -0 ls' sh \"@\"",
-      // A null or custom delimiter inside an option group, or after an option that takes an argument.
-      'echo "@" | xargs -0r ls', 'echo "@" | xargs -r0 ls', 'echo "@" | xargs -n 1 -0 ls', 'echo "@" | xargs -s 100 -0 ls', 'echo "@" | xargs -n1 -0 ls', 'echo "@" | xargs -P 4 -I {} -0 ls', 'echo "@" | xargs -rd x ls', 'echo "@" | xargs -t --null ls', 'echo "@" | xargs --process-slot-var V -0 ls', 'echo "@" | xargs --max-args 1 --null ls',
-      // The argument of each table option is skipped, so the `-0` after it is the delimiter.
-      'echo "@" | xargs -L 1 -0 ls', 'echo "@" | xargs -E x -0 ls', 'echo "@" | xargs -a /dev/null -0 ls', 'echo "@" | xargs --max-procs 2 -0 ls', 'echo "@" | xargs --max-lines 1 -0 ls', 'echo "@" | xargs --max-chars 99999 -0 ls', 'echo "@" | xargs --arg-file /dev/null -0 ls']) {
-      assert.equal(first(ok), undefined, ok);
-    }
+  test('the allow rule and docs/reference/gate-predicates.md name the same commands', () => {
+    const docs = splitLines(readFileSync(path.join(__dirname, '..', 'docs', 'reference', 'gate-predicates.md'), 'utf8'));
+    // The names stand before the first full stop of the bullet's first line.
+    const listed = (heading) => {
+      const line = docs.find((l) => l.startsWith(`- ${heading}:`));
+      assert.ok(line, `docs line "${heading}:"`);
+      return [...line.split('. ')[0].matchAll(/`([^`]{1,20})`/g)].map((m) => m[1]).sort();
+    };
+    assert.deepStrictEqual(listed('Data commands'), [...DATA_COMMANDS].sort());
+    assert.deepStrictEqual(listed('Script runners'), [...SCRIPT_COMMANDS].sort());
+    assert.deepStrictEqual(listed('Python flags'), [...PYTHON_FLAGS].sort());
   });
   test('a # that starts a word is refused; a # inside a word, in quotes or in ${...} is not', () => {
     for (const lead of ['', 'echo ok ', 'echo ok;', 'echo ok&', 'echo ok|', '(', 'echo ok)', 'echo >', 'echo <', 'echo ok\n']) {

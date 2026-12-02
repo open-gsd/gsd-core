@@ -74,48 +74,37 @@ contract.
 context; all other variables stay for `sh` to interpret. GSD pastes no value into
 the command text: `sh` expands `"${GSD_PHASE_DIR}"` to the exact value, even when
 it holds shell syntax. The evaluator throws (`unevaluable`) unless every use is
-provably in plain double quotes, outside any text that a command runs as code.
+in plain double quotes and in an allowed position (next section).
 
-It refuses a variable that is unquoted, single-quoted (except as below), escaped
-by a backslash or written `$$GSD_PHASE_DIR`. It also refuses a variable after
-`$(`, a backtick, `<<`, `$'`, a quote inside `${...}` or a `#` that starts a word.
+**Allowed positions.** The check accepts a double-quoted variable only here; every other
+position is refused, so a command that the list does not name is refused:
 
-**Commands that run text.** The check refuses a double-quoted variable in text that a
-command runs as code: the value would run as shell, so a phase directory named
-`x$(touch PWNED)` would create `PWNED`. A command runs text when one of its words
-names a runner, whatever stands before it (`timeout 5 eval`, `env A=1 sh -c`). An
-argument that spells a runner word (`grep -q trap "${GSD_PHASE_DIR}"`) counts too.
-The runners and the text each one runs:
+- Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`, `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`.
+- Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
+  The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`: bash reads that word as a name with a subscript.
+- Path operand of `find`: `find "${GSD_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
+- Script runners: `sh`, `bash`, `dash`, `ksh`, `zsh`, `node`, `python`, `python3`, `perl`, `ruby`, `php`, `Rscript`. The variable is an argument after the script
+  word: `node checks/pre-ship.js "${GSD_PHASE_DIR}"`, `sh check.sh "${GSD_PHASE_DIR}"`, `sh -c 'test -d "$1"' sh "${GSD_PHASE_DIR}"`.
+  The runner takes no option before its script word, and a shell only the exact `-c` followed by its script. Python has one exception:
+- Python flags: `-I`, `-E`, `-s`, `-B`, `-u`, `-S`, `-O`. They take no argument and run no code, so `python3 -I check.py "${GSD_PHASE_DIR}"` is allowed.
 
-- `eval` and `trap`: every word after it.
-- A shell (`sh`, `bash`, `dash`, `ksh`, `mksh`, `zsh`, `ash`, `csh`, `tcsh`, `fish`,
-  `rbash`), an interpreter (`python3`, `node`, `nodejs`, `perl`, `ruby`, `php`,
-  `Rscript`, `R`, `julia`, `lua`, `pwsh`, `deno`, `bun`) or a command runner (`su`,
-  `runuser`, `script`, `flock`): the code word, the first word after the options once
-  a code option stands before it. The code option is `-c` for a shell. For the others
-  it is `-c`, `-C`, `-e`, `-E`, `-r`, `-p`, a group of letters with one of them (`-ne`), `--eval`,
-  `--print`, `--command`, `-Command` or `deno eval`. A script path or an argument after the code is read as
-  data: `python3 check.py "${GSD_PHASE_DIR}"` and `sh -c 'test -d "$1"' sh "${GSD_PHASE_DIR}"` pass.
-- `watch`, `parallel`, `awk`, `gawk`, `mawk` and `ssh`: every word after it.
-- `let`, `unset`, `[[` and `test -v` (or `[ -v`): every word after it. Bash reads such a
-  word as arithmetic or as a name with a subscript, and `a[$(cmd)]` runs there. The `((` of
-  `(( ... ))` is refused like `$(`. Use `[ "${GSD_PHASE_NUMBER}" = 1 ]` for a comparison.
+A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `{`, `exec` and `NAME=value` words.
+A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
+`parallel`, `xargs`, `find`, `let`, `unset`, `[[`, an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
+command word itself take no variable.
 
-A shell or an interpreter that reads its text from input is a runner too. The value that
-`echo "${GSD_PHASE_DIR}" | sh` or `source <(echo "${GSD_PHASE_DIR}")` feeds it runs as
-code, so any variable in that command line is refused. A shell or interpreter with a script
-word or a code option (`sh script.sh`, `sh -c x`) reads no input as text.
+A command that reads a pipe or `<(...)` is a consumer. Any variable in a text with an unsafe consumer is refused
+(`echo "${GSD_PHASE_DIR}" | sh`, `source <(echo "${GSD_PHASE_DIR}")`). A consumer is safe when it is a data command, a script
+runner with a script word, or `xargs` with `-0`, `-d`, `--null` or `--delimiter` (a group such as `-0r` counts) whose utility is
+safe: `printf '%s\0' "${GSD_PHASE_DIR}" | xargs -0 ls`.
 
-A command that runs `xargs` without a delimiter option is refused for any variable,
-because `xargs` splits and unquotes what it reads. The delimiter options are `-0`,
-`-d`, `--null` and `--delimiter`; a short group such as `-0r` or `-r0` counts.
+It also refuses a variable that is unquoted, single-quoted (except as below), escaped
+by a backslash or written `$$GSD_PHASE_DIR`, and a variable after `$(`, a backtick, `((`, `<<`, `$'`, a quote inside `${...}` or a
+`#` that starts a word.
 
-A single-quoted variable is accepted as the script word of a shell `-c` (also under
-`xargs` and `find -exec`) or the argument of `eval` or `trap`: the inner shell reads
-it from the environment, so the value never becomes script text. In the text of any
-other runner a single-quoted variable is refused. The check reads that text on its own, so the
-same rules apply inside it (`sh -c 'test -d $GSD_PHASE_DIR'` splits the value and
-is refused).
+A single-quoted variable is accepted as the one script word of `sh -c`, or the one argument of `eval` or
+`trap`: the inner shell reads it from the environment, so the value never becomes script text. The check reads that text on its
+own, so the same rules apply inside it (`sh -c 'test -d $GSD_PHASE_DIR'` splits the value and is refused).
 
 The check is conservative, so it also refuses some correct commands. Assign the
 variable first, in plain double quotes, then use the shell variable where the

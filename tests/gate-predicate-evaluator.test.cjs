@@ -168,11 +168,11 @@ describe('evaluatePredicate — interpolation', () => {
   test('${GSD_PHASE_DIR}, ${GSD_PHASE_NUMBER}, ${GSD_PHASE_REQ_IDS} reach the shell as environment values and the text is not rewritten', () => {
     const shell = fakeShell({ exitCode: 0 });
     evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'check "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_REQ_IDS}"' },
+      { kind: 'command-exit-zero', command: 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_REQ_IDS}"' },
       baseCtx,
       { runBoundedShell: shell.run },
     );
-    assert.equal(shell.calls[0].command, 'check "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_REQ_IDS}"');
+    assert.equal(shell.calls[0].command, 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_REQ_IDS}"');
     assert.deepEqual(shell.calls[0].env, {
       GSD_PHASE_DIR: '/proj/.planning/phases/03-x',
       GSD_PHASE_NUMBER: '03',
@@ -184,11 +184,11 @@ describe('evaluatePredicate — interpolation', () => {
     const shell = fakeShell({ exitCode: 0 });
     const phaseDir = '/proj/.planning/phases/01-$(touch pwned) x';
     evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'check "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}"' },
+      { kind: 'command-exit-zero', command: 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}"' },
       { ...baseCtx, phaseDir },
       { runBoundedShell: shell.run },
     );
-    assert.equal(shell.calls[0].command, 'check "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}"');
+    assert.equal(shell.calls[0].command, 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}"');
     assert.equal(shell.calls[0].env.GSD_PHASE_DIR, phaseDir);
   });
 
@@ -393,11 +393,11 @@ describe('evaluatePredicate — interpolation', () => {
   test('undefined context var => empty string, in the text and in the environment', () => {
     const shell = fakeShell({ exitCode: 0 });
     evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'check "${GSD_PHASE_REQ_IDS}"' },
+      { kind: 'command-exit-zero', command: 'echo "${GSD_PHASE_REQ_IDS}"' },
       { cwd: '/proj' },
       { runBoundedShell: shell.run },
     );
-    assert.equal(shell.calls[0].command, 'check "${GSD_PHASE_REQ_IDS}"');
+    assert.equal(shell.calls[0].command, 'echo "${GSD_PHASE_REQ_IDS}"');
     assert.deepEqual(shell.calls[0].env, { GSD_PHASE_DIR: '', GSD_PHASE_NUMBER: '', GSD_PHASE_REQ_IDS: '' });
   });
 
@@ -749,12 +749,12 @@ describe('evaluatePredicate — interpolation property (fast-check)', () => {
         fc.property(fc.string({ maxLength: 40 }), (value) => {
           const shell = fakeShell({ exitCode: 0 });
           evaluatePredicate(
-            { kind: 'command-exit-zero', command: `x "\${${name}}"` },
+            { kind: 'command-exit-zero', command: `echo "\${${name}}"` },
             { ...baseCtx, [CTX_FIELD[name]]: value },
             { runBoundedShell: shell.run },
           );
           assert.equal(shell.calls[0].env[name], value);
-          assert.equal(shell.calls[0].command, `x "\${${name}}"`);
+          assert.equal(shell.calls[0].command, `echo "\${${name}}"`);
         }),
       );
     });
