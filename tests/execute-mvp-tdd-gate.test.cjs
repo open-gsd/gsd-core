@@ -250,10 +250,9 @@ describe('#5106: test-file conventions are one definition', () => {
     assert.deepEqual([...workflowSpecs].sort(), [...TEST_FILE_PATHSPECS].sort(),
       'the workflow pathspec list and TEST_FILE_PATHSPECS must be the same set');
     // Every glob has a root and a nested sample; the property and real-git rows read them.
-    const samples = SAMPLES_BY_GLOB;
-    assert.deepEqual(Object.keys(samples).sort(), [...TEST_FILE_GLOBS].sort(),
+    assert.deepEqual(Object.keys(SAMPLES_BY_GLOB).sort(), [...TEST_FILE_GLOBS].sort(),
       'one sample entry per TEST_FILE_GLOBS entry, keyed by glob');
-    for (const [glob, paths] of Object.entries(samples)) {
+    for (const [glob, paths] of Object.entries(SAMPLES_BY_GLOB)) {
       // `tests/x.js` is the root form of a directory glob
       const rootSlashes = glob.endsWith('/**') ? 1 : 0;
       const slashes = paths.map(p => p.split('/').length - 1);
