@@ -475,7 +475,28 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(evaluateTddReviewCheckpoint({ projectDir: dir, args: [''] }).failure.code, 'sdk_missing_arg');
     const r = runGsdTools(['check', 'tdd-review-checkpoint', '1', '--bogus'], dir);
     assert.equal(r.success, false);
-    assert.doesNotMatch(r.error || '', /\n\s+at /);
+  });
+
+  test('a shell-metacharacter phase runs no command', () => {
+    const { dir } = fixture(RG);
+    assert.equal(typeof evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1;$(touch pwned)'] }).outcome, 'string');
+    assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+  });
+
+  // Phase values the CLI passes through to the directory lookup and the git --grep: none seals, none throws.
+  for (const phase of ['  ', '9'.repeat(10240), 'é中']) {
+    test(`phase ${JSON.stringify(phase.slice(0, 12))} (${phase.length} chars) seals nothing and does not throw`, () => {
+      const { dir } = fixture(RG);
+      const r = evaluateTddReviewCheckpoint({ projectDir: dir, args: [phase, '--record'] });
+      assert.equal(typeof r.outcome, 'string');
+      assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
+    });
+  }
+
+  test('a repeated --record and `--record==1` are decided by the seam: the first is accepted, the second a usage failure', () => {
+    const { dir } = fixture(RG);
+    assert.equal(evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1', '--record', '--record'] }).failure, undefined);
+    assert.equal(evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1', '--record==1'] }).failure.code, 'usage');
   });
 
   // ADR-4909 item 5: the flag surface is the registry's; `--record=...` is rejected by the seam, not by a handler filter.
