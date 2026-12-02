@@ -257,6 +257,9 @@ describe('evaluatePredicate — interpolation', () => {
       'eval "test -e @"',
       'eval echo "@"',
       'trap "rm @" EXIT',
+      'python3 -c "print(@)"',
+      'awk -v n=1 "@"',
+      'watch echo "@"',
       'printf x | xargs sh -c "test -e @"',
       'find . -exec sh -c "test -e @" \\;',
       'echo "@" | xargs ls',
@@ -392,6 +395,9 @@ describe('evaluatePredicate — interpolation', () => {
           assert.throws(() => run(spell(template, name)), unprovable(name), JSON.stringify(template));
         }
       }
+    });
+    test('the refusal names the consumers the check reads again', () => {
+      assert.throws(() => run('watch echo "${GSD_PHASE_DIR}"'), /outside the text that eval, trap, sh -c, watch or parallel parses again and outside the code word of python3 -c, node -e, perl -e, su -c, awk or ssh/);
     });
     test('a quote inside ${...} that holds a % operator is refused, and the same operator without the quote is not', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {

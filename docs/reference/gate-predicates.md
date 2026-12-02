@@ -80,8 +80,13 @@ It refuses a variable that is unquoted, single-quoted (except as below), escaped
 by a backslash or written `$$GSD_PHASE_DIR`. It also refuses a variable after
 `$(`, a backtick, `<<`, `$'`, a quote inside `${...}` or a `#` that starts a word.
 
-It also refuses a double-quoted variable in the text that `eval`, `trap` or
-`sh -c` parses again (`bash`, `dash`, `ksh`, `zsh` and `ash` too, also under
+It also refuses a double-quoted variable in the text that `eval`, `trap`, `sh -c`,
+`watch` or `parallel` parses again, in the code word of an interpreter or command
+runner (`python3 -c`, `node -e`, `perl -e`, `ruby -e`, `php -r`, `Rscript -e`,
+`julia -e`, `lua -e`, `pwsh -c`, `bun -e`, `deno eval`, `su -c`, `runuser -c`,
+`flock -c`, `script -c`), in the `awk` program and in the remote command of `ssh`
+(a script path or an argument after the code, as in `python3 check.py "${GSD_PHASE_DIR}"`
+or `awk -v d="${GSD_PHASE_DIR}" '...'`, is read) (`bash`, `dash`, `ksh`, `zsh` and `ash` too, also under
 `xargs` and `find -exec`): the value would run as shell, so a phase directory
 named `x$(touch PWNED)` would create `PWNED`. A command that runs `xargs`
 without a delimiter option is refused for any variable, because `xargs` splits
