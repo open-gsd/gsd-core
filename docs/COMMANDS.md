@@ -401,6 +401,8 @@ A deliverable is auto-passed **only** when `human_judgment: false`, its `verific
 node gsd-tools.cjs uat classify-coverage --summary .planning/phases/01-foundation/01-01-SUMMARY.md
 ```
 
+The SUMMARY path is required: `--summary <path>`, or `--file <path>` as an alias. When both are given `--summary` wins. The path must be inside the project root.
+
 ---
 
 ---
@@ -727,8 +729,9 @@ node gsd-tools.cjs phase uat-passed 3 --raw                  # Machine-readable 
 Emit a read-only, schema-versioned JSON snapshot of the whole planning state —
 milestone identity, active phase/plan/status, per-phase verification, roadmap
 acceptance and UAT evidence (kept separate), requirement rows with mapped-phase
-traceability, plan and task rows with planned/changed file provenance, and
-independent `accepted_phases` / `completed_plans` fractions.
+traceability, plan and task rows with planned/changed file provenance, halted
+plans and what they block, and independent `accepted_phases` /
+`completed_plans` / `halted_plans` fractions.
 
 For downstream tools that need planning state without re-parsing GSD's Markdown.
 Mutates nothing. Takes no arguments — a stray positional or unknown flag is a
@@ -843,10 +846,11 @@ Status reporting is scoped to the current milestone's `ROADMAP.md` window and se
 
 ### `/gsd-resume-work`
 
-Restore full context from last session.
+Restore full context from last session. A role handoff is claimed before it is read, by an exclusive claim marker and then a rename, so a second session resuming the same role finds none. `--role <text>` (last argument) resumes that role's pause.
 
 ```bash
 /gsd-resume-work                    # After context reset or new session
+/gsd-resume-work --role Coordinator # Claim the Coordinator role's handoff
 ```
 
 ### `/gsd-pause-work`
@@ -856,11 +860,15 @@ Save context handoff when stopping mid-phase.
 | Flag | Description |
 |------|-------------|
 | `--report` | Generate a post-session summary in `.planning/reports/` capturing commits, file changes, and phase progress |
+| `--role <text>` | Name this session's role (free text, last argument). The pause is written to that role's slot, `HANDOFF.latest.<role_id>.json`, so a later session with the same role can claim it |
 
 ```bash
-/gsd-pause-work                     # Creates continue-here.md
-/gsd-pause-work --report            # Creates continue-here.md + session report
+/gsd-pause-work                     # This session's own handoff and a continue-here file
+/gsd-pause-work --role Coordinator  # The Coordinator role's handoff slot
+/gsd-pause-work --report            # Handoff + session report
 ```
+
+The handoff belongs to the session that wrote it; nothing is written to `paused_at` or `status: paused`. See [Run two sessions with roles](how-to/run-two-sessions-with-roles.md).
 
 ### `/gsd-manager`
 
@@ -1806,7 +1814,7 @@ gsd-tools query project-context --project-dir <dir>   # Resolve as if started fr
 }
 ```
 
-`gsd-tools commit` uses the same context: it commits in the checkout it runs in and refuses with `reason: "outside_worktree"` when the working directory or a declared path lies outside that checkout, and with `reason: "not_git_repo"` outside a git repository. Both refusals exit non-zero with `committed: false`.
+`gsd-tools commit` uses the same context: it commits in the checkout it runs in and refuses with `reason: "outside_worktree"` when the working directory or a declared path lies outside that checkout, and with `reason: "not_git_repo"` outside a git repository. Both refusals exit non-zero with `committed: false`. The other git-running verbs of this family (`uat complete-session`, `commit-to-subrepo`, `pr-subrepo`, `check-commit`, `commit-docs-guard`, `stats`) take the same context: git runs in the checkout you are in, and a sub-repo named in `planning.sub_repos` is looked up under the project root. The worktree and base-branch verbs (`worktree create`, `worktree cleanup-wave`, `worktree reap-orphans`, `worktree record-agent`, `worktree worker-record|worker-status|worker-complete`, `worktree base-check`, `worktree set-base-ref`, `git base-branch`) and `check verify-codebase-drift` take it as well: git runs in the checkout you are in, and `.planning` files, manifests and settings are read from the project root, so starting one of them from a subdirectory behaves as it does from the project root. The remaining git-running verbs (`verify summary`, `verify plan-structure`, `verify commits`, `stamp-codebase-map`, `validate health`, `init new-project`, `init ingest-docs`, `init onboard`, `phases clear` and `graphify status`) take it too: the checks that read code or compare a commit run in the checkout you are in, and `.planning` files and the repository holding them are read from the project root. The `state` verbs (including `state signal-waiting` and `state signal-resume`), the `phase` verbs (`phase add`, `add-batch`, `insert`, `remove`, `complete`, `next-decimal`, `list-plans`, `uat-passed`, `mvp-mode`, `tdd-applicable`), `requirements mark-complete|ready-ids|revert-phase`, `milestone complete` and `milestone quick-archive` take it as well: every file they write is under the project root (`.planning/`, plus `.gsd/WAITING.json` for `state signal-waiting` and `state signal-resume`), so starting one from a subdirectory behaves as it does from the project root. The `config-*` verbs and `migrate-config`, the `workstream` verbs, `audit-open` (including `audit-open acknowledge`), the writing `quick-batch` verbs (`create`, `update`, `resume`, `complete`) and `learnings copy` take it too: they resolve `.planning/` from the project root, so starting one from a subdirectory behaves as it does from the project root. Not every file they touch is a project `.planning/` file: `learnings copy` writes the knowledge store under `~/.gsd/knowledge`, and the `workstream` verbs read and may write the active-workstream pointer (under the operating system temp directory when a session key is present, otherwise `.planning/active-workstream`); `workstream status`, `list` and `progress` can also rewrite a stale `.verification-ledger.json` inside a workstream directory.
 
 ---
 

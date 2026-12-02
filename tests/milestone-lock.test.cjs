@@ -35,6 +35,7 @@ const { runGsdTools, createTempProject, cleanup, TOOLS_PATH, captureFdSync } = h
 const processSeam = require('./helpers/process-seam.cjs');
 const { collectSection } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // runGsdTools's legacy shape drops stderr on success, but the #3311 contract
 // is exactly that a conflict is VISIBLE — these tests must see stderr. Drive
@@ -559,7 +560,7 @@ describe('#3311 guard: phase.complete does not lose a concurrent STATE.md write'
       const captured = [];
       let threw = null;
       try {
-        captured.push(captureFdSync(1, () => phaseMod.cmdPhaseComplete(tmpDir, '1', true)));
+        captured.push(captureFdSync(1, () => phaseMod.cmdPhaseComplete(stubProjectContext(tmpDir), '1', true)));
       } catch (e) {
         threw = e;
       } finally {
