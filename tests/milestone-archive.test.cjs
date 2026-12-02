@@ -19,7 +19,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, createTempDir, cleanup, runGsdTools, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GATE_ROADMAP, writeGateCap, cleanEnv } = require('./helpers/ship-gate-fixture.cjs');
+const { GATE_ROADMAP, writeGateCap } = require('./helpers/ship-gate-fixture.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
@@ -1425,7 +1425,7 @@ const EXIT3 = { kind: 'command-exit-zero', exitCode: 3, signal: null };
 describe('milestone complete re-checks blocking ship:pre predicate gates per milestone phase (#5482)', () => {
   let tmpDir;
   let home;
-  const env = () => cleanEnv(home);
+  const env = () => isolatedEnv({ home });
   // The env of a raw spawn: the isolation helper's, with this fixture's home variables on top.
   const childEnv = () => isolatedEnv({ home, override: env() });
   const complete = (extra = '') =>
