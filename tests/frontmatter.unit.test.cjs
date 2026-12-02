@@ -16,7 +16,7 @@
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const yaml = require('js-yaml');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   extractFrontmatter,
@@ -2607,7 +2607,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
       ['an existing top-level key of that spelling beside the map', '---\na:\n  b: 1\na.b: 3\n---\n', 'a.b', '---\na:\n  b: 1\na.b: v\n---\n'],
       ['a __proto__ prefix the file does not hold', '---\nwave: 2\n---\n', '__proto__.x', '---\nwave: 2\n__proto__.x: v\n---\n'],
     ]) {
-      test(`a dotted field with ${label} is written as a literal key`, () => {
+      test(`a dotted field with ${label} is written as a literal key (control)`, () => {
         const name = file(doc);
         assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, field, 'v', false)), { updated: true, field, value: 'v' });
         assert.equal(read(name), written);
@@ -2616,8 +2616,9 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     // Refused iff a proper dotted prefix of the name is an own map of the document and the name
     // itself is not an own key. Documents are built from generated key and value shapes, not by
-    // the writer; seed and run count are pinned, and fast-check prints the counterexample and
-    // seed on failure (CONTRIBUTING: property-style tests).
+    // the writer; the field is a fresh name, one of the document's own keys, or one of them with
+    // more segments after it, so the exact-spelling exemption and deep prefixes are reached. Seed and run count come from fast-check-setup.cjs
+    // (GSD_FC_SEED overrides the seed); fast-check prints the counterexample and seed on failure.
     test('property: refused iff a proper dotted prefix is an own map and the name is not an own key', () => {
       const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
       const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -2629,7 +2630,13 @@ describe('frontmatter commands and reader seam (in-process)', () => {
         for (const [k, v] of entries) Object.defineProperty(fm, k, { value: v, writable: true, enumerable: true, configurable: true });
         return fm;
       });
-      fc.assert(fc.property(doc, name, (fm, field) => {
+      const docAndField = doc.chain((fm) => {
+        const keys = Object.keys(fm);
+        if (!keys.length) return fc.tuple(fc.constant(fm), name);
+        const key = fc.constantFrom(...keys);
+        return fc.tuple(fc.constant(fm), fc.oneof(name, key, fc.tuple(key, name).map(([k, n]) => `${k}.${n}`)));
+      });
+      fc.assert(fc.property(docAndField, ([fm, field]) => {
         const segments = field.split('.');
         const mapPrefixes = [];
         for (let i = 1; i < segments.length; i++) {
@@ -2639,7 +2646,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
         const refused = !own(fm, field) && mapPrefixes.length > 0;
         const got = dottedFieldOverMapError(fm, field, 'set');
         assert.equal(got, refused ? DOTTED_MSG(field, mapPrefixes[0]) : null);
-      }), { seed: 6278, numRuns: 1000 });
+      }));
     });
   });
 
@@ -2705,7 +2712,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
       ['an existing top-level key of that spelling beside the map', '---\na:\n  b: 1\na.b: 3\n---\n', '{"a.b":"v"}', '---\na:\n  b: 1\na.b: v\n---\n'],
       ['a prefix the same --data turns from a map into a scalar', '---\nprogress:\n  percent: 50\n---\n', '{"progress":"done","progress.percent":"v"}', '---\nprogress: done\nprogress.percent: v\n---\n'],
     ]) {
-      test(`a dotted key with ${label} is merged as a literal key (#6278)`, () => {
+      test(`a dotted key with ${label} is merged as a literal key (#6278) (control)`, () => {
         const name = file(doc);
         assert.deepEqual(json(() => cmdFrontmatterMerge(dir, name, data, false)), { merged: true, fields: Object.keys(JSON.parse(data)) });
         assert.equal(read(name), written);
