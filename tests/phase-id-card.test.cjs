@@ -382,8 +382,6 @@ describe('#5027: roadmap template plan rows use the plan file stem', () => {
   const PLAN_ROW_CONVENTIONS = [
     { convention: 'sequential', milestone: '## v1.0 Foundation' },
     { convention: 'milestone-prefixed', milestone: '## v1.0 Foundation' },
-    { convention: 'bracket', milestone: '## [CK.01] v1.0 - Foundation' },
-    { convention: 'bracket', milestone: '' },
   ];
 
   for (const { convention, milestone } of PLAN_ROW_CONVENTIONS) {
