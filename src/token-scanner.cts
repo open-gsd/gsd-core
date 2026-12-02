@@ -116,7 +116,7 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   for (const command of text.split(COMMAND_END)) {
     const words = command.split(/\s/).filter(Boolean);
     let next = seen;
-    const written = words.map((word) => word.replace(new RegExp(CUT, 'g'), () => quoted[next++]));
+    const written = words.map((word) => word.replaceAll(CUT, () => quoted[next++]));
     for (const [i, word] of words.entries()) {
       if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;

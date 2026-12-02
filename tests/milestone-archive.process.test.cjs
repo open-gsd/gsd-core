@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * #5482: a `milestone complete --confirm` that proceeds past a ship:pre gate warning writes one stderr line per
- * warning. Stderr is visible only to a raw process spawn, so these cases live apart from the in-process suite
- * tests/milestone-archive.test.cjs, which asserts the typed gate_warnings of the dry-run JSON.
+ * #5482: `milestone complete --confirm` re-checks every blocking `ship:pre` predicate gate against each milestone
+ * phase directory and refuses; the fixture capability is an ACTIVE overlay cap under a clean HOME/XDG. Every case
+ * spawns the CLI, so they live apart from the in-process suite tests/milestone-archive.test.cjs.
  */
 
 const { describe, test, before, beforeEach, after } = require('node:test');
@@ -82,14 +82,6 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
     closes({ command: 'exit 3' }, 1);
   });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// #5482: `milestone complete --confirm` is the one-way door, so the engine
-// re-checks every blocking `ship:pre` predicate gate against each milestone
-// phase directory and refuses. Fixture capability is an ACTIVE overlay cap (no
-// consent gate, no activation key) under a clean HOME/XDG so the user's real
-// capabilities cannot leak in.
-// ─────────────────────────────────────────────────────────────────────────────
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
 const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
