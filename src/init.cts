@@ -23,7 +23,7 @@ import configLoader = require('./config-loader.cjs');
 import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
-import { resolveProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver.cjs is an export= CommonJS module
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -1617,7 +1617,9 @@ function buildInitCompletenessFields(cwd: string): Record<string, boolean> {
   };
 }
 
-function cmdInitNewProject(cwd: string, raw: boolean, options: Record<string, unknown> = {}): void {
+function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdInitNewProject');
+  const cwd = ctx.projectRoot;
   const config = loadConfig(cwd);
 
   // #4976: probe the GSD-owned store the config loader resolves
@@ -1952,7 +1954,9 @@ function cmdInitQuickBatch(
   output(withProjectRoot(cwd, result), raw);
 }
 
-function cmdInitIngestDocs(cwd: string, raw: boolean): void {
+function cmdInitIngestDocs(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdInitIngestDocs');
+  const cwd = ctx.projectRoot;
   const config = loadConfig(cwd);
   const result: Record<string, unknown> = {
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
@@ -1980,10 +1984,12 @@ function cmdInitIngestDocs(cwd: string, raw: boolean): void {
 }
 
 function cmdInitOnboard(
-  cwd: string,
+  ctx: ProjectContext,
   raw: boolean,
   options: Record<string, unknown> = {},
 ): void {
+  requireProjectContext(ctx, 'cmdInitOnboard');
+  const cwd = ctx.projectRoot;
   const config = loadConfig(cwd);
   const result = {
     ...buildOnboardProjection(cwd, {
