@@ -35,7 +35,7 @@ import planningScopeMod = require('./planning-scope.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateMdSchemaMod = require('./state-md-schema.cjs');
 const { STATE_FIELD_SCHEMA } = stateMdSchemaMod;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5320: io.cjs is an export= CommonJS module
 import ioMod = require('./io.cjs');
 const { ERROR_REASON, formatDiagnosticToken } = ioMod;
 type StateFieldSchema = stateMdSchemaMod.StateFieldSchema;

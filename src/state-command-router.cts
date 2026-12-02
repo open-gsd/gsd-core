@@ -15,7 +15,7 @@ import { STATE_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5320: io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
 const { ERROR_REASON } = io;
 import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
