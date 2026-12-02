@@ -50,10 +50,10 @@ describe('#6911 lint-changeset-fragment-pin', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     fs.mkdirSync(path.join(root, 'tests'));
     fs.mkdirSync(path.join(root, 'scripts'));
-    fs.mkdirSync(path.join(root, 'docs'));
+    fs.mkdirSync(path.join(root, 'notes'));
     fs.writeFileSync(path.join(root, 'tests', 'bad.test.cjs'), `${joinForm(ROOT_TOKEN, 'gone.md')}\n`);
     fs.writeFileSync(path.join(root, 'scripts', 'ok.cjs'), 'module.exports = 1;\n');
-    fs.writeFileSync(path.join(root, 'docs', 'ignored.cjs'), `${joinForm(ROOT_TOKEN, 'outside-scan.md')}\n`);
+    fs.writeFileSync(path.join(root, 'notes', 'ignored.cjs'), `${joinForm(ROOT_TOKEN, 'outside-scan.md')}\n`);
     assert.deepEqual(scan(root), [{ file: 'tests/bad.test.cjs', line: 1, fragment: 'gone.md' }]);
   });
 
