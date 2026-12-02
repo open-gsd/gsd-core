@@ -15,7 +15,7 @@ const WOULD_REFUSE_FIELDS = ['cap_id', 'phase', 'reason', 'details', 'gate_messa
 // The keys of a skipped_phase gate_warnings entry that the audit maps to open_work keys, as one run of code spans of step 5.6.
 const WARNING_KEYS = ['cap_id', 'detail', 'kind', 'phase'];
 const MAPPING_SPANS = ['reason', 'kind', 'gate_message', 'detail', 'kind', 'details', 'null'];
-const PREFLIGHT = /milestone\.complete "v\[X\.Y\]" --dry-run(?!.*--release-map)/;
+const PREFLIGHT = /milestone\.complete "v\[X\.Y\]" --dry-run(?!.{0,200}--release-map)/;
 
 function closePreflight(text) {
   const lines = splitLines(text);
