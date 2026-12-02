@@ -1,9 +1,6 @@
 'use strict';
 
-/**
- * #5482: the real shell is the oracle for `firstUnprovenMarker` (src/token-scanner.cts). Each case spawns bash, so it
- * lives apart from the in-process unit suite tests/token-scanner.test.cjs.
- */
+// #5482: bash is the oracle for `firstUnprovenMarker`; the spawning cases live apart from tests/token-scanner.test.cjs.
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -36,10 +33,8 @@ describe('firstUnprovenMarker against the real shell', () => {
   });
 
   describe('property: no marker that the real shell leaves literal is accepted', () => {
-    // `@` is the marker. Each fragment prints it; a hand-written label would repeat the reasoning under test,
-    // so the oracle is the real shell: a literal marker shows its name in stdout. The fragments use bash syntax
-    // (`$'..'`, `<<<`), which dash rejects, so the oracle is `bash` and each fragment must run clean on its own:
-    // a syntax error would print nothing and skip the assertion below.
+    // `@` is the marker; a literal one shows its name in the real shell's stdout. The fragments use bash syntax
+    // (`$'..'`, `<<<`), so each must run clean in `bash` on its own: a syntax error would skip the assertion.
     const FRAGMENTS = [
       'echo @', "echo '@'", "echo $'a\\'b @'", "cat <<'EOF'\n@\nEOF", 'cat <<"EOF"\n@\nEOF', 'cat <<\\EOF\n@\nEOF',
       "echo $(echo '@')", 'echo "it\'s @"', "# it's @", "cat <<EOF\nit's @\nEOF", "echo `echo \"it's @\"`", 'echo $((1<<2)) "@"',
