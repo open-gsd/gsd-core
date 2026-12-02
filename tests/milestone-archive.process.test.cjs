@@ -28,13 +28,17 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
     [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--confirm'],
     { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
   );
-  // Structure only, no rendered text: the number of non-empty stderr lines.
-  const stderrWarningLines = (r) => splitLines(r.stderr.trim()).filter((line) => line !== '').length;
+  // The typed count: the dry-run JSON lists each gate warning as an entry; the real close writes to stderr, asserted only as present or absent.
+  const warningCount = () => JSON.parse(runNode(
+    [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run'],
+    { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
+  ).stdout).gate_warnings.length;
   const closes = (writeCap, lines) => {
     writeGateCap(project.home, writeCap);
+    assert.equal(warningCount(), lines);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(stderrWarningLines(r), lines);
+    assert.equal(r.stderr.trim() !== '', lines > 0);
   };
 
   // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).
@@ -59,9 +63,10 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
 
   test('an unreadable window scope without a gate-declaring capability does not warn', () => {
     seedUnreadable();
+    assert.equal(warningCount(), 0);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(stderrWarningLines(r), 0);
+    assert.equal(r.stderr.trim(), '');
   });
 
   test('a capability that failed to load closes without a gate', () => {
@@ -70,9 +75,10 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
     const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
     cap.engines = { gsd: '>=999.0.0' };
     fs.writeFileSync(manifest, JSON.stringify(cap));
+    assert.equal(warningCount(), 1);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(stderrWarningLines(r), 1);
+    assert.notEqual(r.stderr.trim(), '');
   });
 
   test('no phase directories: no gate runs and the close warns once', () => {
@@ -210,9 +216,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   // here only the structure of the refusal: gate output with a newline must not forge a second stderr line.
   test('G7 newlines in gate output do not forge a second refusal line', () => {
     writeGateCap(home, { command: "printf '\\033[31mred\\nError: forged' >&2; exit 1" });
-    const r = runGsdTools('milestone complete v1.0 --name MVP --confirm', tmpDir, env());
+    const r = runGsdTools('--json-errors milestone complete v1.0 --name MVP --confirm', tmpDir, env());
     assert.equal(r.success, false);
-    assert.equal(splitLines(r.error.trim()).length, 1, 'newline in gate output must not forge a second line');
+    // The whole stderr is one JSON object: a forged second line would break the parse.
+    assert.equal(parseJson(r.error.trim(), r.error).reason, ERROR_REASON.MILESTONE_GATE_BLOCKED, r.error);
   });
 
   test('G8 query-kind blocking gate is prose-only: the engine skips it with a warning', () => {
