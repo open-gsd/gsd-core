@@ -1438,11 +1438,20 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     ['inside a ${ }', (n) => `cat .env; echo $(echo \${${'$(cat <<E$('.repeat(n)}x`],
   ];
   for (const [where, shape] of tagNests) {
-    for (const n of [1000, 1500]) {
-      test(`a read in front of ${n} nested heredoc tags ${where}: blocks`, () => {
-        assertBlocked(runHook(bash(shape(n))), `${n} tags`, { tool: 'Bash', path: '.env' });
+    // 1,000 stays well inside the smallest stack measured (macOS CI runs out between 1,000 and
+    // 1,500 tags, Linux at about 2,150), so the read is named on every platform (#6946).
+    test(`a read in front of 1000 nested heredoc tags ${where}: blocks`, () => {
+      assertBlocked(runHook(bash(shape(1000))), '1000 tags', { tool: 'Bash', path: '.env' });
+    });
+    // The same nest on a stack too small to finish it, pinned with --stack-size so the result does
+    // not depend on the runner: the command is still denied, as command-too-complex.
+    test(`a read in front of 1500 nested heredoc tags ${where} on a small stack: still blocks, as command-too-complex (#6946)`, () => {
+      const r = runNode(['--stack-size=400', HOOK_PATH], {
+        input: JSON.stringify(bash(shape(1500))),
+        timeoutMs: QUICK_SPAWN_TIMEOUT_MS,
       });
-    }
+      assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, '1500 tags, small stack', { code: 'command-too-complex', tool: 'Bash' });
+    });
     test(`a read in front of 12000 nested heredoc tags ${where} runs out of stack: denies as command-too-complex (#5285)`, () => {
       assertBlocked(runHook(bash(shape(12000))), '12000 tags', { code: 'command-too-complex', tool: 'Bash' });
     });
