@@ -75,4 +75,9 @@ describe('PR template links (#5427)', () => {
       );
     }
   });
+
+  test('boundary: a scheme of up to 65 characters is absolute, 66 is not', () => {
+    for (const n of [64, 65]) assert.deepEqual(kinds(`[t](${'s'.repeat(n)}:x)`), []);
+    assert.deepEqual(kinds(`[t](${'s'.repeat(66)}:x)`), [['relative', `${'s'.repeat(66)}:x`]]);
+  });
 });
