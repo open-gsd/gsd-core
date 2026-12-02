@@ -6,7 +6,6 @@
  * Design:       .gsd/phase/chore-3414-tokenizer-first-seam/40-design.md
  * Test matrix:  .gsd/phase/chore-3414-tokenizer-first-seam/50-test-matrix.md
  * ADR:          docs/adr/3212-lexical-seam-consolidation.md §4, §6, §7
- *
  * TDD RED: `src/token-scanner.cts` does not exist yet — this file's
  * `require('../gsd-core/bin/lib/token-scanner.cjs')` throws MODULE_NOT_FOUND until
  * the implementing phase adds it (mirrors tests/pattern.test.cjs / tests/text-lines.test.cjs's
@@ -178,6 +177,23 @@ describe('firstUnprovenMarker', () => {
       // `;`, `&&`, `||`, `&`, a newline and a redirection hand a word to no command.
       'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'echo "@" &> out', 'echo "@" & echo x',
     ]) assert.equal(first(ok), undefined, ok);
+  });
+  // ADR-3212 §5: each quantifier over gate text has a bound; a limit-1, limit and limit+1 input shows where it sits.
+  test('a variable name of 127 and 128 characters is an assignment, one of 129 is not', () => {
+    for (const [length, expected] of [[127, undefined], [128, undefined], [129, 'GSD_MARK']]) {
+      assert.equal(first(`${'A'.repeat(length)}="@"\necho "@"`), expected, `${length} characters`);
+    }
+  });
+  test('a path run of 199 and 200 bytes beside the placeholder is cut, one of 201 is refused', () => {
+    for (const [length, expected] of [[199, undefined], [200, undefined], [201, 'GSD_MARK']]) {
+      assert.equal(first(`echo "${'a'.repeat(length)}@"`), expected, `${length} bytes`);
+    }
+  });
+  test('a text of 4095 and 4096 characters after the cuts is read, one of 4097 is refused', () => {
+    // `echo @` cuts to six characters; a blank and the filler make up the rest.
+    for (const [length, expected] of [[4095, undefined], [4096, undefined], [4097, 'GSD_MARK']]) {
+      assert.equal(first(`echo "@" ${'a'.repeat(length - 7)}`), expected, `${length} characters`);
+    }
   });
   test('a double-quoted placeholder in any other position is refused', () => {
     for (const bad of [

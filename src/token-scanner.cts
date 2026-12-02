@@ -71,12 +71,17 @@ export function indentWidth(line: string): number {
 const ALLOWED_BYTES = '\\w \\t\\n./:=,+@%~![\\]&;|<>-';
 /** The mark that stands for one cut placeholder; no allowed byte equals it. */
 const CUT = '\u0001';
-const ALLOWED_TEXT = new RegExp(`^[${CUT}${ALLOWED_BYTES}]*$`);
+/** The longest gate text (after the cuts) the check reads; a longer one is refused, so no quantifier runs over unbounded text (ADR-3212 §5). */
+const MAX_TEXT = 4096;
+/** The longest name (a path run, a variable name) the quantifiers below read; ADR-3212 §5. */
+const MAX_RUN = 200;
+const MAX_NAME = 128;
+const ALLOWED_TEXT = new RegExp(`^[${CUT}${ALLOWED_BYTES}]{0,${MAX_TEXT}}$`);
 /** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
 const REFUSED_OPERATOR = /<<|(?<!\|)\|(?!\|)/;
 /** A double-quoted word of path bytes and `${NAME}` references (`"${X}/checks/a.js"`); the bytes beside a placeholder are those of a path. */
-const PATH_BYTES = '[\\w./:=,+@%~-]*';
-const QUOTED_PLACEHOLDERS = new RegExp(`"(?:${PATH_BYTES}\\$\\{\\w+\\})+${PATH_BYTES}"`, 'g');
+const PATH_BYTES = `[\\w./:=,+@%~-]{0,${MAX_RUN}}`;
+const QUOTED_PLACEHOLDERS = new RegExp(`"(?:${PATH_BYTES}\\$\\{\\w{1,${MAX_NAME}}\\}){1,${MAX_RUN}}${PATH_BYTES}"`, 'g');
 /** Where a command ends: `;`, a newline, `&&`, `||` and a lone `&` (the `&` of `2>&1`, `>&2` and `&>` is part of a redirection). */
 const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
 
@@ -90,9 +95,9 @@ const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
  * A text without a placeholder is never refused.
  */
 export function firstUnprovenMarker(raw: string, names: readonly string[]): string | undefined {
-  const holds = [...raw.matchAll(/\$(?:\{[!#]?)?(\w+)/g)].map((found) => found[1]).find((name) => names.includes(name));
+  const holds = [...raw.matchAll(new RegExp(`\\$(?:\\{[!#]?)?(\\w{1,${MAX_NAME}})`, 'g'))].map((found) => found[1]).find((name) => names.includes(name));
   if (holds === undefined) return undefined;
-  const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => ([...word.matchAll(/\$\{(\w+)\}/g)].every((found) => names.includes(found[1])) ? CUT : word));
+  const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => ([...word.matchAll(new RegExp(`\\$\\{(\\w{1,${MAX_NAME}})\\}`, 'g'))].every((found) => names.includes(found[1])) ? CUT : word));
   if (raw.includes(CUT) || !ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return holds;
   for (const command of text.split(COMMAND_END)) {
     const words = command.split(/\s+/).filter(Boolean);
