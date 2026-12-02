@@ -21,7 +21,7 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
-describe('milestone complete writes one stderr line per ship:pre gate warning (#5482)', () => {
+describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and on stderr (#5482)', () => {
   let project;
   const phaseDir = (name) => path.join(project.tmpDir, '.planning', 'phases', name);
   const completeRaw = () => runNode(
@@ -29,16 +29,21 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
     { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
   );
   // The typed count: the dry-run JSON lists each gate warning as an entry; the real close writes to stderr, asserted only as present or absent.
-  const warningCount = () => JSON.parse(runNode(
-    [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run'],
-    { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
-  ).stdout).gate_warnings.length;
-  const closes = (writeCap, lines) => {
+  const warningCount = () => {
+    const { stdout } = runNode(
+      [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run'],
+      { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
+    );
+    const out = JSON.parse(stdout);
+    assert.ok(Array.isArray(out.gate_warnings), `gate_warnings is no array: ${stdout.slice(0, 500)}`);
+    return out.gate_warnings.length;
+  };
+  const closes = (writeCap, warnings) => {
     writeGateCap(project.home, writeCap);
-    assert.equal(warningCount(), lines);
+    assert.equal(warningCount(), warnings);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr.trim() !== '', lines > 0);
+    assert.equal(r.stderr.trim() !== '', warnings > 0);
   };
 
   // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).

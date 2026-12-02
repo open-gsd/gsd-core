@@ -67,12 +67,12 @@ export function indentWidth(line: string): number {
   return match ? match[0].length : 0;
 }
 
+/** The mark that stands for one cut placeholder; no allowed byte equals it. */
+const CUT = '\u0001';
 /**
  * The bytes that a gate text with a placeholder may hold outside its quoted placeholders (the commands of the repo's own gates use no other): word characters, blanks, `;`, `&`, `|`, `<`, `>` and a few path and test characters.
  * The quantifier bounds of the literals below are ADR-3212 §5 bounds: a text of 4096 characters after the cuts, a path run of 200 bytes, 200 placeholders in one quoted word and a name of 128 characters.
  */
-/** The mark that stands for one cut placeholder; no allowed byte equals it. */
-const CUT = '\u0001';
 const ALLOWED_TEXT = /^[\u0001\w \t\n./:=,+@%~![\]&;|<>-]{0,4096}$/;
 /** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
 const REFUSED_OPERATOR = /<<|(?<!\|)\|(?!\|)/;
