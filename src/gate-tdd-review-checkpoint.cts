@@ -276,6 +276,14 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
       'tdd.review-checkpoint requires a phase argument: check tdd.review-checkpoint <phase> [--record]',
     );
   }
+  // A flag-like phase, a `--record=...` assignment or a repeated `--record` is a malformed call, never a quiet no-seal run.
+  const recordArgs = input.args.filter((a) => a.startsWith('--record'));
+  if (phase.startsWith('-') || recordArgs.some((a) => a !== '--record') || recordArgs.length > 1) {
+    return gateUsageFailure(
+      GATE_FAILURE_CODE.SDK_MISSING_ARG,
+      'tdd.review-checkpoint takes <phase> first and at most one --record: check tdd.review-checkpoint <phase> [--record]',
+    );
+  }
 
   // #5170 (ADR-5057 §4): an ABSENT phase directory is `none` (no plans, the skip below); anything
   // that exists but cannot be read is `unreadable` and the verdict says so — an unreadable plan is
