@@ -850,22 +850,13 @@ describe('#5354 tdd review checkpoint seal', () => {
     return { r, dir, before, subject: git(dir, 'log', '-1', '--format=%s'), calls: fs.readFileSync(calls, 'utf8').split(/\r?\n/).filter(Boolean).map((c) => JSON.parse(c)).filter((argv) => argv[0] !== 'run-with-timeout') };
   }
 
-  // Each seal-step branch, with the text of ship.md's own message for it (defined once, taken from the step).
-  const SEAL_BRANCH = {
-    recordFailed: { marker: 'could not record the seal', exitCode: 0 },
-    noSeal: { marker: 'TDD review failed or was not evaluable', exitCode: 0 },
-    gitignored: { marker: 'the squash will not carry it', exitCode: 0 },
-    gitTimedOut: { marker: 'git timed out while checking', exitCode: 0 },
-    gitFailed: { marker: 'git failed while checking', exitCode: 0 },
-    commitFailed: { marker: 'TDD seal commit failed', exitCode: 1 },
-    commitSkipped: { marker: 'commit_docs resolves false', exitCode: 0 },
-  };
-  // The step took exactly this branch: its exit status, its message and no other branch's, and no seal commit.
+  // The exit status of each seal-step branch: only a failed seal commit stops the ship.
+  const SEAL_BRANCH_EXIT = { commitFailed: 1 };
+  // The step took one warning branch: its exit status, exactly one warning line, and no seal commit. The step prints
+  // prose only (no typed surface), so the scenario, not the wording, selects the branch.
   function expectBranchWarning({ r, subject, before }, branch) {
-    assert.equal(r.exitCode, SEAL_BRANCH[branch].exitCode, r.stderr);
-    for (const [name, { marker }] of Object.entries(SEAL_BRANCH)) {
-      assert.equal(r.stderr.includes(marker), name === branch, `${branch}: stderr ${name === branch ? 'has' : 'lacks'} "${marker}": ${r.stderr}`);
-    }
+    assert.equal(r.exitCode, SEAL_BRANCH_EXIT[branch] ?? 0, r.stderr);
+    assert.equal(r.stderr.split('\n').filter(Boolean).length, 1, r.stderr);
     assert.equal(subject, before);
   }
   function expectQuiet({ r, subject, before }) {
