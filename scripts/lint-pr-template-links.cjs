@@ -12,7 +12,7 @@ const path = require('node:path');
 
 const { runMain } = require('./lib/cli-exit.cjs');
 const { slugify } = require('./gen-features.cjs');
-const { extractLinks, maskCode } = require('./gen-adr-index.cjs');
+const { extractLinks } = require('./gen-adr-index.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { repoSlug } = require('../gsd-core/bin/lib/package-identity.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -25,26 +25,10 @@ const CONTRIBUTING_ANCHOR = new RegExp(
   `^${REPO_URL}/blob/[^/#]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$`,
 );
 
-// `CONTRIBUTING.md#L274` and `#L10-L12` name lines of the rendered file, not headings.
-const LINE_ANCHOR = /^L\d{1,9}(?:-L\d{1,9})?$/;
-
-// Inline links come from the one owner (`extractLinks`); it stops at a `(` inside the
-// destination, so `](dest(1).md)` is read here with one level of balanced parentheses.
-// `href=`/`src=`, `srcset=` candidates and reference definitions `[t]: dest` are the other
-// forms it does not read. Every quantifier is bounded (ADR-3212).
-const OTHER_DESTINATIONS = [
-  /\]\(\s{0,16}<?((?:[^()\s>]|\([^()\s]{0,2048}\)){1,2048})/g,
-  /\b(?:href|src)\s{0,16}=\s{0,16}["']?([^"'\s>]{0,2048})/gi,
-  /^[ \t>]{0,64}\[(?!\^)[^\]]{1,2048}\]:[ \t]{0,16}<?([^\s>]{1,2048})/gm,
-];
-const SRCSET = /\bsrcset\s{0,16}=\s{0,16}["']?([^"'>]{0,8192})/gi;
-
-const destinationsOf = (md) => [...new Set([
-  ...extractLinks(md).map(({ target }) => target.trim().match(/^<?([^\s>]{0,2048})/)[1]),
-  ...OTHER_DESTINATIONS.flatMap((re) => [...maskCode(md).matchAll(re)].map((m) => m[1])),
-  ...[...maskCode(md).matchAll(SRCSET)]
-    .flatMap((m) => m[1].split(',').map((candidate) => candidate.trim().split(/\s{1,64}/)[0])),
-])];
+// Inline links come from the one owner (`extractLinks`); it masks code.
+const destinationsOf = (md) => [...new Set(
+  extractLinks(md).map(({ target }) => target.trim().match(/^<?([^\s>]{0,2048})/)[1]),
+)];
 
 const isRelative = (dest) => !/^[a-z][a-z0-9+.-]{0,64}:/i.test(dest) && !dest.startsWith('?template=');
 
@@ -71,7 +55,7 @@ function findTemplateLinkViolations(templates, contributingMd) {
   const headings = headingSlugs(contributingMd);
   return templates.flatMap(({ name, md }) => [
     ...destinationsOf(md).filter(isRelative).map((dest) => ({ name, kind: 'relative', dest })),
-    ...anchorsOf(md).filter((anchor) => !headings.has(anchor) && !LINE_ANCHOR.test(anchor))
+    ...anchorsOf(md).filter((anchor) => !headings.has(anchor))
       .map((dest) => ({ name, kind: 'dead-anchor', dest })),
   ]);
 }
