@@ -49,11 +49,17 @@ const {
   planWorktreeWaveCleanup,
   executeWorktreeWaveCleanupPlan,
   planWorktreeRecordAgent,
-  cmdWorktreeRecordAgent,
+  cmdWorktreeRecordAgent: cmdWorktreeRecordAgentWithContext,
   planWorktreeCreate,
   executeWorktreeCreatePlan,
-  cmdWorktreeCreate,
+  cmdWorktreeCreate: cmdWorktreeCreateWithContext,
 } = require(WORKTREE_SAFETY_PATH);
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+// #6878: the two verbs take a ProjectContext; these suites drive them with a fake `/repo/main` plus injected
+// git/fs deps, so a stub context names that directory as every root.
+const cmdWorktreeRecordAgent = (dir, args, deps) => cmdWorktreeRecordAgentWithContext(stubProjectContext(dir), args, deps);
+const cmdWorktreeCreate = (dir, args, deps) => cmdWorktreeCreateWithContext(stubProjectContext(dir), args, deps);
 
 const isWindows = process.platform === 'win32';
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');

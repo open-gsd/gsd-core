@@ -23,6 +23,7 @@ const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require
 const { splitTableRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const fc = require('fast-check');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function normalizePhaseToken(token) {
   return String(token).replace(/\d+/g, (digits) => String(Number(digits)));
@@ -8314,7 +8315,7 @@ describe('bug-3287 — init plan-phase exposes expected_phase_dir with project_c
       });
 
       assert.throws(
-        () => phaseModule.cmdPhaseComplete(tmpDir, '5', false),
+        () => phaseModule.cmdPhaseComplete(stubProjectContext(tmpDir), '5', false),
         /injected ROADMAP\.md write failure/,
       );
 
@@ -10986,7 +10987,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // function directly does not touch fd 1 and does not reinstate the
     // fs.writeSync interception this file removed.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected STATE\.md write failure/,
     );
 
@@ -11025,7 +11026,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // above: this must call cmdPhaseComplete directly, not via
     // capturePhaseComplete's subprocess helper.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected REQUIREMENTS\.md write failure/,
     );
 
@@ -11064,7 +11065,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // above: this must call cmdPhaseComplete directly, not via
     // capturePhaseComplete's subprocess helper.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected REQUIREMENTS\.md write failure[\s\S]*WARNING: rollback failed while restoring[\s\S]*injected ROADMAP\.md rollback failure/,
     );
   });
