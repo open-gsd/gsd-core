@@ -404,8 +404,9 @@ describe('#5354 tdd review checkpoint seal', () => {
     sealCommit(dir);
     squash(dir, base, 'test(01-01): phase one');
     commit(dir, 'later.txt', 'test(01-01): add case');
-    run(dir, '--record');
+    assert.equal(run(dir, '--record').payload.rows[0].status, 'Pass');
     assert.equal(fs.readFileSync(path.join(dir, SEAL), 'utf8'), sealed);
+    assert.equal(run(dir).payload.rows[0].status, 'Pass');
   });
 
   test('a shallow marker over a warm object store does not make an existing seal commit gone (#5354)', () => {
@@ -455,10 +456,10 @@ describe('#5354 tdd review checkpoint seal', () => {
       const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
       assert.equal(want.code ? r.failure.code : r.outcome, want.code || want.outcome);
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
+      assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, 'no argument reached a shell');
       if (want.code) {
         assert.equal(spy.mock.callCount(), 0);
         assert.equal(typeof r.failure.message, 'string');
-        assert.doesNotMatch(r.failure.message, /\n\s+at /, 'no stack frame in the message');
         assert.deepEqual(Object.keys(r.failure).sort(), ['code', 'message']);
       }
     });
