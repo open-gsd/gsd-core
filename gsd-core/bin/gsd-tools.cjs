@@ -127,7 +127,8 @@
  *                                      separate, requirement rows with mapped-phase
  *                                      traceability, plan/task rows with planned+changed
  *                                      file provenance, and independent accepted_phases /
- *                                      completed_plans fractions). Takes no arguments.
+ *                                      completed_plans / halted_plans fractions). Takes no
+ *                                      arguments.
  *
  * Progress:
  *   progress [json|table|bar]          Render progress in various formats
@@ -840,7 +841,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     cmdGitBaseBranch(ctx, args.slice(2));
   }
 
-  function routeConfigEnsureSection({ args, cwd, raw }) {
+  function routeConfigEnsureSection({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('config-ensure-section'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-ensure-section',
@@ -852,10 +853,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigEnsureSection(cwd, raw);
+    if (!handled) config.cmdConfigEnsureSection(ctx, raw);
   }
 
-  function routeConfigSet({ args, cwd, raw }) {
+  function routeConfigSet({ args, cwd, raw, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('config-set'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-set',
@@ -867,10 +868,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigSet(cwd, args[1], args[2], raw, { dryRun: parsed['dry-run'] });
+    if (!handled) config.cmdConfigSet(ctx, args[1], args[2], raw, { dryRun: parsed['dry-run'] });
   }
 
-  function routeConfigSetModelProfile({ args, cwd, raw }) {
+  function routeConfigSetModelProfile({ args, cwd, raw, ctx }) {
     // The seam starts after the owned profile slot; refuse flag-shaped profiles too.
     if (typeof args[1] === 'string' && args[1].startsWith('-')) {
       error(`Unknown flag for ${args[0]}: ${args[1]}`, ERROR_REASON.USAGE);
@@ -886,10 +887,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigSetModelProfile(cwd, args[1], raw);
+    if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -903,10 +904,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigGet(cwd, args[1], raw, defaultValue);
+    if (!handled) config.cmdConfigGet(ctx, args[1], raw, defaultValue);
   }
 
-  function routeConfigNewProject({ args, cwd, raw }) {
+  function routeConfigNewProject({ args, cwd, raw, ctx }) {
     // A flag is a dash followed by a letter (`-x`, `--force`); `-1` is a negative-number JSON argument.
     // The spec's rejectShortFlags/unknownFlagMessage refuse both forms with today's wording (#5268 pins both).
     const parsed = parseNamedArgsOrExit(args, specFor('config-new-project'), error);
@@ -933,17 +934,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (positionals.length > 1) {
       error(`Unexpected argument for config-new-project: ${positionals[1]}. Usage: config-new-project [choices-json] [--dry-run]`, ERROR_REASON.USAGE);
     }
-    config.cmdConfigNewProject(cwd, positionals[0], raw, { dryRun: parsed['dry-run'] });
+    config.cmdConfigNewProject(ctx, positionals[0], raw, { dryRun: parsed['dry-run'] });
   }
 
-  function routeConfigPath({ args, cwd, raw, workstreamContext }) {
+  function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {
     parseNamedArgsOrExit(args, specFor('config-path'), error);
-    config.cmdConfigPath(cwd, raw, workstreamContext);
+    config.cmdConfigPath(ctx, raw, workstreamContext);
   }
 
-  async function routeMigrateConfig({ args, cwd, raw }) {
+  async function routeMigrateConfig({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('migrate-config'), error);
-    await config.cmdMigrateConfig(cwd, raw);
+    await config.cmdMigrateConfig(ctx, raw);
   }
 
   function routeResearchStore({ args, cwd, raw }) {
@@ -4114,29 +4115,29 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }, raw);
   }
 
-  function routeWorkstream({ args, cwd, raw, error }) {
+  function routeWorkstream({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           const WORKSTREAM_SUBCOMMANDS = ['create', 'list', 'status', 'complete', 'set', 'get', 'progress'];
           const parsed = WORKSTREAM_SUBCOMMANDS.includes(subcommand)
             ? parseNamedArgsOrExit(args, specFor(`workstream.${subcommand}`), error)
             : null;
           if (subcommand === 'create') {
-            workstream.cmdWorkstreamCreate(cwd, args[2], {
+            workstream.cmdWorkstreamCreate(ctx, args[2], {
               migrate: !parsed['no-migrate'],
               migrateName: parsed['migrate-name'],
             }, raw);
           } else if (subcommand === 'list') {
-            workstream.cmdWorkstreamList(cwd, raw);
+            workstream.cmdWorkstreamList(ctx, raw);
           } else if (subcommand === 'status') {
-            workstream.cmdWorkstreamStatus(cwd, args[2], raw);
+            workstream.cmdWorkstreamStatus(ctx, args[2], raw);
           } else if (subcommand === 'complete') {
-            workstream.cmdWorkstreamComplete(cwd, args[2], {}, raw);
+            workstream.cmdWorkstreamComplete(ctx, args[2], {}, raw);
           } else if (subcommand === 'set') {
-            workstream.cmdWorkstreamSet(cwd, args[2], raw);
+            workstream.cmdWorkstreamSet(ctx, args[2], raw);
           } else if (subcommand === 'get') {
-            workstream.cmdWorkstreamGet(cwd, raw);
+            workstream.cmdWorkstreamGet(ctx, raw);
           } else if (subcommand === 'progress') {
-            workstream.cmdWorkstreamProgress(cwd, raw);
+            workstream.cmdWorkstreamProgress(ctx, raw);
           } else {
             error('Unknown workstream subcommand. Available: create, list, status, complete, set, get, progress', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -4184,7 +4185,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           if (!handled) docs.cmdDocsInit(cwd, raw);
   }
 
-  function routeLearnings({ args, cwd, raw, error }) {
+  function routeLearnings({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           const LEARNINGS_SUBCOMMANDS = ['list', 'query', 'copy', 'prune', 'delete'];
           const parsed = LEARNINGS_SUBCOMMANDS.includes(subcommand)
@@ -4195,7 +4196,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'query') {
             learnings.cmdLearningsQuery(parsed.tag, raw);
           } else if (subcommand === 'copy') {
-            learnings.cmdLearningsCopy(cwd, raw);
+            learnings.cmdLearningsCopy(ctx, raw);
           } else if (subcommand === 'prune') {
             learnings.cmdLearningsPrune(parsed['older-than'], raw);
           } else if (subcommand === 'delete') {
