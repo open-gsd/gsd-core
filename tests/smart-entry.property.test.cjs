@@ -4,7 +4,7 @@
  * Property-based tests for smart-entry's `last_activity` staleness detection.
  *
  * Module: src/smart-entry.cts (built to gsd-core/bin/lib/smart-entry.cjs)
- * Exercised surface: detectSignals(cwd, now) -> { stale_activity, ... }
+ * Exercised surface: detectSignals(ctx, now) -> { stale_activity, ... }
  *
  * These drive the REAL frontmatter -> fmScalar -> parseActivityTimestamp ->
  * staleActivity chain rather than the parser in isolation, because that whole

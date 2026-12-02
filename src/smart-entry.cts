@@ -354,10 +354,10 @@ function phaseTokenFromState(raw: string | null, context?: PhaseDirectoryContext
  */
 function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null): boolean {
   const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningPaths(cwd).phases);
+  const phasesDir = path.join(planningPaths(ctx).phases);
   // #4304: both the directory admission scan and the later selector must read
   // the same current-checkout grammar. Bracket is the only opt-in widening.
-  const convention = resolvePhaseIdConvention(cwd) === 'bracket' ? 'bracket' : undefined;
+  const convention = resolvePhaseIdConvention(ctx) === 'bracket' ? 'bracket' : undefined;
   const directoryContext = phaseDirectoryOptions(cwd);
   let entries: string[] = [];
   try {
@@ -444,11 +444,11 @@ function readStateFile(statePath: string): {
   return { fm, body };
 }
 
-/** Collect the full signal set from disk for `cwd`. Exported for unit tests. */
+/** Collect the full signal set from disk for the context's project root. Exported for unit tests. */
 export function detectSignals(ctx: ProjectContext, now: () => number = Date.now): SmartEntrySignals {
   requireProjectContext(ctx, 'detectSignals');
   const cwd = ctx.projectRoot;
-  const paths = planningPaths(cwd);
+  const paths = planningPaths(ctx);
   const hasPlanning = fs.existsSync(paths.planning);
   const hasRoadmap = fs.existsSync(paths.roadmap);
   const git = readGitSignals(ctx);
@@ -573,7 +573,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
       // #5228: the ordered phase list of the current milestone, from the same
       // scan the milestone-scoped commands use.
       milestonePhases = [
-        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, cwd), resolvePhaseIdConvention(cwd)),
+        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, cwd), resolvePhaseIdConvention(ctx)),
       ].sort(comparePhaseNum);
     } catch {
       /* ROADMAP.md unreadable — leave null; isComplete falls back to legacy. */
