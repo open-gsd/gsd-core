@@ -696,6 +696,7 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   commit_docs_guard_hooks_path_set: 'UNAVAILABLE',
   not_git_repo: 'UNAVAILABLE',
   outside_worktree: 'FAIL',
+  plans_no_line: 'FAIL',
   security_scan_failed: 'INTERNAL',
   pick_field_absent: 'UNAVAILABLE',
   pick_output_not_json: 'UNAVAILABLE',

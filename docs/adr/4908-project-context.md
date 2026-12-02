@@ -118,6 +118,14 @@ Under §2.4 this is a **visible behavior change**. Today, a planning commit made
 - the matching workflow updates
 - a `Changed` changeset
 
+#### Amendment (#6898): library functions take the context too
+
+Typing the verbs (Phases 2a to 2c-2) is not enough on its own: a library function that still takes `cwd: string` and calls a `planning-workspace` helper reintroduces a hand-resolved root one layer down. The program of #6898 therefore moves the layers below the verbs onto the context as well, by expand then contract:
+
+1. **Expand (#6930).** The 17 root-taking helpers of `planning-workspace.cts` accept `RootInput`, a transitional `ProjectContext | string` defined in `root-input.cts`. A string is the root itself and a context contributes `ctx.projectRoot`, so existing callers keep their behavior. The lexical `projectRoot` is used, not the realpath `planningRoot`: joining `.planning` under a symlinked store must not change.
+2. **Migrate (#6931 to #6937).** Each subsystem converts its functions from `cwd: string` to `ctx: ProjectContext`, passes `ctx` to the helpers, and lets the compiler list every caller; test callers, router unit tests and `node -e` child scripts pass a context.
+3. **Contract (#6898).** `string` is removed from `RootInput`, so a remaining string caller fails to typecheck; `legacyDispatchCwd` and the dispatcher `cwd` remap are removed, and the §7(b) revert proof for #4894 is recorded.
+
 ### 4. Containment for execution targets (#4767)
 
 #4785 already shipped three things:

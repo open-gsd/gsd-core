@@ -11,10 +11,13 @@ const { test, describe, before, after, beforeEach, afterEach } = require('node:t
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { runGsdTools, createTempDir, createTempProject, cleanup, delay, withIsolatedProcessState, homeSandboxEnv, mockPartialWriteThenThrow, suppressFdAsync } = require('./helpers.cjs');
+const { ERROR_REASON, formatDiagnosticToken } = require('../gsd-core/bin/lib/io.cjs');
+const { VALID_PROFILES } = require('../gsd-core/bin/lib/model-profiles.cjs');
+const { runGsdTools, runGsdToolsAsync, createTempDir, createTempProject, cleanup, delay, withIsolatedProcessState, homeSandboxEnv, mockPartialWriteThenThrow, suppressFdAsync } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const configLib = require('../gsd-core/bin/lib/config.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── ADR-612 PR-5: phase_id_convention enum validation ──────────────────────
 
@@ -1196,7 +1199,7 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
     const configPath = path.join(dir, '.planning', 'config.json');
     t.after(mockPartialWriteThenThrow(fs, (target) => typeof target === 'number' || String(target).startsWith(configPath), 0));
 
-    const result = await runQuietly(() => configLib.cmdConfigNewProject(dir, JSON.stringify({ mode: 'yolo' }), false));
+    const result = await runQuietly(() => configLib.cmdConfigNewProject(stubProjectContext(dir), JSON.stringify({ mode: 'yolo' }), false));
 
     assert.strictEqual(result.ok, false);
     assert.match(result.err, /Failed to write config\.json/);
@@ -1592,6 +1595,240 @@ describe('config-set --dry-run (#4444)', () => {
 
     // Still present on disk — the dry-run must not have unset it.
     assert.strictEqual(readConfig(tmpDir).review.models.codex, 'foo');
+  });
+});
+
+// ─── Unsupported config mutation flags (#5286) ───────────────────────────────
+
+describe('#5286: config mutation routes reject unsupported flags before writing', () => {
+  const verbs = [
+    { command: 'config-ensure-section', positionals: [] },
+    { command: 'config-set-model-profile', positionals: ['quality'] },
+    { command: 'migrate-config', positionals: [] },
+  ];
+  test('the registry declares the actual guarded mutation routes', async () => {
+    const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+    assert.deepEqual(Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].rejectedGlobalFlags).sort(), verbs.map(({ command }) => command).sort());
+    for (const { command, positionals } of verbs) {
+      assert.equal(CLI_SURFACE[command].positionals, positionals.length + 1);
+      assert.deepEqual(CLI_SURFACE[command].rejectedGlobalFlags, ['pick', 'default']);
+    }
+  });
+  const unsupportedFlags = ['--json', '--force', '--workstream', '--dry-run', '--bogus-flag', '--dry-run=', '--raw=true', '---dry-run', '--5', '--', '-1', '-'];
+  // Noncanonical bytes and a real legacy key expose both rewriting and migration.
+  const legacyBytes = '{ "depth" : "comprehensive", "model_profile" : "balanced", "commit_docs" : false }\n';
+
+  function fixture(existing) {
+    const dir = createTempProject('gsd-config-flags-');
+    const configPath = path.join(dir, '.planning', 'config.json');
+    if (existing) fs.writeFileSync(configPath, legacyBytes);
+    return { dir, configPath, before: existing ? fs.readFileSync(configPath) : null };
+  }
+
+  function assertUnchanged({ configPath, before }) {
+    if (before === null) {
+      assert.equal(fs.existsSync(configPath), false, 'unsupported flags must not create config.json');
+    } else {
+      assert.deepEqual(fs.readFileSync(configPath), before, 'unsupported flags must preserve config bytes');
+    }
+  }
+
+  const seamStrays = new Set(['-1', '-']);
+
+  function assertUsage(result, command, flag, profileSlot = false) {
+    assert.equal(result.success, false, 'an unsupported flag must fail');
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.output, '', 'refusal must not print a success payload');
+    assert.deepEqual(JSON.parse(result.error), {
+      ok: false,
+      reason: ERROR_REASON.USAGE,
+      message: !profileSlot && seamStrays.has(flag)
+        ? `unexpected positional argument ${formatDiagnosticToken(flag)}`
+        : `Unknown flag for ${command}: ${flag}`,
+    });
+  }
+
+  for (const { command, positionals } of verbs) {
+    for (const prefix of [[], ['query']]) {
+      const invocation = [...prefix, command].join(' ');
+      for (const existing of [false, true]) {
+        for (const flag of unsupportedFlags) {
+          test(`${invocation} ${flag} preserves ${existing ? 'existing' : 'absent'} config`, async (t) => {
+            const f = fixture(existing);
+            t.after(() => cleanup(f.dir));
+            const result = await runGsdToolsAsync(
+              [...prefix, command, ...positionals, flag, '--json-errors'],
+              f.dir,
+              homeSandboxEnv(f.dir),
+            );
+            assertUnchanged(f);
+            assertUsage(result, command, flag);
+          });
+
+          if (positionals.length > 0) {
+            test(`${invocation} ${flag} before the profile is a usage error with ${existing ? 'existing' : 'absent'} config`, async (t) => {
+              const f = fixture(existing);
+              t.after(() => cleanup(f.dir));
+              const result = await runGsdToolsAsync(
+                [...prefix, command, flag, ...positionals, '--json-errors'],
+                f.dir,
+                homeSandboxEnv(f.dir),
+              );
+              assertUnchanged(f);
+              assertUsage(result, command, flag, true);
+            });
+          }
+        }
+      }
+
+      for (const raw of [false, true]) {
+        test(`${invocation} ${raw ? '--raw' : 'without flags'} still performs its mutation`, async (t) => {
+          const f = fixture(command === 'migrate-config');
+          t.after(() => cleanup(f.dir));
+          const result = await runGsdToolsAsync(
+            [...prefix, command, ...(raw ? ['--raw'] : []), ...positionals],
+            f.dir,
+            homeSandboxEnv(f.dir),
+          );
+          assert.ok(result.success, result.error);
+          const config = readConfig(f.dir);
+          if (command === 'config-ensure-section') {
+            assert.equal(config.model_profile, 'balanced');
+            if (!raw) assert.equal(JSON.parse(result.output).created, true);
+          } else if (command === 'config-set-model-profile') {
+            assert.equal(config.model_profile, 'quality');
+            if (!raw) assert.equal(JSON.parse(result.output).updated, true);
+          } else {
+            assert.equal(Object.hasOwn(config, 'depth'), false);
+            assert.equal(config.granularity, 'fine');
+            assert.equal(config.commit_docs, false);
+            assert.notDeepEqual(fs.readFileSync(f.configPath), f.before);
+            if (!raw) assert.equal(JSON.parse(result.output).migrated, true);
+          }
+        });
+      }
+
+      for (const existing of [false, true]) {
+        for (const globalFlag of ['--default', '--pick']) {
+          for (const flag of ['--dry-run', '-n']) {
+            test(`${invocation} ${globalFlag} ${flag} refuses before mutation with existing=${existing}`, async (t) => {
+              const f = fixture(existing);
+              t.after(() => cleanup(f.dir));
+              const result = await runGsdToolsAsync([...prefix, command, ...positionals, globalFlag, flag, '--json-errors'], f.dir, homeSandboxEnv(f.dir));
+              assertUnchanged(f);
+              assertUsage(result, command, globalFlag);
+            });
+          }
+        }
+        for (const globalFlag of ['--cwd', '--project-dir']) {
+          test(`${invocation} refuses repeated ${globalFlag} with existing=${existing}`, async (t) => {
+            const f = fixture(existing);
+            t.after(() => cleanup(f.dir));
+            const result = await runGsdToolsAsync([...prefix, command, ...positionals, globalFlag, f.dir, globalFlag, f.dir, '--json-errors'], f.dir, homeSandboxEnv(f.dir));
+            assertUnchanged(f);
+            assertUsage(result, command, globalFlag);
+          });
+        }
+      }
+
+      test(`${invocation} accepts a repeated --raw without changing the mutation`, async (t) => {
+        const f = fixture(command === 'migrate-config');
+        t.after(() => cleanup(f.dir));
+        const result = await runGsdToolsAsync(
+          [...prefix, command, ...positionals, '--raw', '--raw'],
+          f.dir,
+          homeSandboxEnv(f.dir),
+        );
+        assert.ok(result.success, result.error);
+        const config = readConfig(f.dir);
+        if (command === 'config-ensure-section') assert.equal(config.model_profile, 'balanced');
+        else if (command === 'config-set-model-profile') assert.equal(config.model_profile, 'quality');
+        else {
+          assert.equal(Object.hasOwn(config, 'depth'), false);
+          assert.equal(config.granularity, 'fine');
+          assert.equal(config.commit_docs, false);
+          assert.notDeepEqual(fs.readFileSync(f.configPath), f.before);
+        }
+      });
+
+      test(`${invocation} refuses an extra positional before writing`, async (t) => {
+        const f = fixture(false);
+        t.after(() => cleanup(f.dir));
+        const extra = command === 'config-set-model-profile' ? 'extra-profile' : 'extra';
+        const result = await runGsdToolsAsync(
+          [...prefix, command, ...positionals, extra, '--json-errors'],
+          f.dir,
+          homeSandboxEnv(f.dir),
+        );
+        assertUnchanged(f);
+        assert.equal(result.success, false);
+        assert.equal(result.exitCode, 1);
+        assert.deepEqual(JSON.parse(result.error), {
+          ok: false, reason: ERROR_REASON.USAGE,
+          message: `unexpected positional argument ${formatDiagnosticToken(extra)}`,
+        });
+        assert.equal(result.output, '');
+      });
+    }
+  }
+
+  for (const profile of [undefined, '', '   ']) {
+    test(`config-set-model-profile refuses ${profile === undefined ? 'a missing' : JSON.stringify(profile)} profile before writing`, async (t) => {
+      const f = fixture(false);
+      t.after(() => cleanup(f.dir));
+      const result = await runGsdToolsAsync(
+        ['config-set-model-profile', ...(profile === undefined ? [] : [profile]), '--json-errors'],
+        f.dir,
+        homeSandboxEnv(f.dir),
+      );
+      assertUnchanged(f);
+      assert.equal(result.success, false);
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.output, '');
+      assert.deepEqual(JSON.parse(result.error), {
+        ok: false, reason: ERROR_REASON.UNKNOWN,
+        message: profile ? `Invalid profile '${profile}'. Valid profiles: ${VALID_PROFILES.join(', ')}`
+          : `Usage: config-set-model-profile <${VALID_PROFILES.join('|')}>`,
+      });
+    });
+  }
+
+  test('unknown flag spelling and placement cannot bypass refusal on any of the three routes', async (t) => {
+    const fixtures = [];
+    t.after(() => fixtures.forEach((dir) => cleanup(dir)));
+    await fc.assert(fc.asyncProperty(
+      fc.record({
+        suffix: fc.array(fc.constantFrom('a', 'b', 'c', '0', '1', '='), { minLength: 1, maxLength: 12 }),
+        short: fc.boolean(),
+        leading: fc.boolean(),
+        query: fc.boolean(),
+        raw: fc.boolean(),
+        existing: fc.boolean(),
+        adjacent: fc.constantFrom(null, '--default', '--pick'),
+        beforeCommand: fc.boolean(),
+      }),
+      async ({ suffix, short, leading, query, raw, existing, adjacent, beforeCommand }) => {
+        const flag = `${short ? '-' : '--'}unknown-${suffix.join('')}`;
+        const globalPrefix = adjacent !== null && beforeCommand;
+        for (const { command, positionals } of verbs) {
+          const f = fixture(existing);
+          fixtures.push(f.dir);
+          const result = await runGsdToolsAsync([
+            ...(globalPrefix ? [adjacent, flag] : []), ...(query ? ['query'] : []), command,
+            ...(leading && !globalPrefix ? [...(adjacent ? [adjacent] : []), flag] : []), ...positionals,
+            ...(raw ? ['--raw'] : []), ...(leading || globalPrefix ? [] : [...(adjacent ? [adjacent] : []), flag]), '--json-errors',
+          ], f.dir, homeSandboxEnv(f.dir));
+          assertUnchanged(f);
+          assertUsage(result, command, adjacent ?? flag);
+        }
+      },
+    ), { seed: 5286, numRuns: 12, examples: [[{
+      suffix: ['a'], short: false, leading: false, query: true, raw: false,
+      existing: true, adjacent: '--default', beforeCommand: true,
+    }], [{
+      suffix: ['b'], short: true, leading: false, query: true, raw: true,
+      existing: false, adjacent: '--pick', beforeCommand: true,
+    }]] });
   });
 });
 
@@ -2551,6 +2788,9 @@ describe('#3197 — gsd-tools.cjs config-set workflow._auto_chain_active', () =>
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
 
+    // #6124: with the key present, a clear writes false (absent already reads false, so a clear of an absent key
+    // is a no-op, covered below).
+    runGsdTools(['config-set', 'workflow._auto_chain_active', 'true'], tmpDir);
     runGsdTools(['config-set', 'workflow._auto_chain_active', 'false'], tmpDir);
 
     const configPath = path.join(tmpDir, '.planning', 'config.json');
@@ -2561,6 +2801,85 @@ describe('#3197 — gsd-tools.cjs config-set workflow._auto_chain_active', () =>
       config.workflow !== undefined && config.workflow._auto_chain_active === false,
       `Expected workflow._auto_chain_active: false in config.json, got: ${JSON.stringify(config)}`
     );
+  });
+});
+
+// ─── #6124 — clearing the chaining flag when it is absent leaves the committed config untouched ──────────────────
+// "The tree stays clean" is "the config file is byte-identical to what was committed", so the committed state is a
+// snapshot of the file's bytes: no git process is needed.
+describe('#6124 — config-set workflow._auto_chain_active false does not dirty a committed config that lacks the key', () => {
+  const FLAG = 'workflow._auto_chain_active';
+  const configFile = (dir) => path.join(dir, '.planning', 'config.json');
+  const readConfig6124 = (dir) => fs.readFileSync(configFile(dir), 'utf8');
+
+  function newProject(t) {
+    const dir = createTempProject('gsd-6124-');
+    t.after(() => cleanup(dir));
+    const created = runGsdTools(['config-new-project', '{}'], dir);
+    assert.ok(created.success, created.error);
+    assert.equal('_auto_chain_active' in (JSON.parse(readConfig6124(dir)).workflow || {}), false, 'a new project config omits the flag');
+    return { dir, committed: readConfig6124(dir) };
+  }
+
+  test('the plan-phase clear on a committed config without the key leaves the file byte-identical', (t) => {
+    const { dir, committed } = newProject(t);
+    const result = runGsdTools(['config-set', FLAG, 'false'], dir);
+    assert.ok(result.success, result.error);
+    assert.equal(readConfig6124(dir), committed, 'the committed config is untouched');
+    assert.equal(JSON.parse(result.output).value, false, 'the command still reports the requested value');
+  });
+
+  test('a config with no workflow block at all is not given one by the clear', (t) => {
+    const dir = createTempProject('gsd-6124-');
+    t.after(() => cleanup(dir));
+    fs.writeFileSync(configFile(dir), '{}\n');
+    assert.ok(runGsdTools(['config-set', FLAG, 'false'], dir).success);
+    assert.equal(readConfig6124(dir), '{}\n');
+  });
+
+  test('no config file is created by the clear, and a non-object workflow value is still replaced', (t) => {
+    const missing = createTempDir('gsd-6124-');
+    t.after(() => cleanup(missing));
+    fs.mkdirSync(path.join(missing, '.planning'), { recursive: true });
+    assert.ok(runGsdTools(['config-set', FLAG, 'false'], missing).success);
+    assert.equal(fs.existsSync(configFile(missing)), false, 'reading an absent config already yields false, so nothing is written');
+
+    const odd = createTempProject('gsd-6124-');
+    t.after(() => cleanup(odd));
+    fs.writeFileSync(configFile(odd), JSON.stringify({ workflow: 'broken' }));
+    assert.ok(runGsdTools(['config-set', FLAG, 'false'], odd).success);
+    assert.deepEqual(JSON.parse(readConfig6124(odd)).workflow, { _auto_chain_active: false }, 'a malformed parent keeps the pre-#6124 replacement');
+  });
+
+  test('--dry-run states what the write does: no update for the absent-key clear, an update otherwise', (t) => {
+    const { dir, committed } = newProject(t);
+    const cleared = JSON.parse(runGsdTools(['config-set', FLAG, 'false', '--dry-run'], dir).output);
+    assert.equal(cleared.dry_run, true);
+    assert.equal(cleared.would_update, false, 'the real run writes nothing');
+    const set = JSON.parse(runGsdTools(['config-set', FLAG, 'true', '--dry-run'], dir).output);
+    assert.equal(set.would_update, true, 'setting true is a real change');
+    assert.equal(readConfig6124(dir), committed, 'a dry run never writes');
+  });
+
+  test('clearing a committed true writes false, and starting a chained run writes true', (t) => {
+    const { dir } = newProject(t);
+    assert.ok(runGsdTools(['config-set', FLAG, 'true'], dir).success);
+    assert.equal(JSON.parse(readConfig6124(dir)).workflow._auto_chain_active, true);
+    const committedTrue = readConfig6124(dir);
+    assert.ok(runGsdTools(['config-set', FLAG, 'false'], dir).success);
+    assert.equal(JSON.parse(readConfig6124(dir)).workflow._auto_chain_active, false, 'a stale true is cleared');
+    assert.notEqual(readConfig6124(dir), committedTrue, 'the clear of a present key is a real change');
+  });
+
+  test('a committed false cleared again leaves the file untouched, and any other explicit config-set still writes', (t) => {
+    const { dir } = newProject(t);
+    assert.ok(runGsdTools(['config-set', FLAG, 'true'], dir).success);
+    assert.ok(runGsdTools(['config-set', FLAG, 'false'], dir).success);
+    const committedFalse = readConfig6124(dir);
+    assert.ok(runGsdTools(['config-set', FLAG, 'false'], dir).success);
+    assert.equal(readConfig6124(dir), committedFalse, 'rewriting the same false changes nothing');
+    assert.ok(runGsdTools(['config-set', 'workflow.auto_advance', 'false'], dir).success);
+    assert.equal(JSON.parse(readConfig6124(dir)).workflow.auto_advance, false, 'an explicit set of another key still writes the file');
   });
 });
   });
@@ -2860,9 +3179,10 @@ describe('ship.pr_body_sections config (#3167)', () => {
     const docs = readRepoFile('docs/CONFIGURATION.md');
     assert.match(docs, /`ship\.pr_body_sections`/);
     assert.match(docs, /additional PR body sections/i);
-    assert.match(docs, /append-only/i);
-    assert.match(docs, /lean\/agile PRD/i);
-    assert.match(docs, /Definition of Done/);
+    // The append-only rule and the onboarding examples live in the guide the reference links to.
+    const guide = readRepoFile('docs/ship-pr-body-sections.md');
+    assert.match(guide, /append-only/i);
+    assert.match(guide, /Definition of Done/);
 
     const planningConfig = readRepoFile('gsd-core/references/planning-config.md');
     assert.match(planningConfig, /ship\.pr_body_sections/);
@@ -3085,22 +3405,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cleanup } = require('./helpers.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
-const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runGsdToolsCaptured } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
 function read(relativePath) {
   return fs.readFileSync(path.join(ROOT, relativePath), 'utf8');
-}
-
-function runGsd(args, cwd) {
-  const result = runNode([path.join(ROOT, 'gsd-core/bin/gsd-tools.cjs'), ...args], {
-    cwd,
-    timeoutMs: PROBE_TIMEOUT_MS,
-  });
-  return toLegacyResult(result);
 }
 
 describe('bug #3212 execute-phase stall detection and safe resume', () => {
@@ -3131,12 +3441,12 @@ describe('bug #3212 execute-phase stall detection and safe resume', () => {
     fs.mkdirSync(path.join(tmp, '.planning'));
     fs.writeFileSync(path.join(tmp, '.planning/config.json'), '{}\n');
 
-    const interval = runGsd(['config-get', 'executor.stall_detect_interval_minutes', '--raw'], tmp);
-    const threshold = runGsd(['config-get', 'executor.stall_threshold_minutes', '--raw'], tmp);
+    const interval = runGsdToolsCaptured(['config-get', 'executor.stall_detect_interval_minutes', '--raw'], tmp);
+    const threshold = runGsdToolsCaptured(['config-get', 'executor.stall_threshold_minutes', '--raw'], tmp);
 
-    assert.equal(interval.status, 0, interval.stderr);
+    assert.equal(interval.exitCode, 0, interval.stderr);
     assert.equal(interval.stdout.trim(), '5');
-    assert.equal(threshold.status, 0, threshold.stderr);
+    assert.equal(threshold.exitCode, 0, threshold.stderr);
     assert.equal(threshold.stdout.trim(), '10');
   });
 
@@ -3983,11 +4293,11 @@ describe('config-new-project: choices are held to config-set leaf by leaf (#5268
       fc.asyncProperty(leafEntries, async (entries) => {
         const viaSet = [];
         for (const [key, value] of entries) {
-          viaSet.push(await runQuietly(() => configLib.cmdConfigSet(projectDir, key, cliText(value), false, { dryRun: true })));
+          viaSet.push(await runQuietly(() => configLib.cmdConfigSet(stubProjectContext(projectDir), key, cliText(value), false, { dryRun: true })));
         }
         const choices = entries.reduce((acc, [key, value]) => setPath(acc, key, value), {});
         const viaNewProject = await runQuietly(() =>
-          configLib.cmdConfigNewProject(bareDir, JSON.stringify(choices), false, { dryRun: true }),
+          configLib.cmdConfigNewProject(stubProjectContext(bareDir), JSON.stringify(choices), false, { dryRun: true }),
         );
 
         const setAcceptsAll = viaSet.every((verdict) => verdict.ok);
@@ -4033,13 +4343,13 @@ describe('config-new-project: choices are held to config-set leaf by leaf (#5268
 
           const dir = createTempDir('gsd-5268-prop-unknown-');
           dirs.push(dir);
-          const result = await runQuietly(() => configLib.cmdConfigNewProject(dir, JSON.stringify(choices), false));
+          const result = await runQuietly(() => configLib.cmdConfigNewProject(stubProjectContext(dir), JSON.stringify(choices), false));
           assert.strictEqual(result.ok, false, `accepted ${JSON.stringify(choices)}`);
           assert.strictEqual(fs.existsSync(path.join(dir, '.planning')), false, '.planning must not be created');
 
           let othersAccepted = true;
           for (const [key, value] of entries) {
-            const verdict = await runQuietly(() => configLib.cmdConfigSet(projectDir, key, cliText(value), false, { dryRun: true }));
+            const verdict = await runQuietly(() => configLib.cmdConfigSet(stubProjectContext(projectDir), key, cliText(value), false, { dryRun: true }));
             othersAccepted = othersAccepted && verdict.ok;
           }
           if (othersAccepted) {
