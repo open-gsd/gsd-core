@@ -461,7 +461,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   });
 
   // Negative input matrix (CONTRIBUTING.md CLI rules): a malformed call is a usage failure and seals nothing.
-  for (const args of [['--record', '1'], ['--record=1'], ['1', '--record=1'], ['--record']]) {
+  for (const args of [['--record', '1'], ['--record=1'], ['1', '--record=1'], ['--record'], ['1', '--bogus'], ['--name', '--weird'], ['1', '--record', '--bogus']]) {
     test(`check tdd.review-checkpoint ${args.join(' ')} is a usage failure and writes no seal`, () => {
       const { dir } = fixture(RG);
       const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
@@ -469,6 +469,14 @@ describe('#5354 tdd review checkpoint seal', () => {
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
     });
   }
+
+  test('an empty phase is a missing-argument failure and the CLI exits non-zero for an unknown flag', () => {
+    const { dir } = fixture(RG);
+    assert.equal(evaluateTddReviewCheckpoint({ projectDir: dir, args: [''] }).failure.code, 'sdk_missing_arg');
+    const r = runGsdTools(['check', 'tdd-review-checkpoint', '1', '--bogus'], dir);
+    assert.equal(r.success, false);
+    assert.doesNotMatch(r.error || '', /\n\s+at /);
+  });
 
   // ADR-4909 item 5: the flag surface is the registry's; `--record=...` is rejected by the seam, not by a handler filter.
   test('the registry spec of check tdd-review-checkpoint rejects --record=1 and accepts --record', () => {
