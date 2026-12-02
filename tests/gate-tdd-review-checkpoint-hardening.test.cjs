@@ -808,8 +808,11 @@ describe('#5354 tdd review checkpoint seal', () => {
     const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8').replace(/\r\n/g, '\n');
     const marker = ship.indexOf('<step name="seal_tdd_review">');
     assert.ok(marker >= 0, 'the seal step is present in ship.md');
-    const from = ship.indexOf('```bash\n', marker) + 8;
+    const open = ship.indexOf('```bash\n', marker);
+    assert.ok(open >= 0, 'the seal step holds a bash fence');
+    const from = open + 8;
     const end = ship.indexOf('\n```', from);
+    assert.ok(end >= 0, 'the seal step bash fence closes');
     const script = ship.slice(from, end);
     assert.ok(script.length > 0, 'the seal step script was extracted');
     const { dir } = fixture(subjects, { summary: false });
