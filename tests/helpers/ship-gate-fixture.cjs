@@ -58,4 +58,19 @@ function seedUnreadableAlphaWorkstream(cwd, phaseNames) {
   return alphaPhases;
 }
 
-module.exports = { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
+
+// A directory symlink; where the platform cannot create one the test is skipped and false returned.
+function symlinkDirOrSkip(t, target, linkPath) {
+  try {
+    fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch (err) {
+    if (err && ['EPERM', 'EACCES', 'ENOTSUP'].includes(err.code)) {
+      t.skip(`symlink creation is not available on this platform (${err.code})`);
+      return false;
+    }
+    throw err;
+  }
+}
+
+module.exports = { symlinkDirOrSkip, GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
