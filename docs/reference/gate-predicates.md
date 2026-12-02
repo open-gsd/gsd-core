@@ -77,7 +77,7 @@ it holds shell syntax. The evaluator throws (`unevaluable`) unless every use is
 in plain double quotes and in an allowed position (next section).
 
 **Allowed positions.** The check accepts a double-quoted variable only here; every other
-position is refused, so a command that the list does not name is refused:
+position is refused, so a command that the list does not name is refused. A text of more than 4096 characters, a path run of more than 200 bytes beside a variable, more than 200 variables in one quoted word and a variable name of more than 128 characters are refused too:
 
 - Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`, `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`. A copy (`$d`) is refused wherever it stands, so every later use of the value is the double-quoted placeholder itself.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
