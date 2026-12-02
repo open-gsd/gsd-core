@@ -2,8 +2,8 @@
 
 /**
  * #5482: `milestone complete --confirm` re-checks every blocking `ship:pre` predicate gate against each milestone
- * phase directory and refuses; the fixture capability is an ACTIVE overlay cap under a clean HOME/XDG. Every case
- * spawns the CLI, so they live apart from the in-process suite tests/milestone-archive.test.cjs.
+ * phase directory and refuses; the fixture capability is an ACTIVE overlay cap under a clean HOME/XDG. Most cases
+ * spawn the CLI (G19b injects the shell seam in-process), so they live apart from the in-process suite tests/milestone-archive.test.cjs.
  */
 
 const { describe, test, before, beforeEach, after } = require('node:test');
