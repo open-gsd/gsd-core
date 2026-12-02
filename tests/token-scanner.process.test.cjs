@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const { isDeepStrictEqual } = require('node:util');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { oracleLines, runShellText } = require('./helpers/oracle-shell.cjs');
+const { oracleLines, runShellText, ORACLE_FAILED } = require('./helpers/oracle-shell.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
 
@@ -50,11 +50,11 @@ describe('firstUnprovenMarker against the real shell', () => {
       assert.deepStrictEqual(broken, []);
     });
     test('a fragment that breaks the wrapper is a failed oracle shell, not a JSON error', () => {
-      assert.throws(() => oracleLines("cat <<'ab\n${GSD_MARK}'", { interpreter: 'bash', env }), /oracle shell failed/);
-      assert.throws(() => oracleLines('if', { interpreter: 'bash', env }), /oracle shell failed/);
+      assert.throws(() => oracleLines("cat <<'ab\n${GSD_MARK}'", { interpreter: 'bash', env }), { code: ORACLE_FAILED });
+      assert.throws(() => oracleLines('if', { interpreter: 'bash', env }), { code: ORACLE_FAILED });
     });
     test('a shell that cannot start is a failed oracle shell, not an empty answer', () => {
-      assert.throws(() => oracleLines('echo x', { interpreter: 'gsd-no-such-shell', env }), /oracle shell failed/);
+      assert.throws(() => oracleLines('echo x', { interpreter: 'gsd-no-such-shell', env }), { code: ORACLE_FAILED });
     });
     test('the oracle returns the output of a command that exits non-zero, and the text byte-exact', () => {
       assert.deepStrictEqual(oracleLines('echo a; false', { interpreter: 'bash', env }), ['a', '']);

@@ -35,20 +35,19 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
     fs.mkdirSync(path.join(hostile, '01-x'), { recursive: true });
     const phases = path.join(root, '.planning', 'phases');
     fs.renameSync(phases, `${phases}.real`);
-    try {
-      try {
-        fs.symlinkSync(hostile, phases, 'dir');
-      } catch {
-        t.skip('this file system refuses symlinks');
-        return;
-      }
-      const result = evaluate('test -d "${GSD_PHASE_DIR}"', path.join(phases, '01-x'));
-      assert.equal(result.block, false, JSON.stringify(result));
-      assert.equal(fs.existsSync(path.join(root, 'PWNED')), false);
-    } finally {
+    t.after(() => {
       cleanup(phases);
       fs.renameSync(`${phases}.real`, phases);
+    });
+    try {
+      fs.symlinkSync(hostile, phases, 'dir');
+    } catch {
+      t.skip('this file system refuses symlinks');
+      return;
     }
+    const result = evaluate('test -d "${GSD_PHASE_DIR}"', path.join(phases, '01-x'));
+    assert.equal(result.block, false, JSON.stringify(result));
+    assert.equal(fs.existsSync(path.join(root, 'PWNED')), false);
   });
 
   test('a phase directory name that splits into find arguments stays one word when quoted', () => {
