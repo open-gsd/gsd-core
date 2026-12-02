@@ -119,10 +119,10 @@ The preconditions below read the filter projections above, so they come first.
 
 ```bash
 # TARGET comes from config and the branch name from git: refuse an option-like target and any control byte
-# (ASCII, C1, invalid UTF-8). iconv rejects lone and truncated bytes; hex under LC_ALL=C catches the rest, so
-# locale and shell cannot change the verdict. Without iconv (127) only ASCII is provably valid. git gets only its sha.
+# (ASCII, C1, invalid UTF-8). One awk pass over the decimal bytes (od -tu1, as refkey reads them) checks well-formed
+# UTF-8 (RFC 3629), so no locale, iconv or od hex format can change the verdict. git gets only its sha.
 unset TO
-bad_bytes() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; _ic=$?; [ $_ic = 0 ] || { [ $_ic = 127 ] && [ -z "$(printf '%s' "$1" | LC_ALL=C tr -d '\000-\177')" ]; } || return 0; case $(printf '%s' "$1" | LC_ALL=C od -An -tx1 | tr -d '\n') in *' 0'?*|*' 1'?*|*' 7f'*|*' c0'*|*' c1'*|*' f'[5-9a-f]*|*' c2 '[89]?*) return 0 ;; esac; return 1; }
+bad_bytes() { printf '%s' "$1" | od -An -v -tu1 | LC_ALL=C awk '{for(i=1;i<=NF;i++){b=$i+0; if(n){if(b<lo||b>hi){bad=1;exit} n--;lo=128;hi=191;continue} if(b<32||b==127||(b>127&&b<194)||b>244){bad=1;exit} if(b<128)continue; if(b==194){n=1;lo=160;hi=191} else if(b<224){n=1;lo=128;hi=191} else if(b==224){n=2;lo=160;hi=191} else if(b==237){n=2;lo=128;hi=159} else if(b<240){n=2;lo=128;hi=191} else if(b==240){n=3;lo=144;hi=191} else if(b==244){n=3;lo=128;hi=143} else {n=3;lo=128;hi=191}}} END{exit (bad||n)?0:1}'; }
 _T=$(printf '%s' "$TARGET" | LC_ALL=C tr -c '[:print:]' '?'); BAD_TARGET=
 case $TARGET in -*) BAD_TARGET=1 ;; esac
 bad_bytes "$TARGET" && BAD_TARGET=1
@@ -159,7 +159,7 @@ _lkv() { local _v=$1 _t _r; shift; _t=$(mktemp) || { LOOKUP_FAILED=1; return 1; 
 # pr_merged TIP — TIP is in $TARGET: an ancestor, or $TARGET holds TIP's content for each path TIP changed
 # since their fork (squash/rebase), or gh reports $PR_BRANCH merged into it with head TIP.
 pr_merged() {
-  local _sha _fork _g _n _l
+  local _sha _fork _g _n _l _p _eq
   LK_OK=1 _lkv _sha git rev-parse -q --verify "$1" 2>/dev/null || return 1
   LK_OK=1 _lk git merge-base --is-ancestor "$_sha" "$TARGET_SHA" 2>/dev/null && return 0
   LK_OK=1 _lkv _fork git merge-base "$_sha" "$TARGET_SHA" 2>/dev/null
@@ -169,7 +169,10 @@ pr_merged() {
       # A path list cut short by a failure or timeout proves nothing, so it is read to a file and its status checked first.
       _l=$(mktemp) || { LOOKUP_FAILED=1; return 1; }
       if _lk git diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
-        LK_OK=123 _lk xargs -0 git --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- <"$_l" && { rm -f "$_l"; return 0; }
+        # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
+        _eq=1
+        while IFS= read -r -d '' _p; do LK_OK=1 _lk git --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
+        [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
       fi
       rm -f "$_l"
     fi

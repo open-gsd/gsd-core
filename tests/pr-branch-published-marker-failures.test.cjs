@@ -178,22 +178,26 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   });
 
   // A merged -pr reset to the target holds no built tip; the build is dropped with its WARNING.
-  test('merged -pr reset to the target after a promoted round: the next build is dropped with a WARNING naming the fix', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    assert.equal(publish(dir).status, 0);
-    const tip1 = git(dir, 'rev-parse', 'feature');
-    mergePr(dir);
-    commitRound(dir, 2, 'two.txt');
-    assert.equal(publish(dir).status, 0);
-    const pending = pendingOf(dir);
-    git(dir, 'branch', '-f', 'feature-pr', 'main');
-    commitRound(dir, 3, 'three.txt');
-    const r = publish(dir);
-    assert.equal(r.status, 0, r.stderr);
-    assert.notEqual(pendingOf(dir), pending, 'the old pending build was dropped');
-    assert.equal(markerOf(dir), tip1);
-  });
+  // BSD xargs (macOS) exits 1, not 123, when the command exits 1: the content proof must not depend on its status.
+  const BSD_XARGS = 'xargs() { command xargs "$@"; local r=$?; [ $r = 123 ] && return 1; return $r; }\ngh() { return 1; }';
+  for (const [tool, prelude] of [['GNU xargs', 'gh() { return 1; }'], ['BSD xargs', BSD_XARGS]]) {
+    test(`merged -pr reset to the target after a promoted round: the next build is dropped with a WARNING naming the fix (${tool})`, () => {
+      const dir = repo();
+      commitRound(dir, 1);
+      assert.equal(publish(dir).status, 0);
+      const tip1 = git(dir, 'rev-parse', 'feature');
+      mergePr(dir);
+      commitRound(dir, 2, 'two.txt');
+      assert.equal(publish(dir).status, 0);
+      const pending = pendingOf(dir);
+      git(dir, 'branch', '-f', 'feature-pr', 'main');
+      commitRound(dir, 3, 'three.txt');
+      const r = publish(dir, 'main', { prelude });
+      assert.equal(r.status, 0, r.stderr);
+      assert.notEqual(pendingOf(dir), pending, 'the old pending build was dropped');
+      assert.equal(markerOf(dir), tip1);
+    });
+  }
 
   // A failed marker write warns. A ref named refs/gsd/pr-published blocks the marker path (a file where a directory is needed).
   test('a failed marker write warns that the next run replays commits', () => {
@@ -472,14 +476,13 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.deepEqual(refsOf(dir), before);
   });
 
-  // Without iconv the bytes cannot be proven valid UTF-8: ASCII passes, anything else is refused.
-  test('a missing iconv does not refuse an ASCII target', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    git(dir, 'branch', 'ü', 'main');
-    const noIconv = 'iconv() { return 127; }\ngh() { return 1; }';
-    assert.equal(publish(dir, "$'\\303\\274'", { prelude: `export LC_ALL=C\n${noIconv}` }).status, 1);
-    noRefs(dir);
-    assert.equal(publish(dir, 'main', { prelude: noIconv }).status, 0);
+  // macOS: iconv UTF-8 to UTF-8 need not validate, and BSD od prints its own hex layout. The guard reads decimal bytes only.
+  test('the control-byte guard reads neither iconv nor od hex', () => {
+    const shadow = 'export LC_ALL=C\niconv() { cat; }\nod() { case "$*" in *-tx1*) return 0 ;; esac; command od "$@"; }\ngh() { return 1; }';
+    for (const [, target] of CONTROL_TARGETS.slice(1)) {
+      const dir = repo();
+      commitRound(dir, 1);
+      assert.equal(publish(dir, target, { prelude: shadow }).status, 1, target);
+    }
   });
 });
