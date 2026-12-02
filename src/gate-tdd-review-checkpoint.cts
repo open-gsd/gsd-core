@@ -26,6 +26,8 @@
  */
 
 import path from 'node:path';
+import { parseNamedArgs } from './command-arg-projection.cjs';
+import { specFor } from './cli-surface.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
@@ -276,12 +278,13 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
       'tdd.review-checkpoint requires a phase argument: check tdd.review-checkpoint <phase> [--record]',
     );
   }
-  // A flag-like phase, a `--record=...` assignment or a repeated `--record` is a malformed call, never a quiet no-seal run.
-  const recordArgs = input.args.filter((a) => a.startsWith('--record'));
-  if (phase.startsWith('-') || recordArgs.some((a) => a !== '--record') || recordArgs.length > 1) {
+  // The registry spec counts the verb tokens as positionals, so they prefix the argv. The seam rejects `--record=...` and
+  // unknown flags; a flag-like phase fills the positional slot and stays a handler check.
+  const parsed = parseNamedArgs(['check', 'tdd-review-checkpoint', ...input.args], specFor('check.tdd-review-checkpoint'));
+  if (!parsed.ok || phase.startsWith('-')) {
     return gateUsageFailure(
-      GATE_FAILURE_CODE.SDK_MISSING_ARG,
-      'tdd.review-checkpoint takes <phase> first and at most one --record: check tdd.review-checkpoint <phase> [--record]',
+      GATE_FAILURE_CODE.USAGE,
+      `tdd.review-checkpoint ${parsed.ok ? 'takes <phase> first' : parsed.reason}: check tdd.review-checkpoint <phase> [--record]`,
     );
   }
 
