@@ -18,6 +18,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { defaultsStoreHome } = require('./helpers/defaults-store.cjs');
 const configLib = require('../gsd-core/bin/lib/config.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── ADR-612 PR-5: phase_id_convention enum validation ──────────────────────
 
@@ -1199,7 +1200,7 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
     const configPath = path.join(dir, '.planning', 'config.json');
     t.after(mockPartialWriteThenThrow(fs, (target) => typeof target === 'number' || String(target).startsWith(configPath), 0));
 
-    const result = await runQuietly(() => configLib.cmdConfigNewProject(dir, JSON.stringify({ mode: 'yolo' }), false));
+    const result = await runQuietly(() => configLib.cmdConfigNewProject(stubProjectContext(dir), JSON.stringify({ mode: 'yolo' }), false));
 
     assert.strictEqual(result.ok, false);
     assert.match(result.err, /Failed to write config\.json/);
@@ -3179,9 +3180,10 @@ describe('ship.pr_body_sections config (#3167)', () => {
     const docs = readRepoFile('docs/CONFIGURATION.md');
     assert.match(docs, /`ship\.pr_body_sections`/);
     assert.match(docs, /additional PR body sections/i);
-    assert.match(docs, /append-only/i);
-    assert.match(docs, /lean\/agile PRD/i);
-    assert.match(docs, /Definition of Done/);
+    // The append-only rule and the onboarding examples live in the guide the reference links to.
+    const guide = readRepoFile('docs/ship-pr-body-sections.md');
+    assert.match(guide, /append-only/i);
+    assert.match(guide, /Definition of Done/);
 
     const planningConfig = readRepoFile('gsd-core/references/planning-config.md');
     assert.match(planningConfig, /ship\.pr_body_sections/);
@@ -4322,11 +4324,11 @@ describe('config-new-project: choices are held to config-set leaf by leaf (#5268
       fc.asyncProperty(leafEntries, async (entries) => {
         const viaSet = [];
         for (const [key, value] of entries) {
-          viaSet.push(await runQuietly(() => configLib.cmdConfigSet(projectDir, key, cliText(value), false, { dryRun: true })));
+          viaSet.push(await runQuietly(() => configLib.cmdConfigSet(stubProjectContext(projectDir), key, cliText(value), false, { dryRun: true })));
         }
         const choices = entries.reduce((acc, [key, value]) => setPath(acc, key, value), {});
         const viaNewProject = await runQuietly(() =>
-          configLib.cmdConfigNewProject(bareDir, JSON.stringify(choices), false, { dryRun: true }),
+          configLib.cmdConfigNewProject(stubProjectContext(bareDir), JSON.stringify(choices), false, { dryRun: true }),
         );
 
         const setAcceptsAll = viaSet.every((verdict) => verdict.ok);
@@ -4372,13 +4374,13 @@ describe('config-new-project: choices are held to config-set leaf by leaf (#5268
 
           const dir = createTempDir('gsd-5268-prop-unknown-');
           dirs.push(dir);
-          const result = await runQuietly(() => configLib.cmdConfigNewProject(dir, JSON.stringify(choices), false));
+          const result = await runQuietly(() => configLib.cmdConfigNewProject(stubProjectContext(dir), JSON.stringify(choices), false));
           assert.strictEqual(result.ok, false, `accepted ${JSON.stringify(choices)}`);
           assert.strictEqual(fs.existsSync(path.join(dir, '.planning')), false, '.planning must not be created');
 
           let othersAccepted = true;
           for (const [key, value] of entries) {
-            const verdict = await runQuietly(() => configLib.cmdConfigSet(projectDir, key, cliText(value), false, { dryRun: true }));
+            const verdict = await runQuietly(() => configLib.cmdConfigSet(stubProjectContext(projectDir), key, cliText(value), false, { dryRun: true }));
             othersAccepted = othersAccepted && verdict.ok;
           }
           if (othersAccepted) {
@@ -5450,7 +5452,7 @@ describe('#5681: new-project creation migrates a stored depth the way a save wri
   function project(t, store) {
     const home = defaultsHome(t, store, { inProcess: true });
     const projectDir = tempProject(t);
-    const create = () => runQuietlyJson(() => configLib.cmdConfigNewProject(projectDir, '{}', true));
+    const create = () => runQuietlyJson(() => configLib.cmdConfigNewProject(stubProjectContext(projectDir), '{}', true));
     return { ...home, projectDir, create };
   }
 
