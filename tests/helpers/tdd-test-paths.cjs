@@ -35,6 +35,7 @@ const SHARED_NON_TEST_PATHS = [
   'mytests/a.js', 'src/contests/b.js', 'src/__tests__x/a.js',
   'bin/test', 'src/contest.js', // a file named like a test directory, a letter off `*.test.*`
   'src/a.test.d/impl.js', // `*` stays inside one path segment in both readers
+  'x_test.gox', 'test_x.py.bak', 'contest_a.py', // the `^…$` anchors: text past the glob is no test file
 ];
 
 module.exports = { SAMPLES_BY_GLOB, SHARED_TEST_PATHS, SHARED_NON_TEST_PATHS };
