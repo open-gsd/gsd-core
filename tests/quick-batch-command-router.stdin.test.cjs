@@ -29,7 +29,7 @@ function route(args, readStdin) {
   const errors = [];
   routeQuickBatchCommand({
     args: ['quick-batch', 'parse-args', ...args],
-    cwd: '/tmp/proj', ctx: '/tmp/proj',
+    cwd: '/tmp/proj', ctx: { sentinel: 'resolved-context' },
     raw: true,
     error: (msg) => errors.push(msg),
     _quickBatch: {},

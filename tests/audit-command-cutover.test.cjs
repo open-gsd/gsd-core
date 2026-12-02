@@ -115,8 +115,9 @@ describe('audit routers: unit tests via recording mocks', () => {
     const auditCalls = [];
     const coreCalls = [];
     const FAKE_RESULT = { fake: true };
+    const ctx = { sentinel: 'resolved-context' };
     const mockAudit = {
-      auditOpenArtifacts: (cwd) => { auditCalls.push({ fn: 'auditOpenArtifacts', cwd }); return FAKE_RESULT; },
+      auditOpenArtifacts: (ctxArg) => { auditCalls.push({ fn: 'auditOpenArtifacts', ctx: ctxArg }); return FAKE_RESULT; },
       formatAuditReport: (res) => { auditCalls.push({ fn: 'formatAuditReport', res }); return 'REPORT'; },
     };
     // Inject a recording _core stub so no bytes reach the real process stdout.
@@ -125,7 +126,7 @@ describe('audit routers: unit tests via recording mocks', () => {
     };
     routeAuditOpen({
       args: ['audit-open', '--json'],
-      cwd: CWD, raw: RAW, error: makeErrorRecorder(),
+      cwd: CWD, raw: RAW, error: makeErrorRecorder(), ctx,
       _audit: mockAudit,
       _core: mockCore,
     });
@@ -134,6 +135,7 @@ describe('audit routers: unit tests via recording mocks', () => {
     assert.strictEqual(fmtCalls.length, 0, '--json mode must NOT call formatAuditReport');
     const artifactCalls = auditCalls.filter(c => c.fn === 'auditOpenArtifacts');
     assert.strictEqual(artifactCalls.length, 1, '--json mode must call auditOpenArtifacts once');
+    assert.strictEqual(artifactCalls[0].ctx, ctx, '--json mode must pass the resolved context');
     // Assert the exact 2-arg core.output call form for JSON mode:
     //   core.output(result, raw)
     assert.strictEqual(coreCalls.length, 1, 'core.output must be called exactly once');

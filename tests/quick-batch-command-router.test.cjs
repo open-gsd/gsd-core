@@ -273,6 +273,9 @@ describe('quick-batch-command-router: argument shaping (mocked modules)', () => 
     assert.equal(calls[0].batchId, 'b1');
     assert.equal(calls[0].quickId, '260101-abc');
     assert.equal(calls[0].fields.description, 'did it');
+    assert.equal(calls[0].fields.date, '2026-01-01');
+    assert.equal(calls[0].fields.commit, 'abc1234');
+    assert.equal(calls[0].fields.directory, undefined);
   });
 
   test('effective-concurrency forwards jobs/task-count/capacity/isolation/mutating to the dispatch module', () => {
