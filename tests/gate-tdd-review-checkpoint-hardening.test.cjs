@@ -840,6 +840,7 @@ describe('#5354 tdd review checkpoint seal', () => {
 
   // Execute ship.md's seal step against a stubbed `gsd_run`, so the branches (not their text) are what is tested.
   function runSealStep({ recordRc = 0, picked = '1', seal, ws = '', prepare, commitOut, commitRc = 0, subjects = [], real = false, checkIgnoreExit, statusExit }) {
+    // allow-test-rule: runtime-contract-is-the-product see #5354
     const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8').replace(/\r\n/g, '\n');
     const marker = ship.indexOf('<step name="seal_tdd_review">');
     const from = ship.indexOf('```bash\n', marker) + 8;

@@ -68,7 +68,7 @@
         "record": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": true
     },
     {
       "verb": "classify-confidence",
