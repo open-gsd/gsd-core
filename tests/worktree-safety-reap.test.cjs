@@ -41,9 +41,14 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   reapOrphanWorktrees,
-  cmdWorktreeReapOrphans,
+  cmdWorktreeReapOrphans: cmdWorktreeReapOrphansWithContext,
   pruneOrphanedWorktrees,
 } = require('../gsd-core/bin/lib/worktree-safety.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+// #6878: the verb takes a ProjectContext; these suites drive it with a fixture directory, so a stub context
+// names that directory as every root.
+const cmdWorktreeReapOrphans = (dir, deps) => cmdWorktreeReapOrphansWithContext(stubProjectContext(dir), deps);
 
 // ─── Fixed clock values (ADR-456 clock seam) ─────────────────────────────────
 

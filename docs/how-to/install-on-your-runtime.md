@@ -2,7 +2,7 @@
 
 Install GSD Core (`@opengsd/gsd-core`) into the AI coding runtime you use every day. This guide gives you the standard installer path for each supported runtime, then covers the manual path for machines without Node.js.
 
-**What you need:** Node.js 18+ and npm (or npx). If you do not have Node.js, jump to [Installing without Node.js](#installing-without-nodejs).
+**What you need:** Node.js 24+ and npm 10+ (or npx). If you do not have Node.js, jump to [Installing without Node.js](#installing-without-nodejs).
 
 ---
 
@@ -170,6 +170,8 @@ npx @opengsd/gsd-core@latest --codex --global
 Skills land in `~/.codex/skills/gsd-*/SKILL.md`. Agents are written as standalone `~/.codex/agents/gsd-*.toml` files, which Codex auto-discovers — that is the sole registration source for each role; `config.toml` only carries the shared `[agents]` dispatch-tuning scalar (`max_depth`), not a per-role table (#2406). Restart Codex (or run `codex --reload`) after install.
 
 **Minimum supported version:** Codex CLI 0.130.0. Earlier versions had additional skill-root scanning that can produce duplicate listings.
+
+**Agent scheduling and the skill picker.** Light-tier agents (haiku-equivalent) are written with `service_tier = "flex"` and `model_verbosity = "low"` in their agent TOML, so the Codex scheduler routes them to the flex tier (lower cost, background processing) and suppresses verbose output. GSD skills appear in the `/skills` picker through their `SKILL.md`, which Codex discovers on its own; no `agents/openai.yaml` sidecar is written, because that produced duplicate autocomplete entries (#1326). Both are done at install time and need no configuration.
 
 **Hook coverage**
 
