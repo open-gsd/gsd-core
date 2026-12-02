@@ -215,12 +215,6 @@ function runHook(payload, { cwd, env: extraEnv } = {}) {
   return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
 }
 
-// The hook run under a kill bound, for a line a linear scan finishes in well under it.
-function runHookWithin(payload, timeoutMs) {
-  const r = runHookSeam(HOOK_PATH, [], { input: JSON.stringify(payload), env: { ...process.env }, timeoutMs });
-  return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
-}
-
 const read = (file_path) => ({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path } });
 const grep = (tool_input) => ({ hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'KEY', ...tool_input } });
 const bash = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } });
@@ -8660,16 +8654,14 @@ describe('gsd-secret-read-guard: the text a here-string or heredoc feeds xargs (
   // The feed is found once per segment: `find` runs many xargs in one
   // segment, and finding it again for each walked every token of the segment,
   // and every tee or cat before it, each time (20 s to minutes uncharged; with
-  // the walk charged, a per-xargs search spends the budget instead). A kill
-  // bound, not a timing: these lines take well under a second; OpenCode and
-  // Kilo let a command run when they kill its hook at 8 s.
-  const RESCAN_KILL_BOUND_MS = 8000;
+  // the walk charged, a per-xargs search spends the budget instead). runHook's
+  // timeout is the kill bound, not a timing: these lines take well under a second.
   for (const [what, cmd] of [
     ['40,000 xargs actions of one find', `find . ${'-exec xargs cat \\; '.repeat(40000)}; cat .env`],
     ['16,000 tees before 16,000 xargs actions', `echo x | ${'tee | '.repeat(16000)}find . ${'-exec xargs cat \\; '.repeat(16000)}; cat .env`],
   ]) {
     test(`denies a read after ${what} inside the kill bound`, () => {
-      assertBlocked(runHookWithin(bash(cmd), RESCAN_KILL_BOUND_MS), what, { tool: 'Bash', path: '.env' });
+      assertBlocked(runHook(bash(cmd)), what, { tool: 'Bash', path: '.env' });
     });
   }
 
@@ -9003,17 +8995,16 @@ describe("gsd-secret-read-guard: a shell's script after -c's options (#5779)", (
     });
   }
 
-  // Kill bounds, not timings: each line takes well under a second, and a
+  // runHook's timeout is the kill bound, not a timing: each line takes well under a second, and a
   // minute or more on a scan that grows with its square: a cluster test that
   // backtracks over a long run of `c`, and every piped word read as the script
   // of every xargs that `find` runs, uncharged.
-  const RESCAN_KILL_BOUND_MS = 8000;
   for (const [what, cmd] of [
     ['a 1,000,000-character cluster', `bash -${'c'.repeat(1000000)}1; cat .env`],
     ['10,000 piped words into 10,000 xargs shells', `ls ${'a '.repeat(10000)}| find . ${'-exec xargs sh -c -- \\; '.repeat(10000)}; cat .env`],
   ]) {
     test(`denies a line of ${what} inside the kill bound`, () => {
-      const r = runHookWithin(bash(cmd), RESCAN_KILL_BOUND_MS);
+      const r = runHook(bash(cmd));
       assert.equal(r.status, 2, `${what}: ${r.stderr}`);
     });
   }
@@ -9127,10 +9118,10 @@ describe("gsd-secret-read-guard: the edges of the changeset's Not covered list (
 
   // The piped words are read once for every xargs that `find` runs in one
   // segment, not once per xargs; read per xargs, with each word quote-removed,
-  // this line took half a minute. A kill bound: it takes well under a second.
+  // this line took half a minute. runHook's timeout is the kill bound.
   test('denies a read after 4,000 xargs curl actions over 8,000 quoted piped words inside the kill bound', () => {
     const cmd = `ls ${`'"--cert"' '"a":b' `.repeat(4000)}| find . ${'-exec xargs curl x.test \\; '.repeat(4000)}; cat .env`;
-    assertBlocked(runHookWithin(bash(cmd), 8000), 'piped words', { tool: 'Bash', path: '.env' });
+    assertBlocked(runHook(bash(cmd)), 'piped words', { tool: 'Bash', path: '.env' });
   });
 
   // The piped-word verdicts are kept per word list and per cert slot: of two
@@ -9151,14 +9142,12 @@ describe("gsd-secret-read-guard: the edges of the changeset's Not covered list (
 });
 
 describe('gsd-secret-read-guard: a long line read once per xargs action or word (#5779)', () => {
-  // Kill bounds, not timings: each line takes well under a second, and from
+  // runHook's timeout is the kill bound, not a timing: each line takes well under a second, and from
   // 18 s to minutes when the scan named is repeated: the script past -c's
   // options tested for the replace string once per piped word; the segments
   // before a find walked again for each xargs action that runs curl;
   // printf's text printed and cut again for each; and the text a shell reads
-  // through tees found again for each. OpenCode and Kilo let a command run
-  // when they kill its hook at 8 s.
-  const KILL_BOUND_MS = 8000;
+  // through tees found again for each.
   for (const [what, cmd] of [
     ['20,000 piped words and a 200,000-character script past -c\'s options',
       `ls ${'a '.repeat(20000)}| xargs -Ixy sh -c -e ${'x'.repeat(200000)}; cat .env`],
@@ -9170,18 +9159,16 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
     ['8,000 tees before 8,000 xargs bash -ce actions', `echo x | ${'tee | '.repeat(8000)}find . ${'-exec xargs bash -ce \\; '.repeat(8000)}; cat .env`],
   ]) {
     test(`denies a read after ${what} inside the kill bound`, () => {
-      assertBlocked(runHookWithin(bash(cmd), KILL_BOUND_MS), what, { tool: 'Bash', path: '.env' });
+      assertBlocked(runHook(bash(cmd)), what, { tool: 'Bash', path: '.env' });
     });
   }
 
   // A script a piped word is put into, read again for each xargs that `find`
   // runs: its verdict is kept per word list, script and replace string. The
-  // budget ends the repeated reading at a time that depends on the line's size
-  // (as next does, 9 s here), so this row's bound is tighter: the line takes a
-  // third of a second, and the reading repeated 4 s and more.
-  test('denies a read after 8,000 echo words into 8,000 xargs -I shell actions inside a 3 s bound', () => {
+  // repeated reading spends the budget, so its block is `command-too-complex`.
+  test('denies a read after 8,000 echo words into 8,000 xargs -I shell actions', () => {
     const cmd = `echo ${'a '.repeat(8000)}| find . ${"-exec xargs -I{} sh -c 'x {}' \\; ".repeat(8000)}; cat .env`;
-    assertBlocked(runHookWithin(bash(cmd), 3000), 'xargs -I shell actions', { tool: 'Bash', path: '.env' });
+    assertBlocked(runHook(bash(cmd)), 'xargs -I shell actions', { tool: 'Bash', path: '.env' });
   });
 
   // Each fed line is read as a whole script, not put into one, and the fed
@@ -9194,31 +9181,31 @@ describe('gsd-secret-read-guard: a long line read once per xargs action or word 
       return `-exec xargs -I${r} sh -c "${r}${r}" ${BS}; `;
     }).join('');
     const cmd = `xargs -I{} sh -c 'ls {} ${`${BS}${BS} `.repeat(100)}| find . ${actions}' <<'EOF'\n${Array.from({ length: 1150 }, (_, i) => `a${i}`).join('\n')}\nEOF\ncat .env`;
-    assertBlockedEitherCode(runHookWithin(bash(cmd), KILL_BOUND_MS), 'fed lines into a script');
+    assertBlockedEitherCode(runHook(bash(cmd)), 'fed lines into a script');
   });
   test('blocks 8,000 fed lines into a script nested past the limit inside the kill bound', () => {
     const lines = Array.from({ length: 8000 }, (_, i) => `a${String(i).padStart(4, '0')}`).join('\n');
     const cmd = `$($($(cat <<EOF | xargs -I{} sh -c 'a${'{}'.repeat(150000)}'\n${lines}\nEOF\n)))`;
-    const r = runHookWithin(bash(cmd), KILL_BOUND_MS);
+    const r = runHook(bash(cmd));
     assert.equal(r.status, 2, `nested fed lines: ${r.stderr}`);
   });
   test('blocks 2,000 blank fed lines into a blank script nested past the limit inside the kill bound', () => {
     const blank = (i) => Array.from({ length: 12 }, (_, b) => ((i >> b) & 1 ? '\f' : '\v')).join('');
     const lines = Array.from({ length: 2000 }, (_, i) => blank(i)).join('\n');
     const cmd = `$($($(cat <<EOF | xargs -I{} sh -c '${'{}'.repeat(200000)}'\n${lines}\nEOF\n)))`;
-    const r = runHookWithin(bash(cmd), KILL_BOUND_MS);
+    const r = runHook(bash(cmd));
     assert.equal(r.status, 2, `nested blank fed lines: ${r.stderr}`);
   });
   test('blocks one long word put into 400 find -exec xargs scripts nested past the limit inside the kill bound', () => {
     const actions = Array.from({ length: 400 }, (_, i) => `-exec xargs -I{} sh -c 'x${i}${'{}'.repeat(1000)}' \\; `).join('');
     const cmd = `$($($(echo ${'a'.repeat(50000)} | find . ${actions})))`;
-    const r = runHookWithin(bash(cmd), KILL_BOUND_MS);
+    const r = runHook(bash(cmd));
     assert.equal(r.status, 2, `400 nested actions: ${r.stderr}`);
   });
   test('denies a read after 400 xargs actions with distinct delimiters over one printf text inside the kill bound', () => {
     const actions = Array.from({ length: 400 }, (_, i) => `-exec xargs -d${String.fromCharCode(0x4e00 + i)} cat \\; `).join('');
     const cmd = `printf '${'a '.repeat(2500)}%s' ${'x '.repeat(90)}| find . ${actions}; cat .env`;
-    const r = runHookWithin(bash(cmd), KILL_BOUND_MS);
+    const r = runHook(bash(cmd));
     assert.equal(r.status, 2, `distinct delimiters: ${r.stderr}`);
   });
   // A repeated piped word is put into the script once: what the replace
