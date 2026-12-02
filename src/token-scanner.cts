@@ -82,10 +82,9 @@ export function indentWidth(line: string): number {
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
   // `sh` deletes an unescaped backslash-newline pair before it tokenizes, so `$\<nl>(` is `$(` and `$\<nl>NAME` is a marker.
   const command = withoutLineContinuations(raw);
-  const at = new RegExp(marker.source, 'y');
   const markerAt = (i: number): string | undefined => {
-    at.lastIndex = i;
-    return at.exec(command)?.[1];
+    const found = marker.exec(command.slice(i));
+    return found?.index === 0 ? found[1] : undefined;
   };
   const splitsArgs = splitsWithXargs(command);
   let quote = '';
@@ -177,9 +176,12 @@ const isCOption = (word: string): boolean =>
  * A long option (`--noprofile`) has no such letter.
  */
 function optionArgCount(word: string): number {
+  if (SHELL_LONG_ARG_OPTIONS.has(word)) return 1;
   const letters = [...word.slice(1)];
   return (word[0] === '-' || word[0] === '+') && letters.every(isAsciiLetter) ? letters.filter((ch) => ch === 'o' || ch === 'O').length : 0;
 }
+/** Long shell options that take the next word as their argument (`bash --rcfile f -c ...`). */
+const SHELL_LONG_ARG_OPTIONS = new Set(['--rcfile', '--init-file']);
 const XARGS_WORD = /(?:^|\/)xargs$/;
 /** `xargs` short options whose argument is the rest of the group (`-n1`) or, when the group ends there, the next word (`-n 1`). */
 const XARGS_ARG_OPTIONS = 'nPILsEa';
@@ -229,8 +231,28 @@ function shellCommands(text: string): string[][] {
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** Words that start a command without being its command word: `if true; then eval ...`, `{ trap ...; }`, `! eval ...`. */
 const RESERVED_WORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '{', '!', 'time']);
-/** The index of the command word of a command's words: the first word that is no `NAME=value` and no reserved word (an empty word `""` is a command word); -1 when none. */
-const commandWordIndex = (words: string[]): number => words.findIndex((w) => !ASSIGNMENT.test(w) && !RESERVED_WORDS.has(w));
+/** Words that run the next command word as it is, each with its short options that take the next word as their argument. */
+const WRAPPER_WORDS = new Map([['command', ''], ['builtin', ''], ['exec', 'a'], ['nohup', ''], ['nice', 'n'], ['env', 'u'], ['sudo', 'ug']]);
+/**
+ * The index of the command word of a command's words: the first word that is no `NAME=value`, no reserved word and no wrapper
+ * word with its options (`command eval`, `nice -n 5 xargs`, `env A=1 sh`); an empty word `""` is a command word. -1 when none.
+ */
+function commandWordIndex(words: string[]): number {
+  let i = words.findIndex((w) => !ASSIGNMENT.test(w) && !RESERVED_WORDS.has(w));
+  while (i >= 0 && i < words.length && WRAPPER_WORDS.has(words[i])) {
+    const argOptions = WRAPPER_WORDS.get(words[i]) ?? '';
+    for (i++; i < words.length; i++) {
+      const word = words[i];
+      if (word === '--') {
+        i++;
+        break;
+      }
+      if (word.length === 2 && word[0] === '-' && argOptions.includes(word[1])) i++;
+      else if (!word.startsWith('-') && !ASSIGNMENT.test(word)) break;
+    }
+  }
+  return i < words.length ? i : -1;
+}
 
 /** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^(?:\d*|&)[<>]/;

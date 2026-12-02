@@ -216,6 +216,10 @@ describe('firstUnprovenMarker', () => {
       'ksh -c "echo @"', 'zsh -c "echo @"', 'ash -c "echo @"',
       // The command word follows `NAME=value` words (quoted value included) and the reserved words that start a command.
       'if true; then eval "@"; fi', '{ trap "@" EXIT; }', 'A="x y" eval "@"', 'A="" eval "@"', '! eval "@"', 'while true; do eval "@"; done', 'if eval "@"; then :; fi', 'time eval "@"',
+      // A wrapper word (`command`, `builtin`, `exec`, `nohup`, `nice`, `env`, `sudo`) and its options do not change the command word.
+      'command eval "@"', 'builtin eval "echo @"', 'command trap "rm @" EXIT', 'command -- eval "@"', 'exec eval "@"', 'nice -n 5 eval "@"', 'env A=1 eval "@"', 'sudo -u root eval "@"',
+      // `--rcfile` and `--init-file` take a file word, so the `-c` after it still stands.
+      'bash --rcfile f -c "echo @"', 'bash --init-file f -c "echo @"',
       'if false; then :; elif eval "@"; then :; fi', 'if false; then :; else eval "@"; fi', 'until eval "@"; do :; done', 'while eval "@"; do :; done',
     ]) {
       assert.equal(first(bad), 'GSD_MARK', bad);
@@ -252,7 +256,7 @@ describe('firstUnprovenMarker', () => {
       // A `&` that is no redirection ends the command; a redirection before the separator leaves the next command on its own.
       'eval true && echo "@"', 'eval true & echo "@"', 'eval true 2>&1; echo "@"', 'echo x >&2; eval true; echo "@"', 'eval true <&3; echo "@"',
       // `eval` and `trap` are consumers only as the command word: as an argument they are plain words.
-      'grep -q trap "@"', 'echo eval "@"', 'FOO=1 echo trap "@"', 'A="eval x" echo "@"', 'if true; then echo eval "@"; fi',
+      'grep -q trap "@"', 'echo eval "@"', 'FOO=1 echo trap "@"', 'A="eval x" echo "@"', 'if true; then echo eval "@"; fi', 'command echo "@"', 'nice -n 5 echo "@"',
       // A `-c` after the script word belongs to the script; a neighbour of a letter in the cluster (`@`, `[`, backtick, `{`) is no letter, so no `-c` stands.
       'sh -c "a" -c "@"', 'bash scripts/check.sh -c "@"', 'bash -eo pipefail check.sh "@"', 'bash -oo pipefail errexit check.sh -c "@"', 'bash --noprofile -c "a" "@"', 'bash -c[ "echo @"', "bash '-c`' \"echo @\"", 'bash -c{ "echo @"', 'bash -[c "echo @"', "bash '-`c' \"echo @\"", 'bash -{c "echo @"',
       // `xargs` inside a word of a command that is no shell is no command word.
@@ -272,6 +276,8 @@ describe('firstUnprovenMarker', () => {
       'test -d "@" && echo "@" | xargs ls', 'echo "@" | xargs ls -0', 'echo "@" | sort -d | xargs ls', '"xargs" ls "@"', 'echo "@" | xargs ls; echo "@" | xargs -0 ls',
       // A path spells the command word as it does for `sh -c`.
       'echo "@" | /usr/bin/xargs ls',
+      // A wrapper word and its options do not hide `xargs`.
+      'echo "@" | nice xargs ls', 'echo "@" | nice -n 5 xargs ls', 'echo "@" | command xargs ls', 'echo "@" | env A=1 xargs ls', 'echo "@" | sudo -u root xargs ls', 'echo "@" | nohup xargs ls',
       // An option group without `0` or `d`, and the argument word of `-n`, `-P`, `-I`, `-L` or `-s`, is no delimiter.
       'echo "@" | xargs -r ls', 'echo "@" | xargs -n 10 ls', 'echo "@" | xargs -n10 ls', 'echo "@" | xargs -P 0 ls', 'echo "@" | xargs -s 0 ls', 'echo "@" | xargs -I d ls d', 'echo "@" | xargs --max-args 0 ls', 'echo "@" | xargs -rt ls',
       // `--replace` and `--eof` take their argument only after `=`, so the next word is the command, not an argument.
@@ -408,6 +414,7 @@ describe('firstUnprovenMarker', () => {
     const CONSUMERS = [
       'eval "echo @"', 'eval "echo \\"@\\""', 'sh -c "echo @"', 'bash -c "echo @"', 'sh -ec "echo @"', 'sh -o pipefail -c "echo @"',
       'bash -eo pipefail -c "echo @"', 'bash -c -eo pipefail "echo @"', 'bash -oo pipefail errexit -c "echo @"',
+      'command eval "echo @"', 'builtin eval "echo @"', 'command trap "echo @" EXIT',
       'trap "echo @" EXIT', 'echo x | xargs sh -c "echo @"', 'find . -prune -exec sh -c "echo @" \\;', 'echo x | xargs -0 sh -c "echo @"',
     ];
     const SAFE = ['echo "@"', "sh -c 'echo \"$1\"' sh \"@\"", 'd="@"; eval \'echo "$d"\'', 'd="@"; trap \'echo "$d"\' EXIT', 'echo "@" | xargs -0 echo', "find . -prune -exec sh -c 'echo \"$1\"' sh \"@\" \\;"];
