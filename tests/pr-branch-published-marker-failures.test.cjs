@@ -39,7 +39,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   });
 
   // The published tip was a merge, and the merge was redone, so no non-merge commit is left on the marker side.
-  test('marker side made only of a merge: warns and uses the target', () => {
+  test('marker side made only of a merge: the target is the base', () => {
     const dir = repo();
     commitRound(dir, 1);
     git(dir, 'checkout', '-q', 'main');
@@ -179,7 +179,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   });
 
   // A merged -pr reset to the target holds no built tip; the build is dropped with its WARNING.
-  test('merged -pr reset to the target after a promoted round: the next build is dropped with a WARNING naming the fix', () => {
+  test('merged -pr reset to the target after a promoted round: the next build is dropped', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
@@ -195,7 +195,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   });
 
   // A failed marker write warns. A ref named refs/gsd/pr-published blocks the marker path (a file where a directory is needed).
-  test('a failed marker write warns that the next run replays commits', () => {
+  test('a failed marker write keeps the pending build', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
@@ -210,7 +210,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   });
 
   // The pending write fails the same way; the run warns and records no pending ref.
-  test('a failed pending write warns and leaves no pending ref', () => {
+  test('a failed pending write leaves no pending ref', () => {
     const dir = repo();
     commitRound(dir, 1);
     git(dir, 'update-ref', 'refs/gsd/pr-built-head', 'main');
@@ -219,7 +219,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.equal(pendingOf(dir), '');
   });
 
-  test('a timed-out read of the built -pr tip warns and records no pending ref', () => {
+  test('a timed-out read of the built -pr tip records no pending ref', () => {
     const dir = repo();
     commitRound(dir, 1);
     const r = publish(dir, 'main', { arms: '*"git rev-parse refs/heads/feature-pr"*) return 124 ;;' });
@@ -283,7 +283,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   }
 
   // The matcher skips what the pick list skips: an unpublished config.json-only commit below the published copy.
-  test('default mode: a new config.json-only commit below the rebased published round: no warning, only round 2 is replayed', () => {
+  test('default mode: a new config.json-only commit below the rebased published round: only round 2 is replayed', () => {
     const dir = repo();
     write(dir, 'x1.txt', '1\n');
     commitAll(dir, 'feat: code 1');
