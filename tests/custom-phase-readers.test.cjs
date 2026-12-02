@@ -7,6 +7,7 @@ const fc = require('fast-check');
 const ROUND_TRIP_TIMEOUT_MS = 120000;
 const { createCustomPhaseProject: fixture, runCustomPhaseCommand: run, addCustomPhase: add, seedCustomPhaseDirectory: existingCustomDirectory, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, toPosixPath } = require('./helpers.cjs');
 const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function options(code, naming = 'custom') { return {phaseNaming: naming, projectCode: code}; }
 
@@ -57,7 +58,7 @@ test('custom reader context: smart-entry chooses the latest declared phase witho
       fs.writeFileSync(path.join(cwd, dir, `${id}-01-SUMMARY.md`), `# Summary\nSTATUS: ${status}\n`);
     }
     fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '# State\n');
-    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd).signals.verify_failed, true);
+    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd)).signals.verify_failed, true);
   } finally { cleanup(cwd); }
 });
 test('custom reader context: health does not group distinct recorded ids sharing a token prefix', () => {
@@ -629,7 +630,7 @@ test('custom readers: smart-entry sees the current failed custom phase (#5509)',
     const dir = add(cwd, 'PRODUCT-BOUNDARY', 'Boundary', 'CCM');
     fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '---\ncurrent_phase: PRODUCT-BOUNDARY\nstatus: executing\n---\n# State\n');
     fs.writeFileSync(path.join(cwd, dir, 'PRODUCT-BOUNDARY-VERIFICATION.md'), 'STATUS: failed\n');
-    const result = require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd);
+    const result = require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd));
     assert.equal(result.signals.verify_failed, true);
   } finally { cleanup(cwd); }
 });
@@ -675,7 +676,7 @@ for (const value of ['Phase 3', '3', '3 of 5 (Foo)']) {
       fs.mkdirSync(dir);
       fs.writeFileSync(path.join(dir, '03-VERIFICATION.md'), 'STATUS: failed\n');
       fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), `---\ncurrent_phase: "${value}"\nstatus: executing\n---\n# State\n`);
-      assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd).signals.verify_failed, true);
+      assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd)).signals.verify_failed, true);
     } finally { cleanup(cwd); }
   });
 }
@@ -688,7 +689,7 @@ test('smart-entry: non-phase directories cannot hide the latest failed numeric p
       fs.writeFileSync(path.join(dir, 'VERIFICATION.md'), `STATUS: ${name === '03-foo' ? 'failed' : 'passed'}\n`);
     }
     fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '---\nstatus: executing\n---\n# State\n');
-    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd).signals.verify_failed, true);
+    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd)).signals.verify_failed, true);
   } finally { cleanup(cwd); }
 });
 
