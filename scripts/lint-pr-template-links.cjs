@@ -13,13 +13,15 @@ const path = require('node:path');
 const { runMain } = require('./lib/cli-exit.cjs');
 const { slugify } = require('./gen-features.cjs');
 const { extractLinks, maskCode } = require('./gen-adr-index.cjs');
+const { repoSlug } = require('../gsd-core/bin/lib/package-identity.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const TEMPLATE_FILES = ['.github/pull_request_template.md'];
 const TEMPLATE_DIR = '.github/PULL_REQUEST_TEMPLATE';
+const REPO_URL = `https://github.com/${repoSlug}`.replace(/\./g, '\\.');
 const CONTRIBUTING_ANCHOR = new RegExp(
-  '^https://github\\.com/open-gsd/gsd-core/blob/[^/#]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$',
+  `^${REPO_URL}/blob/[^/#]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$`,
 );
 
 // `CONTRIBUTING.md#L274` and `#L10-L12` name lines of the rendered file, not headings.
@@ -32,7 +34,7 @@ const LINE_ANCHOR = /^L\d{1,9}(?:-L\d{1,9})?$/;
 const OTHER_DESTINATIONS = [
   /\]\(\s{0,16}<?((?:[^()\s>]|\([^()\s]{0,2048}\)){1,2048})/g,
   /\b(?:href|src)\s{0,16}=\s{0,16}["']?([^"'\s>]{0,2048})/gi,
-  /^[ \t>]{0,64}\[[^\]]{1,2048}\]:\s{0,16}<?([^\s>]{0,2048})/gm,
+  /^[ \t>]{0,64}\[(?!\^)[^\]]{1,2048}\]:[ \t]{0,16}<?([^\s>]{1,2048})/gm,
 ];
 const SRCSET = /\bsrcset\s{0,16}=\s{0,16}["']?([^"'>]{0,8192})/gi;
 
@@ -40,10 +42,10 @@ const destinationsOf = (md) => [...new Set([
   ...extractLinks(md).map(({ target }) => target.trim().match(/^<?([^\s>]{0,2048})/)[1]),
   ...OTHER_DESTINATIONS.flatMap((re) => [...maskCode(md).matchAll(re)].map((m) => m[1])),
   ...[...maskCode(md).matchAll(SRCSET)]
-    .flatMap((m) => m[1].split(',').map((candidate) => candidate.trim().split(/\s+/)[0])),
+    .flatMap((m) => m[1].split(',').map((candidate) => candidate.trim().split(/\s{1,64}/)[0])),
 ])];
 
-const isRelative = (dest) => !/^[a-z][a-z0-9+.-]*:/i.test(dest) && !dest.startsWith('?template=');
+const isRelative = (dest) => !/^[a-z][a-z0-9+.-]{0,64}:/i.test(dest) && !dest.startsWith('?template=');
 
 const anchorsOf = (md) => destinationsOf(md)
   .map((dest) => CONTRIBUTING_ANCHOR.exec(dest))

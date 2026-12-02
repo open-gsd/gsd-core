@@ -53,6 +53,11 @@ describe('PR template links (#5427)', () => {
     assert.deepEqual(check(md), []);
   });
 
+  test('a footnote or a bare label line is prose, not a reference definition', () => {
+    assert.deepEqual(check('[^1]: See the guide\n[t]:\nnext line'), []);
+    assert.deepEqual(kinds('[t]: ../x.md'), [['relative', '../x.md']]);
+  });
+
   test('flags the anchor the templates on next used, at any ref', () => {
     const md = `[a](${BLOB}#documentation-updates-update-the-relevant-docs)`
       + ' [b](https://github.com/open-gsd/gsd-core/blob/v2/CONTRIBUTING.md#gone)';
