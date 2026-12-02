@@ -81,7 +81,7 @@ position is refused, so a command that the list does not name is refused:
 
 - Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`, `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`. A copy (`$d`) is refused wherever it stands, so every later use of the value is the double-quoted placeholder itself.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
-  The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a word of its own or glued to the variable (`-v"${GSD_PHASE_DIR}"`, `"-v${GSD_PHASE_DIR}"`): bash reads that word as a name with a subscript.
+  The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a word of its own or glued to the variable (`printf -v"${GSD_PHASE_DIR}"`, `printf "-v${GSD_PHASE_DIR}"`): bash reads that word as a name with a subscript.
 - Path operand of `find`: `find "${GSD_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
 - Script runners: `sh`, `bash`, `dash`, `ksh`, `zsh`, `node`, `python`, `python3`, `perl`, `ruby`, `php`, `Rscript`. The variable is an argument after the script
   word: `node checks/pre-ship.js "${GSD_PHASE_DIR}"`, `sh check.sh "${GSD_PHASE_DIR}"`.
