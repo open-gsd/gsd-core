@@ -67,22 +67,17 @@ export function indentWidth(line: string): number {
   return match ? match[0].length : 0;
 }
 
-/** The bytes that a gate text with a placeholder may hold outside its quoted placeholders (the commands of the repo's own gates use no other): word characters, blanks, `;`, `&`, `|`, `<`, `>` and a few path and test characters. */
-const ALLOWED_BYTES = '\\w \\t\\n./:=,+@%~![\\]&;|<>-';
+/**
+ * The bytes that a gate text with a placeholder may hold outside its quoted placeholders (the commands of the repo's own gates use no other): word characters, blanks, `;`, `&`, `|`, `<`, `>` and a few path and test characters.
+ * The quantifier bounds of the literals below are ADR-3212 §5 bounds: a text of 4096 characters after the cuts, a path run of 200 bytes, 200 placeholders in one quoted word and a name of 128 characters.
+ */
 /** The mark that stands for one cut placeholder; no allowed byte equals it. */
 const CUT = '\u0001';
-/** The longest gate text (after the cuts) the check reads; a longer one is refused, so no quantifier runs over unbounded text (ADR-3212 §5). */
-const MAX_TEXT = 4096;
-/** The longest path run, and the most placeholders in one quoted word, the quantifiers below read; ADR-3212 §5. */
-const MAX_RUN = 200;
-/** The longest variable name the quantifiers below read; ADR-3212 §5. */
-const MAX_NAME = 128;
-const ALLOWED_TEXT = new RegExp(`^[${CUT}${ALLOWED_BYTES}]{0,${MAX_TEXT}}$`);
+const ALLOWED_TEXT = /^[\u0001\w \t\n./:=,+@%~![\]&;|<>-]{0,4096}$/;
 /** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
 const REFUSED_OPERATOR = /<<|(?<!\|)\|(?!\|)/;
 /** A double-quoted word of path bytes and `${NAME}` references (`"${X}/checks/a.js"`); the bytes beside a placeholder are those of a path. */
-const PATH_BYTES = `[\\w./:=,+@%~-]{0,${MAX_RUN}}`;
-const QUOTED_PLACEHOLDERS = new RegExp(`"(?:${PATH_BYTES}\\$\\{\\w{1,${MAX_NAME}}\\}){1,${MAX_RUN}}${PATH_BYTES}"`, 'g');
+const QUOTED_PLACEHOLDERS = /"(?:[\w./:=,+@%~-]{0,200}\$\{\w{1,128}\}){1,200}[\w./:=,+@%~-]{0,200}"/g;
 /** Where a command ends: `;`, a newline, `&&`, `||` and a lone `&` (the `&` of `2>&1`, `>&2` and `&>` is part of a redirection). */
 const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
 
@@ -90,20 +85,20 @@ const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
  * The name of the first placeholder (`$NAME` or `${NAME`, `NAME` one of `names`) in `raw` that the check cannot prove `sh` expands as one word,
  * or `undefined` when every placeholder is provably safe. A conservative refusal, not a shell parser (ADR-3212 §4): it interprets no quote and no escape.
  * 1. Each `"${NAME}"` (with path bytes beside it inside the quotes) is cut out of the text.
- * 2. What remains must hold only the bytes of `ALLOWED_BYTES`, no `<<` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
+ * 2. What remains must hold only the bytes of `ALLOWED_TEXT`, no `<<` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
  *    a parenthesis, a brace and any other byte refuse the text: no form can hand a word to another command or hide one from this check.
  * 3. Each cut placeholder must sit in an allowed position (`allowedPosition`, the one allow rule below).
  * A text without a placeholder is never refused.
  */
 export function firstUnprovenMarker(raw: string, names: readonly string[]): string | undefined {
-  const firstHeld = (from: string): string | undefined => [...from.matchAll(new RegExp(`\\$(?:\\{[!#]?)?(\\w{1,${MAX_NAME}})`, 'g'))].map((found) => found[1]).find((name) => names.includes(name));
+  const firstHeld = (from: string): string | undefined => [...from.matchAll(/\$(?:\{[!#]?)?(\w{1,128})/g)].map((found) => found[1]).find((name) => names.includes(name));
   const holds = firstHeld(raw);
   if (holds === undefined) return undefined;
   const cuts: string[] = [];
   // The quoted words as written, without their quotes (`-v${X}` for `"-v${X}"`): the option test reads them, not the mark.
   const quoted: string[] = [];
   const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => {
-    const held = [...word.matchAll(new RegExp(`\\$\\{(\\w{1,${MAX_NAME}})\\}`, 'g'))].map((found) => found[1]);
+    const held = [...word.matchAll(/\$\{(\w{1,128})\}/g)].map((found) => found[1]);
     if (!held.every((name) => names.includes(name))) return word;
     cuts.push(held[0]);
     quoted.push(word.slice(1, -1));

@@ -18,7 +18,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup, runGsdTools, toPosixPath } = require('./helpers.cjs');
-const { symlinkDirOrSkip, seedUnreadableAlphaWorkstream } = require('./helpers/ship-gate-fixture.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
 const { findTableBySchema } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { buildQuickArchiveIndex } = require('../gsd-core/bin/lib/milestone.cjs');
@@ -1133,9 +1132,15 @@ describe('#2142 review: README injection, symlink escape, dry-run/real-run parit
     fs.writeFileSync(path.join(outsideDir, 'marker.txt'), 'do not touch\n');
     const symlinkPath = path.join(tmpDir, '.planning', 'quick', '2026-10-02-escape-symlink');
     fs.mkdirSync(path.dirname(symlinkPath), { recursive: true });
-    if (!symlinkDirOrSkip(t, outsideDir, symlinkPath)) {
+    try {
+      fs.symlinkSync(outsideDir, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (err) {
       cleanup(outsideDir);
-      return null;
+      if (err && ['EPERM', 'EACCES', 'ENOTSUP'].includes(err.code)) {
+        t.skip(`symlink creation is not available on this platform (${err.code})`);
+        return null;
+      }
+      throw err;
     }
     return { outsideDir, symlinkPath };
   }
@@ -1260,7 +1265,20 @@ describe('#3597: milestone complete refuses to archive on a non-COMPLETE window 
       path.join(cwd, '.planning', 'ROADMAP.md'),
       '# Roadmap\n\n### Phase 1: Root\n\n**Goal:** Root-only work.\n',
     );
-    return seedUnreadableAlphaWorkstream(cwd, ['01-a', '02-b', '03-c']);
+    // Workstream `alpha`: STATE.md declares milestone v1.0, but NO
+    // ROADMAP.md of its own — this is what makes getMilestonePhaseFilter
+    // throw internally and degrade to SCOPE.UNREADABLE for this workstream's
+    // window.
+    seedWorkstream(cwd, {
+      name: 'alpha',
+      state: '---\nmilestone: v1.0\n---\n\n# GSD State\n',
+      active: true,
+    });
+    const alphaPhases = path.join(cwd, '.planning', 'workstreams', 'alpha', 'phases');
+    for (const dir of ['01-a', '02-b', '03-c']) {
+      fs.mkdirSync(path.join(alphaPhases, dir), { recursive: true });
+    }
+    return alphaPhases;
   }
 
   test('archives NOTHING and leaves every phase dir on disk when the workstream has no ROADMAP.md', () => {
