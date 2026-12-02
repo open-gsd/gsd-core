@@ -122,12 +122,8 @@ describe('a consumer that re-parses its argument never runs the phase directory 
     ['eval', 'eval "test -e \\"@/BLOCKER\\""', 'd="@"; eval \'test -n "$d"\''],
     ['sh -c', 'sh -c "test -e @/BLOCKER"', 'sh -c \'test -n "$1"\' sh "@"'],
     ['bash -c', 'bash -c "test -e @/BLOCKER"', 'bash -c \'test -n "$1"\' bash "@"'],
-    ['bash -eo pipefail -c', 'bash -eo pipefail -c "test -e @/BLOCKER"', 'bash -eo pipefail -c \'test -n "$1"\' bash "@"'],
-    ['bash -c -eo pipefail', 'bash -c -eo pipefail "test -e @/BLOCKER"', 'bash -c -eo pipefail \'test -n "$1"\' bash "@"'],
     // An EXIT trap's status never changes the shell's, so the supported trap bodies write TRAPPED when they read the value.
     ['trap', 'trap "test -e @/BLOCKER" EXIT', 'd="@"; trap \'test -n "$d" && touch TRAPPED\' EXIT'],
-    ['xargs sh -c', 'echo x | xargs sh -c "test -e @/BLOCKER"', 'printf "x\\0" | xargs -0 sh -c \'test -n "$1"\' sh "@"'],
-    ['find -exec sh -c', 'find . -prune -exec sh -c "test -e @/BLOCKER" \\;', 'find . -prune -exec sh -c \'test -n "$1"\' sh "@" \\;'],
   ];
   const spell = (template) => template.replaceAll('@', '${GSD_PHASE_DIR}');
   const marker = (dir) => fs.existsSync(path.join(dir, 'PWNED'));

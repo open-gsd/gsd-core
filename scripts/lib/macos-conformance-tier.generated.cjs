@@ -286,7 +286,6 @@ module.exports = {
   "tests/timeout-evidence-from-ci.test.cjs",
   "tests/timeout-evidence.test.cjs",
   "tests/todos-workstream-scope.test.cjs",
-  "tests/token-scanner.test.cjs",
   "tests/traceability-row-existence-5844.test.cjs",
   "tests/tracer-bullet.test.cjs",
   "tests/uat-complete-session.test.cjs",

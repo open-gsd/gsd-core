@@ -29,7 +29,7 @@
 import path from 'node:path';
 import { capCodeUnits } from './code-unit-cap.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { firstUnprovenMarker, splitsWithXargs } from './token-scanner.cjs';
+import { firstUnprovenMarker, runsXargs } from './token-scanner.cjs';
 
 // ─── Public constants ─────────────────────────────────────────────────────────
 
@@ -114,14 +114,14 @@ function assertNoLegacyPlaceholder(command: string): void {
  * splits into words. The throw is the gate's existing "unevaluable" path (a `usage` failure). The check is a
  * conservative refusal (`firstUnprovenMarker`, the shared shell scanner, which lists the refused forms), so it
  * also refuses some correct commands: assign the placeholder to a variable first. A double-quoted placeholder in
- * text that a command runs as code (the one rule of `codePosition` in token-scanner.cts) is refused too: the value would run as code.
+ * a position outside the allow rule of token-scanner.cts (`allowedPosition`) is refused too: the value could run as code there.
  */
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
   const name = firstUnprovenMarker(command, PLACEHOLDER_RE);
   if (name !== undefined) {
     // Only a gate that runs xargs without a delimiter option needs the xargs spelling: name it for that gate alone.
-    const xargsHint = splitsWithXargs(command) ? `; a gate that runs xargs needs xargs -0 or -d, as in printf "%s\\0" "\${${name}}" | xargs -0 ls` : '';
-    const message = `gate command uses \${${name}} where this check cannot prove sh expands it as one plain value: write "\${${name}}" in plain double quotes, outside text that a command runs as code (docs/reference/gate-predicates.md lists the commands; read it from the environment in single-quoted text: sh -c 'test -d "$${name}"'; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"; for eval or trap assign d="\${${name}}" first and write "$d" in single-quoted text${xargsHint}); docs/reference/gate-predicates.md ("Phase environment values") lists the refused forms and the rewrites`;
+    const xargsHint = runsXargs(command) ? `; a gate that runs xargs needs xargs -0 or -d, as in printf "%s\\0" "\${${name}}" | xargs -0 ls` : '';
+    const message = `gate command uses \${${name}} in a position this check does not allow: write "\${${name}}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command (docs/reference/gate-predicates.md, "Allowed positions"); assign it first: d="\${${name}}", then use "$d"; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"${xargsHint}; docs/reference/gate-predicates.md ("Phase environment values") lists the allowed positions and the rewrites`;
     throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name, xargs: xargsHint !== '' });
   }
 }

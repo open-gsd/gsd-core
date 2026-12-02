@@ -75,9 +75,9 @@ export function indentWidth(line: string): number {
  *   text read instead is the script word of `sh -c`, `eval` or `trap`; the walk checks that text on its own;
  * - a marker after a construct whose quoting the walk does not follow: `$(`, a backtick, `<<`, `((`, `$'`, a quote
  *   inside `${...}`, or a `#` that starts a word;
- * - a double-quoted marker in text a command runs as code, by the one rule of `codePosition`;
- * - any marker in a command line that runs `xargs` without a delimiter option (`-0`, `-d`, `--null`, `--delimiter`), or that
- *   feeds a shell or an interpreter from its input (`echo "${X}" | sh`, `source <(...)`; `readsStdin`).
+ * - a double-quoted marker outside the allowed positions (`allowedPosition`, the one allow rule below);
+ * - any marker in a text with an unsafe consumer: a command that reads a pipe or `<(...)` and is no data command, script runner or
+ *   `xargs` with a delimiter option (`echo "${X}" | sh`, `source <(...)`; `safeConsumer`).
  * A `&` or `|` of a redirection (`2>&1`, `&>`) does not end the command; the `(` of `<(` or `>(` starts a command that the matching `)` ends.
  */
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
@@ -87,7 +87,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
     const found = marker.exec(command.slice(i));
     return found?.index === 0 ? found[1] : undefined;
   };
-  const splitsArgs = splitsWithXargs(command) || readsStdin(command);
+  const unsafeConsumer = hasUnsafeConsumer(command);
   let quote = '';
   let depth = 0;
   let wordStart = 0;
@@ -106,7 +106,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
       i++;
     } else if (here && (quote !== '"' || command[i - 1] === '$')) {
       return here;
-    } else if (here && quote === '"' && (splitsArgs || codeKind(command.slice(commandStart, wordStart)) !== NO_CODE)) {
+    } else if (here && quote === '"' && (unsafeConsumer || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
       return here;
     } else if (isUnreadConstruct(command, i, quote, depth)) {
       return marker.exec(command.slice(i))?.[1];
@@ -116,7 +116,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
       depth--;
     } else if (quote === '"') {
       if (c === '"') quote = '';
-    } else if (c === "'" && !splitsArgs && codeKind(command.slice(commandStart, wordStart)) === RECURSE) {
+    } else if (c === "'" && !unsafeConsumer && isScriptWord(command.slice(commandStart, wordStart))) {
       const end = command.indexOf("'", i + 1);
       const unproven = firstUnprovenMarker(command.slice(i + 1, end < 0 ? undefined : end), marker);
       if (unproven) return unproven;
@@ -169,19 +169,6 @@ function redirectionTracker(): (text: string, i: number) => boolean {
   };
 }
 
-const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
-/**
- * How many following words the option word `word` takes as arguments: one per `o` or `O` of a `-`/`+` group of letters
- * (`-o pipefail`, `+o errexit`, `-O extglob`, `-eo pipefail`, `-oo pipefail errexit`), as the shell reads the group letter by letter.
- * A long option (`--noprofile`) has no such letter.
- */
-function optionArgCount(word: string): number {
-  if (SHELL_LONG_ARG_OPTIONS.has(word)) return 1;
-  const letters = [...word.slice(1)];
-  return (word[0] === '-' || word[0] === '+') && letters.every(isAsciiLetter) ? letters.filter((ch) => ch === 'o' || ch === 'O').length : 0;
-}
-/** Long shell options that take the next word as their argument (`bash --rcfile f -c ...`). */
-const SHELL_LONG_ARG_OPTIONS = new Set(['--rcfile', '--init-file']);
 const XARGS_WORD = /(?:^|\/)xargs$/;
 /** `xargs` short options whose argument is the rest of the group (`-n1`) or, when the group ends there, the next word (`-n 1`). */
 const XARGS_ARG_OPTIONS = 'nPILsEa';
@@ -193,15 +180,16 @@ const XARGS_LONG_ARG_OPTIONS = new Set(['--max-args', '--max-procs', '--max-line
 /**
  * The commands of a shell text, each as its words: split at command separators (`;`, `&`, `|`, parentheses, newline;
  * not the ones of a redirection, except the `(` of `<(` and `>(`) and at blanks outside quotes, with quotes and backslashes dropped (`"eval"`, `\sh`, `A="x y"` is the word `A=x y`).
+ * `fed` marks a command that reads input: one that a `|` starts, and the one that `<(` or `>(` hands its text to.
  */
-function shellCommands(text: string): string[][] {
-  const commands: string[][] = [[]];
+function shellCommands(text: string): { words: string[]; fed: boolean }[] {
+  const commands: { words: string[]; fed: boolean }[] = [{ words: [], fed: false }];
   let word = '';
   let inWord = false;
   let quote = '';
   const isRedirectionChar = redirectionTracker();
   const endWord = (): void => {
-    if (inWord) commands[commands.length - 1].push(word);
+    if (inWord) commands[commands.length - 1].words.push(word);
     word = '';
     inWord = false;
   };
@@ -223,7 +211,11 @@ function shellCommands(text: string): string[][] {
         inWord = true;
       } else {
         endWord();
-        if (c !== ' ' && c !== '\t') commands.push([]);
+        const prev = text[i - 1] ?? '';
+        // `cmd <(...)` reads the text inside; `>(...)` is the command that reads what goes out.
+        if (c === '(' && prev === '<') commands[commands.length - 1].fed = true;
+        const reads = (c === '|' && prev !== '|' && text[i + 1] !== '|') || (c === '&' && prev === '|') || (c === '(' && prev === '>');
+        if (c !== ' ' && c !== '\t') commands.push({ words: [], fed: reads });
       }
     } else {
       word += c;
@@ -237,69 +229,69 @@ function shellCommands(text: string): string[][] {
 /** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
 const redirectionSkip = (word: string): number => 1 + Number(/[<>|]$/.test(word));
-
-/**
- * What each command runs (the one rule). A command runs text when one of its words names a runner, whatever stands before it
- * (`timeout 5 eval`, `env A=1 sh -c`, `>/dev/null eval`): the first runner with a code position counts, so no wrapper table is needed.
- * The code position is
- * - `eval` or `trap`: every word after it (the shell parses them again);
- * - a shell or an interpreter (`sh -c`, `python3 -c`, `su -c`, `flock f -c`): the first word that is no option, redirection or option argument,
- *   provided a code option stands before it (`-c` for a shell; `-c`, `-C`, `-e`, `-E`, `-r`, `-p` or a cluster of letters with one of them, `--eval`, `--print`, `--command`, `-Command` or `eval` for the others).
- *   A script path or an argument after the code (`python3 check.py "$x"`, `sh -c 'x' sh "$1"`) is not code;
- * - `watch`, `parallel`, `awk`, `gawk`, `mawk` and `ssh`: every word after it. So do the builtins that read a word as arithmetic
- *   or as a variable name with a subscript (`let`, `unset`, `[[`, `test -v` and `[ -v`): bash runs `a[$(cmd)]` there. The `((` of `(( ... ))` is an unread construct.
- * Only text the shell itself runs is read again (RECURSE): the script of `sh -c` and the words of `eval` and `trap`.
- */
-const NO_CODE = 0;
-const CODE = 1;
-const RECURSE = 2;
-const SHELL_WORD = /^(?:ba|da|k|mk|z|a|c|tc|fi|rba)?sh$/;
-const TEXT_RUNNERS = new Set(['eval', 'trap']);
-const WIDE_RUNNERS = new Set(['watch', 'parallel', 'awk', 'gawk', 'mawk', 'ssh', 'let', 'unset', '[[']);
-const OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock', 'node', 'nodejs', 'perl', 'ruby', 'php', 'Rscript', 'R', 'julia', 'lua', 'pwsh', 'deno', 'bun']);
-const PYTHON_WORD = /^python[0-9.]{0,6}$/;
-const CODE_OPTION_WORD = /^(?:--?(?:[Cc]ommand|eval|print)|eval)$/;
-/** An option word whose next word is code: a long form or a cluster of letters (`-ec`, `-ne`, `-qc`) that holds one of `letters`. */
-const isCodeOption = (word: string, letters: string): boolean =>
-  CODE_OPTION_WORD.test(word) || (word.length > 1 && word.startsWith('-') && [...word.slice(1)].every(isAsciiLetter) && [...word.slice(1)].some((ch) => letters.includes(ch)));
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]{0,127}\+?=/;
+const KEYWORDS = new Set(['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec']);
 const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1);
 
 /**
- * The index of the code word of the runner at `k` (`words.length` when the options run to the end), or -1 when no code option stands before it.
- * A shell (`strict`) stops at its first positional word, a script whose own `-c` is its business; another runner reads on to a later code option (`flock f -c`).
+ * The ONE allow rule (docs/reference/gate-predicates.md, "Allowed positions", lists the same names; a parity test holds both).
+ * A double-quoted placeholder is accepted only in these positions; every other position is refused:
+ * - an assignment value (`d="${X}"`) or the target of a redirection (`> "${X}"`);
+ * - an argument of a DATA command: `test` and `[` (not with `-v` or `-R`), `echo`, `printf` (not with `-v`), and the read-only
+ *   `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `grep`, `diff`, `cmp`;
+ * - an argument that follows the script of a script runner: `node check.js "${X}"`, `sh check.sh "${X}"`, `sh -c 'script' name "${X}"`
+ *   (the runner takes no option before the script, and a shell only the exact `-c`).
+ * A command that reads a pipe or `<(...)` is a consumer; a placeholder anywhere in a text with an unsafe consumer is refused.
+ * A consumer is safe when it is a DATA command, a script runner with a script word, or `xargs` with a delimiter option whose utility is safe.
  */
-function codeWordIndex(words: string[], k: number, letters: string, strict: boolean): number {
-  let j = k + 1;
-  let seen = false;
-  while (j < words.length) {
-    const word = words[j];
-    if (isCodeOption(word, letters)) seen = true;
-    else if (!/^[-+]/.test(word) && !REDIRECTION_WORD.test(word) && (seen || strict)) break;
-    j += REDIRECTION_WORD.test(word) ? redirectionSkip(word) : 1 + optionArgCount(word);
+export const DATA_COMMANDS: readonly string[] = ['test', '[', 'echo', 'printf', 'cat', 'head', 'tail', 'wc', 'ls', 'stat', 'cd', 'touch', 'grep', 'diff', 'cmp'];
+/** The flags of `python` that take no argument and run no code, so a script word may follow them (`python3 -I check.py`). */
+export const PYTHON_FLAGS: readonly string[] = ['-I', '-E', '-s', '-B', '-u', '-S', '-O'];
+export const SHELL_COMMANDS: readonly string[] = ['sh', 'bash', 'dash', 'ksh', 'zsh'];
+export const SCRIPT_COMMANDS: readonly string[] = [...SHELL_COMMANDS, 'node', 'python', 'python3', 'perl', 'ruby', 'php', 'Rscript'];
+const BLOCKED_DATA_OPTIONS: Readonly<Record<string, readonly string[]>> = { test: ['-v', '-R'], '[': ['-v', '-R'], printf: ['-v'] };
+
+/** The words of a command that are arguments: leading assignments and reserved words, and every redirection with its target, dropped. */
+function commandWords(words: string[]): string[] {
+  const out: string[] = [];
+  for (let j = 0; j < words.length; j += REDIRECTION_WORD.test(words[j]) ? redirectionSkip(words[j]) : 1) {
+    if (REDIRECTION_WORD.test(words[j])) continue;
+    if (out.length === 0 && (ASSIGNMENT.test(words[j]) || KEYWORDS.has(words[j]))) continue;
+    out.push(words[j]);
   }
-  return seen ? Math.min(j, words.length) : -1;
+  return out;
 }
 
-/** Where the text of a command starts (`from`), whether only the word at `from` is text (`only`) or every word after it, and whether the shell reads it again (`recurse`). */
-function codePosition(words: string[]): { from: number; only: boolean; recurse: boolean } | undefined {
-  for (let k = 0; k < words.length; k++) {
-    const name = baseName(words[k]);
-    if (TEXT_RUNNERS.has(words[k])) return { from: k + 1, only: false, recurse: true };
-    if (WIDE_RUNNERS.has(name)) return { from: k + 1, only: false, recurse: false };
-    if ((name === 'test' || name === '[') && /^-[vR]$/.test(words[k + 1] ?? '')) return { from: k + 2, only: false, recurse: false };
-    const letters = SHELL_WORD.test(name) ? 'c' : OPTION_RUNNERS.has(name) || PYTHON_WORD.test(name) ? 'cCeErp' : '';
-    const at = letters === '' ? -1 : codeWordIndex(words, k, letters, letters === 'c');
-    if (at >= 0) return { from: at, only: true, recurse: letters === 'c' };
-  }
-  return undefined;
+/** True when `args` (the words of a command) hold a script runner and its script word: `node check.js`, `sh -c 'x'`. */
+function pastScript(args: string[]): boolean {
+  const name = baseName(args[0]);
+  // The script of `sh -c` sees the later words as `$1`...: its own pipes must not split them (`sh -c 'echo "$1" | xargs ls' sh "${X}"`).
+  if (SHELL_COMMANDS.includes(name) && args[1] === '-c') return args.length >= 3 && !/^[-+]/.test(args[2]) && !hasUnsafeConsumer(args[2]);
+  if (!SCRIPT_COMMANDS.includes(name)) return false;
+  let script = 1;
+  while (name.startsWith('python') && PYTHON_FLAGS.includes(args[script])) script++;
+  return args.length > script && !/^[-+]/.test(args[script]);
 }
 
-/** NO_CODE, CODE or RECURSE for the word that starts right after `head` (the text of its command up to that word). */
-function codeKind(head: string): number {
-  const words = shellCommands(head)[0];
-  const position = codePosition(words);
-  if (!position || words.length < position.from || (position.only && words.length > position.from)) return NO_CODE;
-  return position.recurse ? RECURSE : CODE;
+/** True when a double-quoted placeholder in the word `current`, after the words of `head` (the text of its command), sits in an allowed position. */
+function allowedPosition(head: string, current: string): boolean {
+  const words = shellCommands(head)[0].words;
+  const last = words[words.length - 1] ?? '';
+  if (REDIRECTION_WORD.test(current) || (REDIRECTION_WORD.test(last) && /[<>|]$/.test(last))) return true;
+  const args = commandWords(words);
+  if (args.length === 0) return ASSIGNMENT.test(current);
+  const name = baseName(args[0]);
+  if (DATA_COMMANDS.includes(name)) return !(BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => args.includes(option));
+  // `find` takes the placeholder only as a path operand, before any test or action (`-exec` runs a command).
+  if (name === 'find') return args.slice(1).every((word) => ['-H', '-L', '-P'].includes(word));
+  return pastScript(args);
+}
+
+/** True when the single-quoted word after `head` is the one script that a shell reads on its own: the script of `sh -c`, `eval` or `trap`. */
+function isScriptWord(head: string): boolean {
+  const args = commandWords(shellCommands(head)[0].words);
+  const name = baseName(args[0] ?? '');
+  return (args.length === 1 && (name === 'eval' || name === 'trap')) || (args.length === 2 && args[1] === '-c' && SHELL_COMMANDS.includes(name));
 }
 
 /**
@@ -311,56 +303,39 @@ function xargsOption(words: string[], j: number): { delimited: boolean; skip: nu
   if (word === '--null' || word.startsWith('--delimiter')) return { delimited: true, skip: 0 };
   if (word.startsWith('--')) return { delimited: false, skip: XARGS_LONG_ARG_OPTIONS.has(word) ? 1 : 0 };
   for (let k = 1; k < word.length; k++) {
-    if (word[k] === '0' || word[k] === 'd') return { delimited: true, skip: 0 };
+    if (word[k] === '0') return { delimited: true, skip: 0 };
+    if (word[k] === 'd') return { delimited: true, skip: k === word.length - 1 ? 1 : 0 };
     if (XARGS_ATTACHED_OPTIONS.includes(word[k])) return { delimited: false, skip: 0 };
     if (XARGS_ARG_OPTIONS.includes(word[k])) return { delimited: false, skip: k === word.length - 1 ? 1 : 0 };
   }
   return { delimited: false, skip: 0 };
 }
 
-/**
- * True when a command of the text runs `xargs` (a word of the command, behind any wrapper) with no delimiter option among its option words:
- * `xargs` then splits and unquotes its input. The script word of a shell `-c` (`sh -c '... | xargs ls'`) is read as a text too.
- */
-export function splitsWithXargs(command: string): boolean {
-  return shellCommands(command).some((words) => {
-    const i = words.findIndex((w) => XARGS_WORD.test(w));
-    if (i < 0) {
-      const position = codePosition(words);
-      return position?.recurse === true && position.only && position.from < words.length && splitsWithXargs(words[position.from]);
-    }
-    let j = i + 1;
-    while (j < words.length && words[j].startsWith('-') && words[j] !== '--') {
-      const option = xargsOption(words, j);
-      if (option.delimited) return false;
-      j += 1 + option.skip;
-    }
-    return true;
-  });
+/** True when a command that reads a pipe or `<(...)` takes that input as data (see the allow rule). */
+function safeConsumer(words: string[]): boolean {
+  const args = commandWords(words);
+  if (args.length === 0) return true;
+  if (DATA_COMMANDS.includes(baseName(args[0]))) return true;
+  if (!XARGS_WORD.test(args[0])) return pastScript(args);
+  let j = 1;
+  let delimited = false;
+  while (j < args.length && args[j].startsWith('-') && args[j] !== '--') {
+    const option = xargsOption(args, j);
+    delimited = delimited || option.delimited;
+    j += 1 + option.skip;
+  }
+  if (args[j] === '--') j++;
+  return delimited && (j >= args.length || safeConsumer(args.slice(j)));
 }
 
-/**
- * True when a command of the text takes the text of a shell or interpreter from its input, so the value that a pipe or `<(...)` feeds it
- * runs as code: a runner word with no code option and no script word (`echo "${X}" | sh`, `| python3 -`, `| sh -s -- a`), or `source`/`.` of `<(...)` or a `/dev/` path.
- * It is the rule of `codePosition` for a text that comes from input instead of from a word.
- */
-function readsStdin(command: string): boolean {
-  return shellCommands(command).some((words) => {
-    const first = words.findIndex((w) => !/^\w+=/.test(w));
-    if (first >= 0 && ['source', '.'].includes(baseName(words[first]))) return words.slice(first + 1).some((w) => /^(?:<|\/dev\/)/.test(w));
-    return words.some((word, k) => {
-      const name = baseName(word);
-      const shell = SHELL_WORD.test(name);
-      if (!shell && !OPTION_RUNNERS.has(name) && !PYTHON_WORD.test(name)) return false;
-      let stdin = false;
-      for (let j = k + 1; j < words.length; j += REDIRECTION_WORD.test(words[j]) ? redirectionSkip(words[j]) : 1 + optionArgCount(words[j])) {
-        if (isCodeOption(words[j], shell ? 'c' : 'cCeErp')) return false;
-        if (shell && /^-[a-zA-Z]*s/.test(words[j])) stdin = true;
-        else if (!/^[-+]/.test(words[j]) && !REDIRECTION_WORD.test(words[j])) return stdin;
-      }
-      return true;
-    });
-  });
+/** True when a command of `text` reads a pipe or `<(...)` and is no safe consumer. */
+function hasUnsafeConsumer(text: string): boolean {
+  return shellCommands(text).some(({ words, fed }) => fed && !safeConsumer(words));
+}
+
+/** True when a command of the text runs `xargs` (a word of the command): the refusal message then names the `-0` spelling. */
+export function runsXargs(command: string): boolean {
+  return shellCommands(command).some(({ words }) => words.some((w) => XARGS_WORD.test(w)));
 }
 
 /** A construct at `i` whose quoting `firstUnprovenMarker` does not follow: a marker after it is unprovable. */
