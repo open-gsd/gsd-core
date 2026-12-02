@@ -434,6 +434,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   // Negative input matrix (CONTRIBUTING.md:876 CLI rules): each malformed call yields its specific verdict; a usage failure carries a message with no stack and runs no git command.
   const NEGATIVE_INPUT = [
     ['duplicate unknown flag', ['1', '--bogus', '--bogus'], { code: 'usage' }],
+    ['repeated --record', ['9', '--record', '--record'], { outcome: 'skip' }],
     ['very long phase', ['9'.repeat(10240)], { outcome: 'skip' }],
     ['unicode phase', ['é中'], { outcome: 'skip' }],
     ['quote, backtick and && phase', ['1"\'`&&id'], { outcome: 'pass' }],
