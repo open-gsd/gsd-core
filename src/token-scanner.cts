@@ -77,7 +77,7 @@ export function indentWidth(line: string): number {
  *   inside `${...}`, or a `#` that starts a word;
  * - a double-quoted marker in a word a consumer parses again (`eval`, `trap`, the script word of `sh -c`);
  * - any marker in a command line that runs `xargs` without a delimiter option (`-0`, `-d`, `--null`, `--delimiter`).
- * A `&`, `|` or `(` of a redirection (`2>&1`, `&>`, `<(`, `>(`) does not end the command.
+ * A `&` or `|` of a redirection (`2>&1`, `&>`) does not end the command; the `(` of `<(` or `>(` starts a command that the matching `)` ends.
  */
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
   // `sh` deletes an unescaped backslash-newline pair before it tokenizes, so `$\<nl>(` is `$(` and `$\<nl>NAME` is a marker.
@@ -153,7 +153,7 @@ function withoutLineContinuations(raw: string): string {
 
 /**
  * A walk's test for a separator character that is part of a redirection, not the end of a command: the `&`, `|` or `(` of
- * `2>&1`, `>&2`, `&>`, `>|`, `<(`, `>(`, and the `)` that closes `<(` or `>(`. Call it for each separator of one text, in order.
+ * `2>&1`, `>&2`, `&>`, `>|`, `<(`, `>(`, and the `)` that closes `<(` or `>(`. The walks then start a command at that `(`. Call it for each separator of one text, in order.
  */
 function redirectionTracker(): (text: string, i: number) => boolean {
   let procSubst = 0;
