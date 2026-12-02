@@ -8753,6 +8753,17 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
     ["xargs -0I {} sh -c 'cat .{}' <<< env", '.env'],
     ["echo env | xargs -tI {} bash -c 'cat .{}'", '.env'],
     ["echo x | xargs -0I {} sh -c 'cat .env'", '.env'],
+    // A cluster ending in a flag that takes a value, or a long option, takes the next word.
+    ["echo x | xargs -tn 1 sh -c 'cat .env'", '.env'],
+    ["echo x | xargs -tL 1 sh -c 'cat .env'", '.env'],
+    ["echo x | xargs -0n 1 sh -c 'cat .env'", '.env'],
+    ["echo x | xargs -td , sh -c 'cat .env'", '.env'],
+    ["echo x | xargs --max-args 1 sh -c 'cat .env'", '.env'],
+    ["printf 'env\\n' | xargs --max-procs 2 -I{} sh -c 'cat .{}'", '.env'],
+    ["printf 'env\\n' | xargs --max-args 1 -I{} sh -c 'cat .{}'", '.env'],
+    ["printf 'env\\n' | xargs --delimiter x -I{} sh -c 'cat .{}'", '.env'],
+    ["printf 'env\\n' | xargs --process-slot-var V -I{} sh -c 'cat .{}'", '.env'],
+    ["printf 'env\\n' | xargs -J % sh -c 'cat .%'", '.env'],
     // A later -L or -n cancels the replace string under GNU xargs; it is read with nothing cancelling it as well.
     ["echo env | xargs -I{} -L1 sh -c 'cat .{}'", '.env'],
     ["echo env | xargs -I{} -n2 sh -c 'cat .{}'", '.env'],
@@ -8765,6 +8776,11 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
   test('in process: every row above blocks through the exported scanners', () => {
     for (const [cmd, expectedPath] of DENIED) assert.deepEqual(bashVerdict(cmd), { code: 'secret-read', text: expectedPath }, cmd);
   });
+  test('in process: `-a` as another option\'s value is not `--arg-file`', () => {
+    for (const cmd of ["printf 'env\\n' | xargs -I -a sh -c 'cat .-a'", "printf '.env\\n' | xargs -E -a cat"]) {
+      assert.deepEqual(bashVerdict(cmd), { code: 'secret-read', text: '.env' }, cmd);
+    }
+  });
 
   const ALLOWED = [
     "printf 'txt\\n' | xargs -0I{} sh -c 'cat notes.{}'",
@@ -8773,6 +8789,12 @@ describe('gsd-secret-read-guard: an xargs replace string inside an option cluste
     "printf 'txt\\n' | xargs -0I {} sh -c 'cat notes.{}'",
     "printf 'notes\\n' | xargs -tI {} sh -c 'cat {}.txt'",
     "echo x | xargs -0I {} sh -c 'echo hi'",
+    "echo x | xargs -0n 1 sh -c 'cat notes.txt'",
+    "echo x | xargs --max-args 1 sh -c 'cat notes.txt'",
+    // The word after the option's value is the command, so a grep pattern is grep's.
+    'echo x | xargs -tL 1 grep .env f',
+    // --max-lines takes its count attached, so `1` is the command.
+    "echo x | xargs --max-lines 1 sh -c 'cat .env'",
     // After `--`, `-0I` is the command GNU xargs runs, not an option.
     "echo x | xargs -- -0I {} sh -c 'cat .env'",
   ];
@@ -9089,9 +9111,18 @@ describe("gsd-secret-read-guard: the edges of the changeset's Not covered list (
       assertAllowed(runHook(bash(cmd)), cmd);
     });
   }
-  test('allows an xargs cert line the reading leaves', () => {
+  // A count of 1 keeps the replace string, however it is spelled; another cancels it.
+  test('denies a replace string kept by a count of 1 written -n01', () => {
     const cmd = "printf '.env:pw' | xargs -I{} -n01 curl x.test --cert {}";
-    assertAllowed(runHook(bash(cmd)), cmd);
+    assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+  });
+  test('in process: the other spellings of a count of 1, and a count that is not', () => {
+    for (const count of ['-n 01', '-n1', '-n+1', '--max-args=01', '--max-args 1']) {
+      const cmd = `printf '.env:pw' | xargs -I{} ${count} curl x.test --cert {}`;
+      assert.deepEqual(bashVerdict(cmd), { code: 'secret-read', text: '.env' }, cmd);
+    }
+    const two = "printf '.env:pw' | xargs -I{} -n02 curl x.test --cert {}";
+    assert.equal(bashVerdict(two), null, two);
   });
 
   // The piped words are read once for every xargs that `find` runs in one

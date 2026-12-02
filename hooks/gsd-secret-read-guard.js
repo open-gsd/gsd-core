@@ -626,12 +626,6 @@ const SHELL_INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'su', 'a
 // flag value is not mistaken for the script and stdin mode still applies.
 const SHELL_VALUE_FLAGS = new Set(['-o', '-O', '+o', '+O', '--rcfile', '--init-file']);
 
-// Value-taking `xargs` flags (long `--flag=value` forms are single words).
-// `-a`/`--arg-file` additionally replaces stdin, so it suppresses the pipeline
-// inference below. `-i` and `-l` are not here: GNU xargs takes their value only
-// attached (`-iR`, `-l1`), so the word after a bare one is the command.
-const XARGS_VALUE_FLAGS = new Set(['-n', '-I', '-L', '-P', '-s', '-d', '-E', '-a']);
-
 // Probe names a Grep glob alternative is matched against. `.env` and
 // `.secrets` are the exact names; the rest stand in for the open-ended
 // `.env.<suffix>` family so empty-literal-prefix selectors (`*.local`,
@@ -4685,37 +4679,17 @@ function searchOperandIndices(spec, operands) {
   return exempt;
 }
 
-// A short-option cluster whose replace-string flag is its last letter
-// (`-0I {}`, `-tI {}`, `-rI {}`): the next word is the replace string, as for
-// a bare `-I`. A letter before it that takes a value takes the rest of the
-// cluster instead (XARGS_SHORT_VALUE, XARGS_SHORT_ATTACHED). xargsSubCommand
-// skips that word only where xargsCommandIndex puts the command after it, so
-// a cluster that is itself an option's value, or follows `--`, is not read so.
-function clusterEndsInReplaceFlag(t) {
-  if (t.length < 3 || t[0] !== '-' || t[1] === '-') return false;
-  for (let c = 1; c < t.length; c++) {
-    if (XARGS_SHORT_ATTACHED.includes(t[c]) || XARGS_SHORT_VALUE.includes(t[c])) {
-      return t[c] === 'I' && c === t.length - 1;
-    }
-  }
-  return false;
-}
-
-// `xargs <sub-command words>`: the word index of the sub-command, or -1.
-// `argFile` is true when `-a`/`--arg-file` replaces stdin.
+// `xargs <sub-command words>`: the word index of the command xargs runs
+// (xargsCommandIndex), or -1. `argFile` is true when `-a`/`--arg-file` replaces stdin.
 function xargsSubCommand(operands) {
+  const subIdx = xargsCommandIndex(operands, 0, operands.length);
+  const to = subIdx === -1 ? operands.length : subIdx;
   let argFile = false;
-  for (let m = 0; m < operands.length; m++) {
+  for (let m = 0; m < to; m += xargsOptionWidth(operands[m].text)) {
     const t = operands[m].text;
-    if (t === '-a' || t === '--arg-file') { argFile = true; m++; continue; }
-    if (t.startsWith('--arg-file=')) { argFile = true; continue; }
-    if (XARGS_VALUE_FLAGS.has(t)) { m++; continue; }
-    if (clusterEndsInReplaceFlag(t) && xargsCommandIndex(operands, 0, operands.length) > m + 1) { m++; continue; }
-    if (t.startsWith('--') && t.includes('=')) continue;
-    if (t.startsWith('-')) continue; // no-value flag (-0 -r -t -p) or long flag
-    return { subIdx: m, argFile };
+    if (t === '-a' || t === '--arg-file' || t.startsWith('--arg-file=')) argFile = true;
   }
-  return { subIdx: -1, argFile };
+  return { subIdx, argFile };
 }
 
 // The carve-out for a search sub-command run by xargs, shifted to xargs's own
@@ -5945,29 +5919,31 @@ function findPipeSourceText(s, bySeg, sepAfter) {
 // runs: these short options take a value attached or as the next word (BSD's
 // -J, -R and -S too), `-e`, `-i` and `-l` take one only attached, and these
 // long options take one as `=value` or as the next word (any unambiguous
-// prefix). xargsSubCommand keeps next's reading for the shell and
-// non-reading checks.
+// prefix). A short-option word is read flag by flag: the first flag that takes
+// a value takes the rest of the word, or the next word when it ends the word
+// (`-tn 1`, `-0I {}`).
 const XARGS_SHORT_VALUE = 'adEILnPsJRS';
 const XARGS_SHORT_ATTACHED = 'eil';
+const XARGS_ONE_RE = /^\s*\+?0*1$/; // a count of 1, as xargs's strtol reads it (`-n01`)
 const XARGS_LONG_VALUE = ['--arg-file', '--delimiter', '--max-args', '--max-chars', '--max-procs', '--process-slot-var'];
+
+// How many words the xargs option word `t` takes: itself, and its value when
+// that is the next word.
+function xargsOptionWidth(t) {
+  if (t.startsWith('--')) return !t.includes('=') && XARGS_LONG_VALUE.some((l) => l.startsWith(t)) ? 2 : 1;
+  for (let c = 1; c < t.length; c++) {
+    if (XARGS_SHORT_ATTACHED.includes(t[c])) return 1;
+    if (XARGS_SHORT_VALUE.includes(t[c])) return c === t.length - 1 ? 2 : 1;
+  }
+  return 1;
+}
 
 // Index of the command xargs runs among operands[from..to), or -1.
 function xargsCommandIndex(operands, from, to) {
-  for (let m = from; m < to; m++) {
+  for (let m = from; m < to; m += xargsOptionWidth(operands[m].text)) {
     const t = operands[m].text;
     if (t === '--') return m + 1 < to ? m + 1 : -1;
     if (t.length < 2 || t[0] !== '-') return m;
-    if (t.startsWith('--')) {
-      if (!t.includes('=') && XARGS_LONG_VALUE.some((l) => l.startsWith(t))) m++;
-      continue;
-    }
-    for (let c = 1; c < t.length; c++) {
-      if (XARGS_SHORT_ATTACHED.includes(t[c])) break;
-      if (XARGS_SHORT_VALUE.includes(t[c])) {
-        if (c === t.length - 1) m++;
-        break;
-      }
-    }
   }
   return -1;
 }
@@ -5993,7 +5969,7 @@ function xargsReplaceString(operands, from, to, cancels = true) {
         if (cancels) rep = null;
       } else if (name.length >= 7 && '--max-args'.startsWith(name)) {
         const v = eq !== -1 ? t.slice(eq + 1) : m + 1 < to ? operands[m + 1].text : '';
-        if (v !== '1' && cancels) rep = null;
+        if (!XARGS_ONE_RE.test(v) && cancels) rep = null;
         if (eq === -1) m++;
       } else if (eq === -1 && XARGS_LONG_VALUE.some((l) => l.startsWith(t))) {
         m++;
@@ -6016,7 +5992,7 @@ function xargsReplaceString(operands, from, to, cancels = true) {
       if ((t[c] === 'L' || t[c] === 'l') && cancels) rep = null;
       if (t[c] === 'n') {
         const v = c < t.length - 1 ? t.slice(c + 1) : m + 1 < to ? operands[m + 1].text : '';
-        if (v !== '1' && cancels) rep = null;
+        if (!XARGS_ONE_RE.test(v) && cancels) rep = null;
       }
       if (XARGS_SHORT_ATTACHED.includes(t[c])) break;
       if (XARGS_SHORT_VALUE.includes(t[c])) {
@@ -6035,17 +6011,13 @@ function xargsReplaceString(operands, from, to, cancels = true) {
 // mode c whether or not a pipe feeds it.
 function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   const { subIdx, argFile } = xargsSubCommand(operands);
-  // The command xargs runs as GNU xargs reads its options, past the wrappers
-  // resolveCommand unwraps (#5779): the curl reading below follows it even
-  // where next's walk above finds another word or none (`xargs -l curl -s …`).
-  const curl = xargsCurlTarget(operands);
-  if (subIdx === -1 && curl === null) return null; // no sub-command: xargs defaults to echo
+  if (subIdx === -1) return null; // no sub-command: xargs defaults to echo
+  const curl = xargsCurlTarget(operands); // the curl it runs, past the wrappers resolveCommand unwraps (#5779)
 
   // The sub-command is resolved through the same wrappers a top-level command is (`xargs sudo sh -c '…'`,
   // `xargs timeout 5 sh -c '…'`, `xargs env sh -c '…'`, #6114); nothing but wrappers left reads as the bare word.
-  // With no sub-command next's walk finds, only the curl reading below runs (#5779).
-  const resolvedSub = subIdx === -1 ? null : resolveCommand(operands.slice(subIdx));
-  const writtenBase = subIdx === -1 ? '' : lastSegment(operands[subIdx].text).toLowerCase();
+  const resolvedSub = resolveCommand(operands.slice(subIdx));
+  const writtenBase = lastSegment(operands[subIdx].text).toLowerCase();
   const subBase = resolvedSub ? resolvedSub.base : writtenBase;
   const subOperands = resolvedSub ? resolvedSub.operands : operands.slice(subIdx + 1);
   const subIsShell = SHELL_INTERPRETERS.has(subBase);
