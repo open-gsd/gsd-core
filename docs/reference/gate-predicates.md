@@ -89,13 +89,14 @@ quoted word and a variable name of more than 128 characters are refused too:
   wherever it stands, so every later use of the value is the double-quoted placeholder itself.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
   The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a
-word of its own or glued to the variable (`printf -v"${GSD_PHASE_DIR}"`, `printf
-"-v${GSD_PHASE_DIR}"`): bash reads that word as a name with a subscript.
+  word of its own or glued to the variable (`printf -v"${GSD_PHASE_DIR}"`,
+  `printf "-v${GSD_PHASE_DIR}"`): bash reads that word as a name with a subscript.
 - Path operand of `find`: `find "${GSD_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
 - Script runners: `sh`, `bash`, `dash`, `ksh`, `zsh`, `node`, `python`, `python3`, `perl`, `ruby`, `php`, `Rscript`. The variable is an argument after the script
   word: `node checks/pre-ship.js "${GSD_PHASE_DIR}"`, `sh check.sh "${GSD_PHASE_DIR}"`.
-  The runner takes no option before its script word (`sh -c`, `node -e` and the like are refused). Python has one exception:
-- Python flags: `-I`, `-E`, `-s`, `-B`, `-u`, `-S`, `-O`. They take no argument and run no code, so `python3 -I check.py "${GSD_PHASE_DIR}"` is allowed.
+  The runner takes no option before its script word (`sh -c`, `node -e` and the like are refused). Python has one exception, the next item.
+- Python flags: `-I`, `-E`, `-s`, `-B`, `-u`, `-S`, `-O`. They take no argument and run no code, so
+  `python3 -I check.py "${GSD_PHASE_DIR}"` is allowed.
 
 A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `exec` and `NAME=value` words.
 A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,

@@ -200,9 +200,9 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(`${'a'.repeat(length)}="@"\necho "@"`), expected, `${length} characters`);
     }
   });
-  test('a path run of 199 and 200 bytes beside the placeholder is cut, one of 201 is refused', () => {
+  test('a path run of 199 and 200 bytes before, between or after placeholders is cut, one of 201 is refused', () => {
     for (const [length, expected] of [[199, undefined], [200, undefined], [201, 'GSD_MARK']]) {
-      assert.equal(first(`echo "${'a'.repeat(length)}@"`), expected, `${length} bytes`);
+      for (const quoted of [`${'a'.repeat(length)}@`, `@${'a'.repeat(length)}`, `@${'a'.repeat(length)}@`]) assert.equal(first(`echo "${quoted}"`), expected, `${length} bytes in ${quoted.slice(0, 2)}`);
     }
   });
   test('200 placeholders in one quoted word are cut, 201 are refused', () => {
