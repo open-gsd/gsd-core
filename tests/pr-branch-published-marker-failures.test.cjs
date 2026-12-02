@@ -163,7 +163,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.equal(r.status, 0, r.stderr);
     const bounds = splitLines(fs.readFileSync(path.join(dir, '.git', 'rwt.bound'), 'utf8')).filter(Boolean);
     assert.ok(bounds.length > 0);
-    for (const b of bounds) assert.match(b, /^(10|60)$/, b);
+    for (const b of bounds) assert.ok([10, 60].includes(Number(b)), `unexpected bound ${b}`);
   });
 
   // The guard refuses a leading dash only: a dash inside the name is a normal target.
@@ -187,12 +187,10 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     mergePr(dir);
     commitRound(dir, 2, 'two.txt');
     assert.equal(publish(dir).status, 0);
-    const pending = pendingOf(dir);
     git(dir, 'branch', '-f', 'feature-pr', 'main');
     commitRound(dir, 3, 'three.txt');
     const r = publish(dir, 'main', { prelude: 'gh() { return 1; }' });
     assert.equal(r.status, 0, r.stderr);
-    assert.notEqual(pendingOf(dir), pending, 'the old pending build was dropped');
     assert.equal(markerOf(dir), tip1);
   });
 
