@@ -598,6 +598,7 @@
       "roadmap-progress.cjs",
       "roadmap-upgrade.cjs",
       "roadmap.cjs",
+      "root-input.cjs",
       "runtime-artifact-conversion.cjs",
       "runtime-artifact-install-plan.cjs",
       "runtime-artifact-layout.cjs",
