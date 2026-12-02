@@ -1638,7 +1638,7 @@ Claude가 GSD 워크플로우 컨텍스트 밖에서 파일 편집을 시도하�
 
 **해결이란 사용자가 결정한 것:** 오픈 질문은 그것이 인용하는 모든 `D-NN`이 페이즈 CONTEXT.md의 `<decisions>` 안(Claude's Discretion 밖)에 있고 그중 하나가 질문에 답할 때만 해결된 것으로 봅니다. 그런 `D-NN`은 discuss-phase 또는 사용자의 답을 기록하는 오케스트레이터만 쓰며, 리서처가 직접 쓴 표시는 제목의 `(RESOLVED)` 접미사를 포함해 아무것도 해결하지 않습니다. 인용한 출처는 사실에 관한 공백을 메우므로 그것은 오픈 질문이 아니지만, 사용자의 결정이 필요한 선택은 어떤 출처로도 정해지지 않습니다. CONTEXT.md가 Claude's Discretion에 맡긴 영역에서는 출처가 있는 권고로 충분합니다.
 
-**적용 지점:** plan-checker Dimension 11, plan-phase의 검증 루프 안에서 플래너가 실행된 뒤에 동작합니다(#5438). plan-phase 진입 시점에 막는 단계는 없습니다. 이 게이트는 그 루프가 동작할 때만 동작합니다: `--skip-verify`, `workflow.plan_check: false`, `--research-phase`(리서치만)는 계획 검사기를, 따라서 이 게이트도 건너뜁니다. verify-work의 갭 클로저 검사도 이 차원을 건너뜁니다: 그 루프는 검사기에 CONTEXT.md를 넘기지 않고 사용자의 결정을 기록할 경로도 없기 때문입니다.
+**적용 지점:** plan-checker Dimension 11, plan-phase의 검증 루프 안에서 플래너가 실행된 뒤에 동작합니다(#5438). plan-phase 진입 시점에 막는 단계는 없습니다. `--skip-verify`, `workflow.plan_check: false`, `--research-phase`(리서치만)는 계획 검사기를, 따라서 이 게이트도 건너뜁니다. verify-work의 갭 클로저 검사도 이 차원을 건너뜁니다: 그 루프는 검사기에 CONTEXT.md를 넘기지 않고 사용자의 결정을 기록할 경로도 없기 때문입니다.
 
 **요구사항.**
 - REQ-RESGATE-01: 계획을 검증할 때 RESEARCH.md에서 미해결 오픈 질문을 확인해야 합니다.

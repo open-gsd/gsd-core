@@ -1750,7 +1750,7 @@ PreToolUse 钩子，检测 Claude 在 GSD 工作流上下文之外尝试文件�
 
 **已解决即由用户决定：** 只有当一个开放问题引用的每个 `D-NN` 都位于该阶段 CONTEXT.md 的 `<decisions>` 中、Claude's Discretion 之外，且其中一个回答了该问题时，它才算已解决。只有 discuss-phase，或记录用户回答的编排器，才会写入这样的 `D-NN`；研究员自己写下的标记，包括标题上的 `(RESOLVED)` 后缀，都不能解决任何问题。引用的来源可以填补事实空白，因此那不是开放问题，但任何来源都不能决定需要用户裁决的选择。在 CONTEXT.md 交由 Claude's Discretion 决定的范围内，有来源的建议即可。
 
-**执行位置：** plan-checker 的 Dimension 11，位于 plan-phase 的验证循环中、规划器运行之后（#5438）。plan-phase 没有在入口处拦截的步骤。只有该循环运行时此门控才会运行：`--skip-verify`、`workflow.plan_check: false` 和 `--research-phase`（仅研究）会跳过计划检查器，也就跳过此门控。verify-work 的差距修复检查同样跳过此维度：该循环不向检查器提供 CONTEXT.md，也没有记录用户裁决的途径。
+**执行位置：** plan-checker 的 Dimension 11，位于 plan-phase 的验证循环中、规划器运行之后（#5438）。plan-phase 没有在入口处拦截的步骤。`--skip-verify`、`workflow.plan_check: false` 和 `--research-phase`（仅研究）会跳过计划检查器，也就跳过此门控。verify-work 的差距修复检查同样跳过此维度：该循环不向检查器提供 CONTEXT.md，也没有记录用户裁决的途径。
 
 **需求：**
 - REQ-RESGATE-01：系统在验证计划时，必须检查 RESEARCH.md 中未解决的开放问题
