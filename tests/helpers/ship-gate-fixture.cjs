@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, createTempDir, cleanup } = require('../helpers.cjs');
+const { seedWorkstream } = require('../fixtures/index.cjs');
 
 const GATE_ROADMAP = '# Roadmap v1.0 MVP\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n### Phase 2: Build\n**Goal:** Build\n';
 
@@ -41,4 +42,20 @@ function disposeGateProject({ template, tmpDir, home }) {
   for (const dir of [template, tmpDir, home]) cleanup(dir);
 }
 
-module.exports = { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject };
+// Workstream `alpha`: STATE.md declares milestone v1.0, but NO ROADMAP.md of its own — this is
+// what makes getMilestonePhaseFilter throw internally and degrade to SCOPE.UNREADABLE for this
+// workstream's window (#3597). Returns its phases dir.
+function seedUnreadableAlphaWorkstream(cwd, phaseNames) {
+  seedWorkstream(cwd, {
+    name: 'alpha',
+    state: '---\nmilestone: v1.0\n---\n\n# GSD State\n',
+    active: true,
+  });
+  const alphaPhases = path.join(cwd, '.planning', 'workstreams', 'alpha', 'phases');
+  for (const dir of phaseNames) {
+    fs.mkdirSync(path.join(alphaPhases, dir), { recursive: true });
+  }
+  return alphaPhases;
+}
+
+module.exports = { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };

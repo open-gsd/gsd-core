@@ -19,7 +19,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, createTempDir, cleanup, runGsdTools, toPosixPath } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
+const { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream } = require('./helpers/ship-gate-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { openWorkYamlFields } = require('../scripts/static-checks/text-contracts/lib/audit-milestone-open-work-step.cjs');
@@ -1249,22 +1249,6 @@ describe('#2142 review: README injection, symlink escape, dry-run/real-run parit
 // pre-existing UNREADABLE/UNSCOPED "legitimately handled" posture documented
 // at the TRUNCATED-only whole-command refusal above it in src/milestone.cts.
 // ─────────────────────────────────────────────────────────────────────────────
-
-// Workstream `alpha`: STATE.md declares milestone v1.0, but NO ROADMAP.md of its own — this is
-// what makes getMilestonePhaseFilter throw internally and degrade to SCOPE.UNREADABLE for this
-// workstream's window (#3597). Returns its phases dir.
-function seedUnreadableAlphaWorkstream(cwd, phaseNames) {
-  seedWorkstream(cwd, {
-    name: 'alpha',
-    state: '---\nmilestone: v1.0\n---\n\n# GSD State\n',
-    active: true,
-  });
-  const alphaPhases = path.join(cwd, '.planning', 'workstreams', 'alpha', 'phases');
-  for (const dir of phaseNames) {
-    fs.mkdirSync(path.join(alphaPhases, dir), { recursive: true });
-  }
-  return alphaPhases;
-}
 
 // A directory symlink; where the platform cannot create one the test is skipped and false returned.
 function symlinkDirOrSkip(t, target, linkPath) {

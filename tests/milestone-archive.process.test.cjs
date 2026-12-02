@@ -12,11 +12,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { writeGateCap, buildGateProject, restoreGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
+const { writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream } = require('./helpers/ship-gate-fixture.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { seedWorkstream } = require('./fixtures/index.cjs');
 
 describe('milestone complete writes one stderr line per ship:pre gate warning (#5482)', () => {
   let project;
@@ -35,10 +34,7 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
   };
 
   // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).
-  const seedUnreadable = () => {
-    const ws = seedWorkstream(project.tmpDir, { name: 'alpha', state: '---\nmilestone: v1.0\n---\n\n# GSD State\n', active: true });
-    for (const dir of ['01-a', '02-b']) fs.mkdirSync(path.join(ws, 'phases', dir), { recursive: true });
-  };
+  const seedUnreadable = () => seedUnreadableAlphaWorkstream(project.tmpDir, ['01-a', '02-b']);
 
   before(() => { project = buildGateProject(); });
   beforeEach(() => restoreGateProject(project));
@@ -72,6 +68,7 @@ describe('milestone complete writes one stderr line per ship:pre gate warning (#
     fs.writeFileSync(manifest, JSON.stringify(cap));
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(stderrWarningLines(r), 1);
   });
 
   test('no phase directories: no gate runs and the close warns once', () => {
