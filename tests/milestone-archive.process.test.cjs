@@ -479,7 +479,9 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { command: 'exit 3' });
     const r = runGsdTools(['query', 'init.phase-op', '01'], tmpDir, env());
     assert.equal(r.success, true, r.error);
-    assert.deepEqual(wouldRefuse().map((b) => b.phase), [parseJson(r.output, r.output).phase_number]);
+    const init = parseJson(r.output, r.output);
+    assert.equal(init.phase_found, true, r.output);
+    assert.deepEqual(wouldRefuse().map((b) => b.phase), [init.phase_number]);
   });
 
   test('G22b a double-quoted placeholder in a plain gate command: every phase runs the gate and a hostile project root runs no command', () => {
