@@ -207,36 +207,37 @@ Verify the work is ready to ship:
 </step>
 
 <step name="seal_tdd_review">
-Seal TDD review evidence before push (squash merge keeps only the branch tip). No-op without `type: tdd` plans. The seal is committed through `gsd_run query commit`, which applies the phase-resolved `commit_docs` policy (`phase_commit_docs.<phase>` wins over the project value, #3587); when that resolves false the seal is still written locally, left uncommitted, and the step warns:
+Seal TDD review evidence before push (a squash keeps only the branch tip). No-op without `type: tdd` plans. The seal is committed through `gsd_run query commit`, which applies the phase-resolved `commit_docs` policy (`phase_commit_docs.<phase>` wins over the project value, #3587); when that resolves false the seal stays uncommitted with a warning:
 
 ```bash
 SEAL="${PHASE_DIR}/TDD-REVIEW-SEAL.json"
+LOSS="the squash will lose RED/GREEN credit"
 OUT=$(gsd_run check tdd.review-checkpoint "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --record --pick tddPlans) && REC=0 || REC=$?
 if [ "$REC" != 0 ]; then
-  echo "WARNING: TDD review could not record the seal; nothing was committed." >&2
+  echo "WARNING: TDD review could not record the seal; nothing committed." >&2
 elif [ ! -f "$SEAL" ]; then
-  case "$OUT" in 0) ;; *) echo "WARNING: no $SEAL (TDD review failed or was not evaluable); the squash will lose RED/GREEN credit." >&2 ;; esac
+  case "$OUT" in 0) ;; *) echo "WARNING: no $SEAL (TDD review failed or was not evaluable); $LOSS." >&2 ;; esac
 else
-  # Both git calls are bounded (exit 124 = timed out): a hung git must not stall an unattended ship.
+  # Bounded git calls (exit 124 = timed out): a hung git must not stall an unattended ship.
   gsd_run run-with-timeout 10 -- git check-ignore -q "$SEAL" && GI=0 || GI=$?
   DIRTY=$(gsd_run run-with-timeout 10 -- git status --porcelain --untracked-files=all -- "$SEAL") && GS=0 || GS=$?
   if [ "$GI" = 124 ] || [ "$GS" = 124 ]; then
-    echo "WARNING: git timed out while checking $SEAL; the seal was not committed and the squash will lose RED/GREEN credit." >&2
+    echo "WARNING: git timed out while checking $SEAL; the seal was not committed and $LOSS." >&2
   elif [ "$GI" -gt 1 ] || [ "$GS" != 0 ]; then
-    echo "WARNING: git failed while checking $SEAL; the seal was not committed and the squash will lose RED/GREEN credit." >&2
+    echo "WARNING: git failed while checking $SEAL; the seal was not committed and $LOSS." >&2
   elif [ "$GI" = 0 ]; then
     echo "WARNING: $SEAL is gitignored; the squash will not carry it." >&2
   elif [ -n "$DIRTY" ]; then
     CR=$(gsd_run query commit "docs(${padded_phase}): seal TDD review evidence" --files "$SEAL" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || CR=failed
     case "$CR" in
-      skipped) echo "WARNING: commit_docs resolves false for phase ${PHASE_NUMBER} (or .planning/ is gitignored), so the TDD review seal was not committed; the squash will lose RED/GREEN credit." >&2 ;;
+      skipped) echo "WARNING: commit_docs resolves false for phase ${PHASE_NUMBER} (or .planning/ is gitignored), so the seal was not committed; $LOSS." >&2 ;;
       failed) echo "ERROR: TDD seal commit failed" >&2; exit 1 ;;
     esac
   fi
 fi
 ```
 
-Commit fails → stop; do not push. Then continue to the `push_branch` step.
+Commit fails → stop; do not push. Then continue to `push_branch`.
 </step>
 
 <step name="push_branch">
