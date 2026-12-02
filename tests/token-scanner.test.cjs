@@ -220,6 +220,7 @@ describe('firstUnprovenMarker', () => {
       'if true; then eval "@"; fi', '{ trap "@" EXIT; }', 'A="x y" eval "@"', 'A="" eval "@"', '! eval "@"', 'while true; do eval "@"; done', 'if eval "@"; then :; fi', 'time eval "@"',
       // A wrapper word (`command`, `builtin`, `exec`, `nohup`, `nice`, `env`, `sudo`) and its options do not change the command word.
       'command eval "@"', 'builtin eval "echo @"', 'command trap "rm @" EXIT', 'command -- eval "@"', 'exec eval "@"', 'nice -n 5 eval "@"', 'env A=1 eval "@"', 'sudo -u root eval "@"',
+      'time -p eval "@"', 'timeout 5 eval "@"', 'stdbuf -oL eval "@"', 'ionice -c 3 eval "@"', 'setsid eval "@"', 'flock f eval "@"',
       // `--rcfile` and `--init-file` take a file word, so the `-c` after it still stands.
       'bash --rcfile f -c "echo @"', 'bash --init-file f -c "echo @"',
       'if false; then :; elif eval "@"; then :; fi', 'if false; then :; else eval "@"; fi', 'until eval "@"; do :; done', 'while eval "@"; do :; done',
@@ -280,14 +281,15 @@ describe('firstUnprovenMarker', () => {
       'echo "@" | /usr/bin/xargs ls',
       // A wrapper word and its options do not hide `xargs`.
       'echo "@" | nice xargs ls', 'echo "@" | nice -n 5 xargs ls', 'echo "@" | command xargs ls', 'echo "@" | env A=1 xargs ls', 'echo "@" | sudo -u root xargs ls', 'echo "@" | nohup xargs ls',
+      'echo "@" | time -p xargs ls', 'echo "@" | timeout 5 xargs ls', 'echo "@" | timeout -s KILL 5 xargs ls', 'echo "@" | stdbuf -o L xargs ls', 'echo "@" | ionice -c 3 xargs ls', 'echo "@" | setsid xargs ls', 'echo "@" | flock f xargs ls', 'echo "@" | flock -w 5 f xargs ls',
       // An option group without `0` or `d`, and the argument word of `-n`, `-P`, `-I`, `-L` or `-s`, is no delimiter.
       'echo "@" | xargs -r ls', 'echo "@" | xargs -n 10 ls', 'echo "@" | xargs -n10 ls', 'echo "@" | xargs -P 0 ls', 'echo "@" | xargs -s 0 ls', 'echo "@" | xargs -I d ls d', 'echo "@" | xargs --max-args 0 ls', 'echo "@" | xargs -rt ls',
-      // `--replace` and `--eof` take their argument only after `=`, so the next word is the command, not an argument.
       // Every short and long option of the argument tables takes its argument: `-ed` is the EOF string `d`, not a delimiter.
       'echo "@" | xargs -ed ls', 'echo "@" | xargs -id ls', 'echo "@" | xargs -ld ls', 'echo "@" | xargs -L 1 ls', 'echo "@" | xargs -E x ls', 'echo "@" | xargs -a f ls',
       'echo "@" | xargs --max-procs 2 ls', 'echo "@" | xargs --max-lines 1 ls', 'echo "@" | xargs --max-chars 9 ls', 'echo "@" | xargs --arg-file f ls',
       // `--` ends the option words: the `-0` after it is the command, not a delimiter option.
       'echo "@" | xargs -- ls', 'echo "@" | xargs -- -0',
+      // `--replace` and `--eof` take their argument only after `=`, so the next word is the command, not an argument.
       'echo "@" | xargs --replace ls -0', 'echo "@" | xargs --eof ls -0', 'echo "@" | xargs --process-slot-var V ls -0',
       // `xargs` is the command word after a separator or a reserved word, and after `NAME=value` words.
       'echo a; xargs ls "@"', 'if true; then xargs ls "@"; fi', 'A="x y" xargs ls "@"', 'echo a | xargs ls "@"',
