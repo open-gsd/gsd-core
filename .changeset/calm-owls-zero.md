@@ -1,5 +1,5 @@
 ---
 type: Fixed
-pr: 5424
+pr: 6950
 ---
-**`state planned-phase --plans 0` reports `0 plans ready`** — the report printed `? plans ready`. (#5320)
+**`state planned-phase --plans 0` reports `0 plans ready`** — the report printed `? plans ready`. (#6950)
