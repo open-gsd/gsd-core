@@ -3667,7 +3667,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     // #4455: workstream-scoped STATE/ROADMAP/milestone-archive paths — same
     // pattern cmdInitPlanPhase already uses (existence-checked, toPosixPath'd,
     // null when absent) plus the archive dir composition milestone.cts's
-    // `cmdMilestoneComplete` uses (#1911: planningPaths(ctx).planning +
+    // `cmdMilestoneComplete` uses (#1911: planningPaths(cwd).planning +
     // 'milestones', workstream-aware). autonomous.md's discover_phases/
     // iterate/lifecycle steps consume these instead of hardcoding
     // `.planning/STATE.md` / `.planning/milestones/...`.
@@ -3710,7 +3710,7 @@ function cmdInitCompleteMilestone(
   const archiveDir = path.join(planningBase, 'milestones');
   // #4455 follow-up (code-review finding): MILESTONES.md is workstream-scoped
   // too — cmdMilestoneComplete (src/milestone.cts) writes it via
-  // planningPaths(ctx).planning (the workstream base, not root; #1911). It is
+  // planningPaths(cwd).planning (the workstream base, not root; #1911). It is
   // not the deliberately-root-scoped exception `todos` is (#4256) — an
   // earlier version of this fix wrongly treated it as a shared root file,
   // which would have made the safety commit below silently miss the actual
@@ -3952,7 +3952,7 @@ function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<st
  * - `response_language` — NOT read here: `withProjectRoot` already injects it
  *   when configured (#2402), which is also the shape sibling init bundles use.
  *   It is absent, not null, when unset.
- * - `debug_dir` — `planningPaths(ctx).debug`, the SAME expression `cmdStateLoad`
+ * - `debug_dir` — `planningPaths(cwd).debug`, the SAME expression `cmdStateLoad`
  *   now uses; the `debug` field was added to `PlanningPaths` (#3149) so the
  *   location has one source instead of two kept in sync by hand.
  * - `debugger_model` — `resolveModelInternal`, which IS what `query
