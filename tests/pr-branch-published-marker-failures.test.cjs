@@ -495,7 +495,9 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     for (const [, target] of CONTROL_TARGETS.slice(1)) {
       const dir = repo();
       commitRound(dir, 1);
+      assert.equal(runSh(`git branch ${target} main`, dir).status, 0); // the target resolves, so only the guard can refuse it
       assert.equal(publish(dir, target, { prelude: shadow }).status, 1, target);
+      noRefs(dir);
     }
   });
 });
