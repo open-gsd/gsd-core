@@ -800,7 +800,9 @@
     "workflow_templates": [
       "autonomous/templates/minimal-context.md",
       "discuss-phase/templates/context.md",
-      "discuss-phase/templates/discussion-log.md"
+      "discuss-phase/templates/discussion-log.md",
+      "pr-branch/templates/report.md",
+      "pr-branch/templates/sub-repos.md"
     ]
   }
 }

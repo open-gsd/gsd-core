@@ -1569,6 +1569,8 @@ The reason each review records the model that produced it (#2295) is in [Cross-A
 
 Both modes filter by forcing the excluded paths back to whatever the target branch already tracks, in the index and the working tree. Strict mode leaves planning committed, so worktrees and revert paths keep working. See [Why PR-branch filtering has a strict mode](explanation/pr-branch-filtering-design.md) and [Publish PRs without planning artifacts](how-to/publish-prs-without-planning-artifacts.md).
 
+**Repeat publishes.** Each run publishes only the commits added since the last merged `-pr` branch; see [How repeat publishes work](how-to/publish-prs-without-planning-artifacts.md#how-repeat-publishes-work).
+
 ---
 
 ### 46. Security Hardening

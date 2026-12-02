@@ -4504,9 +4504,10 @@ describe('pr-subrepo', () => {
     });
 
     test('branch name includes repo-specific slug to avoid root PR_BRANCH collision', () => {
-      wfContent = wfContent || fs.readFileSync(workflowPath, 'utf-8');
+      // the sub-repo step lives in the sub-repos template since #5469
+      const subRepos = fs.readFileSync(path.join(path.dirname(workflowPath), 'pr-branch', 'templates', 'sub-repos.md'), 'utf-8');
       assert.ok(
-        /REPO_SAFE|SUB_BRANCH.*REPO/.test(wfContent),
+        /REPO_SAFE|SUB_BRANCH.*REPO/.test(subRepos),
         'sub-repo branch name must embed a repo-specific component'
       );
     });

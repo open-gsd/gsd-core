@@ -687,6 +687,8 @@ When `planning.commit_docs` is `false` and `.planning/` is listed in `.gitignore
 
 `planning.commit_docs: false` keeps `.planning/` out of git entirely, at the cost of parallel executor worktrees and planning history; `planning.pr_strict: true` keeps planning committed locally and filters it at the publication boundary, and is inert when `commit_docs` is `false`. The comparison and setup are in [Keep planning docs out of a shared repo](how-to/keep-planning-docs-private.md#if-you-need-parallel-executors-use-the-other-posture-instead) and [Publish PRs without planning artifacts](how-to/publish-prs-without-planning-artifacts.md).
 
+`/gsd-pr-branch` publishes only the commits added since the last merged `-pr` branch, and `planning.pr_strict` selects its own marker, so switching the key never reuses the other mode's marker. The markers, merge proofs and recovery steps are in [How repeat publishes work](how-to/publish-prs-without-planning-artifacts.md#how-repeat-publishes-work).
+
 ### `commit_docs` Pre-Commit Guard (opt-in)
 
 `planning.commit_docs: false` only stops GSD's own commit path from committing `.planning/`; a plain `git add -A` and `git commit` still can. `gsd-tools commit-docs-guard enable` writes a `.git/hooks/pre-commit` hook into the current repository that refuses a commit staging `.planning/` files while `commit_docs` resolves to `false` (honoring [`phase_commit_docs`](#per-phase-override-phase_commit_docs)). It is opt-in; no install path wires it.
