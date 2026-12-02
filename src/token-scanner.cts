@@ -106,7 +106,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
       i++;
     } else if (here && (quote !== '"' || command[i - 1] === '$')) {
       return here;
-    } else if (here && quote === '"' && (unsafeConsumer || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
+    } else if (here && quote === '"' && (unsafeConsumer || command.startsWith('${!', i) || (depth > 0 && !/^:[-=?+]$/.test(command.slice(i - 2, i))) || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
       return here;
     } else if (isUnreadConstruct(command, i, quote, depth)) {
       return marker.exec(command.slice(i))?.[1];
@@ -237,8 +237,9 @@ const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1)
  * The ONE allow rule (docs/reference/gate-predicates.md, "Allowed positions", lists the same names; a parity test holds both).
  * A double-quoted placeholder is accepted only in these positions; every other position is refused:
  * - an assignment value (`d="${X}"`) or the target of a redirection (`> "${X}"`);
- * - an argument of a DATA command: `test` and `[` (not with `-v` or `-R`), `echo`, `printf` (not with `-v`), and the read-only
- *   `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `grep`, `diff`, `cmp`;
+ * - an argument of a DATA command: `test` and `[` (not with `-v` or `-R`), `echo`, `printf` (not with `-v`), `cat`, `head`,
+ *   `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`; or the path operand of `find` (no test or action before it);
+ * - a command behind `exec` or a reserved word, and a marker inside `${...}` only as the word after `:-`, `:=`, `:?` or `:+`;
  * - an argument that follows the script of a script runner: `node check.js "${X}"`, `sh check.sh "${X}"`, `sh -c 'script' name "${X}"`
  *   (the runner takes no option before the script, and a shell only the exact `-c`).
  * A command that reads a pipe or `<(...)` is a consumer; a placeholder anywhere in a text with an unsafe consumer is refused.
@@ -250,6 +251,9 @@ export const PYTHON_FLAGS: readonly string[] = ['-I', '-E', '-s', '-B', '-u', '-
 export const SHELL_COMMANDS: readonly string[] = ['sh', 'bash', 'dash', 'ksh', 'zsh'];
 export const SCRIPT_COMMANDS: readonly string[] = [...SHELL_COMMANDS, 'node', 'python', 'python3', 'perl', 'ruby', 'php', 'Rscript'];
 const BLOCKED_DATA_OPTIONS: Readonly<Record<string, readonly string[]>> = { test: ['-v', '-R'], '[': ['-v', '-R'], printf: ['-v'] };
+
+/** The options of `find` that may stand before its path operand. */
+const FIND_PATH_FLAGS: readonly string[] = ['-H', '-L', '-P'];
 
 /** The words of a command that are arguments: leading assignments and reserved words, and every redirection with its target, dropped. */
 function commandWords(words: string[]): string[] {
@@ -283,7 +287,7 @@ function allowedPosition(head: string, current: string): boolean {
   const name = baseName(args[0]);
   if (DATA_COMMANDS.includes(name)) return !(BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => args.includes(option));
   // `find` takes the placeholder only as a path operand, before any test or action (`-exec` runs a command).
-  if (name === 'find') return args.slice(1).every((word) => ['-H', '-L', '-P'].includes(word));
+  if (name === 'find') return args.slice(1).every((word) => FIND_PATH_FLAGS.includes(word));
   return pastScript(args);
 }
 

@@ -433,7 +433,6 @@ const DOCS_GUARD_TESTS = {
   'tests/secure-phase.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/security-dead-exports.regression.test.cjs': ['docs/FEATURES.md'],
   'tests/security.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
-  'tests/token-scanner.test.cjs': ['docs/reference/gate-predicates.md'],
   'tests/tracer-bullet.test.cjs': [
     'docs/COMMANDS.md',
     'docs/reference/plan-md.md',

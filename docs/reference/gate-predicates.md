@@ -90,7 +90,7 @@ position is refused, so a command that the list does not name is refused:
 
 A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `{`, `exec` and `NAME=value` words.
 A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
-`parallel`, `xargs`, `find`, `let`, `unset`, `[[`, an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
+`parallel`, `xargs`, `let`, `unset`, `[[`, `find` (except as its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
 command word itself take no variable.
 
 A command that reads a pipe or `<(...)` is a consumer. Any variable in a text with an unsafe consumer is refused
