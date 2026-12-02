@@ -447,19 +447,27 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
   });
 
-  // Negative input: a flag-like phase is a usage failure and seals nothing (CONTRIBUTING.md CLI rules).
-  test('check tdd.review-checkpoint --record 1 is a usage failure and writes no seal', () => {
-    const { dir } = fixture(RG);
-    const r = evaluateTddReviewCheckpoint({ projectDir: dir, args: ['--record', '1'] });
-    assert.equal(r.failure.code, 'usage');
-    assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
-  });
-
-  test('a shell-metacharacter phase runs no command', () => {
-    const { dir } = fixture(RG);
-    assert.equal(typeof evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1;$(touch pwned)'] }).outcome, 'string');
-    assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
-  });
+  // Negative input matrix (CONTRIBUTING.md:876 CLI rules): each malformed call yields its specific verdict, seals nothing and runs no command.
+  const NEGATIVE_INPUT = [
+    ['missing phase', ['--record'], { code: 'usage' }],
+    ['flag-like phase', ['--record', '1'], { code: 'usage' }],
+    ['flag-like value', ['--name', '--weird'], { code: 'usage' }],
+    ['unknown flag', ['1', '--bogus'], { code: 'usage' }],
+    ['malformed assignment', ['1', '--record=1'], { code: 'usage' }],
+    ['double-equals assignment', ['1', '--record==1'], { code: 'usage' }],
+    ['empty phase', [''], { code: 'sdk_missing_arg' }],
+    ['whitespace phase', ['  '], { outcome: 'skip' }],
+    ['shell metacharacters', ['1;$(touch pwned)'], { outcome: 'pass' }],
+  ];
+  for (const [name, args, want] of NEGATIVE_INPUT) {
+    test(`check tdd.review-checkpoint negative input: ${name}`, () => {
+      const { dir } = fixture(RG);
+      const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
+      assert.equal(want.code ? r.failure.code : r.outcome, want.code || want.outcome);
+      assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
+      assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+    });
+  }
 
   // ADR-4909 item 5: the flag surface is the registry's; `--record=...` is rejected by the seam, not by a handler filter.
   test('the registry spec of check tdd-review-checkpoint rejects --record=1 and accepts --record', () => {
