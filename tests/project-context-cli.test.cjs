@@ -1223,3 +1223,40 @@ describe('project-context CLI: workspace and verb', () => {
     });
   });
 }
+
+// ─── #6931 (Phase 2c-3b of #6898): the init family takes the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const init = require(path.join(libDir, 'init.cjs'));
+  const onboard = require(path.join(libDir, 'onboard-projection.cjs'));
+  const smartEntry = require(path.join(libDir, 'smart-entry.cjs'));
+
+  const INIT_FUNCTIONS = [
+    'cmdInitExecutePhase', 'cmdInitPlanPhase', 'cmdInitNewMilestone', 'cmdInitQuick', 'cmdInitQuickBatch',
+    'cmdInitResume', 'cmdInitVerifyWork', 'cmdInitCodeReview', 'cmdInitReview', 'cmdInitDiscussPhaseAssumptions',
+    'cmdInitPhaseOp', 'cmdInitTodos', 'cmdInitMilestoneOp', 'cmdInitMapCodebase', 'cmdInitManager',
+    'cmdInitCompleteMilestone', 'cmdInitAutonomous', 'cmdInitDocsUpdate', 'cmdInitUpdate', 'cmdInitTransition',
+    'cmdInitDebug', 'cmdInitProgress', 'cmdInitNewWorkspace', 'cmdInitListWorkspaces', 'cmdInitRemoveWorkspace',
+    'cmdAgentSkills', 'buildSkillManifest', 'cmdSkillManifest',
+  ];
+  const ONBOARD_FUNCTIONS = ['hasPackageFileInternal', 'listPlanningDocCandidates', 'listCodebaseMapFiles', 'buildOnboardProjection'];
+  const SMART_ENTRY_FUNCTIONS = ['detectSignals', 'classifyProject', 'runSmartEntry'];
+  const STRING_ROOT_FUNCTIONS = [
+    ...INIT_FUNCTIONS.map((v) => [v, init]),
+    ...ONBOARD_FUNCTIONS.map((v) => [v, onboard]),
+    ...SMART_ENTRY_FUNCTIONS.map((v) => [v, smartEntry]),
+  ];
+
+  describe('#6931 the init family takes a ProjectContext, not a string root', () => {
+    for (const [fn, mod] of STRING_ROOT_FUNCTIONS) {
+      test(`${fn} rejects a string root with a TypeError naming the function`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[fn](dir),
+          (err) => err instanceof TypeError && err.message.includes(fn),
+        );
+      });
+    }
+  });
+}
