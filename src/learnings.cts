@@ -26,6 +26,7 @@ import os from 'node:os';
 import ioMod = require('./io.cjs');
 const { output, error: coreError } = ioMod;
 import { platformWriteSync } from './shell-command-projection.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -373,7 +374,9 @@ function cmdLearningsQuery(tag: string, raw: boolean): void {
   output({ learnings: results, count: results.length, tag }, raw, undefined);
 }
 
-function cmdLearningsCopy(cwd: string, raw: boolean): void {
+function cmdLearningsCopy(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdLearningsCopy');
+  const cwd = ctx.projectRoot;
   const planDir = path.join(cwd, '.planning');
   const result = learningsCopyFromProject(planDir);
   output(result, raw, undefined);

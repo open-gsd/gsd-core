@@ -1037,3 +1037,189 @@ describe('project-context CLI: workspace and verb', () => {
     }
   });
 }
+
+// ─── #6897 (Phase 2c-2 of #6044): the workstream, config, quick-batch, audit and learnings write verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const config = require(path.join(libDir, 'config.cjs'));
+  const workstream = require(path.join(libDir, 'workstream.cjs'));
+  const audit = require(path.join(libDir, 'audit.cjs'));
+  const quickBatch = require(path.join(libDir, 'quick-batch.cjs'));
+  const learnings = require(path.join(libDir, 'learnings.cjs'));
+
+  const CONFIG_VERBS = [
+    'cmdConfigNewProject', 'cmdConfigEnsureSection', 'cmdConfigSet', 'cmdConfigGet', 'cmdConfigSetModelProfile',
+    'cmdConfigPath', 'cmdMigrateConfig',
+  ];
+  const WORKSTREAM_VERBS = [
+    'cmdWorkstreamCreate', 'cmdWorkstreamList', 'cmdWorkstreamStatus', 'cmdWorkstreamComplete', 'cmdWorkstreamSet',
+    'cmdWorkstreamGet', 'cmdWorkstreamProgress',
+  ];
+  const STRING_ROOT_VERBS = [
+    ...CONFIG_VERBS.map((v) => [v, config]),
+    ...WORKSTREAM_VERBS.map((v) => [v, workstream]),
+    ['auditOpenArtifacts', audit],
+    ['cmdAuditAcknowledge', audit],
+    ['createBatch', quickBatch],
+    ['updateBatchItems', quickBatch],
+    ['resumeBatch', quickBatch],
+    ['completeQuickItem', quickBatch],
+    ['cmdLearningsCopy', learnings],
+  ];
+
+  describe('#6897 the workstream, config, quick-batch, audit and learnings write verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[verb](dir),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+  });
+}
+
+// ─── #6930 (Phase 2c-3a of #6898): the planning-workspace helpers accept a ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const pw = require(path.join(libDir, 'planning-workspace.cjs'));
+  const { resolveProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+  const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+  const fc = require('./helpers/fast-check-setup.cjs');
+  // Loaded inside each test: the module does not exist on the base commit, and a load failure at file scope would fail every row of this file.
+  const rootInputLib = () => require(path.join(libDir, 'root-input.cjs'));
+
+  const mkProject = (t) => {
+    const dir = mkRepo(mkTmp(t), { planning: true });
+    fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'ws1'), { recursive: true });
+    return dir;
+  };
+
+  // [helper, extra arguments after the root]
+  const READ_HELPERS = [
+    ['planningDir', []],
+    ['planningRoot', []],
+    ['projectConfigPath', []],
+    ['rootConfigPath', []],
+    ['todosDir', []],
+    ['debugDir', []],
+    ['planningPaths', []],
+    ['listAvailableWorkstreams', []],
+    ['diagnoseUnresolvedActiveWorkstream', []],
+  ];
+
+  describe('#6930 the planning-workspace helpers accept a ProjectContext as well as a string root', () => {
+    for (const [helper, extra] of READ_HELPERS) {
+      test(`${helper} given a resolved context returns what it returns for the context's projectRoot`, (t) => {
+        const dir = mkProject(t);
+        const ctx = resolveProjectContext(dir);
+        assert.deepEqual(pw[helper](ctx, ...extra), pw[helper](ctx.projectRoot, ...extra));
+      });
+    }
+
+    // These two read a config the helper must reach through the context: on the base commit their error handling returns the
+    // absent value for a context, so an equality row alone would pass vacuously.
+    test('readScopedConfigValue given a context reads the value the project config sets', (t) => {
+      const dir = mkProject(t);
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { x: 'v' } }));
+      const ctx = resolveProjectContext(dir);
+      assert.deepEqual(pw.readScopedConfigValue(ctx, ['workflow', 'x'], null), { present: true, value: 'v' });
+    });
+
+    test('resolvePhaseIdConvention given a context reads the convention the project config sets', (t) => {
+      const dir = mkProject(t);
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+      const ctx = resolveProjectContext(dir);
+      assert.equal(pw.resolvePhaseIdConvention(ctx), 'milestone-prefixed');
+    });
+
+    test('peekActiveWorkstream and getActiveWorkstream given a context read the pointer a string root recorded', (t) => {
+      const dir = mkProject(t);
+      // With a session key in the environment the pointer lands under the OS temp directory, which mkTmp does not clean.
+      t.after(() => pw.createPlanningWorkspace(dir).activeWorkstream.clear());
+      pw.setActiveWorkstream(dir, 'ws1');
+      const ctx = resolveProjectContext(dir);
+      assert.equal(pw.peekActiveWorkstream(ctx), 'ws1');
+      assert.equal(pw.getActiveWorkstream(ctx), 'ws1');
+    });
+
+    test('worktreesOptedOut given a context sees a project that sets workflow.use_worktrees to false', (t) => {
+      const dir = mkProject(t);
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { use_worktrees: false } }));
+      const ctx = resolveProjectContext(dir);
+      assert.equal(pw.worktreesOptedOut(ctx), true);
+    });
+
+    test('createPlanningWorkspace given a context resolves its paths under the context projectRoot', (t) => {
+      const dir = mkProject(t);
+      const ctx = resolveProjectContext(dir);
+      const workspace = pw.createPlanningWorkspace(ctx);
+      assert.equal(workspace.paths.root(), path.join(dir, '.planning'));
+      assert.deepEqual(workspace.paths.all(null), pw.planningPaths(dir, null));
+    });
+
+    test('withPlanningLock given a context takes the lock under the context projectRoot, not its worktreeRoot', (t) => {
+      const tmp = mkTmp(t);
+      const worktree = mkRepo(path.join(tmp, 'worktree'));
+      const project = path.join(tmp, 'project');
+      fs.mkdirSync(project, { recursive: true });
+      const ctx = { ...stubProjectContext(worktree), projectRoot: project };
+      assert.equal(pw.withPlanningLock(ctx, () => 42), 42);
+      assert.ok(fs.existsSync(path.join(project, '.planning')), 'the lock directory is created under projectRoot');
+      assert.ok(!fs.existsSync(path.join(worktree, '.planning')), 'nothing is created under worktreeRoot');
+    });
+
+    test('setActiveWorkstream given a context records the pointer for the same project a string root reads back', (t) => {
+      const dir = mkProject(t);
+      const ctx = resolveProjectContext(dir);
+      t.after(() => pw.createPlanningWorkspace(dir).activeWorkstream.clear());
+      pw.setActiveWorkstream(ctx, 'ws1');
+      assert.equal(pw.peekActiveWorkstream(dir), 'ws1');
+    });
+
+    test('planningDir resolves .planning under projectRoot when worktreeRoot differs', (t) => {
+      const tmp = mkTmp(t);
+      const ctx = { ...stubProjectContext(path.join(tmp, 'worktree')), projectRoot: path.join(tmp, 'project') };
+      assert.equal(pw.planningDir(ctx, null, null), path.join(tmp, 'project', '.planning'));
+    });
+
+    test('planningDir for a string root is unchanged', (t) => {
+      const dir = mkProject(t);
+      assert.equal(pw.planningDir(dir, null, null), path.join(dir, '.planning'));
+      assert.deepEqual(pw.planningPaths(dir), pw.planningPaths(resolveProjectContext(dir)));
+    });
+
+    // The tolerant helpers keep their contract for an unusable root: absent, false and [] rather than a throw (regression pin from review).
+    test('the tolerant readers still return absent, false and an empty list for an unusable root', () => {
+      assert.deepEqual(pw.readScopedConfigValue(undefined, ['workflow', 'x'], null), { present: false, value: undefined });
+      assert.equal(pw.worktreesOptedOut(undefined), false);
+      assert.deepEqual(pw.listAvailableWorkstreams(undefined), []);
+    });
+
+    test('projectRootOf returns a string as is and a context projectRoot', () => {
+      const { projectRootOf } = rootInputLib();
+      assert.equal(projectRootOf('/some/root'), '/some/root');
+      assert.equal(projectRootOf(stubProjectContext('/another/root')), '/another/root');
+    });
+
+    for (const [label, bad] of [['undefined', undefined], ['null', null], ['an empty object', {}], ['a number', 42], ['an object whose projectRoot is not a string', { projectRoot: 5 }]]) {
+      test(`projectRootOf rejects ${label} with a TypeError`, () => {
+        const { projectRootOf } = rootInputLib();
+        assert.throws(() => projectRootOf(bad), TypeError);
+      });
+    }
+
+    test('planningDir of a context equals planningDir of its projectRoot for generated nested roots (property)', () => {
+      const segment = fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/);
+      fc.assert(fc.property(fc.array(segment, { minLength: 1, maxLength: 4 }), (segments) => {
+        const root = path.join(os.tmpdir(), ...segments);
+        const ctx = stubProjectContext(root);
+        return pw.planningDir(ctx, null, null) === pw.planningDir(root, null, null)
+          && pw.planningPaths(ctx, null).state === pw.planningPaths(root, null).state;
+      }));
+    });
+  });
+}

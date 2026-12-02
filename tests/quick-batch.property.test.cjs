@@ -38,6 +38,7 @@ const {
 } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function mkTmpProject() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-prop-'));
@@ -120,7 +121,7 @@ describe('quick-batch: property — collision-freedom under lock contention (row
           const allIds = [];
           for (let c = 0; c < numCalls; c++) {
             const items = Array.from({ length: itemsPerCall }, (_, i) => ({ description: `call${c}-item${i}` }));
-            const result = createBatch(dir, items, { clock });
+            const result = createBatch(stubProjectContext(dir), items, { clock });
             assert.equal(result.ok, true);
             allIds.push(result.value.batchId, ...result.value.manifest.items.map((it) => it.quick_id));
           }
@@ -146,12 +147,12 @@ describe('quick-batch: property — resume idempotency (row 26)', () => {
             dependsOn: it.dependsOnPrevious.map((j) => `c${j}`),
             plannedFiles: it.files,
           }));
-          const created = createBatch(dir, items);
+          const created = createBatch(stubProjectContext(dir), items);
           assert.equal(created.ok, true);
 
-          const first = resumeBatch(dir, created.value.batchId);
+          const first = resumeBatch(stubProjectContext(dir), created.value.batchId);
           assert.equal(first.ok, true);
-          const second = resumeBatch(dir, created.value.batchId);
+          const second = resumeBatch(stubProjectContext(dir), created.value.batchId);
           assert.equal(second.ok, true);
 
           assert.deepEqual(second.value.eligible.slice().sort(), first.value.eligible.slice().sort());
@@ -172,14 +173,14 @@ describe('quick-batch: property — exactly-once STATE completion (row 30)', () 
         const dir = mkTmpProject();
         fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), stateWithQuickTasksSection());
         try {
-          const created = createBatch(dir, [{ description: 'solo' }, { description: 'other' }]);
+          const created = createBatch(stubProjectContext(dir), [{ description: 'solo' }, { description: 'other' }]);
           assert.equal(created.ok, true);
           const item = created.value.manifest.items[0];
           const fields = { description: item.description, date: '2026-01-01', commit: 'shaX' };
 
           let appendedCount = 0;
           for (let i = 0; i < repeatCount; i++) {
-            const result = completeQuickItem(dir, created.value.batchId, item.quick_id, fields);
+            const result = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
             assert.equal(result.ok, true);
             if (result.value.appended) appendedCount++;
           }
@@ -261,17 +262,17 @@ describe('quick-batch: property — updateBatchItems does not lose a concurrent 
         const dir = mkTmpProject();
         fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), stateWithQuickTasksSection());
         try {
-          const created = createBatch(dir, [
+          const created = createBatch(stubProjectContext(dir), [
             { description: 'item A (gets the post-planning update)', clientId: 'a' },
             { description: 'item B (gets completed concurrently)', clientId: 'b' },
           ]);
           assert.equal(created.ok, true);
           const [itemA, itemB] = created.value.manifest.items;
 
-          const doUpdate = () => updateBatchItems(dir, created.value.batchId, [
+          const doUpdate = () => updateBatchItems(stubProjectContext(dir), created.value.batchId, [
             { quickId: itemA.quick_id, plannedFiles },
           ]);
-          const doComplete = () => completeQuickItem(dir, created.value.batchId, itemB.quick_id, {
+          const doComplete = () => completeQuickItem(stubProjectContext(dir), created.value.batchId, itemB.quick_id, {
             description: itemB.description,
             date: '2026-01-01',
             commit: 'deadbeef',
