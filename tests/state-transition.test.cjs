@@ -24,6 +24,7 @@ const {
   sliceCurrentPositionSection,
   stateReplaceProgressPercent,
   parsePlanCount,
+  echoPlanText,
   isStatePastPhase,
   readPlanPosition,
   readRecordedPlanTotal,
@@ -5508,7 +5509,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
   });
 
   test('#5320 adversarial planning-state fixtures: each is read and written as the README of the fixture directory states', () => {
-    // The input classes (fenced code, duplicate keys, NUL, malformed frontmatter, CRLF and mixed endings) are the parser checklist of CONTRIBUTING.md "Adversarial fixtures".
+    // The input classes (fenced code, duplicate keys, NUL, malformed frontmatter, CRLF and mixed endings) are the parser checklist of CONTRIBUTING.md "Parser and project-file inputs".
     // fs and path from an earlier describe block are not in scope here (ReferenceError), so they are required locally
     const fs = require('node:fs');
     const path = require('node:path');
@@ -5579,29 +5580,24 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     assert.strictEqual(lineOf(planned('Plan: 2 offline', 6).content), 'Plan: 2 of 6 offline');
   });
 
-  test('plannedPhase unit: a refusal prints the STATE.md text it names with control and bidi characters escaped', () => {
+  test('plannedPhase unit: a refusal echoes the STATE.md text it names through echoPlanText, with control and bidi characters escaped', () => {
     const hostile = '\u0007\u001b[31m‮';
+    assert.strictEqual(echoPlanText(`Plan: 2 of 5.5${hostile}`), '"Plan: 2 of 5.5\\u0007\\u001b[31m\\u202e"');
     for (const content of [`Plan: 2 of 5.5${hostile}`, `Plan: 2 of 5${hostile}\nCurrent Plan: 3 of 5`]) {
       const { message } = planned(content, 6).data;
       assert.ok([...message].every((ch) => ch.charCodeAt(0) > 0x1f && ch !== '‮'), JSON.stringify(message));
-      assert.ok(message.includes('\\u0007\\u001b[31m\\u202e'), JSON.stringify(message));
     }
-    // a long line is echoed cut, so a refusal stays one short line
-    const long = planned(`Plan: 2 of 5.5${'x'.repeat(500)}`, 6).data.message;
-    assert.ok(long.length < 300 && long.includes('…'), long.length);
+    // the refusal is the line of the rule, so the echo is the whole of its variable part
+    const refusal = planned('Plan: 2 of 5.5', 6).data.message;
+    assert.strictEqual(refusal, `state planned-phase: --plans cannot replace the total in ${echoPlanText('Plan: 2 of 5.5')}. Write the line as \`Plan: N of M\` (or \`Plan: N of ?\`) and retry.`);
   });
 
   test('plannedPhase unit: the echo cut keeps 120 characters, adds … only above 120, and never leaves half a surrogate pair', () => {
-    const prefix = 'Plan: 2 of 5.5';
-    const echoed = (tail) => planned(`${prefix}${tail}`, 6).data.message;
     for (const [length, cut] of [[119, false], [120, false], [121, true]]) {
-      const message = echoed('x'.repeat(length - prefix.length));
-      assert.strictEqual(message.includes('…'), cut, `${length} characters`);
-      assert.ok(message.includes(`${prefix}${'x'.repeat(Math.min(length, 120) - prefix.length)}`), `${length} characters`);
+      assert.strictEqual(echoPlanText('x'.repeat(length)), `"${'x'.repeat(Math.min(length, 120))}${cut ? '…' : ''}"`, `${length} characters`);
     }
     // an emoji that straddles character 120 is dropped whole: no `\ud83d` escape fragment
-    const straddle = echoed(`${'x'.repeat(120 - prefix.length - 1)}😀tail`);
-    assert.ok(straddle.includes('…') && !straddle.includes('\\ud83d') && !straddle.includes('😀'), straddle);
+    assert.strictEqual(echoPlanText(`${'x'.repeat(119)}😀tail`), `"${'x'.repeat(119)}…"`);
   });
 
   test('plannedPhase unit: the recorded phase is read frontmatter first, as the write-path owner reads it', () => {

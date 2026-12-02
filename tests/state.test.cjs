@@ -6078,7 +6078,7 @@ describe('state planned-phase command', () => {
     writeTbdPlanFixture([...TBD_BODY, 'Last Activity Description: x']);
     const r = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '0'], tmpDir);
     assert.ok(r.success, r.error);
-    assert.match(fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'), /— 0 plans ready/);
+    assert.strictEqual(JSON.parse(r.output).plan_count, 0, 'the result carries the count 0, not the unknown null');
   });
 });
 

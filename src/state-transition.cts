@@ -1909,7 +1909,7 @@ export function readRecordedPlanTotal(content: string): number | null {
 
 /** A plan line of STATE.md is echoed in a refusal cut to this many characters (the cut precedes the escaping, so it never splits an escape). */
 const PLAN_ECHO_LIMIT = 120;
-const echoPlanText = (text: string | null): string => {
+export const echoPlanText = (text: string | null): string => {
   const raw = text ?? '';
   return formatDiagnosticToken(raw.length > PLAN_ECHO_LIMIT ? `${capCodeUnits(raw, PLAN_ECHO_LIMIT, 'head')}…` : raw);
 };
