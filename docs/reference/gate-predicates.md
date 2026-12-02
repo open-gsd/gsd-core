@@ -90,7 +90,7 @@ position is refused, so a command that the list does not name is refused:
 
 A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `exec` and `NAME=value` words.
 A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
-`parallel`, `xargs` (with the variable in its arguments), `let`, `unset`, `[[`, `find` (except as its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
+`parallel`, `xargs` (with the variable in its arguments), `let`, `unset`, `[[`, `find` (except as its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`, `perl -e`, `php -r`) and the
 command word itself take no variable.
 
 The check cuts each `"${GSD_PHASE_DIR}"` out of the command (a path may stand beside the variable inside its quotes: `"${GSD_PHASE_DIR}/ok"`) and judges what remains by one list of bytes: letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole text, wherever it stands. The check reads no quote and no escape. So a variable that is unquoted, single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_PHASE_DIR}" | sh`), a group (`(echo "${GSD_PHASE_DIR}") | sh`), `source <(echo "${GSD_PHASE_DIR}")`, `$(`, a backtick, `<<` and `$'` are all refused, whatever reads the variable. `;`, `&&`, `||`, `&`, a newline and a redirection (`>`, `2>&1`) stay allowed: they hand no word to another command. A text without a variable is never refused.
