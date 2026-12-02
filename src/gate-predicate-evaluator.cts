@@ -79,6 +79,18 @@ interface PredicateResult {
 /** Retired GSD spellings collide with shell expansion and must never reach the shell. */
 const LEGACY_CONTEXT_PLACEHOLDER_RE = /\$(?:\{[#!]?)?PHASE_(NUMBER|DIR|REQ_IDS)\b/;
 
+/** Refusal of a retired spelling: names the variable it found and the one to use instead. */
+class LegacyContextPlaceholderError extends Error {
+  readonly retired: string;
+  readonly replacement: string;
+  constructor(suffix: string) {
+    super(`command-exit-zero predicate no longer accepts $PHASE_${suffix} (including braced and parameter-expansion forms); use "$GSD_GATE_PHASE_${suffix}" (phase context is passed as environment data)`);
+    this.name = 'LegacyContextPlaceholderError';
+    this.retired = `PHASE_${suffix}`;
+    this.replacement = `GSD_GATE_PHASE_${suffix}`;
+  }
+}
+
 /**
  * `prefix` + `text` capped at COMMAND_MAX_OUTPUT_CHARS in total, keeping the TAIL (errors land last;
  * ADR-2008) or the HEAD (a command's program name). `capCodeUnits` owns the surrogate-safe cut: the
@@ -122,9 +134,7 @@ function evaluateCommandExitZero(
 
   const legacyPlaceholder = LEGACY_CONTEXT_PLACEHOLDER_RE.exec(command);
   if (legacyPlaceholder) {
-    throw new Error(
-      `command-exit-zero predicate no longer accepts $PHASE_${legacyPlaceholder[1]} (including braced and parameter-expansion forms); use "$GSD_GATE_PHASE_${legacyPlaceholder[1]}" (phase context is passed as environment data)`,
-    );
+    throw new LegacyContextPlaceholderError(legacyPlaceholder[1]);
   }
 
   // Only the capability-authored command is shell code. Context reaches the child
@@ -291,6 +301,7 @@ function evaluatePredicate(predicate: unknown, context: unknown, deps: unknown):
 
 export = {
   LEGACY_CONTEXT_PLACEHOLDER_RE,
+  LegacyContextPlaceholderError,
   evaluatePredicate,
   evaluateCommandExitZero,
   COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS,

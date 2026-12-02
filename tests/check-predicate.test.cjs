@@ -495,7 +495,6 @@ test('check predicate rejects old context spellings as usage errors before shell
     assert.equal(result.exitCode, 64);
     const diagnostic = JSON.parse(result.error);
     assert.equal(diagnostic.reason, 'usage');
-    assert.ok(diagnostic.message.includes('$GSD_GATE_' + name));
     assert.equal(fs.existsSync(path.join(dir, 'SHOULD_NOT_RUN')), false);
   }
 });

@@ -22,6 +22,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   LEGACY_CONTEXT_PLACEHOLDER_RE,
+  LegacyContextPlaceholderError,
   evaluatePredicate,
   COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS,
   COMMAND_MAX_OUTPUT_CHARS,
@@ -236,8 +237,8 @@ describe('evaluatePredicate — phase context environment', () => {
               { runBoundedShell: shell.run },
             ),
             (err) => {
-              assert.ok(err.message.includes('$' + name + ' (including braced'));
-              assert.ok(err.message.includes('$GSD_GATE_' + name));
+              assert.ok(err instanceof LegacyContextPlaceholderError);
+              assert.deepEqual({ retired: err.retired, replacement: err.replacement }, { retired: name, replacement: 'GSD_GATE_' + name });
               return true;
             },
           );
