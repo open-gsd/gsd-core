@@ -5073,7 +5073,8 @@ function scanBashByGrammar(command) {
 // (the 'unsplit' reading) and judges the #4432 read-only line under that reading.
 // It runs once without bash's subscript joins and, only when that pass saw where a
 // join could start, once more with them, both on one budget of its own the size
-// the plain scans get (`budget` and `separatorBudget` are for tests). Its verdict:
+// the plain scans get (`budget` and `separatorBudget` are for tests). Each pass that
+// met a span ends with the grammar scan (#5267), as a reading does. Its verdict:
 //   - a stack overflow or a spent budget is `command-too-complex` (an overflow in
 //     the spawn scan is thrown, as from scanDebuggerSpawn);
 //   - any other error is a scan error: null, and furtherThrew set, so main gives
@@ -5103,10 +5104,14 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     for (const joins of [false, true]) {
       if (joins && !joinCandidate) break;
       subscriptJoins = joins;
+      spanSeen = false;
       const hit = attempt(() => findSecretRead(command, 0)) || attempt(() => findSecretReadUnderOtherReadings(command));
       if (hit !== null) return hit;
       const spawn = attempt(() => findDebuggerCliSpawnEitherWay(command));
       if (spawn !== null) return { code: 'debugger-cli-spawn', text: spawn };
+      const grammar = attempt(() => scanBashByGrammar(command));
+      if (grammar !== null) return grammar;
+      budgetHeld = true; // scanBashByGrammar lets it go
     }
     return null;
   } catch (e) {
