@@ -178,8 +178,8 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.equal(refOf(dir, 'refs/gsd/pr-built/strict/release-1/feature'), git(dir, 'rev-parse', 'feature'));
   });
 
-  // A merged -pr reset to the target holds no built tip; the build is dropped with its WARNING.
-  test('merged -pr reset to the target after a promoted round: the next build is dropped', () => {
+  // A merged -pr reset to the target holds no built tip; the marker stays at the promoted tip.
+  test('merged -pr reset to the target after a promoted round: the marker stays at the promoted tip', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
