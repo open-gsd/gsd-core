@@ -10,21 +10,13 @@ const { test, describe, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { git, w } = require('./helpers/gate-tdd-git.cjs');
 const { SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
-
-function git(dir, ...args) {
-  return execFileSync(
-    'git',
-    ['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-    { cwd: dir, env: isolatedEnv({ home: dir }), encoding: 'utf-8', stdio: 'pipe', timeout: GIT_TIMEOUT_MS, windowsHide: true },
-  ).trim();
-}
 
 const posixOnly = { skip: process.platform === 'win32' };
 const PHASE = '.planning/phases/01-x';
@@ -33,11 +25,6 @@ const sha = (c) => c.repeat(40);
 const sealOf = (red, green) => JSON.stringify({ plans: { '01-01': { red, green } } });
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
-
-function w(dir, rel, content) {
-  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-  fs.writeFileSync(path.join(dir, rel), content);
-}
 
 // One TDD plan on main, then one commit per subject on `feature`; a `summary: false` fixture has no SUMMARY.
 function fixture(subjects, { summary = true } = {}) {
