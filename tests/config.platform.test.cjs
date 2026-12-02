@@ -87,6 +87,9 @@ const { defaultsStoreHome } = require('./helpers/defaults-store.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
+// A child script's way to the context `cmdConfigSaveDefaults` takes (#6897).
+const LOAD_CONTEXT_STUB = `const { stubProjectContext } = require(${JSON.stringify(require.resolve('./helpers/project-context-stub.cjs'))});`;
+
 function readConfig(tmpDir) {
   const configPath = path.join(tmpDir, '.planning', 'config.json');
   return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
@@ -704,10 +707,11 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     'const { execFileSync } = require("node:child_process");',
     'const config = require(process.argv[1]);',
     'const gsdHome = process.argv[2];',
+    LOAD_CONTEXT_STUB,
     'const planted = path.join(gsdHome, ".gsd", "defaults.json") + ".tmp-" + process.pid;',
     'if (process.argv[3] === "fifo") execFileSync("mkfifo", [planted]);',
     'else fs.symlinkSync(process.argv[4], planted);',
-    'config.cmdConfigSaveDefaults(gsdHome, process.argv[5], false);',
+    'config.cmdConfigSaveDefaults(stubProjectContext(gsdHome), process.argv[5], false);',
   ].join('\n');
 
   function saveWithPlanted(gsdHome, kind, victim = '') {
@@ -742,6 +746,7 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     'const fs = require("node:fs");',
     'const config = require(process.argv[1]);',
     'const gsdHome = process.argv[2];',
+    LOAD_CONTEXT_STUB,
     'if (process.argv[3] === "stat-fails") {',
     '  const store = fs.realpathSync(require("node:path").join(gsdHome, ".gsd", "defaults.json"));',
     '  const statSync = fs.statSync;',
@@ -751,7 +756,7 @@ describe('#5681: the defaults store is read bounded and replaced through an excl
     '  };',
     '}',
     'process.umask(0o022);',
-    'config.cmdConfigSaveDefaults(gsdHome, process.argv[4], false);',
+    'config.cmdConfigSaveDefaults(stubProjectContext(gsdHome), process.argv[4], false);',
   ].join('\n');
 
   for (const [label, kind] of [['a save keeps the store file mode', 'plain'],
@@ -796,13 +801,14 @@ describe('#5681: config-save-defaults names the live process that holds the lock
   const CLI_EXIT_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'cli-exit.cjs');
   const HELD_LOCK_SCRIPT = [
     'const [configPath, migrationsPath, cliExitPath, gsdHome, settings] = process.argv.slice(1);',
+    LOAD_CONTEXT_STUB,
     'const installerMigrations = require(migrationsPath);',
     'const realAcquire = installerMigrations.acquireInstallMigrationLock;',
     'installerMigrations.acquireInstallMigrationLock = (dir) => realAcquire(dir, { timeoutMs: 0 });',
     'const cliExit = require(cliExitPath);',
     'cliExit.setJsonErrorMode(true);',
     'try {',
-    '  require(configPath).cmdConfigSaveDefaults(gsdHome, settings, false);',
+    '  require(configPath).cmdConfigSaveDefaults(stubProjectContext(gsdHome), settings, false);',
     '} catch (err) {',
     '  if (!(err instanceof cliExit.ExitError)) throw err;',
     '  process.exitCode = 1;',

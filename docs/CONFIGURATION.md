@@ -2098,9 +2098,9 @@ When `/gsd-new-project` creates a new `config.json`, it reads global defaults an
 The global file is the lowest file layer of the precedence ladder, and it merges **per key** ([#4071](https://github.com/open-gsd/gsd-core/issues/4071)):
 
 - **In a directory with no `.planning/` at all**, `$GSD_HOME/.gsd/defaults.json` is the active
-  configuration — model resolution reads it directly. A setting with a legacy flat spelling
-  (`research` for `workflow.research`, `commit_docs` for `planning.commit_docs`) is read under
-  either spelling there, flat first, as in a project config (#5681).
+  configuration — model resolution reads it directly. `commit_docs` and the workflow
+  toggles in the loader's fixed list (`research` for `workflow.research`) are read under either
+  spelling there, flat first (#5681).
 - **In a real project (`.planning/config.json` present, even if empty)**, each key the global file
   sets is honored unless the project config sets that key itself. A key the project sets wins on
   collision; an object such as `effort` or `model_overrides` merges field by field; a project

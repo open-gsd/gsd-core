@@ -939,12 +939,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   // #5681: merge the chosen settings into the global defaults store. One JSON
   // positional, no flags — the settings workflow is the only caller.
-  function routeConfigSaveDefaults({ args, cwd, raw }) {
+  function routeConfigSaveDefaults({ args, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('config-save-defaults'), error);
     if (args[1] === undefined) {
       error('Usage: config-save-defaults <settings-json>', ERROR_REASON.USAGE);
     }
-    config.cmdConfigSaveDefaults(cwd, args[1], raw);
+    config.cmdConfigSaveDefaults(ctx, args[1], raw);
   }
 
   function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {

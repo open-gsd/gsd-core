@@ -4432,7 +4432,7 @@ function defaultsHome(t, defaults, { inProcess = false } = {}) {
     run: (args, cwd = gsdHome) => runGsdTools(['--json-errors', 'config-save-defaults', ...args], cwd, env),
     save: (settings, cwd = gsdHome) => runGsdTools(['--json-errors', 'config-save-defaults', JSON.stringify(settings)], cwd, env),
     /** config-save-defaults in-process, through runQuietlyJson (needs `inProcess`). */
-    saveInProcess: (settings) => runQuietlyJson(() => configLib.cmdConfigSaveDefaults(gsdHome, JSON.stringify(settings), false)),
+    saveInProcess: (settings) => runQuietlyJson(() => configLib.cmdConfigSaveDefaults(stubProjectContext(gsdHome), JSON.stringify(settings), false)),
   };
 }
 
@@ -5184,13 +5184,13 @@ describe('#5681: a save removes the other spelling of every spelling twin', () =
       return realRename.apply(this, arguments);
     });
 
-    const saved = await runQuietly(() => configLib.cmdConfigSaveDefaults(gsdHome, JSON.stringify({ mode: 'yolo' }), true));
+    const saved = await runQuietly(() => configLib.cmdConfigSaveDefaults(stubProjectContext(gsdHome), JSON.stringify({ mode: 'yolo' }), true));
     assert.ok(saved.ok, saved.err);
     assert.deepStrictEqual(heldAtWrite, [true], 'the store must be written while the lock is held');
     assert.ok(!fs.existsSync(lockPath), 'the lock must be released after a save');
 
     fs.writeFileSync(path.join(gsdHome, '.gsd', 'defaults.json'), '{"mode":');
-    const refused = await runQuietly(() => configLib.cmdConfigSaveDefaults(gsdHome, JSON.stringify({ mode: 'yolo' }), true));
+    const refused = await runQuietly(() => configLib.cmdConfigSaveDefaults(stubProjectContext(gsdHome), JSON.stringify({ mode: 'yolo' }), true));
     assert.strictEqual(refused.ok, false);
     assert.ok(!fs.existsSync(lockPath), 'the lock must be released when the save is refused');
   });

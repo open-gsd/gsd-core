@@ -958,7 +958,9 @@ function mergeIntoGlobalDefaults(base: Record<string, unknown>, patch: Record<st
  * A symlinked store is written through, so the link survives; a dangling link
  * is refused. The read-modify-write holds the installer's lock on `.gsd/`.
  */
-function cmdConfigSaveDefaults(cwd: string, settingsJson: string | undefined, raw: boolean): void {
+function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdConfigSaveDefaults');
+  const cwd = ctx.projectRoot;
   let settings: unknown;
   try {
     settings = JSON.parse(settingsJson ?? '');
