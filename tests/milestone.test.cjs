@@ -2508,7 +2508,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
       const planPath = path.join(plansDir, 'PLAN-01.md');
       fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01]\n---\n');
       const result = runExtractedExecutorBash(tmpDir, {
-        PHASE: '05', PHASE_DIR: dir, PLAN: '01', PLAN_PATH: '',
+        PHASE: '05', PHASE_DIR: path.relative(tmpDir, dir).split(path.sep).join('/'), PLAN: '01', PLAN_PATH: '',
         REQ_IDS: 'ONLY1-01', CDPATH: `.:${dir}`,
       }, `gsd_run() {
         case "$2" in
