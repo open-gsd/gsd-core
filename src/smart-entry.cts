@@ -75,6 +75,7 @@ const { warnUnusableInput, UNUSABLE_REASON } = unusableInput;
 // #5118: the verification-status owner's frontmatter-only report check.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { findVerificationStatusError } = verificationMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -300,7 +301,8 @@ interface GitSignals {
 }
 
 /** Read-only git signals. Any git error is swallowed → "no git signal". */
-function readGitSignals(cwd: string): GitSignals {
+function readGitSignals(ctx: ProjectContext): GitSignals {
+  const cwd = ctx.projectRoot;
   const run = (args: string[]): string => {
     try {
       return execFileSync('git', args, {
@@ -350,11 +352,12 @@ function phaseTokenFromState(raw: string | null, context?: PhaseDirectoryContext
  * blocked, failed, or fail. Scoped to STATE.md's current phase so a leftover or
  * newer phase tree cannot skew routing. Returns true only on a clear positive signal.
  */
-function detectVerifyFailed(cwd: string, currentPhaseRaw: string | null): boolean {
-  const phasesDir = path.join(planningPaths(cwd).phases);
+function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null): boolean {
+  const cwd = ctx.projectRoot;
+  const phasesDir = path.join(planningPaths(ctx).phases);
   // #4304: both the directory admission scan and the later selector must read
   // the same current-checkout grammar. Bracket is the only opt-in widening.
-  const convention = resolvePhaseIdConvention(cwd) === 'bracket' ? 'bracket' : undefined;
+  const convention = resolvePhaseIdConvention(ctx) === 'bracket' ? 'bracket' : undefined;
   const directoryContext = phaseDirectoryOptions(cwd);
   let entries: string[] = [];
   try {
@@ -441,12 +444,14 @@ function readStateFile(statePath: string): {
   return { fm, body };
 }
 
-/** Collect the full signal set from disk for `cwd`. Exported for unit tests. */
-export function detectSignals(cwd: string, now: () => number = Date.now): SmartEntrySignals {
-  const paths = planningPaths(cwd);
+/** Collect the full signal set from disk for the context's project root. Exported for unit tests. */
+export function detectSignals(ctx: ProjectContext, now: () => number = Date.now): SmartEntrySignals {
+  requireProjectContext(ctx, 'detectSignals');
+  const cwd = ctx.projectRoot;
+  const paths = planningPaths(ctx);
   const hasPlanning = fs.existsSync(paths.planning);
   const hasRoadmap = fs.existsSync(paths.roadmap);
-  const git = readGitSignals(cwd);
+  const git = readGitSignals(ctx);
   // #6431: `/gsd-pause-work` never writes `paused_at`; what it writes is a handoff file in the ROOT `.planning/` (whatever scope
   // the human-readable `.continue-here.md` lands in, and under a workstream too), and `/gsd-resume-work` consumes it. A handoff
   // IS the recorded pause, so it classifies as paused alongside the STATE.md field, and a resume routes forward again.
@@ -549,7 +554,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
   // STATUS: marker on the current phase's summary/verify artifact.
   const verifyFailed =
     /\bverify-fail(ed)?|verification-fail|uat-fail\b/i.test(statusRaw || '') ||
-    detectVerifyFailed(cwd, currentPhaseRaw);
+    detectVerifyFailed(ctx, currentPhaseRaw);
 
   // #2427: derive global phase counts from ROADMAP.md's Progress table. These
   // are preferred over STATE.md's cached milestone-scoped `total_phases` (which
@@ -568,7 +573,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
       // #5228: the ordered phase list of the current milestone, from the same
       // scan the milestone-scoped commands use.
       milestonePhases = [
-        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, cwd), resolvePhaseIdConvention(cwd)),
+        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, cwd), resolvePhaseIdConvention(ctx)),
       ].sort(comparePhaseNum);
     } catch {
       /* ROADMAP.md unreadable — leave null; isComplete falls back to legacy. */
@@ -868,8 +873,10 @@ function progressLine(tail: string, s: SmartEntrySignals): string {
  * writes. Exported for direct unit testing and reuse. The clock seam drives
  * staleness detection inside detectSignals.
  */
-export function classifyProject(cwd: string, now: () => number = Date.now): SmartEntryResult {
-  const signals = detectSignals(cwd, now);
+export function classifyProject(ctx: ProjectContext, now: () => number = Date.now): SmartEntryResult {
+  requireProjectContext(ctx, 'classifyProject');
+  const cwd = ctx.projectRoot;
+  const signals = detectSignals(ctx, now);
   const situation = classify(signals);
   const actions = actionsFor(situation, signals, resolveRuntime(cwd));
   const recommended = actions.find((a) => a.recommended)?.id ?? 'progress';
@@ -883,9 +890,11 @@ export function classifyProject(cwd: string, now: () => number = Date.now): Smar
  * (returns `no-project`); other internal failures surface a typed error via
  * `output()` so the workflow can fall back to `/gsd:progress`.
  */
-export function runSmartEntry(cwd: string, args: string[], raw: boolean): void {
+export function runSmartEntry(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'runSmartEntry');
+  const cwd = ctx.projectRoot;
   const json = args.includes('--json');
-  const result = classifyProject(cwd);
+  const result = classifyProject(ctx);
   if (json) {
     output(result, raw, undefined);
     return;
