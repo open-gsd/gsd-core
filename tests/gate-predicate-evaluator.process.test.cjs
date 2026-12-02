@@ -13,7 +13,7 @@ const { buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs')
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { oracleLines, runShellText } = require('./helpers/oracle-shell.cjs');
 const { evaluatePredicate, INTERPOLATION_VAR_NAMES } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
-const { spell, ALLOWED, PAIRS, CONSERVATIVE } = require('./helpers/gate-placeholder-rows.cjs');
+const { spell, ALLOWED, PAIRS } = require('./helpers/gate-placeholder-rows.cjs');
 
 // One directory for the whole file, removed once; each test makes its own subdirectory (a unique `name`) to run its gate in.
 const sandbox = createTempDir();
@@ -33,7 +33,7 @@ describe('the placeholder check against the real shell', () => {
   const SPLITS = {
     [PAIRS[0].refused]: { name: 'GSD_PHASE_REQ_IDS', value: 'R-1 R-2', probe: String.raw`for id in $GSD_PHASE_REQ_IDS; do echo "[$id]"; done`, pieces: ['[R-1]', '[R-2]', ''] },
     [PAIRS[1].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`sh -c 'printf "%s\n" $GSD_PHASE_DIR'`, rewriteProbe: String.raw`sh -c 'printf "%s\n" "$GSD_PHASE_DIR"'`, pieces: ['a', 'b', ''] },
-    [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: String.raw`d="${'$'}{GSD_PHASE_DIR}"; printf '%s\0' "$d" | xargs -0 printf '%s\n'`, pieces: ['a', 'b', ''] },
+    [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: String.raw`printf '%s\n' "${'$'}{GSD_PHASE_DIR}"`, pieces: ['a', 'b', ''] },
   };
   test('the real shell splits the hostile value in each docs spelling that reads it as words, and in none of the rewrites', () => {
     for (const { refused } of PAIRS.filter((pair) => pair.hazard === 'words')) {
@@ -61,30 +61,6 @@ describe('the placeholder check against the real shell', () => {
       for (const { refused, rewrite } of PAIRS.filter((pair) => pair.hazard === 'code')) {
         assert.equal(ran(refused), true, `positive control: the shell runs the value in ${refused}`);
         assert.equal(ran(rewrite), false, rewrite);
-      }
-    });
-  });
-  describe('a conservative refusal is documented with its rewrite', () => {
-    // The phase directory is `a b` in three states. The exit status of a spelling depends on the state, so equal
-    // statuses for the refused text and its rewrite show that the shell reads both the same way.
-    const STATES = [
-      (phaseDir) => fs.mkdirSync(phaseDir),
-      (phaseDir) => { fs.mkdirSync(phaseDir); fs.writeFileSync(path.join(phaseDir, 'f'), ''); },
-      () => {},
-    ];
-    test('the evaluator refuses each, a real shell runs it with the status of its rewrite', () => {
-      const dir = subdir('conservative');
-      const env = isolatedEnv({ home: dir, override: { GSD_PHASE_DIR: 'a b' } });
-      const status = (command, state) => {
-        cleanup(path.join(dir, 'a b'));
-        state(path.join(dir, 'a b'));
-        return runShellText(command, { interpreter: 'sh', env, cwd: dir }).exitCode;
-      };
-      for (const { refused, rewrite } of CONSERVATIVE) {
-        assert.throws(() => run(refused), REFUSAL, refused);
-        const statuses = STATES.map((state) => status(refused, state));
-        assert.deepEqual(statuses, STATES.map((state) => status(rewrite, state)), refused);
-        assert.ok(new Set(statuses).size > 1, `positive control: the status of ${refused} depends on the directory`);
       }
     });
   });
@@ -124,8 +100,8 @@ describe('a consumer that re-parses its argument never runs the phase directory 
     ['bash -c', 'bash -c "test -e @/BLOCKER"', 'bash -c \'test -n "$1"\' bash "@"'],
     // An EXIT trap's status never changes the shell's, so the supported trap bodies write TRAPPED when they read the value.
     ['trap', 'trap "test -e @/BLOCKER" EXIT', 'd="@"; trap \'test -n "$d" && touch TRAPPED\' EXIT'],
-    // `xargs -I{}` pastes each input line into the script text; `-0` with a later argument hands it over as data.
-    ['xargs sh -c', 'echo "@" | xargs -I{} sh -c "test -e {}/BLOCKER"', 'd="@"; printf "%s\\0" "$d" | xargs -0 sh -c \'test -n "$1"\' sh'],
+    // `xargs -I{}` pastes each input line into the script text; a text with a variable holds no pipe, so the supported spelling passes the value as an argument.
+    ['xargs sh -c', 'echo "@" | xargs -I{} sh -c "test -e {}/BLOCKER"', 'sh -c \'test -n "$1"\' sh "@"'],
     ['find -exec sh -c', 'find . -maxdepth 0 -exec sh -c "test -e @/BLOCKER" \\;', 'd="@"; find . -maxdepth 0 -exec sh -c \'test -n "$1"\' sh "$d" \\;'],
   ];
   const spell = (template) => template.replaceAll('@', '${GSD_PHASE_DIR}');

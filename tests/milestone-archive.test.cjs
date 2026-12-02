@@ -1454,7 +1454,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   after(() => disposeGateProject(project));
 
   test('G1 blocking predicate exit 3 refuses with typed reason and mutates nothing', () => {
-    writeGateCap(home, { command: 'test "${GSD_PHASE_NUMBER}" != 01 || { echo 2 open items >&2; exit 3; }' });
+    writeGateCap(home, { command: 'if test "${GSD_PHASE_NUMBER}" = 01; then echo 2 open items >&2; exit 3; fi' });
     const before = snapshot();
     const err = refusal(complete());
     assert.deepEqual(err.blocked.map(typed), [{ cap_id: 'open-work', phase: '01', reason: 'predicate_blocked', details: EXIT3 }]);

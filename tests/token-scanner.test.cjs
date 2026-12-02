@@ -197,12 +197,12 @@ describe('firstUnprovenMarker', () => {
       'd="@"', 'A=1 B="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
       // An argument of a data command, behind the reserved words that start a command.
       'test -d "@"', '[ "@" = x ]', '[ -n "@" ]', 'echo "@"', 'printf "%s" "@"', 'cat "@"', 'ls -A "@"', 'grep -q x "@"', 'cd "@" && ls', 'FOO=1 echo "@"',
-      'if test -d "@"; then echo y; fi', '! test -d "@"', 'while test -d "@"; do :; done', '{ echo "@"; }', 'test -d "@" -a -c "@"',
+      'if test -d "@"; then echo y; fi', '! test -d "@"', 'while test -d "@"; do :; done', 'test -d "@" -a -c "@"',
       // An argument after the script of a script runner.
       'find "@" -maxdepth 0 -type d', 'find -L "@" -maxdepth 0', 'touch "@/ok"', 'exec python3 -I check.py "@"', 'exec python3 -I -B check.py "@"',
       'node checks/pre-ship.js "@"', 'python3 check.py "@"', 'sh check.sh "@"', "sh -c 'test -d \"$1\"' sh \"@\"", 'bash -c "x" a "@"', 'sh -c "" "@"',
-      // The command that carries the marker feeds no pipe or process substitution; a pipe elsewhere in the text is fine.
-      'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x | sh', 'echo x | cat; echo "@"', 'cat <(true) "@"', 'echo "@" || true',
+      // `;`, `&&`, `||`, a newline, a redirection and a `case` pattern end hand a word to no command.
+      'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'case x in a) echo "@";; esac',
       // The marker in a copy, then single-quoted text that reads the copy.
       "d=\"@\"; eval 'echo \"$d\"'", "d=\"@\"; trap 'echo \"$d\"' EXIT",
     ]) assert.equal(first(ok), undefined, ok);
@@ -222,9 +222,12 @@ describe('firstUnprovenMarker', () => {
       'env A=1 echo "@"', 'timeout 5 echo "@"', 'command echo "@"', 'nice -n 5 echo "@"', 'sudo echo "@"', 'time echo "@"',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', '(sh -c "@")', 'echo a 2>&1; eval "@"',
-      // The command that carries the marker feeds a pipe or a process substitution: the reader is never judged, so no consumer list exists.
+      // A text that holds a marker holds no pipe, group or substitution: the reader is never judged, so no consumer list exists.
       'echo "@" | sh', 'echo "@" | cat', 'echo "@" | (sh)', 'echo "@" |& sh', 'echo "@" | xargs -0 ls', 'printf "%s\\0" "@" | xargs -0 -I{} sh -c "test -e {}"',
       'source <(echo "@")', 'diff <(echo "@") f', 'echo "@" > >(sh)', 'echo "@" <(true) | sh', 'test -d "@" && echo "@" | wc -c',
+      'echo "@"; echo x | sh', 'echo x | cat; echo "@"', 'cat <(true) "@"', '{ echo "@"; }',
+      // The three forms of round 15, and the groups that carried a marker across `)`, `;` and a newline.
+      'echo "@" $(true) | sh', 'echo "@" \\>| sh', '(echo "@") | sh', '{ echo "@"; } | sh', 'if true; then echo "@"; fi | sh', 'for x in a; do echo "@"; done | sh', 'echo "@" `true` | sh',
       // A quoted or escaped `>` is a literal word, not a redirection that would excuse the next word.
       "eval '>' \"@\"", 'eval \\> "@"', "ssh host '>' \"@\"", 'eval ">" "@"', "xargs '<' \"@\"", 'test <(true) -v "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
@@ -262,13 +265,35 @@ describe('firstUnprovenMarker', () => {
   });
   test('the refusal names the first marker after the construct, not an earlier proven one', () => {
     const marker = /\$\{?(A|B)\b/;
-    assert.equal(firstUnprovenMarker('echo "${A}" $(echo "${B}")', marker), 'B');
+    assert.equal(firstUnprovenMarker('echo "${A}" $(echo "${B}")', marker), 'A');
     assert.equal(firstUnprovenMarker('echo "${A}" "${B}" \'${A}\'', marker), 'A');
-    assert.equal(firstUnprovenMarker('echo "${A}" $(true)', marker), undefined);
+    assert.equal(firstUnprovenMarker('echo "${A}" $(true)', marker), 'A');
     // Two markers after one unread construct: the first one is named.
     assert.equal(firstUnprovenMarker('echo $(echo "${A}" "${B}")', marker), 'A');
     assert.equal(firstUnprovenMarker('# ${A} ${B}', marker), 'A');
     assert.equal(firstUnprovenMarker("cat <<'EOF'\n${A} ${B}\nEOF", marker), 'A');
+  });
+  // The refusal keeps no state: a form that hands a word on refuses the text wherever it stands, joined to the marker by any separator.
+  describe('property: a text with a marker and a refused form is refused, whatever the operator, the joint and the position', () => {
+    const OPS = ['|', '|&', '(', ')(', '$(', '`', '{', '}', '<<', "$'", '<(', '>(', '((', '$((', '\\>|', '2>|'];
+    const JOINTS = [';', ' && ', ' || ', '\n', ' & ', ' ; '];
+    const ORDERS = [(m, o, j) => [m, o].join(j), (m, o, j) => [o, m].join(j), (m, o, j) => [o, m, o].join(j), (m, o, j) => [m, 'echo x', o, 'echo y'].join(j)];
+    const holder = 'echo "@"';
+    const combos = fc.tuple(fc.constantFrom(...OPS), fc.constantFrom(...JOINTS), fc.constantFrom(...ORDERS));
+    test('refused with the operator, accepted with the operator replaced by a plain word', () => {
+      fc.assert(fc.property(combos, ([op, joint, order]) => {
+        const refused = order(holder, `echo a ${op} b`, joint);
+        assert.equal(first(refused), 'GSD_MARK', refused);
+        const accepted = order(holder, 'echo a b', joint);
+        assert.equal(first(accepted), undefined, accepted);
+      }), { numRuns: 300 });
+    });
+    test('the same text without a marker is never refused', () => {
+      fc.assert(fc.property(combos, ([op, joint, order]) => {
+        const text = order('echo x', `echo a ${op} b`, joint);
+        assert.equal(first(text), undefined, text);
+      }), { numRuns: 100 });
+    });
   });
   test('a ${...} closes at its brace: a quote after it opens a normal span', () => {
     assert.equal(first('echo "${x}" \'a\' "@"'), undefined);
