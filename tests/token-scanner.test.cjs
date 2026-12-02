@@ -228,6 +228,16 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
+  test('a double-quoted marker in a word of an interpreter, remote shell or assignment-prefixed eval is refused', () => {
+    for (const bad of [
+      'python3 -c "print(\'@\')"', 'python -c "@"', '/usr/bin/python3.12 -c "@"', 'node -e "@"', 'perl -e "@"', 'ruby -e "@"', 'php -r "@"', 'awk "@"', 'gawk "@"', 'su -c "@"', 'ssh host "@"',
+      'sudo -u root python3 -c "@"', 'mksh -c "echo @"', 'csh -c "echo @"', 'tcsh -c "echo @"',
+      'A+=x eval "@"', 'A[0]=x eval "@"', 'A[i]+=x eval "@"',
+    ]) {
+      assert.equal(first(bad), 'GSD_MARK', bad);
+    }
+    for (const ok of ['echo python3 "@"', 'grep node "@"', 'echo "@" | cat']) assert.equal(first(ok), undefined, ok);
+  });
   test('every wrapper word hides no consumer, whatever options and positional words follow it', () => {
     const wrappers = ['command', 'builtin', 'exec', 'nohup', 'nice', 'env', 'sudo', 'doas', 'time', 'timeout', 'stdbuf', 'ionice', 'setsid', 'flock', 'chrt', 'taskset', 'unbuffer', 'strace', 'nsenter', 'unshare', 'chroot', 'runuser', 'setarch', 'numactl', 'systemd-run', 'xvfb-run', 'watch', 'parallel'];
     for (const w of wrappers) {

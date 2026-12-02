@@ -168,7 +168,7 @@ function redirectionTracker(): (text: string, i: number) => boolean {
   };
 }
 
-const SHELL_WORD = /(?:^|\/)(?:ba|da|k|z|a)?sh$/;
+const SHELL_WORD = /(?:^|\/)(?:ba|da|k|mk|z|a|c|tc)?sh$/;
 const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 /**
  * The `-c` option of a shell, alone or grouped (`-ec`, `-ce`): one dash, then letters only, at least one of them `c`.
@@ -242,7 +242,8 @@ function shellCommands(text: string): string[][] {
 
 /** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^(?:\d*|&)[<>]/;
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** A prefix assignment: `A=x`, `A+=x`, `A[0]=x`. */
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 /** Words that start a command without being its command word: `if true; then eval ...`, `{ trap ...; }`, `! eval ...`. */
 const RESERVED_WORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '{', '!']);
 /**
@@ -253,7 +254,12 @@ const WRAPPER_WORDS = new Set([
   'command', 'builtin', 'exec', 'nohup', 'nice', 'env', 'sudo', 'doas', 'time', 'timeout', 'stdbuf', 'ionice', 'setsid', 'flock', 'chrt', 'taskset',
   'unbuffer', 'strace', 'ltrace', 'nsenter', 'unshare', 'chroot', 'runuser', 'setarch', 'numactl', 'systemd-run', 'xvfb-run', 'caffeinate', 'watch', 'parallel',
 ]);
-const isConsumerWord = (word: string): boolean => word === 'eval' || word === 'trap' || XARGS_WORD.test(word);
+/**
+ * The one rule for a word that introduces a command string: `eval`, `trap` and an interpreter or remote shell (`python3 -c`,
+ * `node -e`, `perl -e`, `awk`, `su -c`, `ssh host`) parse a word of their command again as code.
+ */
+const CODE_WORD = /^(?:eval|trap)$|(?:^|\/)(?:su|ssh|g?awk|mawk|python[0-9.]*|node|perl|ruby|php)$/;
+const isConsumerWord = (word: string): boolean => CODE_WORD.test(word) || XARGS_WORD.test(word);
 /**
  * The index of the command word of a command's words: the first word that is no redirection, no `NAME=value` and no reserved word.
  * Behind a wrapper word it is the first consumer word (`eval`, `trap`, `xargs`) of the rest, whatever stands between: a wrapper's
@@ -297,7 +303,7 @@ function isReparsedWord(head: string): boolean {
   const commands = shellCommands(head);
   const words = commands.flat();
   const commandWord = commands[0][commandWordIndex(commands[0])];
-  return commandWord === 'eval' || commandWord === 'trap' || scriptWordIndex(words) === words.length;
+  return CODE_WORD.test(commandWord) || scriptWordIndex(words) === words.length;
 }
 
 /**
