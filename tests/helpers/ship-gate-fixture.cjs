@@ -34,7 +34,7 @@ function buildGateProject() {
 }
 
 function restoreGateProject({ template, tmpDir, home }) {
-  for (const dir of [tmpDir, home]) for (const entry of fs.readdirSync(dir)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+  for (const dir of [tmpDir, home]) for (const entry of fs.readdirSync(dir)) cleanup(path.join(dir, entry));
   fs.cpSync(template, tmpDir, { recursive: true });
 }
 
@@ -57,7 +57,6 @@ function seedUnreadableAlphaWorkstream(cwd, phaseNames) {
   }
   return alphaPhases;
 }
-
 
 // A directory symlink; where the platform cannot create one the test is skipped and false returned.
 function symlinkDirOrSkip(t, target, linkPath) {
