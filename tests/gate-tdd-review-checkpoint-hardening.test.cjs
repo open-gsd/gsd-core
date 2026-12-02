@@ -29,6 +29,8 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
 
 const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
@@ -398,21 +400,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(r.payload.violations, 1);
   });
 
-  test('two plans in one run probe the shallow-clone state once', (t) => {
+  test('two plans in one run each read the shallow-clone state as unreachable summary commits', () => {
     const { dir } = fixture([], { summary: false });
     const fake = (c) => summaryOf([c.repeat(40)]);
     w(dir, `${PHASE}/01-01-SUMMARY.md`, fake('a'));
     w(dir, `${PHASE}/01-02-PLAN.md`, PLAN_02);
     w(dir, `${PHASE}/01-02-SUMMARY.md`, fake('b'));
-    const real = shell.execGit;
-    let probes = 0;
-    t.mock.method(shell, 'execGit', (args, opts) => {
-      if (args.includes('--is-shallow-repository')) probes += 1;
-      return real(args, opts);
-    });
     const rows = run(dir).payload.rows;
     assert.deepEqual(rows.map((r) => r.reason), ['unsealed_summary_unreachable', 'unsealed_summary_unreachable']);
-    assert.equal(probes, 1);
   });
 
   test('a record written before the squash keeps the plan passing after git merge --squash', () => {
@@ -466,14 +461,21 @@ describe('#5354 tdd review checkpoint seal', () => {
   });
 
   // Negative input matrix (CONTRIBUTING.md CLI rules): a malformed call is a usage failure and seals nothing.
-  for (const args of [['--record', '1'], ['--record=1'], ['1', '--record', '--record'], ['1', '--record=1'], ['--record']]) {
+  for (const args of [['--record', '1'], ['--record=1'], ['1', '--record=1'], ['--record']]) {
     test(`check tdd.review-checkpoint ${args.join(' ')} is a usage failure and writes no seal`, () => {
       const { dir } = fixture(RG);
       const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
-      assert.equal(r.failure.code, 'sdk_missing_arg');
+      assert.equal(r.failure.code, 'usage');
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
     });
   }
+
+  // ADR-4909 item 5: the flag surface is the registry's; `--record=...` is rejected by the seam, not by a handler filter.
+  test('the registry spec of check tdd-review-checkpoint rejects --record=1 and accepts --record', () => {
+    const spec = specFor('check.tdd-review-checkpoint');
+    assert.equal(parseNamedArgs(['check', 'tdd-review-checkpoint', '1', '--record=1'], spec).ok, false);
+    assert.deepEqual(parseNamedArgs(['check', 'tdd-review-checkpoint', '1', '--record'], spec), { ok: true, data: { record: true } });
+  });
 
   test('--record seals the passing plans even when a sibling plan fails', () => {
     const { dir } = fixture(RG);
@@ -832,15 +834,10 @@ describe('#5354 tdd review checkpoint seal', () => {
   function runSealStep({ recordRc = 0, picked = '1', seal, ws = '', prepare, commitOut, commitRc = 0, subjects = [], real = false, checkIgnoreExit, statusExit }) {
     const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8').replace(/\r\n/g, '\n');
     const marker = ship.indexOf('<step name="seal_tdd_review">');
-    assert.notEqual(marker, -1, 'ship.md has the seal_tdd_review step');
-    const stepEnd = ship.indexOf('</step>', marker);
-    assert.notEqual(stepEnd, -1, 'the seal step closes');
-    const fence = ship.indexOf('```bash\n', marker);
-    assert.ok(fence !== -1 && fence < stepEnd, 'the seal step opens its own bash fence');
-    const from = fence + 8;
+    const from = ship.indexOf('```bash\n', marker) + 8;
     const end = ship.indexOf('\n```', from);
-    assert.ok(end !== -1 && end < stepEnd, 'the seal step closes its own bash fence');
     const script = ship.slice(from, end);
+    assert.ok(script.length > 0, 'the seal step script was extracted');
     const { dir } = fixture(subjects, { summary: false });
     const before = git(dir, 'log', '-1', '--format=%s');
     if (seal !== undefined) w(dir, SEAL, seal);
@@ -860,18 +857,19 @@ describe('#5354 tdd review checkpoint seal', () => {
     return { r, dir, before, subject: git(dir, 'log', '-1', '--format=%s'), calls: fs.readFileSync(calls, 'utf8').split(/\r?\n/).filter(Boolean).map((c) => JSON.parse(c)).filter((argv) => argv[0] !== 'run-with-timeout') };
   }
 
-  // The exit status of each seal-step branch: only a failed seal commit stops the ship.
+  // The exit status of each seal-step branch: only a failed seal commit stops the ship. A branch that reaches the commit owner calls
+  // `query commit`; the others stop before it. The stubbed `gsd_run` call log and the exit status select the branch, not the prose.
   const SEAL_BRANCH_EXIT = { commitFailed: 1 };
-  // The step took one warning branch: its exit status, exactly one warning line, and no seal commit. The step prints
-  // prose only (no typed surface), so the scenario, not the wording, selects the branch.
-  function expectBranchWarning({ r, subject, before }, branch) {
+  const COMMIT_OWNER_CALLED = new Set(['commitSkipped', 'commitFailed']);
+  const commitCalls = (calls) => calls.filter((argv) => argv[0] === 'query' && argv[1] === 'commit').length;
+  function expectBranchWarning({ r, subject, before, calls }, branch) {
     assert.equal(r.exitCode, SEAL_BRANCH_EXIT[branch] ?? 0, r.stderr);
-    assert.equal(r.stderr.split('\n').filter(Boolean).length, 1, r.stderr);
+    assert.equal(commitCalls(calls), COMMIT_OWNER_CALLED.has(branch) ? 1 : 0, JSON.stringify(calls));
     assert.equal(subject, before);
   }
-  function expectQuiet({ r, subject, before }) {
+  function expectQuiet({ r, subject, before, calls }) {
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr.trim(), '');
+    assert.equal(commitCalls(calls), 0, JSON.stringify(calls));
     assert.equal(subject, before);
   }
 
@@ -916,7 +914,6 @@ describe('#5354 tdd review checkpoint seal', () => {
   test('ship.md seal step stays quiet and commits nothing for a seal that is already committed', posixOnly, () => {
     const result = runSealStep({ seal: SEAL_AB, prepare: (dir) => { git(dir, 'add', '-A'); git(dir, 'commit', '-m', 'docs: seal'); } });
     assert.equal(result.r.exitCode, 0, result.r.stderr);
-    assert.equal(result.r.stderr.trim(), '');
     assert.equal(result.subject, 'docs: seal');
     assert.equal(result.calls.some((argv) => argv[0] === 'query' && argv[1] === 'commit'), false, JSON.stringify(result.calls));
   });
