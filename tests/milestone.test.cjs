@@ -2464,6 +2464,25 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
   });
 
   for (const shell of ['bash', 'zsh']) {
+    test(`executor splits ready requirement IDs and preserves the caller's IFS under ${shell}`, (t) => {
+      const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+      if (shell === 'zsh' && skipIfNoZsh(t)) return;
+      writeRequirements(tmpDir, REQUIREMENTS);
+      const phaseDir = makePhaseDir(tmpDir);
+      const planPath = path.join(phaseDir, '05-05-01-PLAN.md');
+      fs.writeFileSync(planPath, '---\nplan: 01\nrequirements: [ONLY1-01, ONLY2-01]\n---\n');
+      fs.writeFileSync(path.join(phaseDir, '05-05-01-SUMMARY.md'), 'done\n');
+      const result = runExtractedExecutorBash(tmpDir, {
+        PHASE: '05-05', PHASE_DIR: phaseDir, PLAN: '01', PLAN_PATH: planPath,
+        REQ_IDS: 'ONLY1-01,ONLY2-01',
+      }, "IFS=$'\\n\\t'", shell, "[ \"$IFS\" = $'\\n\\t' ] && printf '\\nIFS_PRESERVED\\n'");
+      assertShellExit(result, result.stderr);
+      assert.match(result.stdout, /^IFS_PRESERVED$/m);
+      const requirements = readRequirements(tmpDir);
+      assert.ok(requirements.includes('- [x] **ONLY1-01**'));
+      assert.ok(requirements.includes('- [x] **ONLY2-01**'));
+    });
+
     test(`executor ready-ids forwards the active workstream to both calls under ${shell}`, (t) => {
       const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
       if (shell === 'zsh' && skipIfNoZsh(t)) return;
@@ -2846,7 +2865,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     assert.match(on.stdout, /NULLGLOB=on/);
   });
 
-  test('ready-ids gate restores caller SH_WORD_SPLIT under zsh (#4944)', (t) => {
+  test('ready-ids gate restores caller SH_WORD_SPLIT under zsh with KSH_ARRAYS (#4944)', (t) => {
     const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
     if (skipIfNoZsh(t)) return;
     writeRequirements(tmpDir, REQUIREMENTS);
@@ -2856,16 +2875,29 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     fs.writeFileSync(plan, '---\nplan: 1\nrequirements: [ONLY1-01, ONLY2-01]\n---\n');
     fs.writeFileSync(path.join(phaseDir, '05-01-SUMMARY.md'), 'done\n');
     const env = { PLAN_PATH: plan, PHASE_DIR: phaseDir, PHASE: '5', PLAN: '1', REQ_IDS: 'ONLY1-01 ONLY2-01' };
-    const probe = 'case "$options[shwordsplit]" in on) echo SPLIT=on;; *) echo SPLIT=off;; esac';
+    const probe = '[[ -o shwordsplit ]] && echo SPLIT=on || echo SPLIT=off';
     const off = runExtractedExecutorBash(tmpDir, env, '', 'zsh', probe);
     assertShellExit(off, off.stderr || off.stdout);
     assert.match(off.stdout, /SPLIT=off/);
-    const on = runExtractedExecutorBash(tmpDir, env, 'setopt SH_WORD_SPLIT', 'zsh', probe);
+    const on = runExtractedExecutorBash(tmpDir, env, 'setopt KSH_ARRAYS SH_WORD_SPLIT', 'zsh', probe);
     assertShellExit(on, on.stderr || on.stdout);
     assert.match(on.stdout, /SPLIT=on/);
     const content = readRequirements(tmpDir);
     assert.ok(content.includes('- [x] **ONLY1-01**'));
     assert.ok(content.includes('- [x] **ONLY2-01**'));
+  });
+
+  test('executor resolves a plan with an inline comment under zsh EXTENDED_GLOB (#4944)', (t) => {
+    const skipReason = skipUnless('bash', 'jq'); if (skipReason) return t.skip(skipReason);
+    if (skipIfNoZsh(t)) return;
+    const phaseDir = makePhaseDir(tmpDir);
+    const planPath = path.join(phaseDir, '05-05-01-PLAN.md');
+    fs.writeFileSync(planPath, '---\nplan: 01 # assigned plan\n---\n');
+    const result = runExtractedExecutorBash(tmpDir, {
+      PHASE: '05-05', PHASE_DIR: phaseDir, PLAN: '01', REQ_IDS: '',
+    }, 'setopt EXTENDED_GLOB', 'zsh');
+    assertShellExit(result, result.stderr);
+    assert.match(result.stdout, /RESOLVED_PLAN_PATH=.+05-05-01-PLAN\.md/);
   });
 
   test('ready-ids gate does not change zsh NO_RCS (#4944)', (t) => {

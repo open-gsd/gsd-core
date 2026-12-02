@@ -8,7 +8,7 @@ _nf=0; _ng=0; _ws=0; _fg=0
 if [ -n "${ZSH_VERSION:-}" ]; then
   [[ -o noglob ]] && _nf=1
   [[ -o nullglob ]] && _ng=1
-  case "$options[shwordsplit]" in on) _ws=1;; esac
+  if [[ -o shwordsplit ]]; then _ws=1; fi
 else
   case $- in *f*) _nf=1;; esac
   shopt -q nullglob 2>/dev/null && _ng=1
@@ -46,7 +46,7 @@ _fm() {
 }
 _mp() {
   _raw=$(_fm "$1" | sed -n 's/^plan:[[:space:]]*//p' | head -n 1 || true)
-  _fp=$(printf '%s' "${_raw%%#*}" | sed 's/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')
+  _fp=$(printf '%s' "${_raw%%\#*}" | sed 's/[[:space:]]*$//;s/^["'\'']//;s/["'\'']$//')
   [ -n "$_fp" ] || return 1
   [ "$_fp" = "${PLAN:-}" ] || [ "$_fp" = "$P" ] && return 0
   _v=$(_pad "$_fp") || return 1
@@ -94,6 +94,9 @@ if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:
   _ef=$(mktemp 2>/dev/null || mktemp -t gsd.XXXXXX 2>/dev/null || echo "/tmp/gsd.$$.$RANDOM")
   _ready_ws_name=${GSD_WS:-}
   _ready_ws_name=${_ready_ws_name##* }
+  # Split requirement lists on standard whitespace regardless of the caller's IFS.
+  _ready_ifs_set=${IFS+x}; _ready_ifs=${IFS-}
+  IFS=$' \t\n'
   # zsh set -f is NO_RCS, not noglob. Bracketed IDs need noglob on both shells.
   if [ -n "${ZSH_VERSION:-}" ]; then setopt SH_WORD_SPLIT; setopt noglob; else set -f; fi
   _ready_ids() {
@@ -119,7 +122,8 @@ if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:
     echo "WARN: No requirement IDs ready to mark complete for ${PLAN_PATH} (blocked or query failed)${_em:+: $_em}" >&2
   fi
   rm -f "$_ef"
-  unset _ready_ws_name
+  if [ "$_ready_ifs_set" = x ]; then IFS=$_ready_ifs; else unset IFS; fi
+  unset _ready_ws_name _ready_ifs_set _ready_ifs
   [ -n "${ZSH_VERSION:-}" ] && { [ "$_ws" = 1 ] || unsetopt SH_WORD_SPLIT; }
 fi
 _mc=${_mc:-0}
