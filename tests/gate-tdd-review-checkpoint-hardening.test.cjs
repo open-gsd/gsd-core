@@ -465,6 +465,16 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
   });
 
+  // Negative input matrix (CONTRIBUTING.md CLI rules): a malformed call is a usage failure and seals nothing.
+  for (const args of [['--record', '1'], ['--record=1'], ['1', '--record', '--record'], ['1', '--record=1'], ['--record']]) {
+    test(`check tdd.review-checkpoint ${args.join(' ')} is a usage failure and writes no seal`, () => {
+      const { dir } = fixture(RG);
+      const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
+      assert.equal(r.failure.code, 'sdk_missing_arg');
+      assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
+    });
+  }
+
   test('--record seals the passing plans even when a sibling plan fails', () => {
     const { dir } = fixture(RG);
     w(dir, `${PHASE}/01-02-PLAN.md`, PLAN_02);
