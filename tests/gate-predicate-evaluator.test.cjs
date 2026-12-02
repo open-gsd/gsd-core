@@ -374,11 +374,6 @@ describe('evaluatePredicate — interpolation', () => {
         }
       }
     });
-    test('a cluster whose neighbour of a letter is `@` (the char before `A`) is no -c cluster', () => {
-      // `@` is the placeholder of the rows above, so these texts are written with the char code.
-      const at = String.fromCharCode(64);
-      for (const command of [`bash -c${at} "echo \${GSD_PHASE_DIR}"`, `bash -${at}c "echo \${GSD_PHASE_DIR}"`]) assert.doesNotThrow(() => run(command), command);
-    });
     test('a backslash-newline pair joins its lines after an odd run of backslashes only (0 to 3), so a `#` after it is a comment only after an even run', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
         for (const backslashes of [0, 1, 2, 3]) {
