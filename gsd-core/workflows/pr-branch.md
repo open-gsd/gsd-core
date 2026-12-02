@@ -164,14 +164,14 @@ pr_merged() {
   LK_OK=1 _lk git merge-base --is-ancestor "$_sha" "$TARGET_SHA" 2>/dev/null && return 0
   LK_OK=1 _lkv _fork git merge-base "$_sha" "$TARGET_SHA" 2>/dev/null
   if [ -n "$_fork" ]; then
-    _lkv _n git diff --name-only "$_fork" "$_sha"
+    _lkv _n git -c diff.relative=false diff --name-only "$_fork" "$_sha"
     if [ -n "$_n" ]; then
       # A path list cut short by a failure or timeout proves nothing, so it is read to a file and its status checked first.
       _l=$(mktemp) || { LOOKUP_FAILED=1; return 1; }
-      if _lk git diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
+      if _lk git -c diff.relative=false diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
         # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
         _eq=1
-        while IFS= read -r -d '' _p; do LK_OK=1 _lk git --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
+        while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
         [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
       fi
       rm -f "$_l"

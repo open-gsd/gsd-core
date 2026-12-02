@@ -108,7 +108,7 @@ describe('#5469 pr-branch published marker (real git): keyed', () => {
   });
 
   // The -pr tip has the tree of its fork point and the target moved on: no changed path, so nothing is proven.
-  test('pr_merged: a -pr tip that changes no path is not a proof, even where xargs runs nothing on empty input (BSD)', () => {
+  test('pr_merged: a -pr tip that changes no path is not a proof', () => {
     const dir = repo();
     commitRound(dir, 1);
     git(dir, 'checkout', '-q', '-b', 'feature-pr', 'main');
@@ -117,8 +117,7 @@ describe('#5469 pr-branch published marker (real git): keyed', () => {
     write(dir, 'other.txt', 'x\n');
     commitAll(dir, 'chore: main moves on');
     git(dir, 'checkout', '-q', 'feature');
-    const bsdXargs = 'xargs() { local first; if IFS= read -r -d "" first; then { printf "%s\\0" "$first"; cat; } | command xargs "$@"; fi; }';
-    assert.equal(probePrMerged(dir, `gsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${bsdXargs}`), 'UNMERGED');
+    assert.equal(probePrMerged(dir), 'UNMERGED');
   });
 
   // A path git reads as magic pathspec syntax must be compared as a file name.

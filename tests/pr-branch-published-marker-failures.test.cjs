@@ -12,7 +12,8 @@ const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
-const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop } = require('./helpers/pr-branch-filter.cjs');
+const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir } = require('./helpers.cjs');
 const { git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
@@ -178,26 +179,22 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   });
 
   // A merged -pr reset to the target holds no built tip; the build is dropped with its WARNING.
-  // BSD xargs (macOS) exits 1, not 123, when the command exits 1: the content proof must not depend on its status.
-  const BSD_XARGS = 'xargs() { command xargs "$@"; local r=$?; [ $r = 123 ] && return 1; return $r; }\ngh() { return 1; }';
-  for (const [tool, prelude] of [['GNU xargs', 'gh() { return 1; }'], ['BSD xargs', BSD_XARGS]]) {
-    test(`merged -pr reset to the target after a promoted round: the next build is dropped with a WARNING naming the fix (${tool})`, () => {
-      const dir = repo();
-      commitRound(dir, 1);
-      assert.equal(publish(dir).status, 0);
-      const tip1 = git(dir, 'rev-parse', 'feature');
-      mergePr(dir);
-      commitRound(dir, 2, 'two.txt');
-      assert.equal(publish(dir).status, 0);
-      const pending = pendingOf(dir);
-      git(dir, 'branch', '-f', 'feature-pr', 'main');
-      commitRound(dir, 3, 'three.txt');
-      const r = publish(dir, 'main', { prelude });
-      assert.equal(r.status, 0, r.stderr);
-      assert.notEqual(pendingOf(dir), pending, 'the old pending build was dropped');
-      assert.equal(markerOf(dir), tip1);
-    });
-  }
+  test('merged -pr reset to the target after a promoted round: the next build is dropped with a WARNING naming the fix', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    const tip1 = git(dir, 'rev-parse', 'feature');
+    mergePr(dir);
+    commitRound(dir, 2, 'two.txt');
+    assert.equal(publish(dir).status, 0);
+    const pending = pendingOf(dir);
+    git(dir, 'branch', '-f', 'feature-pr', 'main');
+    commitRound(dir, 3, 'three.txt');
+    const r = publish(dir, 'main', { prelude: 'gh() { return 1; }' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.notEqual(pendingOf(dir), pending, 'the old pending build was dropped');
+    assert.equal(markerOf(dir), tip1);
+  });
 
   // A failed marker write warns. A ref named refs/gsd/pr-published blocks the marker path (a file where a directory is needed).
   test('a failed marker write warns that the next run replays commits', () => {
@@ -441,7 +438,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     write(dir, 'a.txt', 'a\n');
     commitAll(dir, 'feat: only a');
     git(dir, 'checkout', '-q', 'feature');
-    // The cut-short list holds a path the target matches (xargs 0) or one it lacks (xargs 123): either way the timeout is the verdict.
+    // The cut-short list holds a path the target matches (one the loop proves equal) or one it lacks (one it proves different): either way the timeout is the verdict.
     for (const cut of ['a.txt', 'b.txt']) {
       const stub = `gsd_run() { shift 3; case "$*" in *--name-only*-z*) printf '${cut}\\0'; return 124 ;; esac; "$@"; }`;
       assert.equal(probePrMerged(dir, `${stub}\ngh() { return 1; }`), 'UNMERGED FAILED', cut);
@@ -474,6 +471,24 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     const r = publish(dir, 'main', { arms: '*--is-ancestor*) return 124 ;;' });
     assert.equal(r.status, 1);
     assert.deepEqual(refsOf(dir), before);
+  });
+
+  // bad_bytes must refuse exactly what a strict UTF-8 decoder refuses, plus ASCII and C1 control characters.
+  // The byte pool holds the RFC 3629 range edges (E0 A0, ED 9F, F4 8F and the byte just outside each).
+  test('bad_bytes agrees with a strict UTF-8 decoder plus a control-character check (property)', () => {
+    const [fn] = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['bad_bytes() {']);
+    const edges = [0x1f, 0x20, 0x41, 0x7f, 0x80, 0x84, 0x85, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xed, 0xef, 0xf0, 0xf4, 0xf5, 0xff];
+    const bytes = fc.oneof(fc.constantFrom(...edges), fc.integer({ min: 1, max: 255 }));
+    const strict = new TextDecoder('utf-8', { fatal: true });
+    const refuses = (b) => {
+      try { return [...strict.decode(Buffer.from(b))].some((ch) => { const c = ch.codePointAt(0); return c < 32 || (c >= 127 && c < 160); }); } catch { return true; }
+    };
+    fc.assert(fc.property(fc.array(fc.array(bytes, { minLength: 1, maxLength: 6 }), { minLength: 20, maxLength: 60 }), (cases) => {
+      const script = `${fn}\nwhile IFS= read -r h; do x=$(printf "$h"; printf .); x=${'$'}{x%.}; if bad_bytes "$x"; then echo 1; else echo 0; fi; done < in.txt`;
+      const r = runSh(script, undefined, { 'in.txt': cases.map((c) => c.map((b) => `\\x${b.toString(16).padStart(2, '0')}`).join('')).join('\n') + '\n' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(splitLines(r.stdout).slice(0, cases.length), cases.map((c) => (refuses(c) ? '1' : '0')));
+    }), { numRuns: 15 });
   });
 
   // macOS: iconv UTF-8 to UTF-8 need not validate, and BSD od prints its own hex layout. The guard reads decimal bytes only.
