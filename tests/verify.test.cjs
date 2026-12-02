@@ -13,6 +13,7 @@ const { runHook } = require('./helpers/process-seam.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 /**
  * Bound for the grep/sed availability probes and region-extraction calls in
@@ -2989,7 +2990,7 @@ test('W018: warns when archived snapshot has no MILESTONES.md entry', () => {
     // No MILESTONES.md entry for v1.0
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w018 = result.warnings.find(w => w.code === 'W018');
   assert.ok(w018, 'W018 warning should be emitted');
@@ -3007,7 +3008,7 @@ test('no W018 when all snapshots have MILESTONES.md entries', () => {
     '.planning/MILESTONES.md': '# Milestones\n\n## v1.0 My App (Shipped: 2026-01-01)\n\n---\n\n',
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w018 = result.warnings.find(w => w.code === 'W018');
   assert.strictEqual(w018, undefined, 'no W018 when entries are present');
@@ -3022,7 +3023,7 @@ test('no W018 when milestones archive dir is empty', () => {
     // No snapshots in milestones/
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w018 = result.warnings.find(w => w.code === 'W018');
   assert.strictEqual(w018, undefined, 'no W018 with empty archive dir');
@@ -3037,7 +3038,7 @@ test('--backfill synthesizes missing MILESTONES.md entry from snapshot', () => {
     '.planning/milestones/v1.0-ROADMAP.md': '# Milestone v1.0 First Release\n',
   });
 
-  cmdValidateHealth(dir, { repair: true, backfill: true }, false);
+  cmdValidateHealth(stubProjectContext(dir), { repair: true, backfill: true }, false);
 
   const milestonesPath = path.join(dir, '.planning', 'MILESTONES.md');
   assert.ok(fs.existsSync(milestonesPath), 'MILESTONES.md should be created');
@@ -3063,7 +3064,7 @@ test('--backfill alone (without --repair) now synthesizes the missing MILESTONES
     '.planning/milestones/v1.0-ROADMAP.md': '# Milestone v1.0 First Release\n',
   });
 
-  cmdValidateHealth(dir, { repair: false, backfill: true }, false);
+  cmdValidateHealth(stubProjectContext(dir), { repair: false, backfill: true }, false);
 
   const milestonesPath = path.join(dir, '.planning', 'MILESTONES.md');
   assert.ok(fs.existsSync(milestonesPath), '--backfill alone should create MILESTONES.md');
@@ -3082,7 +3083,7 @@ test('--backfill alone does NOT apply an unrelated NONE-risk repair (createConfi
     '.planning/milestones/v1.0-ROADMAP.md': '# Milestone v1.0 First Release\n',
   });
 
-  cmdValidateHealth(dir, { repair: false, backfill: true }, false);
+  cmdValidateHealth(stubProjectContext(dir), { repair: false, backfill: true }, false);
 
   const configPath = path.join(dir, '.planning', 'config.json');
   assert.strictEqual(fs.existsSync(configPath), false, 'config.json must not be created by --backfill alone');
@@ -3106,7 +3107,7 @@ test('W021 (phase_id_convention mismatch) fires independently of W026 — same f
     '.planning/config.json': JSON.stringify({ phase_id_convention: 'milestone-prefixed' }),
   });
 
-  const result = cmdValidateHealth(dir, { repair: false }, false);
+  const result = cmdValidateHealth(stubProjectContext(dir), { repair: false }, false);
 
   const w021 = result.warnings.find(w => w.code === 'W021');
   assert.ok(w021, `expected W021 for phase 1-01 (implies v1.0) listed under v2.0: ${JSON.stringify(result.warnings)}`);

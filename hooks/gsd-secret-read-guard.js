@@ -59,7 +59,8 @@
 //   input redirect targets (`<`, `N<`) are always checked; the command word is
 //   located past wrapper prefixes AND their own options (`sudo -u U`,
 //   `env -i VAR=x`, `timeout -s KILL 5`, `nice -n 5`, `stdbuf -oL`, `exec`;
-//   see WRAPPERS, #5627); a closed set of
+//   see WRAPPERS, #5627) and inside an `env -S '…'` string, split by env's own
+//   rules (#5514); a closed set of
 //   NON-READING commands (test/[/ls/stat/rm/touch/echo/…) exempts that
 //   segment's operands — `[ -f .env ]` and `ls .env*` are existence checks
 //   GSD's own agents run — while `cp`/`mv`/`ln`/`git` are deliberately NOT
@@ -75,8 +76,9 @@
 //   A shell interpreter (bash/sh/zsh/dash/ksh/su) has its script scanned
 //   whether it arrives via `-c '…'`, a `<( )` file operand, a heredoc /
 //   here-string, or a pipe from a knowable `echo`/`printf` source
-//   (`echo cat .env | bash`); `eval` scans its joined operands; `source`/`.`
-//   scans a `<( )` operand; and `find … | xargs cat` infers the upstream
+//   (`echo cat .env | bash`) or a bare `cat` printing a heredoc / here-string
+//   (`cat <<'EOF' | bash`, `bash <(cat <<< 'cat .env')`, #6182); `eval` scans
+//   its joined operands; `source`/`.` scans a `<( )` operand; and `find … | xargs cat` infers the upstream
 //   segment's names as the sub-command's read operands.
 //
 // Dollar-quoting (#5255): a command holding `$'…'` or `$"…"`, a run of `$`
@@ -112,18 +114,50 @@
 //
 // Documented gaps (none are statically resolvable by a hook, and Claude
 // Code's own 2.1.259 Bash-side enforcement does not resolve them either):
-//   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`), shell globs
+//   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`, and a `${VAR}`
+//   inside an `env -S` string that is set, `Z=claude env -S '${Z} …'`,
+//   `P=.env env -S 'cat ${P}'`: the string is read with each `${VAR}` kept as
+//   written and with it empty, as env expands an unset name), shell globs
 //   (`cat .e*`), interpreter one-liners (`python -c "open('.env')"`), a piped
 //   script from a non-echo source (`cat gen.sh | bash`, `curl … | sh`), reads
 //   inside scripts the agent executes, and `glob: '*'` reaching a
-//   NON-gitignored `.env`, and a wrapper (or wrapper option taking a
-//   separate value) the WRAPPERS table does not list, or `env -S 'script'` (the split string is skipped as
-//   the option's value). Reached through the same gaps and allowed under
+//   NON-gitignored `.env`, a wrapper (or wrapper option taking a
+//   separate value) the WRAPPERS table does not list, and a plain command in
+//   an `env -S` string in the sub-command of `xargs`, a `find -exec` action or
+//   `watch -x` (`xargs env -S 'cat .env'`, `find . -exec env -S 'cat .env' \;`,
+//   `watch -x env -S 'cat .env'`), though the secret-read scan does read a
+//   shell script there (#6114; the debugger-spawn check reads none of these
+//   sub-commands, #6147); the sub-command's own words are still checked as
+//   operands. A shell reserved word before a command (`if`,
+//   `then`, `elif`, `else`,
+//   `while`, `until`, `do`, `!`, bash's `coproc`, zsh's `repeat N`,
+//   `nocorrect`, `noglob` and `-`) is taken as the command word, so the
+//   wrapper walk, a shell script, an `env -S` string and the debugger-spawn
+//   check behind it are not reached (`if true; then env -S 'cat .env'; fi`,
+//   `for i in 1; do env -S 'cat .env'; done`, `! env -S 'cat .env'`, which
+//   bash 5.2 and dash 0.5.12 run; `coproc env -S 'cat .env'`, which bash 5.2
+//   runs; `repeat 1 env -S 'cat .env'` and `noglob env -S 'cat .env'`, which
+//   zsh 5.9 runs; `if true; then sh -c 'cat .env'; fi`;
+//   `if true; then claude --agent gsd-debugger -p x; fi`); the command's own
+//   operands are still checked. `env -S`
+//   strings are
+//   split by GNU coreutils env's rules, and also by FreeBSD/macOS env's (a
+//   backslash before a blank is that blank) and uutils env's (a
+//   backslash-newline removed, a comment ended by a newline), and read as
+//   before #5514, skipped as the option's value; any reading's hit denies.
+//   Each reading applies one env's rules at every level, so a string that one
+//   env splits into a command running a different env (BSD env invoking a
+//   uutils env by path) is not read by the mix of the two.
+//   Reached through the same gaps and allowed under
 //   every reading, so the decoded-value check (#5255) does not cover them:
-//   a `${…}` default spelled with `$'…'` (`cat ${x:-$'.env'}`,
-//   `cat ${x-$'.e\x6ev'}`), since the text inside `${…}` is not scanned; a
-//   name joined to an expansion (`cat ${x:+a}$'.env'`, `cat .env${}`), the
-//   `$VAR` gap; a heredoc tag whose `${…}` holds a quoted `}`, which only
+//   a `${…}` form that is not a default (`${x/y/.env}`, `${x:0:1}.env`,
+//   `${x:-${y}.env}`, whose inner expansion is unknown), or a default another
+//   command produces (`${x:-$(echo .env)}`); a quoted default whose bare name is
+//   its own word (`"${x:-update .env docs}"`, also with text around the
+//   expansion) is denied as the unquoted one; a word with no whitespace of its
+//   own and more than 12 optional defaults (or past 2 MB of variants) is denied
+//   outright, one with whitespace (a script, a sentence) gets each default on
+//   its own, all and none past that; a heredoc tag whose `${…}` holds a quoted `}`, which only
 //   the bash and zsh readings read and only with a trigger
 //   (`: <<${x#'}'}<newline>${x#'}'}<newline>cat .env`); some arithmetic the
 //   scan reads differently from the shell, given here by example with the
@@ -135,9 +169,8 @@
 //   `echo $[ \] ' $(cat .env >&2) ' ]` (bash, zsh),
 //   `(( \( ' $(cat .env >&2) ' ))` (bash) and
 //   `(( \) ' $(cat .env >&2) ' ))` (bash, zsh);
-//   a `#` comment in a
-//   `$( )`, whose `(` or `)` the scan counts
-//   (`echo $(#)'<newline>); cat $'.env' #'`); and a `$` before a line
+//   a `#` comment in a span that opens `$((`, whose `)` the scan counts
+//   (`echo "$((echo a) # )<newline>cat .env)"`); and a `$` before a line
 //   continuation that opens a `$(` inside "…" or a heredoc body
 //   (`echo "$\<newline>(cat .env)"`). The tests
 //   pin each as allowed, and #5945 and #6132 track them with the further
@@ -147,7 +180,9 @@
 //   gated). Commands over 1 MiB are denied outright (`command-too-large`)
 //   rather than scanned partially or waved through, and so is a command
 //   whose scan overflows the stack or needs more than eight times that much
-//   work (`command-too-complex`). (#4639 adds one more, by design: the
+//   work (`command-too-complex`), and one with an `env -S` string nested
+//   more than MAX_NESTING_DEPTH deep (`split-string-too-deep`), whose command
+//   is not read. (#4639 adds one more, by design: the
 //   value of `--env-file` under a container runtime is exempt, so the
 //   container's own command can print the interpolated environment
 //   (`alpine printenv`, `docker compose config`) — the same exposure class
@@ -184,7 +219,9 @@
 // Triggers on: Read, Grep, Bash tool calls (Kimi: ReadFile, Grep, Shell)
 // Action: BLOCK (decision: 'block', exit 2) — codes secret-read |
 //         glob-too-complex | command-too-large | command-too-complex | nesting-too-deep |
-//         ansi-c-unterminated | ansi-c-undecodable | debugger-cli-spawn
+//         split-string-too-deep | ansi-c-unterminated | ansi-c-undecodable |
+//         debugger-cli-spawn, and guard-error when the host opted in to
+//         deny-on-crash (#5784)
 // No-op: other tools, non-secret targets, hook errors (fail open — a parser
 //        bug in a hook that runs on EVERY Bash call must never brick a
 //        session; the crash policy is declared once below). One error is
@@ -192,6 +229,11 @@
 //        overflow the parser's stack, or one that needs more than the scan's
 //        work budget, is denied as `command-too-complex` (#5255), because
 //        failing open there allows a read the scan had not yet reached.
+//        A host may opt in to failing closed instead with
+//        GSD_SECRET_READ_GUARD_ON_CRASH=deny (#5784): a hook error, a shell
+//        reading that fails on a command no scan blocked (its
+//        DIAGNOSTIC.READING_FAILED line is written in both modes), or a stdin
+//        that does not close within 3 s then blocks with code guard-error.
 
 'use strict';
 
@@ -199,18 +241,50 @@ const { HOOK_ON_CRASH, allow, deny, crash } = require('./lib/hook-exit.js');
 const { finalExtension, normalizeWindowsBasename, lastSegment } = require('./lib/filename-classification.js');
 
 // Fail open on a hook-internal error (see header). Declared ONCE so the
-// outer catch states its policy explicitly (#3911).
-const ON_CRASH = HOOK_ON_CRASH.ALLOW;
+// outer catch states its policy explicitly (#3911). A host that registers this
+// guard with Claude Code's `onFailure: "block"` can opt in to DENY with
+// GSD_SECRET_READ_GUARD_ON_CRASH=deny (#5784): `onFailure` cannot see a failure
+// the hook catches itself and exits 0 on, so without this a crash, a shell
+// reading that fails on a command no scan blocked, or a stalled stdin still
+// allows. Any other value, or none, keeps ALLOW. Read once, before stdin, so
+// the policy is settled before any failure it governs.
+const ON_CRASH = process.env.GSD_SECRET_READ_GUARD_ON_CRASH === 'deny'
+  ? HOOK_ON_CRASH.DENY
+  : HOOK_ON_CRASH.ALLOW;
+
+// Which failure a guard-error block is for, as its payload's `cause` field
+// (#5784): a host or a test reads this, never the reason's prose.
+const GUARD_ERROR_CAUSE = Object.freeze({
+  HOOK_ERROR: 'hook-error',
+  READING_FAILED: 'reading-failed',
+  STDIN_STALL: 'stdin-stall',
+});
+
+// Ends the hook through the declared crash policy. On DENY the payload names
+// the cause and stderr carries its plain reason, as emitBlock's denials do:
+// Kimi's hook bus reads stderr back to the model verbatim. On ALLOW both stay
+// undefined, so the default path is crash(ALLOW, undefined) and emits nothing,
+// exactly as before.
+function crashFor(cause, why) {
+  if (ON_CRASH !== HOOK_ON_CRASH.DENY) {
+    crash(ON_CRASH, undefined);
+    return;
+  }
+  const reason = `gsd-secret-read-guard: ${why}; denied because GSD_SECRET_READ_GUARD_ON_CRASH=deny`;
+  crash(ON_CRASH, { decision: 'block', code: 'guard-error', cause, reason }, reason);
+}
 
 // Commands longer than this are denied rather than scanned (see header).
 const MAX_COMMAND_LENGTH = 1024 * 1024;
 
-// Recursion budget for `$( )` / backtick / `<( )` / nested-shell rescans. A body nested deeper is denied as
-// `nesting-too-deep` (#6136), the way an over-length command is denied, never allowed unscanned.
+// Recursion budget for `$( )` / backtick / `<( )` / nested-shell rescans, and
+// for `env -S` strings split inside a split string (#5514). A body nested deeper is denied as
+// `nesting-too-deep` (#6136), the way an over-length command is denied, never allowed unscanned;
+// an `env -S` string nested deeper is denied as `split-string-too-deep`.
 const MAX_NESTING_DEPTH = 3;
 
 // Work budget for one Bash command, in characters tokenized, across every
-// pass the scan makes over it (#5255): scanBashCommand sets it once, and every
+// pass the scan makes over it (#5255): setCommandBudget sets it once, and every
 // reading, nested rescan, second look and heredoc pass spends from it. A
 // command holding a reading trigger (`$'`, `$"`, `$${`, `$$(`, or a quote with
 // `((` or `$[`; readsEachWay) is scanned under four readings and then, when
@@ -220,7 +294,9 @@ const MAX_NESTING_DEPTH = 3;
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
 // up to three passes, or five when a heredoc tag holds a brace. A heredoc file
-// write holding a trigger therefore costs about 24 times its length. The
+// write holding a trigger therefore costs about 24 times its length. A command
+// holding an `env -S` option is scanned again under each of ENV_S_READINGS
+// (#5514), up to seven passes, all on this one budget. The
 // separators every tokenize finds are bounded separately (MAX_SCAN_SEPARATORS),
 // the debugger-spawn check's included. The most any of 1,384,856 distinct real
 // agent commands needed was 3,040,992 (a 126,708-character heredoc write). The
@@ -271,7 +347,13 @@ function readOnlyOptionsOnly(base, operands) {
 // READINGS, since a `$'…'` span the plain reading takes as an open quote can
 // hide a command bash runs (`cat <exempt> $'\''; mv a b`), and a word with no
 // value to check is not read-only.
+// False while scanByGrammar reads by grammar (closeByCount off): the answer is
+// kept for the whole command (exemption.bashReadOnly), and that reading takes a
+// heredoc tag as one word, so it would pass
+// `cat <<$(case x in x) ;; esac) <listed>`, a line the counting scans refuse
+// for its `$(`.
 function lineIsReadOnly(command) {
+  if (!closeByCount) return false;
   try {
     const readings = readsEachWay(command) ? [false, ...READINGS] : [false];
     return readings.every((reading) => lineIsReadOnlyUnder(command, reading));
@@ -346,6 +428,8 @@ const NON_SECRET_ENV_SUFFIXES = new Set(['example', 'sample', 'template', 'dist'
 //   long     long options that take a SEPARATE value word (`--adjustment 5`);
 //            `--opt=value` is one word and needs no entry
 //   assigns  leading `VAR=value` words belong to the wrapper (env)
+//   split    the option whose value is itself a command line: `env -S STRING`
+//            splits STRING into words that are read in its place (#5514)
 //   operands positional words after the options (timeout's DURATION)
 // Taken from sudo(8), doas(1), env(1), nice(1), time(1), timeout(1),
 // stdbuf(1), setsid(1) and bash's `command`/`exec`. A wrong entry fails open
@@ -356,7 +440,7 @@ const WRAPPERS = new Map([
     // valued one (`--login` vs `--login-class`).
     flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'] }],
   ['doas', { short: 'aCu' }],
-  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true }],
+  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, split: { short: 'S', long: '--split-string' } }],
   ['nice', { short: 'n', long: ['--adjustment'] }],
   ['nohup', {}],
   ['command', {}],
@@ -833,9 +917,11 @@ function backtickEnd(str, from) {
   return -1;
 }
 
-// The body a backtick span holds as the shell runs it: `\\`, `\`` and `\$` lose their backslash.
-function backtickBody(text) {
-  return text.indexOf('\\') === -1 ? text : text.replace(/\\([\\`$])/g, '$1');
+// The body a backtick span holds as the shell runs it: `\\`, `\`` and `\$` lose their backslash, and so does `\"` when the
+// span is inside a double-quoted string (#6433: ``echo "`cat \".env\"`"`` runs `cat ".env"`, which reads `.env`).
+function backtickBody(text, inDq) {
+  if (text.indexOf('\\') === -1) return text;
+  return inDq ? text.replace(/\\([\\`$"])/g, '$1') : text.replace(/\\([\\`$])/g, '$1');
 }
 
 function ansiCBraceClose(str, i, shell, nested, inDq) {
@@ -854,7 +940,7 @@ function ansiCBraceClose(str, i, shell, nested, inDq) {
     } else if (ch === '`') {
       const j = backtickEnd(str, i + 1);
       if (j === -1) return unclosed(str, read);
-      if (nested) nested.push(backtickBody(str.slice(i + 1, j)));
+      if (nested) nested.push(backtickBody(str.slice(i + 1, j), inDq));
       i = j + 1;
     } else if (ch === "'" && quotes) {
       const j = str.indexOf(ch, i + 1);
@@ -1159,17 +1245,335 @@ let heredocTagsAsWords = true;
 let heredocBraceTags = true;
 let braceTagRead = false;
 let inHeredocPass = false;
+// #5515: heredocs opened inside a `$( )` / `<( )` that closed before any newline are still waiting for their bodies,
+// which bash reads at the next newline of the enclosing input (`echo $(cat <<EOF) x`, then the body lines). The span
+// reader hands them over here and tokenize takes them into its own pending list, so that newline consumes them.
+// One queue for the whole parse, in textual order, as bash keeps one: a newline inside any span consumes all of it.
+// Only the first reading uses it (orphanBodies); every other reading keeps the span-local list the guard had before #5515,
+// and one more pass runs under that earlier reading, so nothing it denied is allowed now (the queue only adds denials).
+let orphanHeredocs = [];
+let orphanBodies = true;
+// Set when tokenize took a heredoc a span left waiting (a real orphan), so the no-queue reading runs for exactly the commands
+// whose verdict the queue can change, whether or not they hold a literal `<<` (a nested body can spell it `<''<`:
+// `eval '$(cat <''<B)` then `cat .env'`). A heredoc consumed inside its own span (`$(cat <<EOF` … `EOF` … `)`) is no orphan,
+// so a commit message heredoc costs one scan, as before.
+let orphanQueued = false;
 
+// findParenClose for a `$( )` inside a heredoc delimiter word: the word is taken literally (and under the earlier reading the
+// span is no one's orphan either), so a heredoc opened inside it waits for nothing and must not join the queue
+// (`cat <<A$(:<<B)` then `A` ends the one heredoc; B's body is not read).
+function findTagSpanClose(str, i, reading) {
+  const queue = orphanHeredocs;
+  orphanHeredocs = [];
+  try {
+    return findParenClose(str, i, reading);
+  } finally {
+    orphanHeredocs = queue;
+  }
+}
+
+// Index just past the newline at `i`. A heredoc opened inside a nested `$( )`
+// that closed before its body began is an orphan: bash reads its body from
+// the lines after the next newline, wherever that newline falls — in the span
+// around it, a sibling span or a quoted string. Every reader below steps over
+// a newline through here, so those lines are passed over by whichever one
+// reaches them. `ctx.orphans` is that list, shared by the nested readers of
+// one findParenClose call. It is only ever appended to, or replaced here by a
+// new empty one, which is what lets a read-ahead be undone by truncating.
+function afterNewline(str, i, ctx) {
+  if (ctx.orphans.length === 0) return i + 1;
+  const end = consumeHeredocBodies(str, i + 1, ctx.orphans).end;
+  ctx.orphans = [];
+  return end;
+}
+
+// Index just past the quoted span that starts at `i` — a backslash pair, a
+// '…' or "…" string (the `$( )` and backtick bodies inside "…" skipped whole)
+// or a backtick span — or -1 when `str[i]` starts none.
+function skipQuoted(str, i, ctx) {
+  const ch = str[i];
+  if (ch === '\\') return i + 2;
+  // Under the bash and zsh readings a `$'…'` span is one quoted part, ended where
+  // tokenize ends it (ansiCQuoteEnd), so its `\'` and a `)` in it close nothing. A run
+  // of `$` is read once, from wherever it is first met: its first `$`, or the one after
+  // an escaped `\$`, which starts a run of its own (`\$$'x'` is `$` and `$'x'`). A `$`
+  // inside a run already read is not read again (ctx.runFrom, ctx.runEnd), so a run
+  // broken by line continuations costs its length, not its square.
+  if (ch === '$' && ctx.reading && !(i > ctx.runFrom && i < ctx.runEnd)) {
+    const run = dollarRun(str, i);
+    spanStep(run.end - i);
+    ctx.runFrom = i;
+    ctx.runEnd = run.end;
+    if (opensAnsiC(run, str, ctx.reading)) {
+      const end = ansiCQuoteEnd(str, run.end);
+      const to = end === -1 ? str.length : end + 1;
+      spanStep(to - run.end);
+      return to;
+    }
+  }
+  if (ch === "'" || ch === '`') {
+    i++;
+    while (i < str.length && str[i] !== ch) {
+      spanStep(1);
+      i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
+    }
+    return i + 1;
+  }
+  if (ch === '"') {
+    i++;
+    while (i < str.length && str[i] !== '"') {
+      spanStep(1);
+      if (str[i] === '\\') { i += 2; continue; }
+      if (str[i] === '$' && str[i + 1] === '(') { i = readParenClose(str, i + 2, ctx) + 1; continue; }
+      if (str[i] === '`') { i = skipQuoted(str, i, ctx); continue; }
+      i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
+    }
+    return i + 1;
+  }
+  return -1;
+}
+
+// Index of the `}` closing a `${` opened just before `i`, or str.length when
+// unterminated. The first unquoted `}` closes it; a nested `${` or `$(` is
+// skipped whole.
+function findBraceClose(str, i, ctx) {
+  descend(ctx);
+  while (i < str.length) {
+    spanStep(1);
+    const q = skipQuoted(str, i, ctx);
+    if (q !== -1) { i = q; continue; }
+    if (str[i] === '$' && str[i + 1] === '(') { i = readParenClose(str, i + 2, ctx) + 1; continue; }
+    if (str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
+    if (str[i] === '}') break;
+    i = str[i] === '\n' ? afterNewline(str, i, ctx) : i + 1;
+  }
+  ctx.depth--;
+  return Math.min(i, str.length);
+}
+
+// Index of the `)` matching a `(` opened just before `i` by counting parens
+// alone, or str.length when unterminated: the reading bash gives text that is
+// not a command list — an arithmetic expression, an extended-glob group, or
+// an array literal (`words` set: its elements are shell words, so a `#`
+// starts a comment, `<( )` is a span of its own, and a newline starts the body
+// of a heredoc the span around it has waiting, `pending`). Quoted spans,
+// `${ }` and `$( )` are skipped whole.
+function findPlainParenClose(str, i, words, ctx, pending) {
+  let depth = 1;
+  let wordStart = true;
+  while (i < str.length) {
+    spanStep(1);
+    // bash deletes a backslash-newline here too, so a `#` after one starts a word.
+    if (words && str[i] === '\\' && str[i + 1] === '\n') { i += 2; continue; }
+    const q = skipQuoted(str, i, ctx);
+    if (q !== -1) { i = q; wordStart = false; continue; }
+    const ch = str[i];
+    if (ch === '$' && str[i + 1] === '(') { i = readParenClose(str, i + 2, ctx) + 1; wordStart = false; continue; }
+    if (ch === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; wordStart = false; continue; }
+    if (words && (ch === '<' || ch === '>') && str[i + 1] === '(') { i = readParenClose(str, i + 2, ctx) + 1; wordStart = false; continue; }
+    if (words && ch === '#' && wordStart) {
+      const j = str.indexOf('\n', i);
+      i = j === -1 ? str.length : j;
+      continue;
+    }
+    if (ch === '\n') {
+      i = afterNewline(str, i, ctx);
+      if (pending && pending.length) {
+        i = consumeHeredocBodies(str, i, pending).end;
+        pending.length = 0;
+      }
+      wordStart = true;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+    wordStart = ch === ' ' || ch === '\t' || ch === '(';
+    i++;
+  }
+  return str.length;
+}
+
+// Tokens after which a command can start, so a `case` read there is the
+// keyword; anywhere else it is an ordinary word. This is bash's rule for where
+// a word is reserved, less the places its grammar then rejects a new command.
+// Reserved words are named by their own text. `word` is any other word,
+// `redir` a redirection operator, `arith` a `(( ))` command, `pat)` the paren
+// that ends a case pattern, `fn()` the parens of a function definition, and
+// `sub)` the paren that closes a subshell.
+const RESERVED_WORD_FOLLOWS = new Set([
+  'start', '\n', ';', '&', '&&', '|', '|&', '||', '(', 'pat)', 'fn()', '{', '}', '!', ']]', 'arith',
+  'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'esac',
+  'time', 'time -p', 'time --', 'coproc',
+]);
+// After a subshell closes, only a word that continues the construct around it
+// is reserved: `if (a) then`, `while (a) do`, `{ (a) }`. A command cannot start
+// there, so `(a) case x in y` holds no `case` command.
+const SUBSHELL_FOLLOWS = new Set(['then', 'do', 'done', 'fi', 'esac', 'elif', 'else', '}']);
+// `time` is reserved only where a pipeline can start, so not after `|`.
+const TIME_FOLLOWS = new Set([
+  '&', '&&', '||', '(', 'pat)', '{', '!', 'if', 'then', 'else', 'elif', 'while', 'until', 'do',
+  'time', 'time -p', 'time --',
+]);
+// Reserved words that need no handling beyond being recorded as the last token.
+const PLAIN_RESERVED = new Set(['!', 'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'for', 'select', 'function', 'coproc']);
+
+// Deciding whether `((` opens an arithmetic command reads ahead over text the
+// scan then reads again. This caps the total, and no read-ahead starts inside
+// another, so neither a run of `((` nor a nest of them can make one command
+// quadratic; where it does not read ahead, `((` is read as two subshells.
+// scanByGrammar refills it before each scan, so no scan reads `((` with
+// what an earlier one left: one hook run makes several.
+let probeBudget = MAX_COMMAND_LENGTH;
+
+// Iterations of the span readers' loops, summed over the process: the work
+// the tests hold linear in the length of a command (module.exports).
+let spanReaderSteps = 0;
+
+// One step of the span readers: counted for the tests (spanReaderSteps), and charged to
+// the command's readerSteps like the readings' own readers, so the one budget
+// scanBashCommand sets bounds this work too (#5285).
+function spanStep(n) {
+  spanReaderSteps += n;
+  chargeReader(n);
+}
+
+// The readers recurse once per nested `$( )`, `<( )` or `${ }`. Past this many
+// levels of one context they stop, and the grammar scan, which cannot finish, ends as
+// `command-too-complex`. A heredoc tag starts a new context, so the limit does not run
+// across tags, and a run of tags is stopped by the stack. On a nest of spans the limit
+// sits well below where Node's stack runs out (about 1,600 levels on the costliest
+// shape), so there the verdict does not depend on the runtime's stack size.
+const MAX_READER_DEPTH = 1000;
+
+// One level deeper into the readers' recursion; past MAX_READER_DEPTH, the
+// same RangeError a stack overflow throws. The caller steps back up with
+// `ctx.depth--` when it returns.
+function descend(ctx) {
+  if (++ctx.depth > MAX_READER_DEPTH) throw new RangeError(`spans nested over ${MAX_READER_DEPTH} deep`);
+}
+
+// Which bash runs the command decides where a span closes, and the hook
+// cannot know which one will. bash 3.2, still the /bin/bash macOS ships, counts
+// parens: it ends `"$(case x in y)"; cat .env` at the pattern and runs the `cat`,
+// a line bash 5 rejects whole. bash 5 closes a span where its grammar does, so a
+// `case` pattern's `)` closes nothing, and `$(case x in x) cat .env;; esac)` runs
+// to its last `)` (#5267).
+// The Bash leg makes the scans it always made, by paren counting, with
+// `closeByCount` true. Only then, and only if one of them met a span (`spanSeen`),
+// does scanByGrammar scan again with it false. A hit there is a deny. Nothing that
+// goes wrong there can touch a verdict the counting scans reached.
+let closeByCount = true;
+let spanSeen = false;
+
+// Closes a span by bash 5's grammar, for scanByGrammar: to it a `)` is not the
+// close when it sits in a quoted string, a heredoc body, a comment, a `${ }`, or
+// ends a `case` pattern. Past MAX_READER_DEPTH levels of one context, or on a stack
+// overflow, the readers stop and the scan cannot finish, which the readings take as
+// `command-too-complex` (unfinishedBy), as scanBashByGrammar does. V8 reports some
+// overflows as a SyntaxError from a regular expression; that one is rethrown as the
+// RangeError the readings know, so it is never filed as a reading's bug.
+// A heredoc still waiting for its body when the span closes joins #5515's queue
+// (orphanHeredocs), so tokenize reads its body at the next newline
+// (`echo "$(case x in x) cat <<A;; esac)"`, then the body lines). The readers
+// list a nested span's heredocs before the span around it, so they join the
+// queue in the order their tags end. scanByGrammar reads the command once more
+// without the hand-over when one happened (grammarHanded).
+let grammarHandover = true;
+let grammarHanded = false;
+
+function readSpanClose(str, i, reading) {
+  const ctx = { orphans: [], depth: 0, reading };
+  let at;
+  try {
+    at = readParenClose(str, i, ctx);
+  } catch (err) {
+    if (stackRanOut(err) && !(err instanceof RangeError)) throw new RangeError(err.message);
+    throw err;
+  }
+  if (grammarHandover && orphanBodies && ctx.orphans.length > 0) {
+    grammarHanded = true;
+    for (const tag of ctx.orphans.sort((a, b) => a.end - b.end)) orphanHeredocs.push(tag);
+  }
+  return at;
+}
+
+// readSpanClose for a span inside a heredoc delimiter word (readDelimiterWord):
+// the word is taken literally, so a heredoc opened in it joins no queue, as
+// findTagSpanClose keeps it out of the counting scans' one.
+function readTagSpanClose(str, i, reading) {
+  try {
+    return readParenClose(str, i, { orphans: [], depth: 0, reading });
+  } catch (err) {
+    if (stackRanOut(err) && !(err instanceof RangeError)) throw new RangeError(err.message);
+    throw err;
+  }
+}
+
+function readParenClose(str, i, ctx) {
+  descend(ctx);
+  // `$((` / `<((`: this reader finds the close by counting parens alone, whether
+  // the text turns out to be arithmetic or a subshell.
+  const at = str[i] === '(' ? findPlainParenClose(str, i, false, ctx) : scanCommandParenClose(str, i, ctx);
+  ctx.depth--;
+  return at;
+}
+
+// #5514: the readings of an `env -S` string, declared once. The Bash path scans
+// the command once per reading, in this order, and any reading's hit denies, so a
+// reading can add a denial but never remove one.
+//  - split: false skips the string as the option's value, so resolveCommand reads every command
+//    exactly as before #5514. It runs first, on every command. A read or a launch it finds is
+//    emitted at once, and so is any other denial until a split option is met; after one, the
+//    other denials are held, and a later reading's read or launch outranks them (scanBashReadings).
+//  - vars: 'keep' keeps `${NAME}` as written; 'drop' reads it as unset, which every env expands to nothing.
+//  - escapes: 'gnu' (GNU coreutils), 'bsd' (FreeBSD and macOS: a backslash before a blank is that
+//    blank) or 'uutils' (uutils coreutils, Ubuntu's env since 25.10: a backslash before a newline
+//    is removed, in quotes too, and a comment ends at a newline, not the string). See splitEnvString.
+//  - runs: 'always'; 'split-or-throw' once an earlier reading met a split option or a scan threw
+//    before it could tell; 'split' once one was met. Every splitting reading then runs: an escape can
+//    build a `${` or a backslash-blank inside a nested string, so which strings a reading reaches, and
+//    what they hold, can differ from what the first saw, and no screen over them tells which to run.
+const ENV_S_READINGS = Object.freeze([
+  { name: 'unsplit', split: false, runs: 'always' },
+  { name: 'gnu', split: true, vars: 'keep', escapes: 'gnu', runs: 'split-or-throw' },
+  { name: 'bsd', split: true, vars: 'keep', escapes: 'bsd', runs: 'split' },
+  { name: 'uutils', split: true, vars: 'keep', escapes: 'uutils', runs: 'split' },
+  { name: 'gnu, unset ${NAME}', split: true, vars: 'drop', escapes: 'gnu', runs: 'split' },
+  { name: 'bsd, unset ${NAME}', split: true, vars: 'drop', escapes: 'bsd', runs: 'split' },
+  { name: 'uutils, unset ${NAME}', split: true, vars: 'drop', escapes: 'uutils', runs: 'split' },
+].map((r) => Object.freeze(r)));
+
+// The `env -S` reading the scans apply (named apart from the `reading`
+// parameter the #5255 scanners take, which is a shell's): set only by the Bash
+// path's loop over ENV_S_READINGS, and the GNU split until then. What the scans
+// report back:
+//  - splitSeen: a scan met a split option, so the readings that run on 'split' run.
+//  - splitTooDeep: a split string nested more than MAX_NESTING_DEPTH deep, whose
+//    command is not read. The Bash path denies it as `split-string-too-deep` rather
+//    than allow what it could not see.
+let envSReading = ENV_S_READINGS[1];
+let splitSeen = false;
+let splitTooDeep = false;
 // Index of the `)` closing a `$(` / `<(` / `>(` opened just before `i`, or
 // str.length when unterminated. Quote- and heredoc-aware so a `)` inside a
-// quoted string or a heredoc body never closes the span early.
+// quoted string or a heredoc body never closes the span early. Under
+// scanByGrammar the readers above close it instead.
+// The two lines above `next`'s body add no local, so the function keeps `next`'s
+// frame: the counting scans recurse through it once per nested `"$(`, and what they
+// deny depends on where the stack runs out. Check it with --print-bytecode.
 function findParenClose(str, i, reading) {
+  if (!closeByCount) return readSpanClose(str, i, reading);
+  spanSeen = true;
   if (str[i] === '(' && str[i - 2] === '$') {
     const math = zshMathEnd(str, i, reading);
     if (math !== -1) return math;
   }
   let depth = 1;
-  let heredocTags = [];
+  let localTags = [];
+  let ownPending = 0; // this span's own tags in the queue
   let read = i;
   while (i < str.length) {
     if (reading) {
@@ -1213,13 +1617,22 @@ function findParenClose(str, i, reading) {
     }
     if (heredocBodiesSkippedInSpans && ch === '<' && str[i + 1] === '<' && str[i + 2] !== '<') {
       const tag = readHeredocTag(str, i + 2, reading);
-      heredocTags.push(tag);
+      if (orphanBodies) ownPending++;
+      (orphanBodies ? orphanHeredocs : localTags).push(tag);
       i = tag.end;
       continue;
     }
-    if (ch === '\n' && heredocTags.length) {
-      i = consumeHeredocBodies(str, i + 1, heredocTags).end;
-      heredocTags = [];
+    if (ch === '\n' && orphanBodies && orphanHeredocs.length) {
+      // Entries beyond this span's own are an earlier span's orphans, which base's span-local list dropped: the verdict can
+      // differ from the earlier reading here, so the no-queue pass must run.
+      if (orphanHeredocs.length > ownPending) orphanQueued = true;
+      ownPending = 0;
+      i = consumeHeredocBodies(str, i + 1, orphanHeredocs.splice(0)).end;
+      continue;
+    }
+    if (ch === '\n' && localTags.length) {
+      i = consumeHeredocBodies(str, i + 1, localTags).end;
+      localTags = [];
       continue;
     }
     if (ch === '(') {
@@ -1304,13 +1717,18 @@ function dqElement(str, i, reading, inTag, nested, keepOnClose) {
   }
   if (str[i] === '$' && str[i + 1] === '(') {
     const e = findParenClose(str, i + 2, reading);
-    if (nested) nested.push(str.slice(i + 2, e));
+    if (nested) {
+      const inner = str.slice(i + 2, e);
+      nested.push(inner);
+      // `"$(( `cat \".env\"` ))"`: dash and zsh read the backtick as inside the double quotes, so `\"` loses its backslash (#6433)
+      if (inner.startsWith('(') && inner.includes('`') && inner.includes('\\"')) nested.push(inner.replace(/\\"/g, '"'));
+    }
     return { next: e + 1, text };
   }
   if (str[i] === '`') {
     const j = backtickEnd(str, i + 1);
     const e = j === -1 ? str.length : j;
-    if (nested) nested.push(backtickBody(str.slice(i + 1, e)));
+    if (nested) nested.push(backtickBody(str.slice(i + 1, e), true));
     return { next: e + 1, text };
   }
   return { next: i + 1, text: text + str[i] };
@@ -1384,10 +1802,301 @@ function ansiCTagWord(str, i, shell) {
   return sawSpan ? { tag, end: Math.min(i, str.length) } : null;
 }
 
+// findParenClose over a command list. It follows bash's rule for where a word
+// is reserved far enough to know when a `case` is open, because only there is
+// a `)` not a closing paren. One frame per open `case`: st 'subj' (its word is
+// next), 'in' (`in` is next), 'pat' (a pattern list; pd = depth of
+// extended-glob parens, start = nothing read yet) or 'body'. Only the top
+// frame acts, and only at its own paren depth. Text that is not a command
+// list (a comment, an array literal, arithmetic, an extended-glob group,
+// `[[ ]]`) is passed over without reading keywords in it: a phantom `case`
+// there would swallow the real `)` and hide what follows.
+function scanCommandParenClose(str, i, ctx) {
+  let depth = 1;
+  // Heredocs this span's own commands opened. Their bodies start at this
+  // span's next newline; a span nested here never reads them, and any still
+  // waiting when the span closes become orphans (see afterNewline).
+  const heredocTags = [];
+  const frames = [];
+  const close = (at) => {
+    for (const tag of heredocTags) ctx.orphans.push(tag);
+    return at;
+  };
+  // Past a newline bash reads as a token, in whatever state the reader is in:
+  // orphan bodies come first in the input, then the ones this span opened.
+  const pastNewline = (at) => {
+    let to = afterNewline(str, at, ctx);
+    if (heredocTags.length) {
+      to = consumeHeredocBodies(str, to, heredocTags).end;
+      heredocTags.length = 0;
+    }
+    return to;
+  };
+  let last = 'start';  // the last token read, and the one before it
+  let prev = 'start';
+  let braces = 0;      // open `{` groups: `}` is reserved only inside one
+  let cond = 0;        // paren depth of an open `[[`, else 0
+  let word = null;     // the word being read: { raw, quoted, lit, first }
+
+  const token = (t) => { prev = last; last = t; };
+  const reservedOk = (kw) => RESERVED_WORD_FOLLOWS.has(last) ||
+    (last === 'sub)' && SUBSHELL_FOLLOWS.has(kw)) ||
+    (last === 'word' && (prev === 'coproc' || prev === 'function'));
+  const active = () => {
+    const f = frames[frames.length - 1];
+    return f && f.depth === depth ? f : null;
+  };
+  // A word part. `quoted`: a quoted, escaped or expanded part, which keeps the
+  // word from being a keyword.
+  const wordPart = (quoted) => {
+    if (word === null) {
+      const f = active();
+      word = { raw: '', tail: '', quoted: false, lit: false, first: !!(f && f.st === 'pat' && f.start) };
+      if (f && f.st === 'pat') f.start = false;
+    }
+    if (quoted) word.quoted = true;
+    word.lit = !quoted;
+  };
+  const endWord = () => {
+    if (word === null) return;
+    const kw = word.quoted ? '' : word.raw;
+    const first = word.first;
+    word = null;
+    if (cond) {
+      if (kw === ']]' && depth === cond) { cond = 0; token(']]'); }
+      return;
+    }
+    let f = active();
+    if (f && f.st === 'subj') { f.st = 'in'; token('word'); return; }
+    if (f && f.st === 'in') {
+      if (kw === 'in') { f.st = 'pat'; f.start = true; f.pd = 0; token('in'); return; }
+      frames.pop(); // bash rejects this; read on by paren counting
+      f = active();
+    }
+    if (f && f.st === 'pat') {
+      if (first && kw === 'esac') { frames.pop(); token('esac'); }
+      return;
+    }
+    if (kw === '-p' && last === 'time') { token('time -p'); return; }
+    if (kw === '--' && (last === 'time' || last === 'time -p')) { token('time --'); return; }
+    if (last === 'word' && (prev === 'for' || prev === 'select') && (kw === 'in' || kw === 'do')) { token(kw); return; }
+    if (!reservedOk(kw)) { token('word'); return; }
+    if (kw === 'case') { frames.push({ depth, st: 'subj', pd: 0, start: false }); token('case'); return; }
+    if (kw === 'esac') {
+      if (f && f.st === 'body') frames.pop();
+      token('esac');
+      return;
+    }
+    if (kw === '[[') { cond = depth; token('[['); return; }
+    if (kw === 'time') {
+      const pipelineStart = last === 'start' || last === ';' || last === '\n' ? prev !== '|' : TIME_FOLLOWS.has(last);
+      token(pipelineStart ? 'time' : 'word');
+      return;
+    }
+    if (kw === '{') { braces++; token('{'); return; }
+    if (kw === '}' && braces > 0) { braces--; token('}'); return; }
+    token(PLAIN_RESERVED.has(kw) ? kw : 'word');
+  };
+
+  while (i < str.length) {
+    spanStep(1);
+    const ch = str[i];
+    // bash deletes a backslash-newline before it reads a token, so it is no
+    // word and leaves the word around it whole.
+    if (ch === '\\' && str[i + 1] === '\n') { i += 2; continue; }
+    const q = skipQuoted(str, i, ctx);
+    if (q !== -1) { wordPart(true); i = q; continue; }
+    const next = i + 1;
+    if (ch === '$' && str[next] === '(') { wordPart(true); i = readParenClose(str, next + 1, ctx) + 1; continue; }
+    if (ch === '$' && str[next] === '{') { wordPart(true); i = findBraceClose(str, next + 1, ctx) + 1; continue; }
+    // A process substitution is a part of the word it touches (`x<(a)` is one
+    // word), in a command, a case subject, a pattern or `[[ ]]`, where a `<`
+    // compares only when no `(` touches it.
+    if ((ch === '<' || ch === '>') && str[next] === '(') {
+      wordPart(true);
+      i = readParenClose(str, next + 1, ctx) + 1;
+      continue;
+    }
+    const top = active();
+    const inGlobPattern = !!(top && top.st === 'pat' && top.pd > 0);
+    if (ch === '#' && word === null && !inGlobPattern) {
+      const j = str.indexOf('\n', i);
+      i = j === -1 ? str.length : j;
+      continue;
+    }
+    // Space and tab only. A carriage return is a word character to bash, so
+    // `\rcase` is an ordinary word and must not open a pattern list.
+    const blank = ch === ' ' || ch === '\t';
+    if (!blank && ch !== '\n' && !';&|()<>'.includes(ch)) {
+      wordPart(false);
+      word.raw += ch;
+      word.tail = ch; // read in place of word.raw's last character, which would flatten it
+      i++;
+      continue;
+    }
+
+    // A delimiter. Two `(` belong to the word before them and do not end it.
+    if (ch === '(' && word !== null && !(top && top.st === 'pat')) {
+      // `!(` where a command can start is `!` and a subshell with extglob
+      // off, bash's default outside an interactive shell, and an
+      // extended-glob word with it on. This reading takes the first: `!` is
+      // the pipeline's negation and the `(` is read again as a subshell. The
+      // second reading, a glob group closed by paren counting, is the one the
+      // counting scans make, and every span is scanned both ways.
+      if (word.raw === '!' && !word.quoted && !cond && reservedOk('!')) {
+        endWord();
+        continue;
+      }
+      // An extended-glob group: `?(` `*(` `+(` `@(` `!(` inside a word.
+      if (word.lit && '?*+@!'.includes(word.tail)) {
+        word.quoted = true;
+        i = findPlainParenClose(str, i + 1, false, ctx) + 1;
+        continue;
+      }
+      // An array literal: `NAME=(` / `NAME+=(`.
+      if (!cond && !word.quoted && /^[A-Za-z_][A-Za-z0-9_]*\+?=$/.test(word.raw)) {
+        endWord();
+        i = findPlainParenClose(str, i + 1, true, ctx, heredocTags) + 1;
+        continue;
+      }
+    }
+    endWord();
+    if (blank) { i++; continue; }
+
+    if (cond) {
+      // Inside `[[ ]]` a paren groups, `<` / `>` compare, and no word is reserved.
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) return close(i);
+        if (depth < cond) cond = 0;
+      }
+      i = ch === '\n' ? pastNewline(i) : i + 1;
+      continue;
+    }
+
+    let f = active();
+    if (f && (f.st === 'subj' || f.st === 'in')) {
+      if (ch === '\n' && f.st === 'in') { i = pastNewline(i); continue; }
+      frames.pop(); // bash rejects this; read on by paren counting
+      f = active();
+    }
+    if (f && f.st === 'pat') {
+      if (f.pd > 0) {
+        if (ch === '(') f.pd++;
+        else if (ch === ')') f.pd--;
+        i = ch === '\n' ? afterNewline(str, i, ctx) : i + 1;
+        continue;
+      }
+      if (ch === '\n') { i = pastNewline(i); continue; }
+      if (ch === '|') { i++; continue; }
+      if (ch === '(') {
+        if (f.start) f.start = false; // the optional paren before a pattern list
+        else f.pd++;
+        i++;
+        continue;
+      }
+      if (ch === ')') { f.st = 'body'; token('pat)'); i++; continue; } // ends the pattern, not the span
+      frames.pop(); // bash rejects this; read on by paren counting
+      f = active();
+    }
+    if (f && f.st === 'body' && ch === ';' && (str[next] === ';' || str[next] === '&')) {
+      f.st = 'pat';
+      f.start = true;
+      f.pd = 0;
+      token(';;');
+      i = str[next] === ';' && str[next + 1] === '&' ? next + 2 : next + 1;
+      continue;
+    }
+
+    if (ch === '\n') {
+      token('\n');
+      i = pastNewline(i);
+      continue;
+    }
+    if (ch === '<' || ch === '>') {
+      token('redir');
+      if (ch === '<' && str[next] === '<' && str[next + 1] === '<') {
+        i = next + 2; // a here-string, whose word is an ordinary word
+        continue;
+      }
+      if (ch === '<' && str[next] === '<' && str[next + 1] !== '<') {
+        const tag = readHeredocTag(str, next + 1, ctx.reading);
+        heredocTags.push(tag);
+        token('word');
+        i = tag.end;
+        continue;
+      }
+      i = str[next] === '&' || str[next] === '>' || (ch === '>' && str[next] === '|') ? next + 1 : i + 1;
+      continue;
+    }
+    if (ch === '&' && str[next] === '>') {
+      token('redir');
+      i = str[next + 1] === '>' ? next + 2 : next + 1;
+      continue;
+    }
+    if (ch === ';') { token(';'); i++; continue; }
+    if (ch === '&') {
+      const two = str[next] === '&';
+      token(two ? '&&' : '&');
+      i = two ? next + 1 : i + 1;
+      continue;
+    }
+    if (ch === '|') {
+      const op = str[next] === '|' ? '||' : str[next] === '&' ? '|&' : '|';
+      token(op);
+      i = op === '|' ? i + 1 : next + 1;
+      continue;
+    }
+    if (ch === '(') {
+      if (last === 'word') {
+        // `name()` / `name ( )`: the parens of a function definition.
+        let j = i + 1;
+        while (str[j] === ' ' || str[j] === '\t') j++;
+        if (str[j] === ')') { token('fn()'); i = j + 1; continue; }
+      }
+      if (str[next] === '(' && (last === 'for' || reservedOk('((')) && probeBudget > 0) {
+        // `((`: arithmetic when the inner paren's match is followed by `)`,
+        // otherwise two subshells — bash decides it the same way.
+        // The read-ahead shares the orphan list, and what it did to the list
+        // is kept only if the text is arithmetic and the scan resumes past
+        // it; otherwise its appends are dropped and the text is read again.
+        const orphans = ctx.orphans;
+        const waiting = orphans.length;
+        const probe = { orphans, depth: ctx.depth, reading: ctx.reading };
+        const budget = probeBudget;
+        probeBudget = 0; // none inside this one: each would re-read its text
+        const e = findPlainParenClose(str, next + 1, false, probe);
+        probeBudget = budget - (e - i);
+        if (e >= str.length) return close(str.length);
+        if (str[e + 1] === ')') {
+          ctx.orphans = probe.orphans;
+          token('arith');
+          i = e + 2;
+          continue;
+        }
+        orphans.length = waiting;
+      }
+      depth++;
+      token('(');
+      i++;
+      continue;
+    }
+    // ch === ')'
+    depth--;
+    if (depth === 0) return close(i);
+    while (frames.length && frames[frames.length - 1].depth > depth) frames.pop();
+    token('sub)');
+    i++;
+  }
+  return close(str.length);
+}
+
 // Reads the tag word after `<<` / `<<-` starting at `i`. Under an ANSI-C
 // reading a word that holds a `$'…'` span is read whole (ansiCTagWord), and
 // bash's `<<$"EOF"` is `<<"EOF"`.
 function readHeredocTag(str, i, reading) {
+  if (!closeByCount) return readDelimiterWord(str, i, reading);
   let stripTabs = false;
   if (str[i] === '-') { stripTabs = true; i++; }
   while (str[i] === ' ' || str[i] === '\t') i++;
@@ -1413,7 +2122,7 @@ function readHeredocTag(str, i, reading) {
     while (i < str.length && !(heredocTagsAsWords ? /[ \t\n;&|<>()]/ : /[\s;&|<>()]/).test(str[i])) {
       if (!heredocTagsAsWords) { tag += str[i++]; continue; }
       if (str[i] === '$' && str[i + 1] === '(') {
-        const e = findParenClose(str, i + 2, reading);
+        const e = findTagSpanClose(str, i + 2, reading);
         tag += str.slice(i, e + 1);
         i = e + 1;
         continue;
@@ -1436,6 +2145,140 @@ function readHeredocTag(str, i, reading) {
     }
   }
   return { tag, quoted, stripTabs, end: i };
+}
+
+// tokenize's heredoc under scanByGrammar: the tag word at `i` (just past `<<`), queued on
+// `heredocs` for segment `seg`; returns where reading resumes. A helper, so tokenize's frame,
+// which the counting scans recurse through, stays its size on `next`. The word is read in
+// bash's two steps, so where a span ends and what is scanned in it agree: it ends at a
+// metacharacter outside any quote or nested construct, and only a word holding a quote of its
+// own is then unquoted whole, nested constructs included (`$(echo "x")` waits for itself,
+// `'E'$(echo "x")` for `E$(echo x)`). Its `$( )` and `${ }` are read under the scan's shell
+// reading, so the `\'` in `<<E$(echo $'\'')` does not open a quote. Differences, each also on
+// `next`: zsh 5.9 reads the `$'` of a `${ }` inside "…" as text (`<<E"${x:-$'"'}"` is read
+// to its end before zsh ends it); `$'…'` escapes other than `\'` and `\\` are not decoded
+// (#5255); bash 5.2 rewrites a `$'…'` in a nested `$( )` or `${ }` before it compares lines,
+// so `<<E$(echo $'a)')F` ends at the line spelled like it; and a quoted tag is unquoted flat
+// (withoutQuotes), so `<<'E'$(echo $'\'')` or `<<'E'"${x:-$'x'}"` waits for a line bash does
+// not. In the last two a read later in the body is missed.
+function readGrammarHeredoc(str, i, heredocs, seg, reading) {
+  const heredoc = readHeredocTag(str, i, reading);
+  heredocs.push({ tag: heredoc.tag, quoted: heredoc.quoted, stripTabs: heredoc.stripTabs, seg });
+  return heredoc.end;
+}
+
+function readDelimiterWord(str, i, reading) {
+  const start = i;
+  const pastContinuations = () => { while (str[i] === '\\' && str[i + 1] === '\n') i += 2; };
+  pastContinuations();
+  const stripTabs = str[i] === '-';
+  if (stripTabs) i++;
+  pastContinuations();
+  while (str[i] === ' ' || str[i] === '\t') { i++; pastContinuations(); }
+  spanStep(i - start);
+  const ctx = { orphans: [], depth: 0, reading };
+  let word = '';
+  let quoted = false;
+  // Each loop below charges the characters it walks itself; a nested span, `${ }` or
+  // quoted part it steps over charges its own, so a nest of delimiters is charged
+  // once per character it reads, not once per level.
+  while (i < str.length) {
+    spanStep(1);
+    const ch = str[i];
+    if (ch === '\\' && str[i + 1] === '\n') { i += 2; continue; }
+    if (ch === '$') {
+      // A run of `$` is read once, and charged once, so a long one costs its length.
+      // Whether the `'` after it opens a `$'…'` part is opensAnsiC's answer, as in the
+      // scans that count parens: bash pairs the run, so `<<E$$'\''` is the PID and a
+      // plain quote, which runs on to the next `'`; zsh opens one after any run; dash,
+      // which has no `$'…'`, never does. The `$`s before the run's last are plain text.
+      // Before a `'` the run does not open, the last is text too. Otherwise it is read
+      // below: as the `$` of a `$(` or `${`, as text, or before `"` as a `$"` whose `$`
+      // is dropped. That is bash's reading after an odd run; dash and zsh never drop
+      // it, bash keeps it after an even run, and bash drops it across a continuation,
+      // where this keeps it. So `<<E$$"x"` waits for `E$x` where all three wait for
+      // `E$$x`, and `<<E$"x"` for `Ex` where dash and zsh wait for `E$x`: misses `next`
+      // makes too.
+      const run = dollarRun(str, i);
+      spanStep(run.end - i);
+      word += '$'.repeat(run.dollars - 1);
+      if (opensAnsiC(run, str, reading)) {
+        let text = '';
+        for (i = run.end + 1; i < str.length && str[i] !== "'"; i++) {
+          spanStep(1);
+          if (str[i] === '\\' && (str[i + 1] === "'" || str[i + 1] === '\\')) i++;
+          text += str[i];
+        }
+        i++;
+        word += `'${text.replaceAll("'", "'\\''")}'`;
+        quoted = true;
+        continue;
+      }
+      if (str[run.end] === "'") { word += '$'; i = run.end; continue; }
+      i = run.last;
+    }
+    if (ch === '$' && str[i + 1] === '"') { i++; continue; }
+    if (ch === '\\' || ch === "'" || ch === '"') {
+      let end = ch === '"' ? i + 1 : skipQuoted(str, i, ctx);
+      // Bash reads a `${ }` inside "…" with quotes of its own, which skipQuoted does not.
+      while (ch === '"' && end < str.length) {
+        spanStep(1);
+        if (str[end] === '"') { end++; break; }
+        if (str[end] === '$' && str[end + 1] === '{') end = findBraceClose(str, end + 2, ctx) + 1;
+        else if (str[end] === '$' && str[end + 1] === '(') end = readTagSpanClose(str, end + 2, reading) + 1;
+        else if (str[end] === '`') end = skipQuoted(str, end, ctx);
+        else end += str[end] === '\\' ? 2 : 1;
+      }
+      word += str.slice(i, end);
+      quoted = true;
+      i = end;
+      continue;
+    }
+    let close = -1;
+    if (ch === '`') close = skipQuoted(str, i, ctx) - 1;
+    else if ((ch === '$' || ch === '<' || ch === '>') && str[i + 1] === '(') close = readTagSpanClose(str, i + 2, reading);
+    else if (ch === '$' && str[i + 1] === '{') close = findBraceClose(str, i + 2, ctx);
+    if (close !== -1) {
+      word += str.slice(i, close + 1);
+      i = close + 1;
+      continue;
+    }
+    if (/[ \t\n;&|<>()]/.test(ch)) break;
+    word += ch;
+    i++;
+  }
+  // Quote removal reads the whole word, nested text included, and is charged for it:
+  // the command's budget is what bounds a nest of quoted delimiters that each hold the
+  // rest of the nest.
+  if (!quoted) return { tag: word, quoted, stripTabs, end: i };
+  spanStep(word.length);
+  return { tag: withoutQuotes(word), quoted, stripTabs, end: i };
+}
+
+// `word` with one level of shell quoting removed, reading it flat: a quote inside a
+// nested construct counts like any other.
+function withoutQuotes(word) {
+  let out = '';
+  let inDouble = false;
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i];
+    if (ch === '\\' && i + 1 < word.length) {
+      const next = word[++i];
+      if (next === '\n') continue;
+      if (inDouble && !'"\\$`'.includes(next)) out += ch;
+      out += next;
+    } else if (ch === "'" && !inDouble) {
+      const j = word.indexOf("'", i + 1);
+      const end = j === -1 ? word.length : j;
+      out += word.slice(i + 1, end);
+      i = end;
+    } else if (ch === '"') {
+      inDouble = !inDouble;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
 }
 
 // From `i` (start of the line after the heredoc-opening line), consume one
@@ -1487,7 +2330,12 @@ function collectSubstitutions(body, nested, reading) {
     if (body[i] === '`') {
       const j = backtickEnd(body, i + 1);
       const e = j === -1 ? body.length : j;
-      nested.push(backtickBody(body.slice(i + 1, e)));
+      const plain = backtickBody(body.slice(i + 1, e));
+      nested.push(plain);
+      // dash reads the span as inside double quotes (`\"` loses its backslash), bash and zsh do not: both texts are scanned,
+      // so a read hidden behind `\"` is seen under any shell (#6433)
+      const quoted = backtickBody(body.slice(i + 1, e), true);
+      if (quoted !== plain) nested.push(quoted);
       i = e + 1;
       continue;
     }
@@ -1508,8 +2356,10 @@ function tokenize(str, reading) {
   let hasWord = false;
   let seg = 0;
   let heredocs = [];
+  let orphanQueue = [];
   let expectTag = null;
   let unreadable = null;
+  orphanHeredocs = [];
 
   const flush = () => {
     if (!hasWord) return;
@@ -1528,6 +2378,60 @@ function tokenize(str, reading) {
     quoted = 'none';
     hasWord = false;
   };
+  // #6438: `{` and `}` are reserved words, which open or close a group only where a command may start. Anywhere else they
+  // are ordinary words (`printf '%s|' cat { x }` prints `cat|{|x|}|`; `cat { .env` runs cat on `{` and `.env`), so the word
+  // after one is an operand, not a new command. A command may start at the start of a segment and past what can stand
+  // before a command: the reserved words that precede one (`then { cat .env; }`, `! {`), a redirection with its target
+  // (zsh runs `>out { cat .env; }`), an assignment (zsh runs `A=1 { cat .env; }`), and the heads that take a compound
+  // body after their own words (`function f {`, `coproc P {`, `time -p {`). Whatever is unclear is a group: the cost of a
+  // wrong group is a false positive, the cost of a wrong word is a secret read the guard no longer sees.
+  // The segment's first command word is found once, incrementally, so a run of lone braces is read in linear time.
+  let headSeg = -1;
+  let headScanned = 0;
+  let headWord = null;
+  let headSkipTarget = false;
+  let headCondition = false;
+  // Groups opened and not yet closed: a `}` inside one closes it wherever it stands (zsh: `{ echo x } always { … }`), so it
+  // is a word only at depth 0 (`cat } .env`, `echo } done`).
+  let groupDepth = 0;
+  const braceStartsGroup = () => {
+    if (headSeg !== seg) {
+      headSeg = seg;
+      headWord = null;
+      headCondition = false;
+      headScanned = tokens.length;
+      while (headScanned > 0 && tokens[headScanned - 1].seg === seg) headScanned--;
+      // `>&out`: the `&` after a redirection ends a segment here, and the word after it is that redirection's target.
+      headSkipTarget = headScanned >= 2 && tokens[headScanned - 1].kind === 'sep' && tokens[headScanned - 1].text === '&' &&
+        tokens[headScanned - 2].kind === 'op' && !tokens[headScanned - 2].dup;
+    }
+    while (headWord === null && headScanned < tokens.length) {
+      const token = tokens[headScanned++];
+      if (token.kind === 'op') {
+        headSkipTarget = !token.dup;
+      } else if (token.kind === 'word') {
+        if (headSkipTarget) headSkipTarget = false;
+        else if (token.quoted === 'none' && RESERVED_BEFORE_COMMAND.has(token.text)) {
+          if (CONDITION_WORDS.has(token.text)) headCondition = true;
+        } else if (ASSIGNMENT_PREFIX_RE.test(token.text)) continue;
+        else headWord = token;
+      }
+    }
+    // zsh also takes a `{` body after a condition (`if true { … }`) or after a compound head's own words.
+    return headWord === null || headCondition || (headWord.quoted === 'none' && COMPOUND_BODY_HEADS.has(headWord.text));
+  };
+  // Emit a heredoc token per consumed body (quoted included): the body is the stdin script only a shell interpreter
+  // runs, kept out of `words`. Returns the index just past the last terminator line.
+  const emitHeredocBodies = (r) => {
+    for (const b of r.bodies) {
+      tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg });
+      if (!b.quoted) {
+        collectSubstitutions(b.body, nested, reading); // bash expands $( ) here
+        orphanHeredocs = [];
+      }
+    }
+    return r.end;
+  };
   // The operator text ends segment `seg`; pass 2 reads it to tell `a | bash`
   // (pipe inference) from `a || bash` and to skip grouping seps.
   const sep = (text) => {
@@ -1541,6 +2445,16 @@ function tokenize(str, reading) {
 
   let i = 0;
   while (i < str.length) {
+    // #5515: heredocs a span just closed on this line wait for the next newline, ahead of any opened later.
+    if (orphanHeredocs.length) {
+      orphanQueued = true;
+      for (const tag of orphanHeredocs) {
+        const entry = { tag: tag.tag, quoted: tag.quoted, stripTabs: tag.stripTabs, seg, done: false };
+        heredocs.push(entry);
+        orphanQueue.push(entry);
+      }
+      orphanHeredocs = [];
+    }
     const ch = str[i];
 
     // A run of `$` under any reading but the plain one: dollar-quoting (none
@@ -1637,7 +2551,19 @@ function tokenize(str, reading) {
     }
 
     if (ch === '\\') {
-      if (str[i + 1] === '\n') { i += 2; continue; } // line continuation
+      if (str[i + 1] === '\n') {
+        i += 2; // line continuation
+        // #5515: bash reads the body of a heredoc a closed `$( )` left waiting from the next input line, even when the
+        // newline before it is a continuation (`echo $(cat <<A) x; cat <<B\`, `A`, `C`, `body`, `BC`): the word goes on
+        // after the body.
+        if (orphanQueue.length) {
+          const orphans = orphanQueue;
+          orphanQueue = [];
+          for (const h of orphans) h.done = true;
+          i = emitHeredocBodies(consumeHeredocBodies(str, i, orphans));
+        }
+        continue;
+      }
       hasWord = true;
       if (i + 1 < str.length) buf += str[i + 1];
       i += 2;
@@ -1646,7 +2572,7 @@ function tokenize(str, reading) {
 
     if (ch === '$' && str[i + 1] === '(') {
       hasWord = true;
-      const e = findParenClose(str, i + 2, reading);
+      const e = expectTag ? findTagSpanClose(str, i + 2, reading) : findParenClose(str, i + 2, reading);
       nested.push(str.slice(i + 2, e));
       if (expectTag && heredocTagsAsWords) buf += str.slice(i, e + 1); // #5513: the tag is taken literally
       i = e + 1;
@@ -1677,7 +2603,12 @@ function tokenize(str, reading) {
       hasWord = true;
       const j = backtickEnd(str, i + 1);
       const e = j === -1 ? str.length : j;
-      nested.push(backtickBody(str.slice(i + 1, e)));
+      const plain = backtickBody(str.slice(i + 1, e));
+      nested.push(plain);
+      // The plain reading ends a double-quoted word at a quote nested in a `${…}`, so a backtick the shell reads inside
+      // double quotes lands here: its `\"` loses the backslash there, so both texts are scanned (#6433).
+      const quoted = backtickBody(str.slice(i + 1, e), true);
+      if (quoted !== plain) nested.push(quoted);
       if (expectTag && heredocTagsAsWords) buf += str.slice(i, e + 1); // #5513: the tag is taken literally
       i = e + 1;
       continue;
@@ -1700,15 +2631,10 @@ function tokenize(str, reading) {
       sep('\n');
       i++;
       if (heredocs.length) {
-        const r = consumeHeredocBodies(str, i, heredocs);
-        for (const b of r.bodies) {
-          // Emit a heredoc token per body (quoted included) — the body is the
-          // stdin script only a shell interpreter runs. Kept out of `words`.
-          tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg });
-          if (!b.quoted) collectSubstitutions(b.body, nested, reading); // bash expands $( ) here
-        }
+        const pending = heredocs.filter((h) => !h.done);
         heredocs = [];
-        i = r.end;
+        orphanQueue = [];
+        i = emitHeredocBodies(consumeHeredocBodies(str, i, pending));
       }
       continue;
     }
@@ -1752,6 +2678,10 @@ function tokenize(str, reading) {
       else if (str.startsWith('>>', j)) { text = '>>'; j += 2; }
       else if (str.startsWith('>|', j)) { text = '>|'; j += 2; }
       else { text = ch; j += 1; }
+      if ((text === '<<' || text === '<<-') && !closeByCount) {
+        i = readGrammarHeredoc(str, i + 2, heredocs, seg, reading);
+        continue;
+      }
       if (text === '<<' || text === '<<-') {
         expectTag = { stripTabs: text === '<<-' };
         i = j;
@@ -1813,11 +2743,15 @@ function tokenize(str, reading) {
     if ((ch === '{' || ch === '}') && !hasWord && (i + 1 >= str.length || /[\s;&|)]/.test(str[i + 1]))) {
       if (expectTag && heredocTagsAsWords && heredocBraceTags) {
         braceTagRead = true;
-      } else {
+      } else if (expectTag || (ch === '}' && groupDepth > 0) || braceStartsGroup()) {
+        if (ch === '{') groupDepth++;
+        else if (groupDepth > 0) groupDepth--;
+        // Where a heredoc tag is due the earlier reading keeps the brace a group (`: <<} E` read as `}` closing), so nothing denied before is allowed.
         sep(ch);
         i++;
         continue;
       }
+      // else: a brace among a command's arguments is an ordinary word (#6438), read below like any other.
     }
 
     hasWord = true;
@@ -1846,6 +2780,319 @@ const CLUSTER_FLAG_CHAR_RE = /[A-Za-z0-9]/;
 // letters and digits, so `-fapp.env` is denied although `cat app.env` is not:
 // a fail-safe false positive, pinned in tests.
 function operandNamesSecret(text) {
+  return operandSecretMatch(text) !== null;
+}
+
+// The text that names the secret: the word itself, or the variant or field of it that does (#6132), so the denial names
+// `.env` and not the whole word. null when nothing does.
+function namesSecretVariant(text) {
+  return namesSecretOperand(text) || paramVariantsMatch(text, namesSecretOperand) !== null;
+}
+
+function operandSecretMatch(text) {
+  if (operandWordNamesSecret(text)) return text;
+  return paramVariantsMatch(text, operandWordNamesSecret);
+}
+
+// A script text a shell runs (`eval`, `-c`, a process substitution, a heredoc or here-string fed to a shell) scanned as
+// written and with each `${…}` default expanded, so `eval ${x:-cat .env}` reads what `eval cat .env` does. Fails closed past
+// the bounds, like the operand check.
+function findSecretReadWithDefaults(text, depth) {
+  const direct = findSecretRead(text, depth);
+  if (direct || !text.includes('${')) return direct;
+  return findSecretReadInVariants(text, depth);
+}
+
+// The scan of each variant of `text` (paramVariants), expanded again until none holds a default; null when none reads.
+function findSecretReadInVariants(text, depth) {
+  if (!text.includes('${')) return null;
+  if (text.length > MAX_PARAM_TEXT) return secretRead(text);
+  let layer = [text];
+  for (let level = 0; level < MAX_PARAM_LEVELS; level++) {
+    const next = [];
+    for (const word of layer) {
+      const expanded = paramVariants(word, MAX_SCRIPT_VARIANTS, true);
+      if (expanded.overflow) return secretRead(text);
+      for (const variant of expanded.variants) {
+        const hit = findSecretRead(variant, depth);
+        if (hit) return hit;
+        if (variant.includes('${')) next.push(variant);
+      }
+    }
+    if (next.length === 0) return null;
+    if (next.length > MAX_SCRIPT_VARIANTS) return secretRead(text);
+    layer = next;
+  }
+  return secretRead(text);
+}
+
+// `text` with every balanced `${…}` removed: whitespace left in it means the word is a script or a quoted sentence, whose
+// own spaces are not field separators.
+// `text` split on whitespace that is not inside a `${…}` (a subscript or default may hold spaces).
+function splitOutsideParams(text) {
+  const fields = [];
+  let current = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '$' && text[i + 1] === '{') {
+      const close = paramCloseIndex(text, i + 2);
+      const end = close === -1 ? text.length - 1 : close;
+      current += text.slice(i, end + 1);
+      i = end + 1;
+    } else if (/\s/.test(text[i])) {
+      if (current !== '') fields.push(current);
+      current = '';
+      i++;
+    } else current += text[i++];
+  }
+  if (current !== '') fields.push(current);
+  return fields;
+}
+
+function textOutsideParams(text) {
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf('${', pos);
+    if (open === -1) return out + text.slice(pos);
+    out += text.slice(pos, open);
+    const close = paramCloseIndex(text, open + 2);
+    if (close === -1) return out;
+    pos = close + 1;
+  }
+}
+
+// The first variant of a word holding `${…}` (paramVariants) that names a secret by `check`, or one of its fields.
+// A default can hold another expansion (`${x:-${y:-.env}}`): the variants are expanded again until none holds one. Past
+// a bound, or for an expansion that never balances, the word cannot be read exhaustively and fails closed: the name can be
+// assembled from decoded or split defaults, so what the raw word spells proves nothing.
+function paramVariantsMatch(text, check) {
+  if (!text.includes('${')) return null;
+  if (text.length > MAX_PARAM_TEXT) return text;
+  // An unquoted expansion's value is split into fields (bash, dash), each its own operand, but only in a word that has no
+  // whitespace of its own: `cat ${x:-a .env}` splits, `bash -c 'echo ${P:-3}; [ -f .env ]'` is a script.
+  const splitFields = !/\s/.test(textOutsideParams(text));
+  let layer = [text];
+  for (let level = 0; level < MAX_PARAM_LEVELS; level++) {
+    const next = [];
+    for (const word of layer) {
+      const expanded = paramVariants(word, MAX_PARAM_VARIANTS, !splitFields);
+      if (expanded.overflow) return text;
+      for (const variant of expanded.variants) {
+        if (check(variant)) return variant;
+        if (splitFields && /\s/.test(variant)) {
+          const piece = variant.split(/\s+/).find((field) => field !== '' && check(field));
+          if (piece !== undefined) return piece;
+        }
+        if (variant.includes('${')) next.push(variant);
+      }
+    }
+    if (next.length === 0) return null;
+    if (next.length > MAX_PARAM_VARIANTS) return text;
+    layer = next;
+  }
+  return text;
+}
+
+// #6132: the words a word holding `${name<op>WORD}` or an empty `${}` can expand to. The shell takes WORD when the
+// variable is unset (`-`, `:-`, `=`, `:=`, `?`, `:?`) or set (`+`, `:+`), and nothing in the other case, so each such
+// expansion is replaced by its quote-removed WORD, and by nothing; an empty `${}` by nothing (zsh reads it so). The guard
+// cannot know the variable, so every combination is a candidate (at most MAX_PARAM_VARIANTS): `cat ${x:-$'.env'}`,
+// `cat ${x-$'.e\x6ev'}`, `cat ${x:+a}.env` and `cat .env${}` all name `.env`. Any other `${…}` form is left as it is.
+const MAX_PARAM_VARIANTS = 4096;
+const MAX_SCRIPT_VARIANTS = 256; // a script text is scanned in full once per variant
+const MAX_PARAM_LEVELS = 32;
+// Bounds on the work a word can cost: its length, and the characters its variants add up to (the product of many nested
+// groups grows fast); past either the word fails closed.
+const MAX_PARAM_TEXT = 262144;
+const MAX_PARAM_VARIANT_CHARS = 2000000;
+// The name before the operator: a variable (also indirect `!name`, subscripted), a positional or special parameter, and in
+// zsh an empty name, `(flags)name` or a nested `${…}`.
+// Where the operator of a `${…}`'s inner text ends (the index after `-`, `:-`, `+`, `:+`, `=` or `:=`), or -1 when it has
+// none: after optional zsh prefix flags (`=`, `~`, `^`, `+`), a `(flags)` group, a name that is any number of nested `${…}`
+// then a variable (also `!name`), a positional or special parameter, or nothing (zsh), and an optional quote-aware
+// `[subscript]`.
+function paramOperatorEnd(inner) {
+  let i = 0;
+  while (i < inner.length && '=~^+'.includes(inner[i])) i++;
+  if (inner[i] === '(') {
+    let depth = 0;
+    let j = i;
+    for (; j < inner.length; j++) {
+      if (inner[j] === '\\') { j++; continue; }
+      if (inner[j] === '(') depth++;
+      else if (inner[j] === ')' && --depth === 0) break;
+    }
+    if (j >= inner.length) return -1;
+    i = j + 1;
+  }
+  for (;;) {
+    if (inner.startsWith('${', i)) {
+      const close = paramCloseIndex(inner, i + 2);
+      if (close === -1) return -1;
+      i = close + 1;
+    } else break;
+  }
+  if (inner[i] === '!') i++;
+  const name = /[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*!?#$-]/y;
+  name.lastIndex = i;
+  const m = name.exec(inner);
+  if (m) i += m[0].length;
+  if (inner[i] === '[') {
+    let depth = 0;
+    let j = i;
+    for (; j < inner.length; j++) {
+      const ch = inner[j];
+      if (ch === '\\') { j++; continue; }
+      if (ch === "'" || ch === '"') {
+        const k = inner.indexOf(ch, j + 1);
+        if (k === -1) return -1;
+        j = k;
+        continue;
+      }
+      if (ch === '[') depth++;
+      else if (ch === ']' && --depth === 0) break;
+    }
+    if (j >= inner.length) return -1;
+    i = j + 1;
+  }
+  if (inner[i] === ':') i++;
+  return '-+='.includes(inner[i]) && i < inner.length ? i + 1 : -1;
+}
+
+// The index of the `}` closing the `${` whose text starts at `i`, or -1: quotes, `$'…'` spans and nested `${` are read.
+function paramCloseIndex(str, i) {
+  let depth = 1;
+  while (i < str.length) {
+    const ch = str[i];
+    if (ch === '\\') { i += 2; continue; }
+    if (ch === "'") {
+      const j = str.indexOf("'", i + 1);
+      if (j === -1) return -1;
+      i = j + 1;
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < str.length && str[i] !== '"') i += str[i] === '\\' ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (ch === '$' && str[i + 1] === "'") {
+      const end = ansiCQuoteEnd(str, i + 1);
+      if (end === -1) return -1;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '$' && str[i + 1] === '{') { depth++; i += 2; continue; }
+    if (ch === '}' && --depth === 0) return i;
+    i++;
+  }
+  return -1;
+}
+
+// WORD with its quotes and backslashes removed as the shell removes them, or null for a `$'…'` span with no value.
+function unquoteParamWord(word) {
+  let out = '';
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i];
+    if (ch === '\\') {
+      if (word[i + 1] === '\n') { i++; continue; } // a line continuation: the shell removes both
+      if (i + 1 < word.length) out += word[++i];
+      continue;
+    }
+    if (ch === "'") {
+      const j = word.indexOf("'", i + 1);
+      out += word.slice(i + 1, j === -1 ? word.length : j);
+      i = j === -1 ? word.length : j;
+      continue;
+    }
+    if (ch === '"' || (ch === '$' && word[i + 1] === '"')) {
+      let j = ch === '"' ? i + 1 : i + 2;
+      while (j < word.length && word[j] !== '"') {
+        if (word[j] === '\\' && j + 1 < word.length) {
+          const next = word[j + 1];
+          if (next === '\n') { j += 2; continue; } // a line continuation
+          if ('"\\$`'.includes(next)) { out += next; j += 2; continue; }
+        }
+        out += word[j++];
+      }
+      i = j;
+      continue;
+    }
+    if (ch === '$' && word[i + 1] === "'") {
+      const end = ansiCQuoteEnd(word, i + 1);
+      const decoded = decodeAnsiC(word.slice(i + 2, end === -1 ? word.length : end), 'bash');
+      if (decoded === null) return null;
+      out += decoded;
+      i = end === -1 ? word.length : end;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false) {
+  const parts = []; // a literal string, or the choices an expansion can take
+  let pos = 0;
+  let changed = false;
+  for (;;) {
+    const open = text.indexOf('${', pos);
+    parts.push(text.slice(pos, open === -1 ? text.length : open));
+    if (open === -1) break;
+    const close = paramCloseIndex(text, open + 2);
+    if (close === -1) {
+      // `${x:-"${y:-.env}}`: the quote skipper ran out of text; whatever follows an operator may still be read.
+      if (paramOperatorEnd(text.slice(open + 2)) !== -1) return { variants: [], overflow: true };
+      parts.push(text.slice(open));
+      break;
+    }
+    const inner = text.slice(open + 2, close);
+    const operatorEnd = paramOperatorEnd(inner);
+    let choices;
+    if (inner === '') choices = [''];
+    else if (operatorEnd !== -1) {
+      const value = unquoteParamWord(inner.slice(operatorEnd));
+      choices = value === null || value === '' ? [''] : [value, ''];
+    } else choices = [text.slice(open, close + 1)];
+    if (choices.length !== 1 || choices[0] !== text.slice(open, close + 1)) changed = true;
+    parts.push(choices);
+    pos = close + 1;
+  }
+  if (!changed) return { variants: [], overflow: false };
+  const groups = parts.filter((part) => Array.isArray(part) && part.length > 1).length;
+  let tooBig = 2 ** Math.min(groups, 30) > cap;
+  if (!tooBig) {
+    let variants = [''];
+    let chars = 0;
+    for (const part of parts) {
+      const choices = Array.isArray(part) ? part : [part];
+      const next = [];
+      for (const v of variants) {
+        for (const c of choices) {
+          next.push(v + c);
+          chars += v.length + c.length;
+        }
+      }
+      if (chars > MAX_PARAM_VARIANT_CHARS) { tooBig = true; break; }
+      variants = next;
+    }
+    if (!tooBig) return { variants, overflow: false };
+  }
+  if (!linear) return { variants: [], overflow: true };
+  // A script with many defaults: each expansion on its own with the others empty, all of them, and none. A name assembled
+  // from several of them is then not seen (a gap; the operand check keeps the full product).
+  const build = (take) => parts.map((part, index) => {
+    if (!Array.isArray(part)) return part;
+    return part.length > 1 && take(index) ? part[0] : (part.length > 1 ? '' : part[0]);
+  }).join('');
+  const indexes = parts.map((part, index) => (Array.isArray(part) && part.length > 1 ? index : -1)).filter((index) => index !== -1);
+  const variants = [build(() => true), build(() => false), ...indexes.map((chosen) => build((index) => index === chosen))];
+  return { variants, overflow: false };
+}
+
+function operandWordNamesSecret(text) {
   let v = text;
   if (v.startsWith('@')) v = v.slice(1);
   if (v.startsWith('--')) {
@@ -1861,12 +3108,98 @@ function operandNamesSecret(text) {
   return v[end] === '=' && namesSecretOperand(v.slice(end + 1));
 }
 
+// #5825: request tools that open a file named after an `@` in a field or request item and send its contents.
+//   gh api -F/--field key=@path   (`-f`/`--raw-field` never reads a file; `@-` is stdin)
+//   http / https (httpie) items   key=@path  key:=@path  key==@path  Header:@path  key@path[;type=…]
+// An httpie item splits at its first separator, so only an `@` form that comes first reads a file, and a key may
+// escape a separator with a backslash. Linear in the word: the key run stops at the first separator character.
+const HTTPIE_FILE_ITEM_RE = /^(?:[^=:@\\]|\\.)*(?:==@|:=@|=@|:@|@)([\s\S]+)$/;
+// gh api short options that take a value: in a cluster the rest of the word is that option's value, not more flags.
+const GH_VALUE_SHORT_FLAGS = 'HXqtpf';
+const SHELL_KEYWORDS = new Set(['do', 'then', 'else', 'elif', '!', 'while', 'until', 'if']);
+
+// `do gh api …`, `then http …`, `! gh api …`: the command word follows the shell keyword, so it is resolved again.
+function skipShellKeywords(cmd) {
+  let current = cmd;
+  while (SHELL_KEYWORDS.has(current.base) && current.operands.length > 0) {
+    const next = resolveCommand(current.operands);
+    if (!next) break;
+    current = next;
+  }
+  return current;
+}
+
+// How `-F` reaches a gh word: `{ value }` attached (`-Fk=v`, `-F=k=v`, a cluster `-iFk=v`), `{ value: null }` when the
+// value is the next word (`-F`, `-iF`), or null when the word carries no `-F`. A manual scan, not a regex: the first
+// `F` of a letter run decides, whatever follows it (a lazy pattern backtracked quadratically on a long run).
+function ghFieldOption(text) {
+  if (!text.startsWith('-') || text.startsWith('--')) return null;
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === 'F') {
+      const rest = text.slice(i + 1);
+      if (rest === '') return { value: null };
+      return { value: rest.startsWith('=') ? rest.slice(1) : rest };
+    }
+    if (!CLUSTER_FLAG_CHAR_RE.test(ch) || GH_VALUE_SHORT_FLAGS.includes(ch)) return null;
+  }
+  return null;
+}
+
+// The text of the operand whose `@path` names a secret for `gh api` / httpie, or null. `base` is the resolved command word.
+function requestItemSecretRead(base, operands) {
+  const command = base.replace(/\.exe$/i, '');
+  if (command === 'gh' && operands.length > 0 && operands[0].text === 'api') {
+    for (let k = 1; k < operands.length; k++) {
+      const text = operands[k].text;
+      let field = null;
+      if (text === '--field') field = operands[k + 1] ? operands[k + 1].text : null;
+      else if (text.startsWith('--field=')) field = text.slice('--field='.length);
+      else {
+        const option = ghFieldOption(text);
+        if (option) field = option.value !== null ? option.value : (operands[k + 1] ? operands[k + 1].text : null);
+      }
+      if (field === null) continue;
+      const eq = field.indexOf('=');
+      if (eq === -1) continue;
+      const value = field.slice(eq + 1);
+      if (value.startsWith('@') && value !== '@-' && namesSecretVariant(value.slice(1))) return text;
+    }
+    return null;
+  }
+  if (command === 'http' || command === 'https') {
+    // `http [METHOD] URL [ITEM…]`: the URL is not an item (`http example.com/a@.env` reads nothing).
+    const positionals = operands.filter((operand) => !operand.text.startsWith('-'));
+    const urlIndex = positionals.length > 0 && /^[A-Za-z]+$/.test(positionals[0].text) ? 1 : 0;
+    positionals.forEach((operand, index) => {
+      if (index === urlIndex) operand.isUrl = true;
+    });
+    for (const operand of positionals) {
+      if (operand.isUrl) continue;
+      const item = HTTPIE_FILE_ITEM_RE.exec(operand.text);
+      // `file@path;type=mime` and `;filename=` follow the path after a `;`: both readings are judged.
+      if (item && (namesSecretVariant(item[1]) || namesSecretVariant(item[1].split(';')[0]))) return operand.text;
+    }
+  }
+  return null;
+}
+
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 // `-c`, or a combined short flag ending in `c` (`-lc`, `-ec`, `-euc`): mode c.
 const DASH_C_RE = /^-[A-Za-z]*c$/;
 
 const GROUPING_SEPS = new Set(['(', ')', '{', '}']);
+
+// Reserved words that may stand before a command (and so before a `{` group) in the same segment.
+const RESERVED_BEFORE_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!']);
+// Command words that take a compound body after words of their own, so a `{` after them may still open a group.
+// A compound command's closer (`esac`, `fi`, `done`, `end`) at the head of a segment ends a zsh `while` condition, so a `{` after it is the body.
+const COMPOUND_BODY_HEADS = new Set(['function', 'coproc', 'time', 'for', 'foreach', 'select', 'repeat', 'case', 'always', '[[', 'esac', 'fi', 'done', 'end']);
+// Reserved words that introduce a condition, after which zsh takes a `{` body instead of `then`/`do`.
+const CONDITION_WORDS = new Set(['if', 'elif', 'while', 'until']);
+// A word that sets a variable before a command (`A=1`, `a[0]+=x`).
+const ASSIGNMENT_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
 // How many words the option `word` occupies for wrapper `spec`: 2 when it
 // takes a separate value word, else 1.
@@ -1885,43 +3218,179 @@ function wrapperOptionWidth(word, spec) {
   return 1;
 }
 
-// Index of the first word after a wrapper's own options, assignments and
-// positional operands (`-n 5`, `-i A=1`, `-s KILL 5`, `--`).
-function skipWrapperArgs(words, start, spec) {
-  let idx = start;
+// #5514: when `word` is the wrapper's split option (env's `-S` /
+// `--split-string`), the string it carries, or null when the string is the
+// next word; undefined for any other word.
+function splitOptionValue(word, spec) {
+  if (!spec.split) return undefined;
+  if (word.startsWith('--')) {
+    const eq = word.indexOf('=');
+    const name = eq === -1 ? word : word.slice(0, eq);
+    if (name.length <= 2 || !spec.split.long.startsWith(name)) return undefined;
+    return eq === -1 ? null : word.slice(eq + 1);
+  }
+  const valued = spec.short || '';
+  for (let i = 1; i < word.length; i++) {
+    if (!valued.includes(word[i])) continue;
+    if (word[i] !== spec.split.short) return undefined; // the value of another option
+    return i === word.length - 1 ? null : word.slice(i + 1);
+  }
+  return undefined;
+}
+
+const ENV_S_ESCAPES = { f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+const ENV_S_BLANKS = ' \t\n\v\f\r';
+const ENV_S_VAR_RE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/y;
+
+// The words `env -S STRING` splits STRING into, by GNU env's rules rather than
+// the shell's: blanks separate outside quotes; single quotes keep everything but
+// `\\` and `\'`; outside them `\_` separates (a space inside double quotes),
+// `\c` ends the string, `\f \n \r \t \v` are those characters and
+// `\" \# \$ \' \\` the character itself; `#` starting a word starts a comment;
+// `${VAR}` outside single quotes is env's own expansion, of a value not known
+// here: kept as written, or under `vars: 'drop'` deleted, as an unset name
+// expands (no word of its own, and a `#` after it still starts a comment).
+// Under `escapes: 'bsd'` a backslash before a blank is that blank; under
+// 'uutils' a backslash before a newline is removed, inside quotes too, and a
+// comment runs to the next newline, after which splitting goes on. Where env
+// would reject the string, the words read up to that point are returned.
+function splitEnvString(value, dialect = envSReading) {
+  const words = [];
+  let word = '';
+  let inWord = false;
+  let quote = '';
+  const end = () => {
+    if (inWord) words.push(word);
+    word = '';
+    inWord = false;
+  };
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (dialect.escapes === 'uutils' && ch === '\\' && value[i + 1] === '\n') {
+      i++;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = '';
+      else if (ch === '\\' && (value[i + 1] === '\\' || value[i + 1] === "'")) word += value[++i];
+      else word += ch;
+      continue;
+    }
+    if (ch === '"' || (ch === "'" && quote === '')) {
+      quote = quote === ch ? '' : ch;
+      inWord = true;
+      continue;
+    }
+    if (quote === '' && ENV_S_BLANKS.includes(ch)) {
+      end();
+      continue;
+    }
+    if (quote === '' && ch === '#' && !inWord) {
+      if (dialect.escapes !== 'uutils') break;
+      const eol = value.indexOf('\n', i);
+      if (eol === -1) break;
+      i = eol;
+      continue;
+    }
+    if (ch === '$' && value[i + 1] !== '{') break;
+    if (ch === '$' && dialect.vars === 'drop') {
+      ENV_S_VAR_RE.lastIndex = i;
+      if (ENV_S_VAR_RE.test(value)) {
+        i = ENV_S_VAR_RE.lastIndex - 1;
+        continue;
+      }
+    }
+    if (ch === '\\') {
+      const next = value[++i];
+      if (next === '_' && quote === '') {
+        end();
+        continue;
+      }
+      if (next === '_') word += ' ';
+      else if (next !== undefined && ENV_S_ESCAPES[next]) word += ENV_S_ESCAPES[next];
+      else if (next !== undefined && '"#$\'\\'.includes(next)) word += next;
+      else if (dialect.escapes === 'bsd' && next !== undefined && ENV_S_BLANKS.includes(next)) word += next;
+      else break; // `\c`, or an escape env rejects
+      inWord = true;
+      continue;
+    }
+    word += ch;
+    inWord = true;
+  }
+  end();
+  return words;
+}
+
+// Pushes the words `value` splits into onto `pending`, to be read next. A
+// string split out of a split string is one level deeper; past
+// MAX_NESTING_DEPTH it is not read, and splitTooDeep makes the command deny.
+function pushSplitWords(pending, value, source) {
+  const depth = (source.splitDepth || 0) + 1;
+  if (depth > MAX_NESTING_DEPTH) {
+    splitTooDeep = true;
+    return;
+  }
+  const words = splitEnvString(value);
+  for (let k = words.length - 1; k >= 0; k--) {
+    pending.push({ kind: 'word', text: words[k], quoted: 'none', seg: source.seg, splitDepth: depth });
+  }
+}
+
+// Pops a wrapper's own options, assignments and positional operands
+// (`-n 5`, `-i A=1`, `-s KILL 5`, `--`) off `pending`, the words still to
+// read with the next one last. The walk is the one before #5514, with one
+// addition: `env -S STRING` puts the words STRING splits into where the option
+// stood, and env goes on reading options (#5514).
+function skipWrapperArgs(pending, spec) {
+  const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
-  while (idx < words.length) {
-    const text = words[idx].text;
+  while (pending.length) {
+    const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
-      idx++;
+      pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
-      idx++;
+      pending.pop();
     } else if (!optionsEnded && text.length > 1 && text.startsWith('-')) {
-      idx += wrapperOptionWidth(text, spec);
+      const word = pending.pop();
+      const split = splitOptionValue(text, spec);
+      if (split !== undefined) splitSeen = true;
+      if (split === undefined || !envSReading.split) {
+        if (wrapperOptionWidth(text, spec) === 2) pending.pop();
+      } else if (split === null) {
+        const value = pending.pop();
+        if (value) pushSplitWords(pending, value.text, value);
+      } else {
+        pushSplitWords(pending, split, word);
+      }
     } else {
       break;
     }
   }
-  if (!spec.operands) return idx;
-  idx = Math.min(idx + spec.operands, words.length);
+  for (let n = 0; n < (spec.operands || 0) && pending.length; n++) pending.pop();
   // `timeout 5 -- cmd`: some getopt builds still accept `--` after DURATION.
-  return idx < words.length && words[idx].text === '--' ? idx + 1 : idx;
+  if (spec.operands && pending.length && top() === '--') pending.pop();
 }
 
 // Command base + operands after leading `VAR=val` assignments and prefix
 // wrappers with their own options (`sudo -u root`, `env -i VAR=x`,
-// `timeout -s KILL 5`, `nice -n 5`, …), or null when nothing but prefixes remain.
+// `timeout -s KILL 5`, `nice -n 5`, `env -S 'cmd …'`, …), or null when nothing
+// but prefixes remain. Linear in the words read: a split string is pushed onto
+// the pending stack rather than spliced into a copy of the list. `word` is the
+// command word as written: after a split string it can be one of that string's
+// words, which `words` does not hold.
 function resolveCommand(words) {
-  let idx = 0;
-  while (idx < words.length && ASSIGNMENT_RE.test(words[idx].text)) idx++;
-  while (idx < words.length) {
-    const spec = WRAPPERS.get(lastSegment(words[idx].text).toLowerCase());
+  const pending = words.slice().reverse();
+  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) pending.pop();
+  while (pending.length) {
+    const spec = WRAPPERS.get(lastSegment(pending[pending.length - 1].text).toLowerCase());
     if (!spec) break;
-    idx = skipWrapperArgs(words, idx + 1, spec);
+    pending.pop();
+    skipWrapperArgs(pending, spec);
   }
-  if (idx >= words.length) return null;
-  return { base: lastSegment(words[idx].text).toLowerCase(), operands: words.slice(idx + 1) };
+  if (!pending.length) return null;
+  const head = pending.pop();
+  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text };
 }
 
 /**
@@ -2234,12 +3703,66 @@ function copyDestinationIndices(operands) {
   return positional.length === 2 ? new Set([positional[1]]) : new Set();
 }
 
+// What a bare `cat` prints when its stdin is a heredoc or here-string in the command text (#6182): the bodies and
+// strings joined by a newline. `cat file` (an operand that is not `-`) reads no stdin, so its output is not knowable here.
+function catPrintedText(cmd, feeds) {
+  const named = cmd.operands.filter((w) => !w.text.startsWith('-') || w.text === '-');
+  if (named.length > 0 && !named.some((w) => w.text === '-')) return null;
+  return fedText(feeds);
+}
+
+function fedText(feeds) {
+  const parts = [...feeds.heredocs, ...feeds.hereStrings];
+  return parts.length > 0 ? parts.join('\n') : null;
+}
+
+// A command that passes its stdin through unchanged when nothing is fed to it directly (`… | tee out | bash`,
+// `… | cat | bash`): the text a shell reads is then that of the segment upstream of it.
+function passesStdinThrough(cmd, feeds) {
+  if (fedText(feeds) !== null) return false;
+  if (cmd.base === 'tee') return true;
+  return cmd.base === 'cat' && cmd.operands.every((w) => w.text.startsWith('-'));
+}
+
+// The command words of one segment's tokens: the redirect targets (`<<<` text, `> file`) are not operands of the command.
+function commandWords(segTokens) {
+  const words = [];
+  for (let k = 0; k < segTokens.length; k++) {
+    const t = segTokens[k];
+    if (t.kind === 'op') {
+      if (!t.dup && segTokens[k + 1] && segTokens[k + 1].kind === 'word') k++;
+      continue;
+    }
+    if (t.kind === 'word') words.push(t);
+  }
+  return words;
+}
+
+// The here-string targets of one segment's tokens (`cat <<< 'text'`): the word after each `<<<` operator.
+function hereStringTargets(segTokens) {
+  const out = [];
+  for (let k = 0; k < segTokens.length; k++) {
+    const t = segTokens[k];
+    if (t.kind !== 'op' || t.dup || !t.text.endsWith('<<<')) continue;
+    const target = segTokens[k + 1];
+    if (target && target.kind === 'word') out.push(target.text);
+  }
+  return out;
+}
+
+// The heredoc bodies of each segment, keyed by the `bySeg` map the scan builds, so a shell reading a pipe can reach
+// the bodies of the segment upstream of it without every scanner taking another parameter.
+const heredocBodiesBySegMap = new WeakMap();
+
 // The statically-knowable stdin a segment writes: `echo`/`printf` operands
-// joined by a space (for `echo`, leading `-neE` flags dropped). Any other
+// joined by a space (for `echo`, leading `-neE` flags dropped), or the text a
+// bare `cat` prints from a heredoc or here-string given to it (#6182). Any other
 // source (`cat gen.sh | bash`, `curl … | sh`) is not knowable → null.
-function reconstructedScript(words) {
+function reconstructedScript(words, feeds = { heredocs: [], hereStrings: [] }) {
   const cmd = resolveCommand(words);
   if (!cmd) return null;
+  if (cmd.base === 'cat') return catPrintedText(cmd, feeds);
+  if (cmd.base === 'tee') return fedText(feeds); // tee prints its stdin (the files it writes are outputs)
   if (cmd.base === 'echo') {
     let start = 0;
     while (start < cmd.operands.length && /^-[neE]+$/.test(cmd.operands[start].text)) start++;
@@ -2252,12 +3775,17 @@ function reconstructedScript(words) {
 // Same rule applied to a `<( … )` / `>( … )` inner script's first segment.
 function reconstructedProcsub(inner, reading) {
   const { tokens } = tokenizeCharged(inner, reading);
-  const words = [];
+  const first = [];
+  const heredocs = [];
+  let sawSeparator = false;
   for (const t of tokens) {
-    if (t.kind === 'sep') break;
-    if (t.kind === 'word') words.push(t);
+    // The body of a heredoc opened on the first line is emitted after that line's newline separator.
+    if (t.kind === 'heredoc' && first.length > 0 && t.seg === first[0].seg) heredocs.push(t.text);
+    else if (sawSeparator) continue;
+    else if (t.kind === 'sep') sawSeparator = true;
+    else first.push(t);
   }
-  return reconstructedScript(words);
+  return reconstructedScript(commandWords(first), { heredocs, hereStrings: hereStringTargets(first) });
 }
 
 // The operator connecting segment `s` to the nearest PRECEDING segment that has
@@ -2286,6 +3814,7 @@ function findSecretReadUnderOtherReadings(command) {
     heredocBodiesSkippedInSpans = bodiesSkipped;
     heredocTagsAsWords = tagsAsWords;
     heredocBraceTags = braceTags;
+    orphanBodies = false;
     inHeredocPass = true;
     try {
       return findSecretRead(command, 0);
@@ -2293,23 +3822,38 @@ function findSecretReadUnderOtherReadings(command) {
       heredocBodiesSkippedInSpans = true;
       heredocTagsAsWords = true;
       heredocBraceTags = true;
+      orphanBodies = true;
       inHeredocPass = false;
     }
   };
-  const hit = command.includes('<<') ? scanUnder(false, true, true) || scanUnder(true, false, true) : null;
-  if (hit || !braceTagRead) return hit;
-  return scanUnder(true, true, false) || scanUnder(false, true, false);
+  // The first reading with no queue is the guard as it was before #5515 (a queued orphan can take lines another shell runs);
+  // it differs from the queue reading only when an orphan was queued.
+  // Its nesting-too-deep result is kept for last, as scanBashCommand keeps the first reading's: a read an other reading finds
+  // outranks it (#6136).
+  const compat = orphanQueued ? scanUnder(true, true, true) : null;
+  const hit = (compat !== null && compat.code !== 'nesting-too-deep' ? compat : null) ||
+    (command.includes('<<') ? scanUnder(false, true, true) || scanUnder(true, false, true) : null);
+  if (hit) return hit;
+  if (!braceTagRead) return compat;
+  return scanUnder(true, true, false) || scanUnder(false, true, false) || compat;
 }
 
 // The debugger-spawn scan, under the earlier reading of a brace tag as well.
+// It reads spans as it did before #5515 (no heredoc queue): a queued orphan takes lines a real shell runs
+// (`echo $(cat <<EOF) x` then `claude --agent gsd-debugger` spawns it).
 function findDebuggerCliSpawnEitherWay(command) {
-  const spawn = findDebuggerCliSpawn(command, 0);
-  if (spawn !== null || !braceTagRead) return spawn;
-  heredocBraceTags = false;
+  orphanBodies = false;
   try {
-    return findDebuggerCliSpawn(command, 0);
+    const spawn = findDebuggerCliSpawn(command, 0);
+    if (spawn !== null || !braceTagRead) return spawn;
+    heredocBraceTags = false;
+    try {
+      return findDebuggerCliSpawn(command, 0);
+    } finally {
+      heredocBraceTags = true;
+    }
   } finally {
-    heredocBraceTags = true;
+    orphanBodies = true;
   }
 }
 
@@ -2327,7 +3871,10 @@ function findDebuggerCliSpawnEitherWay(command) {
 // `$${` or `$$(`, so a substring test finds it in linear time.
 function findSecretRead(command, depth) {
   if (depth > 0) return readEachWay(command, depth);
-  if (!inHeredocPass) braceTagRead = false;
+  if (!inHeredocPass) {
+    braceTagRead = false;
+    orphanQueued = false;
+  }
   heldNested = null;
   scanUnfinished = false;
   readingsRan = false;
@@ -2361,6 +3908,33 @@ function findSecretRead(command, depth) {
   return null;
 }
 
+// `scan` over `command` with spans closed by bash 5's grammar (#5267), or null.
+// scanBashByGrammar runs it, on what the scans before it left of the command's
+// budgets: it sets none of them, and all of the readers' work is charged to them. A hit
+// there is a deny. A command it cannot finish, by a spent budget, the readers' depth
+// limit or a stack overflow, ends as `command-too-complex`, as in any other pass, never
+// as an allow. The one bound refilled here, per scan, is probeBudget, which decides only
+// how far a `((` reads ahead.
+// When a pass handed a waiting heredoc to the queue (readSpanClose) and found nothing,
+// the scan runs once more with the hand-over off, on what is left of the same budgets,
+// and a hit there is a deny too.
+function scanByGrammar(scan, command) {
+  closeByCount = false;
+  probeBudget = MAX_COMMAND_LENGTH;
+  grammarHanded = false;
+  try {
+    const hit = scan(command);
+    if (hit !== null || !grammarHanded) return hit;
+    grammarHandover = false;
+    probeBudget = MAX_COMMAND_LENGTH;
+    return scan(command);
+  } finally {
+    grammarHandover = true;
+    closeByCount = true;
+  }
+}
+
+
 // Set when readEachWay ran the readings on `command` or a body it rescans.
 let readingsRan = false;
 
@@ -2380,6 +3954,12 @@ let budgetSize = MAX_SCAN_CHARACTERS;
 // the whole command. `budget` is for tests, which pin the boundary on a small
 // one; the hook passes none.
 function scanBashCommand(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
+  setCommandBudget(budget, separatorBudget);
+  return scanBashReading(command);
+}
+
+// Sets the budgets one Bash command's scans share (scanBashCommand).
+function setCommandBudget(budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
   scanBudget = budget;
   readerSteps = budget;
   budgetSize = budget;
@@ -2387,7 +3967,14 @@ function scanBashCommand(command, budget = MAX_SCAN_CHARACTERS, separatorBudget 
   separatorSize = separatorBudget;
   readerSpent = false;
   scanSpent = false;
+}
+
+// scanBashCommand's scan of `command`, on what is left of the budgets: the hook
+// runs it once per `env -S` reading (ENV_S_READINGS) after setting them once, so
+// every reading of a command spends from the one budget (#5514).
+function scanBashReading(command) {
   budgetHeld = true;
+  spanSeen = false;
   try {
     const first = findSecretRead(command, 0);
     if (first !== null && first.code !== 'nesting-too-deep') return first;
@@ -2410,6 +3997,27 @@ function scanDebuggerSpawn(command) {
     return spawn === null ? null : { code: 'debugger-cli-spawn', text: spawn };
   } catch (e) {
     if (e === SCAN_BUDGET_SPENT) return { code: 'command-too-complex', text: '' };
+    throw e;
+  } finally {
+    budgetHeld = false;
+  }
+}
+
+// The Bash scan with spans closed by bash 5's grammar (#5267): scanBashReadings runs
+// it after each reading's secret scan and debugger-spawn check, on what they left of
+// the command's budgets, and only when one of them met a span (spanSeen). The secret-read scan, then the
+// debugger-spawn check, each through scanByGrammar. A hit is a deny, and a command it
+// cannot finish is `command-too-complex`, as in the scans before it.
+function scanBashByGrammar(command) {
+  if (!spanSeen) return null;
+  budgetHeld = true;
+  try {
+    const hit = scanByGrammar((c) => findSecretRead(c, 0), command);
+    if (hit !== null) return hit;
+    const spawn = scanByGrammar(findDebuggerCliSpawnEitherWay, command);
+    return spawn === null ? null : { code: 'debugger-cli-spawn', text: spawn };
+  } catch (e) {
+    if (e === SCAN_BUDGET_SPENT || stackRanOut(e)) return { code: 'command-too-complex', text: '' };
     throw e;
   } finally {
     budgetHeld = false;
@@ -2515,16 +4123,16 @@ let scanSpent = false;
 // those alone, 1 MiB of `x;y|` after a `$'a'` took about 5.7 s of CPU, and
 // 1 MiB of `a ` 0.6 s. With this budget each such shape is denied in at most
 // 1.5 s wall at load 42, and the costliest shape left spends the character
-// budget (MAX_SCAN_CHARACTERS). Every pass re-tokenizes what it reads, and a
-// nested body is read again at each outer pass, so the charge on a script a
-// shell reads from a heredoc is a fixed multiple of its length, set by its
-// nesting. With a reading trigger in it, each character of a `bash <<'EOF'`
-// script is scanned about 120 times and charged up to about 33 separators,
-// and such scripts are denied from about 16,000-70,000 characters by shape;
-// inside `$( )` or a second heredoc each is scanned about 500 times and
-// charged up to about 130, and they are denied from about 4,000-17,000. The
-// most any of the 1,384,856 real agent commands above needs is 20,043 (a
-// 4,543-character heredoc commit message).
+// budget (MAX_SCAN_CHARACTERS). Every pass re-tokenizes what it reads, so a
+// script a shell reads from a heredoc is charged a fixed multiple of its length,
+// set by its nesting: with a reading trigger, each character of a `bash <<'EOF'`
+// script is scanned about 120 times (denied from about 11,000-70,000 characters
+// in the shapes measured), and about 500 inside `$( )` or a second heredoc
+// (2,800-17,000). A `$( )`, `$(( ))`, `<( )` or `>( )` adds scanBashByGrammar on
+// what is left: denied at a half to three quarters of the size, nearly the whole
+// size for short `$( )` lines with no reading trigger, far sooner on a long `case`
+// arm in `$( )`. Measured shapes, not bounds. The most any of the 1,384,856 real
+// agent commands above needs is 20,043 (a 4,543-character heredoc commit message).
 const MAX_SCAN_SEPARATORS = 512 * 1024;
 
 // The separators left in the current command, set with scanBudget.
@@ -2571,7 +4179,9 @@ function chargeSeparators(n) {
 // the command is bounded as a whole. The others — the debugger-spawn check, the
 // exemption's read-only check and a process substitution's first segment —
 // charge separators only: their cost is per segment, a tokenize alone is cheap
-// per character, and they read text the scan has already charged.
+// per character, and they read text the scan has already charged. Under a
+// splitting `env -S` reading the debugger-spawn check charges characters as well
+// (#5514): it recurses into `eval` and shell bodies once per reading.
 function tokenizeCharged(str, reading, chargeCharacters = false) {
   if (chargeCharacters) chargeScan(str.length);
   const result = tokenize(str, reading);
@@ -2592,6 +4202,15 @@ const SCAN_BUDGET_SPENT = new Error('secret read guard: scan budget spent');
 // Whether `e` means a reading could not finish, rather than a parser bug.
 function unfinishedBy(e) {
   return e instanceof RangeError || e === SCAN_BUDGET_SPENT;
+}
+
+// Whether `e` is the stack running out: a RangeError, or the SyntaxError V8 throws
+// when it compiles a regular expression for the first time with no stack left
+// (`Invalid regular expression: …: Stack overflow`, or, nearest the edge,
+// `…: Maximum call stack size exceeded`). The scan by grammar (#5267)
+// reads deeper than the counting scans, so it can be the first to compile one there.
+function stackRanOut(e) {
+  return e instanceof RangeError || (e instanceof SyntaxError && /Stack overflow|Maximum call stack size exceeded/.test(e.message));
 }
 
 // The first error in a reading that was not a limit: a bug. The hook reports it
@@ -2699,6 +4318,7 @@ function scanCommand(command, depth, reading) {
     }
   }
 
+  heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
   for (let s = 0; s <= maxSeg; s++) {
     const segTokens = bySeg.get(s);
     if (!segTokens) continue;
@@ -2714,7 +4334,7 @@ function scanCommand(command, depth, reading) {
           k++;
           if (t.text.endsWith('<<<')) hereStrings.push(target.text); // stdin data for a shell
           // Input redirects are reads regardless of the command's exemption.
-          else if (t.read && namesSecretOperand(target.text)) return secretRead(target.text);
+          else if (t.read && (namesSecretOperand(target.text) || paramVariantsMatch(target.text, namesSecretOperand) !== null)) return secretRead(target.text);
         }
         continue;
       }
@@ -2727,9 +4347,32 @@ function scanCommand(command, depth, reading) {
     const { base, operands } = cmd;
     const heredocs = heredocsBySeg.get(s) || [];
 
+    // The command word holds a default (`${x:-cat} .env`, `time ${x:-cat .env}`): the segment is read as the script it
+    // becomes when each default is expanded (#6132).
+    const rawBase = cmd.word;
+    if (rawBase.includes('${')) {
+      const named = paramVariants(rawBase);
+      if (named.overflow) return secretRead(rawBase);
+      // Each variant is scanned with the operands re-quoted as one word each, as the shell hands them over.
+      const quotedOperands = operands.map((w) => `'${w.text.replace(/'/g, "'\\''")}'`).join(' ');
+      for (const variant of named.variants) {
+        if (variant.trim() === '') continue;
+        const hit = findSecretRead(`${variant} ${quotedOperands}`, depth + 1);
+        if (hit) return hit;
+      }
+      // A shell or xargs named by the default takes the segment's heredocs, here-strings and piped text as its input.
+      for (const variant of named.variants) {
+        const inner = resolveCommand([...variant.split(/\s+/).filter(Boolean).map((text) => ({ text })), ...operands]);
+        let found = null;
+        if (inner && SHELL_INTERPRETERS.has(inner.base)) found = scanShellInterpreter(inner.operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading);
+        else if (inner && inner.base === 'xargs') found = scanXargsPipe(inner.operands, s, bySeg, sepAfter, depth, reading);
+        if (found) return found;
+      }
+    }
+
     // eval concatenates ALL its operands and runs the result.
     if (base === 'eval') {
-      const hit = findSecretRead(operands.map((w) => w.text).join(' '), depth + 1);
+      const hit = findSecretReadWithDefaults(operands.map((w) => w.text).join(' '), depth + 1);
       if (hit) return hit;
       continue;
     }
@@ -2740,7 +4383,7 @@ function scanCommand(command, depth, reading) {
         if (w.procsub !== undefined) {
           const src = reconstructedProcsub(w.procsub, reading);
           if (src !== null) {
-            const hit = findSecretRead(src, depth + 1);
+            const hit = findSecretReadWithDefaults(src, depth + 1);
             if (hit) return hit;
           }
         } else if (operandNamesSecret(w.text)) return secretRead(w.text);
@@ -2780,12 +4423,18 @@ function scanCommand(command, depth, reading) {
       if (hit) return hit;
     }
 
+    // `gh api -F key=@.env` and httpie request items read the file named after `@` (#5825).
+    const requestCommand = skipShellKeywords({ base, operands });
+    const requestItem = requestItemSecretRead(requestCommand.base, requestCommand.operands);
+    if (requestItem !== null) return secretRead(requestItem);
+
     if (NON_READING_COMMANDS.has(base)) continue;
 
     const nameOnly = nameOnlyOperandIndices(base, operands);
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
-      if (operandNamesSecret(operands[k].text)) return secretRead(operands[k].text);
+      const named = operandSecretMatch(operands[k].text);
+      if (named !== null) return secretRead(named);
     }
   }
   // No secret read found; a `$'…'` word with no value to check still denies.
@@ -2844,10 +4493,57 @@ function findDebuggerCliSpawn(command, depth) {
   return spawn;
 }
 
+// #6439: bash expands `{a,b}` and `{a..z}` before `claude` reads its argv, so `claude --agent {gsd-debugger,x}` hands
+// the CLI `gsd-debugger` and `claude {--agent,gsd-debugger}` hands it `--agent gsd-debugger`. Every operand is expanded
+// (expandBraces, the expander the Grep glob arm uses, plus letter ranges) into the words bash would produce before the
+// `--agent` scan. A quoted word is expanded too: the tokenizer drops the quote marks, so `{"gsd-debugger",x}` (which
+// bash does expand) cannot be told from `"{gsd-debugger,x}"` (which it does not), and no real agent name holds a brace.
+// A list too long to expand cannot be ruled out, so it counts as a launch. Returns the words, or null when too long.
+const BRACE_LETTER_RANGE_RE = /\{([A-Za-z])\.\.([A-Za-z])(?:\.\.-?\d+)?\}/;
+
+function expandOperandWord(text) {
+  const range = BRACE_LETTER_RANGE_RE.exec(text);
+  if (range === null) return expandBraces(text);
+  // Every letter between the ends, whatever the step: a superset only ever over-denies.
+  const from = range[1].charCodeAt(0);
+  const to = range[2].charCodeAt(0);
+  const out = [];
+  for (let c = Math.min(from, to); c <= Math.max(from, to); c++) {
+    const expanded = expandOperandWord(text.slice(0, range.index) + String.fromCharCode(c) + text.slice(range.index + range[0].length));
+    if (expanded === null) return null;
+    out.push(...expanded);
+    if (out.length > MAX_GLOB_ALTERNATIVES) return null;
+  }
+  return out;
+}
+
+// The `--agent` value text of a debugger launch among the expanded operands, or null. The value is the next word of the
+// same operand's expansion when there is one (`{--agent,x}`), otherwise any word of the next operand's expansion (the
+// superset the issue asks for: `--agent {x,gsd-debugger}` is denied although bash passes only `x` as the value).
+function debuggerAgentInOperands(expandedOperands) {
+  for (let i = 0; i < expandedOperands.length; i++) {
+    const words = expandedOperands[i];
+    for (let j = 0; j < words.length; j++) {
+      const text = words[j];
+      if (text === '--agent') {
+        const candidates = j + 1 < words.length ? [words[j + 1]] : (expandedOperands[i + 1] || []);
+        const hit = candidates.find(isDebuggerAgent);
+        if (hit !== undefined) return hit;
+      } else if (text.startsWith('--agent=') && isDebuggerAgent(text.slice('--agent='.length))) {
+        return text.slice('--agent='.length);
+      }
+    }
+  }
+  return null;
+}
+
 // One reading of findDebuggerCliSpawn: `reading` is false for the plain
-// reading, or the shell whose reading it is (scanCommand).
+// reading, or the shell whose reading it is (scanCommand). Under a splitting
+// `env -S` reading the check charges its characters too: it runs once per
+// reading, and uncharged it is work the readings repeat outside the command's
+// budget (#5514). The first reading charges as before #5514.
 function findDebuggerCliSpawnUnder(command, depth, reading) {
-  const { tokens, nested } = tokenizeCharged(command, reading);
+  const { tokens, nested } = tokenizeCharged(command, reading, envSReading.split);
 
   for (const sub of nested) {
     if (depth < MAX_NESTING_DEPTH) {
@@ -2898,15 +4594,14 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
     }
 
     if (!CLAUDE_BINARY_RE.test(base)) continue;
-    for (let k = 0; k < operands.length; k++) {
-      const text = operands[k].text;
-      if (text === '--agent') {
-        const value = operands[k + 1];
-        if (value && isDebuggerAgent(value.text)) return value.text;
-      } else if (text.startsWith('--agent=') && isDebuggerAgent(text.slice('--agent='.length))) {
-        return text.slice('--agent='.length);
-      }
+    const expandedOperands = [];
+    for (const operand of operands) {
+      const expanded = expandOperandWord(operand.text);
+      if (expanded === null) return operand.text;
+      expandedOperands.push(expanded);
     }
+    const spawnedAgent = debuggerAgentInOperands(expandedOperands);
+    if (spawnedAgent !== null) return spawnedAgent;
   }
   return null;
 }
@@ -2917,37 +4612,58 @@ function scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfte
   if (cIdx !== -1) {
     // Mode c: the next operand is the script; stdin is DATA (not scanned).
     const script = operands[cIdx + 1];
-    if (script) return findSecretRead(script.text, depth + 1);
+    if (script) return findSecretReadWithDefaults(script.text, depth + 1);
     return null;
   }
   let fileTok;
+  let stdinScript = false;
   for (let m = 0; m < operands.length; m++) {
     if (SHELL_VALUE_FLAGS.has(operands[m].text)) { m++; continue; }
+    // `-s` keeps stdin as the script: the operands that follow (`sh -s -- a`) are its positional parameters (#6182).
+    if (/^-[A-Za-z]*s[A-Za-z]*$/.test(operands[m].text)) { stdinScript = true; break; }
     if (!operands[m].text.startsWith('-')) { fileTok = operands[m]; break; }
   }
-  if (fileTok) {
+  if (fileTok && !stdinScript) {
     // Mode file: `bash <(echo 'cat .env')`; a plain file is checked as an operand.
     if (fileTok.procsub !== undefined) {
       const src = reconstructedProcsub(fileTok.procsub, reading);
-      if (src !== null) return findSecretRead(src, depth + 1);
+      if (src !== null) return findSecretReadWithDefaults(src, depth + 1);
     }
     return null;
   }
   // Mode stdin: heredoc bodies, here-strings, and a piped echo/printf source.
   for (const h of heredocs) {
-    const hit = findSecretRead(h.text, depth + 1);
+    const hit = findSecretReadWithDefaults(h.text, depth + 1);
     if (hit) return hit;
   }
   for (const hs of hereStrings) {
-    const hit = findSecretRead(hs, depth + 1);
+    const hit = findSecretReadWithDefaults(hs, depth + 1);
     if (hit) return hit;
   }
-  const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
-  if ((op === '|' || op === '|&') && prevSeg >= 0) {
-    const src = reconstructedScript((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word'));
-    if (src !== null) return findSecretRead(src, depth + 1);
-  }
+  const src = pipeSourceText(s, bySeg, sepAfter);
+  if (src !== null) return findSecretReadWithDefaults(src, depth + 1);
   return null;
+}
+
+// The statically-knowable text piped into segment `s`: the nearest upstream segment's, looking through `tee` and a bare
+// `cat` that only pass their own stdin along (#6182). Each hop moves to an earlier segment, so the walk ends.
+function pipeSourceText(s, bySeg, sepAfter) {
+  let seg = s;
+  for (;;) {
+    const { op, prevSeg } = precedingOp(seg, bySeg, sepAfter);
+    if (!((op === '|' || op === '|&') && prevSeg >= 0)) return null;
+    const upstream = bySeg.get(prevSeg) || [];
+    const feeds = {
+      heredocs: ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(prevSeg) || []).map((h) => h.text),
+      hereStrings: hereStringTargets(upstream),
+    };
+    const words = commandWords(upstream);
+    const own = reconstructedScript(words, feeds);
+    if (own !== null) return own;
+    const cmd = resolveCommand(words);
+    if (!cmd || !passesStdinThrough(cmd, feeds)) return null;
+    seg = prevSeg;
+  }
 }
 
 // `find … | xargs cat`: the upstream segment's operands become file names the
@@ -2976,29 +4692,46 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   // command that reads nothing exempt where it was not before, so nothing denied earlier is allowed now.
   if (NON_READING_COMMANDS.has(writtenBase)) return null;
 
+  // The words xargs reads on stdin: every one is a candidate file name — the NON_READING exemption is bypassed for it,
+  // but the `.env.example|…` suffix exemption in isSecretBasename still holds.
+  const judgeStdinWords = (words) => {
+    if (subIsShell) {
+      // The shell's script comes from xargs itself: `… | xargs sh -c` runs each piped word (quote-removed) as the
+      // script, and `xargs -I{} sh -c 'cat {}'` runs the script with the word substituted for `{}`.
+      const hit = scanXargsShellScripts(subOperands, xargsReplaceStr(operands, subIdx), words, depth);
+      if (hit) return hit;
+    }
+    for (const w of words) {
+      if (operandNamesSecret(w.text)) return secretRead(w.text);
+      // xargs removes quotes and backslashes from the words it reads on stdin, so `@".env"` reaches the
+      // sub-command as `@.env` (#6114): the word is judged the way the sub-command receives it too.
+      const received = xargsUnquoted(w.text);
+      if (received !== w.text && operandNamesSecret(received)) return secretRead(w.text);
+    }
+    return null;
+  };
+
+  // A here-string feeds xargs its text as stdin (`xargs cat <<< .env`, #6433): each word of it is a candidate.
+  const hereWords = hereStringTargets(bySeg.get(s) || []).flatMap((text) => splitOutsideParams(text)).map((text) => ({ text }));
+  if (hereWords.length) {
+    const hit = judgeStdinWords(hereWords);
+    if (hit) return hit;
+  }
+  // A heredoc is stdin the same way: its body's words are the names xargs reads.
+  const bodyWords = ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || [])
+    .flatMap((h) => splitOutsideParams(h.text)).map((text) => ({ text }));
+  if (bodyWords.length) {
+    const hit = judgeStdinWords(bodyWords);
+    if (hit) return hit;
+  }
+
   const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
   if (op !== '|' && op !== '|&') return null;
   if (prevSeg < 0) return null;
 
-  // Every upstream operand is a candidate file name — the NON_READING
-  // exemption is bypassed for it, but the `.env.example|…` suffix exemption in
-  // isSecretBasename still holds.
   const prevCmd = resolveCommand((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word'));
   if (!prevCmd) return null;
-  if (subIsShell) {
-    // The shell's script comes from xargs itself: `… | xargs sh -c` runs each piped word (quote-removed) as the
-    // script, and `xargs -I{} sh -c 'cat {}'` runs the script with the word substituted for `{}`.
-    const hit = scanXargsShellScripts(subOperands, xargsReplaceStr(operands, subIdx), prevCmd.operands, depth);
-    if (hit) return hit;
-  }
-  for (const w of prevCmd.operands) {
-    if (operandNamesSecret(w.text)) return secretRead(w.text);
-    // xargs removes quotes and backslashes from the words it reads on stdin, so `@".env"` reaches the
-    // sub-command as `@.env` (#6114): the word is judged the way the sub-command receives it too.
-    const received = xargsUnquoted(w.text);
-    if (received !== w.text && operandNamesSecret(received)) return secretRead(w.text);
-  }
-  return null;
+  return judgeStdinWords(prevCmd.operands);
 }
 
 // A stdin word as xargs hands it to the sub-command: quotes and backslashes removed.
@@ -3063,7 +4796,7 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   const cmd = resolveCommand(words);
   if (!cmd) return null;
   if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
-  if (cmd.base === 'eval') return findSecretRead(cmd.operands.map((w) => w.text).join(' '), depth + 1);
+  if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'xargs') return scanXargsPipe(cmd.operands, s, bySeg, sepAfter, depth, reading);
   return null;
@@ -3073,7 +4806,19 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
 // `sh -c`, so the joined string is a shell script (quotes inside an operand are removed a second time:
 // `watch cat '".env"'` runs `cat .env`, and `watch 'cat .env'` is a whole script). With -x/--exec the command
 // runs without a shell and its operands are plain words, which the ordinary check judges as before.
-const WATCH_INTERVAL_SHORT = 'n';
+// The options that take a value in a separate word (procps `watch`): -n/--interval <secs>, -q/--equexit <cycles> (#6433).
+// Every other option is a flag, or carries its value in the same word (`--differences=permanent`).
+const WATCH_VALUE_SHORT = 'nq';
+// procps-ng watch's long options; getopt_long takes any unambiguous prefix (`--int 1`, `--equ 2`, `--ex`).
+const WATCH_LONG_OPTIONS = ['beep', 'color', 'no-color', 'differences', 'errexit', 'chgexit', 'equexit', 'exec', 'help', 'interval',
+  'no-linewrap', 'precise', 'no-rerun', 'no-title', 'version'];
+function watchLongOption(text) {
+  const name = text.slice(2).split('=')[0];
+  if (name === '') return null;
+  if (WATCH_LONG_OPTIONS.includes(name)) return name;
+  const matches = WATCH_LONG_OPTIONS.filter((option) => option.startsWith(name));
+  return matches.length === 1 ? matches[0] : null; // none or ambiguous: getopt rejects it, nothing to locate
+}
 function scanWatch(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
   let exec = false;
   let k = 0;
@@ -3081,12 +4826,16 @@ function scanWatch(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, r
     const text = operands[k].text;
     if (text === '--') { k++; break; }
     if (!text.startsWith('-') || text === '-') break;
-    if (text === '--exec') { exec = true; continue; }
-    if (text === '--interval') { k++; continue; }
-    if (text.startsWith('--')) continue;
+    if (text.startsWith('--')) {
+      const option = watchLongOption(text);
+      if (option === 'exec') exec = true;
+      else if ((option === 'interval' || option === 'equexit') && !text.includes('=')) k++;
+      continue;
+    }
     for (let c = 1; c < text.length; c++) {
+      if (text[c] === 'd') break; // `-d[VALUE]`: an optional value is attached, so the rest of the word is not options
       if (text[c] === 'x') exec = true;
-      if (text[c] === WATCH_INTERVAL_SHORT) {
+      if (WATCH_VALUE_SHORT.includes(text[c])) {
         if (c === text.length - 1) k++; // `-n 5`: the value is the next word; `-n5` carries it
         break;
       }
@@ -3123,6 +4872,10 @@ function reasonFor(code, tool, target) {
     return `Secret read guard: the Grep glob '${target}' expands to more than ${MAX_GLOB_ALTERNATIVES} ` +
       'alternatives, or holds too many brace groups to expand, and cannot be checked for ' +
       'secret-file matches. Use a narrower glob.';
+  }
+  if (code === 'split-string-too-deep') {
+    return `Secret read guard: this Bash command nests env -S strings more than ${MAX_NESTING_DEPTH} deep, ` +
+      'so the command they run cannot be checked. Run that command without the nested env -S strings.';
   }
   if (code === 'debugger-cli-spawn') {
     return `Debugger spawn guard: this Bash command launches the debugger as a CLI process ('--agent ${target}'). ` +
@@ -3245,11 +4998,79 @@ function normalizeKimiPayload(data) {
   return data;
 }
 
+// The Bash path's scans of `command`: one pass per reading of ENV_S_READINGS, in
+// its order (#5514), all on the one budget set here for the command, so the
+// readings together do no more work than one scan may. Returns the block the
+// hook emits (null when none) and whether a scan threw. A read or a launch a pass
+// finds is returned before the next reading runs, so nothing a later reading does
+// can lose it. Any other block (`command-too-complex`, an undecodable `$'…'` word)
+// is returned at once too while no split option has been met, as `next` emits it;
+// once one has, it is held and returned after the last reading, unless a later one
+// names a read or a launch, as findSecretRead ranks its own readings. Each of the
+// three scans (the secret scan with its heredoc readings, then the spawn check, then
+// the grammar scan of #5267, scanBashByGrammar) runs under its own catch. A stack overflow there is held as `command-too-complex`, the
+// deny main's catch gives one; any other error finds nothing. Either way the scans
+// after it still run, and the command gets the crash verdict only when nothing
+// denies it (main). Tests call it in process with a small budget, and can pass the
+// spawn check (`spawnCheck`): no command is known that overflows it alone.
+function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS, spawnCheck = scanDebuggerSpawn) {
+  setCommandBudget(budget, separatorBudget);
+  splitSeen = false;
+  splitTooDeep = false;
+  let threw = false;
+  let held = null;
+  const attempt = (scan) => {
+    try {
+      return scan();
+    } catch (e) {
+      threw = true;
+      return e instanceof RangeError ? { code: 'command-too-complex', text: '' } : null;
+    }
+  };
+  try {
+    for (const r of ENV_S_READINGS) {
+      if (r.runs === 'split' && !splitSeen) continue;
+      if (r.runs === 'split-or-throw' && !splitSeen && !threw) continue;
+      envSReading = r;
+      // The #4432 exemption's read-only line (F3) is judged under this reading,
+      // never under the reading that ran first: a split string can hold a
+      // command that writes or runs a program where the unsplit reading saw `cat`.
+      exemption.bashReadOnly = null;
+      // The grammar scan runs third, in a reading whose two scans before it found
+      // no block: it can only add a deny, and that reading already holds one.
+      let blockedHere = false;
+      for (const scan of [scanBashReading, spawnCheck, scanBashByGrammar]) {
+        if (scan === scanBashByGrammar && blockedHere) continue;
+        const block = attempt(() => scan(command));
+        if (block === null) continue;
+        blockedHere = true;
+        if (block.code === 'secret-read' || block.code === 'debugger-cli-spawn' || !splitSeen) return { block, threw };
+        if (held === null) held = block;
+      }
+      if (splitTooDeep) return { block: { code: 'split-string-too-deep', text: '' }, threw };
+    }
+    return { block: held, threw };
+  } finally {
+    envSReading = ENV_S_READINGS[1];
+  }
+}
+
+// How long the hook waits for its stdin to close (#5784). Exported so the
+// stdin-timer tests build their cells from it rather than repeat it.
+const STDIN_TIMEOUT_MS = 3000;
+
 // The PreToolUse entry. Tests load the scanners in-process (module.exports
 // below); the hook body runs only when the file is executed as the hook.
 function main() {
   let input = '';
-  const stdinTimeout = setTimeout(() => allow(undefined), 3000);
+  // A stdin that has not closed within STDIN_TIMEOUT_MS is a hook failure, not
+  // a verdict on the payload, so it takes the declared crash policy (#5784)
+  // rather than an unconditional allow. The timer is not reset by `data`: a
+  // payload written in full whose stdin stays open is caught here too.
+  const stdinTimeout = setTimeout(
+    () => crashFor(GUARD_ERROR_CAUSE.STDIN_STALL, `stdin did not close within ${STDIN_TIMEOUT_MS / 1000} s`),
+    STDIN_TIMEOUT_MS,
+  );
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', chunk => input += chunk);
   process.stdin.on('end', () => {
@@ -3303,31 +5124,38 @@ function main() {
       if (command === '') allow(undefined);
       if (command.length > MAX_COMMAND_LENGTH) emitBlock('command-too-large', tool, '');
       exemption.bashLine = command;
-      const hit = scanBashCommand(command);
-      if (hit !== null) emitBlock(hit.code, tool, hit.text);
-      const spawn = scanDebuggerSpawn(command);
-      if (spawn !== null) emitBlock(spawn.code, tool, spawn.text);
+      const { block, threw } = scanBashReadings(command);
+      if (block !== null) emitBlock(block.code, tool, block.text);
       if (readingBug !== null) {
         process.stderr.write(`${JSON.stringify({ hook: 'gsd-secret-read-guard', code: DIAGNOSTIC.READING_FAILED, message: String(readingBug.message) })}\n`);
+        // A reading that failed is a hook error the catch below never sees, so
+        // it takes the host's crash policy too (#5784): the allow above by
+        // default, a guard-error block when the host opted in.
+        crashFor(GUARD_ERROR_CAUSE.READING_FAILED, 'a shell reading failed');
       }
+      // An error in a scan that is not an overflow is a hook error that
+      // scanBashReadings caught before the catch below could see it, so it takes
+      // the host's crash policy as that catch does (#5784).
+      if (threw) crashFor(GUARD_ERROR_CAUSE.HOOK_ERROR, 'internal error');
       allow(undefined);
     } catch (e) {
       // A stack overflow is a limit, not a bug: failing open on it allows a
       // read the check had not reached. findSecretRead turns its own into
-      // `command-too-complex`; the debugger-spawn scan unwraps `timeout`,
-      // which the secret scan does not, so its tokenizer can overflow on a
-      // body the secret scan never read. Any other error fails open — never
-      // block valid tool calls due to hook errors.
+      // `command-too-complex`, and scanBashReadings holds one the debugger-spawn
+      // check throws as the same block. Any RangeError that still reaches this
+      // catch is denied the same way. Any other error fails open — never block
+      // valid tool calls due to hook errors — unless the host opted in to DENY;
+      // ON_CRASH is declared at module top (#3911, #5784).
       if (e instanceof RangeError && tool === 'Bash') emitBlock('command-too-complex', tool, '');
-      // ON_CRASH is declared ALLOW at module top (#3911).
-      crash(ON_CRASH, undefined);
+      crashFor(GUARD_ERROR_CAUSE.HOOK_ERROR, 'internal error');
     }
   });
 }
 
 module.exports = {
-  DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, scanBashCommand, scanDebuggerSpawn, tokenize, workSpent, MAX_SCAN_SEPARATORS,
-  MAX_SCAN_CHARACTERS,
+  DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, tokenize, workSpent,
+  MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
+  spanReaderSteps: () => spanReaderSteps, stackRanOut,
 };
 
 if (require.main === module) main();

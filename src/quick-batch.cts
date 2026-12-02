@@ -51,6 +51,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { withPlanningLock, planningDir, planningRoot, planningPaths, quickDirFrom } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { partitionByFileOverlap } = fileOverlapPartitioner;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -494,10 +495,12 @@ function batchManifestPath(cwd: string, batchId: string): string {
  * SIBLING of `.planning/quick/` — never inside it (scanQuickTasks safety).
  */
 function createBatch(
-  cwd: string,
+  ctx: ProjectContext,
   itemsInput: QuickBatchItemInput[],
   options: { clock?: Clock; batchOptions?: Record<string, unknown>; baseRevision?: string } = {},
 ): Result<{ batchId: string; manifestPath: string; manifest: QuickBatchManifest }> {
+  requireProjectContext(ctx, 'createBatch');
+  const cwd = ctx.projectRoot;
   if (!Array.isArray(itemsInput) || itemsInput.length === 0) {
     return { ok: false, reason: 'createBatch requires at least one item' };
   }
@@ -776,12 +779,14 @@ interface CompleteQuickItemFields {
  * `quick-tasks-append`'s does. Empty when no row was appended.
  */
 function completeQuickItem(
-  cwd: string,
+  ctx: ProjectContext,
   batchId: string,
   quickId: string,
   fields: CompleteQuickItemFields,
   options: { clock?: Clock } = {},
 ): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> {
+  requireProjectContext(ctx, 'completeQuickItem');
+  const cwd = ctx.projectRoot;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(cwd, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> => {
@@ -862,11 +867,13 @@ interface QuickBatchItemUpdate {
  * truth for that validation, exactly as it is at `createBatch` time.
  */
 function updateBatchItems(
-  cwd: string,
+  ctx: ProjectContext,
   batchId: string,
   updates: QuickBatchItemUpdate[],
   options: { clock?: Clock; headRevision?: string } = {},
 ): Result<{ manifest: QuickBatchManifest }> {
+  requireProjectContext(ctx, 'updateBatchItems');
+  const cwd = ctx.projectRoot;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(cwd, (): Result<{ manifest: QuickBatchManifest }> => {
@@ -965,10 +972,12 @@ interface QuickBatchTransition {
  * detects and reports it. Omit the option to skip the check entirely.
  */
 function resumeBatch(
-  cwd: string,
+  ctx: ProjectContext,
   batchId: string,
   options: { clock?: Clock; currentBaseRevision?: string } = {},
 ): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> {
+  requireProjectContext(ctx, 'resumeBatch');
+  const cwd = ctx.projectRoot;
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(cwd, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
