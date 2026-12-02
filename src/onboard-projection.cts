@@ -6,6 +6,7 @@ import coreUtils = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 
 const { pathExistsInternal, toPosixPath } = coreUtils;
 const { planningDir, planningRoot } = planningWorkspace;
@@ -132,11 +133,15 @@ function hasCodeFilesInternal(dir: string, depth = 0): boolean {
   return false;
 }
 
-function hasPackageFileInternal(cwd: string): boolean {
+function hasPackageFileInternal(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'hasPackageFileInternal');
+  const cwd = ctx.projectRoot;
   return PACKAGE_FILES.some((file) => pathExistsInternal(cwd, file));
 }
 
-function listPlanningDocCandidates(cwd: string): string[] {
+function listPlanningDocCandidates(ctx: ProjectContext): string[] {
+  requireProjectContext(ctx, 'listPlanningDocCandidates');
+  const cwd = ctx.projectRoot;
   const roots = ['docs', 'adr', 'adrs', 'prd', 'prds', 'spec', 'specs', 'rfc', 'rfcs'];
   const candidates = new Set<string>();
 
@@ -199,7 +204,9 @@ function listPlanningDocCandidates(cwd: string): string[] {
   return [...candidates].sort();
 }
 
-function listCodebaseMapFiles(cwd: string): string[] {
+function listCodebaseMapFiles(ctx: ProjectContext): string[] {
+  requireProjectContext(ctx, 'listCodebaseMapFiles');
+  const cwd = ctx.projectRoot;
   // #3964: project-scoped, agreeing with init's map-codebase surface and
   // verify.cts's codebase drift check — a flat-root read made
   // has_codebase_map/needs_codebase_map answer for the wrong project under
@@ -318,7 +325,8 @@ function nextAction(params: {
   };
 }
 
-function buildHandoffCommands(cwd: string): OnboardHandoffCommands {
+function buildHandoffCommands(ctx: ProjectContext): OnboardHandoffCommands {
+  const cwd = ctx.projectRoot;
   const runtime = resolveRuntime(cwd);
   return {
     ingest_docs: formatGsdSlash('ingest-docs', runtime) as string,
@@ -330,18 +338,20 @@ function buildHandoffCommands(cwd: string): OnboardHandoffCommands {
   };
 }
 
-function buildOnboardProjection(cwd: string, options: BuildOnboardProjectionOptions): OnboardProjection {
-  const handoffCommands = buildHandoffCommands(cwd);
-  const codebaseMapFiles = listCodebaseMapFiles(cwd);
+function buildOnboardProjection(ctx: ProjectContext, options: BuildOnboardProjectionOptions): OnboardProjection {
+  requireProjectContext(ctx, 'buildOnboardProjection');
+  const cwd = ctx.projectRoot;
+  const handoffCommands = buildHandoffCommands(ctx);
+  const codebaseMapFiles = listCodebaseMapFiles(ctx);
   const missingCodebaseMapFiles = REQUIRED_CODEBASE_MAP_FILES.filter(
     (file) => !codebaseMapFiles.includes(file),
   );
   const missingFastCodebaseMapFiles = FAST_CODEBASE_MAP_FILES.filter(
     (file) => !codebaseMapFiles.includes(file),
   );
-  const docCandidates = listPlanningDocCandidates(cwd);
+  const docCandidates = listPlanningDocCandidates(ctx);
   const hasCode = hasCodeFilesInternal(cwd);
-  const hasPackageFile = hasPackageFileInternal(cwd);
+  const hasPackageFile = hasPackageFileInternal(ctx);
   const isBrownfield = hasCode || hasPackageFile;
   const hasCodebaseMap = codebaseMapFiles.length === REQUIRED_CODEBASE_MAP_FILES.length;
   const hasFastCodebaseMap = missingFastCodebaseMapFiles.length === 0;
