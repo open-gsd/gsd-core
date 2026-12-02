@@ -1138,6 +1138,8 @@ describe('project-context CLI: workspace and verb', () => {
 
     test('peekActiveWorkstream and getActiveWorkstream given a context read the pointer a string root recorded', (t) => {
       const dir = mkProject(t);
+      // With a session key in the environment the pointer lands under the OS temp directory, which mkTmp does not clean.
+      t.after(() => pw.createPlanningWorkspace(dir).activeWorkstream.clear());
       pw.setActiveWorkstream(dir, 'ws1');
       const ctx = resolveProjectContext(dir);
       assert.equal(pw.peekActiveWorkstream(ctx), 'ws1');
@@ -1173,6 +1175,7 @@ describe('project-context CLI: workspace and verb', () => {
     test('setActiveWorkstream given a context records the pointer for the same project a string root reads back', (t) => {
       const dir = mkProject(t);
       const ctx = resolveProjectContext(dir);
+      t.after(() => pw.createPlanningWorkspace(dir).activeWorkstream.clear());
       pw.setActiveWorkstream(ctx, 'ws1');
       assert.equal(pw.peekActiveWorkstream(dir), 'ws1');
     });
@@ -1186,7 +1189,7 @@ describe('project-context CLI: workspace and verb', () => {
     test('planningDir for a string root is unchanged', (t) => {
       const dir = mkProject(t);
       assert.equal(pw.planningDir(dir, null, null), path.join(dir, '.planning'));
-      assert.deepEqual(Object.keys(pw.planningPaths(dir)).sort(), Object.keys(pw.planningPaths(resolveProjectContext(dir))).sort());
+      assert.deepEqual(pw.planningPaths(dir), pw.planningPaths(resolveProjectContext(dir)));
     });
 
     // The tolerant helpers keep their contract for an unusable root: absent, false and [] rather than a throw (regression pin from review).
