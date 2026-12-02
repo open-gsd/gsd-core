@@ -94,7 +94,7 @@ function main(rootDir = ROOT) {
   }
   process.stderr.write(`ERROR lint-pr-template-links: ${violations.length} violation(s)\n`);
   for (const { name, kind, dest } of violations) {
-    process.stderr.write(`  ${name}: ${kind} ${dest}\n`);
+    process.stderr.write(`  ${name}: ${kind} ${JSON.stringify(dest)}\n`);
   }
   return 1;
 }

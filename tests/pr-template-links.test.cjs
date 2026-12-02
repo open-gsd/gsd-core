@@ -102,4 +102,24 @@ describe('PR template links (#5427)', () => {
       }
     }
   });
+
+  test('boundary: the ref is matched up to 255 characters, the anchor up to the cap', () => {
+    const link = (ref, anchor) =>
+      `[t](https://github.com/open-gsd/gsd-core/blob/${ref}/CONTRIBUTING.md#${anchor})`;
+    for (const n of [254, 255]) {
+      assert.deepEqual(
+        kinds(link('r'.repeat(n), 'gone')),
+        [['dead-anchor', 'gone']],
+        `ref n=${n}`,
+      );
+    }
+    assert.deepEqual(kinds(link('r'.repeat(256), 'gone')), [], 'ref n=256');
+    const room = 2048 - `${BLOB}#`.length;
+    for (const n of [room - 1, room, room + 1]) {
+      const found = kinds(link('next', 'a'.repeat(n)));
+      assert.equal(found.length, 1, `anchor n=${n}`);
+      assert.equal(found[0][0], 'dead-anchor');
+      assert.equal(found[0][1], 'a'.repeat(Math.min(n, room)));
+    }
+  });
 });
