@@ -245,8 +245,8 @@ function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedC
  * that shape resolves to "not present".
  */
 function readScopedConfigValue(rootInput: RootInput, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
-  const cwd = projectRootOf(rootInput);
   try {
+    const cwd = projectRootOf(rootInput);
     const scoped = ownConfigValue(projectConfigPath(cwd, workstream), keyPath);
     if (scoped.present) return scoped;
     if ((workstream === undefined ? resolveEnvWorkstream() : workstream) !== null) {
@@ -267,8 +267,7 @@ function readScopedConfigValue(rootInput: RootInput, keyPath: readonly [string, 
  * (worktrees on — the fail-safe direction: the guard keeps enforcing).
  */
 function worktreesOptedOut(rootInput: RootInput): boolean {
-  const cwd = projectRootOf(rootInput);
-  const { present, value } = readScopedConfigValue(cwd, ['workflow', 'use_worktrees']);
+  const { present, value } = readScopedConfigValue(rootInput, ['workflow', 'use_worktrees']);
   return present && value === false;
 }
 
@@ -357,8 +356,8 @@ function resolvePhaseIdConvention(rootInput: RootInput, ws?: string | null): str
 // for the "workstream mode" detection shared by the #1912/#2028 fail-safe guards
 // (init.progress, phase.complete) so the two paths cannot drift.
 function listAvailableWorkstreams(rootInput: RootInput): string[] {
-  const cwd = projectRootOf(rootInput);
   try {
+    const cwd = projectRootOf(rootInput);
     return fs
       .readdirSync(path.join(planningRoot(cwd), 'workstreams'), { withFileTypes: true })
       .filter((e) => e.isDirectory())
@@ -456,7 +455,7 @@ function planningPaths(rootInput: RootInput, ws?: string | null): PlanningPaths 
 }
 
 /**
- * @param cwd
+ * @param rootInput - the project root, as a string or a ProjectContext (its `projectRoot`)
  * @param fn - callback to run while holding the lock
  * @param clock
  *   Optional clock seam for testing. Defaults to realClock (Date.now + Atomics.wait).

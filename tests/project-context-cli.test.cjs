@@ -1108,9 +1108,6 @@ describe('project-context CLI: workspace and verb', () => {
     ['debugDir', []],
     ['planningPaths', []],
     ['listAvailableWorkstreams', []],
-    ['resolvePhaseIdConvention', []],
-    ['peekActiveWorkstream', []],
-    ['getActiveWorkstream', []],
     ['diagnoseUnresolvedActiveWorkstream', []],
   ];
 
@@ -1130,6 +1127,21 @@ describe('project-context CLI: workspace and verb', () => {
       write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { x: 'v' } }));
       const ctx = resolveProjectContext(dir);
       assert.deepEqual(pw.readScopedConfigValue(ctx, ['workflow', 'x'], null), { present: true, value: 'v' });
+    });
+
+    test('resolvePhaseIdConvention given a context reads the convention the project config sets', (t) => {
+      const dir = mkProject(t);
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+      const ctx = resolveProjectContext(dir);
+      assert.equal(pw.resolvePhaseIdConvention(ctx), 'milestone-prefixed');
+    });
+
+    test('peekActiveWorkstream and getActiveWorkstream given a context read the pointer a string root recorded', (t) => {
+      const dir = mkProject(t);
+      pw.setActiveWorkstream(dir, 'ws1');
+      const ctx = resolveProjectContext(dir);
+      assert.equal(pw.peekActiveWorkstream(ctx), 'ws1');
+      assert.equal(pw.getActiveWorkstream(ctx), 'ws1');
     });
 
     test('worktreesOptedOut given a context sees a project that sets workflow.use_worktrees to false', (t) => {
@@ -1175,6 +1187,13 @@ describe('project-context CLI: workspace and verb', () => {
       const dir = mkProject(t);
       assert.equal(pw.planningDir(dir, null, null), path.join(dir, '.planning'));
       assert.deepEqual(Object.keys(pw.planningPaths(dir)).sort(), Object.keys(pw.planningPaths(resolveProjectContext(dir))).sort());
+    });
+
+    // The tolerant helpers keep their contract for an unusable root: absent, false and [] rather than a throw (regression pin from review).
+    test('the tolerant readers still return absent, false and an empty list for an unusable root', () => {
+      assert.deepEqual(pw.readScopedConfigValue(undefined, ['workflow', 'x'], null), { present: false, value: undefined });
+      assert.equal(pw.worktreesOptedOut(undefined), false);
+      assert.deepEqual(pw.listAvailableWorkstreams(undefined), []);
     });
 
     test('projectRootOf returns a string as is and a context projectRoot', () => {
