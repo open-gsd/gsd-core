@@ -1108,9 +1108,7 @@ describe('project-context CLI: workspace and verb', () => {
     ['debugDir', []],
     ['planningPaths', []],
     ['listAvailableWorkstreams', []],
-    ['worktreesOptedOut', []],
     ['resolvePhaseIdConvention', []],
-    ['readScopedConfigValue', [['workflow', 'x']]],
     ['peekActiveWorkstream', []],
     ['getActiveWorkstream', []],
     ['diagnoseUnresolvedActiveWorkstream', []],
@@ -1125,10 +1123,28 @@ describe('project-context CLI: workspace and verb', () => {
       });
     }
 
-    test('createPlanningWorkspace given a context builds the same workspace surface as for a string root', (t) => {
+    // These two read a config the helper must reach through the context: on the base commit their error handling returns the
+    // absent value for a context, so an equality row alone would pass vacuously.
+    test('readScopedConfigValue given a context reads the value the project config sets', (t) => {
+      const dir = mkProject(t);
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { x: 'v' } }));
+      const ctx = resolveProjectContext(dir);
+      assert.deepEqual(pw.readScopedConfigValue(ctx, ['workflow', 'x'], null), { present: true, value: 'v' });
+    });
+
+    test('worktreesOptedOut given a context sees a project that sets workflow.use_worktrees to false', (t) => {
+      const dir = mkProject(t);
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { use_worktrees: false } }));
+      const ctx = resolveProjectContext(dir);
+      assert.equal(pw.worktreesOptedOut(ctx), true);
+    });
+
+    test('createPlanningWorkspace given a context resolves its paths under the context projectRoot', (t) => {
       const dir = mkProject(t);
       const ctx = resolveProjectContext(dir);
-      assert.deepEqual(Object.keys(pw.createPlanningWorkspace(ctx)).sort(), Object.keys(pw.createPlanningWorkspace(ctx.projectRoot)).sort());
+      const workspace = pw.createPlanningWorkspace(ctx);
+      assert.equal(workspace.paths.root(), path.join(dir, '.planning'));
+      assert.deepEqual(workspace.paths.all(null), pw.planningPaths(dir, null));
     });
 
     test('withPlanningLock given a context takes the lock under the context projectRoot, not its worktreeRoot', (t) => {
