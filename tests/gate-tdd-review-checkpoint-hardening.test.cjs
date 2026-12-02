@@ -27,6 +27,8 @@ const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./
 const { createTempGitProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
+// CONTRIBUTING: property tests pin the seed and bound the run count.
+const PROPERTY_SEED = 5354;
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
@@ -400,14 +402,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(r.payload.violations, 1);
   });
 
-  test('two plans in one run each read the shallow-clone state as unreachable summary commits', () => {
+  test('two plans in one run each report their unreachable summary commits', () => {
     const { dir } = fixture([], { summary: false });
     const fake = (c) => summaryOf([c.repeat(40)]);
     w(dir, `${PHASE}/01-01-SUMMARY.md`, fake('a'));
     w(dir, `${PHASE}/01-02-PLAN.md`, PLAN_02);
     w(dir, `${PHASE}/01-02-SUMMARY.md`, fake('b'));
     const rows = run(dir).payload.rows;
-    assert.deepEqual(rows.map((r) => r.reason), ['unsealed_summary_unreachable', 'unsealed_summary_unreachable']);
+    assert.deepEqual(rows.map((r) => r.reason), [TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE, TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE]);
   });
 
   test('a record written before the squash keeps the plan passing after git merge --squash', () => {
@@ -795,7 +797,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     fc.assert(fc.property(fc.oneof(fc.string(), hex, fc.stringMatching(/^[0-9a-f]{40}$/), fc.constant(sha('b'))), (red) => {
       w(dir, SEAL, sealOf(red, sha('b')));
       return (run(dir).payload.rows[0].status === 'Pass') === (/^[0-9a-f]{40}$/.test(red) && red !== sha('b'));
-    }));
+    }), { seed: PROPERTY_SEED, numRuns: 100 });
   });
 
   test('property: --record keeps every other plan\'s entry byte for byte', () => {
@@ -807,7 +809,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       run(dir, '--record');
       const { plans } = JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8'));
       return Object.entries(others).every(([k, v]) => JSON.stringify(plans[k]) === JSON.stringify(v)) && 'red' in plans['01-01'];
-    }), { numRuns: 50 });
+    }), { seed: PROPERTY_SEED, numRuns: 50 });
   });
 
   const GREEN_SHA = sha('b');
@@ -833,7 +835,7 @@ describe('#5354 tdd review checkpoint seal', () => {
         const applies = red !== GREEN_SHA;
         const sealRed = /^[0-9a-f]{40}$/.test(red) && applies;
         return status === ((liveRed || sealRed) && (liveGreen || applies) ? 'Pass' : 'FAIL');
-      }), { numRuns: 25 });
+      }), { seed: PROPERTY_SEED, numRuns: 25 });
     });
   }
 
