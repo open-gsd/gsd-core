@@ -228,6 +228,8 @@ function shellCommands(text: string): string[][] {
   return commands;
 }
 
+/** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
+const REDIRECTION_WORD = /^(?:\d*|&)[<>]/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** Words that start a command without being its command word: `if true; then eval ...`, `{ trap ...; }`, `! eval ...`. */
 const RESERVED_WORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '{', '!', 'time']);
@@ -238,7 +240,12 @@ const WRAPPER_WORDS = new Map([['command', ''], ['builtin', ''], ['exec', 'a'], 
  * word with its options (`command eval`, `nice -n 5 xargs`, `env A=1 sh`); an empty word `""` is a command word. -1 when none.
  */
 function commandWordIndex(words: string[]): number {
-  let i = words.findIndex((w) => !ASSIGNMENT.test(w) && !RESERVED_WORDS.has(w));
+  let i = 0;
+  while (i < words.length) {
+    if (REDIRECTION_WORD.test(words[i])) i += 1 + Number(/[<>|]$/.test(words[i]));
+    else if (ASSIGNMENT.test(words[i]) || RESERVED_WORDS.has(words[i])) i++;
+    else break;
+  }
   while (i >= 0 && i < words.length && WRAPPER_WORDS.has(words[i])) {
     const argOptions = WRAPPER_WORDS.get(words[i]) ?? '';
     for (i++; i < words.length; i++) {
@@ -254,8 +261,6 @@ function commandWordIndex(words: string[]): number {
   return i < words.length ? i : -1;
 }
 
-/** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
-const REDIRECTION_WORD = /^(?:\d*|&)[<>]/;
 /**
  * The index of the script word of a shell `-c` command (`sh -c '<script>' ...`): the first word after the first shell word
  * that is no option word (`-x`, `+x`, `-o name`, `-eo name`, a redirection), provided a `-c` option stands before it. The script word

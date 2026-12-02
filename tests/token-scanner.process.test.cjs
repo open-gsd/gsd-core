@@ -15,7 +15,6 @@ describe('firstUnprovenMarker against the real shell', () => {
   const MARKER = /\$\{?(GSD_MARK)\b/;
   const first = (template) => firstUnprovenMarker(template.replaceAll('@', '${GSD_MARK}'), MARKER);
 
-
   test('a backslash-newline pair is deleted after an odd run of backslashes only: the real shell and the scan agree', () => {
     // 0 to 3 backslashes before the newline, then one row where a deleted pair is followed by an even run.
     const ROWS = [
@@ -96,6 +95,7 @@ describe('firstUnprovenMarker against the real shell', () => {
       'eval "echo @"', 'eval "echo \\"@\\""', 'sh -c "echo @"', 'bash -c "echo @"', 'sh -ec "echo @"', 'sh -o pipefail -c "echo @"',
       'bash -eo pipefail -c "echo @"', 'bash -c -eo pipefail "echo @"', 'bash -oo pipefail errexit -c "echo @"',
       'command eval "echo @"', 'builtin eval "echo @"', 'command trap "echo @" EXIT',
+      '2>/dev/null eval "echo @"', '2>&1 eval "echo @"', '2> /dev/null trap "echo @" EXIT',
       'trap "echo @" EXIT', 'echo x | xargs sh -c "echo @"', 'find . -prune -exec sh -c "echo @" \\;', 'echo x | xargs -0 sh -c "echo @"',
     ];
     const SAFE = ['echo "@"', "sh -c 'echo \"$1\"' sh \"@\"", 'd="@"; eval \'echo "$d"\'', 'd="@"; trap \'echo "$d"\' EXIT', 'echo "@" | xargs -0 echo', "find . -prune -exec sh -c 'echo \"$1\"' sh \"@\" \\;"];

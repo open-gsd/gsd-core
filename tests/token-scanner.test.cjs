@@ -206,6 +206,8 @@ describe('firstUnprovenMarker', () => {
       'echo ok\nsh -c "@"', 'FOO=1 eval "@"', 'sudo -n sh -c "@"',
       // The `&` of a redirection (`2>&1`, `>&2`, `&>`) does not end the command, so the consumer word still counts.
       'eval echo 2>&1 "@"', 'sh 2>&1 -c "test -e @"', 'trap 2>&1 "rm @" EXIT', 'eval echo >&2 "@"', 'eval echo &> /dev/null "@"', 'echo x >&2; eval "@"',
+      // A redirection before the command word is no command word: `>/dev/null`, `> out` (with its target) and `2>&1` come first.
+      '>/dev/null eval "@"', '2>&1 eval "@"', '> out trap "@" EXIT', '>/dev/null sh -c "echo @"',
       // `>|`, `<(`, `>(` and `<&` are redirections too: the command goes on after them.
       'eval echo >| out "@"', 'eval echo <(true) "@"', 'eval echo >(cat) "@"', 'eval echo 0<&3 "@"', 'eval cat <&3 "@"',
       // The bounds of a letter in the cluster: `a`, `z`, `A` and `Z` are letters, so the `c` is read.
@@ -271,7 +273,7 @@ describe('firstUnprovenMarker', () => {
   });
   test('a command that runs xargs without -0 or -d is refused for any marker, before or after it', () => {
     for (const bad of [
-      'echo "@" | xargs ls', 'xargs ls < "@"', 'xargs -n1 echo "@"', 'echo "@" | xargs -I{} ls {}',
+      'echo "@" | xargs ls', 'xargs ls < "@"', 'xargs -n1 echo "@"', 'echo "@" | xargs -I{} ls {}', '>/dev/null xargs ls "@"',
       // `-d` of `test` and `-0` of another command are no delimiter option of xargs.
       'test -d "@" && echo "@" | xargs ls', 'echo "@" | xargs ls -0', 'echo "@" | sort -d | xargs ls', '"xargs" ls "@"', 'echo "@" | xargs ls; echo "@" | xargs -0 ls',
       // A path spells the command word as it does for `sh -c`.
