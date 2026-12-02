@@ -15,6 +15,7 @@ const { HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { git, w } = require('./helpers/gate-tdd-git.cjs');
+const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
@@ -65,15 +66,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
   function runSealStep({ recordRc = 0, picked = '1', seal, ws = '', prepare, commitOut, commitRc = 0, subjects = [], real = false, checkIgnoreExit, statusExit }) {
     // allow-test-rule: runtime-contract-is-the-product see #5354
     const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8').replace(/\r\n/g, '\n');
-    const marker = ship.indexOf('<step name="seal_tdd_review">');
-    assert.ok(marker >= 0, 'the seal step is present in ship.md');
-    const open = ship.indexOf('```bash\n', marker);
-    assert.ok(open >= 0, 'the seal step holds a bash fence');
-    const from = open + 8;
-    const end = ship.indexOf('\n```', from);
-    assert.ok(end >= 0, 'the seal step bash fence closes');
-    const script = ship.slice(from, end);
-    assert.ok(script.length > 0, 'the seal step script was extracted');
+    const script = extractBashBlockContaining(ship, 'LOSS="the squash will lose RED/GREEN credit"');
     const { dir } = fixture(subjects, { summary: false });
     const before = git(dir, 'log', '-1', '--format=%s');
     if (seal !== undefined) w(dir, SEAL, seal);
