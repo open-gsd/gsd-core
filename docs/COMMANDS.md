@@ -2519,6 +2519,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
+| `--name SLUG` | Phase name; written to the Current Position `Phase:` line and `current_phase_name`, as `state begin-phase --name` does |
 | `--plans N` | Number of live PLAN files in the phase, gap-closure plans included (`find-phase` `plan_count`); a non-negative integer up to 9007199254740991 (`state begin-phase --plans` applies the same rule) |
 
 **Prerequisites:** Phase has been planned; with `--plans`, STATE.md has a `Plan:`, `Current Plan:` or `Total Plans in Phase:` line (read where `state advance-plan` reads it)

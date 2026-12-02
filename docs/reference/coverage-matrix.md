@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 100 | 100 | 100 | 0 | 0 |
 | [Config keys](#config-keys) | 129 | 129 | 129 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 30 | 30 | 30 | 0 | 0 |
@@ -181,6 +181,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `skills-root` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | n/a | — |
 | `stamp-codebase-map` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | 1/1 | — |
 | `state-snapshot` | [CLI-TOOLS.md#state-snapshot](../CLI-TOOLS.md#state-snapshot) | Reference | n/a | — |
+| `state.begin-phase` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 3/3 | — |
+| `state.planned-phase` | [COMMANDS.md#state-planned-phase](../COMMANDS.md#state-planned-phase) | Reference | 3/3 | — |
 | `state.session-resume` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 6/6 | — |
 | `state.sessions` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 3/3 | — |
 | `stats.json` | [CLI-TOOLS.md#stats-json](../CLI-TOOLS.md#stats-json) | Reference | n/a | — |
