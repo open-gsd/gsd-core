@@ -74,28 +74,38 @@ contract.
 context; all other variables stay for `sh` to interpret. GSD pastes no value into
 the command text: `sh` expands `"${GSD_PHASE_DIR}"` to the exact value, even when
 it holds shell syntax. The evaluator throws (`unevaluable`) unless every use is
-provably in plain double quotes, outside any text that a consumer parses again.
+provably in plain double quotes, outside any text that a command runs as code.
 
 It refuses a variable that is unquoted, single-quoted (except as below), escaped
 by a backslash or written `$$GSD_PHASE_DIR`. It also refuses a variable after
 `$(`, a backtick, `<<`, `$'`, a quote inside `${...}` or a `#` that starts a word.
 
-It also refuses a double-quoted variable in the text that `eval`, `trap`, `sh -c`,
-`watch` or `parallel` parses again, in the code word of an interpreter or command
-runner (`python3 -c`, `node -e`, `perl -e`, `ruby -e`, `php -r`, `Rscript -e`,
-`julia -e`, `lua -e`, `pwsh -c`, `bun -e`, `deno eval`, `su -c`, `runuser -c`,
-`flock -c`, `script -c`), in the `awk` program and in the remote command of `ssh`
-(a script path or an argument after the code, as in `python3 check.py "${GSD_PHASE_DIR}"`
-or `awk -v d="${GSD_PHASE_DIR}" '...'`, is read) (`bash`, `dash`, `ksh`, `zsh` and `ash` too, also under
-`xargs` and `find -exec`): the value would run as shell, so a phase directory
-named `x$(touch PWNED)` would create `PWNED`. A command that runs `xargs`
-without a delimiter option is refused for any variable, because `xargs` splits
-and unquotes what it reads. The delimiter options are `-0`, `-d`, `--null` and
-`--delimiter`; a short group such as `-0r` or `-r0` counts.
+**Commands that run text.** The check refuses a double-quoted variable in text that a
+command runs as code: the value would run as shell, so a phase directory named
+`x$(touch PWNED)` would create `PWNED`. A command runs text when one of its words
+names a runner, whatever stands before it (`timeout 5 eval`, `env A=1 sh -c`). An
+argument that spells a runner word (`grep -q trap "${GSD_PHASE_DIR}"`) counts too.
+The runners and the text each one runs:
 
-A single-quoted variable is accepted as the script word of `sh -c` or the
-argument of `eval` or `trap`: the inner shell reads it from the environment, so
-the value never becomes script text. The check reads that text on its own, so the
+- `eval` and `trap`: every word after it.
+- A shell (`sh`, `bash`, `dash`, `ksh`, `mksh`, `zsh`, `ash`, `csh`, `tcsh`, `fish`,
+  `rbash`), an interpreter (`python3`, `node`, `nodejs`, `perl`, `ruby`, `php`,
+  `Rscript`, `R`, `julia`, `lua`, `pwsh`, `deno`, `bun`) or a command runner (`su`,
+  `runuser`, `script`, `flock`): the code word, the first word after the options once
+  a code option stands before it. The code option is `-c` for a shell. For the others
+  it is `-c`, `-e`, `-r`, `-p`, a group of letters with one of them (`-ne`), `--eval`,
+  `-Command` or `deno eval`. A script path or an argument after the code is read as
+  data: `python3 check.py "${GSD_PHASE_DIR}"` and `sh -c 'test -d "$1"' sh "${GSD_PHASE_DIR}"` pass.
+- `watch`, `parallel`, `awk`, `gawk`, `mawk` and `ssh`: every word after it.
+
+A command that runs `xargs` without a delimiter option is refused for any variable,
+because `xargs` splits and unquotes what it reads. The delimiter options are `-0`,
+`-d`, `--null` and `--delimiter`; a short group such as `-0r` or `-r0` counts.
+
+A single-quoted variable is accepted as the script word of a shell `-c` (also under
+`xargs` and `find -exec`) or the argument of `eval` or `trap`: the inner shell reads
+it from the environment, so the value never becomes script text. In the text of any
+other runner a single-quoted variable is refused. The check reads that text on its own, so the
 same rules apply inside it (`sh -c 'test -d $GSD_PHASE_DIR'` splits the value and
 is refused).
 

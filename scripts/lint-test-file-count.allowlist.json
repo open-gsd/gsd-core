@@ -41,6 +41,15 @@
       "issue": "3881",
       "justification": "Grandfathered by #3227 for the original 4-file cluster (pre-existing over-cap, not new sprawl). #3881 (ADR-3473 §8.1, the js-yaml parser migration) adds two more: frontmatter-golden-parity.test.cjs (D-series golden-corpus diff against the legacy parser, ~900 real documents — cannot be folded into an existing file without losing its independent-of-current-parser provenance) and frontmatter-roundtrip.property.test.cjs (fast-check property coverage the migration's bijective-contract rule requires). Both are migration-specific, not incidental sprawl."
     },
+    "gate-predicate-evaluator": {
+      "files": [
+        "gate-predicate-evaluator-missing.test.cjs",
+        "gate-predicate-evaluator.process.test.cjs",
+        "gate-predicate-evaluator.test.cjs"
+      ],
+      "issue": "5482",
+      "justification": "ADR-6315 (#5482): the tests that start a real shell are the process-contract part of the evaluator suite and must be a separate .process.test.cjs file (the tier is chosen by filename)."
+    },
     "graphify": {
       "files": [
         "graphify-auto-update.slow.test.cjs",

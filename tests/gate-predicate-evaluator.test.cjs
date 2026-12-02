@@ -16,17 +16,11 @@
  * Per RULESET.TESTS.property-based: interpolation bijection property (fast-check).
  */
 
-const { describe, test, beforeEach, afterEach } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
-const { buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { oracleLines, runShellText } = require('./helpers/oracle-shell.cjs');
+const { spell, ALLOWED, PAIRS, CONSERVATIVE } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
   evaluatePredicate,
@@ -216,7 +210,6 @@ describe('evaluatePredicate — interpolation', () => {
     const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a b', phaseReqIds: 'R-1' };
     const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, ctx, { runBoundedShell: fakeShell({ exitCode: 0 }).run });
     // `@` is the braced placeholder `${NAME}`, `%` the bare `$NAME`; each row runs once per placeholder name.
-    const spell = (template, name) => template.replaceAll('@', `\${${name}}`).replaceAll('%', `$${name}`);
     const REFUSED = [
       'echo @',
       'echo %',
@@ -326,68 +319,7 @@ describe('evaluatePredicate — interpolation', () => {
       'echo "$\\\n(echo \'@\')"',
       "cat <\\\n<'EOF'\n\"@\"\nEOF",
     ];
-    // Each row makes `sh` print its placeholder in plain double quotes, so the real shell proves the check keeps them.
-    const ALLOWED = [
-      'echo "@"',
-      'echo "%"',
-      'echo "@/x" "@"',
-      'echo "it\'s" "@"',
-      'echo "a # b" "@"',
-      'echo \\" "@"',
-      'echo "${x:-@}"',
-      'echo "@"; echo \'single\' "it\'s"',
-      'd="@"; echo "$d"',
-      'd="@"; echo "$(echo "$d")"',
-      'ids="@"; for id in $ids; do echo "$id"; done',
-      "sh -c 'echo \"$1\"' sh \"@\"",
-      'd="@"; eval \'echo "$d"\'',
-      // A single-quoted script word, or an argument of eval or trap, reads the variable from the environment of the inner shell.
-      "sh -c 'echo \"@\"'", "sh -c 'echo \"%\"'", "bash -ec 'echo \"@\"'", "eval 'echo \"@\"'", "trap 'echo \"@\"' EXIT", "find . -prune -exec sh -c 'echo \"@\"' \\;",
-      'echo "@" | tr "\\n" "\\0" | xargs -0 echo',
-      'echo "@" | xargs -0r echo',
-      'echo "@" | xargs -r0 echo',
-      'echo "@" | xargs -n 1 -0 echo',
-      'echo "@"; xargs -s 100 -0 echo < /dev/null',
-      'echo "@"; xargs -L 1 -0 echo < /dev/null',
-      'echo "@"; xargs -E x -0 echo < /dev/null',
-      'echo "@"; xargs -a /dev/null -0 echo',
-      'echo "@"; xargs --max-procs 2 -0 echo < /dev/null',
-      'echo "@"; xargs --max-lines 1 -0 echo < /dev/null',
-      'echo "@"; xargs --max-chars 99999 -0 echo < /dev/null',
-      'echo "@"; xargs --arg-file /dev/null -0 echo < /dev/null',
-      'grep -c x /dev/null; echo "@"',
-      'eval true && echo "@"',
-      'eval true & echo "@"',
-      'eval true <&0; echo "@"',
-      'echo eval "@"',
-      'echo trap "@"',
-      'grep -q xargs "@"; echo "@"',
-      'echo "uses xargs" "@"',
-      'A="eval x" echo "@"',
-      'if true; then echo eval "@"; fi',
-      'echo x >&2; eval true; echo "@"',
-      "trap 'rm -f tmp' EXIT; echo \"@\"",
-      'sh -c true; echo "@"',
-      'echo "@"; bash scripts/check.sh -c "@"',
-      'echo "@"; bash -eo pipefail check.sh "@"',
-      'echo "@"; bash -oo pipefail errexit check.sh -c "@"',
-      'echo "@"; bash --noprofile -c "a" "@"',
-      'echo "@"; sh -c "a" -c "@"',
-      'echo "@"; bash -c[ "echo @"',
-      'echo "@"; bash \'-c`\' "echo @"',
-      'echo "@"; bash -c{ "echo @"',
-      'echo "@"; bash -[c "echo @"',
-      'echo "@"; bash \'-`c\' "echo @"',
-      'echo "@"; bash -{c "echo @"',
-      'grep -q "xargs rm" "@"; echo "@"',
-      'echo "@"; sh -c',
-      'echo "@"; sh -c "" "@"',
-      'echo "@"; "" eval "@"',
-      'echo "@"; xargs -0 -- echo < /dev/null',
-      'echo \\\n"@"',
-      'echo "$\\\nd" "@"',
-    ];
-    const unprovable = (name) => new RegExp(`uses \\$\\{${escapeRegex(name)}\\} where this check cannot prove sh expands it as one plain value: write "\\$\\{${escapeRegex(name)}\\}" in plain double quotes`);
+    const unprovable = (name) => ({ reason: 'unprovable-placeholder', placeholder: name });
 
     test('a placeholder outside plain double quotes, or after a construct the check does not read, throws and names it', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
@@ -395,9 +327,6 @@ describe('evaluatePredicate — interpolation', () => {
           assert.throws(() => run(spell(template, name)), unprovable(name), JSON.stringify(template));
         }
       }
-    });
-    test('the refusal names the consumers the check reads again', () => {
-      assert.throws(() => run('watch echo "${GSD_PHASE_DIR}"'), /outside the text that eval, trap, sh -c, watch or parallel parses again and outside the code word of python3 -c, node -e, perl -e, su -c, awk or ssh/);
     });
     test('a quote inside ${...} that holds a % operator is refused, and the same operator without the quote is not', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
@@ -419,97 +348,18 @@ describe('evaluatePredicate — interpolation', () => {
         assert.doesNotThrow(() => run(command), JSON.stringify(command));
       }
     });
-    // The rows come from the docs (ADR-2008, gate-predicates.md). `hazard` says what a real shell does with the refused
-    // spelling when the value is hostile: `words` (the value splits or globs) or `code` (the value runs as a command). The
-    // two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes. The two
-    // refusals that guard none (nested quotes in `$(...)`, a comment line before the command) are in CONSERVATIVE below.
-    const PAIRS = [
-      { hazard: 'words', refused: 'for id in $GSD_PHASE_REQ_IDS; do :; done', rewrite: 'ids="${GSD_PHASE_REQ_IDS}"; for id in $ids; do :; done' },
-      { hazard: 'words', refused: 'sh -c \'test -d $GSD_PHASE_DIR\'', rewrite: 'sh -c \'test -d "$GSD_PHASE_DIR"\'' },
-      { hazard: 'code', refused: 'sh -c "test -d ${GSD_PHASE_DIR}"', rewrite: 'sh -c \'test -d "$1"\' sh "${GSD_PHASE_DIR}"' },
-      { hazard: 'code', refused: 'eval "test -d \\"${GSD_PHASE_DIR}\\""', rewrite: 'd="${GSD_PHASE_DIR}"; eval \'test -d "$d"\'' },
-      { hazard: 'code', refused: 'trap "rm ${GSD_PHASE_DIR}" EXIT', rewrite: 'd="${GSD_PHASE_DIR}"; trap \'rm "$d"\' EXIT' },
-      { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'printf \'%s\\0\' "${GSD_PHASE_DIR}" | xargs -0 ls' },
-    ];
-    const CONSERVATIVE = [
-      { refused: 'test -z "$(ls -A "${GSD_PHASE_DIR}")"', rewrite: 'd="${GSD_PHASE_DIR}"; test -z "$(ls -A "$d")"' },
-      { refused: '# note\ntest -d "${GSD_PHASE_DIR}"', rewrite: 'test -d "${GSD_PHASE_DIR}" # note' },
-    ];
     test('each rewrite that ADR-2008 and gate-predicates.md give for a refused command passes, and the original throws', () => {
       for (const { refused, rewrite } of [...PAIRS, ...CONSERVATIVE]) {
-        assert.throws(() => run(refused), /cannot prove sh expands it/, refused);
+        assert.throws(() => run(refused), { reason: 'unprovable-placeholder' }, refused);
         assert.doesNotThrow(() => run(rewrite), rewrite);
       }
     });
-    // A `words` row reaches the shell as a probe that prints each word: the docs spelling with a printing body.
-    const SPLITS = {
-      [PAIRS[0].refused]: { name: 'GSD_PHASE_REQ_IDS', value: 'R-1 R-2', probe: String.raw`for id in $GSD_PHASE_REQ_IDS; do echo "[$id]"; done`, pieces: ['[R-1]', '[R-2]', ''] },
-      [PAIRS[1].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`sh -c 'printf "%s\n" $GSD_PHASE_DIR'`, rewriteProbe: String.raw`sh -c 'printf "%s\n" "$GSD_PHASE_DIR"'`, pieces: ['a', 'b', ''] },
-      [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: String.raw`printf '%s\0' "${'$'}{GSD_PHASE_DIR}" | xargs -0 printf '%s\n'`, pieces: ['a', 'b', ''] },
-    };
-    test('the real shell splits the hostile value in each docs spelling that reads it as words, and in none of the rewrites', () => {
-      for (const { refused } of PAIRS.filter((pair) => pair.hazard === 'words')) {
-        assert.ok(SPLITS[refused], `a real-shell probe for ${refused}`);
-        const { name, value, probe, rewriteProbe, pieces } = SPLITS[refused];
-        const env = isolatedEnv({ home: os.tmpdir(), override: { [name]: value } });
-        assert.throws(() => run(probe), /cannot prove sh expands it/, probe);
-        assert.deepEqual(oracleLines(probe, { interpreter: 'sh', env }), pieces, probe);
-        if (rewriteProbe) {
-          assert.doesNotThrow(() => run(rewriteProbe), rewriteProbe);
-          assert.deepEqual(oracleLines(rewriteProbe, { interpreter: 'sh', env }), [value, ''], rewriteProbe);
-        }
-      }
-    });
-    describe('a docs spelling that the shell parses again', () => {
-      let dir;
-      beforeEach(() => { dir = createTempDir(); });
-      afterEach(() => { cleanup(dir); });
-      test('the real shell runs the hostile value as a command in each, and in none of the rewrites', () => {
-        const env = isolatedEnv({ home: dir, override: { GSD_PHASE_DIR: 'x$(touch PWNED)' } });
-        const ran = (command) => {
-          runShellText(command, { interpreter: 'sh', env, cwd: dir });
-          const created = fs.existsSync(path.join(dir, 'PWNED'));
-          cleanup(path.join(dir, 'PWNED'));
-          return created;
-        };
-        for (const { refused, rewrite } of PAIRS.filter((pair) => pair.hazard === 'code')) {
-          assert.equal(ran(refused), true, `positive control: the shell runs the value in ${refused}`);
-          assert.equal(ran(rewrite), false, rewrite);
-        }
-      });
-    });
-    describe('a conservative refusal is documented with its rewrite', () => {
-      let dir;
-      beforeEach(() => { dir = createTempDir(); });
-      afterEach(() => { cleanup(dir); });
-      // The phase directory is `a b` in three states. The exit status of a spelling depends on the state, so equal
-      // statuses for the refused text and its rewrite show that the shell reads both the same way.
-      const STATES = [
-        (phaseDir) => fs.mkdirSync(phaseDir),
-        (phaseDir) => { fs.mkdirSync(phaseDir); fs.writeFileSync(path.join(phaseDir, 'f'), ''); },
-        () => {},
-      ];
-      test('the evaluator refuses each, a real shell runs it with the status of its rewrite', () => {
-        const env = isolatedEnv({ home: dir, override: { GSD_PHASE_DIR: 'a b' } });
-        const status = (command, state) => {
-          cleanup(path.join(dir, 'a b'));
-          state(path.join(dir, 'a b'));
-          return runShellText(command, { interpreter: 'sh', env, cwd: dir }).exitCode;
-        };
-        for (const { refused, rewrite } of CONSERVATIVE) {
-          assert.throws(() => run(refused), /cannot prove sh expands it/, refused);
-          const statuses = STATES.map((state) => status(refused, state));
-          assert.deepEqual(statuses, STATES.map((state) => status(rewrite, state)), refused);
-          assert.ok(new Set(statuses).size > 1, `positive control: the status of ${refused} depends on the directory`);
-        }
-      });
-    });
-    test('only the refusal of a gate that runs xargs names the xargs -0 spelling, and a path-spelled xargs is refused too', () => {
+    test('only the refusal of a gate that runs xargs flags xargs, and a path-spelled xargs is refused too', () => {
       for (const refused of ['echo "${GSD_PHASE_DIR}" | xargs ls', 'echo "${GSD_PHASE_DIR}" | /usr/bin/xargs ls']) {
-        assert.throws(() => run(refused), /xargs -0/, refused);
+        assert.throws(() => run(refused), { reason: 'unprovable-placeholder', xargs: true }, refused);
       }
       for (const refused of ['echo ${GSD_PHASE_DIR}', "echo '${GSD_PHASE_DIR}'", 'sh -c "test -d ${GSD_PHASE_DIR}"']) {
-        assert.throws(() => run(refused), (error) => /cannot prove sh expands it/.test(error.message) && !/xargs/.test(error.message), refused);
+        assert.throws(() => run(refused), { reason: 'unprovable-placeholder', xargs: false }, refused);
       }
       assert.doesNotThrow(() => run('echo "${GSD_PHASE_DIR}" | /usr/bin/xargs --delimiter=x ls'));
     });
@@ -538,90 +388,6 @@ describe('evaluatePredicate — interpolation', () => {
         }
       }
     });
-    test('the real shell expands every allowed row: it prints what the same row prints with the value written out', () => {
-      const VALUES = { GSD_PHASE_NUMBER: 'SENT-NUM', GSD_PHASE_DIR: 'SENT-DIR', GSD_PHASE_REQ_IDS: 'SENT-REQ' };
-      const env = isolatedEnv({ home: os.tmpdir(), override: VALUES });
-      for (const name of INTERPOLATION_VAR_NAMES) {
-        for (const template of ALLOWED) {
-          const written = spell(template, name).replaceAll(`\${${name}}`, VALUES[name]).replaceAll(`$${name}`, VALUES[name]);
-          const expected = oracleLines(written, { interpreter: 'sh', env });
-          assert.notDeepEqual(expected, [''], `${JSON.stringify(template)} prints something`);
-          assert.deepEqual(oracleLines(spell(template, name), { interpreter: 'sh', env }), expected, JSON.stringify(template));
-        }
-      }
-    });
-  });
-
-  describe('a gate run by the real shell', () => {
-    let dir;
-    beforeEach(() => { dir = createTempDir(); });
-    afterEach(() => { cleanup(dir); });
-
-    test('a double-quoted gate sees the phase values, even with shell syntax in them', () => {
-      const phaseDir = '/tmp/x $(touch PWNED) `id` y';
-      const ctx = { cwd: dir, phaseNumber: '07', phaseDir, phaseReqIds: 'R-1' };
-      const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, ctx, buildPredicateDeps());
-      assert.equal(run(`test "\${GSD_PHASE_NUMBER}" = 07 && test "\${GSD_PHASE_DIR}" = '${phaseDir}'`).block, false);
-      assert.equal(run('test "${GSD_PHASE_NUMBER}" = 08').block, true);
-      // Negative proof: the `$(touch PWNED)` in the value ran as no command in the gate's working directory.
-      assert.equal(fs.existsSync(path.join(dir, 'PWNED')), false);
-    });
-  });
-
-  // One row per consumer that parses its argument as shell again. `@` is the placeholder. The refused spelling pastes
-  // the value into that text; the supported one hands it over as a later argument or a variable.
-  describe('a consumer that re-parses its argument never runs the phase directory name', () => {
-    const PAYLOAD_DIR = 'x$(touch PWNED)';
-    const CONSUMERS = [
-      ['eval', 'eval "test -e \\"@/BLOCKER\\""', 'd="@"; eval \'test -n "$d"\''],
-      ['sh -c', 'sh -c "test -e @/BLOCKER"', 'sh -c \'test -n "$1"\' sh "@"'],
-      ['bash -c', 'bash -c "test -e @/BLOCKER"', 'bash -c \'test -n "$1"\' bash "@"'],
-      ['bash -eo pipefail -c', 'bash -eo pipefail -c "test -e @/BLOCKER"', 'bash -eo pipefail -c \'test -n "$1"\' bash "@"'],
-      ['bash -c -eo pipefail', 'bash -c -eo pipefail "test -e @/BLOCKER"', 'bash -c -eo pipefail \'test -n "$1"\' bash "@"'],
-      // An EXIT trap's status never changes the shell's, so the supported trap bodies write TRAPPED when they read the value.
-      ['trap', 'trap "test -e @/BLOCKER" EXIT', 'd="@"; trap \'test -n "$d" && touch TRAPPED\' EXIT'],
-      ['xargs sh -c', 'echo x | xargs sh -c "test -e @/BLOCKER"', 'printf "x\\0" | xargs -0 sh -c \'test -n "$1"\' sh "@"'],
-      ['find -exec sh -c', 'find . -prune -exec sh -c "test -e @/BLOCKER" \\;', 'find . -prune -exec sh -c \'test -n "$1"\' sh "@" \\;'],
-    ];
-    const spell = (template) => template.replaceAll('@', '${GSD_PHASE_DIR}');
-    const marker = (dir) => fs.existsSync(path.join(dir, 'PWNED'));
-    let control;
-    let guarded;
-    beforeEach(() => { control = createTempDir(); guarded = createTempDir(); });
-    afterEach(() => { cleanup(control); cleanup(guarded); });
-
-    test('the variable read from the environment in single-quoted text is data for each consumer, and the real shell finds it set', () => {
-      const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, { cwd: guarded, phaseNumber: '01', phaseDir: PAYLOAD_DIR, phaseReqIds: 'R-1' }, buildPredicateDeps());
-      for (const template of ['eval \'test -n "@"\'', 'sh -c \'test -n "@"\'', 'bash -c \'test -n "@"\'']) {
-        assert.equal(run(spell(template)).block, false, template);
-        assert.equal(marker(guarded), false, template);
-      }
-      assert.equal(run(spell('sh -c \'test -z "@"\'')).block, true, 'the inner shell reads the value from its environment');
-    });
-
-    test('trap: the trap body reads the value from the environment (an unset variable writes no TRAPPED)', () => {
-      const run = (phaseDir) => evaluatePredicate({ kind: 'command-exit-zero', command: spell('trap \'test -n "@" && touch TRAPPED\' EXIT') }, { cwd: guarded, phaseNumber: '01', phaseDir, phaseReqIds: 'R-1' }, buildPredicateDeps());
-      assert.equal(run('').block, false);
-      assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), false, 'with an empty value the body writes nothing');
-      assert.equal(run(PAYLOAD_DIR).block, false);
-      assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), true);
-      assert.equal(marker(guarded), false);
-    });
-
-    for (const [consumer, refused, supported] of CONSUMERS) {
-      test(`${consumer}: the real shell runs the payload from the refused spelling, the evaluator refuses it and creates nothing`, () => {
-        const env = isolatedEnv({ home: control, override: { GSD_PHASE_DIR: PAYLOAD_DIR } });
-        runShellText(spell(refused), { interpreter: 'sh', env, cwd: control });
-        assert.equal(marker(control), true, 'positive control: this spelling executes the directory name');
-
-        const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, { cwd: guarded, phaseNumber: '01', phaseDir: PAYLOAD_DIR, phaseReqIds: 'R-1' }, buildPredicateDeps());
-        assert.throws(() => run(spell(refused)), /cannot prove sh expands it as one plain value/);
-        assert.equal(marker(guarded), false);
-        assert.equal(run(spell(supported)).block, false, 'the supported spelling runs and passes');
-        assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), consumer === 'trap', 'only the trap row writes TRAPPED, and only when it read the value');
-        assert.equal(marker(guarded), false);
-      });
-    }
   });
 
   test('undefined context var => empty string, in the text and in the environment', () => {
