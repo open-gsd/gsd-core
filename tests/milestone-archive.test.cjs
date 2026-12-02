@@ -1445,13 +1445,23 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     .map((p) => [p, fs.statSync(path.join(tmpDir, p)).isFile() ? fs.readFileSync(path.join(tmpDir, p), 'utf-8') : null]);
 
   // The fixture is built once; each test starts from a copy of it (the tests write the project and the capability home).
+  // The two scratch directories (the parent of the hostile-named project roots, and a symlink target) are built once as well (ADR-6315 AC3).
   let project;
+  let rootsDir;
+  let outside;
+  let rootCount = 0;
   before(() => {
     project = buildGateProject();
     ({ tmpDir, home } = project);
+    rootsDir = createTempDir('gsd-5482-root-');
+    outside = createTempDir('gsd-5482-outside-');
   });
   beforeEach(() => restoreGateProject(project));
-  after(() => disposeGateProject(project));
+  after(() => {
+    disposeGateProject(project);
+    cleanup(rootsDir);
+    cleanup(outside);
+  });
 
   test('G1 blocking predicate exit 3 refuses with typed reason and mutates nothing', () => {
     writeGateCap(home, { command: 'if test "${GSD_PHASE_NUMBER}" = 01; then echo 2 open items >&2; exit 3; fi' });
@@ -1773,16 +1783,14 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   // A copy of the fixture project under a root named `name` (a parent dir keeps the name verbatim).
-  const projectAt = (t, name) => {
-    const parent = createTempDir('gsd-5482-root-');
-    t.after(() => cleanup(parent));
-    const root = path.join(parent, name);
+  const projectAt = (name) => {
+    const root = path.join(rootsDir, String(rootCount++), name);
     fs.cpSync(tmpDir, root, { recursive: true });
     return root;
   };
 
-  test('G22b a double-quoted placeholder in a plain gate command: every phase runs the gate and a hostile project root runs no command', (t) => {
-    const root = projectAt(t, 'r$(touch pwned)');
+  test('G22b a double-quoted placeholder in a plain gate command: every phase runs the gate and a hostile project root runs no command', () => {
+    const root = projectAt('r$(touch pwned)');
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(root, '.planning', 'phases', d, 'OPEN_WORK'), '');
     writeGateCap(home, { command: 'test ! -f "${GSD_PHASE_DIR}/OPEN_WORK" || exit 3' });
     const { blocked } = gateResult('', root);
@@ -1790,11 +1798,11 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(fs.existsSync(path.join(root, 'pwned')), false);
   });
 
-  test('G22c roots and phase dirs holding shell characters run the gate; other predicate kinds are unaffected', (t) => {
+  test('G22c roots and phase dirs holding shell characters run the gate; other predicate kinds are unaffected', () => {
     writeGateCap(home, { command: 'test ! -f "${GSD_PHASE_DIR}/OPEN_WORK" || exit 3' });
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(phaseDir(d), 'OPEN_WORK'), '');
     for (const name of ['r with space', 'ré café', "o'brien", 'r#1', 'r (x)']) {
-      const { blocked } = gateResult('', projectAt(t, name));
+      const { blocked } = gateResult('', projectAt(name));
       assert.deepEqual(blocked.map((b) => b.reason), ['predicate_blocked', 'predicate_blocked'], name);
       for (const b of blocked) assert.equal(b.details.exitCode, 3, name);
     }
@@ -1806,7 +1814,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
 
     fs.writeFileSync(path.join(phaseDir('01-foundation'), '01-OPEN-WORK.md'), '---\nstatus: open\n---\n');
     writeGateCap(home, { predicate: { kind: 'artifact-frontmatter-equals', artifact: 'OPEN-WORK.md', field: 'status', equals: 'closed' } });
-    const blocked = gateResult('', projectAt(t, 'r (x)')).blocked;
+    const blocked = gateResult('', projectAt('r (x)')).blocked;
     assert.ok(blocked.length > 0);
     for (const b of blocked) assert.equal(b.reason, 'predicate_blocked');
   });
@@ -1857,8 +1865,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G27 a phase dir that is a symlink is not enumerated, so no gate runs on it', (t) => {
-    const outside = createTempDir('gsd-5482-outside-');
-    t.after(() => cleanup(outside));
     cleanup(phaseDir('02-build'));
     if (!symlinkDirOrSkip(t, outside, phaseDir('02-build'))) return;
     writeGateCap(home, { command: 'exit 3' });
