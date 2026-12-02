@@ -46,7 +46,8 @@ describe('PR template links (#5427)', () => {
       `[a](${BLOB}#documentation-updates--update-the-relevant-docs)`,
       `[b](${BLOB}#changesets-1)`,
       `[c](${BLOB}#)`,
-      `[d](${BLOB}?plain=1#L274)`,
+      `[d](${BLOB}#L274)`,
+      `[x](${BLOB}#L10-L12)`,
       '[e](?template=feature.md)',
     ].join(' ');
     assert.deepEqual(check(md), []);
@@ -59,6 +60,7 @@ describe('PR template links (#5427)', () => {
       ['dead-anchor', 'documentation-updates-update-the-relevant-docs'],
       ['dead-anchor', 'gone'],
     ]);
+    assert.deepEqual(kinds(`[y](${BLOB}#L10x)`), [['dead-anchor', 'L10x']]);
   });
 
   test('ignores links inside code', () => {
@@ -82,6 +84,22 @@ describe('PR template links (#5427)', () => {
         assert.ok(destinationsOf(form(p)).some((dest) => dest.startsWith(p)));
         assert.deepEqual(destinationsOf(`\`${form(p)}\``), []);
       },
-    ));
+    ), { seed: 5427, numRuns: 100, verbose: true });
+  });
+
+  test('boundary: a destination is read up to its length limit and cut there', () => {
+    const limits = [
+      [2048, (p) => `[t](${p})`],
+      [2048, (p) => `<a href="${p}">t</a>`],
+      [2048, (p) => `[t]: ${p}`],
+      [8192, (p) => `<img srcset="${p} 1x">`],
+    ];
+    for (const [limit, form] of limits) {
+      for (const n of [limit - 1, limit, limit + 1]) {
+        const read = destinationsOf(form('a'.repeat(n)));
+        assert.ok(read.includes('a'.repeat(Math.min(n, limit))), `${form('x')} n=${n}`);
+        assert.ok(read.every((dest) => dest.length <= limit));
+      }
+    }
   });
 });

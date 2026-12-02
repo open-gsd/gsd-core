@@ -19,10 +19,10 @@ const ROOT = path.join(__dirname, '..');
 const TEMPLATE_FILES = ['.github/pull_request_template.md'];
 const TEMPLATE_DIR = '.github/PULL_REQUEST_TEMPLATE';
 const CONTRIBUTING_ANCHOR = new RegExp(
-  '^https://github\\.com/open-gsd/gsd-core/blob/[^/#]+/CONTRIBUTING\\.md#(.+)$',
+  '^https://github\\.com/open-gsd/gsd-core/blob/[^/#]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$',
 );
 
-// `?plain=1#L274` and `blame/...#L10-L12` name lines, not headings.
+// `CONTRIBUTING.md#L274` and `#L10-L12` name lines of the rendered file, not headings.
 const LINE_ANCHOR = /^L\d{1,9}(?:-L\d{1,9})?$/;
 
 // Inline links come from the one owner (`extractLinks`); it stops at a `(` inside the
@@ -37,7 +37,7 @@ const OTHER_DESTINATIONS = [
 const SRCSET = /\bsrcset\s{0,16}=\s{0,16}["']?([^"'>]{0,8192})/gi;
 
 const destinationsOf = (md) => [...new Set([
-  ...extractLinks(md).map(({ target }) => target.trim().replace(/^<?([^\s>]{0,2048}).*$/, '$1')),
+  ...extractLinks(md).map(({ target }) => target.trim().match(/^<?([^\s>]{0,2048})/)[1]),
   ...OTHER_DESTINATIONS.flatMap((re) => [...maskCode(md).matchAll(re)].map((m) => m[1])),
   ...[...maskCode(md).matchAll(SRCSET)]
     .flatMap((m) => m[1].split(',').map((candidate) => candidate.trim().split(/\s+/)[0])),
