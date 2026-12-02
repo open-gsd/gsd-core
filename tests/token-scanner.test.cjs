@@ -29,7 +29,7 @@ const path = require('node:path');
 // missed on first pass; both invariants below are added in response to it.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { tokenizeShellLike, indentWidth, firstUnprovenMarker, WRAPPER_WORDS } = require('../gsd-core/bin/lib/token-scanner.cjs');
+const { tokenizeShellLike, indentWidth, firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
 const { tokenize: gitCmdTokenize } = require(path.join(__dirname, '..', 'hooks', 'lib', 'git-cmd.js'));
 
 // ─── tokenizeShellLike — rows 1-5 ──────────────────────────────────────────
@@ -234,25 +234,20 @@ describe('firstUnprovenMarker', () => {
       'sudo -u root python3 -c "@"', 'mksh -c "echo @"', 'csh -c "echo @"', 'tcsh -c "echo @"',
       'A+=x eval "@"', 'A[0]=x eval "@"', 'A[i]+=x eval "@"',
       // The code word of each interpreter, remote shell and command runner.
-      'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
+      'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'awk -v d="@" \'{print d}\'', 'awk -f p.awk "@"', 'ssh -p "@" host ls', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
       'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
     ]) {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
     for (const ok of [
       'echo python3 "@"', 'grep node "@"', 'echo "@" | cat',
-      // A word that is no code word of its command: a script path, an argument after the code, an awk assignment or script file, an ssh option value.
-      'python3 check.py "@"', 'node check.js "@"', 'python3 -c "x" "@"', "awk -v d=\"@\" '{print d}'", 'awk -f p.awk "@"', 'ssh -p "@" host ls', 'su - user',
+      // A word that is no code word of its command: a script path or an argument after the code.
+      'python3 check.py "@"', 'node check.js "@"', 'python3 -c "x" "@"', 'su - user',
     ]) assert.equal(first(ok), undefined, ok);
   });
-  test('every wrapper word hides no consumer, whatever options and positional words follow it', () => {
-    for (const w of WRAPPER_WORDS) {
-      for (const noise of ['', '-x', '-n 5 f', '5 f', 'A=1 --']) {
-        assert.equal(first(`${w} ${noise} eval "@"`), 'GSD_MARK', `${w} ${noise} eval`);
-        assert.equal(first(`echo "@" | ${w} ${noise} xargs ls`), 'GSD_MARK', `${w} ${noise} xargs`);
-        // `watch` and `parallel` run their arguments through a shell: each is a consumer itself.
-        assert.equal(first(`${w} ${noise} echo "@"`), w === 'watch' || w === 'parallel' ? 'GSD_MARK' : undefined, `${w} ${noise} echo`);
-      }
+  test('a runner word anywhere in a command is read as the command: no wrapper table, an argument named like a runner is refused too', () => {
+    for (const bad of ['timeout 5 echo eval "@"', 'systemd-run --user eval "@"', 'grep -q trap "@"', 'echo eval "@"', 'if true; then echo eval "@"; fi', 'FOO=1 echo trap "@"', 'grep -q xargs "@"', 'echo "@" | anything -n 5 xargs ls']) {
+      assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
   test('a cluster whose neighbour of a letter is `@` (the char before `A`) is no -c cluster', () => {
@@ -285,14 +280,14 @@ describe('firstUnprovenMarker', () => {
       "trap 'rm -f tmp' EXIT; test -d \"@\"", 'sh build.sh && wc -c "@"', 'sh -c true; echo "@"', 'sh -c true\necho "@"', 'echo "@" | wc -c',
       // A `&` that is no redirection ends the command; a redirection before the separator leaves the next command on its own.
       'eval true && echo "@"', 'eval true & echo "@"', 'eval true 2>&1; echo "@"', 'echo x >&2; eval true; echo "@"', 'eval true <&3; echo "@"',
-      // `eval` and `trap` are consumers only as the command word: as an argument they are plain words.
-      'grep -q trap "@"', 'echo eval "@"', 'FOO=1 echo trap "@"', 'A="eval x" echo "@"', 'if true; then echo eval "@"; fi', 'command echo "@"', 'nice -n 5 echo "@"',
+      // A runner word inside one word (`"eval x"`) is no runner word.
+      'A="eval x" echo "@"', 'command echo "@"', 'nice -n 5 echo "@"',
       // A `-c` after the script word belongs to the script; a neighbour of a letter in the cluster (`@`, `[`, backtick, `{`) is no letter, so no `-c` stands.
       'sh -c "a" -c "@"', 'bash scripts/check.sh -c "@"', 'bash -eo pipefail check.sh "@"', 'bash -oo pipefail errexit check.sh -c "@"', 'bash --noprofile -c "a" "@"', 'bash -c[ "echo @"', "bash '-c`' \"echo @\"", 'bash -c{ "echo @"', 'bash -[c "echo @"', "bash '-`c' \"echo @\"", 'bash -{c "echo @"',
       // `xargs` inside a word of a command that is no shell is no command word.
       'grep -q "xargs rm" "@"', 'sh -c; echo "@"',
-      // An empty word is a word: the empty script of `sh -c "" "@"` makes the value `$0`, and `"" eval "@"` runs the command `""`, not `eval`.
-      'sh -c "" "@"', '"" eval "@"', "sh -c '' \"@\"",
+      // An empty word is a word: the empty script of `sh -c "" "@"` makes the value `$0`.
+      'sh -c "" "@"', "sh -c '' \"@\"",
       // A value passed as a later argument or a variable is never parsed again.
       "sh -c 'echo \"$1\"' sh \"@\"", "sh -ec 'echo \"$1\"' sh \"@\"", "bash -c 'echo \"$1\"' bash \"@\" \"@\"",
       "find . -exec sh -c 'echo \"$1\"' sh \"@\" \\;", "printf x | xargs -0 sh -c 'echo \"$1\"' sh \"@\"", "d=\"@\"; eval 'echo \"$d\"'", "d=\"@\"; trap 'echo \"$d\"' EXIT",
@@ -327,7 +322,7 @@ describe('firstUnprovenMarker', () => {
     }
     for (const ok of ['echo "@" | xargs -0 ls', 'echo "@" | xargs -d x ls', 'echo "@" | xargs -dx ls', 'echo "@" | xargs --null ls', 'echo "@" | xargs --delimiter=x ls', 'echo "@" | /usr/bin/xargs -0 ls', 'echo "@"; find . -delete', 'echo "@" xargsx',
       // `xargs` as an argument or inside a quoted word is no command word.
-      'grep -q xargs "@"', 'echo "uses xargs" "@"', 'echo "@" | xargs -0 -- ls', "sh -c 'echo \"$1\" | xargs -0 ls' sh \"@\"",
+      'echo "uses xargs" "@"', 'echo "@" | xargs -0 -- ls', "sh -c 'echo \"$1\" | xargs -0 ls' sh \"@\"",
       // A null or custom delimiter inside an option group, or after an option that takes an argument.
       'echo "@" | xargs -0r ls', 'echo "@" | xargs -r0 ls', 'echo "@" | xargs -n 1 -0 ls', 'echo "@" | xargs -s 100 -0 ls', 'echo "@" | xargs -n1 -0 ls', 'echo "@" | xargs -P 4 -I {} -0 ls', 'echo "@" | xargs -rd x ls', 'echo "@" | xargs -t --null ls', 'echo "@" | xargs --process-slot-var V -0 ls', 'echo "@" | xargs --max-args 1 --null ls',
       // The argument of each table option is skipped, so the `-0` after it is the delimiter.
