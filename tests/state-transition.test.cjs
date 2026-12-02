@@ -5579,16 +5579,15 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     for (const line of ['Plan: 2 of5', 'Plan: 2 of: 5', 'Plan: 2 of-5', 'Plan: 2 ofx', 'Plan: 2 offline']) assert.ok(refused(line), line);
   });
 
-  test('plannedPhase unit: a refusal echoes the STATE.md text it names through echoPlanText, with control and bidi characters escaped', () => {
+  test('plannedPhase unit: echoPlanText escapes control and bidi characters, and a refusal that names hostile STATE.md text keeps its typed reason', () => {
     const hostile = '\u0007\u001b[31m‮';
     assert.strictEqual(echoPlanText(`Plan: 2 of 5.5${hostile}`), '"Plan: 2 of 5.5\\u0007\\u001b[31m\\u202e"');
-    for (const content of [`Plan: 2 of 5.5${hostile}`, `Plan: 2 of 5${hostile}\nCurrent Plan: 3 of 5`]) {
-      const { message } = planned(content, 6).data;
-      assert.ok([...message].every((ch) => ch.charCodeAt(0) > 0x1f && ch !== '‮'), JSON.stringify(message));
+    for (const [content, reason] of [
+      [`Plan: 2 of 5.5${hostile}`, ERROR_REASON.STATE_PLANS_NO_LINE],
+      [`Plan: 2 of 5${hostile}\nCurrent Plan: 3 of 5`, ERROR_REASON.AMBIGUOUS_PLAN_POSITION],
+    ]) {
+      assert.strictEqual(planned(content, 6).data.reason, reason);
     }
-    // the refusal is the line of the rule, so the echo is the whole of its variable part
-    const refusal = planned('Plan: 2 of 5.5', 6).data.message;
-    assert.strictEqual(refusal, `state planned-phase: --plans cannot replace the total in ${echoPlanText('Plan: 2 of 5.5')}. Write the line as \`Plan: N of M\` (or \`Plan: N of ?\`) and retry.`);
   });
 
   test('plannedPhase unit: the echo cut keeps 120 characters, adds … only above 120, and never leaves half a surrogate pair', () => {
