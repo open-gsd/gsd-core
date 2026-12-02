@@ -232,9 +232,12 @@ function shellCommands(text: string): string[][] {
 const REDIRECTION_WORD = /^(?:\d*|&)[<>]/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** Words that start a command without being its command word: `if true; then eval ...`, `{ trap ...; }`, `! eval ...`. */
-const RESERVED_WORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '{', '!', 'time']);
-/** Words that run the next command word as it is, each with its short options that take the next word as their argument. */
-const WRAPPER_WORDS = new Map([['command', ''], ['builtin', ''], ['exec', 'a'], ['nohup', ''], ['nice', 'n'], ['env', 'u'], ['sudo', 'ug']]);
+const RESERVED_WORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '{', '!']);
+/** Words that run the next command word as it is: their short options that take the next word as an argument, and the positional words (`timeout 5`, `flock file`) before the command. */
+const WRAPPER_WORDS = new Map<string, readonly [string, number]>([
+  ['command', ['', 0]], ['builtin', ['', 0]], ['exec', ['a', 0]], ['nohup', ['', 0]], ['nice', ['n', 0]], ['env', ['u', 0]], ['sudo', ['ug', 0]],
+  ['time', ['', 0]], ['timeout', ['sk', 1]], ['stdbuf', ['ioe', 0]], ['ionice', ['cnp', 0]], ['setsid', ['', 0]], ['flock', ['wEc', 1]],
+]);
 /**
  * The index of the command word of a command's words: the first word that is no `NAME=value`, no reserved word and no wrapper
  * word with its options (`command eval`, `nice -n 5 xargs`, `env A=1 sh`); an empty word `""` is a command word. -1 when none.
@@ -247,7 +250,8 @@ function commandWordIndex(words: string[]): number {
     else break;
   }
   while (i >= 0 && i < words.length && WRAPPER_WORDS.has(words[i])) {
-    const argOptions = WRAPPER_WORDS.get(words[i]) ?? '';
+    const [argOptions, positionalCount] = WRAPPER_WORDS.get(words[i]) ?? ['', 0];
+    let positionals = positionalCount;
     for (i++; i < words.length; i++) {
       const word = words[i];
       if (word === '--') {
@@ -255,7 +259,7 @@ function commandWordIndex(words: string[]): number {
         break;
       }
       if (word.length === 2 && word[0] === '-' && argOptions.includes(word[1])) i++;
-      else if (!word.startsWith('-') && !ASSIGNMENT.test(word)) break;
+      else if (!word.startsWith('-') && !ASSIGNMENT.test(word) && positionals-- <= 0) break;
     }
   }
   return i < words.length ? i : -1;
