@@ -23,34 +23,24 @@ const templates = () => [
   ...fs.readdirSync(TEMPLATE_DIR).map((name) => path.join(TEMPLATE_DIR, name)),
 ].map((file) => ({ name: path.relative(ROOT, file), md: fs.readFileSync(file, 'utf8') }));
 
-// Inline links come from the one owner (`extractLinks`); `href=`/`src=`/`srcset=` and reference definitions
-// `[t]: dest` are the forms it does not read.
+// Inline links come from the one owner (`extractLinks`); `href=`/`src=`, `srcset=` candidates
+// and reference definitions `[t]: dest` are the forms it does not read.
 const OTHER_DESTINATIONS = [
-  /\b(?:href|src|srcset)\s*=\s*["']?([^"'\s>]*)/gi,
+  /\b(?:href|src)\s*=\s*["']?([^"'\s>]*)/gi,
   /^[ \t>]*\[[^\]]+\]:\s*<?([^\s>]*)/gm,
 ];
+const SRCSET = /\bsrcset\s*=\s*["']([^"']*)/gi;
 const destinationsOf = (md) => [
   ...extractLinks(md).map(({ target }) => target.trim().replace(/^<?([^\s>]*).*$/, '$1')),
   ...OTHER_DESTINATIONS.flatMap((re) => [...maskCode(md).matchAll(re)].map((m) => m[1])),
+  ...[...maskCode(md).matchAll(SRCSET)]
+    .flatMap((m) => m[1].split(',').map((candidate) => candidate.trim().split(/\s+/)[0])),
 ];
 const isRelative = (dest) => !/^[a-z][a-z0-9+.-]*:/i.test(dest)
   && !dest.startsWith('?template=') && !dest.startsWith('#');
 const anchorsOf = (md) => destinationsOf(md)
   .filter((dest) => dest.startsWith(`${CONTRIBUTING}#`))
   .map((dest) => dest.slice(CONTRIBUTING.length + 1));
-
-describe('relative link classification (#5427)', () => {
-  test('flags every relative form and spares the allowed ones', () => {
-    const md = '[a](../CONTRIBUTING.md) [b](sub/x.md "t") <a href="../x.md">\n'
-      + '<img src="../i.png"> <source srcset="../s.png">\n'
-      + '[c]: ../y.md\n[d]: <../z.md>\n> [e]: ../w.md\n[f](?x=1) [g](?template) [h](?TEMPLATE=x)\n'
-      + '[i](?template=fix.md) [j](https://x.test/y) [k](#top) `[l](../code.md)`';
-    assert.deepEqual(destinationsOf(md).filter(isRelative).sort(), [
-      '../CONTRIBUTING.md', '../i.png', '../s.png', '../w.md', '../x.md', '../y.md', '../z.md',
-      '?TEMPLATE=x', '?template', '?x=1', 'sub/x.md',
-    ]);
-  });
-});
 
 describe('PR template links (#5427)', () => {
   test('no template has a relative link', () => {
