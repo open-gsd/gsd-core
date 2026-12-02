@@ -19,7 +19,6 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { spell, ALLOWED, PAIRS, CONSERVATIVE } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
@@ -193,11 +192,11 @@ describe('evaluatePredicate — interpolation', () => {
     assert.equal(shell.calls[0].env.GSD_PHASE_DIR, phaseDir);
   });
 
-  test('the pre-#5482 spelling is refused in every quoting form, and the message names the GSD_ replacement', () => {
+  test('the pre-#5482 spelling is refused in every quoting form, and the error names the placeholder', () => {
     const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a', phaseReqIds: 'R-1' };
     const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, ctx, { runBoundedShell: fakeShell({ exitCode: 0 }).run });
     for (const name of ['PHASE_NUMBER', 'PHASE_DIR', 'PHASE_REQ_IDS']) {
-      const named = { message: new RegExp(`uses \\$\\{${escapeRegex(name)}\\}.*write "\\$\\{GSD_${escapeRegex(name)}\\}"`) };
+      const named = { reason: 'legacy-placeholder', placeholder: name };
       for (const form of [`'\${${name}}'`, `"\${${name}}"`, `\${${name}}`]) {
         assert.throws(() => run(`test -n ${form}`), named, form);
       }

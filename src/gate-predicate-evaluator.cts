@@ -103,7 +103,8 @@ const LEGACY_PLACEHOLDER_RE = new RegExp(`\\$\\{(${LEGACY_VAR_NAMES.map(escapeRe
 function assertNoLegacyPlaceholder(command: string): void {
   const name = LEGACY_PLACEHOLDER_RE.exec(command)?.[1];
   if (name !== undefined) {
-    throw new Error(`gate command uses \${${name}}, which GSD no longer sets: write "\${${ENV_PREFIX}${name}}" (double-quoted); sh expands it from the environment`);
+    const message = `gate command uses \${${name}}, which GSD no longer sets: write "\${${ENV_PREFIX}${name}}" (double-quoted); sh expands it from the environment`;
+    throw Object.assign(new Error(message), { reason: 'legacy-placeholder', placeholder: name });
   }
 }
 
