@@ -601,8 +601,8 @@ schema-3 boolean, `legacy_hooks` (working name, #6535 item 1), that this write a
 and that `create` writes as `false`. So its hooks keep v1.21.0 dispatch: `planning-start` reports
 `legacy_hooks: true`, so the legacy `plan:pre` site takes its literal `--context quick-batch-legacy`
 call (D1), completed items stay complete as [ADR-1239](1239-gsd-embeddable-orchestration-engine.md)
-requires, and no annotated hook runs retroactively for any of its items, finished or not (Departure
-14). The hook contract applies from the next batch.
+requires, and no annotated step or gate runs retroactively for any of its items, finished or not
+(Departure 14). The hook contract applies from the next batch.
 
 ### D5 — Logical hosts and per-host coverage
 
@@ -904,12 +904,12 @@ maintainer's acceptance:
     `worktree-dispatch.md` step 4, which checks each item's `SUMMARY.md` only after every item of the
     round has returned, because that is where the coordinator first learns that the item succeeded.
     By then the later items of its round have executed too.
-14. **A batch started before increment 3 never runs an annotated hook.** The issue's
+14. **A batch started before increment 3 never runs an annotated step or gate.** The issue's
     breaking-changes assessment says: "A batch started before the upgrade has none, and resume
     treats it as having no recorded outcomes." Read that way, a resumed batch would schedule the
     annotated hooks of its remaining items, none of them recorded yet. D4 instead gives such a batch
-    an empty frozen hook set, marked as started before increment 3, so no annotated hook runs for
-    any of its items, finished or not, and its hooks keep v1.21.0 dispatch, the transitional
+    an empty frozen hook set, marked as started before increment 3, so no annotated step or gate runs
+    for any of its items, finished or not, and its hooks keep v1.21.0 dispatch, the transitional
     `quick-batch-legacy` `plan:pre` delivery included (D1). Resolving a hook set on resume would
     freeze it after the batch began, so a capability enabled in between would join a running batch,
     which D4's freeze-at-start rule forbids, and a batch created before #6532 has no stored modes to
