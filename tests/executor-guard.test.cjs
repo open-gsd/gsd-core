@@ -525,6 +525,33 @@ describe('#4799 / #3819 / #2924 behaviours, now held by executor.guard', () => {
     assert.deepEqual(failed(listed), ['not-protected']);
   });
 
+  test('#6878 in a sub-repository the default branch is the checkout\'s own, the config the project root\'s', (t) => {
+    const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-sub-')));
+    t.after(() => cleanup(tmp));
+    const parent = path.join(tmp, 'parent');
+    const api = path.join(parent, 'api');
+    fs.mkdirSync(api, { recursive: true });
+    writeConfig(parent, { planning: { sub_repos: ['api'] }, git: { protected_branches: ['hot'] } });
+    git(['init', '-q', '-b', 'main'], parent);
+    git(['add', '.planning'], parent);
+    git(['commit', '-q', '-m', 'planning'], parent);
+    git(['init', '-q', '-b', 'master'], api);
+    commitFile(api, 'README.md');
+
+    const onDefault = run(['executor.guard'], api, tmp);
+    assert.equal(onDefault.exitCode, GUARD_EXIT_CODE, onDefault.output);
+    assert.deepEqual(failed(onDefault), ['not-protected']);
+
+    git(['checkout', '-q', '-b', 'hot'], api);
+    const listed = run(['executor.guard'], api, tmp);
+    assert.equal(listed.exitCode, GUARD_EXIT_CODE, listed.output);
+    assert.deepEqual(failed(listed), ['not-protected']);
+
+    git(['checkout', '-q', '-b', 'feature/x'], api);
+    const topic = run(['executor.guard'], api, tmp);
+    assert.equal(topic.exitCode, 0, topic.error);
+  });
+
   // ── #2924: the spawn-time worktree_branch_check ──
 
   test('#2924 spawn-time guard refuses a detached HEAD at the expected base', (t) => {

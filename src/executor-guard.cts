@@ -55,7 +55,7 @@ type ExecGitFn = (args: string[], opts?: { cwd?: string }) => GitResult;
 
 export interface ExecutorGuardDeps {
   execGit?: ExecGitFn;
-  protectedStatus?: (cwd: string, branch: string) => { isProtected: boolean; verified: boolean };
+  protectedStatus?: (cwd: string, branch: string, deps?: undefined, configCwd?: string) => { isProtected: boolean; verified: boolean };
   realpath?: (p: string) => string;
   writeDiagnostic?: (s: string) => void;
   now?: () => Date;
@@ -310,7 +310,7 @@ export function evaluateGuard(
         : `'${branch}' is a protected branch; refusing to commit or self-recover via 'git update-ref' (#2924)`;
     } else if (attached) {
       try {
-        const status = (deps?.protectedStatus ?? resolveProtectedBranchStatus)(ctx.projectRoot, branch);
+        const status = (deps?.protectedStatus ?? resolveProtectedBranchStatus)(opts.invokedFrom, branch, undefined, ctx.projectRoot);
         protectedOk = status.verified && !status.isProtected;
         protectedDetail = !status.verified
           ? 'could not verify the repository\'s branch metadata; treated as protected (#3057)'
