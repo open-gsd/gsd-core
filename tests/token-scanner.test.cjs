@@ -29,7 +29,7 @@ const path = require('node:path');
 // missed on first pass; both invariants below are added in response to it.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { tokenizeShellLike, indentWidth, firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
+const { tokenizeShellLike, indentWidth, firstUnprovenMarker, BLOCKED_DATA_OPTIONS } = require('../gsd-core/bin/lib/token-scanner.cjs');
 const { tokenize: gitCmdTokenize } = require(path.join(__dirname, '..', 'hooks', 'lib', 'git-cmd.js'));
 
 // ─── tokenizeShellLike — rows 1-5 ──────────────────────────────────────────
@@ -251,6 +251,15 @@ describe('firstUnprovenMarker', () => {
       'echo "@" | sh', 'echo "@" |& sh', 'echo "@" > >(sh)', 'cat <<EOF\n"@"\nEOF', 'cat <<<"@"', "echo $'a' \"@\"", 'echo "it\'s" "@"', 'echo "a # b" "@"', '# "\necho "@"', 'echo "@" # note',
       'case x in a) echo "@";; esac', 'd="@"; eval \'echo "$d"\'', 'echo "@" \\\n| sh',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
+  });
+  test('each blocked option of a data command refuses the placeholder written split, glued and inside the quotes', () => {
+    for (const [command, options] of Object.entries(BLOCKED_DATA_OPTIONS)) {
+      for (const option of options) {
+        for (const form of [`${command} ${option} "@" x`, `${command} ${option}"@" x`, `${command} ${option}x"@" x`, `${command} "${option}@" x`, `${command} "${option}x@" x`, `${command} x "${option}@"`]) {
+          assert.equal(first(form), 'GSD_MARK', form);
+        }
+      }
+    }
   });
   test('the refusal names the first placeholder of the text', () => {
     const names = ['A', 'B'];

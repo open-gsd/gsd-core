@@ -100,10 +100,13 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   const holds = firstHeld(raw);
   if (holds === undefined) return undefined;
   const cuts: string[] = [];
+  // The quoted words as written, without their quotes (`-v${X}` for `"-v${X}"`): the option test reads them, not the mark.
+  const quoted: string[] = [];
   const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => {
     const held = [...word.matchAll(new RegExp(`\\$\\{(\\w{1,${MAX_NAME}})\\}`, 'g'))].map((found) => found[1]);
     if (!held.every((name) => names.includes(name))) return word;
     cuts.push(held[0]);
+    quoted.push(word.slice(1, -1));
     return CUT;
   });
   if (raw.includes(CUT)) return holds;
@@ -112,8 +115,10 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   let seen = 0;
   for (const command of text.split(COMMAND_END)) {
     const words = command.split(/\s/).filter(Boolean);
+    let next = seen;
+    const written = words.map((word) => word.replace(new RegExp(CUT, 'g'), () => quoted[next++]));
     for (const [i, word] of words.entries()) {
-      if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word)) return cuts[seen];
+      if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;
     }
   }
@@ -166,15 +171,15 @@ function pastScript(args: string[]): boolean {
   return args.length > script && !/^[-+]/.test(args[script]);
 }
 
-/** True when a placeholder in the word `current`, after the words `head` of its command, sits in an allowed position. */
-function allowedPosition(head: string[], current: string): boolean {
+/** True when a placeholder in the word `current`, after the words `head` of its command, sits in an allowed position. `written` holds the same words with each cut placeholder put back. */
+function allowedPosition(head: string[], current: string, written: string[]): boolean {
   const last = head[head.length - 1] ?? '';
   if (REDIRECTION_WORD.test(current) || (REDIRECTION_WORD.test(last) && /[<>|]$/.test(last))) return true;
   const args = commandWords(head);
   if (args.length === 0) return ASSIGNMENT.test(current);
   const name = baseName(args[0]);
-  // A glued option (`printf -v"${X}"`) holds the placeholder in the option word itself.
-  if (DATA_COMMANDS.includes(name)) return ![...args.slice(1), current].some((word) => (BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => word.startsWith(option)));
+  // An option may hold the placeholder itself (`printf -v"${X}"`, `printf "-v${X}"`), so the words are tested as written.
+  if (DATA_COMMANDS.includes(name)) return !commandWords(written).slice(1).some((word) => (BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => word.startsWith(option)));
   // `find` takes the placeholder only as a path operand, before any test or action (`-exec` runs a command).
   if (name === 'find') return args.slice(1).every((word) => FIND_PATH_FLAGS.includes(word));
   return pastScript(args);
