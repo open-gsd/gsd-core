@@ -3,7 +3,7 @@
 // #5482: the tests of tests/gate-predicate-evaluator.test.cjs that start a real shell, kept apart from the unit file.
 // The placeholder rows are shared through tests/helpers/gate-placeholder-rows.cjs.
 
-const { describe, test } = require('node:test');
+const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -15,10 +15,12 @@ const { oracleLines, runShellText } = require('./helpers/oracle-shell.cjs');
 const { evaluatePredicate, INTERPOLATION_VAR_NAMES } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
 const { spell, ALLOWED, PAIRS, CONSERVATIVE } = require('./helpers/gate-placeholder-rows.cjs');
 
-/** A temporary directory that the test removes when it ends. */
-const tempDir = (t) => {
-  const dir = createTempDir();
-  t.after(() => cleanup(dir));
+// One directory for the whole file, removed once; each test makes its own subdirectory (a unique `name`) to run its gate in.
+const sandbox = createTempDir();
+after(() => cleanup(sandbox));
+const subdir = (name) => {
+  const dir = path.join(sandbox, name);
+  fs.mkdirSync(dir);
   return dir;
 };
 const fakeShell = { runBoundedShell: () => ({ exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }) };
@@ -47,8 +49,8 @@ describe('the placeholder check against the real shell', () => {
     }
   });
   describe('a docs spelling that the shell parses again', () => {
-    test('the real shell runs the hostile value as a command in each, and in none of the rewrites', (t) => {
-      const dir = tempDir(t);
+    test('the real shell runs the hostile value as a command in each, and in none of the rewrites', () => {
+      const dir = subdir('docs-spelling');
       const env = isolatedEnv({ home: dir, override: { GSD_PHASE_DIR: 'x$(touch PWNED)' } });
       const ran = (command) => {
         runShellText(command, { interpreter: 'sh', env, cwd: dir });
@@ -70,8 +72,8 @@ describe('the placeholder check against the real shell', () => {
       (phaseDir) => { fs.mkdirSync(phaseDir); fs.writeFileSync(path.join(phaseDir, 'f'), ''); },
       () => {},
     ];
-    test('the evaluator refuses each, a real shell runs it with the status of its rewrite', (t) => {
-      const dir = tempDir(t);
+    test('the evaluator refuses each, a real shell runs it with the status of its rewrite', () => {
+      const dir = subdir('conservative');
       const env = isolatedEnv({ home: dir, override: { GSD_PHASE_DIR: 'a b' } });
       const status = (command, state) => {
         cleanup(path.join(dir, 'a b'));
@@ -101,8 +103,8 @@ describe('the placeholder check against the real shell', () => {
 });
 
 describe('a gate run by the real shell', () => {
-  test('a double-quoted gate sees the phase values, even with shell syntax in them', (t) => {
-    const dir = tempDir(t);
+  test('a double-quoted gate sees the phase values, even with shell syntax in them', () => {
+    const dir = subdir('gate-run');
     const phaseDir = '/tmp/x $(touch PWNED) `id` y';
     const realRun = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, { cwd: dir, phaseNumber: '07', phaseDir, phaseReqIds: 'R-1' }, buildPredicateDeps());
     assert.equal(realRun(`test "\${GSD_PHASE_NUMBER}" = 07 && test "\${GSD_PHASE_DIR}" = '${phaseDir}'`).block, false);
@@ -131,8 +133,8 @@ describe('a consumer that re-parses its argument never runs the phase directory 
   const marker = (dir) => fs.existsSync(path.join(dir, 'PWNED'));
   const realRunIn = (cwd) => (command, phaseDir = PAYLOAD_DIR) => evaluatePredicate({ kind: 'command-exit-zero', command }, { cwd, phaseNumber: '01', phaseDir, phaseReqIds: 'R-1' }, buildPredicateDeps());
 
-  test('the variable read from the environment in single-quoted text is data for each consumer, and the real shell finds it set', (t) => {
-    const guarded = tempDir(t);
+  test('the variable read from the environment in single-quoted text is data for each consumer, and the real shell finds it set', () => {
+    const guarded = subdir('single-quoted');
     const realRun = realRunIn(guarded);
     for (const template of ['eval \'test -n "@"\'', 'sh -c \'test -n "@"\'', 'bash -c \'test -n "@"\'']) {
       assert.equal(realRun(spell(template)).block, false, template);
@@ -141,8 +143,8 @@ describe('a consumer that re-parses its argument never runs the phase directory 
     assert.equal(realRun(spell('sh -c \'test -z "@"\'')).block, true, 'the inner shell reads the value from its environment');
   });
 
-  test('trap: the trap body reads the value from the environment (an unset variable writes no TRAPPED)', (t) => {
-    const guarded = tempDir(t);
+  test('trap: the trap body reads the value from the environment (an unset variable writes no TRAPPED)', () => {
+    const guarded = subdir('trap-body');
     const run = (phaseDir) => realRunIn(guarded)(spell('trap \'test -n "@" && touch TRAPPED\' EXIT'), phaseDir);
     assert.equal(run('').block, false);
     assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), false, 'with an empty value the body writes nothing');
@@ -152,9 +154,10 @@ describe('a consumer that re-parses its argument never runs the phase directory 
   });
 
   for (const [consumer, refused, supported] of CONSUMERS) {
-    test(`${consumer}: the real shell runs the payload from the refused spelling, the evaluator refuses it and creates nothing`, (t) => {
-      const control = tempDir(t);
-      const guarded = tempDir(t);
+    test(`${consumer}: the real shell runs the payload from the refused spelling, the evaluator refuses it and creates nothing`, () => {
+      const slug = consumer.replaceAll(' ', '_');
+      const control = subdir(`${slug}-control`);
+      const guarded = subdir(`${slug}-guarded`);
       const env = isolatedEnv({ home: control, override: { GSD_PHASE_DIR: PAYLOAD_DIR } });
       runShellText(spell(refused), { interpreter: 'sh', env, cwd: control });
       assert.equal(marker(control), true, 'positive control: this spelling executes the directory name');
