@@ -1935,7 +1935,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean,
   // A `Current Plan` beside a recorded `Total Plans in Phase:` is never rewritten (the count lands on the Total line), so it is not refused.
   for (const [name, value, pos] of [['Plan', lines.plan, planPos], ['Current Plan', lines.currentPlan, legacy]] as const) {
     if (name === 'Current Plan' && totalRecorded) continue;
-    if (samePhase && pos?.legacy && /^\d+\s+of(?:\s|$)/i.test(value ?? '')) {
+    if (samePhase && pos?.legacy && /^\d+\s+of(?![a-z])/i.test(value ?? '')) {
       return { error: {
         reason: ERROR_REASON.STATE_PLANS_NO_LINE,
         message: `state planned-phase: --plans cannot replace the total in ${echoPlanText(`${name}: ${value}`)}. ` +
