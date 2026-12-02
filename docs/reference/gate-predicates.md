@@ -90,13 +90,12 @@ position is refused, so a command that the list does not name is refused:
 
 A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `{`, `exec` and `NAME=value` words.
 A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
-`parallel`, `xargs`, `let`, `unset`, `[[`, `find` (except as its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
+`parallel`, `xargs` (with the variable in its arguments), `let`, `unset`, `[[`, `find` (except as its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
 command word itself take no variable.
 
-A command that reads a pipe or `<(...)` is a consumer. Any variable in a text with an unsafe consumer is refused
-(`echo "${GSD_PHASE_DIR}" | sh`, `source <(echo "${GSD_PHASE_DIR}")`). A consumer is safe when it is a data command, a script
-runner with a script word, or `xargs` with `-0`, `-d`, `--null` or `--delimiter` (a group such as `-0r` counts) whose utility is
-safe: `printf '%s\0' "${GSD_PHASE_DIR}" | xargs -0 ls`.
+A command that carries a variable never feeds a pipe, `>(` or `<(...)`: the variable is refused there, whatever reads it
+(`echo "${GSD_PHASE_DIR}" | sh`, `source <(echo "${GSD_PHASE_DIR}")`). Assign it first and pipe the copy:
+`d="${GSD_PHASE_DIR}"; printf '%s\0' "$d" | xargs -0 ls`. A quoted or escaped `>` or `<` is a literal word, not a redirection.
 
 It also refuses a variable that is unquoted, single-quoted (except as below), escaped
 by a backslash or written `$$GSD_PHASE_DIR`, and a variable after `$(`, a backtick, `((`, `<<`, `$'`, a quote inside `${...}` or a
@@ -119,7 +118,7 @@ refused construct needs it. Every later use of the copy is double-quoted too:
 | `sh -c "test -d ${GSD_PHASE_DIR}"` | `sh -c 'test -d "$1"' sh "${GSD_PHASE_DIR}"` |
 | `eval "test -d \"${GSD_PHASE_DIR}\""` | `d="${GSD_PHASE_DIR}"; eval 'test -d "$d"'` |
 | `trap "rm ${GSD_PHASE_DIR}" EXIT` | `d="${GSD_PHASE_DIR}"; trap 'rm "$d"' EXIT` |
-| `echo "${GSD_PHASE_DIR}" \| xargs ls` | `printf '%s\0' "${GSD_PHASE_DIR}" \| xargs -0 ls` |
+| `echo "${GSD_PHASE_DIR}" \| xargs ls` | `d="${GSD_PHASE_DIR}"; printf '%s\0' "$d" \| xargs -0 ls` |
 | a comment line before the variable | `test -d "${GSD_PHASE_DIR}" # note` |
 
 **Breaking change (#5482).** The names `PHASE_NUMBER`, `PHASE_DIR` and `PHASE_REQ_IDS`

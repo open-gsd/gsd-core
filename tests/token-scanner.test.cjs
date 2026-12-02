@@ -201,9 +201,8 @@ describe('firstUnprovenMarker', () => {
       // An argument after the script of a script runner.
       'find "@" -maxdepth 0 -type d', 'find -L "@" -maxdepth 0', 'touch "@/ok"', 'exec python3 -I check.py "@"', 'exec python3 -I -B check.py "@"',
       'node checks/pre-ship.js "@"', 'python3 check.py "@"', 'sh check.sh "@"', "sh -c 'test -d \"$1\"' sh \"@\"", 'bash -c "x" a "@"', 'sh -c "" "@"',
-      // A producer that feeds a safe consumer.
-      'echo "@" | cat', 'echo "@" | grep -q x', 'echo "@" | wc -c', 'echo "@" | node check.js', 'echo "@" | sh script.sh', 'diff <(echo "@") f',
-      'printf "%s\\0" "@" | xargs -0 ls', 'echo "@" | xargs -0 -- ls', 'echo "@" | xargs -n 1 -0 ls', 'echo "@" | xargs -d x ls', 'echo "@" | /usr/bin/xargs --null ls',
+      // The command that carries the marker feeds no pipe or process substitution; a pipe elsewhere in the text is fine.
+      'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x | sh', 'echo x | cat; echo "@"', 'cat <(true) "@"', 'echo "@" || true',
       // The marker in a copy, then single-quoted text that reads the copy.
       "d=\"@\"; eval 'echo \"$d\"'", "d=\"@\"; trap 'echo \"$d\"' EXIT",
     ]) assert.equal(first(ok), undefined, ok);
@@ -223,10 +222,11 @@ describe('firstUnprovenMarker', () => {
       'env A=1 echo "@"', 'timeout 5 echo "@"', 'command echo "@"', 'nice -n 5 echo "@"', 'sudo echo "@"', 'time echo "@"',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', '(sh -c "@")', 'echo a 2>&1; eval "@"',
-      // Input that a consumer reads as text or splits.
-      'echo "@" | sh', 'echo "@" | bash -s', 'echo "@" | python3 -', 'echo "@" | sudo node', 'echo "@" | sh -s -- a', 'echo "@" |& sh', 'echo "@" | xargs ls',
-      'echo "@" | xargs -n 10 ls', 'echo "@" | xargs -ed ls', 'echo "@" | xargs -- -0', 'echo "@" | xargs -0 sh -x', 'echo "@" | xargs -I{} ls {}', 'echo "@" | nice xargs -0 ls',
-      'source <(echo "@")', 'echo "@"; . /dev/stdin <(true)', 'echo "@"; source <(true)', 'echo "@" > >(sh)', 'echo "@"; echo x | eval',
+      // The command that carries the marker feeds a pipe or a process substitution: the reader is never judged, so no consumer list exists.
+      'echo "@" | sh', 'echo "@" | cat', 'echo "@" | (sh)', 'echo "@" |& sh', 'echo "@" | xargs -0 ls', 'printf "%s\\0" "@" | xargs -0 -I{} sh -c "test -e {}"',
+      'source <(echo "@")', 'diff <(echo "@") f', 'echo "@" > >(sh)', 'echo "@" <(true) | sh', 'test -d "@" && echo "@" | wc -c',
+      // A quoted or escaped `>` is a literal word, not a redirection that would excuse the next word.
+      "eval '>' \"@\"", 'eval \\> "@"', "ssh host '>' \"@\"", 'eval ">" "@"', "xargs '<' \"@\"", 'test <(true) -v "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
   });
   test('a single-quoted marker is accepted only as the one script of sh -c, eval or trap, and that text is checked on its own', () => {
@@ -236,7 +236,7 @@ describe('firstUnprovenMarker', () => {
     }
     for (const bad of [
       // The inner shell reads the text, so an unquoted, nested or disallowed use in it is refused like one outside.
-      "sh -c 'test -d @'", "eval 'test -d @'", "trap 'rm @' EXIT", "sh -c 'echo \"$(ls \"@\")\"'", "sh -c 'echo \"@\" | xargs ls'", "sh -c 'echo \"@\"' | xargs ls", "xargs sh -c 'test -d \"@\"'",
+      "sh -c 'test -d @'", "eval 'test -d @'", "trap 'rm @' EXIT", "sh -c 'echo \"$(ls \"@\")\"'", "sh -c 'echo \"@\" | cat'", "sh -c 'echo \"@\"' | xargs ls", "xargs sh -c 'test -d \"@\"'",
       "sh -c 'eval \"@\"'", "sh -c 'node -e \"@\"'",
       // Not the script word, or not a script reader: the marker is dead text.
       "sh -c 'x' sh '@'", "sh script.sh '@'", "echo '@'", "eval true; echo '@'", "sh -c 'x'; echo '@'", "grep -q trap '@'", "sh -ec 'test -d \"@\"'", "eval 'a' 'test -d \"@\"'",

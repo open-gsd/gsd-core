@@ -368,15 +368,6 @@ describe('evaluatePredicate — interpolation', () => {
         assert.doesNotThrow(() => run(rewrite), rewrite);
       }
     });
-    test('only the refusal of a gate that runs xargs flags xargs, and a path-spelled xargs is refused too', () => {
-      for (const refused of ['echo "${GSD_PHASE_DIR}" | xargs ls', 'echo "${GSD_PHASE_DIR}" | /usr/bin/xargs ls']) {
-        assert.throws(() => run(refused), { reason: 'unprovable-placeholder', xargs: true }, refused);
-      }
-      for (const refused of ['echo ${GSD_PHASE_DIR}', "echo '${GSD_PHASE_DIR}'", 'sh -c "test -d ${GSD_PHASE_DIR}"']) {
-        assert.throws(() => run(refused), { reason: 'unprovable-placeholder', xargs: false }, refused);
-      }
-      assert.doesNotThrow(() => run('echo "${GSD_PHASE_DIR}" | /usr/bin/xargs --delimiter=x ls'));
-    });
     test('the beads ship gate (gsd-beads-i7e7) in its migrated spelling passes the check', () => {
       const beads = '_B="${GSD_HOME:-${HOME:-}}"; case "$_B" in /?*) ;; *) echo "gsd-beads: no absolute GSD_HOME or HOME" >&2; exit 1;; esac; exec python3 -I "$_B/.gsd/capabilities/beads/scripts/sync.py" ship-gate "${GSD_PHASE_NUMBER}"';
       assert.doesNotThrow(() => run(beads));

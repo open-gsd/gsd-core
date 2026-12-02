@@ -22,16 +22,6 @@ const ALLOWED = [
   'd="@"; eval \'echo "$d"\'',
   // A single-quoted script word, or an argument of eval or trap, reads the variable from the environment of the inner shell.
   "sh -c 'echo \"@\"'", "sh -c 'echo \"%\"'", "eval 'echo \"@\"'", "trap 'echo \"@\"' EXIT",
-  'echo "@" | xargs -0r echo',
-  'echo "@" | xargs -r0 echo',
-  'echo "@" | xargs -n 1 -0 echo',
-  'echo "@" | xargs -s 100 -0 echo',
-  'echo "@" | xargs -L 1 -0 echo',
-  'echo "@" | xargs -E x -0 echo',
-  'echo "@" | xargs --max-procs 2 -0 echo',
-  'echo "@" | xargs --max-chars 99999 -0 echo',
-  'echo "@" | xargs --arg-file /dev/null -0 echo',
-  'echo "@" | xargs -d x echo',
   'grep -c x /dev/null; echo "@"',
   'eval true && echo "@"',
   'eval true & echo "@"',
@@ -46,7 +36,6 @@ const ALLOWED = [
   'grep -q "xargs rm" "@"; echo "@"',
   'echo "@"; sh -c',
   'echo "@"; sh -c "" "@"',
-  'echo "@" | xargs -0 -- echo',
   'echo \\\n"@"',
   'echo "$\\\nd" "@"',
 ];
@@ -61,7 +50,7 @@ const PAIRS = [
   { hazard: 'code', refused: 'sh -c "test -d ${GSD_PHASE_DIR}"', rewrite: 'sh -c \'test -d "$1"\' sh "${GSD_PHASE_DIR}"' },
   { hazard: 'code', refused: 'eval "test -d \\"${GSD_PHASE_DIR}\\""', rewrite: 'd="${GSD_PHASE_DIR}"; eval \'test -d "$d"\'' },
   { hazard: 'code', refused: 'trap "rm ${GSD_PHASE_DIR}" EXIT', rewrite: 'd="${GSD_PHASE_DIR}"; trap \'rm "$d"\' EXIT' },
-  { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'printf \'%s\\0\' "${GSD_PHASE_DIR}" | xargs -0 ls' },
+  { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'd="${GSD_PHASE_DIR}"; printf \'%s\\0\' "$d" | xargs -0 ls' },
 ];
 const CONSERVATIVE = [
   { refused: 'test -z "$(ls -A "${GSD_PHASE_DIR}")"', rewrite: 'd="${GSD_PHASE_DIR}"; test -z "$(ls -A "$d")"' },
