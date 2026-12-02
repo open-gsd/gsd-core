@@ -442,7 +442,7 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
   }
 
   // #5354: --record seals every passing plan's evidence so it survives a squash merge.
-  if (phaseDir && Object.keys(evidence).length > 0 && input.args.includes('--record')) {
+  if (phaseDir && Object.keys(evidence).length > 0 && parsed.data.record) {
     try {
       writeSeal(phaseDir, evidence, sealRead);
     } catch (err) {
