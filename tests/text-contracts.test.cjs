@@ -541,7 +541,7 @@ const SHIPPED = [
   'verifier-harvest-recorded-verdict', 'workflow-step-tag-balance', 'dependency-advisory-floors', 'extraction-discipline-consistency',
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
-  'advisor-prefilter', 'review-lane-declared-flags',
+  'advisor-prefilter', 'review-lane-declared-flags', 'resolver-include-never-source',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
@@ -583,6 +583,10 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'capabilities/advisor-prefilter/fragments/advisor-prefilter.md', 'gsd-core/workflows/verify-work.md', 'gsd-core/workflows/ship.md',
     // the spawn-prompt files whose project-skills lines must state the same scoped read (#5248).
     ...PROJECT_SKILLS.SPAWN_PROMPT_FILES,
+    // resolver-include-never-source (#6905): the reference, the snippet it names and the include sites it scans.
+    'gsd-core/references/gsd-run-resolver.md', 'gsd-core/workflows/_runtime-launcher.snippet.sh',
+    'gsd-core/workflows/onboard.md', 'agents/gsd-integration-checker.md',
+    ...['executor', 'integration-checker', 'plan-checker', 'planner', 'verifier'].map((a) => `pi/package-agents/gsd-${a}.md`),
   ];
 
   function copyOfRepoFiles(t) {
@@ -676,6 +680,17 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     assert.ok(before.includes(call), 'the plan call is present to start with');
     fs.writeFileSync(abs, before.replace(call, call.replace(' \\\n', ' --json \\\n')));
     assert.deepEqual(runShipped(root, ['review-lane-declared-flags']).map((f) => f.file), ['gsd-core/workflows/review.md']);
+  });
+
+  // resolver-include-never-source (#6905), end to end on the real files: an include that lost its guard line is the bug.
+  test('mutation: the executor include without its guard fails resolver-include-never-source', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'agents', 'gsd-executor.md');
+    const before = fs.readFileSync(abs, 'utf8');
+    const guard = /^Prefix each Bash call that runs `gsd_run` with `source "[^"\r\n]*_runtime-launcher\.snippet\.sh"`, never the \.md\.\r?\n/m;
+    assert.match(before, guard, 'the guard line is present to start with');
+    fs.writeFileSync(abs, before.replace(guard, ''));
+    assert.deepEqual(runShipped(root, ['resolver-include-never-source']).map((f) => f.file), ['agents/gsd-executor.md']);
   });
 
   // The four autonomous-* contracts: each asserts on the command, the workflow or the smart-discuss reference.
@@ -1795,5 +1810,81 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
       const undeclared = args.filter((a) => !declared.includes(a.flag)).map((a) => `review-lane.plan passes undeclared --${a.flag}`);
       assert.deepEqual(findings, undeclared.length === 0 ? [] : [finding(FIXTURE, undeclared)]);
     }));
+  });
+});
+
+// ─── resolver-include-never-source (#6905) on isolated fixtures ────────────
+
+describe('resolver-include-never-source finds every resolver include that owns no guard', () => {
+  const ID = 'resolver-include-never-source';
+  const WHY = 'every resolver include needs its own guard within two lines: the quoted snippet source and "never the .md"';
+  const INCLUDE = '@~/.claude/gsd-core/references/gsd-run-resolver.md';
+  const SNIPPET = '"$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"';
+  const GUARD = `Prefix each Bash call that runs \`gsd_run\` with \`source ${SNIPPET}\`, never the .md.`;
+  const RESOLVER = `# Resolver\n\nNever \`source\` this file; prefix each call with \`source ${SNIPPET}\`.\n`;
+  const FIXTURE = 'gsd-core/workflows/fixture.md';
+
+  // A root with one file under each scanned root, a guarded executor include, the reference, the snippet, and `text` at FIXTURE.
+  function fixture(t, text, { resolver = RESOLVER, snippet = true } = {}) {
+    const root = tempDir(t, 'gsd-6905-');
+    write(root, 'agents/gsd-executor.md', `${INCLUDE}\n${GUARD}\n`);
+    for (const rel of ['capabilities/x/x.md', 'commands/gsd/x.md', 'pi/package-agents/gsd-x.md', 'pi/package-skills/gsd-x/SKILL.md', 'skills/gsd-x/SKILL.md']) {
+      write(root, rel, '# x\n');
+    }
+    write(root, 'gsd-core/references/gsd-run-resolver.md', resolver);
+    if (snippet) write(root, 'gsd-core/workflows/_runtime-launcher.snippet.sh', 'gsd_run() { :; }\n');
+    write(root, FIXTURE, text);
+    return root;
+  }
+  const run = (root) => textContracts.run({ root, only: [ID], minContracts: 1 });
+  const finding = (file, detail) => ({ file, line: 0, message: `${ID}: ${WHY} (${detail})` });
+  const withSnippet = (tail) => `\`source ${SNIPPET}\`${tail}`;
+
+  for (const [title, text, detail] of [
+    ['an include with no guard', `Load:\n\n${INCLUDE}\n\n\`\`\`bash\ngsd_run init\n\`\`\`\n`, 'unguarded include at line 3'],
+    ['a guard three lines away', `${INCLUDE}\n\n\n${GUARD}\n`, 'unguarded include at line 1'],
+    ['a guard that never names the snippet', `${INCLUDE}\nNever \`source\` that .md.\n`, 'unguarded include at line 1'],
+    ['the snippet with no "never the .md"', `${INCLUDE}\nStart with ${withSnippet('.')}\n`, 'unguarded include at line 1'],
+    ['the snippet path unquoted', `${INCLUDE}\n\`source ~/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh\`, never the .md.\n`, 'unguarded include at line 1'],
+    ['a negation that names another .md', `${INCLUDE}\nUse ${withSnippet(', not PLAN.md.')}\n`, 'unguarded include at line 1'],
+    ['the snippet named as something to avoid', `${INCLUDE}\nDo not ${withSnippet(' or the .md.')}\n`, 'unguarded include at line 1'],
+    ['a snippet under another runtime root', `${INCLUDE}\n\`source "$HOME/.codex/gsd-core/workflows/_runtime-launcher.snippet.sh"\`, never the .md.\n`, 'unguarded include at line 1'],
+    ['one guard shared by two includes', `${INCLUDE}\n${GUARD}\n${INCLUDE}\n`, 'unguarded include at line 3'],
+    ['an indented include', `  ${INCLUDE}\n`, 'unguarded include at line 1'],
+    ['a guard hidden in an HTML comment', `${INCLUDE}\n<!-- ${GUARD} -->\n`, 'unguarded include at line 1'],
+    ['a Pi engine-root include among guarded ones', `${INCLUDE}\n${GUARD}\n\n\n\n@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md\n`, 'unguarded include at line 6'],
+  ]) {
+    test(`finds: ${title}`, (t) => {
+      assert.deepEqual(run(fixture(t, text)), [finding(FIXTURE, detail)]);
+    });
+  }
+
+  for (const [title, text] of [
+    ['a guard on the line after the include', `${INCLUDE}\n${GUARD}\n`],
+    ['a guard in the paragraph before the include, as gsd-verifier has it', `Each call must begin with ${withSnippet(' in the same call, never the .md below.')}\n\n${INCLUDE}\n`],
+    ['two includes, each with its own guard', `${INCLUDE}\n${GUARD}\n\n\n\n${INCLUDE}\n${GUARD}\n`],
+    ['a Pi engine-root include with its guard', '@__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md\n`source "__GSD_PI_ENGINE_ROOT__/gsd-core/workflows/_runtime-launcher.snippet.sh"`, never the .md.\n'],
+    ['CRLF line endings', `${INCLUDE}\r\n${GUARD}\r\n`],
+    ['a mention of the reference that is not a line-start include', 'paste the bash block from gsd-run-resolver.md (@~/.claude/gsd-core/references/gsd-run-resolver.md) here\n'],
+  ]) {
+    test(`passes: ${title}`, (t) => {
+      assert.deepEqual(run(fixture(t, text)), []);
+    });
+  }
+
+  test('a reference file without the guard is a finding for each missing part', (t) => {
+    const found = run(fixture(t, '# none\n', { resolver: '# Resolver\n' }));
+    assert.equal(found.length, 2, JSON.stringify(found));
+    assert.ok(found.every((f) => f.file === 'gsd-core/references/gsd-run-resolver.md'), JSON.stringify(found));
+  });
+
+  test('an indented executor include with its guard still satisfies the scan sentinel', (t) => {
+    const root = fixture(t, '# none\n');
+    write(root, 'agents/gsd-executor.md', `  ${INCLUDE}\n  ${GUARD}\n`);
+    assert.deepEqual(run(root), []);
+  });
+
+  test('a missing launcher snippet is a finding, since the guard sends agents to it', (t) => {
+    assert.deepEqual(run(fixture(t, '# none\n', { snippet: false })).map((f) => f.file), ['gsd-core/workflows/_runtime-launcher.snippet.sh']);
   });
 });
