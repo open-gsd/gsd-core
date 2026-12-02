@@ -72,10 +72,7 @@ interface RouteStateCommandOptions {
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-// `--plans` is one flag with one plain count. The seam refuses it valueless (`--plans`, `--plans --raw`, `--plans ''`) and the `=` form (not an eqFlag);
-// `repeatableFlags` reports every occurrence, so a repeated flag is refused here.
-const PLANS_SPEC = { valueFlags: ['phase', 'name', 'plans'], nonEmptyFlags: ['plans'], repeatableFlags: ['plans'], positionals: 2 };
-
+// `--plans` is declared in the registry: the seam refuses it valueless (`--plans`, `--plans --raw`, `--plans ''`) and in the `=` form; `repeatableFlags` reports every occurrence, so a repeat is refused here.
 function parsePlans(plans: unknown, error: (message: string, reason?: string) => void): number | null {
   const given = Array.isArray(plans) ? (plans as string[]) : [];
   const parsedPlans = given.length === 1 ? parsePlanCount(given[0]) : null;
@@ -218,7 +215,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateSessions(ctx, { session: strArg(a, 'session'), role: strArg(a, 'role'), role_id: strArg(a, 'role-id') }, raw);
       },
       'begin-phase': () => {
-        const a = parseNamedArgsOrExit(args, PLANS_SPEC, error);
+        const a = parseNamedArgsOrExit(args, specFor('state.begin-phase'), error);
         state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(a['plans'], error), raw);
       },
       'signal-waiting': () => {
@@ -227,7 +224,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'signal-resume': () => state.cmdSignalResume(ctx, raw),
       'planned-phase': () => {
-        const a = parseNamedArgsOrExit(args, PLANS_SPEC, error);
+        const a = parseNamedArgsOrExit(args, specFor('state.planned-phase'), error);
         // #3395: --name was parsed here but never forwarded (the StateModule
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and

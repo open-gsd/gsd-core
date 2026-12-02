@@ -5910,6 +5910,23 @@ describe('state planned-phase command', () => {
     }
   });
 
+  test('#5320: the registry spec of begin-phase and planned-phase refuses a valueless --plans and reports every repeat (ADR-4909)', () => {
+    const { specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
+    const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+    for (const verb of ['begin-phase', 'planned-phase']) {
+      const spec = specFor(`state.${verb}`);
+      const parse = (...plans) => parseNamedArgs(['state', verb, '--phase', '1', ...plans], spec);
+      for (const valueless of [['--plans'], ['--plans', '--raw'], ['--plans', '']]) {
+        const r = parse(...valueless);
+        assert.strictEqual(r.ok, false, `${verb} ${valueless.join(' ')}`);
+        assert.strictEqual(r.exitReason, ERROR_REASON.USAGE);
+      }
+      assert.deepStrictEqual(parse('--plans', '3', '--plans', '4').data.plans, ['3', '4']);
+      assert.deepStrictEqual(parse('--plans', '3').data.plans, ['3']);
+      assert.strictEqual(parse('--plans=3').ok, false, `${verb}: the \`=\` form is an unknown flag`);
+    }
+  });
+
   test('#5320: a valueless, repeated, `=`-joined or shell-shaped --plans fails without a stack trace and before any write', () => {
     writeTbdPlanFixture(TBD_BODY);
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');

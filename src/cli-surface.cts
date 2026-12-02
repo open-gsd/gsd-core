@@ -402,6 +402,11 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     booleanFlags: ['keep-handoff'],
   },
   'state.sessions': { positionals: 2, valueFlags: ['session', 'role', 'role-id'] },
+
+  // ─── plan count (#5320) ────────────────────────────────────────────
+  // `--plans` is one plain count: valueless is refused by the seam; `repeatableFlags` reports every occurrence so the router refuses a repeat.
+  'state.begin-phase': { positionals: 2, valueFlags: ['phase', 'name', 'plans'], nonEmptyFlags: ['plans'], repeatableFlags: ['plans'] },
+  'state.planned-phase': { positionals: 2, valueFlags: ['phase', 'name', 'plans'], nonEmptyFlags: ['plans'], repeatableFlags: ['plans'] },
 });
 
 /**
@@ -508,13 +513,11 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'state.add-decision',
   'state.add-roadmap-evolution',
   'state.advance-plan',
-  'state.begin-phase',
   'state.get',
   'state.json',
   'state.load',
   'state.milestone-switch',
   'state.patch',
-  'state.planned-phase',
   'state.prune',
   'state.rebuild',
   'state.record-metric',
