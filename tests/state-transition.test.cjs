@@ -5629,10 +5629,10 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
     const phase = fc.option(fc.integer({ min: 1, max: 30 }), { nil: null });
     fc.assert(
-      fc.property(phase, phase, phase, fc.constantFrom('above', 'inside', 'no-section'), (fmPhase, bodyPhase, sectionPhase, where) => {
+      fc.property(phase, phase, phase, fc.constantFrom('above', 'inside', 'no-section'), fc.constantFrom('', 'null', '~'), (fmPhase, bodyPhase, sectionPhase, where, fmNil) => {
         const sectionLines = where === 'no-section' ? [] : ['## Current Position', '', ...(where === 'inside' && bodyPhase !== null ? [`Current Phase: ${bodyPhase}`] : []), ...(sectionPhase !== null ? [`Phase: ${sectionPhase}`] : []), 'Plan: 2 of 5', 'Status: Ready', ''];
         const content = [
-          ...(fmPhase !== null ? ['---', `current_phase: ${fmPhase}`, '---'] : []),
+          ...(fmPhase !== null ? ['---', `current_phase: ${fmPhase}`, '---'] : fmNil ? ['---', `current_phase: ${fmNil}`, '---'] : []), // a YAML null spelling records no phase
           '# Project State', '',
           ...(where !== 'inside' && bodyPhase !== null ? [`**Current Phase:** ${bodyPhase}`, ''] : []),
           ...(where === 'no-section' ? ['Plan: 2 of 5', 'Status: Ready', ''] : sectionLines),
