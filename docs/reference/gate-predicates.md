@@ -93,10 +93,18 @@ The runners and the text each one runs:
   `Rscript`, `R`, `julia`, `lua`, `pwsh`, `deno`, `bun`) or a command runner (`su`,
   `runuser`, `script`, `flock`): the code word, the first word after the options once
   a code option stands before it. The code option is `-c` for a shell. For the others
-  it is `-c`, `-e`, `-r`, `-p`, a group of letters with one of them (`-ne`), `--eval`,
-  `-Command` or `deno eval`. A script path or an argument after the code is read as
+  it is `-c`, `-C`, `-e`, `-E`, `-r`, `-p`, a group of letters with one of them (`-ne`), `--eval`,
+  `--print`, `--command`, `-Command` or `deno eval`. A script path or an argument after the code is read as
   data: `python3 check.py "${GSD_PHASE_DIR}"` and `sh -c 'test -d "$1"' sh "${GSD_PHASE_DIR}"` pass.
 - `watch`, `parallel`, `awk`, `gawk`, `mawk` and `ssh`: every word after it.
+- `let`, `unset`, `[[` and `test -v` (or `[ -v`): every word after it. Bash reads such a
+  word as arithmetic or as a name with a subscript, and `a[$(cmd)]` runs there. The `((` of
+  `(( ... ))` is refused like `$(`. Use `[ "${GSD_PHASE_NUMBER}" = 1 ]` for a comparison.
+
+A shell or an interpreter that reads its text from input is a runner too. The value that
+`echo "${GSD_PHASE_DIR}" | sh` or `source <(echo "${GSD_PHASE_DIR}")` feeds it runs as
+code, so any variable in that command line is refused. A shell or interpreter with a script
+word or a code option (`sh script.sh`, `sh -c x`) reads no input as text.
 
 A command that runs `xargs` without a delimiter option is refused for any variable,
 because `xargs` splits and unquotes what it reads. The delimiter options are `-0`,
