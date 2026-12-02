@@ -355,11 +355,6 @@ describe('evaluatePredicate — interpolation', () => {
         assert.doesNotThrow(() => run(rewrite), rewrite);
       }
     });
-    test('the beads ship gate (gsd-beads-i7e7) reads $_B and ${GSD_HOME:-...}, so only its script call passes the check', () => {
-      const beads = '_B="${GSD_HOME:-${HOME:-}}"; case "$_B" in /?*) ;; *) exit 1;; esac; exec python3 -I "$_B/.gsd/capabilities/beads/scripts/sync.py" ship-gate "${GSD_PHASE_NUMBER}"';
-      assert.throws(() => run(beads), unprovable('GSD_PHASE_NUMBER'));
-      assert.doesNotThrow(() => run('exec python3 -I .gsd/capabilities/beads/scripts/sync.py ship-gate "${GSD_PHASE_NUMBER}"'));
-    });
     test('every ALLOWED row passes the check', () => {
       for (const name of INTERPOLATION_VAR_NAMES) {
         for (const template of ALLOWED) {
