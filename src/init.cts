@@ -23,7 +23,7 @@ import configLoader = require('./config-loader.cjs');
 import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
-import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver.cjs is an export= CommonJS module
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -726,7 +726,7 @@ function readConfigJsonValue(ctx: ProjectContext, keyPath: readonly string[]): u
     // review.reviewer_instances) keeps the single-file read of the workstream-aware directory.
     if (resolved.reason !== configLoader.CONFIG_REASON.NOT_CONFIGURED) return undefined;
     // Bounded read (#5759): a FIFO/device/oversized config throws and degrades to undefined below.
-    const raw = configLoader.readConfigFileBounded(planningWorkspace.projectConfigPath(cwd));
+    const raw = configLoader.readConfigFileBounded(planningWorkspace.projectConfigPath(ctx));
     if (raw === null) return undefined;
     let cursor: unknown = JSON.parse(raw);
     for (const segment of keyPath) {
@@ -4702,15 +4702,13 @@ function cmdAgentSkills(
   skillsOnly = false,
 ): void {
   requireProjectContext(ctx, 'cmdAgentSkills');
-  const cwd = ctx.projectRoot;
   if (!agentType) {
     output('', raw, '');
     return;
   }
 
-  // Anchor to project root before loading config (#1415/#1366 cwd-drift fix).
-  const anchored = resolveProjectContext(cwd);
-  const projectRoot = anchored.projectRoot;
+  // The context is already anchored to the project root (#1415/#1366 cwd-drift fix): the dispatcher resolves it once.
+  const projectRoot = ctx.projectRoot;
   const { config, source, degraded } = loadConfigResolved(projectRoot);
   const diagnostics = { warnings: [] as string[] };
   let block = buildAgentSkillsBlock(
@@ -4753,7 +4751,7 @@ function cmdAgentSkills(
       const agentCheck = checkAgentsInstalled(runtime, projectRoot) as unknown as { agents_dir?: string } | null;
       const agentsDir = agentCheck?.agents_dir;
       if (typeof agentsDir === 'string' && agentsDir.length > 0) {
-        const compactRequested = readConfigJsonBoolean(anchored, ['workflow', 'compact_content']);
+        const compactRequested = readConfigJsonBoolean(ctx, ['workflow', 'compact_content']);
         const compactContent = compactRequested
           ? readNonEmptyFileOrNull(path.join(agentsDir, `${agentType}.compact.md`))
           : null;
