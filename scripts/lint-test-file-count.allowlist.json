@@ -167,6 +167,15 @@
       ],
       "issue": "TBD"
     },
+    "gate-tdd-review-checkpoint": {
+      "files": [
+        "gate-tdd-review-checkpoint-hardening.process.test.cjs",
+        "gate-tdd-review-checkpoint-hardening.test.cjs",
+        "gate-tdd-review-checkpoint.unit.test.cjs"
+      ],
+      "issue": "5354",
+      "justification": "ADR-6315 tier table: the ship.md seal-step cases run a real bash and the FIFO case runs mkfifo, so they are the process-contract part of the suite and must be a separate .process.test.cjs file (the tier is chosen by filename)."
+    },
     "host-integration": {
       "files": [
         "host-integration.test.cjs",
