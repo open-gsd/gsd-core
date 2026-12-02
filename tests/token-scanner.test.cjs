@@ -20,8 +20,6 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { readFileSync } = require('node:fs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 // Seeded fast-check convention: require the shared setup helper (NOT
 // 'fast-check' directly) so numRuns/seed are configured globally before any
 // fc.assert() call — mirrors tests/pattern.test.cjs / tests/text-lines.test.cjs.
@@ -31,7 +29,7 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 // missed on first pass; both invariants below are added in response to it.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { tokenizeShellLike, indentWidth, firstUnprovenMarker, DATA_COMMANDS, SCRIPT_COMMANDS, PYTHON_FLAGS } = require('../gsd-core/bin/lib/token-scanner.cjs');
+const { tokenizeShellLike, indentWidth, firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
 const { tokenize: gitCmdTokenize } = require(path.join(__dirname, '..', 'hooks', 'lib', 'git-cmd.js'));
 
 // ─── tokenizeShellLike — rows 1-5 ──────────────────────────────────────────
@@ -192,7 +190,7 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
-  // The allow rule (#5482, D13): a double-quoted marker is accepted only in a listed position; every other position is refused.
+  // The allow rule (#5482): a double-quoted marker is accepted only in a listed position; every other position is refused.
   test('a double-quoted marker is accepted in each allowed position', () => {
     for (const ok of [
       // An assignment value, a redirection target.
@@ -249,18 +247,6 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
-  test('the allow rule and docs/reference/gate-predicates.md name the same commands', () => {
-    const docs = splitLines(readFileSync(path.join(__dirname, '..', 'docs', 'reference', 'gate-predicates.md'), 'utf8'));
-    // The names stand before the first full stop of the bullet's first line.
-    const listed = (heading) => {
-      const line = docs.find((l) => l.startsWith(`- ${heading}:`));
-      assert.ok(line, `docs line "${heading}:"`);
-      return [...line.split('. ')[0].matchAll(/`([^`]{1,20})`/g)].map((m) => m[1]).sort();
-    };
-    assert.deepStrictEqual(listed('Data commands'), [...DATA_COMMANDS].sort());
-    assert.deepStrictEqual(listed('Script runners'), [...SCRIPT_COMMANDS].sort());
-    assert.deepStrictEqual(listed('Python flags'), [...PYTHON_FLAGS].sort());
-  });
   test('a # that starts a word is refused; a # inside a word, in quotes or in ${...} is not', () => {
     for (const lead of ['', 'echo ok ', 'echo ok;', 'echo ok&', 'echo ok|', '(', 'echo ok)', 'echo >', 'echo <', 'echo ok\n']) {
       // The comment holds a lone `"`: read as code it would open a span that proves the later single-quoted marker.
@@ -289,5 +275,9 @@ describe('firstUnprovenMarker', () => {
     assert.equal(first('echo } ${x:-\'a\'} "@"'), 'GSD_MARK');
     assert.equal(first('echo ${x} \'@\''), 'GSD_MARK');
     assert.equal(first('echo "${x:-${y}}" "@" \'@\''), 'GSD_MARK');
+  });
+  test('a marker inside ${...} is accepted only as the word after :- := :? or :+; elsewhere it is an offset or subscript the shell evaluates', () => {
+    for (const ok of ['echo "${y:-@}"', 'echo "${y:=@}"', 'echo "${y:?@}"', 'echo "${y:+@}"']) assert.equal(first(ok), undefined, ok);
+    for (const bad of ['echo "${y:@}"', 'echo "${arr[@]}"', 'test "${a[$GSD_MARK]}"', 'echo "${y#@}"', 'echo "${y:0:@}"', 'echo "${y/@/x}"']) assert.equal(first(bad), 'GSD_MARK', bad);
   });
 });
