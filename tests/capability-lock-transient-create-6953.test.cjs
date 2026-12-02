@@ -81,6 +81,8 @@ describe('acquireLock treats a transient EPERM/EBUSY on create as a held lock (#
   test('limit+1: one more transient failure than the budget allows is still null, with no extra create', (t) => {
     const lockPath = tmpLockPath(t);
     const maxAttempts = 3;
+    // Unlike the "limit" row (every create fails), the (maxAttempts+1)-th create here would SUCCEED: a loop that
+    // overran its budget by one would return a handle, so null with exactly maxAttempts creates binds the bound.
     const state = injectCreateFailures(t, lockPath, (i) => (i <= maxAttempts ? 'EBUSY' : null));
     assert.equal(acquireLock(lockPath, { maxAttempts, waitForFresh: true }), null);
     assert.equal(state.attempts, maxAttempts);
