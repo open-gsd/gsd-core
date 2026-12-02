@@ -50,6 +50,7 @@ describe('firstUnprovenMarker against the real shell', () => {
       assert.deepStrictEqual(broken, []);
     });
     test('a fragment that breaks the wrapper is a failed oracle shell, not a JSON error', () => {
+      assert.equal(typeof ORACLE_FAILED, 'string');
       assert.throws(() => oracleLines("cat <<'ab\n${GSD_MARK}'", { interpreter: 'bash', env }), { code: ORACLE_FAILED });
       assert.throws(() => oracleLines('if', { interpreter: 'bash', env }), { code: ORACLE_FAILED });
     });
