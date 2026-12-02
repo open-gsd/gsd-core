@@ -72,12 +72,14 @@ interface RouteStateCommandOptions {
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-// `--plans` is one flag with one plain count: no value (also `--plans --raw`) and a repeated flag are refused (`--plans=3` is an unknown flag to parseNamedArgs),
-// because parseNamedArgs reports an absent flag and a valueless one alike. A `--`-shaped token is never another flag's value (isFlagToken), so each `--plans` token is a flag position.
-function parsePlans(args: string[], plans: string | null | undefined, error: (message: string, reason?: string) => void): number | null {
-  const given = args.filter((x) => x === '--plans').length;
-  const parsedPlans = plans == null ? null : parsePlanCount(plans);
-  if (given > 1 || (given === 1 && parsedPlans === null)) {
+// `--plans` is one flag with one plain count. The seam refuses it valueless (`--plans`, `--plans --raw`, `--plans ''`) and the `=` form (not an eqFlag);
+// `repeatableFlags` reports every occurrence, so a repeated flag is refused here.
+const PLANS_SPEC = { valueFlags: ['phase', 'name', 'plans'], nonEmptyFlags: ['plans'], repeatableFlags: ['plans'], positionals: 2 };
+
+function parsePlans(plans: unknown, error: (message: string, reason?: string) => void): number | null {
+  const given = Array.isArray(plans) ? (plans as string[]) : [];
+  const parsedPlans = given.length === 1 ? parsePlanCount(given[0]) : null;
+  if (given.length > 1 || (given.length === 1 && parsedPlans === null)) {
     error(`Invalid --plans value. Expected a non-negative integer no larger than ${Number.MAX_SAFE_INTEGER}.`, ERROR_REASON.USAGE);
     return null;
   }
@@ -216,8 +218,8 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateSessions(ctx, { session: strArg(a, 'session'), role: strArg(a, 'role'), role_id: strArg(a, 'role-id') }, raw);
       },
       'begin-phase': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'name', 'plans'], positionals: 2 }, error);
-        state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(args, strArg(a, 'plans'), error), raw);
+        const a = parseNamedArgsOrExit(args, PLANS_SPEC, error);
+        state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(a['plans'], error), raw);
       },
       'signal-waiting': () => {
         const a = parseNamedArgsOrExit(args, { valueFlags: ['type', 'question', 'options', 'phase'], positionals: 2 }, error);
@@ -225,12 +227,12 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'signal-resume': () => state.cmdSignalResume(ctx, raw),
       'planned-phase': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'name', 'plans'], positionals: 2 }, error);
+        const a = parseNamedArgsOrExit(args, PLANS_SPEC, error);
         // #3395: --name was parsed here but never forwarded (the StateModule
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and
         // the authoritative current_phase_name, mirroring begin-phase.
-        state.cmdStatePlannedPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(args, strArg(a, 'plans'), error), raw);
+        state.cmdStatePlannedPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(a['plans'], error), raw);
       },
       validate: () => {
         // #3696: --strict makes the verdict gateable by exit status. The

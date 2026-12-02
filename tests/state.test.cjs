@@ -5920,15 +5920,17 @@ describe('state planned-phase command', () => {
       ['--plans', '--raw'],
       ['--plans', '3', '--plans', 'x'],
       ['--plans=3'],
+      ['--plans='],
+      ['--plans==1'],
       ['--plans', '$(id)'],
       ['--plans', '`id`'],
       ['--plans', '3&&ls'],
       ['--plans', "'3'"],
       ['--plans', '"3"'],
     ]) {
-      const r = runGsdTools([...base, ...tail], tmpDir);
+      const r = runGsdTools([...base, ...tail, '--json-errors'], tmpDir);
       assert.strictEqual(r.success, false, `${tail.join(' ')} must fail`);
-      assert.doesNotMatch(String(r.error), /\n\s+at\s/, `${tail.join(' ')}: no stack trace`);
+      assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.USAGE, `${tail.join(' ')}: a typed usage refusal, not a crash`);
       assert.ok(fs.readFileSync(statePath).equals(before), `${tail.join(' ')} must not write`);
     }
   });
