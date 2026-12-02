@@ -113,7 +113,7 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
     let next = seen;
     const written = words.map((word) => word.replaceAll(CUT, () => quoted[next++]));
     for (const [i, word] of words.entries()) {
-      if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1))) return cuts[seen];
+      if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1), words.slice(i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;
     }
   }
@@ -134,7 +134,7 @@ const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1)
 /**
  * The ONE allow rule (docs/reference/gate-predicates.md, "Allowed positions", lists the same names; a parity test holds both).
  * A double-quoted placeholder is accepted only in these positions; every other position is refused:
- * - an assignment value to a lowercase name (`d="${X}"`; `PS4="${X}"` is refused) or the target of a redirection (`> "${X}"`);
+ * - an assignment value to a lowercase name (`d="${X}"`; `PS4="${X}"` and `d="${X}" cmd` are refused) or the target of a redirection (`> "${X}"`);
  * - an argument of a DATA command: `test` and `[` (not with `-v` or `-R`), `echo`, `printf` (not with `-v`), `cat`, `head`,
  *   `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`; or the path operand of `find` (no test or action before it);
  * - a command behind `exec` or a reserved word;
@@ -171,11 +171,12 @@ function pastScript(args: string[]): boolean {
 }
 
 /** True when a placeholder in the word `current`, after the words `head` of its command, sits in an allowed position. `written` holds the same words with each cut placeholder put back. */
-function allowedPosition(head: string[], current: string, written: string[]): boolean {
+function allowedPosition(head: string[], current: string, written: string[], rest: string[]): boolean {
   const last = head[head.length - 1] ?? '';
   if (REDIRECTION_WORD.test(current) || takesTarget(last)) return true;
   const args = commandWords(head);
-  if (args.length === 0) return VALUE_ASSIGNMENT.test(current);
+  // A prefix assignment hands the value to the command's environment, where Windows reads any case (`path=`, `home=`): only a bare assignment takes it.
+  if (args.length === 0) return VALUE_ASSIGNMENT.test(current) && commandWords(rest).length === 0;
   const name = baseName(args[0]);
   // An option may hold the placeholder itself (`printf -v"${X}"`, `printf "-v${X}"`), so the words are tested as written.
   if (DATA_COMMANDS.includes(name)) return !commandWords(written).slice(1).some((word) => (BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => word.startsWith(option)));

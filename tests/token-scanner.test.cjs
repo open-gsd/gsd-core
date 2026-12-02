@@ -179,7 +179,7 @@ describe('firstUnprovenMarker', () => {
       'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'echo "@" &> out', 'echo "@" & echo x',
     ]) assert.equal(first(ok), undefined, ok);
   });
-  // D32: bash evaluates the value of these names (`PS4="${GSD_PHASE_DIR}"; set -x` runs it as code), so an assignment takes the placeholder only for a lowercase name.
+  // Bash evaluates the value of these names (`PS4="${GSD_PHASE_DIR}"; set -x` runs it as code), so an assignment takes the placeholder only for a lowercase name.
   test('an assignment of a placeholder to a name that bash or a child reads is refused', () => {
     // man bash, "Shell Variables" and the variables the shell reads from its environment, plus the loader and runtime names a prefix assignment hands to a command. `histchars` is lowercase too, but only an interactive shell reads it.
     const SPECIAL = ['PS1', 'PS2', 'PS3', 'PS4', 'PROMPT_COMMAND', 'PROMPT_DIRTRIM', 'BASH_ENV', 'ENV', 'IFS', 'PATH', 'CDPATH', 'SHELLOPTS', 'BASHOPTS', 'GLOBIGNORE', 'FIGNORE',
@@ -190,6 +190,9 @@ describe('firstUnprovenMarker', () => {
       for (const form of [`${name}="@"`, `${name}+="@"`, `A=1 ${name}="@" true`]) assert.equal(first(form), 'GSD_MARK', form);
     }
     assert.equal(first('PS4="@"; set -x; true'), 'GSD_MARK');
+    // A prefix assignment reaches the command's environment, where Windows reads `path` as `PATH`.
+    for (const form of ['path="@" node check.js x', 'home="@" true', 'd="@" echo x', 'a=1 d="@" echo x']) assert.equal(first(form), 'GSD_MARK', form);
+    assert.equal(first('d="@" e="@" > out'), undefined);
   });
   // ADR-3212 §5: each quantifier over gate text has a bound; a limit-1, limit and limit+1 input shows where it sits.
   test('a variable name of 127 and 128 characters is an assignment, one of 129 is not', () => {
