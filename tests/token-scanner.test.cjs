@@ -29,7 +29,7 @@ const path = require('node:path');
 // missed on first pass; both invariants below are added in response to it.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { tokenizeShellLike, indentWidth, firstUnprovenMarker } = require('../gsd-core/bin/lib/token-scanner.cjs');
+const { tokenizeShellLike, indentWidth, firstUnprovenMarker, WRAPPER_WORDS } = require('../gsd-core/bin/lib/token-scanner.cjs');
 const { tokenize: gitCmdTokenize } = require(path.join(__dirname, '..', 'hooks', 'lib', 'git-cmd.js'));
 
 // ─── tokenizeShellLike — rows 1-5 ──────────────────────────────────────────
@@ -233,18 +233,25 @@ describe('firstUnprovenMarker', () => {
       'python3 -c "print(\'@\')"', 'python -c "@"', '/usr/bin/python3.12 -c "@"', 'node -e "@"', 'perl -e "@"', 'ruby -e "@"', 'php -r "@"', 'awk "@"', 'gawk "@"', 'su -c "@"', 'ssh host "@"',
       'sudo -u root python3 -c "@"', 'mksh -c "echo @"', 'csh -c "echo @"', 'tcsh -c "echo @"',
       'A+=x eval "@"', 'A[0]=x eval "@"', 'A[i]+=x eval "@"',
+      // The code word of each interpreter, remote shell and command runner.
+      'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
+      'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'pwsh -c "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
     ]) {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
-    for (const ok of ['echo python3 "@"', 'grep node "@"', 'echo "@" | cat']) assert.equal(first(ok), undefined, ok);
+    for (const ok of [
+      'echo python3 "@"', 'grep node "@"', 'echo "@" | cat',
+      // A word that is no code word of its command: a script path, an argument after the code, an awk assignment or script file, an ssh option value.
+      'python3 check.py "@"', 'node check.js "@"', 'python3 -c "x" "@"', "awk -v d=\"@\" '{print d}'", 'awk -f p.awk "@"', 'ssh -p "@" host ls', 'su - user',
+    ]) assert.equal(first(ok), undefined, ok);
   });
   test('every wrapper word hides no consumer, whatever options and positional words follow it', () => {
-    const wrappers = ['command', 'builtin', 'exec', 'nohup', 'nice', 'env', 'sudo', 'doas', 'time', 'timeout', 'stdbuf', 'ionice', 'setsid', 'flock', 'chrt', 'taskset', 'unbuffer', 'strace', 'nsenter', 'unshare', 'chroot', 'runuser', 'setarch', 'numactl', 'systemd-run', 'xvfb-run', 'watch', 'parallel'];
-    for (const w of wrappers) {
+    for (const w of WRAPPER_WORDS) {
       for (const noise of ['', '-x', '-n 5 f', '5 f', 'A=1 --']) {
         assert.equal(first(`${w} ${noise} eval "@"`), 'GSD_MARK', `${w} ${noise} eval`);
         assert.equal(first(`echo "@" | ${w} ${noise} xargs ls`), 'GSD_MARK', `${w} ${noise} xargs`);
-        assert.equal(first(`${w} ${noise} echo "@"`), undefined, `${w} ${noise} echo`);
+        // `watch` and `parallel` run their arguments through a shell: each is a consumer itself.
+        assert.equal(first(`${w} ${noise} echo "@"`), w === 'watch' || w === 'parallel' ? 'GSD_MARK' : undefined, `${w} ${noise} echo`);
       }
     }
   });

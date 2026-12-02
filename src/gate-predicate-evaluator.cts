@@ -113,14 +113,15 @@ function assertNoLegacyPlaceholder(command: string): void {
  * splits into words. The throw is the gate's existing "unevaluable" path (a `usage` failure). The check is a
  * conservative refusal (`firstUnprovenMarker`, the shared shell scanner, which lists the refused forms), so it
  * also refuses some correct commands: assign the placeholder to a variable first. A double-quoted placeholder in
- * the text that `eval`, `trap` or `sh -c` parses again is refused too: the value would run as code.
+ * the text that `eval`, `trap`, `sh -c`, `watch` or `parallel` parses again, or in the code word of an interpreter, `su -c`,
+ * `awk` or `ssh`, is refused too: the value would run as code.
  */
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
   const name = firstUnprovenMarker(command, PLACEHOLDER_RE);
   if (name !== undefined) {
     // Only a gate that runs xargs without a delimiter option needs the xargs spelling: name it for that gate alone.
     const xargsHint = splitsWithXargs(command) ? `; a gate that runs xargs needs xargs -0 or -d, as in printf "%s\\0" "\${${name}}" | xargs -0 ls` : '';
-    throw new Error(`gate command uses \${${name}} where this check cannot prove sh expands it as one plain value: write "\${${name}}" in plain double quotes, outside the text that eval, trap or sh -c parses again (read it from the environment in single-quoted text: sh -c 'test -d "$${name}"'; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"; for eval or trap assign d="\${${name}}" first and write "$d" in single-quoted text${xargsHint}); docs/reference/gate-predicates.md ("Phase environment values") lists the refused forms and the rewrites`);
+    throw new Error(`gate command uses \${${name}} where this check cannot prove sh expands it as one plain value: write "\${${name}}" in plain double quotes, outside the text that eval, trap, sh -c, watch or parallel parses again and outside the code word of python3 -c, node -e, perl -e, su -c, awk or ssh (read it from the environment in single-quoted text: sh -c 'test -d "$${name}"'; or pass it as an argument: sh -c 'test -d "$1"' sh "\${${name}}"; for eval or trap assign d="\${${name}}" first and write "$d" in single-quoted text${xargsHint}); docs/reference/gate-predicates.md ("Phase environment values") lists the refused forms and the rewrites`);
   }
 }
 

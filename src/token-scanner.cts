@@ -168,7 +168,7 @@ function redirectionTracker(): (text: string, i: number) => boolean {
   };
 }
 
-const SHELL_WORD = /(?:^|\/)(?:ba|da|k|mk|z|a|c|tc)?sh$/;
+const SHELL_WORD = /(?:^|\/)(?:ba|da|k|mk|z|a|c|tc|fi|rba)?sh$/;
 const isAsciiLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 /**
  * The `-c` option of a shell, alone or grouped (`-ec`, `-ce`): one dash, then letters only, at least one of them `c`.
@@ -242,23 +242,60 @@ function shellCommands(text: string): string[][] {
 
 /** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^(?:\d*|&)[<>]/;
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+/** `NAME=value`, `NAME+=value`, `NAME[sub]=value`: a scan, not a regex, so no quantifier reads the word (ADR-3212 §5). */
+function isAssignment(word: string): boolean {
+  const eq = word.indexOf('=');
+  let end = eq > 0 && word[eq - 1] === '+' ? eq - 1 : eq;
+  if (end < 1) return false;
+  if (word[end - 1] === ']') {
+    const open = word.indexOf('[');
+    if (open < 1 || word.indexOf(']') !== end - 1) return false;
+    end = open;
+  }
+  return [...word.slice(0, end)].every((ch, k) => ch === '_' || isAsciiLetter(ch) || (k > 0 && ch >= '0' && ch <= '9'));
+}
 /** Words that start a command without being its command word: `if true; then eval ...`, `{ trap ...; }`, `! eval ...`. */
 const RESERVED_WORDS = new Set(['if', 'then', 'else', 'elif', 'while', 'until', 'do', '{', '!']);
 /**
  * Commands that run another command given in their arguments, whatever options and positional words (`timeout 5`, `flock f`,
  * `nice -n 5`) stand between: the consumer behind one is found by scanning on, so no option table per wrapper is needed.
  */
-const WRAPPER_WORDS = new Set([
+export const WRAPPER_WORDS = new Set([
   'command', 'builtin', 'exec', 'nohup', 'nice', 'env', 'sudo', 'doas', 'time', 'timeout', 'stdbuf', 'ionice', 'setsid', 'flock', 'chrt', 'taskset',
   'unbuffer', 'strace', 'ltrace', 'nsenter', 'unshare', 'chroot', 'runuser', 'setarch', 'numactl', 'systemd-run', 'xvfb-run', 'caffeinate', 'watch', 'parallel',
 ]);
 /**
- * The one rule for a word that introduces a command string: `eval`, `trap` and an interpreter or remote shell (`python3 -c`,
- * `node -e`, `perl -e`, `awk`, `su -c`, `ssh host`) parse a word of their command again as code.
+ * The words that introduce a command string, by where the code stands: `eval`, `trap`, `watch` and `parallel` read every
+ * word of their command as code; an interpreter or command runner (`python3 -c`, `node -e`, `su -c`, `flock f -c`) reads the word after a code option;
+ * `awk` reads its program word (the first one that is no option or option argument); `ssh` reads the words after its host.
  */
-const CODE_WORD = /^(?:eval|trap)$|(?:^|\/)(?:su|ssh|g?awk|mawk|python[0-9.]*|node|perl|ruby|php)$/;
-const isConsumerWord = (word: string): boolean => CODE_WORD.test(word) || XARGS_WORD.test(word);
+const REPARSING_WORD = /^(?:eval|trap)$|(?:^|\/)(?:watch|parallel)$/;
+const INTERPRETER_WORD = /(?:^|\/)(?:su|runuser|script|flock|python[0-9.]*|node|nodejs|perl|ruby|php|Rscript|R|julia|lua|pwsh|deno|bun)$/;
+const AWK_WORD = /(?:^|\/)(?:g?awk|mawk)$/;
+const SSH_WORD = /(?:^|\/)ssh$/;
+const isCodeCommandWord = (word: string): boolean => REPARSING_WORD.test(word) || INTERPRETER_WORD.test(word) || AWK_WORD.test(word) || SSH_WORD.test(word);
+const isConsumerWord = (word: string): boolean => isCodeCommandWord(word) || XARGS_WORD.test(word);
+const CODE_OPTION_WORD = /^(?:--?(?:[Cc]ommand|eval|print)|eval)$/;
+/** An option word whose next word is code: `-c`, `-e`, `-r`, `-p`, a cluster ending in one (`-ne`, `-qc`), `--eval`, `-Command`, or the `deno eval` subcommand. */
+const isCodeOption = (word: string): boolean =>
+  CODE_OPTION_WORD.test(word) || (word.length > 1 && word.startsWith('-') && [...word.slice(1)].every(isAsciiLetter) && 'cCeErp'.includes(word[word.length - 1]));
+const AWK_ARG_OPTION = /^-[vFfilE]$/;
+/** True when the next word of `awk` (`rest` are the words after it) is its program: no program word, `-f` or `-E` yet. */
+function awkNextIsProgram(rest: string[]): boolean {
+  let j = 0;
+  while (j < rest.length && rest[j].startsWith('-')) {
+    if (rest[j] === '-f' || rest[j] === '-E') return false;
+    j += 1 + Number(AWK_ARG_OPTION.test(rest[j]));
+  }
+  return j === rest.length;
+}
+const SSH_ARG_OPTION = /^-[BbcDEeFIiJLlmOopQRSWw]$/;
+/** True when `ssh` already has its host among `rest` (the words after it): every later word is the remote command. */
+function sshHostSeen(rest: string[]): boolean {
+  let j = 0;
+  while (j < rest.length && rest[j].startsWith('-')) j += 1 + Number(SSH_ARG_OPTION.test(rest[j]));
+  return j < rest.length;
+}
 /**
  * The index of the command word of a command's words: the first word that is no redirection, no `NAME=value` and no reserved word.
  * Behind a wrapper word it is the first consumer word (`eval`, `trap`, `xargs`) of the rest, whatever stands between: a wrapper's
@@ -268,7 +305,7 @@ function commandWordIndex(words: string[]): number {
   let i = 0;
   while (i < words.length) {
     if (REDIRECTION_WORD.test(words[i])) i += 1 + Number(/[<>|]$/.test(words[i]));
-    else if (ASSIGNMENT.test(words[i]) || RESERVED_WORDS.has(words[i])) i++;
+    else if (isAssignment(words[i]) || RESERVED_WORDS.has(words[i])) i++;
     else break;
   }
   if (i < words.length && WRAPPER_WORDS.has(words[i])) {
@@ -296,13 +333,20 @@ function scriptWordIndex(words: string[]): number {
 
 /**
  * True when the word that starts right after `head` (the text of its command up to that word) is text a consumer
- * parses as shell again: any word of a command whose command word is `eval` or `trap`, or the script word of `sh -c`.
+ * parses again as code: the code word of the command word's kind (see REPARSING_WORD), or the script word of `sh -c`.
  */
 function isReparsedWord(head: string): boolean {
   const commands = shellCommands(head);
   const words = commands.flat();
-  const commandWord = commands[0][commandWordIndex(commands[0])];
-  return CODE_WORD.test(commandWord) || scriptWordIndex(words) === words.length;
+  if (scriptWordIndex(words) === words.length) return true;
+  const at = commandWordIndex(commands[0]);
+  if (at < 0) return false;
+  const word = commands[0][at];
+  const rest = commands[0].slice(at + 1);
+  if (REPARSING_WORD.test(word)) return true;
+  if (AWK_WORD.test(word)) return awkNextIsProgram(rest) || isCodeOption(rest[rest.length - 1] ?? '');
+  if (SSH_WORD.test(word)) return sshHostSeen(rest);
+  return INTERPRETER_WORD.test(word) && isCodeOption(rest[rest.length - 1] ?? '');
 }
 
 /**
