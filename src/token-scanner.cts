@@ -11,10 +11,6 @@
  * (ADR §6); its own env-prefix/flag/subcommand walk logic stays put — only
  * the character-level tokenizer moves here.
  *
- * `firstUnprovenMarker(command, marker)` is the conservative shell check the gate evaluator uses (#5482): it
- * names the first marker the walk cannot prove sits in plain double quotes. `splitsWithXargs(command)` is its second
- * export: true when a command word runs `xargs` without a delimiter option (the evaluator names the xargs spelling then).
- *
  * `indentWidth` is the primitive `src/decisions.cts`'s #3169 fix needs: a
  * decision-bullet list can NEST (a bullet elaborating on an already-open
  * decision, indented deeper than it), and a per-line regex cannot see that
@@ -74,27 +70,14 @@ export function indentWidth(line: string): number {
 /**
  * The name of the first `marker` (a `$name` or `${name`; capture group 1 is the name) that the walk cannot
  * prove `sh` expands, or `undefined` when every marker sits in plain double quotes. A conservative refusal,
- * not a shell parser (ADR-3212 §4: a quoting context needs a scanner). The walk follows only `'`, `"`, a
- * backslash and `${...}` depth. It refuses:
- * - a marker outside plain double quotes (unquoted, single-quoted, escaped by `\`, or after `$` as in `$$name`). One
- *   single-quoted text is read instead: the script word of `sh -c` and the argument of `eval` or `trap`
- *   (`sh -c 'test -d "$name"'`).
- *   The inner shell inherits the variable, so the value never becomes script text. The walk checks that text on its own,
- *   which refuses `sh -c 'test -d $name'` and the like; a single-quoted marker anywhere else is dead text and refused;
+ * not a shell parser (ADR-3212 §4). The walk follows only `'`, `"`, a backslash and `${...}` depth. It refuses:
+ * - a marker outside plain double quotes (unquoted, single-quoted, escaped, or after `$`). The one single-quoted
+ *   text read instead is the script word of `sh -c`, `eval` or `trap`; the walk checks that text on its own;
  * - a marker after a construct whose quoting the walk does not follow: `$(`, a backtick, `<<`, `$'`, a quote
- *   inside `${...}`, or a `#` that starts a word (a comment);
- * - a double-quoted marker in a word that a consumer parses again, in the same command (up to the last `;`, `&`,
- *   `|`, parenthesis or newline): after `eval` or `trap`, or the script word of `sh -c` (also `bash`, `dash`, `ksh`,
- *   `zsh`, `ash`; `find -exec` and `xargs` run them too). `eval` and `trap` count only as the command word: the first
- *   word that is no `NAME=value` and no reserved word (`if`, `then`, `do`, `{`, `!` ...). The outer shell has expanded
- *   the value into that text, so a value such as `x$(cmd)` runs. `sh -c '...' sh "$name"`, where the value is a later
- *   argument, is proven.
- * - any marker in a command line that runs `xargs` (as the command word of a command) without a delimiter option
- *   (`-0`, `-d`, `--null` or `--delimiter`) among its options: `xargs` splits and unquotes what it reads, and it reads
- *   pipe input, so the marker may sit before it.
- * A `&`, `|` or `(` of a redirection (`2>&1`, `>&2`, `&>`, `>|`, `<(`, `>(`) does not end the command, nor does the
- * `)` that closes `<(` or `>(`.
- * A shell state the walk does not read therefore cannot hide a marker.
+ *   inside `${...}`, or a `#` that starts a word;
+ * - a double-quoted marker in a word a consumer parses again (`eval`, `trap`, the script word of `sh -c`);
+ * - any marker in a command line that runs `xargs` without a delimiter option (`-0`, `-d`, `--null`, `--delimiter`).
+ * A `&`, `|` or `(` of a redirection (`2>&1`, `&>`, `<(`, `>(`) does not end the command.
  */
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
   // `sh` deletes an unescaped backslash-newline pair before it tokenizes, so `$\<nl>(` is `$(` and `$\<nl>NAME` is a marker.

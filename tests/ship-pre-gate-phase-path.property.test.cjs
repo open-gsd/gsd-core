@@ -17,7 +17,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
-const { writeGateCap, cleanEnv } = require('./helpers/ship-gate-fixture.cjs');
+const { writeGateCap } = require('./helpers/ship-gate-fixture.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const ORDINARY = [...'abcXYZ019._-~ é\''];
 // Characters that are shell syntax and legal in a file name on every platform (Windows forbids \ " * ? < > |).
@@ -42,7 +43,7 @@ describe('ship:pre command gate treats the phase directory name as data (#5482)'
     fs.mkdirSync(dir);
     try {
       fs.writeFileSync(path.join(dir, 'OPEN_WORK'), '');
-      const r = runGsdTools('milestone complete v1.0 --name MVP --dry-run', tmpDir, cleanEnv(home));
+      const r = runGsdTools('milestone complete v1.0 --name MVP --dry-run', tmpDir, isolatedEnv({ home }));
       assert.equal(r.success, true, r.error);
       const out = JSON.parse(r.output);
       assert.ok(Array.isArray(out.would_refuse), `dry-run JSON lacks would_refuse: ${r.output}`);

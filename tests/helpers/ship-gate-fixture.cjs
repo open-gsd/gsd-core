@@ -21,11 +21,4 @@ function writeGateCap(home, { command, predicate, blocking = true, onError = 'ha
   }));
 }
 
-function cleanEnv(home) {
-  return {
-    HOME: home, GSD_HOME: home,
-    XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'), XDG_CACHE_HOME: path.join(home, '.cache'),
-  };
-}
-
-module.exports = { GATE_ROADMAP, writeGateCap, cleanEnv };
+module.exports = { GATE_ROADMAP, writeGateCap };
