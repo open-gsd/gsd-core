@@ -1188,7 +1188,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // Non-global, `^`-anchored (no /m) so this is a single match attempt at position 0
       // only — never rescanned at every offset — with no nested repeated group, so it
       // cannot exhibit the #2128-class catastrophic backtracking.
-      // eslint-disable-next-line local/no-unbounded-quantifier -- single ^-anchored non-global attempt at pos 0, measured linear to 5MB, no nested quantifier
+      // eslint-disable-next-line local/no-unbounded-quantifier -- #3415 single ^-anchored non-global attempt at pos 0, measured linear to 5MB, no nested quantifier
       const headerMatch = existing.match(/^(#{1,3}\s+[^\r\n]*\r?\n(?:\r?\n)?)/);
       if (headerMatch) {
         const header = headerMatch[1];
