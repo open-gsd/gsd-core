@@ -8,7 +8,7 @@ const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runGsdTools, createTempDir, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, createTempDir, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { MODEL_ALIAS_MAP, KNOWN_RUNTIMES } = require('../gsd-core/bin/lib/model-catalog.cjs');
 const {
@@ -16,8 +16,6 @@ const {
   _setInstallRuntimeMarkerForTests,
   _resetInstallRuntimeMarkerCacheForTests,
 } = require('../gsd-core/bin/lib/model-resolver.cjs');
-const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 describe('#2840 — runtime from defaults.json must not poison project config', () => {
@@ -136,10 +134,10 @@ describe('#5329 — shared omit must not become explicit project model intent', 
 
   function seed(defaults, command, choices = {}, cwd = project, activeRuntime = 'claude') {
     fs.writeFileSync(path.join(store, '.gsd', 'defaults.json'), JSON.stringify(defaults));
-    const result = runGsdTools(creationArgs(command, choices), cwd, { ...env, GSD_RUNTIME: activeRuntime });
-    assert.equal(result.exitCode, 0, result.error);
-    assert.equal(result.error ?? '', '', 'project creation must not write to stderr');
-    const response = JSON.parse(result.output);
+    const result = runGsdToolsCaptured(creationArgs(command, choices), cwd, { ...env, GSD_RUNTIME: activeRuntime });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stderr, '', 'project creation must not write to stderr');
+    const response = JSON.parse(result.stdout);
     if (command === 'config-set-model-profile') assert.equal(response.updated, true);
     else assert.equal(response.created, true);
     return JSON.parse(fs.readFileSync(path.join(cwd, '.planning', 'config.json'), 'utf8'));
@@ -284,13 +282,8 @@ describe('#5329 — shared omit must not become explicit project model intent', 
       assert.equal(JSON.parse(result.output).created, false);
       assert.deepEqual(fs.readFileSync(configPath), bytes);
     }
-    const result = runNode([TOOLS_PATH, 'query', 'resolve-model', 'gsd-executor'], {
-      cwd: project, env, timeoutMs: PROBE_TIMEOUT_MS,
-    });
-    assert.equal(result.outcome, OUTCOME.EXITED);
-    assert.equal(result.exitCode, 0);
     // #3703: an explicit project omit on Claude Code resolves the profile tier alias.
-    assert.equal(JSON.parse(result.stdout).model, 'sonnet');
+    assert.equal(resolve('gsd-executor').model, 'sonnet');
     assert.deepEqual(fs.readFileSync(configPath), bytes);
   });
 
