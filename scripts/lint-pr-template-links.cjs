@@ -91,4 +91,4 @@ if (require.main === module) {
   runMain(() => main());
 }
 
-module.exports = { findTemplateLinkViolations, main };
+module.exports = { findTemplateLinkViolations };
