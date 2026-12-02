@@ -3522,7 +3522,8 @@ function isCurlBlank(ch) {
 // a `:`), so the segment is cut out here first: one pass, where lastSegment's
 // trailing-separator regex backtracks on a long run of separators. A name it
 // judges secret is kept in curlOpened, so a block reports the file curl opens
-// rather than the option word that holds it (`.env`, not `-d@.env`).
+// rather than the option word that holds it (`.env`, not `-d@.env`). A word that
+// is itself `@file` keeps the operand reading's report (`curl -d @.env`: `@.env`).
 function curlNameIsSecret(name) {
   let end = name.length;
   while (end > 0 && (name[end - 1] === '/' || name[end - 1] === '\\')) end--;
@@ -5537,7 +5538,7 @@ function scanCommand(command, depth, reading) {
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
       const named = operandSecretMatch(operands[k].text);
-      if (named !== null) return secretRead(curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
+      if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
     }
   }
