@@ -127,7 +127,9 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
 
 /** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
-const redirectionSkip = (word: string): number => 1 + Number(/[<>|]$/.test(word));
+/** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */
+const takesTarget = (word: string): boolean => REDIRECTION_WORD.test(word) && /[<>]$/.test(word);
+const redirectionSkip = (word: string): number => 1 + Number(takesTarget(word));
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]{0,127}\+?=/;
 export const KEYWORDS: readonly string[] = ['!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec'];
 const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1);
@@ -174,7 +176,7 @@ function pastScript(args: string[]): boolean {
 /** True when a placeholder in the word `current`, after the words `head` of its command, sits in an allowed position. `written` holds the same words with each cut placeholder put back. */
 function allowedPosition(head: string[], current: string, written: string[]): boolean {
   const last = head[head.length - 1] ?? '';
-  if (REDIRECTION_WORD.test(current) || (REDIRECTION_WORD.test(last) && /[<>|]$/.test(last))) return true;
+  if (REDIRECTION_WORD.test(current) || takesTarget(last)) return true;
   const args = commandWords(head);
   if (args.length === 0) return ASSIGNMENT.test(current);
   const name = baseName(args[0]);
