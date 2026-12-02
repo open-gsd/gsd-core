@@ -75,6 +75,7 @@ function pipeTableCell(section, label) {
 // Phase 12 (#3310, ADR-3180 §8.4 rule 3): `cmdStateValidate`'s `warnings` are
 // now `Diagnostic[]` (S0NN codes), not bare strings, and `drift` is gone.
 const { SEVERITY } = require('../gsd-core/bin/lib/health-diagnostic-types.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 // #3468 matrix B8: distinguishes a controlled, structured CLI failure (an
 // `error()` call, which always emits plain text even under --json-errors —
 // see `#2979` in tests/cli-exit.test.cjs) from an uncaught internal crash
@@ -4358,6 +4359,7 @@ Progress: [..........] 0%
 ## Current Position
 
 Phase: 1 (Setup) — EXECUTING
+Total Plans in Phase: 0
 Status: Executing Phase 1
 
 ### Notes
@@ -5671,7 +5673,7 @@ describe('state planned-phase command', () => {
 
     assert.strictEqual(result.success, false, 'must fail when --plans has no line to land on');
     const failure = JSON.parse(result.error);
-    assert.strictEqual(failure.reason, ERROR_REASON.PLANS_NO_LINE);
+    assert.strictEqual(failure.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
     assert.ok(fs.readFileSync(statePath).equals(before), 'STATE.md must stay byte-identical');
   });
 
@@ -5747,7 +5749,7 @@ describe('state planned-phase command', () => {
   test('#5320: every planned-phase refusal carries its typed reason (--json-errors)', () => {
     // [fixture lines, --plans, reason]: a recorded position that cannot be held or is below --plans is a usage error; a document problem is not
     for (const [lines, plans, reason] of [
-      [['Phase: 19', 'Status: Ready'], '3', ERROR_REASON.PLANS_NO_LINE],
+      [['Phase: 19', 'Status: Ready'], '3', ERROR_REASON.STATE_PLANS_NO_LINE],
       [['Phase: 19', 'Plan: 2 of 5', 'Current Plan: 3 of 5', 'Status: Ready'], '6', ERROR_REASON.AMBIGUOUS_PLAN_POSITION],
       [['Phase: 19', 'Plan: 3 of 5', 'Status: Ready'], '2', ERROR_REASON.PLANS_BELOW_POSITION],
       [['Phase: 19', 'Plan: 99999999999999999999 of 5', 'Status: Ready'], '3', ERROR_REASON.PLANS_BELOW_POSITION],
@@ -5966,7 +5968,7 @@ describe('state planned-phase command', () => {
       const before = fs.readFileSync(statePath);
       const r = runGsdTools([...PLAN_CMD, '8', '--json-errors'], tmpDir);
       assert.strictEqual(r.success, false, `${line} must be refused`);
-      assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.PLANS_NO_LINE, line);
+      assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.STATE_PLANS_NO_LINE, line);
       assert.ok(fs.readFileSync(statePath).equals(before), `${line} must not write`);
     }
   });
@@ -6171,7 +6173,7 @@ describe('#3052: planned-phase preserves same-date last_activity_desc', () => {
       const r = runGsdTools(['state', 'planned-phase', ...cmd, '--json-errors'], tmpDir);
       assert.strictEqual(r.success, false, cmd.join(' '));
       const failure = JSON.parse(r.error);
-      assert.strictEqual(failure.reason, ERROR_REASON.PLANS_NO_LINE);
+      assert.strictEqual(failure.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
       assert.ok(fs.readFileSync(statePath).equals(before), `${cmd.join(' ')}: STATE.md must stay byte-identical`);
     }
   });
@@ -7998,7 +8000,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const raw = captureStdout(() => stateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     assert.strictEqual(output.valid, false, 'an unreadable directory must not validate cleanly');
     const s004 = findWarning(output, 'S004');
@@ -8021,7 +8023,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const output = JSON.parse(captureStdout(() => stateLib.cmdStateValidate(tmpDir, false)));
+    const output = JSON.parse(captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false)));
     assert.strictEqual(output.valid, false, 'an unreadable selected phase must not validate cleanly');
     const s004 = findWarning(output, 'S004');
     assert.ok(s004, 'S004 must fire when the selected phase directory itself is unreadable');
@@ -8059,7 +8061,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const raw = captureStdout(() => stateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     // Per-file swallow (#2245 audit) is unchanged: the other verification
     // file is still consulted, so its S006 diagnostic still fires, and the
@@ -8213,7 +8215,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     const freshStateLib = require(stateCjsPath);
 
-    const raw = captureStdout(() => freshStateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => freshStateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     assert.strictEqual(output.valid, true, 'a frontmatter-parse failure must not crash or fabricate a warning');
     assert.strictEqual(output.scope, SCOPE.UNREADABLE, 'a thrown extractFrontmatter must degrade scope, exactly like B6\'s phases-dir failure');
@@ -9331,7 +9333,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     test('E3: cmdStateBeginPhase — `updated` names only the fields whose persisted value actually changed (happy path)', () => {
       const content = [
         '---', 'gsd_state_version: 1.0', '---', '',
-        '# Project State', '', '## Current Position', '', 'Status: Not started', '', '## Session', '',
+        '# Project State', '', '## Current Position', '', 'Plan: 0 of 0', 'Status: Not started', '', '## Session', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
 
@@ -9350,7 +9352,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     test('E3 (preservation): cmdStateBeginPhase — a curated field round-tripped to its ORIGINAL value is not reported', () => {
       const content = [
         '---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', '---', '',
-        '# Project State', '', '## Current Position', '', 'Status: Not started', '', '## Session', '',
+        '# Project State', '', '## Current Position', '', 'Plan: 0 of 0', 'Status: Not started', '', '## Session', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
 
@@ -12587,12 +12589,27 @@ describe('T6 section-splice characterization — begin-phase', () => {
     const d = createTempProject();
     try {
       fs.writeFileSync(path.join(d, '.planning', 'STATE.md'), STATE_NO_CURRENT_POS);
-      const result = runGsdTools(['state', 'begin-phase', '--phase', '1', '--name', 'Setup', '--plans', '3'], d);
+      const result = runGsdTools(['state', 'begin-phase', '--phase', '1', '--name', 'Setup'], d);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
-      // Expect phase, phase_name and plan_count in response even if fields weren't updated
+      // Expect phase and phase_name in the response even if fields weren't updated
       assert.strictEqual(output.phase, '1', 'phase must be reported in response');
-      assert.strictEqual(output.plan_count, 3, 'plan_count must be reported in response');
+    } finally {
+      cleanup(d);
+    }
+  });
+
+  // #6399: with --plans the count has to land somewhere; a STATE.md with no Current Position section and no
+  // `Total Plans in Phase` field refuses with the typed reason instead of reporting a count it did not record.
+  test('begin-phase --plans on a STATE.md with no Current Position and no total field refuses (#6399)', () => {
+    const d = createTempProject();
+    try {
+      const statePath = path.join(d, '.planning', 'STATE.md');
+      fs.writeFileSync(statePath, STATE_NO_CURRENT_POS);
+      const result = runGsdTools(['--json-errors', 'state', 'begin-phase', '--phase', '1', '--name', 'Setup', '--plans', '3'], d);
+      assert.strictEqual(result.success, false);
+      assert.strictEqual(JSON.parse(result.error).reason, 'plans_no_line');
+      assert.strictEqual(fs.readFileSync(statePath, 'utf-8'), STATE_NO_CURRENT_POS, 'nothing is written');
     } finally {
       cleanup(d);
     }
@@ -14187,7 +14204,7 @@ describe('bug #3489: state complete-phase must be idempotent', () => {
     });
     const freshStateLib = require(stateCjsPath);
 
-    const raw = captureStdout(() => freshStateLib.cmdStateCompletePhase(tmpDir, false, '03'));
+    const raw = captureStdout(() => freshStateLib.cmdStateCompletePhase(stubProjectContext(tmpDir), false, '03'));
     const output = JSON.parse(raw);
     assert.match(
       output.error || '',
@@ -17543,7 +17560,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     }
     const dir = makeTempPlanning(MID_FLIGHT_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // Current Plan must not have been reset to 1
       const currentPlan = stateExtractField(after, 'Current Plan');
@@ -17562,7 +17579,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     if (!cmdStateBeginPhase) return;
     const dir = makeTempPlanning(MID_FLIGHT_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // The rich stopped_at narrative must be preserved
       const stoppedAt = stateExtractField(after, 'stopped_at');
@@ -17581,7 +17598,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     if (!cmdStateBeginPhase) return;
     const dir = makeTempPlanning(PRE_EXECUTE_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // Normal path: Current Plan should become 1 (or stay 1)
       const currentPlan = stateExtractField(after, 'Current Plan');
@@ -17608,7 +17625,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     process.env.GSD_TEST_MODE = '1';
     process.env.GSD_NOW_MS = String(PINNED_MS);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       const lastActivity = stateExtractField(after, 'Last activity');
       assert.ok(
@@ -21725,7 +21742,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21747,7 +21764,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       writeState(tmpDir, '# Project State\n\n## Current Position\n\nPhase: 1\n');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21771,7 +21788,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21826,7 +21843,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21847,7 +21864,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'timeout', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'timeout', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21864,7 +21881,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'nonexistent blocker', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'nonexistent blocker', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21880,7 +21897,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const statePath = writeState(tmpDir, '# Project State\n\n### Blockers\n\n- Database Connection Timeout\n');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'database connection timeout', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'database connection timeout', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21914,7 +21931,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       // ExitError (v1: message 'process exit <code>' — the message itself is
       // NOT on the exception; asserted via the CLI-level tests above).
       assert.throws(
-        () => stateLib.cmdStateRecordSession(tmpDir, {}, false),
+        () => stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), {}, false),
         (err) => err && err.name === 'ExitError' && err.code === 1,
         'empty options must be rejected before any read or write',
       );
@@ -21941,7 +21958,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateRecordSession(tmpDir, { stopped_at: 'Phase 2 Plan 1 complete' }, false);
+        stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), { stopped_at: 'Phase 2 Plan 1 complete' }, false);
       });
 
       const out = JSON.parse(stdout);
@@ -21970,7 +21987,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateRecordSession(tmpDir, { stopped_at: 'Phase 3 Plan 1 complete' }, false);
+        stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), { stopped_at: 'Phase 3 Plan 1 complete' }, false);
       });
 
       const out = JSON.parse(stdout);
@@ -23873,7 +23890,7 @@ Last activity: 2026-10-01 -- done
   });
 
   test('CONTROL: a phase directory that cannot be found starts at plan 1, as before', () => {
-    fs.writeFileSync(path.join(tmp, '.planning', 'STATE.md'), '# Project State\n\n**Status:** Ready\n**Current Plan:** 0\n');
+    fs.writeFileSync(path.join(tmp, '.planning', 'STATE.md'), '# Project State\n\n**Status:** Ready\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n');
     const r = runGsdTools(['state', 'begin-phase', '--phase', '77', '--name', 'ghost', '--plans', '3'], tmp);
     assert.ok(r.success, r.error);
     assert.match(read(), /^\*\*Current Plan:\*\* 1$/m);
@@ -24143,5 +24160,116 @@ describe('legacy phase-heading counting reads real headings only (#5880)', () =>
 
   test('sentinel phases 0 and 999.1 stay excluded', (t) => {
     assert.strictEqual(totalPhasesFor(t, `${HEAD}${REAL}\n### Phase 0: Sentinel\n\n### Phase 999.1: Icebox\n`), 2);
+  });
+});
+
+// ─── #6271: an unscoped update-progress decline names its cause and its fix ──────────────────────────────────
+
+describe('state update-progress: an unscoped decline names the cause and the fix (#6271)', () => {
+  const { isolateWorkstreamEnv, restoreWorkstreamEnv } = require('./helpers.cjs');
+  let proj;
+
+  beforeEach(() => {
+    // The host suite forces GSD_WORKSTREAM, which runGsdTools propagates and which redirects the project lookup.
+    isolateWorkstreamEnv();
+    proj = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(proj);
+    restoreWorkstreamEnv();
+  });
+
+  const FLAT_ROADMAP = '# Roadmap\n\n## Phases\n\n- [ ] Phase 1: Alpha\n\n## Phase Details\n\n### Phase 1: Alpha\n**Goal:** x\n';
+  const OTHER_MILESTONE_ROADMAP = '# Roadmap\n\n## v0.2.0 Next\n\n### Phase 1: Alpha\n**Goal:** x\n';
+  const PHASE_TITLE_ROADMAP = '# Roadmap\n\n## Phases\n\n### Phase 1: Migrate to v2.0 API\n**Goal:** x\n';
+
+  function seed(milestoneLine, roadmap) {
+    const phaseDir = path.join(proj, '.planning', 'phases', '01-alpha');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const f of ['01-01-PLAN.md', '01-01-SUMMARY.md', '01-02-PLAN.md']) fs.writeFileSync(path.join(phaseDir, f), '# x\n');
+    if (roadmap !== null) fs.writeFileSync(path.join(proj, '.planning', 'ROADMAP.md'), roadmap);
+    fs.writeFileSync(path.join(proj, '.planning', 'STATE.md'), [
+      '---', "gsd_state_version: '1.0'", milestoneLine, 'status: executing', 'progress:', '  total_plans: 9', '---', '',
+      '# Project State', '', '## Current Position', '', 'Phase: 1 (Alpha) — EXECUTING', 'Plan: 1 of 2', 'Status: Executing',
+      'Progress: [░░░░░░░░░░] 0%', '',
+    ].join('\n'));
+  }
+
+  const run = (args = 'state update-progress') => {
+    const r = runGsdTools(args, proj);
+    assert.ok(r.success, r.error);
+    return JSON.parse(r.output);
+  };
+
+  test('row 5, a flat ROADMAP: the decline names the version and offers milestone: null, the reason unchanged', () => {
+    seed('milestone: v0.1.0', FLAT_ROADMAP);
+    const out = run();
+    assert.strictEqual(out.updated, false);
+    assert.strictEqual(out.reason, 'phase scope is unscoped, not complete');
+    assert.match(out.hint, /STATE\.md names milestone "v0\.1\.0", but ROADMAP\.md has no milestone headings at all/);
+    assert.match(out.hint, /set the milestone field in STATE\.md to null/);
+    assert.match(out.hint, /add a heading for "v0\.1\.0" above its phases/);
+  });
+
+  test('the named fix works: milestone: null on the same roadmap refreshes the counters, on every run', () => {
+    seed('milestone: null', FLAT_ROADMAP);
+    for (let i = 0; i < 2; i += 1) {
+      const out = run();
+      assert.strictEqual(out.updated, true);
+      assert.strictEqual(out.completed, 1);
+      assert.strictEqual(out.total, 2);
+      assert.ok(!('hint' in out));
+    }
+  });
+
+  test('row 5, a ROADMAP with other milestone headings: the version, and the heading goes above its phases', () => {
+    seed('milestone: v0.1.0', OTHER_MILESTONE_ROADMAP);
+    const out = run();
+    assert.strictEqual(out.updated, false);
+    assert.strictEqual(out.reason, 'phase scope is unscoped, not complete');
+    assert.match(out.hint, /STATE\.md names milestone "v0\.1\.0", but ROADMAP\.md has no milestone heading for it/);
+    assert.match(out.hint, /add a heading for "v0\.1\.0" above its phases/);
+    assert.doesNotMatch(out.hint, /to null/, 'milestone: null is not the fix for a ROADMAP that has milestone headings');
+  });
+
+  test('row 4, STATE names no milestone and the ROADMAP has milestone headings: name one in STATE', () => {
+    seed('milestone: null', OTHER_MILESTONE_ROADMAP);
+    const out = run();
+    assert.strictEqual(out.updated, false);
+    assert.match(out.hint, /STATE\.md names no milestone, but ROADMAP\.md has milestone headings/);
+    assert.match(out.hint, /set the milestone field in STATE\.md to one of them/);
+  });
+
+  test('row 4 on a Phase title that contains a version: the title is the cause, and milestone: null is not offered', () => {
+    seed('milestone: null', PHASE_TITLE_ROADMAP);
+    const out = run();
+    assert.strictEqual(out.updated, false);
+    assert.match(out.hint, /a Phase title contains a version \(vX\.Y\), which reads as one/);
+    assert.match(out.hint, /reword that Phase title/);
+    assert.doesNotMatch(out.hint, /to null/);
+  });
+
+  test('state sync names the same cause where it skips Progress on an unscoped scope', () => {
+    seed('milestone: null', PHASE_TITLE_ROADMAP);
+    const out = run('state sync');
+    const skipped = out.changes.find((c) => c.startsWith('Progress: skipped'));
+    assert.ok(skipped, `a skipped Progress change expected; got: ${JSON.stringify(out.changes)}`);
+    assert.match(skipped, /phase scope is "unscoped", not COMPLETE \(#3217\)\. Cause: ROADMAP\.md has no milestone heading, but a Phase title contains a version/);
+  });
+
+  test('STATE.md text echoed in the hint is escaped: a control character in the milestone cannot reach the terminal', () => {
+    seed('milestone: "v0.1.0\\u001b[31mX"', FLAT_ROADMAP);
+    const out = run();
+    assert.ok(!out.hint.includes('\u001b'), 'no raw escape character');
+    assert.match(out.hint, /v0\.1\.0\\u001b\[31mX/);
+  });
+
+  test('a decline for another scope (no ROADMAP.md: unreadable) carries no unscoped hint', () => {
+    seed('milestone: v0.1.0', null);
+    const out = run();
+    assert.strictEqual(out.updated, false);
+    assert.strictEqual(out.reason, `phase scope is ${SCOPE.UNREADABLE}, not complete`);
+    assert.ok(!('hint' in out));
   });
 });

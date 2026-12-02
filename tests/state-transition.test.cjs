@@ -5378,7 +5378,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
           let want = null;
           // a `Current Plan: N of X` beside a Total Plans in Phase line is left as written: the count lands on the Total line
           // a new phase discards the old position, so an unreadable `N of X` is rewritten there, not refused
-          if ((!plan && !cur && !total) || (!newPhase && (plan?.kind === 'NofX' || (cur?.kind === 'NofX' && !total)))) want = ERROR_REASON.PLANS_NO_LINE;
+          if ((!plan && !cur && !total) || (!newPhase && (plan?.kind === 'NofX' || (cur?.kind === 'NofX' && !total)))) want = ERROR_REASON.STATE_PLANS_NO_LINE;
           else if (!newPhase && reads.length === 2 && reads[0].n !== reads[1].n) want = ERROR_REASON.AMBIGUOUS_PLAN_POSITION;
           else if (!newPhase && recorded > count) want = ERROR_REASON.PLANS_BELOW_POSITION;
           const r = transitionCore(content, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: count }, deps);
@@ -5434,7 +5434,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
   // A value that reads `N of` but holds no total is refused with nothing written: the count has no slot, and a second " of" would corrupt the line.
   const refused = (line) => {
     const r = planned(line, 6);
-    return r.data?.reason === ERROR_REASON.PLANS_NO_LINE && r.content === doc(line) && r.updated.length === 0;
+    return r.data?.reason === ERROR_REASON.STATE_PLANS_NO_LINE && r.content === doc(line) && r.updated.length === 0;
   };
 
   test('plannedPhase unit: `Current Plan: N of X` beside Total Plans in Phase records the count and keeps the line; a line only the frontmatter holds is refused', () => {
@@ -5449,26 +5449,26 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     // the reader sees the frontmatter line, the writer edits the body only: nothing may be written and exit 0
     const fm = `---\nPlan: 1 of 3\n---\n${doc('Status: Ready')}`;
     const r = transitionCore(fm, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: 6 }, deps);
-    assert.strictEqual(r.data?.reason, ERROR_REASON.PLANS_NO_LINE);
+    assert.strictEqual(r.data?.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
     assert.strictEqual(r.content, fm);
     assert.strictEqual(r.updated.length, 0);
     // the same holds for a `Current Plan:` line only the frontmatter holds
     const fmCurrent = `---\nCurrent Plan: 1 of 3\n---\n${doc('Status: Ready')}`;
     const rc = transitionCore(fmCurrent, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: 6 }, deps);
-    assert.strictEqual(rc.data?.reason, ERROR_REASON.PLANS_NO_LINE);
+    assert.strictEqual(rc.data?.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
     assert.strictEqual(rc.content, fmCurrent);
   });
 
   test('plannedPhase unit: a digit-led value that reads no position is refused when no Total line can hold the count', () => {
     for (const line of ['Plan: 3/5', 'Plan: 3.', 'Plan: 3:', 'Current Plan: 3/5']) {
       const r = planned(line, 6);
-      assert.strictEqual(r.data?.reason, ERROR_REASON.PLANS_NO_LINE, line);
+      assert.strictEqual(r.data?.reason, ERROR_REASON.STATE_PLANS_NO_LINE, line);
       assert.ok(r.content.split('\n').includes(line), `${line} is left as written`);
     }
     // a digit-led sibling is recorded progress: the unreadable line beside it is not rewritten over it
     for (const both of ['Plan: Not started\nCurrent Plan: 3/5', 'Current Plan: Not started\nPlan: 3/5']) {
       const r = planned(both, 6);
-      assert.strictEqual(r.data?.reason, ERROR_REASON.PLANS_NO_LINE, both);
+      assert.strictEqual(r.data?.reason, ERROR_REASON.STATE_PLANS_NO_LINE, both);
       for (const l of both.split('\n')) assert.ok(r.content.split('\n').includes(l), `${l} is left as written`);
     }
     // a Total line records the count, so the digit-led line stays as written and the command succeeds
@@ -5526,7 +5526,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     assert.deepStrictEqual(written('decimal-phase-id.md'), ['Plan: 0 of 5 in current phase']);
     const unclosed = fs.readFileSync(path.join(dir, 'unclosed-body-fence-plan-line.md'), 'utf8');
     const hidden = transitionCore(unclosed, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: 5 }, deps);
-    assert.strictEqual(hidden.data.reason, ERROR_REASON.PLANS_NO_LINE);
+    assert.strictEqual(hidden.data.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
     assert.strictEqual(hidden.content, unclosed);
     assert.strictEqual(transitionCore(unclosed, { kind: 'advancePlan' }, deps).data?.error, true, 'advance-plan reads no Plan line either');
     // CRLF and mixed LF/CRLF documents are built here: .gitattributes (`eol=lf`) would normalise a stored fixture
@@ -5652,7 +5652,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     assert.ok(tbd.updated.includes('Plan'));
     assert.ok(tbd.content.includes('Status: Ready to execute'));
     const none = transitionCore(doc('Notes: none'), { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: 3 }, deps);
-    assert.strictEqual(none.data.reason, ERROR_REASON.PLANS_NO_LINE);
+    assert.strictEqual(none.data.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
     assert.strictEqual(none.content, doc('Notes: none'));
     assert.strictEqual(planned('Plan: 3 of 5', 2).data.reason, ERROR_REASON.PLANS_BELOW_POSITION);
     assert.strictEqual(lineOf(planned('Plan: 3 of 5', 3).content), 'Plan: 3 of 3');
@@ -5718,6 +5718,133 @@ describe('regressions (#5787): state begin-phase plan total', () => {
     assert.equal(result.success, true, `begin-phase should succeed: ${result.error}`);
     assert.equal(planField, '1 of ?');
     assert.equal(totalField, '5');
+  });
+});
+
+describe('regressions (#6399): state begin-phase --plans needs somewhere to record the count', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+
+  // STATE.md bodies: `Current Position` without a `Plan:` line, with or without a `Total Plans in Phase:` field.
+  const state = ({ total, planLine }) => [
+    '# Project State',
+    '',
+    '## Current Position',
+    '',
+    'Phase: 3 (x) — PLANNED',
+    ...(planLine ? ['Plan: 0 of 0'] : []),
+    ...(total ? ['Total Plans in Phase: 5'] : []),
+    'Status: Planned',
+    '',
+  ].join('\n');
+
+  function beginPhase(shape, plansArgs, t) {
+    const tmpDir = createTempProject('gsd-6399-');
+    t.after(() => cleanup(tmpDir));
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, state(shape), 'utf-8');
+    const before = fs.readFileSync(statePath, 'utf-8');
+    const result = runGsdTools(['--json-errors', 'state', 'begin-phase', '--phase', '3', '--name', 'x', ...plansArgs], tmpDir);
+    const after = fs.readFileSync(statePath, 'utf-8');
+    return { result, before, after, content: after };
+  }
+
+  test('--plans with no total field and no Plan: line refuses with plans_no_line and writes nothing', (t) => {
+    const { result, before, after } = beginPhase({ total: false, planLine: false }, ['--plans', '3'], t);
+    assert.equal(result.success, false, 'begin-phase must not exit 0 without recording the count');
+    const payload = JSON.parse(result.error);
+    assert.equal(payload.reason, 'plans_no_line');
+    assert.match(payload.message, /Total Plans in Phase/);
+    assert.equal(after, before, 'STATE.md must be byte-identical');
+  });
+
+  test('a refusal leaves no milestone claim or state contract file behind', (t) => {
+    const tmpDir = createTempProject('gsd-6399c-');
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), state({ total: false, planLine: false }), 'utf-8');
+    const result = runGsdTools(['--json-errors', 'state', 'begin-phase', '--phase', '3', '--name', 'x', '--plans', '3'], tmpDir);
+    assert.equal(result.success, false);
+    assert.equal(fs.existsSync(path.join(tmpDir, '.planning', 'milestone.lock')), false, 'no milestone claim');
+    assert.equal(fs.existsSync(path.join(tmpDir, '.planning', 'state.json')), false, 'no published state contract');
+  });
+
+  // Shapes where the count lands (no refusal) and shapes where it cannot (refusal), each on its own STATE.md body.
+  const SHAPES = [
+    ['a bold Total Plans in Phase field', '# Project State\n\n## Current Position\n\nPhase: 3 (x) — PLANNED\n**Total Plans in Phase:** 0\nStatus: Planned\n', true],
+    ['a pipe-table Total Plans in Phase row', '# Project State\n\n## Current Position\n\n| Field | Value |\n|-------|-------|\n| Phase | 3 |\n| Total Plans in Phase | 0 |\n| Status | Planned |\n', true],
+    ['CRLF line endings with the field', '# Project State\r\n\r\n## Current Position\r\n\r\nPhase: 3 (x) — PLANNED\r\nTotal Plans in Phase: 0\r\nStatus: Planned\r\n', true],
+    ['a field shown only inside a code fence', '# Project State\n\n## Current Position\n\nPhase: 3 (x) — PLANNED\nStatus: Planned\n\n```\nTotal Plans in Phase: 0\nPlan: 0 of 0\n```\n', false],
+    ['a Plan: line outside Current Position and no total field', '# Project State\n\nPlan: 0 of 0\n\n## Current Position\n\nPhase: 3 (x) — PLANNED\nStatus: Planned\n', false],
+  ];
+  for (const [label, body, lands] of SHAPES) {
+    test(`shape: ${label} ${lands ? 'records the count' : 'refuses with plans_no_line'}`, (t) => {
+      const tmpDir = createTempProject('gsd-6399s-');
+      t.after(() => cleanup(tmpDir));
+      const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+      fs.writeFileSync(statePath, body, 'utf-8');
+      const result = runGsdTools(['--json-errors', 'state', 'begin-phase', '--phase', '3', '--name', 'x', '--plans', '3'], tmpDir);
+      if (lands) {
+        assert.equal(result.success, true, result.error);
+        assert.match(fs.readFileSync(statePath, 'utf-8'), /Total Plans in Phase(?::\*\*|:| \|)\s*3/);
+      } else {
+        assert.equal(result.success, false);
+        assert.equal(JSON.parse(result.error).reason, 'plans_no_line');
+        assert.equal(fs.readFileSync(statePath, 'utf-8'), body);
+      }
+    });
+  }
+
+  test('--plans 0 is a count too: it refuses when there is nowhere to record it', (t) => {
+    const { result, before, after } = beginPhase({ total: false, planLine: false }, ['--plans', '0'], t);
+    assert.equal(result.success, false);
+    assert.equal(JSON.parse(result.error).reason, 'plans_no_line');
+    assert.equal(after, before);
+  });
+
+  test('with a Total Plans in Phase field the count is recorded as before', (t) => {
+    const { result, content } = beginPhase({ total: true, planLine: false }, ['--plans', '3'], t);
+    assert.equal(result.success, true, result.error);
+    assert.equal(stateExtractField(content, 'Total Plans in Phase'), '3');
+  });
+
+  test('with only a Plan: line in Current Position the count is recorded there', (t) => {
+    const { result, content } = beginPhase({ total: false, planLine: true }, ['--plans', '3'], t);
+    assert.equal(result.success, true, result.error);
+    assert.equal(stateExtractField(content, 'Plan'), '1 of 3');
+  });
+
+  test('without --plans begin-phase is unchanged, whatever lines STATE.md has', (t) => {
+    const { result, content } = beginPhase({ total: false, planLine: false }, [], t);
+    assert.equal(result.success, true, result.error);
+    assert.match(content, /Executing Phase 3/);
+  });
+
+  test('property: begin-phase --plans N succeeds exactly when a total field or a Plan: line can hold the count', () => {
+    fc.assert(fc.property(
+      fc.boolean(),
+      fc.boolean(),
+      fc.integer({ min: 0, max: 9 }),
+      (total, planLine, plans) => {
+        const tmpDir = createTempProject('gsd-6399p-');
+        try {
+          const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+          fs.writeFileSync(statePath, state({ total, planLine }), 'utf-8');
+          const before = fs.readFileSync(statePath, 'utf-8');
+          const result = runGsdTools(['--json-errors', 'state', 'begin-phase', '--phase', '3', '--name', 'x', '--plans', String(plans)], tmpDir);
+          if (total || planLine) {
+            assert.equal(result.success, true, result.error);
+            const content = fs.readFileSync(statePath, 'utf-8');
+            assert.equal(total ? stateExtractField(content, 'Total Plans in Phase') : stateExtractField(content, 'Plan'), total ? String(plans) : `1 of ${plans}`);
+          } else {
+            assert.equal(result.success, false);
+            assert.equal(JSON.parse(result.error).reason, 'plans_no_line');
+            assert.equal(fs.readFileSync(statePath, 'utf-8'), before);
+          }
+        } finally {
+          cleanup(tmpDir);
+        }
+      },
+    ), { seed: 6399, numRuns: 24 });
   });
 });
 

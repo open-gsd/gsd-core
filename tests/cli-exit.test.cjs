@@ -647,8 +647,8 @@ describe('regressions', () => {
       // Keep all previous members while checking the three intentional additions.
       // #6043 (ADR-4908 §3) adds COMMIT_NOT_GIT_REPO and COMMIT_OUTSIDE_WORKTREE
       // for the commit verb's typed refusals: 30 -> 32.
-      // #5320 adds PLANS_NO_LINE, PLANS_BELOW_POSITION and AMBIGUOUS_PLAN_POSITION for the
-      // planned-phase --plans refusals: 32 -> 35.
+      // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 32 -> 33.
+      // #5320 adds PLANS_BELOW_POSITION and AMBIGUOUS_PLAN_POSITION for the planned-phase --plans refusals: 33 -> 35.
       assert.strictEqual(seen.reasonCount, 35);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',
@@ -661,7 +661,7 @@ describe('regressions', () => {
         'PICK_OUTPUT_NOT_JSON', 'SUMMARY_EXTRACT_UNPARSEABLE', 'VERIFICATION_STATUS_INVALID',
         'USAGE', 'UNKNOWN', 'PHASE_ID_COLLISION', 'AMBIGUOUS_PHASE_OWNER', 'PHASE_NAMING_NOT_CUSTOM',
         'COMMIT_NOT_GIT_REPO', 'COMMIT_OUTSIDE_WORKTREE',
-        'PLANS_NO_LINE', 'PLANS_BELOW_POSITION', 'AMBIGUOUS_PLAN_POSITION',
+        'STATE_PLANS_NO_LINE', 'PLANS_BELOW_POSITION', 'AMBIGUOUS_PLAN_POSITION',
       ].sort());
       assert.deepEqual(seen.phaseReasons, ['phase_id_collision', 'ambiguous_phase_owner', 'phase_naming_not_custom']);
       assert.ok(

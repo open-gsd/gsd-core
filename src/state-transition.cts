@@ -1388,6 +1388,22 @@ function transitionCoreUnmasked(
 // ----------------------------------------------------------------------------
 
 /**
+ * #6399: `state begin-phase --plans N` found nowhere in STATE.md to record the count: no `Total Plans in Phase` field
+ * and no `Plan:` line in `## Current Position`. Thrown by `beginPhaseCore` before it returns, so nothing is written;
+ * the begin-phase adapter turns it into the typed `plans_no_line` refusal.
+ */
+export class StatePlansNoLineError extends Error {
+  constructor(public readonly planCount: number) {
+    super(
+      `state begin-phase --plans ${planCount}: STATE.md has no "Total Plans in Phase:" field and no "Plan:" line in ` +
+      `"## Current Position" to record the plan count; nothing was written. Add a "Total Plans in Phase:" line, or ` +
+      `run without --plans.`,
+    );
+    this.name = 'StatePlansNoLineError';
+  }
+}
+
+/**
  * Apply a `beginPhase` transition to STATE.md content.
  *
  * Phase 1 scope (this file): the Status field update only. Subsequent
@@ -1479,8 +1495,13 @@ function beginPhaseCore(
       tryField('Current Phase Name', intent.phaseName);
     }
     tryField('Current Plan', String(startPlan));
+    // #6399: the count must land somewhere. `tryField` is a silent no-op when the field is absent, so the outcome is
+    // read back; the `Plan: N of M` line of `## Current Position` below is the other place a count is recorded.
+    let totalPlansLanded = false;
     if (intent.planCount != null) {
+      const before = updated.length;
       tryField('Total Plans in Phase', String(intent.planCount));
+      totalPlansLanded = updated.length > before;
     }
 
     // **Current focus:** body text line (#1104).
@@ -1513,7 +1534,11 @@ function beginPhaseCore(
     // ## Current Position section mutation (#1104, #1365).
     // `locateCurrentPosition` (fence-aware, tokenizeHeadings-based) locates
     // the section; mirrors state.cts:2261-2324 byte-for-behaviour.
-    body = mutateCurrentPositionFirstTime(body, { ...intent, startPlan }, today, updated);
+    const planLine = { written: false };
+    body = mutateCurrentPositionFirstTime(body, { ...intent, startPlan }, today, updated, planLine);
+    if (intent.planCount != null && !totalPlansLanded && !planLine.written) {
+      throw new StatePlansNoLineError(intent.planCount);
+    }
   } else {
     // Resume path: only update Last activity timestamp in Current Position
     // (do not touch Plan:, Phase:, Status:, stopped_at, progress.percent).
@@ -1612,6 +1637,7 @@ function mutateCurrentPositionFirstTime(
   intent: { phaseNumber: string | number; phaseName: string | null; planCount: number | null; startPlan: number },
   today: string,
   updated: string[],
+  planLine: { written: boolean },
 ): string {
   const span = locateCurrentPosition(body);
   if (span === null) return body;
@@ -1632,9 +1658,13 @@ function mutateCurrentPositionFirstTime(
   const planValue = `${intent.startPlan} of ${intent.planCount ?? '?'}`;
   if (/^Plan:/m.test(sectionBody)) {
     sectionBody = sectionBody.replace(/^Plan:.*$/m, `Plan: ${planValue}`);
+    planLine.written = true;
   } else {
     const replaced = stateReplaceField(sectionBody, 'Plan', planValue);
-    if (replaced !== null) sectionBody = replaced;
+    if (replaced !== null) {
+      sectionBody = replaced;
+      planLine.written = true;
+    }
   }
 
   // Status line.
@@ -1890,12 +1920,12 @@ const echoPlanText = (text: string | null): string => {
  * a new phase rewrites a readable or digit-led line to `0 of M in current phase` (a bare `Current Plan:` beside a recorded `Total Plans in Phase:` to `0`) and leaves any other unreadable line as written.
  */
 function planLinesForPlanned(content: string, count: number, samePhase: boolean, totalRecorded: boolean):
-  { error: { reason: typeof ERROR_REASON.PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
+  { error: { reason: typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
   const lines = readPlanLines(content);
   const { legacy, planPos } = lines;
   if (lines.plan === null && lines.currentPlan === null && !totalRecorded) {
     return { error: {
-      reason: ERROR_REASON.PLANS_NO_LINE,
+      reason: ERROR_REASON.STATE_PLANS_NO_LINE,
       message: 'state planned-phase: --plans has no line to land on. ' +
         'Add `Plan: 0 TBD in current phase` under `## Current Position` (or a `Total Plans in Phase:` line) and retry.',
     } };
@@ -1907,7 +1937,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean,
     if (name === 'Current Plan' && totalRecorded) continue;
     if (samePhase && pos?.legacy && /^\d+\s+of(?:\s|$)/i.test(value ?? '')) {
       return { error: {
-        reason: ERROR_REASON.PLANS_NO_LINE,
+        reason: ERROR_REASON.STATE_PLANS_NO_LINE,
         message: `state planned-phase: --plans cannot replace the total in ${echoPlanText(`${name}: ${value}`)}. ` +
           `Write the line as \`${name}: N of M\` (or \`${name}: N of ?\`) and retry.`,
       } };
@@ -1956,7 +1986,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean,
   // Every line left as written and no Total line: the count has no slot, so the command fails rather than report success.
   if (!totalRecorded && plan === undefined && currentPlan === undefined) {
     return { error: {
-      reason: ERROR_REASON.PLANS_NO_LINE,
+      reason: ERROR_REASON.STATE_PLANS_NO_LINE,
       message: 'state planned-phase: --plans has no line to land on: the plan line starts with digits but reads no position. ' +
         'Write it as `Plan: N of M` (or add a `Total Plans in Phase:` line) and retry.',
     } };
@@ -2824,7 +2854,7 @@ function plannedPhaseCore(
   if (body !== beforePos) updated.push('Current Position');
   // The plan lines are written once, on the first-match line advance-plan reads, wherever it sits.
   // The reader sees frontmatter lines too, the writer edits the body only: a line only the reader sees has no line to land on.
-  const frontmatterOnly = (name: string): StateTransitionResult => ({ content, updated: [], data: { error: true, reason: ERROR_REASON.PLANS_NO_LINE,
+  const frontmatterOnly = (name: string): StateTransitionResult => ({ content, updated: [], data: { error: true, reason: ERROR_REASON.STATE_PLANS_NO_LINE,
     message: `state planned-phase: --plans cannot write \`${name}:\`, which only the frontmatter holds. Move the line into the body and retry.` } });
   if (planned.plan !== undefined) {
     const written = stateReplaceField(body, 'Plan', planned.plan);

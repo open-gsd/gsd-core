@@ -366,7 +366,7 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
     const result = runGsdTools(['state', 'planned-phase', '--phase', '3', '--name', 'Polish', '--plans', '1', '--json-errors'], tmpDir);
     assert.strictEqual(result.success, false, 'planned-phase must fail when --plans has no line to land on');
     const failure = JSON.parse(result.error);
-    assert.strictEqual(failure.reason, ERROR_REASON.PLANS_NO_LINE);
+    assert.strictEqual(failure.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
     assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), false, 'a failed transition must not publish state.json');
   });
 
@@ -379,7 +379,8 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
       '(no recognized labels here)',
       '',
     ].join('\n'));
-    const result = runGsdTools(['state', 'begin-phase', '--phase', '3', '--name', 'Polish', '--plans', '1'], tmpDir);
+    // No `--plans`: with it, a STATE.md that has nowhere to record the count is refused (#6399) rather than no-op'd.
+    const result = runGsdTools(['state', 'begin-phase', '--phase', '3', '--name', 'Polish'], tmpDir);
     assert.ok(result.success, `begin-phase fixture must genuinely succeed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.deepStrictEqual(output.updated, [], 'expected a genuine no-op (zero recognized body fields)');
