@@ -5,6 +5,7 @@
 // capabilities cannot leak in.
 const fs = require('node:fs');
 const path = require('node:path');
+const { createTempProject, createTempDir, cleanup } = require('../helpers.cjs');
 
 const GATE_ROADMAP = '# Roadmap v1.0 MVP\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n### Phase 2: Build\n**Goal:** Build\n';
 
@@ -21,4 +22,23 @@ function writeGateCap(home, { command, predicate, blocking = true, onError = 'ha
   }));
 }
 
-module.exports = { GATE_ROADMAP, writeGateCap };
+// The fixture project of the #5482 suites, built once (call from `before`): a template tree, the project a test runs in and
+// the capability home. `restoreGateProject` (from `beforeEach`) gives each test a fresh copy of the template and an empty home.
+function buildGateProject() {
+  const template = createTempProject();
+  fs.writeFileSync(path.join(template, '.planning', 'ROADMAP.md'), GATE_ROADMAP);
+  fs.writeFileSync(path.join(template, '.planning', 'STATE.md'), '# State\n\n**Status:** In progress\n');
+  for (const dir of ['01-foundation', '02-build']) fs.mkdirSync(path.join(template, '.planning', 'phases', dir), { recursive: true });
+  return { template, tmpDir: createTempDir('gsd-5482-run-'), home: createTempDir('gsd-5482-home-') };
+}
+
+function restoreGateProject({ template, tmpDir, home }) {
+  for (const dir of [tmpDir, home]) for (const entry of fs.readdirSync(dir)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+  fs.cpSync(template, tmpDir, { recursive: true });
+}
+
+function disposeGateProject({ template, tmpDir, home }) {
+  for (const dir of [template, tmpDir, home]) cleanup(dir);
+}
+
+module.exports = { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject };
