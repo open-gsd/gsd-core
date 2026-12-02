@@ -4,12 +4,15 @@ const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, runGsdToolsAsync, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const runtime = require('../gsd-core/bin/gsd-tools.cjs');
 const commandAliases = require('../gsd-core/bin/lib/command-aliases.cjs');
 const { collectSection } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+
+// A row labelled (control) passes on next as well: it guards behaviour that already
+// worked there. Every other runtime row fails on next and passes with #5178.
 
 const ROOT = path.join(__dirname, '..');
 const AGENT_PATH = path.join(ROOT, 'agents', 'gsd-plan-checker.md');
@@ -227,7 +230,7 @@ test('every documented query names a registered command', () => {
   }], registered), []);
 });
 
-test('a bad subcommand under a registered non-family root is rejected', () => {
+test('a bad subcommand under a registered non-family root is rejected (control)', () => {
   const registered = runtimeRegisteredNames();
   assert.deepEqual(findUnregisteredQueries([{
     path: SYNTHETIC_PATH,
@@ -247,7 +250,7 @@ test('a bad subcommand under a registered non-family root is rejected', () => {
   ]);
 });
 
-test('spaced router-owned subcommands reject frontmatter bogus without rejecting leaf arguments', () => {
+test('spaced router-owned subcommands reject frontmatter bogus without rejecting leaf arguments (control)', () => {
   const registered = runtimeRegisteredNames();
   assert.deepEqual(findUnregisteredQueries([{
     path: SYNTHETIC_PATH,
@@ -269,7 +272,7 @@ for (const [root, valid] of [
   ['package-legitimacy', 'check'], ['planning', 'inspect'],
   ['research-store', 'put'], ['review-lane', 'plan'],
 ]) {
-  test(`the spaced-only ${root} router checks its subcommand`, () => {
+  test(`the spaced-only ${root} router checks its subcommand (control)`, () => {
     const registered = runtimeRegisteredNames();
     assert.equal(isRegistered([root, 'bogus'], registered), false);
     assert.equal(isRegistered([root, valid], registered), true);
@@ -329,7 +332,7 @@ for (const [label, content, expectedError] of [
   });
 }
 
-test('every documented frontmatter.get call accepts its argument form', (t) => {
+test('every documented frontmatter.get call accepts its argument form (control)', (t) => {
   const dir = createTempProject('agent-query-arguments-');
   t.after(() => cleanup(dir));
   const fixturePath = path.join(dir, 'fixture.md');
@@ -346,7 +349,7 @@ test('every documented frontmatter.get call accepts its argument form', (t) => {
   assert.deepEqual(failures, []);
 });
 
-test('plan-checker frontmatter.get calls return must_haves and files_modified', (t) => {
+test('plan-checker frontmatter.get calls return must_haves and files_modified (control)', (t) => {
   const calls = frontmatterCalls(fs.readFileSync(AGENT_PATH, 'utf8'));
   assert.ok(calls.length > 0, 'expected documented frontmatter.get calls');
 
@@ -374,7 +377,7 @@ test('plan-checker frontmatter.get calls return must_haves and files_modified', 
   assert.ok(fields.has('files_modified'), 'expected a documented files_modified query');
 });
 
-test('plan-checker verify.plan-structure fields match the runtime output', (t) => {
+test('plan-checker verify.plan-structure fields match the runtime output (control)', (t) => {
   const step = collectSection(fs.readFileSync(AGENT_PATH, 'utf8'), (heading) => heading.text === 'Step 5: Validate Task Structure');
   assert.ok(step, 'plan-checker Step 5 must exist');
   const fields = [...step.body.matchAll(/^- `([\w]+)` — /gm)].map((match) => match[1]);
@@ -460,7 +463,7 @@ async function loadHostRouterProbes() {
   hostRouterProbes = probes;
 }
 
-test('closed-router probes leave their scrubbed project unchanged', () => {
+test('closed-router probes leave their scrubbed project unchanged (control)', () => {
   const probes = probeHostRouters();
   for (const root of CLOSED_ROUTER_ROOTS) assert.ok(Object.hasOwn(runtime.HOST_COMMAND_ROUTERS, root), `closed router ${root} must be a host router`);
   for (const [root, { sideEffects }] of probes) {
@@ -468,7 +471,7 @@ test('closed-router probes leave their scrubbed project unchanged', () => {
   }
 });
 
-test('a bare router call counts as accepted only when it exits zero or is a listed rejection', () => {
+test('a bare router call counts as accepted only when it exits zero or is a listed rejection (control)', () => {
   assert.equal(bareCallAccepted('loop', { exitCode: 0, error: '' }), true);
   for (const error of ['Usage: gsd-tools query loop <op>', 'Missing argument: phase', 'TypeError: crash', '']) {
     assert.equal(bareCallAccepted('loop', { exitCode: 1, error }), false, error);
@@ -484,7 +487,7 @@ test('a bare router call counts as accepted only when it exits zero or is a list
 });
 
 for (const root of CLOSED_ROUTER_ROOTS) {
-  test(`router ${root}: bogus dispatch name agrees with the runtime`, () => {
+  test(`router ${root}: bogus dispatch name agrees with the runtime (control)`, () => {
     const result = probeHostRouters().get(root).bogus;
     const rejected = /Unknown.*(?:subcommand|workflow|scaffold type|runtime)|Usage: review-lane </i.test(result.error || '');
     assert.equal(rejected, true, `closed router ${root} must reject unknown dispatch: ${result.error}`);
@@ -492,7 +495,7 @@ for (const root of CLOSED_ROUTER_ROOTS) {
   });
 }
 
-test('bare query state remains registered when its default runtime operation succeeds', () => {
+test('bare query state remains registered when its default runtime operation succeeds (control)', () => {
   assert.equal(probeHostRouters().get('state').bare.exitCode, 0);
   assert.equal(isRegistered(['state'], runtimeRegisteredNames()), true);
 });
@@ -544,7 +547,7 @@ for (const [label, content, expected] of [
   test(`frontmatter parser preserves argv for ${label}`, () => assert.deepEqual(frontmatterCalls(content), [expected]));
 }
 
-test('a spaced positional frontmatter field reads the same value as --field at runtime (#6087)', (t) => {
+test('a spaced positional frontmatter field reads the same value as --field at runtime (#6087) (control)', (t) => {
   const calls = frontmatterCalls('gsd_run query frontmatter get "$P" must_haves');
   assert.equal(calls.length, 1);
   const dir = createTempProject('agent-query-spaced-');
