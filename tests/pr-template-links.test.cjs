@@ -108,6 +108,19 @@ describe('PR template links (#5427)', () => {
     }
   });
 
+  test('boundary: the whitespace, indent and label limits of the link forms', () => {
+    const forms = [
+      [16, (n) => `<a href${' '.repeat(n)}="../x.md">t</a>`],
+      [64, (n) => `${' '.repeat(n)}[t]: ../x.md`],
+      [2048, (n) => `[${'a'.repeat(n)}]: ../x.md`],
+    ];
+    for (const [limit, form] of forms) {
+      for (const n of [limit - 1, limit, limit + 1]) {
+        assert.deepEqual(destinationsOf(form(n)), n <= limit ? ['../x.md'] : [], `${limit} n=${n}`);
+      }
+    }
+  });
+
   test('boundary: the ref is matched up to 255 characters, the anchor up to the cap', () => {
     const link = (ref, anchor) =>
       `[t](https://github.com/open-gsd/gsd-core/blob/${ref}/CONTRIBUTING.md#${anchor})`;
