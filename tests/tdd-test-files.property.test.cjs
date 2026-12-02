@@ -3,20 +3,16 @@
 /**
  * Property-based tests for the #5181 test-file matcher
  *
- * Module: gsd-core/bin/lib/tdd-test-files.cjs (built from src/tdd-test-files.cts)
- * The matchers are module-private, so they are driven through the public
- * `isTestFilePath`, with samples from the shared SAMPLES_BY_GLOB.
+ * Module: gsd-core/bin/lib/tdd-test-files.cjs (built from src/tdd-test-files.cts), driven through
+ * the public `isTestFilePath` with samples from the shared SAMPLES_BY_GLOB.
  *
  * Properties tested:
  *   (a) separator invariance: `/` and `\` spell the same path
- *   (b) depth invariance: an instance of every glob stays a test file under any
- *       number of non-test parent directories (0, 1, 2, ... deep)
- *   (c) paths built only from non-test names are never test files, and `test_*.py` is a
- *       basename match, not a directory one
+ *   (b) depth invariance: every glob instance stays a test file under 0, 1, 2, ... parent directories
+ *   (c) paths built only from non-test names are never test files; `test_*.py` is a basename match
  *   (d) git (`log -- TEST_FILE_PATHSPECS`) and `isTestFilePath` agree on random nested,
  *       mixed-case paths seeded into one repo
- *   (e) empty segments and edge separators (`//`, a leading or trailing `/`) change nothing,
- *       and `''`, `/`, `//` and `\` are not test files
+ *   (e) empty segments and edge separators change nothing; `''`, `/`, `//` and `\` are not test files
  */
 
 const { describe, test } = require('node:test');

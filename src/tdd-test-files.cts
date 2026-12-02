@@ -7,12 +7,11 @@
  * listing only `placement_test.go` was classified behavior-adding — the gate then asked for a RED
  * commit for the task that IS the RED commit.
  *
- * `TEST_FILE_GLOBS` is the list; `TEST_FILE_PATHSPECS` is its git-pathspec spelling, which is what
- * the workflow passes to `evaluation-scope --pathspec`. `isTestFilePath` evaluates the same list for
- * a task's `<files>`, ignoring letter case (`Tests/foo.rs` and `Foo.TEST.js` are test files); the
- * pathspecs carry git's `icase` magic for the same reason, because a plain git pathspec is
- * case-sensitive and the gate would otherwise miss a RED commit made only of such files (#5766).
- * A test pins the workflow's pathspec flags to the derived array, so the two cannot drift apart again.
+ * `TEST_FILE_GLOBS` is the list; `TEST_FILE_PATHSPECS` is its git spelling, which the workflow passes
+ * to `evaluation-scope --pathspec`. `isTestFilePath` evaluates the same list for a task's `<files>`,
+ * ignoring letter case (`Foo.TEST.js` is a test file); the pathspecs carry git's `icase` magic for
+ * that reason, or the gate would miss a RED commit made only of such files (#5766).
+ * A test pins the workflow's pathspec flags to the derived array, so the two cannot drift apart.
  */
 
 /**
