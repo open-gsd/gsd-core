@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { SAMPLES_BY_GLOB } = require('./helpers/tdd-test-paths.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 
@@ -249,7 +250,7 @@ describe('#5106: test-file conventions are one definition', () => {
     assert.deepEqual([...workflowSpecs].sort(), [...TEST_FILE_PATHSPECS].sort(),
       'the workflow pathspec list and TEST_FILE_PATHSPECS must be the same set');
     // Every glob has a root and a nested sample; the property and real-git rows read them.
-    const { SAMPLES_BY_GLOB: samples } = require('./helpers/tdd-test-paths.cjs');
+    const samples = SAMPLES_BY_GLOB;
     assert.deepEqual(Object.keys(samples).sort(), [...TEST_FILE_GLOBS].sort(),
       'one sample entry per TEST_FILE_GLOBS entry, keyed by glob');
     for (const [glob, paths] of Object.entries(samples)) {
