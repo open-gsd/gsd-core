@@ -3,7 +3,7 @@
 /**
  * In-process GateResult tests for `check verify-codebase-drift` (#5219, epic #5056, ADR-5057 §4 arm C).
  *
- * `evaluateCodebaseDriftGate({ projectDir, args })` returns a GateResult. The byte-for-byte stdout /
+ * `evaluateCodebaseDriftGate({ ctx, args })` (a ProjectContext, #6878) returns a GateResult. The byte-for-byte stdout /
  * exit-status equivalence with the pre-move code is pinned by
  * tests/check-router-cutover-equivalence.test.cjs (E13); this file pins the returned value, every
  * skip-versus-unreadable arm, the threshold boundary at limit-1 / limit / limit+1, the document-size
@@ -20,6 +20,7 @@ const fc = require('fast-check');
 const fs = require('node:fs');
 const { createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { put, git } = require('./helpers/gate-positive-control.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const gate = require('../gsd-core/bin/lib/gate-codebase-drift.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -77,7 +78,7 @@ function evaluate(options, setup) {
     restore = setup ? setup(dir) : undefined;
     process.stdout.write = (chunk) => { writes.push(String(chunk)); return true; };
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
-    const result = gate.evaluateCodebaseDriftGate({ projectDir: dir, args: [] });
+    const result = gate.evaluateCodebaseDriftGate({ ctx: stubProjectContext(dir), args: [] });
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
     assert.deepStrictEqual(writes, [], 'a gate module must not write to stdout/stderr');

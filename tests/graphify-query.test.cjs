@@ -34,6 +34,7 @@ const {
   writeSnapshotJson,
   SAMPLE_GRAPH,
 } = require('./helpers/graphify.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Shared fixture: surfaced-config-dir ─────────────────────────────────────
 //
@@ -774,7 +775,7 @@ describe('query', () => {
     // AGENT-03: graphifyStatus returns exists:false when graph.json absent (not exception)
     test('graphifyStatus returns exists:false when graph.json does not exist', () => {
       enableGraphify(planningDir);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, false, 'should report exists as false');
       assert.ok(result.message, 'should have a message');
       assert.ok(result.message.includes('No graph'), 'message should mention no graph');
@@ -809,7 +810,7 @@ describe('query', () => {
     test('graphifyStatus returns valid structure when graph.json exists', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true, 'should report exists as true');
       assert.strictEqual(typeof result.node_count, 'number', 'node_count should be number');
       assert.strictEqual(typeof result.edge_count, 'number', 'edge_count should be number');

@@ -26,12 +26,12 @@ import { parseNamedArgsOrExit, isFlagToken } from './command-arg-projection.cjs'
 interface InitModule {
   cmdInitExecutePhase(cwd: string, phase: string | undefined, raw: boolean, opts: Record<string, string | boolean | null | undefined>): void;
   cmdInitPlanPhase(cwd: string, phase: string | undefined, raw: boolean, opts: Record<string, string | boolean | null | undefined>): void;
-  cmdInitNewProject(cwd: string, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
+  cmdInitNewProject(ctx: unknown, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
   cmdInitNewMilestone(cwd: string, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
-  cmdInitOnboard(cwd: string, raw: boolean, opts?: Record<string, string | boolean | null>): void;
+  cmdInitOnboard(ctx: unknown, raw: boolean, opts?: Record<string, string | boolean | null>): void;
   cmdInitQuick(cwd: string, name: string, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
   cmdInitQuickBatch(cwd: string, raw: boolean, options?: Record<string, string | boolean | null | undefined>): void;
-  cmdInitIngestDocs(cwd: string, raw: boolean): void;
+  cmdInitIngestDocs(ctx: unknown, raw: boolean): void;
   cmdInitResume(cwd: string, raw: boolean): void;
   cmdInitVerifyWork(cwd: string, phase: string | undefined, raw: boolean): void;
   cmdInitPhaseOp(cwd: string, phase: string | undefined, raw: boolean): void;
@@ -60,6 +60,8 @@ interface RouteInitCommandOptions {
   cwd: string;
   raw: boolean;
   error: (message: string) => void;
+  /** The resolved ProjectContext (ADR-4908); typed `unknown` here because lint forbids importing project-context in a router, and the verbs check it. */
+  ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
@@ -111,7 +113,7 @@ function normalizePhaseAlias(
   return { args, phase: tok };
 }
 
-function routeInitCommand({ init, args, cwd, raw, error }: RouteInitCommandOptions): void {
+function routeInitCommand({ init, args, cwd, raw, error, ctx }: RouteInitCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: INIT_SUBCOMMANDS,
@@ -171,7 +173,7 @@ function routeInitCommand({ init, args, cwd, raw, error }: RouteInitCommandOptio
       },
       'new-project': () => {
         const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['auto'], positionals: 2 }, error);
-        init.cmdInitNewProject(cwd, raw, { auto: namedArgs['auto'] });
+        init.cmdInitNewProject(ctx, raw, { auto: namedArgs['auto'] });
       },
       'new-milestone': () => {
         const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['reset-phase-numbers'], positionals: 2 }, error);
@@ -181,7 +183,7 @@ function routeInitCommand({ init, args, cwd, raw, error }: RouteInitCommandOptio
       },
       onboard: () => {
         const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['fast', 'text'], positionals: 2 }, error);
-        init.cmdInitOnboard(cwd, raw, { fast: namedArgs['fast'], text: namedArgs['text'] });
+        init.cmdInitOnboard(ctx, raw, { fast: namedArgs['fast'], text: namedArgs['text'] });
       },
       quick: () => {
         // #3180 Decision 4a / L2 (ADR-3473 §8.4): `positionals: 'rest'` because
@@ -221,7 +223,7 @@ function routeInitCommand({ init, args, cwd, raw, error }: RouteInitCommandOptio
           validate: namedArgs['validate'],
         });
       },
-      'ingest-docs': () => init.cmdInitIngestDocs(cwd, raw),
+      'ingest-docs': () => init.cmdInitIngestDocs(ctx, raw),
       resume: () => init.cmdInitResume(cwd, raw),
       // ADR-3473 §8.4 / #3358 gap: these handlers read args[2] positionally
       // without ever calling parseNamedArgsOrExit, so an unrecognized flag or

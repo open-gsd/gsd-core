@@ -17,6 +17,7 @@ import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
@@ -115,7 +116,9 @@ interface MilestoneCompleteOptions {
   releaseMap?: string | null;
 }
 
-function cmdRequirementsMarkComplete(cwd: string, reqIdsRaw: string[], raw: boolean): void {
+function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRequirementsMarkComplete');
+  const cwd = ctx.projectRoot;
   if (!reqIdsRaw || reqIdsRaw.length === 0) {
     error('requirement IDs required. Usage: requirements mark-complete REQ-01,REQ-02 or REQ-01 REQ-02');
   }
@@ -335,7 +338,9 @@ function cmdRequirementsMarkComplete(cwd: string, reqIdsRaw: string[], raw: bool
  * write REQUIREMENTS.md itself; callers pass the `ready` subset on to
  * `cmdRequirementsMarkComplete` (whose own flip semantics are untouched).
  */
-function cmdRequirementsReadyIds(cwd: string, args: string[], raw: boolean): void {
+function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRequirementsReadyIds');
+  const cwd = ctx.projectRoot;
   const planPathArg = args[0];
   if (!planPathArg) {
     error('plan path required. Usage: requirements ready-ids <plan-path> REQ-01,REQ-02');
@@ -439,7 +444,9 @@ function cmdRequirementsReadyIds(cwd: string, args: string[], raw: boolean): voi
  * phase's own `phase_req_ids` never touches another phase's `Complete` row.
  * Never call this on the pass path; it is `gaps_found`-only.
  */
-function cmdRequirementsRevertPhase(cwd: string, reqIdsRaw: string[], raw: boolean): void {
+function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRequirementsRevertPhase');
+  const cwd = ctx.projectRoot;
   const reqIds = (reqIdsRaw || [])
     .join(' ')
     .replace(/[\[\]]/g, '')
@@ -538,7 +545,9 @@ function applyQuickTasksReset(content: string): { content: string; warning: { fi
   return { content, warning: null };
 }
 
-function cmdMilestoneComplete(cwd: string, version: string, options: MilestoneCompleteOptions, raw: boolean): void {
+function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: MilestoneCompleteOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdMilestoneComplete');
+  const cwd = ctx.projectRoot;
   if (!version) {
     error('version required for milestone complete (e.g., v1.0) — and --confirm to mutate');
   }
@@ -1320,7 +1329,11 @@ function cmdMilestoneComplete(cwd: string, version: string, options: MilestoneCo
   publishStateContract(cwd);
 }
 
-function cmdPhasesClear(cwd: string, raw: boolean, args: string[]): void {
+function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void {
+  requireProjectContext(ctx, 'cmdPhasesClear');
+  // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
+  // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
+  const cwd = ctx.projectRoot;
   const phasesDir = planningPaths(cwd).phases;
   const confirm = Array.isArray(args) && args.includes('--confirm');
   // --force skips only the uncommitted-changes guard (#1447); the directories,
@@ -1858,7 +1871,9 @@ interface QuickArchiveOptions {
  * the same lock file twice in the same process, and the second acquire would
  * spin against a lock this same call already holds until it times out.
  */
-function cmdQuickArchive(cwd: string, version: string, options: QuickArchiveOptions, raw: boolean): void {
+function cmdQuickArchive(ctx: ProjectContext, version: string, options: QuickArchiveOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdQuickArchive');
+  const cwd = ctx.projectRoot;
   if (!version) {
     error('version required for milestone.archive-quick (e.g., v1.0)');
   }

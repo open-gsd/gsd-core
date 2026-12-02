@@ -8,6 +8,11 @@
  * project-context` prints the resolved context.
  *
  * Failing-first: RED until the seam, the commit refusal and the verb exist.
+ *
+ * #6820 (Phase 2a of #6044): the second half of this file, from the block
+ * marked `#6820` down, covers the resolver consumers: `uat render-checkpoint`
+ * under a symlinked planning store, verification reading `ctx.projectRoot`, and
+ * the retired `--project-dir` global.
  */
 
 const { describe, test, after } = require('node:test');
@@ -17,6 +22,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { runGsdTools, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
@@ -77,7 +83,7 @@ function addWorktree(main, wtDir, branch) {
 }
 
 function run(args, cwd, tmp) {
-  return runGsdTools([...args, '--json-errors'], cwd, { ...GIT_ENV, HOME: tmp, USERPROFILE: tmp });
+  return runGsdTools([...args, '--json-errors'], cwd, isolatedEnv({ home: tmp, override: GIT_ENV }));
 }
 
 /** The typed result object a verb printed, from stdout or (json-errors) stderr. */
@@ -338,3 +344,696 @@ describe('project-context CLI: workspace and verb', () => {
     assert.equal(res.output.trim(), wt);
   });
 });
+
+// ─── #6820 (Phase 2a of #6044): the resolver consumers take the ProjectContext ───
+{
+  /**
+   * #6820 (Phase 2a of #6044 / epic #4908, ADR-4908): the resolver consumers take
+   * the ProjectContext. Failing-first suite (matrix: T1-T12).
+   *
+   * Fixtures are real directories in mkdtemp dirs (realpath'd so macOS
+   * /var -> /private/var never skews an equality), cleaned with t.after.
+   */
+
+  const { resolveProjectContext, requirePlanningArtifactPath } = require('../gsd-core/bin/lib/project-context.cjs');
+  const projectRootModule = require('../gsd-core/bin/lib/project-root.cjs');
+  const verification = require('../gsd-core/bin/lib/verification.cjs');
+
+  const UAT_BODY = '---\nstatus: testing\n---\n\n## Current Test\n\nnumber: 1\nname: Login\nexpected: user sees the dashboard\n';
+  const PHASE = '01-x';
+
+  /** repo/.planning is a symlink to ../repo-planning, which holds the phase + UAT file. */
+  function mkSymlinkedPlanning(t) {
+    const base = mkTmp(t);
+    const repo = path.join(base, 'repo');
+    const store = path.join(base, 'repo-planning');
+    fs.mkdirSync(repo, { recursive: true });
+    write(path.join(store, 'phases', PHASE, `${PHASE}-UAT.md`), UAT_BODY);
+    fs.symlinkSync(store, path.join(repo, '.planning'), 'dir');
+    return { base, repo, store };
+  }
+
+  describe('uat render-checkpoint containment for planning artifacts (B9)', () => {
+    test('renderCheckpointAcceptsUatFileUnderSymlinkedPlanningStore', (t) => {
+      const { repo } = mkSymlinkedPlanning(t);
+      const r = runGsdTools(['uat', 'render-checkpoint', '--file', `.planning/phases/${PHASE}/${PHASE}-UAT.md`], repo);
+      assert.equal(r.success, true, r.error);
+      assert.match(r.output, /Login/);
+    });
+
+    test('renderCheckpointAcceptsAChildWhoseNameStartsWithTwoDots', (t) => {
+      const { repo, store } = mkSymlinkedPlanning(t);
+      write(path.join(store, 'phases', PHASE, '..odd-UAT.md'), UAT_BODY);
+      const r = runGsdTools(['uat', 'render-checkpoint', '--file', `.planning/phases/${PHASE}/..odd-UAT.md`], repo);
+      assert.equal(r.success, true, r.error);
+      assert.match(r.output, /Login/);
+    });
+
+    test('requirePlanningArtifactPathChoosesTheStoreForPlanningPathsAndTheProjectForTheRest', (t) => {
+      const { repo, store } = mkSymlinkedPlanning(t);
+      write(path.join(repo, 'src', 'a.txt'), 'alpha\n');
+      const ctx = resolveProjectContext(repo);
+      const planning = requirePlanningArtifactPath(ctx, `.planning/phases/${PHASE}/${PHASE}-UAT.md`, 'artifact');
+      // `resolved` is the real target, spelled by the JS realpath (the old project-root check's spelling), not by
+      // ctx.planningRoot's realpathSync.native, which expands Windows 8.3 names that cwd keeps.
+      assert.equal(planning.resolved, fs.realpathSync(path.join(repo, '.planning', 'phases', PHASE, `${PHASE}-UAT.md`)));
+      // A path given through the store's own location resolves to that location.
+      const viaStore = requirePlanningArtifactPath(ctx, path.join(store, 'phases', PHASE, `${PHASE}-UAT.md`), 'artifact');
+      assert.equal(viaStore.resolved, path.join(fs.realpathSync.native(store), 'phases', PHASE, `${PHASE}-UAT.md`));
+      assert.equal(planning.display, path.join('.planning', 'phases', PHASE, `${PHASE}-UAT.md`));
+      const project = requirePlanningArtifactPath(ctx, 'src/a.txt', 'artifact');
+      assert.equal(project.resolved, path.join(fs.realpathSync.native(repo), 'src', 'a.txt'));
+      assert.equal(project.display, path.join('src', 'a.txt'));
+      assert.throws(() => requirePlanningArtifactPath(ctx, '../outside/x.md', 'artifact'), /artifact validation failed: Path escapes allowed directory/);
+    });
+
+    test('renderCheckpointStillWorksWithARealPlanningDirectory', (t) => {
+      const repo = path.join(mkTmp(t), 'repo');
+      write(path.join(repo, '.planning', 'phases', PHASE, `${PHASE}-UAT.md`), UAT_BODY);
+      const r = runGsdTools(['uat', 'render-checkpoint', '--file', `.planning/phases/${PHASE}/${PHASE}-UAT.md`], repo);
+      assert.equal(r.success, true, r.error);
+      assert.match(r.output, /Login/);
+    });
+
+    test('renderCheckpointRefusesSiblingDirectorySharingThePlanningStorePrefix', (t) => {
+      const { base, repo } = mkSymlinkedPlanning(t);
+      const evil = path.join(base, 'repo-planning-evil', 'x-UAT.md');
+      write(evil, UAT_BODY);
+      const r = runGsdTools(['uat', 'render-checkpoint', '--file', evil], repo);
+      assert.equal(r.success, false);
+      assert.match(r.error, /UAT file validation failed: Path escapes allowed directory/);
+    });
+
+    test('renderCheckpointRefusesTraversalOutOfTheProject', (t) => {
+      const { base, repo } = mkSymlinkedPlanning(t);
+      write(path.join(base, 'outside', 'UAT.md'), UAT_BODY);
+      const r = runGsdTools(['uat', 'render-checkpoint', '--file', '../outside/UAT.md'], repo);
+      assert.equal(r.success, false);
+      assert.match(r.error, /UAT file validation failed: Path escapes allowed directory/);
+    });
+
+    test('renderCheckpointRefusesSymlinkLeavingBothRoots', (t) => {
+      const { base, repo, store } = mkSymlinkedPlanning(t);
+      const target = path.join(base, 'outside', 'UAT.md');
+      write(target, UAT_BODY);
+      fs.symlinkSync(target, path.join(store, 'phases', PHASE, 'link-UAT.md'), 'file');
+      const r = runGsdTools(['uat', 'render-checkpoint', '--file', `.planning/phases/${PHASE}/link-UAT.md`], repo);
+      assert.equal(r.success, false);
+      assert.match(r.error, /UAT file validation failed: Path escapes allowed directory/);
+    });
+  });
+
+  describe('verification takes the context root, not a walk-up from the phase directory (B1-B3)', () => {
+    function mkProject(root, withFile) {
+      write(path.join(root, '.planning', 'PROJECT.md'), '# p\n');
+      if (withFile) write(path.join(root, 'src', 'a.txt'), 'alpha\n');
+    }
+
+    /**
+     * Project B holds src/a.txt; the phase directory is nested at B/sub, which has its own `.planning`
+     * (and, when `aHasFile`, its own src/a.txt), so a walk-up from the phase directory lands on B/sub
+     * ("A") while the context can name B. The report's digest is taken over B's files. A v4 digest is
+     * only computable for a phase directory inside the root, hence the nesting.
+     */
+    function mkTwoProjects(t, { aHasFile }) {
+      const base = mkTmp(t);
+      const b = path.join(base, 'b');
+      const a = path.join(b, 'sub');
+      mkProject(b, true);
+      mkProject(a, aHasFile);
+      const phaseDir = path.join(a, '.planning', 'phases', PHASE);
+      fs.mkdirSync(phaseDir, { recursive: true }); // the digest enumerates the phase's own artifacts
+      const digest = verification.computeCoveredDigest(b, ['src/a.txt'], 4, { phaseDir });
+      assert.equal(typeof digest, 'string', 'fixture digest must compute over project B');
+      write(
+        path.join(phaseDir, `${PHASE}-VERIFICATION.md`),
+        `---\nstatus: passed\ncovered_files:\n  - src/a.txt\ncovered_digest: ${digest}\n---\n\n# Verification\n`,
+      );
+      return { a, b, phaseDir };
+    }
+
+    test('verificationReadsTheContextRootNotAWalkUpFromThePhaseDir', (t) => {
+      const { b, phaseDir } = mkTwoProjects(t, { aHasFile: false });
+      const ctx = resolveProjectContext(b, { explicit: b });
+      const result = verification.readVerificationStatus(phaseDir, { ctx });
+      assert.equal(result.status, 'passed');
+    });
+
+    test('verificationFailsClosedWhenTheContextRootDoesNotHoldTheCoveredFiles', (t) => {
+      const { a, phaseDir } = mkTwoProjects(t, { aHasFile: false });
+      const ctx = resolveProjectContext(a, { explicit: a });
+      const result = verification.readVerificationStatus(phaseDir, { ctx });
+      assert.equal(result.status, 'stale');
+    });
+
+    test('verificationRefusesToReadWithoutAContext', (t) => {
+      const { phaseDir } = mkTwoProjects(t, { aHasFile: true });
+      // ADR-4908 section 6: ctx is required; there is no phase-dir walk-up fallback to fall into.
+      assert.throws(() => verification.readVerificationStatus(phaseDir), (err) => err instanceof TypeError);
+    });
+
+    test('fingerprintHonorsProjectDirFromAnyCwd', (t) => {
+      const base = mkTmp(t);
+      const p = path.join(base, 'p');
+      const elsewhere = path.join(base, 'elsewhere');
+      mkProject(p, true);
+      fs.mkdirSync(elsewhere, { recursive: true });
+      const phaseDir = path.join(p, '.planning', 'phases', PHASE);
+      fs.mkdirSync(phaseDir, { recursive: true });
+      // `elsewhere` is itself a project holding a DIFFERENT src/a.txt, so a digest taken over the
+      // wrong root is distinguishable from one taken over `p`.
+      mkProject(elsewhere, false);
+      write(path.join(elsewhere, 'src', 'a.txt'), 'different content\n');
+      const args = ['verification', 'fingerprint', phaseDir, 'src/a.txt'];
+      const fromElsewhere = runGsdTools([...args, '--project-dir', p], elsewhere);
+      const fromInside = runGsdTools(args, p);
+      assert.equal(fromElsewhere.success, true, fromElsewhere.error);
+      assert.equal(fromInside.success, true, fromInside.error);
+      const expected = verification.computeCoveredDigest(p, ['src/a.txt'], 4, { phaseDir });
+      const wrongRoot = verification.computeCoveredDigest(elsewhere, ['src/a.txt'], 4, { phaseDir });
+      assert.notEqual(expected, wrongRoot);
+      assert.equal(JSON.parse(fromElsewhere.output).covered_digest, expected);
+      assert.equal(JSON.parse(fromInside.output).covered_digest, expected);
+    });
+
+    test('explicitSourceLivesOnTheContextAndNeverCarriesToTheNextResolution', (t) => {
+      const base = mkTmp(t);
+      const p = path.join(base, 'p');
+      const q = path.join(base, 'q');
+      mkProject(p, false);
+      mkProject(q, false);
+      const first = resolveProjectContext(q, { explicit: p });
+      const second = resolveProjectContext(q);
+      assert.equal(first.provenance.source, 'explicit');
+      assert.equal(first.projectRoot, p);
+      assert.equal(second.provenance.source, 'ancestor');
+      assert.equal(second.projectRoot, q);
+    });
+  });
+
+  describe('the retired root resolvers (B6, B10)', () => {
+    test('retiredRootResolversAreNotExported', () => {
+      const exported = Object.keys(projectRootModule).sort();
+      assert.deepEqual(exported, ['consentProjectRoot']);
+      assert.equal(projectRootModule.findProjectRoot, undefined);
+      assert.equal(projectRootModule.setExplicitProjectRoot, undefined);
+      assert.equal(projectRootModule.resolveProjectRoot, undefined);
+    });
+
+    test('consentProjectRootKeyIsStableAcrossSubdirectories', (t) => {
+      const repo = path.join(mkTmp(t), 'repo');
+      write(path.join(repo, '.planning', 'PROJECT.md'), '# p\n');
+      const sub = path.join(repo, 'a', 'b');
+      fs.mkdirSync(sub, { recursive: true });
+      assert.equal(projectRootModule.consentProjectRoot(sub), fs.realpathSync.native(repo));
+      assert.equal(projectRootModule.consentProjectRoot(repo), fs.realpathSync.native(repo));
+
+      const linked = mkSymlinkedPlanning(t);
+      assert.equal(projectRootModule.consentProjectRoot(linked.repo), fs.realpathSync.native(linked.repo));
+
+      const bare = mkTmp(t);
+      assert.equal(projectRootModule.consentProjectRoot(bare), bare);
+    });
+  });
+}
+
+// ─── #6821 (Phase 2b-1 of #6044): the git verbs of commands.cts take the ProjectContext ───
+{
+  /**
+   * #6821 (Phase 2b-1 of #6044 / epic #4908, ADR-4908 §3): the committing and
+   * git-running verbs take a ProjectContext and run git in a named context
+   * field, never a hand-resolved string root. Failing-first (matrix T5-T7, T16).
+   */
+
+  const commands = require('../gsd-core/bin/lib/commands.cjs');
+
+  const commitCount = (dir) => Number(git(['rev-list', '--count', 'HEAD'], dir));
+
+  describe('#6821 the git verbs take a ProjectContext, not a string root', () => {
+    const STRING_ROOT = path.join(os.tmpdir(), 'gsd-6821-not-a-context');
+
+    // Every verb migrated in tranche 2b-1 receives a string where a ProjectContext is required.
+    const verbs = [
+      ['cmdCommit', () => commands.cmdCommit(STRING_ROOT, 'm', ['.planning/x.md'], false, false, false)],
+      ['cmdCommitToSubrepo', () => commands.cmdCommitToSubrepo(STRING_ROOT, 'm', ['api/a.txt'], false)],
+      ['cmdPrSubrepo', () => commands.cmdPrSubrepo(STRING_ROOT, 'api', 'b', 'm', false)],
+      ['cmdStats', () => commands.cmdStats(STRING_ROOT, undefined, false)],
+      ['cmdCheckCommit', () => commands.cmdCheckCommit(STRING_ROOT, false)],
+      ['cmdCommitDocsGuardEnable', () => commands.cmdCommitDocsGuardEnable(STRING_ROOT, false)],
+    ];
+
+    for (const [name, call] of verbs) {
+      test(`${name}RefusesAStringRootWithATypeError`, () => {
+        assert.equal(typeof commands[name], 'function', `${name} must stay exported`);
+        assert.throws(call, (err) => err instanceof TypeError && /ProjectContext/.test(err.message));
+      });
+    }
+  });
+
+  describe('#6821 verbs run git in the field ADR-4908 §3 names', () => {
+    test('uatCompleteSessionFromALinkedWorktreeNeverCommitsIntoTheMainCheckout', (t) => {
+      const tmp = mkTmp(t);
+      const main = fs.realpathSync.native(mkRepo(path.join(tmp, 'main')));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feat-a');
+      // `.planning` exists ONLY in the main checkout, as in the executor-worktree layout of #4885.
+      write(path.join(main, '.planning', 'config.json'), COMMIT_DOCS_ON);
+      const rel = path.join('.planning', 'phases', '01-foo', '01-UAT.md');
+      write(path.join(main, rel), [
+        '---', 'status: testing', 'phase: 01-foo', 'started: 2026-01-01T00:00:00Z', 'updated: 2026-01-01T00:00:00Z', '---', '',
+        '## Current Test', '', '### 2. Submit Button', 'expected: Submitting shows loading state', '',
+        '## Tests', '', '### 1. Login Form', 'expected: Form displays', 'result: pass', '',
+        '### 2. Submit Button', 'expected: Submitting shows loading state', 'result: pass', '',
+      ].join('\n'));
+      const sub = path.join(wt, 'src', 'deep');
+      fs.mkdirSync(sub, { recursive: true });
+      const before = commitCount(main);
+
+      const res = run(['query', 'uat.complete-session', rel], sub, tmp);
+
+      assert.equal(commitCount(main), before, `the main checkout must not receive the commit: ${JSON.stringify(res)}`);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      const o = outcome(res);
+      assert.equal(o.committed, false);
+      assert.equal(o.reason, 'outside_worktree');
+    });
+
+    test('uatCompleteSessionOutsideAGitRepositoryReportsTheRefusalAndExitsZero', (t) => {
+      const dir = mkTmp(t);
+      const rel = path.join('.planning', 'phases', '01-foo', '01-UAT.md');
+      write(path.join(dir, '.planning', 'config.json'), COMMIT_DOCS_ON);
+      write(path.join(dir, rel), [
+        '---', 'status: testing', 'phase: 01-foo', 'started: 2026-01-01T00:00:00Z', 'updated: 2026-01-01T00:00:00Z', '---', '',
+        '## Current Test', '', '### 2. Submit Button', 'expected: Submitting shows loading state', '',
+        '## Tests', '', '### 1. Login Form', 'expected: Form displays', 'result: pass', '',
+        '### 2. Submit Button', 'expected: Submitting shows loading state', 'result: pass', '',
+      ].join('\n'));
+
+      const res = run(['query', 'uat.complete-session', rel], dir, dir);
+
+      // The UAT file is written, so the session completed: the commit refusal is data, not a failure.
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      const o = outcome(res);
+      assert.equal(o.changed, true);
+      assert.equal(o.committed, false);
+      assert.equal(o.reason, 'not_git_repo');
+    });
+
+    test('uatCompleteSessionWithCommitDocsOffOutsideAGitRepositoryReportsTheSkipNotTheRefusal', (t) => {
+      const dir = mkTmp(t);
+      const rel = path.join('.planning', 'phases', '01-foo', '01-UAT.md');
+      write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ commit_docs: false }));
+      write(path.join(dir, rel), [
+        '---', 'status: testing', 'phase: 01-foo', 'started: 2026-01-01T00:00:00Z', 'updated: 2026-01-01T00:00:00Z', '---', '',
+        '## Current Test', '', '### 2. Submit Button', 'expected: Submitting shows loading state', '',
+        '## Tests', '', '### 1. Login Form', 'expected: Form displays', 'result: pass', '',
+        '### 2. Submit Button', 'expected: Submitting shows loading state', 'result: pass', '',
+      ].join('\n'));
+
+      const res = run(['query', 'uat.complete-session', rel], dir, dir);
+
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      const o = outcome(res);
+      assert.equal(o.committed, false);
+      assert.equal(o.reason, 'skipped_commit_docs_false', 'the commit_docs skip wins over the refusal, as in cmdCommit');
+    });
+
+    test('commitToSubrepoFromAWorkspaceSubdirectoryCommitsInTheNamedSubRepo', (t) => {
+      const tmp = mkTmp(t);
+      const workspace = path.join(tmp, 'workspace');
+      write(path.join(workspace, '.planning', 'config.json'), JSON.stringify({ sub_repos: ['api'], commit_docs: true }));
+      const api = mkRepo(path.join(workspace, 'api'));
+      write(path.join(api, 'a.txt'), 'alpha\n');
+      const docs = path.join(workspace, 'docs');
+      fs.mkdirSync(docs, { recursive: true });
+      const before = commitCount(api);
+
+      const res = run(['commit-to-subrepo', 'add a', '--files', 'api/a.txt'], docs, tmp);
+
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.equal(commitCount(api), before + 1, 'the commit lands in <projectRoot>/api, found from a subdirectory of the workspace');
+      assert.equal(git(['log', '-1', '--format=%s'], api), 'add a');
+    });
+  });
+
+  describe('#6821 a project nested inside the worktree commits the same files git sees', () => {
+    // repo/sub holds `.planning`, so projectRoot (repo/sub) differs from worktreeRoot (repo).
+    function mkNested(t) {
+      const tmp = mkTmp(t);
+      const repo = fs.realpathSync.native(mkRepo(path.join(tmp, 'repo')));
+      write(path.join(repo, 'sub', '.planning', 'config.json'), COMMIT_DOCS_ON);
+      git(['add', '-A'], repo);
+      git(['commit', '-q', '-m', 'planning'], repo);
+      write(path.join(repo, 'sub', '.planning', 'STATE.md'), '# state\n');
+      return { tmp, repo, sub: path.join(repo, 'sub') };
+    }
+
+    test('commitWithExplicitFilesFromANestedProjectStagesTheProjectRelativePath', (t) => {
+      const { tmp, repo, sub } = mkNested(t);
+      const before = commitCount(repo);
+      const res = run(['commit', 'nested state', '--files', '.planning/STATE.md'], sub, tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.equal(commitCount(repo), before + 1);
+      assert.match(git(['show', '--name-only', '--format=', 'HEAD'], repo), /^sub\/\.planning\/STATE\.md$/m);
+    });
+
+    test('commitWithTheDefaultScopeFromANestedProjectStagesItsPlanningDirectory', (t) => {
+      const { tmp, repo, sub } = mkNested(t);
+      const before = commitCount(repo);
+      const res = run(['commit', 'nested default scope'], sub, tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.equal(commitCount(repo), before + 1, 'the default .planning/ scope resolves against the project root, not the worktree root');
+      assert.match(git(['show', '--name-only', '--format=', 'HEAD'], repo), /^sub\/\.planning\/STATE\.md$/m);
+    });
+
+    const skip = process.platform === 'win32' ? 'creating symlinks needs privileges on win32' : false;
+    test('commitThroughASymlinkedSpellingOfTheProjectRootStagesTheSameFiles', { skip }, (t) => {
+      const tmp = mkTmp(t);
+      const repo = fs.realpathSync.native(mkRepo(path.join(tmp, 'repo')));
+      write(path.join(repo, 'sub', '.planning', 'config.json'), COMMIT_DOCS_ON);
+      git(['add', '-A'], repo);
+      git(['commit', '-q', '-m', 'planning'], repo);
+      write(path.join(repo, 'sub', '.planning', 'STATE.md'), '# state\n');
+      const link = path.join(tmp, 'link');
+      fs.symlinkSync(repo, link, 'dir');
+      const before = commitCount(repo);
+      // --project-dir keeps the caller's spelling (through the link); worktreeRoot is canonical.
+      const res = run(['commit', 'via link', '--files', '.planning/STATE.md', '--project-dir', path.join(link, 'sub')], tmp, tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.equal(commitCount(repo), before + 1);
+      assert.match(git(['show', '--name-only', '--format=', 'HEAD'], repo), /^sub\/\.planning\/STATE\.md$/m);
+    });
+  });
+
+  test('cmdCommitDocsGuardDisableRefusesAStringRootWithATypeError', () => {
+    assert.throws(
+      () => commands.cmdCommitDocsGuardDisable(path.join(os.tmpdir(), 'gsd-6821-not-a-context'), false),
+      (err) => err instanceof TypeError && /ProjectContext/.test(err.message),
+    );
+  });
+}
+
+// ─── #6878 (Phase 2b-2 of #6044): the worktree and base-branch verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const worktreeSafety = require(path.join(libDir, 'worktree-safety.cjs'));
+  const worktreeBaseRef = require(path.join(libDir, 'worktree-base-ref.cjs'));
+  const gitBaseBranch = require(path.join(libDir, 'git-base-branch.cjs'));
+  const { resolveProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+
+  const STRING_ROOT_VERBS = [
+    ['cmdWorktreeCleanupWave', worktreeSafety, ['--manifest', 'm.json']],
+    ['cmdWorktreeCreate', worktreeSafety, []],
+    ['cmdWorktreeRecordAgent', worktreeSafety, []],
+    ['cmdWorktreeReapOrphans', worktreeSafety, []],
+    ['cmdWorktreeWorkerRecord', worktreeSafety, []],
+    ['cmdWorktreeWorkerStatus', worktreeSafety, []],
+    ['cmdWorktreeWorkerComplete', worktreeSafety, []],
+    ['cmdWorktreeBaseCheck', worktreeBaseRef, []],
+    ['cmdWorktreeSetBaseRef', worktreeBaseRef, []],
+    ['cmdGitBaseBranch', gitBaseBranch, []],
+  ];
+
+  describe('#6878 the worktree and base-branch verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod, args] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        assert.throws(
+          () => mod[verb](dir, args),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+
+      test(`${verb} gets past the context check when given a resolved ProjectContext`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        const ctx = resolveProjectContext(dir);
+        // The verbs report usage errors by setting process.exitCode; with empty args that
+        // would leak a non-zero exit into the test file's own process (run 'f9fc539d', exit 2).
+        const prior = process.exitCode;
+        try {
+          mod[verb](ctx, args);
+        } catch (err) {
+          assert.ok(
+            !(err instanceof TypeError && err.message.includes(verb)),
+            `${verb} rejected a resolved ProjectContext: ${err.message}`,
+          );
+        } finally {
+          process.exitCode = prior;
+        }
+      });
+    }
+
+    test('evaluateCodebaseDriftGate refuses a missing context with a TypeError instead of an unreadable verdict', () => {
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      assert.throws(
+        () => evaluateCodebaseDriftGate({ ctx: undefined, args: [] }),
+        (err) => err instanceof TypeError && err.message.includes('check verify-codebase-drift'),
+      );
+    });
+
+    test('evaluateCodebaseDriftGate runs git in the context worktree root and reads .planning from the project root', (t) => {
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      const dir = mkRepo(mkTmp(t));
+      const res = evaluateCodebaseDriftGate({ ctx: resolveProjectContext(dir), args: [] });
+      assert.match(JSON.stringify(res), /no-structure-md/);
+    });
+
+    test('verify codebase-drift reaches the gate with the dispatch context instead of an unreadable exception', (t) => {
+      const tmp = mkTmp(t);
+      const dir = mkRepo(path.join(tmp, 'repo'));
+      const res = run(['verify', 'codebase-drift', '--raw'], dir, tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, /no-structure-md/);
+      assert.doesNotMatch(`${res.output}`, /exception/);
+    });
+
+    test('evaluateCodebaseDriftGate filters the planning artifacts when projectRoot and worktreeRoot spell the checkout differently', (t) => {
+      // Windows: os.tmpdir() hands back the 8.3 short form while git resolves the long one (run 46187911185,
+      // shards 4 and 5). A symlinked projectRoot is the same two-spelling split on every platform.
+      const { evaluateCodebaseDriftGate } = require(path.join(libDir, 'gate-codebase-drift.cjs'));
+      const { writeMappedCommit } = require(path.join(libDir, 'drift.cjs'));
+      const tmp = mkTmp(t);
+      const dir = mkRepo(path.join(tmp, 'repo'));
+      const codebase = path.join(dir, '.planning', 'codebase');
+      fs.mkdirSync(codebase, { recursive: true });
+      write(path.join(dir, 'src', 'a.js'), 'one\n');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'seed'], dir);
+      // The map documents are committed AFTER the stamped base, so they are additions in base..HEAD: the
+      // planning-artifact filter is the only thing keeping them from reading as new directories.
+      write(path.join(codebase, 'STRUCTURE.md'), '# Codebase Structure\n\n- `src/`\n');
+      for (const doc of ['ARCHITECTURE', 'CONCERNS', 'CONVENTIONS', 'INTEGRATIONS', 'STACK', 'TESTING']) {
+        write(path.join(codebase, `${doc}.md`), `# ${doc}\n`);
+      }
+      writeMappedCommit(path.join(codebase, 'STRUCTURE.md'), head(dir), '2026-09-30');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'map codebase'], dir);
+      write(path.join(dir, 'src', 'a.js'), 'two\n');
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '-m', 'map and edit'], dir);
+      const link = path.join(tmp, 'link');
+      fs.symlinkSync(dir, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const ctx = { ...resolveProjectContext(dir), projectRoot: link };
+      const res = JSON.stringify(evaluateCodebaseDriftGate({ ctx, args: [] }));
+      assert.match(res, /src\/a\.js/, 'the comparison must run, not skip');
+      assert.doesNotMatch(res, /"path":"\.planning\//);
+    });
+
+    test('worktree create resolves --root and --path against the same base when projectRoot differs from worktreeRoot', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const tmp = mkTmp(t);
+      const project = path.join(tmp, 'project');
+      const checkout = mkRepo(path.join(tmp, 'checkout'));
+      fs.mkdirSync(project, { recursive: true });
+      const ctx = { ...stubProjectContext(checkout), projectRoot: project };
+      const out = [];
+      const prior = process.exitCode;
+      let result;
+      try {
+        result = worktreeSafety.cmdWorktreeCreate(ctx, [
+          '--manifest', 'manifest.json', '--agent-id', 'agent-a1', '--path', '.claude/worktrees/agent-a1',
+          '--branch', 'worktree-agent-a1', '--base', '0'.repeat(40), '--root', '.claude/worktrees',
+        ], {
+          readFile: () => JSON.stringify({ orchestrator_root: '.claude/worktrees', worktrees: [] }),
+          execGit: () => ({ exitCode: 1, stdout: '', stderr: 'stubbed' }),
+          write: (s) => out.push(s),
+          writeErr: () => {},
+        });
+      } finally {
+        process.exitCode = prior;
+      }
+      assert.notEqual(result.reason, 'path_outside_root', out.join(''));
+      assert.notEqual(result.reason, 'root_required', out.join(''));
+    });
+
+    test('git base-branch run from a subdirectory of a linked worktree resolves the repository base', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6878');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['git', 'base-branch', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, /\bmain\b/);
+    });
+  });
+}
+
+// ─── #6879 (Phase 2b-3 of #6044): the remaining git-running verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const verify = require(path.join(libDir, 'verify.cjs'));
+  const init = require(path.join(libDir, 'init.cjs'));
+  const milestone = require(path.join(libDir, 'milestone.cjs'));
+  const graphify = require(path.join(libDir, 'graphify.cjs'));
+
+  const STRING_ROOT_VERBS = [
+    ['cmdVerifySummary', verify, ['SUMMARY.md']],
+    ['cmdVerifyPlanStructure', verify, ['PLAN.md']],
+    ['cmdVerifyCommits', verify, ['abc1234']],
+    ['cmdStampCodebaseMap', verify, []],
+    ['cmdValidateHealth', verify, [{}, false]],
+    ['cmdInitNewProject', init, []],
+    ['cmdInitIngestDocs', init, []],
+    ['cmdInitOnboard', init, []],
+    ['cmdPhasesClear', milestone, []],
+    ['graphifyStatus', graphify, []],
+  ];
+
+  describe('#6879 the remaining git-running verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod, args] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t));
+        assert.throws(
+          () => mod[verb](dir, ...args),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+
+    test('stamp-codebase-map from a subdirectory of a linked worktree stamps the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'codebase', 'STRUCTURE.md'), '# Codebase Structure\n');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['stamp-codebase-map', '--raw'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
+    });
+
+    test('verify plan-structure --replay reports the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), '{}');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-replay');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      const plan = path.join(tmp, 'PLAN.md');
+      // A structurally valid plan, so the verb exits 0 and prints the replay report (head_sha) as JSON.
+      write(plan, '---\nphase: 1\nplan: 1\ntype: execute\nwave: 1\ndepends_on: []\nfiles_modified: []\nautonomous: true\nmust_haves:\n  truths: []\n---\n');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['verify', 'plan-structure', plan, '--replay'], path.join(wt, 'sub'), tmp);
+      assert.equal(res.exitCode, 0, JSON.stringify(res));
+      assert.match(`${res.output}`, new RegExp(head(wt)));
+      assert.doesNotMatch(`${res.output}`, new RegExp(head(main)));
+    });
+
+    test('verify-summary checks the files a summary claims against the worktree it runs in, not the root holding .planning', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), '{}');
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-summary');
+      // A claim must contain a `/` to be probed at all (isProbableProjectFile), so the file sits in a directory.
+      write(path.join(wt, 'pkg', 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      const summary = path.join(tmp, 'SUMMARY.md');
+      write(summary, '# Summary\n\nCreated `pkg/only-in-worktree.txt`.\n');
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['verify-summary', summary], path.join(wt, 'sub'), tmp);
+      const verdict = outcome(res);
+      assert.ok(verdict, JSON.stringify(res));
+      assert.equal(verdict.checks.files_created.checked, 1, `the claim must be probed: ${JSON.stringify(verdict)}`);
+      assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
+    });
+
+    test('verify-summary run from a subdirectory of a project that is not a git repository still resolves claims against the project root (#2844)', (t) => {
+      const tmp = mkTmp(t);
+      const proj = path.join(tmp, 'proj');
+      write(path.join(proj, '.planning', 'config.json'), '{}');
+      write(path.join(proj, 'src', 'a.ts'), 'x\n');
+      const summary = path.join(proj, 'SUMMARY.md');
+      write(summary, '# Summary\n\nCreated `src/a.ts`.\n');
+      const res = run(['verify-summary', summary], path.join(proj, 'src'), tmp);
+      const verdict = outcome(res);
+      assert.ok(verdict, JSON.stringify(res));
+      assert.equal(verdict.checks.files_created.checked, 1, `the claim must be probed: ${JSON.stringify(verdict)}`);
+      assert.deepEqual(verdict.checks.files_created.missing, [], JSON.stringify(verdict));
+    });
+
+    test('graphify status measures staleness against the HEAD of the worktree it runs in', (t) => {
+      const tmp = mkTmp(t);
+      const main = mkRepo(path.join(tmp, 'main'), { gitignore: '.planning/\n' });
+      write(path.join(main, '.planning', 'config.json'), JSON.stringify({ graphify: { enabled: true } }));
+      write(path.join(main, '.planning', 'graphs', 'graph.json'), JSON.stringify({ nodes: [], edges: [], built_at_commit: head(main) }));
+      const wt = addWorktree(main, path.join(tmp, 'wt'), 'feature/6879-graphify');
+      write(path.join(wt, 'only-in-worktree.txt'), 'x\n');
+      git(['add', '-A'], wt);
+      git(['commit', '-q', '-m', 'worktree only'], wt);
+      fs.mkdirSync(path.join(wt, 'sub'), { recursive: true });
+      const res = run(['graphify', 'status'], path.join(wt, 'sub'), tmp);
+      const status = outcome(res);
+      assert.ok(status, JSON.stringify(res));
+      assert.equal(status.commits_behind, 1, JSON.stringify(status));
+    });
+  });
+}
+
+// ─── #6896 (Phase 2c-1 of #6044): the state, phase and milestone write verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const state = require(path.join(libDir, 'state.cjs'));
+  const phase = require(path.join(libDir, 'phase.cjs'));
+  const milestone = require(path.join(libDir, 'milestone.cjs'));
+
+  const STATE_VERBS = [
+    'cmdStateLoad', 'cmdStateJson', 'cmdStateGet', 'cmdStateUpdate', 'cmdStatePatch', 'cmdStateAdvancePlan',
+    'cmdStateRecordMetric', 'cmdStateUpdateProgress', 'cmdStateAddDecision', 'cmdStateAddBlocker',
+    'cmdStateAddRoadmapEvolution', 'cmdStateResolveBlocker', 'cmdStateRecordSession', 'cmdStateSessionResume',
+    'cmdStateSessions', 'cmdStateBeginPhase', 'cmdSignalWaiting', 'cmdSignalResume', 'cmdStatePlannedPhase',
+    'cmdStateValidate', 'cmdStateSync', 'cmdStatePrune', 'cmdStateRebuild', 'cmdStateCompletePhase',
+    'cmdStateMilestoneSwitch',
+  ];
+  const PHASE_VERBS = [
+    'cmdPhaseMvpMode', 'cmdPhaseTddApplicable', 'cmdPhaseNextDecimal', 'cmdPhaseAdd', 'cmdPhaseAddBatch',
+    'cmdPhaseInsert', 'cmdPhaseRemove', 'cmdPhaseComplete', 'cmdPhaseUatPassed', 'cmdPhaseListPlans',
+  ];
+  const MILESTONE_VERBS = [
+    'cmdRequirementsMarkComplete', 'cmdRequirementsReadyIds', 'cmdRequirementsRevertPhase', 'cmdMilestoneComplete',
+    'cmdQuickArchive',
+  ];
+  const STRING_ROOT_VERBS = [
+    ...STATE_VERBS.map((v) => [v, state]),
+    ...PHASE_VERBS.map((v) => [v, phase]),
+    ...MILESTONE_VERBS.map((v) => [v, milestone]),
+  ];
+
+  describe('#6896 the state, phase and milestone write verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[verb](dir),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+  });
+}

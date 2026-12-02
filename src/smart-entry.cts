@@ -36,6 +36,8 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { formatGsdSlash, resolveRuntime, runtimeCommand } from './runtime-slash.cjs';
+// #6797 (ADR-4962): the pause is per session; the store owns the handoff grammar, identity and ownership.
+import { hasOwnHandoff, resolveIdentity } from './session-store.cjs';
 // #3696: the calendar-validity predicate moved to the STATE.md document module
 // so `state validate` can assert the same `last_activity` invariant this reader
 // already enforces (ADR-227). Two copies would let the two surfaces disagree
@@ -445,6 +447,16 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
   const hasPlanning = fs.existsSync(paths.planning);
   const hasRoadmap = fs.existsSync(paths.roadmap);
   const git = readGitSignals(cwd);
+  // #6431: `/gsd-pause-work` never writes `paused_at`; what it writes is a handoff file in the ROOT `.planning/` (whatever scope
+  // the human-readable `.continue-here.md` lands in, and under a workstream too), and `/gsd-resume-work` consumes it. A handoff
+  // IS the recorded pause, so it classifies as paused alongside the STATE.md field, and a resume routes forward again.
+  // #6797: a handoff pauses only the session that owns it (its role slot, its own session file, or a legacy file that names no
+  // other role). The caller's identity comes from a runtime key, never a terminal, so with none a handoff owns nobody here.
+  const planningRootDir = path.join(cwd, '.planning');
+  let handoffPresent = false;
+  if (hasPlanning) {
+    handoffPresent = hasOwnHandoff(planningRootDir, resolveIdentity(planningRootDir, {}));
+  }
 
   const empty: SmartEntrySignals = {
     current_phase: null,
@@ -455,7 +467,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
     has_roadmap: hasRoadmap,
     git_dirty: git.dirty,
     git_unpushed: git.unpushed,
-    paused: false,
+    paused: handoffPresent,
     blockers: [],
     has_git: git.has_git,
     verify_failed: false,
@@ -516,7 +528,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
     for (const item of items) blockers.push(item.replace(/^-\s+/, '').trim());
   }
 
-  const paused = Boolean(pausedAtRaw && pausedAtRaw.trim());
+  const paused = Boolean(pausedAtRaw && pausedAtRaw.trim()) || handoffPresent;
 
   // Stale = no recorded activity for IDLE_STALE_MS. Used only by idle-stranded.
   // Computed here (with the clock seam) so the pure classify() stays a function

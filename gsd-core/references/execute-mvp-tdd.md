@@ -64,9 +64,9 @@ Under TDD mode, escalate this to **blocking**:
 
   SUMMARY hashes cannot be re-verified once squashed away, so a fabricated hash also yields `NotEvaluable`. A SUMMARY that names more than 64 distinct task commits, is over 64 KiB, or is a symlink or other non-regular file is an ordinary failure. So is a reachability or subject lookup that git cannot answer.
 - The user is shown the same review table, but the verdict line reads:
-  > "Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD. Resolve and re-run /gsd:execute-phase, or override with `/gsd:execute-phase {phase} --force-mvp-gate` to ship anyway."
+  > "Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD. Resolve and re-run /gsd:execute-phase, or record an acceptance with `/gsd:execute-phase {phase} --force-mvp-gate "<reason>"` to proceed anyway."
 
-The `--force-mvp-gate` flag is documented but not introduced by this plan — it is the escape hatch the spec mentions; if the user later builds it, the workflow already references the contract.
+The `--force-mvp-gate "<reason>"` flag is implemented: it records one attributed, durable deviation acceptance per violating plan in `<phase-dir>/TDD-DEVIATIONS.md` frontmatter `deviations:` (fields `plan`, `violation`, `reason`, `accepted_by`, `accepted_at` — the `overrides:` shape of `gsd-core/references/verification-overrides.md`), then re-runs the review. The gate honors only attributed acceptances (non-empty `reason` and `accepted_by`), annotates each released FAIL row `deviationAccepted`, and reports an unreadable record as the `unreadable` verdict (never a pass); execute-phase under TDD mode STOPS on that verdict instead of proceeding — there is no unrecorded bypass.
 
 ## What this gate does NOT do
 

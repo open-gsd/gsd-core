@@ -31,6 +31,7 @@ const {
 
 const { enableGraphify, SAMPLE_GRAPH } = require('./helpers/graphify.cjs');
 const { VALID_CONFIG_KEYS } = require('../gsd-core/bin/lib/config-schema.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Fixtures (mirrors graphify-query.test.cjs surfaced-config-dir pattern) ────
 
@@ -207,7 +208,7 @@ describe('graphify graph_path override — status', () => {
       fs.writeFileSync(abs, JSON.stringify(UMBRELLA_GRAPH), 'utf8');
       setGraphPath(planningDir, abs);
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.strictEqual(result.node_count, UMBRELLA_GRAPH.nodes.length);
       assert.strictEqual(result.edge_count, UMBRELLA_GRAPH.edges.length);
@@ -220,7 +221,7 @@ describe('graphify graph_path override — status', () => {
     const abs = path.join(tmpDir, 'missing.json');
     setGraphPath(planningDir, abs);
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, false);
     assert.ok(result.message.includes(abs), 'status message must name the configured path');
   });
@@ -240,7 +241,7 @@ describe('graphify graph_path override — status', () => {
       fs.writeFileSync(abs, JSON.stringify(UMBRELLA_GRAPH), 'utf8');
       setGraphPath(planningDir, abs);
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.strictEqual(result.graph_path, abs);
       assert.notStrictEqual(
@@ -262,7 +263,7 @@ describe('graphify graph_path override — status', () => {
       assert.ok(!path.isAbsolute(rel), 'fixture must feed a relative graph_path');
       setGraphPath(planningDir, rel);
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.ok(path.isAbsolute(result.graph_path), 'graph_path must be absolute');
       assert.strictEqual(result.graph_path, abs);
@@ -275,7 +276,7 @@ describe('graphify graph_path override — status', () => {
     const abs = path.join(tmpDir, 'missing.json');
     setGraphPath(planningDir, abs);
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, false);
     assert.strictEqual(result.graph_path, abs);
   });
@@ -285,13 +286,13 @@ describe('graphify graph_path override — status', () => {
     const def = path.join(planningDir, 'graphs', 'graph.json');
     fs.writeFileSync(def, JSON.stringify(SAMPLE_GRAPH), 'utf8');
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, true);
     assert.strictEqual(result.graph_path, def);
   });
 
   test('unset + missing → graph_path is the default path', () => {
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, false);
     assert.strictEqual(result.graph_path, path.join(planningDir, 'graphs', 'graph.json'));
   });
@@ -306,7 +307,7 @@ describe('graphify graph_path override — status', () => {
     fs.mkdirSync(path.dirname(def), { recursive: true });
     fs.writeFileSync(def, '{not valid json', 'utf8');
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, undefined);
     assert.ok(result.error, 'must report the parse failure');
     assert.strictEqual(result.graph_path, def);

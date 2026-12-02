@@ -28,7 +28,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { HOOK_ON_CRASH, allow, crash } = require('./lib/hook-exit.js');
-const { readConfigFileBounded } = require('./lib/config-read.js');
+const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
 
 // This hook only injects an advisory context-usage warning; it never blocks
 // the tool call it rides in on. A crash here (e.g. a malformed bridge file)
@@ -342,7 +342,7 @@ const handleStdinEnd = () => {
     const cwd = data.cwd || process.cwd();
     let thresholds = { warning: WARNING_THRESHOLD, critical: CRITICAL_THRESHOLD };
     try {
-      const configPath = path.join(cwd, '.planning', 'config.json');
+      const configPath = projectConfigPath(cwd);
       const config = JSON.parse(readConfigFileBounded(configPath, { required: true }));
       if (config.hooks?.context_warnings === false) {
         allow(undefined);
@@ -499,9 +499,13 @@ const handleStdinEnd = () => {
         // Kilo, etc. without hardcoding ~/.claude/.
         const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
         const stoppedAt = criticalStoppedAt(usedPct);
+        // #6797 (ADR-4962): attribute the breadcrumb to the session that ran out of context, so a second session on
+        // this .planning/ is not read as the one that did. argv, never a shell: the id is data. A dash-led id would be
+        // read as a flag by the CLI's argument parser and lose the breadcrumb, so it is not passed.
+        const sessionArgs = String(sessionId).startsWith('-') ? [] : ['--session', sessionId];
         spawn(
           process.execPath,
-          [gsdTools, 'state', 'record-session', '--stopped-at', stoppedAt],
+          [gsdTools, 'state', 'record-session', '--stopped-at', stoppedAt, ...sessionArgs],
           { cwd, detached: true, stdio: 'ignore', windowsHide: true }
         ).unref();
         warnData.criticalRecorded = true;

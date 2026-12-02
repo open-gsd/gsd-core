@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execTool, execGit, platformWriteSync } from './shell-command-projection.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
@@ -609,7 +610,12 @@ function graphifyQuery(cwd: string, term: string, options: { budget?: number | n
  * graph, no git, or unreachable commit), distinct from false ("known
  * fresh").
  */
-function graphifyStatus(cwd: string): unknown {
+function graphifyStatus(ctx: ProjectContext): unknown {
+  requireProjectContext(ctx, 'graphifyStatus');
+  // #6879 (ADR-4908 §3): the graph and `.planning` belong to the project root; the HEAD the graph is
+  // compared against belongs to the checkout the process runs in.
+  const cwd = ctx.projectRoot;
+  const gitCwd = ctx.worktreeRoot;
   const planningDir = path.join(cwd, '.planning');
   if (!isCapabilityActive('graphify', cwd)) return disabledResponse();
 
@@ -636,11 +642,11 @@ function graphifyStatus(cwd: string): unknown {
   const builtAtCommit = graph.built_at_commit;
   const rawBuilt = (typeof builtAtCommit === 'string' ? builtAtCommit : '').trim();
   const builtAt = COMMIT_HASH_RE.test(rawBuilt) ? rawBuilt : null;
-  const head = readGitHead(cwd);
+  const head = readGitHead(gitCwd);
   let commitsBehind: number | null = null;
   let commitStale: boolean | null = null;
   if (builtAt && head) {
-    commitsBehind = countCommitsBetween(cwd, builtAt, head);
+    commitsBehind = countCommitsBetween(gitCwd, builtAt, head);
     if (commitsBehind !== null) commitStale = commitsBehind > 0;
   }
 

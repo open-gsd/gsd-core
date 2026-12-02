@@ -12,6 +12,7 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { BUILD_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const {
   graphifyStatus,
@@ -25,6 +26,7 @@ const {
   commitEmpty,
   SAMPLE_NODES_MINIMAL,
 } = require('./helpers/graphify.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── staleness describe ──────────────────────────────────────────────────────
 
@@ -50,7 +52,7 @@ describe('staleness', () => {
       const head = gitHead(tmpDir);
       writeGraphJson(planningDir, { nodes: SAMPLE_NODES_MINIMAL, edges: [], built_at_commit: head });
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       assert.equal(result.built_at_commit, head.slice(0, 7),
         'short hash from graph.built_at_commit');
@@ -67,7 +69,7 @@ describe('staleness', () => {
       for (let i = 0; i < 5; i += 1) commitEmpty(tmpDir, `c${i}`);
       writeGraphJson(planningDir, { nodes: SAMPLE_NODES_MINIMAL, edges: [], built_at_commit: built });
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       assert.equal(result.commits_behind, 5);
       assert.equal(result.commit_stale, true);
@@ -80,7 +82,7 @@ describe('staleness', () => {
       // No built_at_commit on the graph -- GSD must not fabricate one.
       writeGraphJson(planningDir, { nodes: SAMPLE_NODES_MINIMAL, edges: [] });
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       assert.equal(result.built_at_commit, null);
       assert.equal(result.commits_behind, null);
@@ -97,7 +99,7 @@ describe('staleness', () => {
       const ghostHash = '0000000000000000000000000000000000000001';
       writeGraphJson(planningDir, { nodes: SAMPLE_NODES_MINIMAL, edges: [], built_at_commit: ghostHash });
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       assert.equal(result.built_at_commit, ghostHash.slice(0, 7),
         'echoes the field even if unreachable -- caller can decide what to do');
@@ -114,7 +116,7 @@ describe('staleness', () => {
       const malicious = '--upload-pack=evil';
       writeGraphJson(planningDir, { nodes: SAMPLE_NODES_MINIMAL, edges: [], built_at_commit: malicious });
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       assert.equal(result.built_at_commit, null,
         'malformed value is rejected, not echoed');
@@ -139,7 +141,7 @@ describe('staleness', () => {
       const built = 'abcdef1234567890abcdef1234567890abcdef12';
       writeGraphJson(planningDir, { nodes: SAMPLE_NODES_MINIMAL, edges: [], built_at_commit: built });
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       assert.equal(result.built_at_commit, built.slice(0, 7),
         'graph field is echoed even without a local repo');
@@ -169,7 +171,7 @@ describe('staleness', () => {
     afterEach(() => cleanup(tmpDir));
 
     test('existing fields are unchanged when commit-staleness fields are added', () => {
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
 
       // Existing contract — must not regress.
       assert.equal(result.exists, true);
@@ -185,7 +187,7 @@ describe('staleness', () => {
     test('disabled response is unchanged (commit-staleness fields not added)', () => {
       const tmp2 = createTempProject();
       try {
-        const result = graphifyStatus(tmp2);
+        const result = graphifyStatus(stubProjectContext(tmp2));
         assert.equal(result.disabled, true,
           'disabled path returns the existing shape, no commit fields');
         assert.equal(result.built_at_commit, undefined,
@@ -729,11 +731,7 @@ function runBlock(block) {
   const r = runHook('-c', [block], {
     interpreter: 'bash',
     cwd: sandbox,
-    env: {
-      ...process.env,
-      PATH: fakeBin + ':' + process.env.PATH,
-      HOME: fakeHome,
-    },
+    env: isolatedEnv({ home: fakeHome, path: fakeBin + ':' + process.env.PATH }),
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
   });
   return toLegacyResult(r);

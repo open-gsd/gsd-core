@@ -41,7 +41,7 @@ const { routeHubCommandFamily } = cjsCommandRouterAdapter;
 
 interface GraphifyModule {
   graphifyQuery(cwd: string, term: string, opts: { budget: number | null }): unknown;
-  graphifyStatus(cwd: string): unknown;
+  graphifyStatus(ctx: unknown): unknown;
   graphifyDiff(cwd: string): unknown;
   graphifyBuild(cwd: string): unknown;
   writeSnapshot(cwd: string): unknown;
@@ -52,13 +52,15 @@ interface RouteGraphifyCommandOptions {
   cwd: string;
   raw: boolean;
   error: (message: string, reason?: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
   /** Test seam: inject a mock graphify module. Defaults to the real module. */
   _graphify?: GraphifyModule;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeGraphifyCommand({ args, cwd, raw, error, _graphify }: RouteGraphifyCommandOptions): void {
+function routeGraphifyCommand({ args, cwd, raw, error, ctx, _graphify }: RouteGraphifyCommandOptions): void {
   const g: GraphifyModule = _graphify ?? graphify;
 
   // Phase 2 (#1646): routes through the Command Routing Hub per ADR-959 §III(B)
@@ -95,7 +97,7 @@ function routeGraphifyCommand({ args, cwd, raw, error, _graphify }: RouteGraphif
         }
         output(g.graphifyQuery(cwd, term, { budget }), raw);
       },
-      status: () => output(g.graphifyStatus(cwd), raw),
+      status: () => output(g.graphifyStatus(ctx), raw),
       diff: () => output(g.graphifyDiff(cwd), raw),
       build: () => {
         if (args[2] === 'snapshot') {
