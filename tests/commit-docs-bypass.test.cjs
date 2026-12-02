@@ -29,6 +29,7 @@ const fc = require('fast-check');
 const {
   hasReachingGitAdd, scanText, scanRepo, SCAN_ROOTS,
 } = require('./helpers/planning-add-guard.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -902,7 +903,7 @@ function runConfigSetExpectError(tmpDir, keyPath, value) {
   try {
     capturedStderr = captureFdSync(2, () => {
       try {
-        configCli.cmdConfigSet(tmpDir, keyPath, value, true);
+        configCli.cmdConfigSet(stubProjectContext(tmpDir), keyPath, value, true);
         assert.fail('expected cmdConfigSet to throw ExitError');
       } catch (inner) {
         if (!(inner instanceof ExitError)) throw inner;
@@ -932,14 +933,14 @@ describe('#3587 per-phase commit_docs override', () => {
   // ── A: registration — the key must actually exist ──────────────────────
   describe('A: registration', () => {
     test('A1: perPhaseKeyRoundTripsThroughCli — config-set phase_commit_docs.03 true persists to config.json', () => {
-      captureFdWrite(1, () => configCli.cmdConfigSet(tmpDir, 'phase_commit_docs.03', 'true', true));
+      captureFdWrite(1, () => configCli.cmdConfigSet(stubProjectContext(tmpDir), 'phase_commit_docs.03', 'true', true));
       const onDisk = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf-8'));
       assert.deepStrictEqual(onDisk.phase_commit_docs, { '03': true });
     });
 
     test('A2: perPhaseKeyReadsBack — config-get phase_commit_docs.03 returns the value', () => {
       writeConfig(tmpDir, { phase_commit_docs: { '03': true } });
-      const out = captureFdWrite(1, () => configCli.cmdConfigGet(tmpDir, 'phase_commit_docs.03', true, undefined));
+      const out = captureFdWrite(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), 'phase_commit_docs.03', true, undefined));
       assert.strictEqual(out.trim(), 'true');
     });
 
@@ -1341,7 +1342,7 @@ describe('#3587 per-phase commit_docs override', () => {
     });
 
     function configGet(keyPath, defaultValue) {
-      return captureFdSync(1, () => configCli.cmdConfigGet(tmpDir, keyPath, true, defaultValue)).trim();
+      return captureFdSync(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), keyPath, true, defaultValue)).trim();
     }
 
     function gitignorePlanning() {
@@ -1573,7 +1574,7 @@ describe('#3587 per-phase commit_docs override', () => {
     test('without --raw, both keys print the resolved value as JSON', () => {
       writeConfig(tmpDir, { planning: { commit_docs: false } });
       for (const key of ['commit_docs', 'planning.commit_docs']) {
-        const out = captureFdSync(1, () => configCli.cmdConfigGet(tmpDir, key, false, undefined));
+        const out = captureFdSync(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), key, false, undefined));
         assert.strictEqual(JSON.parse(out), false, key);
       }
     });

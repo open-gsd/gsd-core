@@ -1037,3 +1037,46 @@ describe('project-context CLI: workspace and verb', () => {
     }
   });
 }
+
+// ─── #6897 (Phase 2c-2 of #6044): the workstream, config, quick-batch, audit and learnings write verbs take the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const config = require(path.join(libDir, 'config.cjs'));
+  const workstream = require(path.join(libDir, 'workstream.cjs'));
+  const audit = require(path.join(libDir, 'audit.cjs'));
+  const quickBatch = require(path.join(libDir, 'quick-batch.cjs'));
+  const learnings = require(path.join(libDir, 'learnings.cjs'));
+
+  const CONFIG_VERBS = [
+    'cmdConfigNewProject', 'cmdConfigEnsureSection', 'cmdConfigSet', 'cmdConfigGet', 'cmdConfigSetModelProfile',
+    'cmdConfigPath', 'cmdMigrateConfig',
+  ];
+  const WORKSTREAM_VERBS = [
+    'cmdWorkstreamCreate', 'cmdWorkstreamList', 'cmdWorkstreamStatus', 'cmdWorkstreamComplete', 'cmdWorkstreamSet',
+    'cmdWorkstreamGet', 'cmdWorkstreamProgress',
+  ];
+  const STRING_ROOT_VERBS = [
+    ...CONFIG_VERBS.map((v) => [v, config]),
+    ...WORKSTREAM_VERBS.map((v) => [v, workstream]),
+    ['auditOpenArtifacts', audit],
+    ['cmdAuditAcknowledge', audit],
+    ['createBatch', quickBatch],
+    ['updateBatchItems', quickBatch],
+    ['resumeBatch', quickBatch],
+    ['completeQuickItem', quickBatch],
+    ['cmdLearningsCopy', learnings],
+  ];
+
+  describe('#6897 the workstream, config, quick-batch, audit and learnings write verbs take a ProjectContext, not a string root', () => {
+    for (const [verb, mod] of STRING_ROOT_VERBS) {
+      test(`${verb} rejects a string root with a TypeError naming the verb`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[verb](dir),
+          (err) => err instanceof TypeError && err.message.includes(verb),
+        );
+      });
+    }
+  });
+}
