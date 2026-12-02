@@ -11,7 +11,7 @@
  * reason `predicate_blocked` and details.exitCode 3. G22 and G22b of milestone-archive.test.cjs pin that no hidden command runs.
  */
 
-const { describe, test, before, after } = require('node:test');
+const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,31 +28,28 @@ describe('ship:pre command gate treats the phase directory name as data (#5482)'
   let tmpDir;
   let home;
 
-  before(() => {
+  beforeEach(() => {
     tmpDir = createTempProject();
     home = createTempDir('gsd-5482-prop-home-');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap v1.0 MVP\n\n### Phase 1: Foundation\n**Goal:** Setup\n');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n\n**Status:** In progress\n');
     writeGateCap(home, { command: 'test ! -f "${GSD_PHASE_DIR}/OPEN_WORK" || exit 3' });
   });
-  after(() => { cleanup(tmpDir); cleanup(home); });
+  afterEach(() => { cleanup(tmpDir); cleanup(home); });
 
   // The would_refuse entry for phase 01 of a phase dir named `name`; mkdirSync throws when the file system cannot hold the name.
   function entryFor(name) {
     const dir = path.join(tmpDir, '.planning', 'phases', name);
     fs.mkdirSync(dir);
-    try {
-      fs.writeFileSync(path.join(dir, 'OPEN_WORK'), '');
-      const r = runGsdTools('milestone complete v1.0 --name MVP --dry-run', tmpDir, isolatedEnv({ home }));
-      assert.equal(r.success, true, r.error);
-      const out = JSON.parse(r.output);
-      assert.ok(Array.isArray(out.would_refuse), `dry-run JSON lacks would_refuse: ${r.output}`);
-      const entry = out.would_refuse.find((b) => b.phase === '01');
-      assert.ok(entry, `phase 01 must be gated: ${r.output}`);
-      return entry;
-    } finally {
-      cleanup(dir);
-    }
+    fs.writeFileSync(path.join(dir, 'OPEN_WORK'), '');
+    const r = runGsdTools('milestone complete v1.0 --name MVP --dry-run', tmpDir, isolatedEnv({ home }));
+    assert.equal(r.success, true, r.error);
+    const out = JSON.parse(r.output);
+    assert.ok(Array.isArray(out.would_refuse), `dry-run JSON lacks would_refuse: ${r.output}`);
+    const entry = out.would_refuse.find((b) => b.phase === '01');
+    assert.ok(entry, `phase 01 must be gated: ${r.output}`);
+    cleanup(dir); // a failed assertion above leaves the dir for afterEach, which removes the whole project
+    return entry;
   }
 
   test('property: any phase directory name is data, so the gate runs on it', () => {
