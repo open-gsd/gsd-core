@@ -473,7 +473,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       if (want.code) {
         assert.equal(spy.mock.callCount(), 0);
         assert.equal(typeof r.failure.message, 'string');
-        assert.doesNotMatch(r.failure.message, /\n\s+at /);
+        assert.deepEqual(Object.keys(r.failure).sort(), ['code', 'message']);
       }
     });
   }
