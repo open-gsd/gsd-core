@@ -141,17 +141,18 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     assert.strictEqual(calls.length, 0, 'graphifyQuery must NOT be called');
   });
 
-  test('status → calls graphifyStatus(cwd)', () => {
+  test('status → calls graphifyStatus(ctx), the resolved ProjectContext the router was handed (#6879)', () => {
     const { calls, mock } = makeGraphifyMock();
     const errFn = makeErrorRecorder();
+    const ctx = { projectRoot: CWD, worktreeRoot: CWD };
     routeGraphifyCommand({
       args: ['graphify', 'status'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      cwd: CWD, raw: RAW, error: errFn, ctx, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0);
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(calls[0]._mock, 'graphifyStatus');
-    assert.deepStrictEqual(calls[0].args, [CWD]);
+    assert.deepStrictEqual(calls[0].args, [ctx]);
   });
 
   test('diff → calls graphifyDiff(cwd)', () => {

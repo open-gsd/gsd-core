@@ -12,6 +12,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { sliceCurrentPositionSection } = require('../gsd-core/bin/lib/state-transition.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function writeStateMd(tmpDir, content) {
   fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
@@ -527,7 +528,7 @@ describe('#5831: state prune never loses entries', () => {
   }
 
   function prune(keepRecent) {
-    stateLib.cmdStatePrune(tmpDir, { keepRecent: String(keepRecent), dryRun: false, silent: true }, true);
+    stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: String(keepRecent), dryRun: false, silent: true }, true);
   }
 
   /**
@@ -1183,7 +1184,7 @@ describe('#5831: state prune never loses entries', () => {
     const stateBefore = fs.readFileSync(statePath);
     const archiveBefore = fs.readFileSync(archivePath);
     const writes = captureArchiveWrites();
-    const preview = stateLib.cmdStatePrune(tmpDir, { keepRecent: '5', dryRun: true, silent: true }, true); // cutoff 3
+    const preview = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '5', dryRun: true, silent: true }, true); // cutoff 3
 
     assert.strictEqual(preview.dry_run, true);
     assert.strictEqual(preview.cutoff_phase, 5, 'the interrupted run\'s cutoff is reported');
@@ -1193,7 +1194,7 @@ describe('#5831: state prune never loses entries', () => {
     assert.deepStrictEqual(fs.readFileSync(statePath), stateBefore, 'STATE.md is untouched');
     assert.deepStrictEqual(fs.readFileSync(archivePath), archiveBefore, 'the archive is untouched');
 
-    const real = stateLib.cmdStatePrune(tmpDir, { keepRecent: '5', dryRun: false, silent: true }, true);
+    const real = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '5', dryRun: false, silent: true }, true);
     assert.strictEqual(real.total_archived, preview.total_would_archive, 'the real run reports the number the preview gave');
     assert.strictEqual(real.cutoff_phase, preview.cutoff_phase);
     assert.strictEqual(writes.length, 0, 'the real run writes no second block');
@@ -1205,13 +1206,13 @@ describe('#5831: state prune never loses entries', () => {
     writeStateMd(tmpDir, stateLines(8, [...OLD_ENTRIES, PHASE5, PHASE7]));
     const stateBefore = fs.readFileSync(statePath);
     const archiveBefore = fs.readFileSync(archivePath);
-    const preview = stateLib.cmdStatePrune(tmpDir, { keepRecent: '5', dryRun: true, silent: true }, true); // cutoff 3
+    const preview = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '5', dryRun: true, silent: true }, true); // cutoff 3
 
     assert.strictEqual(preview.cutoff_phase, 3, 'the block is not adopted');
     assert.strictEqual(preview.total_would_archive, 2, 'phases 1 and 2');
     assert.deepStrictEqual(fs.readFileSync(statePath), stateBefore);
     assert.deepStrictEqual(fs.readFileSync(archivePath), archiveBefore);
-    const real = stateLib.cmdStatePrune(tmpDir, { keepRecent: '5', dryRun: false, silent: true }, true);
+    const real = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '5', dryRun: false, silent: true }, true);
     assert.strictEqual(real.total_archived, preview.total_would_archive);
     assert.strictEqual(real.cutoff_phase, 3);
   });
@@ -1234,7 +1235,7 @@ describe('#5831: state prune never loses entries', () => {
     test('N equal to the current phase is adopted when the prune at N equals the block', () => {
       fs.writeFileSync(archivePath, blockArchive(8, [...OLD_ENTRIES, PHASE7]));
       const writes = captureArchiveWrites();
-      const out = stateLib.cmdStatePrune(tmpDir, { keepRecent: '3', dryRun: false, silent: true }, true); // cutoff 5
+      const out = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '3', dryRun: false, silent: true }, true); // cutoff 5
 
       assert.strictEqual(writes.length, 0, 'the block already holds everything');
       assert.strictEqual(out.cutoff_phase, 8, 'N is adopted');
@@ -1244,7 +1245,7 @@ describe('#5831: state prune never loses entries', () => {
     test('N one past the current phase is not adopted', () => {
       fs.writeFileSync(archivePath, blockArchive(9, [...OLD_ENTRIES, PHASE7]));
       const writes = captureArchiveWrites();
-      const out = stateLib.cmdStatePrune(tmpDir, { keepRecent: '3', dryRun: false, silent: true }, true); // cutoff 5
+      const out = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: '3', dryRun: false, silent: true }, true); // cutoff 5
 
       assert.strictEqual(out.cutoff_phase, 5, 'this run\'s own cutoff');
       assert.strictEqual(writes.length, 1);

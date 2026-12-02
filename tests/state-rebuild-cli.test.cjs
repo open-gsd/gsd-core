@@ -25,6 +25,7 @@ const stateMod = require('../gsd-core/bin/lib/state.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
 const { parseMarkdownTable } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { collectSection } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
@@ -370,7 +371,7 @@ describe('#3057 B1: cmdStateRebuild (production adapter) surfaces a real phase-i
         return originalReaddirSync(p, ...rest);
       },
     }, () => captureStdout(() => {
-      stateMod.cmdStateRebuild(cwd, { dryRun: true }, false);
+      stateMod.cmdStateRebuild(stubProjectContext(cwd), { dryRun: true }, false);
     }));
 
     const parsed = JSON.parse(stdout);
@@ -397,7 +398,7 @@ describe('#3057 B1: cmdStateRebuild (production adapter) surfaces a real phase-i
     t.after(() => cleanup(cwd));
 
     const stdout = captureStdout(() => {
-      stateMod.cmdStateRebuild(cwd, { dryRun: true }, false);
+      stateMod.cmdStateRebuild(stubProjectContext(cwd), { dryRun: true }, false);
     });
 
     const parsed = JSON.parse(stdout);

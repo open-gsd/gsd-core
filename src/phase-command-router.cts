@@ -33,22 +33,22 @@ const { resolveDispatchLogger } = observabilityLogger;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface PhaseHandlers {
-  cmdPhaseMvpMode: (cwd: string, args: string[], raw: boolean) => void;
-  cmdPhaseTddApplicable: (cwd: string, args: string[], raw: boolean) => void;
-  cmdPhaseNextDecimal: (cwd: string, arg: string | undefined, raw: boolean) => void;
-  cmdPhaseAdd: (cwd: string, desc: string, raw: boolean, customId: string | null) => void;
-  cmdPhaseAddBatch: (cwd: string, descriptions: string[], raw: boolean) => void;
+  cmdPhaseMvpMode: (ctx: unknown, args: string[], raw: boolean) => void;
+  cmdPhaseTddApplicable: (ctx: unknown, args: string[], raw: boolean) => void;
+  cmdPhaseNextDecimal: (ctx: unknown, arg: string | undefined, raw: boolean) => void;
+  cmdPhaseAdd: (ctx: unknown, desc: string, raw: boolean, customId: string | null) => void;
+  cmdPhaseAddBatch: (ctx: unknown, descriptions: string[], raw: boolean) => void;
   cmdPhaseInsert: (
-    cwd: string,
+    ctx: unknown,
     pos: string | undefined,
     desc: string,
     raw: boolean,
     allocation?: 'nested' | 'sibling',
   ) => void;
-  cmdPhaseRemove: (cwd: string, phaseNum: string, opts: { force: boolean }, raw: boolean) => void;
-  cmdPhaseComplete: (cwd: string, phaseNum: string | undefined, raw: boolean) => void;
-  cmdPhaseUatPassed: (cwd: string, phaseNum: string | undefined, raw: boolean, opts?: { policy?: { requireVerification?: boolean; uatOnly?: boolean } }) => void;
-  cmdPhaseListPlans: (cwd: string, phaseNum: string | undefined, raw: boolean) => void;
+  cmdPhaseRemove: (ctx: unknown, phaseNum: string, opts: { force: boolean }, raw: boolean) => void;
+  cmdPhaseComplete: (ctx: unknown, phaseNum: string | undefined, raw: boolean) => void;
+  cmdPhaseUatPassed: (ctx: unknown, phaseNum: string | undefined, raw: boolean, opts?: { policy?: { requireVerification?: boolean; uatOnly?: boolean } }) => void;
+  cmdPhaseListPlans: (ctx: unknown, phaseNum: string | undefined, raw: boolean) => void;
 }
 
 interface RoutePhaseCommandOptions {
@@ -57,11 +57,13 @@ interface RoutePhaseCommandOptions {
   cwd: string;
   raw: boolean;
   error: (message: string, reason?: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOptions): void {
+function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseCommandOptions): void {
   // ── Unsupported subcommands ─────────────────────────────────────────────────
   // Resolved before dispatch so the error message stays deterministic.
   const UNSUPPORTED: Record<string, string> = {
@@ -92,7 +94,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
   // Dispatch it early to preserve pre-migration observable behaviour (correct
   // exit code, correct JSON error reason code, correct ROADMAP scan).
   if (subcommand === 'mvp-mode') {
-    phase.cmdPhaseMvpMode(cwd, args.slice(2), raw);
+    phase.cmdPhaseMvpMode(ctx, args.slice(2), raw);
     return;
   }
 
@@ -100,7 +102,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
   // immediately above — a precedence cascade over plan/task/config sources
   // with its own typed JSON result, not routed through the SDK query layer.
   if (subcommand === 'tdd-applicable') {
-    phase.cmdPhaseTddApplicable(cwd, args.slice(2), raw);
+    phase.cmdPhaseTddApplicable(ctx, args.slice(2), raw);
     return;
   }
 
@@ -109,7 +111,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
   const cjsRegistry = {
     phase: {
       'next-decimal': (_ctx: Record<string, unknown>): { ok: true; data: null } => {
-        phase.cmdPhaseNextDecimal(cwd, args[2], raw);
+        phase.cmdPhaseNextDecimal(ctx, args[2], raw);
         return { ok: true as const, data: null };
       },
       add: (_ctx: Record<string, unknown>) => {
@@ -133,7 +135,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
             descArgs.push(token);
           }
         }
-        phase.cmdPhaseAdd(cwd, descArgs.join(' '), raw, customId);
+        phase.cmdPhaseAdd(ctx, descArgs.join(' '), raw, customId);
         return { ok: true as const, data: null };
       },
       'add-batch': (_ctx: Record<string, unknown>) => {
@@ -155,7 +157,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
         } else {
           descriptions = args.slice(2).filter(a => a !== '--raw');
         }
-        phase.cmdPhaseAddBatch(cwd, descriptions, raw);
+        phase.cmdPhaseAddBatch(ctx, descriptions, raw);
         return { ok: true as const, data: null };
       },
       insert: (_ctx: Record<string, unknown>) => {
@@ -169,7 +171,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
         const sibling = args.includes('--sibling');
         const insertArgs = args.slice(2).filter(token => token !== '--sibling');
         phase.cmdPhaseInsert(
-          cwd,
+          ctx,
           insertArgs[0],
           insertArgs.slice(1).join(' '),
           raw,
@@ -194,7 +196,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
         if (positional.length !== 1) {
           return makeInvalidArgs('<phase-number>', 'phase remove accepts exactly one phase number');
         }
-        phase.cmdPhaseRemove(cwd, positional[0], { force: forceFlag }, raw);
+        phase.cmdPhaseRemove(ctx, positional[0], { force: forceFlag }, raw);
         return { ok: true as const, data: null };
       },
       complete: (_ctx: Record<string, unknown>): { ok: true; data: null } => {
@@ -219,7 +221,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
         }
         if (!phaseNum)
           return makeInvalidArgs('--phase', 'phase number required (positional or --phase N)') as never;
-        phase.cmdPhaseComplete(cwd, phaseNum, raw);
+        phase.cmdPhaseComplete(ctx, phaseNum, raw);
         return { ok: true as const, data: null };
       },
       'uat-passed': (_ctx: Record<string, unknown>): { ok: true; data: null } => {
@@ -246,7 +248,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
             '--uat-only and --require-verification are mutually exclusive',
           ) as never;
         }
-        phase.cmdPhaseUatPassed(cwd, positional[0], raw, { policy: { requireVerification, uatOnly } });
+        phase.cmdPhaseUatPassed(ctx, positional[0], raw, { policy: { requireVerification, uatOnly } });
         return { ok: true as const, data: null };
       },
       // #1437 — list plan files for a phase
@@ -270,7 +272,7 @@ function routePhaseCommand({ phase, args, cwd, raw, error }: RoutePhaseCommandOp
         }
         if (!phaseNum)
           return makeInvalidArgs('--phase', 'phase number required (positional or --phase N)') as never;
-        phase.cmdPhaseListPlans(cwd, phaseNum, raw);
+        phase.cmdPhaseListPlans(ctx, phaseNum, raw);
         return { ok: true as const, data: null };
       },
     },

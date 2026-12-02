@@ -31,7 +31,7 @@ import { classifyContextUtilization, STATES } from './context-utilization.cjs';
 
 interface VerifyModule {
   cmdValidateConsistency(cwd: string, raw: boolean): void;
-  cmdValidateHealth(cwd: string, opts: { repair: boolean; backfill: boolean }, raw: boolean): void;
+  cmdValidateHealth(ctx: unknown, opts: { repair: boolean; backfill: boolean }, raw: boolean): void;
   cmdValidateAgents(cwd: string, raw: boolean): void;
 }
 
@@ -42,11 +42,13 @@ interface RouteValidateCommandOptions {
   raw: boolean;
   output: (result: unknown, raw: boolean, rawValue?: unknown) => void;
   error: (message: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error }: RouteValidateCommandOptions): void {
+function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error, ctx }: RouteValidateCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: VALIDATE_SUBCOMMANDS,
@@ -60,7 +62,7 @@ function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error 
       health: () => {
         const repairFlag = args.includes('--repair');
         const backfillFlag = args.includes('--backfill');
-        verify.cmdValidateHealth(cwd, { repair: repairFlag, backfill: backfillFlag }, raw);
+        verify.cmdValidateHealth(ctx, { repair: repairFlag, backfill: backfillFlag }, raw);
       },
       agents: () => verify.cmdValidateAgents(cwd, raw),
       // context: CJS-only — complex inline logic using classifyContextUtilization

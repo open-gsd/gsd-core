@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // gsd-tools.cjs is hand-authored (committed, not generated) — safe to require.
 const {
@@ -55,6 +56,7 @@ describe('dispatchHostCommand: unit', async () => {
       command: 'state',
       args: ['state'],
       cwd: CWD,
+      ctx: stubProjectContext(CWD),
       raw: RAW,
       error: errFn,
     });
@@ -78,6 +80,7 @@ describe('dispatchHostCommand: unit', async () => {
         command: cmd,
         args: [cmd],
         cwd: CWD,
+        ctx: stubProjectContext(CWD),
         raw: RAW,
         error: errFn,
       });

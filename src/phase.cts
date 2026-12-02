@@ -19,6 +19,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { execFileSync } from 'node:child_process';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
@@ -377,7 +378,9 @@ function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): vo
   }
 }
 
-function cmdPhaseNextDecimal(cwd: string, basePhase: string, raw: boolean): void {
+function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseNextDecimal');
+  const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningDir(cwd), 'phases');
   const lookup = resolvePhaseDirectoryLookup(cwd, basePhase);
   const normalized = lookup.normalized;
@@ -515,7 +518,9 @@ function getRoadmapModeForPhase(cwd: string, phaseNum: string): string | null {
   return null;
 }
 
-function cmdPhaseMvpMode(cwd: string, args: string[], raw: boolean): void {
+function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseMvpMode');
+  const cwd = ctx.projectRoot;
   const phaseNum = args[0];
   if (!phaseNum) {
     error('Usage: phase.mvp-mode <phase-number> [--cli-flag]', ERROR_REASON.USAGE);
@@ -560,7 +565,9 @@ function cmdPhaseMvpMode(cwd: string, args: string[], raw: boolean): void {
  * the project-wide `workflow.tdd_mode` config default. Mirrors
  * `cmdPhaseMvpMode`'s precedence-cascade shape immediately above.
  */
-function cmdPhaseTddApplicable(cwd: string, args: string[], raw: boolean): void {
+function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseTddApplicable');
+  const cwd = ctx.projectRoot;
   const planPath = args[0];
   if (!planPath) {
     error('Usage: phase.tdd-applicable <plan-file> [--cli-flag]', ERROR_REASON.USAGE);
@@ -824,12 +831,12 @@ function normalizeDependencyToken(token: unknown): string {
 
 function resolveDependencyId(
   dep: string,
-  planMap: Map<string, RawPlan>,
+  planMap: Map<string, { id: string }>,
   canonicalToId: Map<string, string>,
   shortFormToId?: Map<string, string>,
 ): string | null {
   const lower = normalizeDependencyToken(dep);
-  if (planMap.has(lower)) return (planMap.get(lower) as RawPlan).id;
+  if (planMap.has(lower)) return (planMap.get(lower) as { id: string }).id;
   if (canonicalToId.has(lower)) return canonicalToId.get(lower) as string;
   return shortFormToId?.get(lower) ?? null;
 }
@@ -862,7 +869,7 @@ function resolveDependencyId(
 // this REAL implementation rather than a hand-rolled copy that could
 // silently disagree with it after a future change here (CLAUDE.md's
 // generative-fix-divergence rule).
-function buildShortFormToId(rawPlans: RawPlan[]): Map<string, string> {
+function buildShortFormToId(rawPlans: ReadonlyArray<{ id: string }>): Map<string, string> {
   const shortFormToId = new Map<string, string>();
   for (const p of rawPlans) {
     const canonical = extractCanonicalPlanId(p.id);
@@ -2142,7 +2149,9 @@ function assertBracketAddWindowLocated(
   );
 }
 
-function cmdPhaseAdd(cwd: string, description: string, raw: boolean, customId?: string): void {
+function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, customId?: string): void {
+  requireProjectContext(ctx, 'cmdPhaseAdd');
+  const cwd = ctx.projectRoot;
   if (!description) {
     error('description required for phase add');
   }
@@ -2261,7 +2270,9 @@ function cmdPhaseAdd(cwd: string, description: string, raw: boolean, customId?: 
   publishStateContract(cwd);
 }
 
-function cmdPhaseAddBatch(cwd: string, descriptions: string[], raw: boolean): void {
+function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseAddBatch');
+  const cwd = ctx.projectRoot;
   if (!Array.isArray(descriptions) || descriptions.length === 0) {
     error('descriptions array required for phase add-batch');
   }
@@ -2715,12 +2726,14 @@ function otherMilestonePhaseMessage(rawContent: string, foundAt: number, cwd: st
 }
 
 function cmdPhaseInsert(
-  cwd: string,
+  ctx: ProjectContext,
   afterPhase: string,
   description: string,
   raw: boolean,
   allocation: 'nested' | 'sibling' = 'nested',
 ): void {
+  requireProjectContext(ctx, 'cmdPhaseInsert');
+  const cwd = ctx.projectRoot;
   if (!afterPhase || !description) {
     error('after-phase and description required for phase insert');
   }
@@ -5316,11 +5329,13 @@ function stateCurrentPhaseAffectedByBracketRemoval(
 }
 
 function cmdPhaseRemove(
-  cwd: string,
+  ctx: ProjectContext,
   targetPhase: string,
   options: PhaseRemoveOptions,
   raw: boolean,
 ): void {
+  requireProjectContext(ctx, 'cmdPhaseRemove');
+  const cwd = ctx.projectRoot;
   if (!targetPhase) error('phase number required for phase remove');
 
   const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
@@ -6733,7 +6748,9 @@ function auditArtifactWarnings(cwd: string, phaseFullDir: string): string[] {
   return out;
 }
 
-function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
+function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseComplete');
+  const cwd = ctx.projectRoot;
   const directoryContext = phaseDirectoryOptions(cwd);
   if (!phaseNum) {
     error('phase number required for phase complete');
@@ -7037,6 +7054,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
     // of here; withPlanningLock releases the lock on the way out and the CLI
     // seam reports `verification_status_invalid`.
     const verificationStatus = readVerificationStatus(phaseFullDir, {
+      ctx: resolveProjectContext(cwd),
       runtime: resolveRuntime(cwd),
       convention: resolvePhaseIdConvention(cwd),
     });
@@ -8250,7 +8268,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
       // Non-hoisted: load-order matters (stateMod must be fully resolved first).
       const { cmdStatePrune } = stateMod;
       try {
-        const pruneResult = cmdStatePrune(cwd, { keepRecent: '3', dryRun: false, silent: true }, true);
+        const pruneResult = cmdStatePrune(ctx, { keepRecent: '3', dryRun: false, silent: true }, true);
         // Only a prune that moved entries counts: a no-op prune leaves auto_pruned false.
         autoPruned = pruneResult.pruned === true;
       } catch (err) {
@@ -8299,11 +8317,13 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
 }
 
 function cmdPhaseUatPassed(
-  cwd: string,
+  ctx: ProjectContext,
   phaseNum: string | undefined,
   raw: boolean,
   opts: { policy?: { requireVerification?: boolean; uatOnly?: boolean } } = {},
 ): void {
+  requireProjectContext(ctx, 'cmdPhaseUatPassed');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) {
     error('phase number required for phase uat-passed');
   }
@@ -8330,7 +8350,9 @@ function cmdPhaseUatPassed(
 import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans, isCanonicalPlanFile } = planScanMod;
 
-function cmdPhaseListPlans(cwd: string, phaseNum: string | undefined, raw: boolean): void {
+function cmdPhaseListPlans(ctx: ProjectContext, phaseNum: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseListPlans');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) {
     error('phase number required for phase list-plans');
   }
@@ -8382,6 +8404,10 @@ export = {
   computeDependencyLevels,
   buildShortFormToId,
   normalizeDependencyToken,
+  // #5823: `planning inspect` resolves depends_on edges for its additive
+  // halted/blocked_by fields through this same resolver, so the two readers
+  // cannot disagree about which token names which plan.
+  resolveDependencyId,
   // Test seam (#4304): the bracket renumber mapping is a disk and ROADMAP
   // bijection whose order must keep every rename destination free; exposed
   // so a property test can drive it over generated identity sets.

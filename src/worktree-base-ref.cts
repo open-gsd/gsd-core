@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { execGit as execGitSeam, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
 import { getGlobalConfigDir } from './runtime-homes.cjs';
 import { parseJsonc } from './settings-jsonc.cjs';
@@ -326,10 +327,13 @@ export function evaluateWorktreeBaseDegradeForCwd(
  * (default: getGlobalConfigDir('claude'), which honours CLAUDE_CONFIG_DIR).
  */
 export function cmdWorktreeBaseCheck(
-  cwd: string,
+  ctx: ProjectContext,
   args: string[],
   deps?: { execGit?: ExecGitFn; readFile?: (p: string) => string | null; write?: (s: string) => void; userClaudeDir?: string | null }
 ): ReturnType<typeof evaluateWorktreeBaseDegrade> {
+  requireProjectContext(ctx, 'cmdWorktreeBaseCheck');
+  // HEAD and the `.claude` settings both belong to the checkout the dispatch runs from.
+  const cwd = ctx.worktreeRoot;
   // --mode threads the dispatch isolation mode through to the evaluation
   // (#3659): 'harness-worktree' (default) or 'orchestrator-worktree'. Invalid
   // or missing values after --mode fail closed — a silently defaulted typo
@@ -385,7 +389,7 @@ export function cmdWorktreeBaseCheck(
  * silently clobbering the user's file.
  */
 export function cmdWorktreeSetBaseRef(
-  cwd: string,
+  ctx: ProjectContext,
   _args: string[],
   deps?: {
     readFile?: (p: string) => string | null;
@@ -395,7 +399,8 @@ export function cmdWorktreeSetBaseRef(
     write?: (s: string) => void;
   }
 ): { changed: boolean; skipped: null | 'already-head' | 'explicit-other'; previous: string | null; file: string; baseRef: string } {
-  const file = path.join(cwd, '.claude', 'settings.local.json');
+  requireProjectContext(ctx, 'cmdWorktreeSetBaseRef');
+  const file = path.join(ctx.worktreeRoot, '.claude', 'settings.local.json');
   const readFile: (p: string) => string | null = deps?.readFile ??
     ((p: string) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } });
 

@@ -15,6 +15,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { execGit as execGitSeam, posixNormalize, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
+import type { ProjectContext } from './project-context.cjs';
+
+/**
+ * project-context.cjs requires this module (an `export =` module), so a top-level value import of it here
+ * would be a require cycle that hands project-context an empty module whenever this one loads first.
+ * The guard is therefore resolved at call time, after both modules have finished loading.
+ */
+function requireProjectContext(ctx: ProjectContext, verb: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above; removable when worktree-safety no longer sits under project-context
+  const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  const guard: (candidate: unknown, name: string) => void = projectContextMod.requireProjectContext;
+  guard(ctx, verb);
+}
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 io.cts is an `export =` module, which only `import x = require` can name
 import ioMod = require('./io.cjs');
 
@@ -1667,7 +1680,8 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   };
 }
 
-function cmdWorktreeCleanupWave(cwd: string, args: string[] = []): void {
+function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = []): void {
+  requireProjectContext(ctx, 'cmdWorktreeCleanupWave');
   const manifestFlagIndex = args.indexOf('--manifest');
   const manifestPath = manifestFlagIndex >= 0 ? args[manifestFlagIndex + 1] : '';
   if (!manifestPath) {
@@ -1678,7 +1692,7 @@ function cmdWorktreeCleanupWave(cwd: string, args: string[] = []): void {
 
   let manifest: string;
   try {
-    manifest = fs.readFileSync(path.resolve(cwd, manifestPath), 'utf8');
+    manifest = fs.readFileSync(path.resolve(ctx.projectRoot, manifestPath), 'utf8');
   } catch (err) {
     process.stdout.write(`${JSON.stringify({
       ok: false,
@@ -1689,7 +1703,8 @@ function cmdWorktreeCleanupWave(cwd: string, args: string[] = []): void {
     return;
   }
 
-  const plan = planWorktreeWaveCleanup(cwd, manifest);
+  // The wave merges each agent branch into the checkout the orchestrator is in: git runs in worktreeRoot.
+  const plan = planWorktreeWaveCleanup(ctx.worktreeRoot, manifest);
   const result = executeWorktreeWaveCleanupPlan(plan);
   const response = {
     ok: result.ok,
@@ -1959,7 +1974,8 @@ interface RecordAgentCmdResult {
  * missing/garbled or the manifest is absent/malformed, rather than appending an
  * under-populated entry that the cleanup reader would silently drop.
  */
-function cmdWorktreeRecordAgent(cwd: string, args: string[] = [], deps: RecordAgentCmdDeps = {}): RecordAgentCmdResult {
+function cmdWorktreeRecordAgent(ctx: ProjectContext, args: string[] = [], deps: RecordAgentCmdDeps = {}): RecordAgentCmdResult {
+  requireProjectContext(ctx, 'cmdWorktreeRecordAgent');
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -1975,7 +1991,7 @@ function cmdWorktreeRecordAgent(cwd: string, args: string[] = [], deps: RecordAg
     return { ok: false, reason: 'usage', entry: null };
   }
 
-  const resolved = path.resolve(cwd, manifestPath);
+  const resolved = path.resolve(ctx.projectRoot, manifestPath);
   const readFile = deps.readFile || ((p: string) => fs.readFileSync(p, 'utf8'));
   let manifestRaw: string;
   try {
@@ -2253,7 +2269,10 @@ interface WorktreeCreateCmdResult {
  * manifest entry (cleanup-wave/reap-orphans only discover worktrees via the
  * manifest, never a directory scan) or an uncaught throw.
  */
-function cmdWorktreeCreate(cwd: string, args: string[] = [], deps: RecordAgentCmdDeps & WorktreeDeps = {}): WorktreeCreateCmdResult {
+function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: RecordAgentCmdDeps & WorktreeDeps = {}): WorktreeCreateCmdResult {
+  requireProjectContext(ctx, 'cmdWorktreeCreate');
+  // git runs in the checkout the orchestrator is in; a relative worktree path is git's, so it resolves there.
+  const cwd = ctx.worktreeRoot;
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -2270,7 +2289,7 @@ function cmdWorktreeCreate(cwd: string, args: string[] = [], deps: RecordAgentCm
   }
 
   // 1. Read the manifest (no side effect yet).
-  const resolved = path.resolve(cwd, manifestPath);
+  const resolved = path.resolve(ctx.projectRoot, manifestPath);
   const readFile = deps.readFile || ((p: string) => fs.readFileSync(p, 'utf8'));
   let manifestRaw: string;
   try {
@@ -2371,6 +2390,7 @@ function cmdWorktreeCreate(cwd: string, args: string[] = [], deps: RecordAgentCm
     return { ok: false, reason: 'root_required', hint };
   }
   {
+    // --root bounds --path, so both resolve against the same base (the checkout git runs in).
     const absRoot = path.resolve(cwd, rootFlag);
     const absWorktree = path.resolve(cwd, plan.entry.worktree_path);
     // Lexical containment (ADR-4650): the worktree does not exist yet, so there is
@@ -3257,13 +3277,14 @@ function defaultRemoveDir(dir: string): void {
   throw lastErr;
 }
 
-function cmdWorktreeReapOrphans(cwd: string, deps: RecordAgentCmdDeps & WorktreeDeps = {}): void {
+function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & WorktreeDeps = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeReapOrphans');
   const write = deps.write || ((s: string) => process.stdout.write(s));
   const writeErr = deps.writeErr || ((s: string) => process.stderr.write(s));
   let result: ReapResult[];
   let scan: ReapScan | null = null;
   try {
-    ({ results: result, scan } = reapOrphanWorktreesDetailed(cwd, deps));
+    ({ results: result, scan } = reapOrphanWorktreesDetailed(ctx.worktreeRoot, deps));
   } catch (err) {
     // Surface failure as a one-line warning; keep exit-zero so workflows don't break.
     writeErr(`[gsd] worktree.reap-orphans failed: ${err && (err as Error).message ? (err as Error).message : String(err)}\n`);
@@ -3353,7 +3374,9 @@ function writeWorkerRecord(
   renameWithRetry(tmp, recordPath);
 }
 
-function cmdWorktreeWorkerRecord(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeWorkerRecord');
+  const cwd = ctx.projectRoot; // paths only; this verb runs no git
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -3472,7 +3495,9 @@ function readWorkerRecordsFromRoot(
   return out;
 }
 
-function cmdWorktreeWorkerStatus(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeWorkerStatus');
+  const cwd = ctx.projectRoot; // paths only; this verb runs no git
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -3525,7 +3550,9 @@ function cmdWorktreeWorkerStatus(cwd: string, args: string[] = [], deps: Record<
   write(`${JSON.stringify({ ok: true, found: true, workers: views }, null, 2)}\n`);
 }
 
-function cmdWorktreeWorkerComplete(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeWorkerComplete');
+  const cwd = ctx.projectRoot; // paths only; this verb runs no git
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
