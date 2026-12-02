@@ -2816,7 +2816,7 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     const script = ['gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }', 'PHASE=99; phase_name=demo', convergedFence()].join('\n');
     const r = spawnSync('bash', ['-c', script], { cwd: project, encoding: 'utf8', env: { ...process.env, GSD_TOOLS_PATH }, timeout: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS });
     assert.equal(r.status, 1);
-    assert.doesNotMatch(r.stdout, /STATE:/, 'no --plans 0 is recorded for a phase find-phase cannot read');
+    assert.equal(r.stdout, '', 'the state stand-in printed nothing: no --plans 0 is recorded for a phase find-phase cannot read');
   });
 
   test('a run that changed no plan records the same count as before', (t) => {
