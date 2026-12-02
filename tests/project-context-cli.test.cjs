@@ -1238,7 +1238,7 @@ describe('project-context CLI: workspace and verb', () => {
     'cmdInitPhaseOp', 'cmdInitTodos', 'cmdInitMilestoneOp', 'cmdInitMapCodebase', 'cmdInitManager',
     'cmdInitCompleteMilestone', 'cmdInitAutonomous', 'cmdInitDocsUpdate', 'cmdInitUpdate', 'cmdInitTransition',
     'cmdInitDebug', 'cmdInitProgress', 'cmdInitNewWorkspace', 'cmdInitListWorkspaces', 'cmdInitRemoveWorkspace',
-    'cmdAgentSkills', 'buildSkillManifest', 'cmdSkillManifest',
+    'cmdAgentSkills', 'buildSkillManifest', 'cmdSkillManifest', 'detectChildRepos',
   ];
   const ONBOARD_FUNCTIONS = ['hasPackageFileInternal', 'listPlanningDocCandidates', 'listCodebaseMapFiles', 'buildOnboardProjection'];
   const SMART_ENTRY_FUNCTIONS = ['detectSignals', 'classifyProject', 'runSmartEntry'];

@@ -467,7 +467,7 @@ function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): 
   // respect the separate GSD_PROJECT multi-project namespace (#3749) — see
   // cmdInitCompleteMilestone's projectPath comment for the full evidence.
   // `ws` explicitly nulled, `project` left to default from GSD_PROJECT.
-  // Reading via the workstream-aware planningDir(cwd) meant every init.*
+  // Reading via the workstream-aware planningDir(ctx) meant every init.*
   // call's project_title silently vanished whenever a workstream was
   // active, since no PROJECT.md ever exists at the workstream path.
   const projectMdPath = path.join(planningDir(ctx, null), 'PROJECT.md');
@@ -895,7 +895,7 @@ function detectUiPhaseActive(ctx: ProjectContext, phaseInfo: Record<string, unkn
   const rawDir = phaseInfo?.['directory'];
   if (typeof rawDir === 'string' && rawDir) {
     try {
-      // Re-derive under planningDir(cwd)/phases/<basename> rather than trusting
+      // Re-derive under planningDir(ctx)/phases/<basename> rather than trusting
       // rawDir's own absolute/relative-ness (callers mix both — see the #2376
       // comments elsewhere in this file), same technique as detectHasPriorPhases above.
       const dirName = path.basename(rawDir);
@@ -1266,7 +1266,7 @@ function cmdInitExecutePhase(
     // caught the regression immediately. The diagram is stale for
     // config.json specifically (same class of staleness already found for
     // `milestones/` during the #4455 follow-up) — reverted to the
-    // workstream-aware planningDir(cwd), matching the established,
+    // workstream-aware planningDir(ctx), matching the established,
     // ADR-governed, tested contract.
     config_path: toPosixPath(path.join(planningDir(ctx), 'config.json')),
     // #2376: execute-phase.md's verify_phase_goal step reads this instead of
@@ -1614,7 +1614,7 @@ function buildInitCompletenessFields(ctx: ProjectContext): Record<string, boolea
   const milestonesExists = fs.existsSync(path.join(dir, 'MILESTONES.md'));
   // #4455 follow-up (code-review finding): PROJECT.md is shared across
   // workstreams (see cmdInitCompleteMilestone's projectPath comment for the
-  // full evidence) — checked at planningRoot(cwd), never the workstream-scoped
+  // full evidence) — checked at planningRoot(ctx), never the workstream-scoped
   // `dir`, so a workstream whose own REQUIREMENTS/ROADMAP/STATE are all
   // present isn't wrongly reported incomplete just because the shared
   // PROJECT.md isn't ALSO duplicated under its own directory.
@@ -1712,7 +1712,7 @@ function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<st
     // caught the regression immediately. The diagram is stale for
     // config.json specifically (same class of staleness already found for
     // `milestones/` during the #4455 follow-up) — reverted to the
-    // workstream-aware planningDir(cwd), matching the established,
+    // workstream-aware planningDir(ctx), matching the established,
     // ADR-governed, tested contract.
     config_path: toPosixPath(path.join(planningDir(ctx), 'config.json')),
     // null drops the workstream: research is project-level, shared by a project's workstreams like PROJECT.md.
@@ -1790,7 +1790,7 @@ function cmdInitNewMilestone(ctx: ProjectContext, raw: boolean, options: Record<
     // caught the regression immediately. The diagram is stale for
     // config.json specifically (same class of staleness already found for
     // `milestones/` during the #4455 follow-up) — reverted to the
-    // workstream-aware planningDir(cwd), matching the established,
+    // workstream-aware planningDir(ctx), matching the established,
     // ADR-governed, tested contract.
     config_path: toPosixPath(path.join(planningDir(ctx), 'config.json')),
     // null drops the workstream: research is project-level, shared by a project's workstreams like PROJECT.md.
@@ -2785,7 +2785,7 @@ function cmdInitTodos(ctx: ProjectContext, area: string | undefined, raw: boolea
 
   // #4256: todos are root-scoped shared state (migrateToWorkstreams keeps
   // them at .planning/todos/ and every workflow writer writes that literal
-  // path), so this read resolves via todosDir(cwd) — NOT planningDir(cwd),
+  // path), so this read resolves via todosDir(ctx) — NOT planningDir(ctx),
   // which would look in .planning/workstreams/<ws>/todos/ under a workstream
   // (a directory nothing creates) and report existing todos as absent.
   const todosRoot = todosDir(ctx);
@@ -2871,7 +2871,7 @@ function cmdInitTodos(ctx: ProjectContext, area: string | undefined, raw: boolea
     area_filter: area || null,
 
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
-    // #4256: both dir fields probe the ROOT todos tree via todosDir(cwd).
+    // #4256: both dir fields probe the ROOT todos tree via todosDir(ctx).
     pending_dir: toPosixPath(pendingDir),
     completed_dir: toPosixPath(path.join(todosRoot, 'completed')),
 
@@ -3667,7 +3667,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     // #4455: workstream-scoped STATE/ROADMAP/milestone-archive paths — same
     // pattern cmdInitPlanPhase already uses (existence-checked, toPosixPath'd,
     // null when absent) plus the archive dir composition milestone.cts's
-    // `cmdMilestoneComplete` uses (#1911: planningPaths(cwd).planning +
+    // `cmdMilestoneComplete` uses (#1911: planningPaths(ctx).planning +
     // 'milestones', workstream-aware). autonomous.md's discover_phases/
     // iterate/lifecycle steps consume these instead of hardcoding
     // `.planning/STATE.md` / `.planning/milestones/...`.
@@ -3710,7 +3710,7 @@ function cmdInitCompleteMilestone(
   const archiveDir = path.join(planningBase, 'milestones');
   // #4455 follow-up (code-review finding): MILESTONES.md is workstream-scoped
   // too — cmdMilestoneComplete (src/milestone.cts) writes it via
-  // planningPaths(cwd).planning (the workstream base, not root; #1911). It is
+  // planningPaths(ctx).planning (the workstream base, not root; #1911). It is
   // not the deliberately-root-scoped exception `todos` is (#4256) — an
   // earlier version of this fix wrongly treated it as a shared root file,
   // which would have made the safety commit below silently miss the actual
@@ -3727,7 +3727,7 @@ function cmdInitCompleteMilestone(
   // under a workstream directory. The first version of this #4455 follow-up
   // wrongly generalized from planningPaths()'s structural shape (which
   // composes `project` under the workstream base) without checking an
-  // actual PROJECT.md write path — resolved against planningRoot(cwd)
+  // actual PROJECT.md write path — resolved against planningRoot(ctx)
   // (round 2), but that ALSO ignores the separate GSD_PROJECT dimension
   // (multi-project namespacing, #3749: PROJECT.md legitimately lives at
   // `.planning/<project>/PROJECT.md` when GSD_PROJECT is set — a real,
@@ -3737,7 +3737,7 @@ function cmdInitCompleteMilestone(
   // `project` left to default from GSD_PROJECT is the correct middle
   // ground: respects project-namespacing, ignores workstream-namespacing.
   const projectPath = path.join(planningDir(ctx, null), 'PROJECT.md');
-  // REQUIREMENTS.md is workstream-scoped the same way (planningPaths(cwd).requirements,
+  // REQUIREMENTS.md is workstream-scoped the same way (planningPaths(ctx).requirements,
   // src/planning-workspace.cts) — the git-rm-after-archive step needs the
   // resolved path too, not the literal root file.
   const requirementsPath = path.join(planningBase, 'REQUIREMENTS.md');
@@ -3952,7 +3952,7 @@ function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<st
  * - `response_language` — NOT read here: `withProjectRoot` already injects it
  *   when configured (#2402), which is also the shape sibling init bundles use.
  *   It is absent, not null, when unset.
- * - `debug_dir` — `planningPaths(cwd).debug`, the SAME expression `cmdStateLoad`
+ * - `debug_dir` — `planningPaths(ctx).debug`, the SAME expression `cmdStateLoad`
  *   now uses; the `debug` field was added to `PlanningPaths` (#3149) so the
  *   location has one source instead of two kept in sync by hand.
  * - `debugger_model` — `resolveModelInternal`, which IS what `query
@@ -4011,7 +4011,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   const _slashRuntime = resolveRuntime(cwd);
 
   // #1912: fail safe in workstream mode with no active workstream. With no active
-  // workstream and no --ws, planningDir(cwd) resolves to root .planning — silently
+  // workstream and no --ws, planningDir(ctx) resolves to root .planning — silently
   // reporting a stale root milestone. Require an explicit workstream instead.
   // Mirror planningDir's resolution (GSD_WORKSTREAM env > stored active pointer) so
   // an explicit --ws (which sets GSD_WORKSTREAM) satisfies the check.
@@ -4322,7 +4322,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
     // caught the regression immediately. The diagram is stale for
     // config.json specifically (same class of staleness already found for
     // `milestones/` during the #4455 follow-up) — reverted to the
-    // workstream-aware planningDir(cwd), matching the established,
+    // workstream-aware planningDir(ctx), matching the established,
     // ADR-governed, tested contract.
     config_path: toPosixPath(path.join(planningDir(ctx), 'config.json')),
   };
@@ -4338,7 +4338,9 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   output(withProjectRoot(ctx, result), raw);
 }
 
-function detectChildRepos(dir: string): { name: string; path: string; has_uncommitted: boolean }[] {
+function detectChildRepos(ctx: ProjectContext): { name: string; path: string; has_uncommitted: boolean }[] {
+  requireProjectContext(ctx, 'detectChildRepos');
+  const dir = ctx.projectRoot;
   const repos: { name: string; path: string; has_uncommitted: boolean }[] = [];
   let entries: fs.Dirent[];
   try {
@@ -4371,7 +4373,7 @@ function cmdInitNewWorkspace(ctx: ProjectContext, raw: boolean): void {
   const homedir = process.env['HOME'] || os.homedir();
   const defaultBase = path.join(homedir, 'gsd-workspaces');
 
-  const childRepos = detectChildRepos(cwd);
+  const childRepos = detectChildRepos(ctx);
 
   const gitVersion = execGit(['--version'], { timeout: 5000 }) as unknown as Record<string, unknown>;
   const worktreeAvailable = gitVersion['exitCode'] === 0;
