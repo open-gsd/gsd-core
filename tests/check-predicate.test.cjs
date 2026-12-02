@@ -105,7 +105,7 @@ describe('evaluatePredicate + production deps — command-exit-zero e2e', () => 
 
   test('interpolation reaches the real shell ($GSD_PHASE_NUMBER via flag context)', () => {
     const res = evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'test "${GSD_PHASE_NUMBER}" = "07" && true || false' },
+      { kind: 'command-exit-zero', command: 'test "${GSD_PHASE_NUMBER}" = 07 && true || false' },
       { cwd: process.cwd(), phaseNumber: '07' },
       deps,
     );

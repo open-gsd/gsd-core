@@ -31,9 +31,9 @@ const REFUSAL = { reason: 'unprovable-placeholder' };
 describe('the placeholder check against the real shell', () => {
   // A `words` row reaches the shell as a probe that prints each word: the docs spelling with a printing body.
   const SPLITS = {
-    [PAIRS[0].refused]: { name: 'GSD_PHASE_REQ_IDS', value: 'R-1 R-2', probe: String.raw`for id in $GSD_PHASE_REQ_IDS; do echo "[$id]"; done`, pieces: ['[R-1]', '[R-2]', ''] },
-    [PAIRS[1].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`sh -c 'printf "%s\n" $GSD_PHASE_DIR'`, rewriteProbe: String.raw`sh -c 'printf "%s\n" "$GSD_PHASE_DIR"'`, pieces: ['a', 'b', ''] },
-    [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: String.raw`printf '%s\n' "${'$'}{GSD_PHASE_DIR}"`, pieces: ['a', 'b', ''] },
+    [PAIRS[0].refused]: { name: 'GSD_PHASE_REQ_IDS', value: 'R-1 R-2', probe: String.raw`for id in $GSD_PHASE_REQ_IDS; do echo "[$id]"; done`, rewriteProbe: 'echo "${GSD_PHASE_REQ_IDS}"', pieces: ['[R-1]', '[R-2]', ''] },
+    [PAIRS[1].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`sh -c 'printf "%s\n" $GSD_PHASE_DIR'`, rewriteProbe: 'echo "${GSD_PHASE_DIR}"', pieces: ['a', 'b', ''] },
+    [PAIRS[5].refused]: { name: 'GSD_PHASE_DIR', value: 'a b', probe: String.raw`echo "${'$'}{GSD_PHASE_DIR}" | xargs printf '%s\n'`, rewriteProbe: 'echo "${GSD_PHASE_DIR}"', pieces: ['a', 'b', ''] },
   };
   test('the real shell splits the hostile value in each docs spelling that reads it as words, and in none of the rewrites', () => {
     for (const { refused } of PAIRS.filter((pair) => pair.hazard === 'words')) {
@@ -83,7 +83,8 @@ describe('a gate run by the real shell', () => {
     const dir = subdir('gate-run');
     const phaseDir = '/tmp/x $(touch PWNED) `id` y';
     const realRun = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, { cwd: dir, phaseNumber: '07', phaseDir, phaseReqIds: 'R-1' }, buildPredicateDeps());
-    assert.equal(realRun(`test "\${GSD_PHASE_NUMBER}" = 07 && test "\${GSD_PHASE_DIR}" = '${phaseDir}'`).block, false);
+    fs.writeFileSync(path.join(dir, 'check.sh'), `test "$1" = '${phaseDir}'\n`);
+    assert.equal(realRun('test "${GSD_PHASE_NUMBER}" = 07 && sh check.sh "${GSD_PHASE_DIR}"').block, false);
     assert.equal(realRun('test "${GSD_PHASE_NUMBER}" = 08').block, true);
     // Negative proof: the `$(touch PWNED)` in the value ran as no command in the gate's working directory.
     assert.equal(fs.existsSync(path.join(dir, 'PWNED')), false);
@@ -91,57 +92,36 @@ describe('a gate run by the real shell', () => {
 });
 
 // One row per consumer that parses its argument as shell again. `@` is the placeholder. The refused spelling pastes
-// the value into that text; the supported one hands it over as a later argument or a variable.
+// the value into that text; the supported one hands it to a script as an argument.
 describe('a consumer that re-parses its argument never runs the phase directory name', () => {
   const PAYLOAD_DIR = 'x$(touch PWNED)';
+  const SUPPORTED = 'sh check.sh "@"';
   const CONSUMERS = [
-    ['eval', 'eval "test -e \\"@/BLOCKER\\""', 'd="@"; eval \'test -n "$d"\''],
-    ['sh -c', 'sh -c "test -e @/BLOCKER"', 'sh -c \'test -n "$1"\' sh "@"'],
-    ['bash -c', 'bash -c "test -e @/BLOCKER"', 'bash -c \'test -n "$1"\' bash "@"'],
-    // An EXIT trap's status never changes the shell's, so the supported trap bodies write TRAPPED when they read the value.
-    ['trap', 'trap "test -e @/BLOCKER" EXIT', 'd="@"; trap \'test -n "$d" && touch TRAPPED\' EXIT'],
-    // `xargs -I{}` pastes each input line into the script text; a text with a variable holds no pipe, so the supported spelling passes the value as an argument.
-    ['xargs sh -c', 'echo "@" | xargs -I{} sh -c "test -e {}/BLOCKER"', 'sh -c \'test -n "$1"\' sh "@"'],
-    ['find -exec sh -c', 'find . -maxdepth 0 -exec sh -c "test -e @/BLOCKER" \\;', 'd="@"; find . -maxdepth 0 -exec sh -c \'test -n "$1"\' sh "$d" \\;'],
+    ['eval', 'eval "test -e \\"@/BLOCKER\\""'],
+    ['sh -c', 'sh -c "test -e @/BLOCKER"'],
+    ['bash -c', 'bash -c "test -e @/BLOCKER"'],
+    ['trap', 'trap "test -e @/BLOCKER" EXIT'],
+    // `xargs -I{}` pastes each input line into the script text.
+    ['xargs sh -c', 'echo "@" | xargs -I{} sh -c "test -e {}/BLOCKER"'],
+    ['find -exec sh -c', 'find . -maxdepth 0 -exec sh -c "test -e @/BLOCKER" \\;'],
   ];
   const spell = (template) => template.replaceAll('@', '${GSD_PHASE_DIR}');
   const marker = (dir) => fs.existsSync(path.join(dir, 'PWNED'));
   const realRunIn = (cwd) => (command, phaseDir = PAYLOAD_DIR) => evaluatePredicate({ kind: 'command-exit-zero', command }, { cwd, phaseNumber: '01', phaseDir, phaseReqIds: 'R-1' }, buildPredicateDeps());
 
-  test('the variable read from the environment in single-quoted text is data for each consumer, and the real shell finds it set', () => {
-    const guarded = subdir('single-quoted');
-    const realRun = realRunIn(guarded);
-    for (const template of ['eval \'test -n "@"\'', 'sh -c \'test -n "@"\'', 'bash -c \'test -n "@"\'']) {
-      assert.equal(realRun(spell(template)).block, false, template);
-      assert.equal(marker(guarded), false, template);
-    }
-    assert.equal(realRun(spell('sh -c \'test -z "@"\'')).block, true, 'the inner shell reads the value from its environment');
-  });
-
-  test('trap: the trap body reads the value from the environment (an unset variable writes no TRAPPED)', () => {
-    const guarded = subdir('trap-body');
-    const run = (phaseDir) => realRunIn(guarded)(spell('trap \'test -n "@" && touch TRAPPED\' EXIT'), phaseDir);
-    assert.equal(run('').block, false);
-    assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), false, 'with an empty value the body writes nothing');
-    assert.equal(run(PAYLOAD_DIR).block, false);
-    assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), true);
-    assert.equal(marker(guarded), false);
-  });
-
-  for (const [consumer, refused, supported] of CONSUMERS) {
+  for (const [consumer, refused] of CONSUMERS) {
     test(`${consumer}: the real shell runs the payload from the refused spelling, the evaluator refuses it and creates nothing`, () => {
       const slug = consumer.replaceAll(' ', '_');
       const control = subdir(`${slug}-control`);
       const guarded = subdir(`${slug}-guarded`);
+      fs.writeFileSync(path.join(guarded, 'check.sh'), 'test -n "$1"\n');
       const env = isolatedEnv({ home: control, override: { GSD_PHASE_DIR: PAYLOAD_DIR } });
       runShellText(spell(refused), { interpreter: 'sh', env, cwd: control });
       assert.equal(marker(control), true, 'positive control: this spelling executes the directory name');
 
-      const realRun = realRunIn(guarded);
       assert.throws(() => run(spell(refused)), REFUSAL);
       assert.equal(marker(guarded), false);
-      assert.equal(realRun(spell(supported)).block, false, 'the supported spelling runs and passes');
-      assert.equal(fs.existsSync(path.join(guarded, 'TRAPPED')), consumer === 'trap', 'only the trap row writes TRAPPED, and only when it read the value');
+      assert.equal(realRunIn(guarded)(spell(SUPPORTED)).block, false, 'the supported spelling runs and passes');
       assert.equal(marker(guarded), false);
     });
   }

@@ -107,7 +107,7 @@ module.exports = {
   "tests/gate-evaluation-scope.test.cjs",
   "tests/gate-gap-analysis-plan-post.unit.test.cjs",
   "tests/gate-predicate-evaluator.test.cjs",
-  "tests/gate-predicate-phase-env.test.cjs",
+  "tests/gate-predicate-phase-env.process.test.cjs",
   "tests/gate-predicate.unit.test.cjs",
   "tests/gate-tdd-red-evidence-containment.test.cjs",
   "tests/gate-tdd-red-evidence.unit.test.cjs",

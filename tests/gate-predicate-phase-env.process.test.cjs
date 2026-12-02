@@ -7,7 +7,7 @@
  * The owner is `evaluateCommandExitZero`; a caller keeps no guard of its own.
  */
 
-const { describe, test, beforeEach, afterEach } = require('node:test');
+const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,8 +24,8 @@ const predicateArgs = (command, phaseDir, phaseNumber = '01', phaseReqIds = '') 
 
 describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
   let root;
-  beforeEach(() => { root = createTempProject(); });
-  afterEach(() => cleanup(root));
+  before(() => { root = createTempProject(); });
+  after(() => cleanup(root));
 
   const evaluate = (command, phaseDir, phaseNumber, phaseReqIds) =>
     evaluateCheckPredicate({ projectDir: root, args: predicateArgs(command, phaseDir, phaseNumber, phaseReqIds) });
@@ -33,16 +33,22 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
   test('a phase directory reached through a symlinked ancestor holding $(...) runs no command', (t) => {
     const hostile = path.join(root, 'ph$(touch PWNED)');
     fs.mkdirSync(path.join(hostile, '01-x'), { recursive: true });
-    cleanup(path.join(root, '.planning', 'phases'));
+    const phases = path.join(root, '.planning', 'phases');
+    fs.renameSync(phases, `${phases}.real`);
     try {
-      fs.symlinkSync(hostile, path.join(root, '.planning', 'phases'), 'dir');
-    } catch {
-      t.skip('this file system refuses symlinks');
-      return;
+      try {
+        fs.symlinkSync(hostile, phases, 'dir');
+      } catch {
+        t.skip('this file system refuses symlinks');
+        return;
+      }
+      const result = evaluate('test -d "${GSD_PHASE_DIR}"', path.join(phases, '01-x'));
+      assert.equal(result.block, false, JSON.stringify(result));
+      assert.equal(fs.existsSync(path.join(root, 'PWNED')), false);
+    } finally {
+      cleanup(phases);
+      fs.renameSync(`${phases}.real`, phases);
     }
-    const result = evaluate('test -d "${GSD_PHASE_DIR}"', path.join(root, '.planning', 'phases', '01-x'));
-    assert.equal(result.block, false, JSON.stringify(result));
-    assert.equal(fs.existsSync(path.join(root, 'PWNED')), false);
   });
 
   test('a phase directory name that splits into find arguments stays one word when quoted', () => {
@@ -83,12 +89,11 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
     fs.mkdirSync(ordinary, { recursive: true });
     assert.equal(evaluate("test '${GSD_PHASE_NUMBER}' = 02", ordinary, '02').failure?.code, 'usage');
     assert.equal(evaluate('test ! -f "${GSD_PHASE_DIR}/OPEN_WORK"', dir).block, false);
-    // An apostrophe in an earlier double-quoted word must not hide the single-quoted placeholder.
-    assert.equal(evaluate(`echo "it's"; test ! -f '\${GSD_PHASE_DIR}/OPEN_WORK'`, dir).failure?.code, 'usage');
-    assert.equal(evaluate(`echo "it's"; test ! -f "\${GSD_PHASE_DIR}/OPEN_WORK"; echo 'y'`, dir).block, false);
+    // An apostrophe anywhere in a text that holds a placeholder refuses the text: no quote is read.
+    assert.equal(evaluate(`echo "it's"; test ! -f "\${GSD_PHASE_DIR}/OPEN_WORK"`, dir).failure?.code, 'usage');
   });
 
-  test('an unset placeholder expands to the empty string and other variables are left for sh', () => {
-    assert.equal(evaluate('test -z "${GSD_PHASE_REQ_IDS}" && test -n "${PATH}"', path.join(root, '.planning', 'phases')).block, false);
+  test('an unset placeholder expands to the empty string', () => {
+    assert.equal(evaluate('test -z "${GSD_PHASE_REQ_IDS}" && test -n x', path.join(root, '.planning', 'phases')).block, false);
   });
 });
