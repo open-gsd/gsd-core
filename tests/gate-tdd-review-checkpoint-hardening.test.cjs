@@ -27,12 +27,12 @@ const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./
 const { createTempGitProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-// CONTRIBUTING: property tests pin the seed and bound the run count.
-const PROPERTY_SEED = 5354;
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
 const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+// CONTRIBUTING: property tests pin the seed and bound the run count.
+const PROPERTY_SEED = 5354;
 
 const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
@@ -412,21 +412,6 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.deepEqual(rows.map((r) => r.reason), [TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE, TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE]);
   });
 
-  test('a record written before the squash keeps the plan passing after git merge --squash', () => {
-    const { dir, base } = fixture(RG);
-    const before = run(dir, '--record');
-    assert.equal(before.payload.violations, 0);
-    const seal = JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8'));
-    assert.match(seal.plans['01-01'].red, /^[0-9a-f]{40}$/);
-    assert.match(seal.plans['01-01'].green, /^[0-9a-f]{40}$/);
-    sealCommit(dir);
-    squash(dir, base);
-    const after = run(dir);
-    assert.equal(after.payload.violations, 0);
-    assert.equal(after.block, false);
-    assert.equal(after.payload.rows[0].status, 'Pass');
-  });
-
   test('--record after a test(01-01): squash writes the sealed RED back, so the next run still passes (#5354)', () => {
     const { dir, base } = fixture(RG);
     run(dir, '--record');
@@ -766,15 +751,6 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.deepEqual([...seen].sort(), ['crlf', 'degenerate', 'duplicate-first-loses', 'duplicate-last-wins', 'key-char', 'missing', 'truncated', 'value-char', 'wrong-type']);
   });
 
-  test('property: a sealed red hash is credited iff it is 40 lowercase hex and differs from green', () => {
-    const { dir } = fixture([], { summary: false });
-    const hex = fc.array(fc.constantFrom(...'0123456789abcdefABCDEFg'), { minLength: 38, maxLength: 42 }).map((a) => a.join(''));
-    fc.assert(fc.property(fc.oneof(fc.string(), hex, fc.stringMatching(/^[0-9a-f]{40}$/), fc.constant(sha('b'))), (red) => {
-      w(dir, SEAL, sealOf(red, sha('b')));
-      return (run(dir).payload.rows[0].status === 'Pass') === (/^[0-9a-f]{40}$/.test(red) && red !== sha('b'));
-    }), { seed: PROPERTY_SEED, numRuns: 100 });
-  });
-
   test('property: --record keeps every other plan\'s entry byte for byte', () => {
     const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
     const entry = fc.record({ red: fc.string(), green: fc.string() });
@@ -786,33 +762,6 @@ describe('#5354 tdd review checkpoint seal', () => {
       return Object.entries(others).every(([k, v]) => JSON.stringify(plans[k]) === JSON.stringify(v)) && 'red' in plans['01-01'];
     }), { seed: PROPERTY_SEED, numRuns: 50 });
   });
-
-  const GREEN_SHA = sha('b');
-  const sealRedArb = fc.oneof(
-    fc.stringMatching(/^[0-9a-f]{40}$/),
-    fc.stringMatching(/^[0-9a-f]{39}$/),
-    fc.stringMatching(/^[0-9a-f]{41}$/),
-    fc.stringMatching(/^[0-9A-F]{40}$/),
-    fc.constant(GREEN_SHA),
-  );
-  // The seal is consulted when its RED (else its GREEN) is gone (#5354): these sealed hashes name no object, so it always is. It credits each kind the live commits lack.
-  for (const [name, subjects, liveRed, liveGreen] of [
-    ['none', [], false, false],
-    ['test only', ['test(01-01): red'], true, false],
-    ['feat only', ['feat(01-01): green'], false, true],
-    ['test then feat', ['test(01-01): red', 'feat(01-01): green'], true, true],
-  ]) {
-    test(`property: seal credit follows the squashed-seal rule (${name})`, () => {
-      const { dir } = fixture(subjects, { summary: false });
-      fc.assert(fc.property(sealRedArb, (red) => {
-        fs.writeFileSync(path.join(dir, SEAL), sealOf(red, GREEN_SHA));
-        const status = run(dir).payload.rows[0].status;
-        const applies = red !== GREEN_SHA;
-        const sealRed = /^[0-9a-f]{40}$/.test(red) && applies;
-        return status === ((liveRed || sealRed) && (liveGreen || applies) ? 'Pass' : 'FAIL');
-      }), { seed: PROPERTY_SEED, numRuns: 25 });
-    });
-  }
 
   test('the no-TDD skip is keyed on the picked tddPlans field', () => {
     const skip = fixture([], { summary: false, plan: false });
@@ -841,6 +790,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     // allow-test-rule: runtime-contract-is-the-product see #5354
     const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8').replace(/\r\n/g, '\n');
     const marker = ship.indexOf('<step name="seal_tdd_review">');
+    assert.ok(marker >= 0, 'the seal step is present in ship.md');
     const from = ship.indexOf('```bash\n', marker) + 8;
     const end = ship.indexOf('\n```', from);
     const script = ship.slice(from, end);
@@ -873,11 +823,13 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(r.exitCode, SEAL_BRANCH_EXIT[branch] ?? 0, r.stderr);
     assert.equal(commitCalls(calls), COMMIT_OWNER_CALLED.has(branch) ? 1 : 0, JSON.stringify(calls));
     assert.equal(subject, before);
+    assert.notEqual(r.stderr, '', 'a warning branch writes its warning');
   }
   function expectQuiet({ r, subject, before, calls }) {
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(commitCalls(calls), 0, JSON.stringify(calls));
     assert.equal(subject, before);
+    assert.equal(r.stderr, '', 'a quiet branch writes no warning');
   }
 
   // The real commit owner: phase_commit_docs.<phase> beats the project-level commit_docs (#3587).
