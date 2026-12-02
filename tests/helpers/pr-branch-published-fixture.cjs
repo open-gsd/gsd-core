@@ -146,9 +146,6 @@ const markerOf = (dir) => refOf(dir, MARKER);
 const pendingOf = (dir) => refOf(dir, PENDING);
 const builtOf = (dir) => refOf(dir, BUILT);
 // The refs a run may change: the three recorded refs and the -pr branch.
-// Typed view of the run-with-timeout calls the shim logged: { bound, argv } per call.
-const rwtCalls = (dir) => splitLines(fs.readFileSync(path.join(dir, '.git', 'rwt.log'), 'utf8')).filter(Boolean).map((l) => { const [, bound, , ...argv] = l.split(' '); return { bound: Number(bound), argv }; });
-
 const refsOf = (dir) => [markerOf(dir), pendingOf(dir), builtOf(dir), refOf(dir, 'refs/heads/feature-pr')];
 // A rebase-merge of the published -pr onto a moved target: main gains an unrelated commit, then the -pr commits are cherry-picked.
 const rebaseMergePr = (dir) => {
@@ -244,7 +241,6 @@ function useRepos() {
 }
 
 module.exports = {
-  rwtCalls,
   MARKER,
   PENDING,
   BUILT,

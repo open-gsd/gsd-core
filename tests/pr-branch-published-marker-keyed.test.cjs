@@ -14,7 +14,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
 const { readWorkflowText, extractDeclarationLines } = require('./helpers/pr-branch-filter.cjs');
-const { MARKER, rwtCalls, git, refkeyFn, refKeys, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, markerOf, builtOf, replayed, squashMerge, onlyRound2, ghPrelude, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { MARKER, git, refkeyFn, refKeys, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, markerOf, builtOf, replayed, squashMerge, onlyRound2, ghPrelude, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): keyed', () => {
   const repo = useRepos();
@@ -64,7 +64,9 @@ describe('#5469 pr-branch published marker (real git): keyed', () => {
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(refOf(dir, 'refs/heads/feature-pr'), '', 'no -pr branch was built');
-    const count = rwtCalls(dir).find((c) => c.argv.slice(0, 4).join() === 'git,rev-list,--count,refs/heads/feature');
+    // Each shim line is `run-with-timeout <bound> -- <git argv>`; split it into fields.
+    const calls = splitLines(fs.readFileSync(path.join(dir, '.git', 'rwt.log'), 'utf-8')).filter(Boolean).map((l) => { const [, bound, , ...argv] = l.split(' '); return { bound: Number(bound), argv }; });
+    const count = calls.find((c) => c.argv.slice(0, 4).join() === 'git,rev-list,--count,refs/heads/feature');
     assert.equal(count?.bound, 10, 'the count ran bounded (10 s)');
   });
 
