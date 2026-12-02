@@ -201,6 +201,19 @@ describe('firstUnprovenMarker', () => {
       assert.equal(firstUnprovenMarker('echo $' + `{${name}}`, [name]), expected, `${length} characters`);
     }
   });
+  test('a redirection fd of 9 digits is a redirection, one of 10 digits is an argument', () => {
+    for (const [digits, expected] of [[8, undefined], [9, undefined], [10, 'GSD_MARK']]) {
+      assert.equal(first(`curl ${'1'.repeat(digits)}>"@"`), expected, `${digits} digits`);
+    }
+  });
+  test('a quoted placeholder name of 127 and 128 characters is cut, one of 129 is not', () => {
+    const long = 'N'.repeat(129);
+    const names = [long, long.slice(0, 128)];
+    for (const [length, expected] of [[127, undefined], [128, undefined], [129, long.slice(0, 128)]]) {
+      const name = 'N'.repeat(length);
+      assert.equal(firstUnprovenMarker(`echo "${'$'}{${name}}"`, [...names, name]), expected, `${length} characters`);
+    }
+  });
   test('a text of 4095 and 4096 characters after the cuts is read, one of 4097 is refused', () => {
     // `echo @` cuts to six characters; a blank and the filler make up the rest.
     for (const [length, expected] of [[4095, undefined], [4096, undefined], [4097, 'GSD_MARK']]) {

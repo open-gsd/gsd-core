@@ -73,8 +73,9 @@ const ALLOWED_BYTES = '\\w \\t\\n./:=,+@%~![\\]&;|<>-';
 const CUT = '\u0001';
 /** The longest gate text (after the cuts) the check reads; a longer one is refused, so no quantifier runs over unbounded text (ADR-3212 §5). */
 const MAX_TEXT = 4096;
-/** The longest name (a path run, a variable name) the quantifiers below read; ADR-3212 §5. */
+/** The longest path run, and the most placeholders in one quoted word, the quantifiers below read; ADR-3212 §5. */
 const MAX_RUN = 200;
+/** The longest variable name the quantifiers below read; ADR-3212 §5. */
 const MAX_NAME = 128;
 const ALLOWED_TEXT = new RegExp(`^[${CUT}${ALLOWED_BYTES}]{0,${MAX_TEXT}}$`);
 /** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
