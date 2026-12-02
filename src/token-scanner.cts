@@ -126,13 +126,15 @@ const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
 const takesTarget = (word: string): boolean => REDIRECTION_WORD.test(word) && /[<>]$/.test(word);
 const redirectionSkip = (word: string): number => 1 + Number(takesTarget(word));
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]{0,127}\+?=/;
+/** The names that take a placeholder: lowercase letters and digits, as the gates assign (`d`, `f`, `data`). Bash and its children read only uppercase or underscore names (`PS4`, `BASH_ENV`, `IFS`, `PATH`, `LD_PRELOAD`). */
+const VALUE_ASSIGNMENT = /^[a-z][a-z0-9]{0,127}\+?=/;
 export const KEYWORDS: readonly string[] = ['!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec'];
 const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1);
 
 /**
  * The ONE allow rule (docs/reference/gate-predicates.md, "Allowed positions", lists the same names; a parity test holds both).
  * A double-quoted placeholder is accepted only in these positions; every other position is refused:
- * - an assignment value (`d="${X}"`) or the target of a redirection (`> "${X}"`);
+ * - an assignment value to a lowercase name (`d="${X}"`; `PS4="${X}"` is refused) or the target of a redirection (`> "${X}"`);
  * - an argument of a DATA command: `test` and `[` (not with `-v` or `-R`), `echo`, `printf` (not with `-v`), `cat`, `head`,
  *   `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`; or the path operand of `find` (no test or action before it);
  * - a command behind `exec` or a reserved word;
@@ -173,7 +175,7 @@ function allowedPosition(head: string[], current: string, written: string[]): bo
   const last = head[head.length - 1] ?? '';
   if (REDIRECTION_WORD.test(current) || takesTarget(last)) return true;
   const args = commandWords(head);
-  if (args.length === 0) return ASSIGNMENT.test(current);
+  if (args.length === 0) return VALUE_ASSIGNMENT.test(current);
   const name = baseName(args[0]);
   // An option may hold the placeholder itself (`printf -v"${X}"`, `printf "-v${X}"`), so the words are tested as written.
   if (DATA_COMMANDS.includes(name)) return !commandWords(written).slice(1).some((word) => (BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => word.startsWith(option)));
