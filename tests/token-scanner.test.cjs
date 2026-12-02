@@ -228,6 +228,16 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
   });
+  test('every wrapper word hides no consumer, whatever options and positional words follow it', () => {
+    const wrappers = ['command', 'builtin', 'exec', 'nohup', 'nice', 'env', 'sudo', 'doas', 'time', 'timeout', 'stdbuf', 'ionice', 'setsid', 'flock', 'chrt', 'taskset', 'unbuffer', 'strace', 'nsenter', 'unshare', 'chroot', 'runuser', 'setarch', 'numactl', 'systemd-run', 'xvfb-run', 'watch', 'parallel'];
+    for (const w of wrappers) {
+      for (const noise of ['', '-x', '-n 5 f', '5 f', 'A=1 --']) {
+        assert.equal(first(`${w} ${noise} eval "@"`), 'GSD_MARK', `${w} ${noise} eval`);
+        assert.equal(first(`echo "@" | ${w} ${noise} xargs ls`), 'GSD_MARK', `${w} ${noise} xargs`);
+        assert.equal(first(`${w} ${noise} echo "@"`), undefined, `${w} ${noise} echo`);
+      }
+    }
+  });
   test('a cluster whose neighbour of a letter is `@` (the char before `A`) is no -c cluster', () => {
     // `@` is the placeholder of the other rows, so these two texts are written with the char code.
     const at = String.fromCharCode(64);
