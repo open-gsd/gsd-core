@@ -78,7 +78,7 @@ in plain double quotes and in an allowed position (next section).
 
 **Allowed positions.** The check accepts a double-quoted variable only here; every other
 position is refused, so a command that the list does not name is refused. A text of more than 4096
-characters, a path run of more than 200 bytes beside a variable, more than 200 variables in one
+characters after the variables are cut out, a path run of more than 200 bytes beside a variable, more than 200 variables in one
 quoted word and a variable name of more than 128 characters are refused too:
 
 - Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`. The assignment stands
