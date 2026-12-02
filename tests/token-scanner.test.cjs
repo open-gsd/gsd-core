@@ -236,6 +236,10 @@ describe('firstUnprovenMarker', () => {
       // The code word of each interpreter, remote shell and command runner.
       'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'awk -v d="@" \'{print d}\'', 'awk -f p.awk "@"', 'ssh -p "@" host ls', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
       'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
+      'perl -E "@"', 'ruby -C "@"', 'node --print "@"', 'pwsh --command "@"',
+      // The builtins that read a word as arithmetic or as a subscripted name, and a value read from input as a script.
+      '[[ "@" -eq 1 ]]', '(( n = "@" ))', 'let "x=@"', 'test -v "@"', '[ -v "@" ]', 'unset "@"',
+      'echo "@" | sh', 'printf "%s\\n" "@" | bash -s', 'echo "@" | python3 -', 'echo "@" | sudo node', 'echo "@" | sh -s -- a', 'source <(echo "@")', 'echo "@"; . /dev/stdin',
     ]) {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }
@@ -243,6 +247,7 @@ describe('firstUnprovenMarker', () => {
       'echo python3 "@"', 'grep node "@"', 'echo "@" | cat',
       // A word that is no code word of its command: a script path or an argument after the code.
       'python3 check.py "@"', 'node check.js "@"', 'python3 -c "x" "@"', 'su - user',
+      'test -d "@"', '[ "@" = x ]', 'echo "@" | sh script.sh', 'echo "@" | sh -c x', 'source ./env.sh "@"', 'echo "@" | cat > f',
     ]) assert.equal(first(ok), undefined, ok);
   });
   test('a runner word anywhere in a command is read as the command: no wrapper table, an argument named like a runner is refused too', () => {
