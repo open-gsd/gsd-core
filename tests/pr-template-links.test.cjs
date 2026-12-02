@@ -23,10 +23,10 @@ const templates = () => [
   ...fs.readdirSync(TEMPLATE_DIR).map((name) => path.join(TEMPLATE_DIR, name)),
 ].map((file) => ({ name: path.relative(ROOT, file), md: fs.readFileSync(file, 'utf8') }));
 
-// Inline links come from the one owner (`extractLinks`); `href=`/`src=` and reference definitions
+// Inline links come from the one owner (`extractLinks`); `href=`/`src=`/`srcset=` and reference definitions
 // `[t]: dest` are the forms it does not read.
 const OTHER_DESTINATIONS = [
-  /\b(?:href|src)\s*=\s*["']?([^"'\s>]*)/gi,
+  /\b(?:href|src|srcset)\s*=\s*["']?([^"'\s>]*)/gi,
   /^[ \t>]*\[[^\]]+\]:\s*<?([^\s>]*)/gm,
 ];
 const destinationsOf = (md) => [
@@ -41,11 +41,12 @@ const anchorsOf = (md) => destinationsOf(md)
 
 describe('relative link classification (#5427)', () => {
   test('flags every relative form and spares the allowed ones', () => {
-    const md = '[a](../CONTRIBUTING.md) [b](sub/x.md "t") <a href="../x.md"> <img src="../i.png">\n'
+    const md = '[a](../CONTRIBUTING.md) [b](sub/x.md "t") <a href="../x.md">\n'
+      + '<img src="../i.png"> <source srcset="../s.png">\n'
       + '[c]: ../y.md\n[d]: <../z.md>\n> [e]: ../w.md\n[f](?x=1) [g](?template) [h](?TEMPLATE=x)\n'
       + '[i](?template=fix.md) [j](https://x.test/y) [k](#top) `[l](../code.md)`';
     assert.deepEqual(destinationsOf(md).filter(isRelative).sort(), [
-      '../CONTRIBUTING.md', '../i.png', '../w.md', '../x.md', '../y.md', '../z.md',
+      '../CONTRIBUTING.md', '../i.png', '../s.png', '../w.md', '../x.md', '../y.md', '../z.md',
       '?TEMPLATE=x', '?template', '?x=1', 'sub/x.md',
     ]);
   });
