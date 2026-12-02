@@ -113,6 +113,7 @@ function assertNoLegacyPlaceholder(command: string): void {
  * conservative refusal (`firstUnprovenMarker`, the shared shell scanner, which lists the refused forms), so it
  * also refuses some correct commands: move the refused part into a script and pass the placeholder as its argument (`sh check.sh "${GSD_PHASE_DIR}"`). A double-quoted placeholder in
  * a position outside the allow rule of token-scanner.cts (`allowedPosition`) is refused too: the value could run as code there.
+ * A copy of the value (`d="${X}"; ... $d`) is refused wherever it stands, so every later use is the double-quoted placeholder itself.
  */
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
   const name = firstUnprovenMarker(command, INTERPOLATION_VAR_NAMES);
