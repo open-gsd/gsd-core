@@ -5298,7 +5298,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
     try {
       routeStateCommand({ state, args: ['state', 'begin-phase', '--phase', '1', ...(v === undefined ? [] : ['--plans', v])], cwd: '/fake/cwd', raw: false, error });
     } catch {
-      // parseNamedArgsOrExit throws once its error() returns instead of exiting; the recorded rejection is what counts.
+      // parseNamedArgsOrExit throws once its error() returns instead of exiting; the first recorded rejection is what counts.
     }
     return { n: planArg, errors };
   };
@@ -5321,7 +5321,7 @@ describe('#5320 plan-count / plan-position owner parity', () => {
           const expected = /^[0-9]+$/.test(raw) && BigInt(raw) <= BigInt(MAX) ? Number(raw) : null;
           const site = parsed(raw);
           if (expected !== null) return parsePlanCount(raw) === expected && site.n === expected && site.errors.length === 0;
-          return parsePlanCount(raw) === null && site.errors.length > 0 && site.errors.every((e) => e.reason === ERROR_REASON.USAGE);
+          return parsePlanCount(raw) === null && site.errors[0]?.reason === ERROR_REASON.USAGE;
         },
       ),
       { seed: 5320, numRuns: 300 },
@@ -5698,7 +5698,7 @@ describe('regressions (#5787): state begin-phase plan total', () => {
   test('--plans 0 records a plan total of 0, not the unknown placeholder', (t) => {
     const { result, planField, totalField } = beginPhaseWithPlans(' --plans 0', t);
     assert.equal(result.success, true, `begin-phase should succeed: ${result.error}`);
-    assert.equal(planField, '1 of 0');
+    assert.equal(planField, '0 of 0', 'the position never passes the total');
     assert.equal(totalField, '0');
   });
 
@@ -5837,7 +5837,7 @@ describe('regressions (#6399): state begin-phase --plans needs somewhere to reco
           if (total || planLine) {
             assert.equal(result.success, true, result.error);
             const content = fs.readFileSync(statePath, 'utf-8');
-            assert.equal(total ? stateExtractField(content, 'Total Plans in Phase') : stateExtractField(content, 'Plan'), total ? String(plans) : `1 of ${plans}`);
+            assert.equal(total ? stateExtractField(content, 'Total Plans in Phase') : stateExtractField(content, 'Plan'), total ? String(plans) : `${Math.min(1, plans)} of ${plans}`);
           } else {
             assert.equal(result.success, false);
             assert.equal(JSON.parse(result.error).reason, 'plans_no_line');

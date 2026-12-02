@@ -1425,7 +1425,9 @@ function beginPhaseCore(
 ): StateTransitionResult {
   const updated: string[] = [];
   // #4945: a re-entry whose earlier plans already have summaries starts at the first plan still to run.
-  const startPlan = intent.startPlan && intent.startPlan > 0 ? Math.floor(intent.startPlan) : 1;
+  // #5320: the position never passes its total (`--plans 0` starts at plan 0).
+  const firstPlan = intent.startPlan && intent.startPlan > 0 ? Math.floor(intent.startPlan) : 1;
+  const startPlan = intent.planCount === null ? firstPlan : Math.min(firstPlan, intent.planCount);
 
   // #1255: body-field replacements operate on body only (frontmatter stripped),
   // not on the full content. The YAML `status:` key matches `^Status:\s*`
