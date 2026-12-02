@@ -73,10 +73,11 @@ export function indentWidth(line: string): number {
  * not a shell parser (ADR-3212 §4). The walk follows only `'`, `"`, a backslash and `${...}` depth. It refuses:
  * - a marker outside plain double quotes (unquoted, single-quoted, escaped, or after `$`). The one single-quoted
  *   text read instead is the script word of `sh -c`, `eval` or `trap`; the walk checks that text on its own;
- * - a marker after a construct whose quoting the walk does not follow: `$(`, a backtick, `<<`, `$'`, a quote
+ * - a marker after a construct whose quoting the walk does not follow: `$(`, a backtick, `<<`, `((`, `$'`, a quote
  *   inside `${...}`, or a `#` that starts a word;
  * - a double-quoted marker in text a command runs as code, by the one rule of `codePosition`;
- * - any marker in a command line that runs `xargs` without a delimiter option (`-0`, `-d`, `--null`, `--delimiter`).
+ * - any marker in a command line that runs `xargs` without a delimiter option (`-0`, `-d`, `--null`, `--delimiter`), or that
+ *   feeds a shell or an interpreter from its input (`echo "${X}" | sh`, `source <(...)`; `readsStdin`).
  * A `&` or `|` of a redirection (`2>&1`, `&>`) does not end the command; the `(` of `<(` or `>(` starts a command that the matching `)` ends.
  */
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
@@ -86,7 +87,7 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
     const found = marker.exec(command.slice(i));
     return found?.index === 0 ? found[1] : undefined;
   };
-  const splitsArgs = splitsWithXargs(command);
+  const splitsArgs = splitsWithXargs(command) || readsStdin(command);
   let quote = '';
   let depth = 0;
   let wordStart = 0;
@@ -243,9 +244,10 @@ const redirectionSkip = (word: string): number => 1 + Number(/[<>|]$/.test(word)
  * The code position is
  * - `eval` or `trap`: every word after it (the shell parses them again);
  * - a shell or an interpreter (`sh -c`, `python3 -c`, `su -c`, `flock f -c`): the first word that is no option, redirection or option argument,
- *   provided a code option stands before it (`-c` for a shell; `-c`, `-e`, `-r`, `-p` or a cluster of letters with one of them, `--eval`, `-Command` or `eval` for the others).
+ *   provided a code option stands before it (`-c` for a shell; `-c`, `-C`, `-e`, `-E`, `-r`, `-p` or a cluster of letters with one of them, `--eval`, `--print`, `--command`, `-Command` or `eval` for the others).
  *   A script path or an argument after the code (`python3 check.py "$x"`, `sh -c 'x' sh "$1"`) is not code;
- * - `watch`, `parallel`, `awk`, `gawk`, `mawk` and `ssh`: every word after it.
+ * - `watch`, `parallel`, `awk`, `gawk`, `mawk` and `ssh`: every word after it. So do the builtins that read a word as arithmetic
+ *   or as a variable name with a subscript (`let`, `unset`, `[[`, `test -v` and `[ -v`): bash runs `a[$(cmd)]` there. The `((` of `(( ... ))` is an unread construct.
  * Only text the shell itself runs is read again (RECURSE): the script of `sh -c` and the words of `eval` and `trap`.
  */
 const NO_CODE = 0;
@@ -253,7 +255,7 @@ const CODE = 1;
 const RECURSE = 2;
 const SHELL_WORD = /^(?:ba|da|k|mk|z|a|c|tc|fi|rba)?sh$/;
 const TEXT_RUNNERS = new Set(['eval', 'trap']);
-const WIDE_RUNNERS = new Set(['watch', 'parallel', 'awk', 'gawk', 'mawk', 'ssh']);
+const WIDE_RUNNERS = new Set(['watch', 'parallel', 'awk', 'gawk', 'mawk', 'ssh', 'let', 'unset', '[[']);
 const OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock', 'node', 'nodejs', 'perl', 'ruby', 'php', 'Rscript', 'R', 'julia', 'lua', 'pwsh', 'deno', 'bun']);
 const PYTHON_WORD = /^python[0-9.]{0,6}$/;
 const CODE_OPTION_WORD = /^(?:--?(?:[Cc]ommand|eval|print)|eval)$/;
@@ -284,6 +286,7 @@ function codePosition(words: string[]): { from: number; only: boolean; recurse: 
     const name = baseName(words[k]);
     if (TEXT_RUNNERS.has(words[k])) return { from: k + 1, only: false, recurse: true };
     if (WIDE_RUNNERS.has(name)) return { from: k + 1, only: false, recurse: false };
+    if ((name === 'test' || name === '[') && /^-[vR]$/.test(words[k + 1] ?? '')) return { from: k + 2, only: false, recurse: false };
     const letters = SHELL_WORD.test(name) ? 'c' : OPTION_RUNNERS.has(name) || PYTHON_WORD.test(name) ? 'cCeErp' : '';
     const at = letters === '' ? -1 : codeWordIndex(words, k, letters, letters === 'c');
     if (at >= 0) return { from: at, only: true, recurse: letters === 'c' };
@@ -336,12 +339,36 @@ export function splitsWithXargs(command: string): boolean {
   });
 }
 
+/**
+ * True when a command of the text takes the text of a shell or interpreter from its input, so the value that a pipe or `<(...)` feeds it
+ * runs as code: a runner word with no code option and no script word (`echo "${X}" | sh`, `| python3 -`, `| sh -s -- a`), or `source`/`.` of `<(...)` or a `/dev/` path.
+ * It is the rule of `codePosition` for a text that comes from input instead of from a word.
+ */
+function readsStdin(command: string): boolean {
+  return shellCommands(command).some((words) => {
+    const first = words.findIndex((w) => !/^\w+=/.test(w));
+    if (first >= 0 && ['source', '.'].includes(baseName(words[first]))) return words.slice(first + 1).some((w) => /^(?:<|\/dev\/)/.test(w));
+    return words.some((word, k) => {
+      const name = baseName(word);
+      const shell = SHELL_WORD.test(name);
+      if (!shell && !OPTION_RUNNERS.has(name) && !PYTHON_WORD.test(name)) return false;
+      let stdin = false;
+      for (let j = k + 1; j < words.length; j += REDIRECTION_WORD.test(words[j]) ? redirectionSkip(words[j]) : 1 + optionArgCount(words[j])) {
+        if (isCodeOption(words[j], shell ? 'c' : 'cCeErp')) return false;
+        if (shell && /^-[a-zA-Z]*s/.test(words[j])) stdin = true;
+        else if (!/^[-+]/.test(words[j]) && !REDIRECTION_WORD.test(words[j])) return stdin;
+      }
+      return true;
+    });
+  });
+}
+
 /** A construct at `i` whose quoting `firstUnprovenMarker` does not follow: a marker after it is unprovable. */
 function isUnreadConstruct(command: string, i: number, quote: string, depth: number): boolean {
   const c = command[i];
   const two = command.slice(i, i + 2);
   if (two === '$(' || c === '`') return true;
-  if (quote === '' && (two === "$'" || two === '<<')) return true;
+  if (quote === '' && (two === "$'" || two === '<<' || two === '((')) return true;
   if (depth > 0) return c === "'" || c === '"';
   return c === '#' && quote === '' && (i === 0 || /[\s;&|()<>]/.test(command[i - 1]));
 }
