@@ -91,7 +91,7 @@ interface PredicateResult {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const namesPattern = (names: readonly string[]): string => `\\$\\{?(${names.map(escapeRegex).join('|')})\\b`;
+const namesPattern = (names: readonly string[]): string => `\\$(?:\\{[!#]?)?(${names.map(escapeRegex).join('|')})\\b`;
 const PLACEHOLDER_RE = new RegExp(namesPattern(INTERPOLATION_VAR_NAMES));
 // Only the braced spelling was ever a GSD placeholder; a bare `$PHASE_DIR` is the gate's own shell variable.
 const LEGACY_PLACEHOLDER_RE = new RegExp(`\\$\\{(${LEGACY_VAR_NAMES.map(escapeRegex).join('|')})\\}`);

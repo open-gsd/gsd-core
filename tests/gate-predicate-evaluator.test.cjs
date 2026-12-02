@@ -323,6 +323,8 @@ describe('evaluatePredicate — interpolation', () => {
       "echo '\"@\"'", "sh -c 'x' sh '\"@\"'", "sh script.sh '\"@\"'",
       'echo "$\\\n(echo \'@\')"',
       "cat <\\\n<'EOF'\n\"@\"\nEOF",
+      // An offset, a subscript and an indirection: the shell evaluates the value there (`a[$(cmd)]`), and `${!X}` reads it as a name.
+      'echo "${y:@}"', 'echo "${arr[@]}"', 'test "${a[%]}"', 'echo "${!%}"',
     ];
     const unprovable = (name) => ({ reason: 'unprovable-placeholder', placeholder: name });
 
@@ -331,6 +333,13 @@ describe('evaluatePredicate — interpolation', () => {
         for (const template of REFUSED) {
           assert.throws(() => run(spell(template, name)), unprovable(name), JSON.stringify(template));
         }
+      }
+    });
+    test('an indirect ${!NAME} reads the value as a variable name, so it is refused; a length ${#NAME} is plain text', () => {
+      for (const name of INTERPOLATION_VAR_NAMES) {
+        assert.throws(() => run(`echo "${'$'}{!${name}}"`), unprovable(name));
+        assert.throws(() => run(`echo ${'$'}{!${name}}`), unprovable(name));
+        assert.doesNotThrow(() => run(`echo "${'$'}{#${name}}"`));
       }
     });
     test('a quote inside ${...} that holds a % operator is refused, and the same operator without the quote is not', () => {
