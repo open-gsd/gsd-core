@@ -168,7 +168,7 @@ describe('firstUnprovenMarker', () => {
   test('a double-quoted placeholder is accepted in each allowed position', () => {
     for (const ok of [
       // An assignment value, a redirection target.
-      'd="@"', 'A=1 B="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
+      'd="@"', 'A=1 b="@"', 'x+="@"', 'body="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
       // An argument of a data command, behind the reserved words that start a command; a path beside the placeholder in its quotes.
       'test -d "@"', '[ "@" = x ]', '[ -n "@" ]', 'echo "@"', 'printf %s "@"', 'cat "@"', 'ls -A "@"', 'grep -q x "@"', 'cd "@" && ls', 'FOO=1 echo "@"', 'echo "@" "@"', 'test -f "@/marker.txt"', 'echo "a@b"',
       'if test -d "@"; then echo y; fi', '! test -d "@"', 'while test -d "@"; do :; done', 'test -d "@" -a -c "@"',
@@ -179,10 +179,22 @@ describe('firstUnprovenMarker', () => {
       'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'echo "@" &> out', 'echo "@" & echo x',
     ]) assert.equal(first(ok), undefined, ok);
   });
+  // D32: bash evaluates the value of these names (`PS4="${GSD_PHASE_DIR}"; set -x` runs it as code), so an assignment takes the placeholder only for a lowercase name.
+  test('an assignment of a placeholder to a name that bash or a child reads is refused', () => {
+    // man bash, "Shell Variables" and the variables the shell reads from its environment, plus the loader and runtime names a prefix assignment hands to a command. `histchars` is lowercase too, but only an interactive shell reads it.
+    const SPECIAL = ['PS1', 'PS2', 'PS3', 'PS4', 'PROMPT_COMMAND', 'PROMPT_DIRTRIM', 'BASH_ENV', 'ENV', 'IFS', 'PATH', 'CDPATH', 'SHELLOPTS', 'BASHOPTS', 'GLOBIGNORE', 'FIGNORE',
+      'HISTFILE', 'HISTCONTROL', 'HISTIGNORE', 'HISTTIMEFORMAT', 'MAIL', 'MAILPATH', 'MAILCHECK', 'TMOUT', 'TIMEFORMAT', 'EXECIGNORE', 'POSIXLY_CORRECT', 'INPUTRC', 'COMP_WORDBREAKS',
+      'BASH_XTRACEFD', 'BASH_ALIASES', 'BASH_CMDS', 'BASH_LOADABLES_PATH', 'HOME', 'SHELL', 'OPTIND', 'OPTARG', 'LANG', 'LC_ALL', 'TERM', 'TZ', 'EDITOR', 'LD_PRELOAD', 'LD_LIBRARY_PATH',
+      'NODE_OPTIONS', 'PYTHONPATH', 'PYTHONSTARTUP', 'PERL5OPT', 'RUBYOPT', 'GIT_DIR', 'GIT_SSH_COMMAND', 'auto_resume', 'npm_config_script_shell', 'http_proxy', '_x', 'A', 'Ab'];
+    for (const name of SPECIAL) {
+      for (const form of [`${name}="@"`, `${name}+="@"`, `A=1 ${name}="@" true`]) assert.equal(first(form), 'GSD_MARK', form);
+    }
+    assert.equal(first('PS4="@"; set -x; true'), 'GSD_MARK');
+  });
   // ADR-3212 §5: each quantifier over gate text has a bound; a limit-1, limit and limit+1 input shows where it sits.
   test('a variable name of 127 and 128 characters is an assignment, one of 129 is not', () => {
     for (const [length, expected] of [[127, undefined], [128, undefined], [129, 'GSD_MARK']]) {
-      assert.equal(first(`${'A'.repeat(length)}="@"\necho "@"`), expected, `${length} characters`);
+      assert.equal(first(`${'a'.repeat(length)}="@"\necho "@"`), expected, `${length} characters`);
     }
   });
   test('a path run of 199 and 200 bytes beside the placeholder is cut, one of 201 is refused', () => {

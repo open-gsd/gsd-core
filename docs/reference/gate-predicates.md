@@ -79,7 +79,7 @@ in plain double quotes and in an allowed position (next section).
 **Allowed positions.** The check accepts a double-quoted variable only here; every other
 position is refused, so a command that the list does not name is refused. A text of more than 4096 characters, a path run of more than 200 bytes beside a variable, more than 200 variables in one quoted word and a variable name of more than 128 characters are refused too:
 
-- Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`, `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`. A copy (`$d`) is refused wherever it stands, so every later use of the value is the double-quoted placeholder itself.
+- Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`. The assigned name is lowercase letters and digits (`d`, `data`): bash and its children read the value of `PS4`, `BASH_ENV`, `PROMPT_COMMAND`, `IFS`, `PATH` and the like, so `PS4="${GSD_PHASE_DIR}"` is refused. Redirection target: `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`. A copy (`$d`) is refused wherever it stands, so every later use of the value is the double-quoted placeholder itself.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
   The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a word of its own or glued to the variable (`printf -v"${GSD_PHASE_DIR}"`, `printf "-v${GSD_PHASE_DIR}"`): bash reads that word as a name with a subscript.
 - Path operand of `find`: `find "${GSD_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
