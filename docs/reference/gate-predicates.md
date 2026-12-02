@@ -88,18 +88,18 @@ position is refused, so a command that the list does not name is refused:
   The runner takes no option before its script word, and a shell only the exact `-c` followed by its script. Python has one exception:
 - Python flags: `-I`, `-E`, `-s`, `-B`, `-u`, `-S`, `-O`. They take no argument and run no code, so `python3 -I check.py "${GSD_PHASE_DIR}"` is allowed.
 
-A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `{`, `exec` and `NAME=value` words.
+A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `exec` and `NAME=value` words.
 A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
 `parallel`, `xargs` (with the variable in its arguments), `let`, `unset`, `[[`, `find` (except as its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `ruby -C d -e`) and the
 command word itself take no variable.
 
-A command that carries a variable never feeds a pipe, `>(` or `<(...)`: the variable is refused there, whatever reads it
-(`echo "${GSD_PHASE_DIR}" | sh`, `source <(echo "${GSD_PHASE_DIR}")`). Assign it first and pipe the copy:
-`d="${GSD_PHASE_DIR}"; printf '%s\0' "$d" | xargs -0 ls`. A quoted or escaped `>` or `<` is a literal word, not a redirection.
+A text that holds a variable anywhere holds no pipe, no `(`, no standalone `{` or `}`, no `$(`, no backtick and no `<<`
+(`echo "${GSD_PHASE_DIR}" | sh`, `(echo "${GSD_PHASE_DIR}") | sh`, `source <(echo "${GSD_PHASE_DIR}")`): the variable is refused, whatever reads it.
+`;`, `&&`, `||`, a newline, a redirection (`>`, `2>&1`) and the `)` that ends a `case` pattern stay allowed: they hand no word to another command.
+Move a pipe or a command substitution into a script: `sh check.sh "${GSD_PHASE_DIR}"`. A text without a variable is never refused.
 
 It also refuses a variable that is unquoted, single-quoted (except as below), escaped
-by a backslash or written `$$GSD_PHASE_DIR`, and a variable after `$(`, a backtick, `((`, `<<`, `$'`, a quote inside `${...}` or a
-`#` that starts a word.
+by a backslash or written `$$GSD_PHASE_DIR`, and a variable in a comment, and a variable after `$'` or a quote inside `${...}`.
 
 A single-quoted variable is accepted as the one script word of `sh -c`, or the one argument of `eval` or
 `trap`: the inner shell reads it from the environment, so the value never becomes script text. The check reads that text on its
@@ -112,14 +112,12 @@ refused construct needs it. Every later use of the copy is double-quoted too:
 
 | Refused | Accepted |
 |---|---|
-| `test -z "$(ls -A "${GSD_PHASE_DIR}")"` | `d="${GSD_PHASE_DIR}"; test -z "$(ls -A "$d")"` |
 | `for id in $GSD_PHASE_REQ_IDS; do ...; done` | `ids="${GSD_PHASE_REQ_IDS}"; for id in $ids; do ...; done` |
 | `sh -c 'test -d $GSD_PHASE_DIR'` | `sh -c 'test -d "$GSD_PHASE_DIR"'` |
 | `sh -c "test -d ${GSD_PHASE_DIR}"` | `sh -c 'test -d "$1"' sh "${GSD_PHASE_DIR}"` |
 | `eval "test -d \"${GSD_PHASE_DIR}\""` | `d="${GSD_PHASE_DIR}"; eval 'test -d "$d"'` |
 | `trap "rm ${GSD_PHASE_DIR}" EXIT` | `d="${GSD_PHASE_DIR}"; trap 'rm "$d"' EXIT` |
-| `echo "${GSD_PHASE_DIR}" \| xargs ls` | `d="${GSD_PHASE_DIR}"; printf '%s\0' "$d" \| xargs -0 ls` |
-| a comment line before the variable | `test -d "${GSD_PHASE_DIR}" # note` |
+| `echo "${GSD_PHASE_DIR}" \| xargs ls` | `ls "${GSD_PHASE_DIR}"` |
 
 **Breaking change (#5482).** The names `PHASE_NUMBER`, `PHASE_DIR` and `PHASE_REQ_IDS`
 (written `${PHASE_DIR}`) are no longer set. The evaluator refuses a

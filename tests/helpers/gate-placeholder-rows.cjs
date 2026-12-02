@@ -16,7 +16,6 @@ const ALLOWED = [
   'echo "${x:-@}"',
   'echo "@"; echo \'single\' "it\'s"',
   'd="@"; echo "$d"',
-  'd="@"; echo "$(echo "$d")"',
   'ids="@"; for id in $ids; do echo "$id"; done',
   "sh -c 'echo \"$1\"' sh \"@\"",
   'd="@"; eval \'echo "$d"\'',
@@ -38,23 +37,22 @@ const ALLOWED = [
   'echo "@"; sh -c "" "@"',
   'echo \\\n"@"',
   'echo "$\\\nd" "@"',
+  // A quote in a comment is no quote: the walk skips the comment.
+  '# it\'s\necho "@"',
+  'echo ok # it\'s\necho "@"',
+  'echo ok;# it\'s\necho "@"',
 ];
 
 // The rows come from the docs (ADR-2008, gate-predicates.md). `hazard` says what a real shell does with the refused
 // spelling when the value is hostile: `words` (the value splits or globs) or `code` (the value runs as a command). The
-// two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes. The two
-// refusals that guard none (nested quotes in `$(...)`, a comment line before the command) are in CONSERVATIVE below.
+// two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes.
 const PAIRS = [
   { hazard: 'words', refused: 'for id in $GSD_PHASE_REQ_IDS; do :; done', rewrite: 'ids="${GSD_PHASE_REQ_IDS}"; for id in $ids; do :; done' },
   { hazard: 'words', refused: 'sh -c \'test -d $GSD_PHASE_DIR\'', rewrite: 'sh -c \'test -d "$GSD_PHASE_DIR"\'' },
   { hazard: 'code', refused: 'sh -c "test -d ${GSD_PHASE_DIR}"', rewrite: 'sh -c \'test -d "$1"\' sh "${GSD_PHASE_DIR}"' },
   { hazard: 'code', refused: 'eval "test -d \\"${GSD_PHASE_DIR}\\""', rewrite: 'd="${GSD_PHASE_DIR}"; eval \'test -d "$d"\'' },
   { hazard: 'code', refused: 'trap "rm ${GSD_PHASE_DIR}" EXIT', rewrite: 'd="${GSD_PHASE_DIR}"; trap \'rm "$d"\' EXIT' },
-  { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'd="${GSD_PHASE_DIR}"; printf \'%s\\0\' "$d" | xargs -0 ls' },
-];
-const CONSERVATIVE = [
-  { refused: 'test -z "$(ls -A "${GSD_PHASE_DIR}")"', rewrite: 'd="${GSD_PHASE_DIR}"; test -z "$(ls -A "$d")"' },
-  { refused: '# note\ntest -d "${GSD_PHASE_DIR}"', rewrite: 'test -d "${GSD_PHASE_DIR}" # note' },
+  { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'ls "${GSD_PHASE_DIR}"' },
 ];
 
-module.exports = { spell, ALLOWED, PAIRS, CONSERVATIVE };
+module.exports = { spell, ALLOWED, PAIRS };

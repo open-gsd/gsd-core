@@ -49,7 +49,7 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
     const name = '01-x . -exec touch PWNED3 {} +';
     const dir = path.join(root, '.planning', 'phases', name);
     fs.mkdirSync(dir, { recursive: true });
-    const result = evaluate('find "${GSD_PHASE_DIR}" -maxdepth 0 -type d | grep -q .', dir);
+    const result = evaluate('find "${GSD_PHASE_DIR}" -maxdepth 0 -type d', dir);
     assert.equal(result.block, false, JSON.stringify(result));
     assert.equal(fs.existsSync(path.join(root, 'PWNED3')), false);
   });

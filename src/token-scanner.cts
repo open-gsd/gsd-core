@@ -73,12 +73,12 @@ export function indentWidth(line: string): number {
  * not a shell parser (ADR-3212 §4). The walk follows only `'`, `"`, a backslash and `${...}` depth. It refuses:
  * - a marker outside plain double quotes (unquoted, single-quoted, escaped, or after `$`). The one single-quoted
  *   text read instead is the script word of `sh -c`, `eval` or `trap`; the walk checks that text on its own;
- * - a marker after a construct whose quoting the walk does not follow: `$(`, a backtick, `<<`, `((`, `$'`, a quote
- *   inside `${...}`, or a `#` that starts a word;
- * - a double-quoted marker outside the allowed positions (`allowedPosition`, the one allow rule below);
- * - a marker in a command that feeds a pipe, `>(` or is itself inside `<(...)` (`echo "${X}" | sh`, `source <(echo "${X}")`): the reader is
- *   never judged, so no list of consumers exists. A quoted or escaped `>` or `<` is a literal word, not a redirection.
- * A `&` or `|` of a redirection (`2>&1`, `&>`) does not end the command; the `(` of `<(` or `>(` starts a command that the matching `)` ends.
+ * - a marker in a double-quoted position outside the allowed ones (`allowedPosition`, the one allow rule below);
+ * - a text that holds a marker anywhere and also holds a form that can hand a word to another command or that the walk
+ *   cannot read (`isRefusedForm`): a pipe, `(`, a standalone `{` or `}`, `$(`, a backtick, `<<`, `$'`, a quote inside `${...}`.
+ *   The check keeps no state: a reader that a command reaches only through such a form is never judged, so no list of readers exists.
+ *   A `#` that starts a word ends the line for the walk; a marker in that comment is refused.
+ * A text without a marker is never refused.
  */
 export function firstUnprovenMarker(raw: string, marker: RegExp): string | undefined {
   // `sh` deletes an unescaped backslash-newline pair before it tokenizes, so `$\<nl>(` is `$(` and `$\<nl>NAME` is a marker.
@@ -87,18 +87,15 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
     const found = marker.exec(command.slice(i));
     return found?.index === 0 ? found[1] : undefined;
   };
+  const holds = marker.exec(command)?.[1];
+  if (holds === undefined) return undefined;
   let quote = '';
   let depth = 0;
   let wordStart = 0;
   let commandStart = 0;
-  const isRedirectionChar = redirectionTracker();
-  // The marker that the command in progress carries, and the open `<(` and `>(` texts with the command that holds each.
-  let carried: string | undefined;
-  const procs: { outer: number; carried: string | undefined; reads: boolean }[] = [];
   for (let i = 0; i < command.length; i++) {
     const c = command[i];
     const here = markerAt(i);
-    if (here && quote === '"') carried ??= here;
     if (quote === "'") {
       if (here) return here;
       if (c === "'") quote = '';
@@ -108,44 +105,32 @@ export function firstUnprovenMarker(raw: string, marker: RegExp): string | undef
       i++;
     } else if (here && (quote !== '"' || command[i - 1] === '$')) {
       return here;
-    } else if (here && quote === '"' && (procs.some((p) => p.reads) || command.startsWith('${!', i) || (depth > 0 && !/^:[-=?+]$/.test(command.slice(i - 2, i))) || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
+    } else if (here && quote === '"' && (command.startsWith('${!', i) || (depth > 0 && !/^:[-=?+]$/.test(command.slice(i - 2, i))) || !allowedPosition(command.slice(commandStart, wordStart), command.slice(wordStart, i)))) {
       return here;
-    } else if (isUnreadConstruct(command, i, quote, depth)) {
-      return marker.exec(command.slice(i))?.[1];
+    } else if (isComment(command, i, quote, depth)) {
+      const end = command.indexOf('\n', i);
+      const comment = command.slice(i, end < 0 ? undefined : end);
+      if (marker.test(comment)) return marker.exec(comment)?.[1];
+      i = end < 0 ? command.length : end - 1;
+    } else if (isRefusedForm(command, i, quote, depth)) {
+      return holds;
     } else if (command.startsWith('${', i)) {
       depth++;
     } else if (c === '}' && depth > 0) {
       depth--;
     } else if (quote === '"') {
       if (c === '"') quote = '';
-    } else if (c === "'" && !procs.some((p) => p.reads) && isScriptWord(command.slice(commandStart, wordStart))) {
+    } else if (c === "'" && isScriptWord(command.slice(commandStart, wordStart))) {
       const end = command.indexOf("'", i + 1);
-      const script = command.slice(i + 1, end < 0 ? undefined : end);
-      const unproven = firstUnprovenMarker(script, marker);
+      const unproven = firstUnprovenMarker(command.slice(i + 1, end < 0 ? undefined : end), marker);
       if (unproven) return unproven;
-      // The script's marker is the command's own: a pipe after this command carries it on.
-      carried ??= marker.exec(script)?.[1];
       i = end < 0 ? command.length : end;
     } else if (c === "'" || c === '"') {
       quote = c;
-    } else if (depth === 0 && /[\s;&|()]/.test(c)) {
+    } else if (depth === 0 && /[\s;&|)]/.test(c)) {
       wordStart = i + 1;
-      const redirects = isRedirectionChar(command, i);
-      // The command that carries the marker feeds a pipe, or `>(`: whatever reads it is never judged.
-      const feeds = (c === '|' && !redirects && command[i - 1] !== '|' && command[i + 1] !== '|') || (c === '(' && redirects && command[i - 1] === '>');
-      if (feeds && carried) return carried;
-      // The text inside `<(...)` or `>(...)` is a command of its own; the `)` returns to the outer command.
-      if (redirects && c === '(') {
-        procs.push({ outer: commandStart, carried, reads: command[i - 1] === '<' });
-        commandStart = i + 1;
-        carried = undefined;
-      } else if (redirects && c === ')') {
-        const open = procs.pop();
-        if (open) ({ outer: commandStart, carried } = open);
-      } else if (/[;&|()\n]/.test(c) && !redirects) {
-        commandStart = i + 1;
-        carried = undefined;
-      }
+      // The `&` of `2>&1`, `>&2` and `&>` is part of a redirection, not the end of a command.
+      if (/[;&|)\n]/.test(c) && !(c === '&' && (/[<>]/.test(command[i - 1] ?? '') || command[i + 1] === '>'))) commandStart = i + 1;
     }
   }
   return undefined;
@@ -166,46 +151,18 @@ function withoutLineContinuations(raw: string): string {
   return out.join('');
 }
 
-/**
- * A walk's test for a separator character that is part of a redirection, not the end of a command: the `&`, `|` or `(` of
- * `2>&1`, `>&2`, `&>`, `>|`, `<(`, `>(`, and the `)` that closes `<(` or `>(`. The walks then start a command at that `(`. Call it for each separator of one text, in order.
- */
-function redirectionTracker(): (text: string, i: number) => boolean {
-  let procSubst = 0;
-  return (text, i) => {
-    const c = text[i];
-    const prev = text[i - 1] ?? '';
-    const opens = c === '(' && /[<>]/.test(prev);
-    const redirects = (c === '&' && (/[<>]/.test(prev) || text[i + 1] === '>')) || (c === '|' && prev === '>') || opens || (c === ')' && procSubst > 0);
-    if (opens) procSubst++;
-    else if (redirects && c === ')') procSubst--;
-    return redirects;
-  };
-}
-
 /** A quoted or escaped `<` or `>` is a literal character, not a redirection: the word keeps a NUL in its place, so `REDIRECTION_WORD` never reads it. */
 const literalWord = (c: string): string => (c === '<' || c === '>' ? '\0' : c);
 
 /**
- * The commands of a shell text, each as its words: split at command separators (`;`, `&`, `|`, parentheses, newline;
- * not the ones of a redirection, except the `(` of `<(` and `>(`) and at blanks outside quotes, with quotes and backslashes dropped (`"eval"`, `\sh`, `A="x y"` is the word `A=x y`).
- * `fed` marks a command that reads input: one that a `|` starts, and the one that `<(` or `>(` hands its text to.
- * A quoted or escaped `<` or `>` is a literal character of the word (`literalWord`).
+ * The words of one command text: split at blanks outside quotes, with quotes and backslashes dropped (`"eval"`, `\sh`, `A="x y"` is the word `A=x y`).
+ * A quoted or escaped `<` or `>` is a literal character of the word (`literalWord`). The text holds no unquoted separator: the walk starts a command at each one.
  */
-function shellCommands(text: string): { words: string[]; fed: boolean }[] {
-  const commands: { words: string[]; fed: boolean }[] = [{ words: [], fed: false }];
-  // `cur` is the command that takes the next word; the words after a `)` that closes `<(` or `>(` go back to the command that holds it.
-  let cur = 0;
-  const holders: number[] = [];
+function shellWords(text: string): string[] {
+  const words: string[] = [];
   let word = '';
   let inWord = false;
   let quote = '';
-  const isRedirectionChar = redirectionTracker();
-  const endWord = (): void => {
-    if (inWord) commands[cur].words.push(word);
-    word = '';
-    inWord = false;
-  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (quote === "'" || (c !== '\\' && quote === '"')) {
@@ -217,46 +174,24 @@ function shellCommands(text: string): { words: string[]; fed: boolean }[] {
     } else if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
-    } else if (/[\s;&|()]/.test(c)) {
-      const redirects = isRedirectionChar(text, i);
-      if (redirects && c !== '(' && c !== ')') {
-        word += c;
-        inWord = true;
-        continue;
-      }
-      // The `<` or `>` of `<(` and `>(` is no redirection word; the `(` still starts a command: the text inside runs as one.
-      const opens = redirects && c === '(';
-      if (opens) {
-        word = word.slice(0, -1);
-        inWord = word !== '';
-      }
-      endWord();
-      if (redirects && c === ')') {
-        cur = holders.pop() ?? cur;
-        continue;
-      }
-      const prev = text[i - 1] ?? '';
-      if (c === ' ' || c === '\t') continue;
-      // `cmd <(...)` reads the text inside; `>(...)` is the command that reads what goes out.
-      if (opens && prev === '<') commands[cur].fed = true;
-      if (opens) holders.push(cur);
-      const reads = (c === '|' && prev !== '|' && text[i + 1] !== '|') || (c === '&' && prev === '|') || (opens && prev === '>');
-      commands.push({ words: [], fed: reads });
-      cur = commands.length - 1;
+    } else if (/\s/.test(c)) {
+      if (inWord) words.push(word);
+      word = '';
+      inWord = false;
     } else {
       word += c;
       inWord = true;
     }
   }
-  endWord();
-  return commands;
+  if (inWord) words.push(word);
+  return words;
 }
 
 /** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
 const redirectionSkip = (word: string): number => 1 + Number(/[<>|]$/.test(word));
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]{0,127}\+?=/;
-export const KEYWORDS: readonly string[] = ['!', '{', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec'];
+export const KEYWORDS: readonly string[] = ['!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec'];
 const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1);
 
 /**
@@ -268,7 +203,7 @@ const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1)
  * - a command behind `exec` or a reserved word, and a marker inside `${...}` only as the word after `:-`, `:=`, `:?` or `:+`;
  * - an argument that follows the script of a script runner: `node check.js "${X}"`, `sh check.sh "${X}"`, `sh -c 'script' name "${X}"`
  *   (the runner takes no option before the script, and a shell only the exact `-c`).
- * A command that carries a placeholder never feeds a pipe, `>(` or `<(...)`: the placeholder is refused there, whatever reads it.
+ * A text that holds a placeholder holds no form that hands a word to another command (`isRefusedForm`): the placeholder is refused, whatever reads it.
  */
 export const DATA_COMMANDS: readonly string[] = ['test', '[', 'echo', 'printf', 'cat', 'head', 'tail', 'wc', 'ls', 'stat', 'cd', 'touch', 'grep', 'diff', 'cmp'];
 /** The flags of `python` that take no argument and run no code, so a script word may follow them (`python3 -I check.py`). */
@@ -291,11 +226,14 @@ function commandWords(words: string[]): string[] {
   return out;
 }
 
+/** The positional parameters of a `sh -c` script: the words after the script reach it as these. */
+const POSITIONAL = /\$\{?([1-9@*#])/;
+
 /** True when `args` (the words of a command) hold a script runner and its script word: `node check.js`, `sh -c 'x'`. */
 function pastScript(args: string[]): boolean {
   const name = baseName(args[0]);
-  // The script of `sh -c` sees the later words as `$1`...: its own pipes would carry them (`sh -c 'echo "$1" | sh' sh "${X}"`).
-  if (SHELL_COMMANDS.includes(name) && args[1] === '-c') return args.length >= 3 && !/^[-+]/.test(args[2]) && !feedsAny(args[2]);
+  // The script of `sh -c` is judged like the command text, with its `$1` as the marker: `sh -c 'echo "$1" | sh' sh "${X}"` is refused.
+  if (SHELL_COMMANDS.includes(name) && args[1] === '-c') return args.length >= 3 && !/^[-+]/.test(args[2]) && firstUnprovenMarker(args[2], POSITIONAL) === undefined;
   if (!SCRIPT_COMMANDS.includes(name)) return false;
   let script = 1;
   while (name.startsWith('python') && PYTHON_FLAGS.includes(args[script])) script++;
@@ -304,7 +242,7 @@ function pastScript(args: string[]): boolean {
 
 /** True when a double-quoted placeholder in the word `current`, after the words of `head` (the text of its command), sits in an allowed position. */
 function allowedPosition(head: string, current: string): boolean {
-  const words = shellCommands(head)[0].words;
+  const words = shellWords(head);
   const last = words[words.length - 1] ?? '';
   if (REDIRECTION_WORD.test(current) || (REDIRECTION_WORD.test(last) && /[<>|]$/.test(last))) return true;
   const args = commandWords(words);
@@ -318,20 +256,31 @@ function allowedPosition(head: string, current: string): boolean {
 
 /** True when the single-quoted word after `head` is the one script that a shell reads on its own: the script of `sh -c`, `eval` or `trap`. */
 function isScriptWord(head: string): boolean {
-  const args = commandWords(shellCommands(head)[0].words);
+  const args = commandWords(shellWords(head));
   const name = baseName(args[0] ?? '');
   return (args.length === 1 && (name === 'eval' || name === 'trap')) || (args.length === 2 && args[1] === '-c' && SHELL_COMMANDS.includes(name));
 }
 
-/** True when a command of `text` reads a pipe or `<(...)`. */
-const feedsAny = (text: string): boolean => shellCommands(text).some(({ fed }) => fed);
+/** A `#` that starts a word, outside quotes and `${...}`: the rest of the line is a comment. */
+function isComment(command: string, i: number, quote: string, depth: number): boolean {
+  return command[i] === '#' && quote === '' && depth === 0 && (i === 0 || /[\s;&|()<>]/.test(command[i - 1]));
+}
 
-/** A construct at `i` whose quoting `firstUnprovenMarker` does not follow: a marker after it is unprovable. */
-function isUnreadConstruct(command: string, i: number, quote: string, depth: number): boolean {
+/**
+ * A form at `i` that the check refuses in a text that holds a marker: one that can hand a word to another command or run it (a pipe, `(`
+ * of `(...)`, `<(`, `>(`, `$(` and `((`; a standalone `{` or `}`; a backtick), or whose quoting the walk does not follow (`<<`, `$'`, a quote inside `${...}`).
+ * `||` and `&&` stay: no command word reads the output of the one before it. A `)` alone is the end of a `case` pattern, since every opener is refused.
+ */
+function isRefusedForm(command: string, i: number, quote: string, depth: number): boolean {
   const c = command[i];
   const two = command.slice(i, i + 2);
   if (two === '$(' || c === '`') return true;
-  if (quote === '' && (two === "$'" || two === '<<' || two === '((')) return true;
-  if (depth > 0) return c === "'" || c === '"';
-  return c === '#' && quote === '' && (i === 0 || /[\s;&|()<>]/.test(command[i - 1]));
+  if (quote === '') {
+    const prev = command[i - 1] ?? '';
+    const next = command[i + 1] ?? '';
+    if (two === "$'" || two === '<<' || c === '(') return true;
+    if (c === '|' && prev !== '|' && next !== '|') return true;
+    if ((c === '{' || c === '}') && /^[\s;&|]?$/.test(prev) && /^[\s;&|]?$/.test(next)) return true;
+  }
+  return depth > 0 && (c === "'" || c === '"');
 }

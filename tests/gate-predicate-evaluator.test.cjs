@@ -19,7 +19,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { spell, ALLOWED, PAIRS, CONSERVATIVE } = require('./helpers/gate-placeholder-rows.cjs');
+const { spell, ALLOWED, PAIRS } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
   evaluatePredicate,
@@ -225,12 +225,9 @@ describe('evaluatePredicate — interpolation', () => {
       'cat <<EOF\n@\nEOF',
       "cat <<'EOF'\n@\nEOF",
       'cat <<<"@"',
-      '# it\'s\ntest -d "@"',
-      'echo ok # it\'s\ntest -d "@"',
-      'echo ok;# it\'s\ntest -d "@"',
       'echo "${x:-\'@\'}"',
       'echo "${x:-"@"}"',
-      "echo \"${GSD_PHASE_DIR#'@'}\"",
+      "echo \"${x#'@'}\"",
       'for id in %; do :; done',
       'test -d "@" && for id in @; do :; done',
       // A double-quoted placeholder in the text a consumer parses again: the value would run as code.
@@ -363,7 +360,7 @@ describe('evaluatePredicate — interpolation', () => {
       }
     });
     test('each rewrite that ADR-2008 and gate-predicates.md give for a refused command passes, and the original throws', () => {
-      for (const { refused, rewrite } of [...PAIRS, ...CONSERVATIVE]) {
+      for (const { refused, rewrite } of PAIRS) {
         assert.throws(() => run(refused), { reason: 'unprovable-placeholder' }, refused);
         assert.doesNotThrow(() => run(rewrite), rewrite);
       }
