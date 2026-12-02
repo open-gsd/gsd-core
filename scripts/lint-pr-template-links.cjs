@@ -30,7 +30,8 @@ const destinationsOf = (md) => [...new Set(
   extractLinks(md).map(({ target }) => target.trim().match(/^<?([^\s>]{0,2048})/)[1]),
 )];
 
-const isRelative = (dest) => !/^[a-z][a-z0-9+.-]{0,64}:/i.test(dest) && !dest.startsWith('?template=');
+const isRelative = (dest) =>
+  !/^[a-z][a-z0-9+.-]{0,64}:/i.test(dest) && !dest.startsWith('?template=');
 
 const anchorsOf = (md) => destinationsOf(md)
   .map((dest) => CONTRIBUTING_ANCHOR.exec(dest))

@@ -60,7 +60,7 @@ describe('PR template links (#5427)', () => {
     assert.deepEqual(check('`[a](x.md)`\n\n```\n[b](y.md)\n```\n'), []);
   });
 
-  test('boundary: the ref is matched up to 255 characters, the anchor up to the destination cap', () => {
+  test('boundary: ref matches up to 255 characters, anchor up to the destination cap', () => {
     const link = (ref, anchor) =>
       `[t](https://github.com/open-gsd/gsd-core/blob/${ref}/CONTRIBUTING.md#${anchor})`;
     for (const n of [254, 255]) {
