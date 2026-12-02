@@ -6,6 +6,7 @@
  * Design:       .gsd/phase/chore-3414-tokenizer-first-seam/40-design.md
  * Test matrix:  .gsd/phase/chore-3414-tokenizer-first-seam/50-test-matrix.md
  * ADR:          docs/adr/3212-lexical-seam-consolidation.md §4, §6, §7
+ *
  * TDD RED: `src/token-scanner.cts` does not exist yet — this file's
  * `require('../gsd-core/bin/lib/token-scanner.cjs')` throws MODULE_NOT_FOUND until
  * the implementing phase adds it (mirrors tests/pattern.test.cjs / tests/text-lines.test.cjs's
@@ -189,6 +190,17 @@ describe('firstUnprovenMarker', () => {
       assert.equal(first(`echo "${'a'.repeat(length)}@"`), expected, `${length} bytes`);
     }
   });
+  test('200 placeholders in one quoted word are cut, 201 are refused', () => {
+    for (const [count, expected] of [[199, undefined], [200, undefined], [201, 'GSD_MARK']]) {
+      assert.equal(first(`echo "${'@'.repeat(count)}"`), expected, `${count} placeholders`);
+    }
+  });
+  test('a variable name of 127 and 128 characters is read, one of 129 is not a placeholder name', () => {
+    for (const [length, expected] of [[127, 'N'.repeat(127)], [128, 'N'.repeat(128)], [129, undefined]]) {
+      const name = 'N'.repeat(length);
+      assert.equal(firstUnprovenMarker('echo $' + `{${name}}`, [name]), expected, `${length} characters`);
+    }
+  });
   test('a text of 4095 and 4096 characters after the cuts is read, one of 4097 is refused', () => {
     // `echo @` cuts to six characters; a blank and the filler make up the rest.
     for (const [length, expected] of [[4095, undefined], [4096, undefined], [4097, 'GSD_MARK']]) {
@@ -205,7 +217,7 @@ describe('firstUnprovenMarker', () => {
       'awk "@"', 'ssh host "@"', 'watch -n 1 "@"', 'parallel echo "@"', 'let "x=@"', 'unset "@"',
       'xargs ls "@"', 'find . -exec sh -c "@" ;', 'find . -path "@"', 'python3 -I -c "@"', 'python3 -I "@"', 'sed "@" f', 'for x in "@"; do :; done',
       // The options that make a data command read its word as a name.
-      'test -v "@"', '[ -v "@" ]', '[ -R "@" ]', 'printf -v "@" x',
+      'test -v "@"', '[ -v "@" ]', '[ -R "@" ]', 'printf -v "@" x', 'printf -v"@" x', 'printf -vx"@" x', 'test -R"@"',
       // A wrapper is no data command: the allow rule knows no wrapper table.
       'env A=1 echo "@"', 'timeout 5 echo "@"', 'command echo "@"', 'nice -n 5 echo "@"', 'sudo echo "@"', 'time echo "@"',
       // The command word itself, and a word of a command after a separator.
@@ -230,7 +242,8 @@ describe('firstUnprovenMarker', () => {
   test('the refusal names the first placeholder of the text', () => {
     const names = ['A', 'B'];
     assert.equal(firstUnprovenMarker('echo "${A}" $(echo "${B}")', names), 'A');
-    assert.equal(firstUnprovenMarker('echo "${B}" "${A}" \'${A}\'', names), 'B');
+    assert.equal(firstUnprovenMarker('echo "${B}" "${A}" \'${A}\'', names), 'A');
+    assert.equal(firstUnprovenMarker('echo "${A}"; eval "${B}"', names), 'B');
     assert.equal(firstUnprovenMarker('# ${A} ${B}', names), 'A');
   });
   // Every byte, in a text that holds a placeholder: a byte outside the list refuses the text, one inside it does not.

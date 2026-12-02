@@ -95,13 +95,26 @@ const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
  * A text without a placeholder is never refused.
  */
 export function firstUnprovenMarker(raw: string, names: readonly string[]): string | undefined {
-  const holds = [...raw.matchAll(new RegExp(`\\$(?:\\{[!#]?)?(\\w{1,${MAX_NAME}})`, 'g'))].map((found) => found[1]).find((name) => names.includes(name));
+  const firstHeld = (from: string): string | undefined => [...from.matchAll(new RegExp(`\\$(?:\\{[!#]?)?(\\w{1,${MAX_NAME}})`, 'g'))].map((found) => found[1]).find((name) => names.includes(name));
+  const holds = firstHeld(raw);
   if (holds === undefined) return undefined;
-  const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => ([...word.matchAll(new RegExp(`\\$\\{(\\w{1,${MAX_NAME}})\\}`, 'g'))].every((found) => names.includes(found[1])) ? CUT : word));
-  if (raw.includes(CUT) || !ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return holds;
+  const cuts: string[] = [];
+  const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => {
+    const held = [...word.matchAll(new RegExp(`\\$\\{(\\w{1,${MAX_NAME}})\\}`, 'g'))].map((found) => found[1]);
+    if (!held.every((name) => names.includes(name))) return word;
+    cuts.push(held[0]);
+    return CUT;
+  });
+  if (raw.includes(CUT)) return holds;
+  // A placeholder left in the text (not cut) is the one that fails; otherwise the byte check refuses the text as a whole.
+  if (!ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return firstHeld(text) ?? cuts[0] ?? holds;
+  let seen = 0;
   for (const command of text.split(COMMAND_END)) {
-    const words = command.split(/\s+/).filter(Boolean);
-    if (words.some((word, i) => word.includes(CUT) && !allowedPosition(words.slice(0, i), word))) return holds;
+    const words = command.split(/\s/).filter(Boolean);
+    for (const [i, word] of words.entries()) {
+      if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word)) return cuts[seen];
+      seen += word.split(CUT).length - 1;
+    }
   }
   return undefined;
 }
@@ -159,7 +172,8 @@ function allowedPosition(head: string[], current: string): boolean {
   const args = commandWords(head);
   if (args.length === 0) return ASSIGNMENT.test(current);
   const name = baseName(args[0]);
-  if (DATA_COMMANDS.includes(name)) return !(BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => args.includes(option));
+  // A glued option (`printf -v"${X}"`) holds the placeholder in the option word itself.
+  if (DATA_COMMANDS.includes(name)) return ![...args.slice(1), current].some((word) => (BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => word.startsWith(option)));
   // `find` takes the placeholder only as a path operand, before any test or action (`-exec` runs a command).
   if (name === 'find') return args.slice(1).every((word) => FIND_PATH_FLAGS.includes(word));
   return pastScript(args);
