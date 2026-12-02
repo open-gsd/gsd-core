@@ -113,13 +113,15 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     ['lone C1 byte 9B', "$'a\\233b'", true],
     ['truncated UTF-8', "$'a\\342\\202'", true],
   ];
+  // macOS (APFS) refuses a loose ref file whose name is not valid UTF-8, so `git branch` fails with 128 there. packed-refs holds the name as a line, not a file.
+  const nameBranch = (dir, target) => runSh(`{ printf '# pack-refs with: peeled fully-peeled\\n'; printf '%s refs/heads/%s\\n' "$(git rev-parse main)" ${target}; } > .git/packed-refs`, dir);
   // A target that names a real branch would resolve and run on without the guard; the ESC names git cannot hold.
   for (const [what, target, named, escCommit] of CONTROL_TARGETS) {
     for (const locale of ['C', 'C.UTF-8']) {
       test(`a ${what} target is refused under LC_ALL=${locale} and creates no ref`, () => {
         const dir = repo();
         commitRound(dir, 1);
-        if (named) assert.equal(runSh(`git branch ${target} main`, dir).status, 0);
+        if (named) assert.equal(nameBranch(dir, target).status, 0);
         if (escCommit) { // the expression resolves to a commit behind feature, so only the guard stops the run
           git(dir, 'checkout', '-q', 'main');
           git(dir, 'commit', '-q', '--allow-empty', '-m', 'x\u001bcy');
@@ -493,7 +495,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     for (const [, target] of CONTROL_TARGETS.slice(1)) {
       const dir = repo();
       commitRound(dir, 1);
-      assert.equal(runSh(`git branch ${target} main`, dir).status, 0); // the target resolves, so only the guard can refuse it
+      assert.equal(nameBranch(dir, target).status, 0); // the target resolves, so only the guard can refuse it
       assert.equal(publish(dir, target, { prelude: shadow }).status, 1, target);
       noRefs(dir);
     }
