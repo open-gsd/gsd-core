@@ -79,7 +79,7 @@ in plain double quotes and in an allowed position (next section).
 **Allowed positions.** The check accepts a double-quoted variable only here; every other
 position is refused, so a command that the list does not name is refused:
 
-- Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`, `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`.
+- Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`, `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`. A copy (`$d`) is refused wherever it stands, so no later use of a copy is accepted.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
   The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`: bash reads that word as a name with a subscript.
 - Path operand of `find`: `find "${GSD_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).

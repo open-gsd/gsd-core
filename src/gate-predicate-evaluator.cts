@@ -111,7 +111,7 @@ function assertNoLegacyPlaceholder(command: string): void {
  * would test the literal text `${GSD_PHASE_DIR}` and pass on a path that does not exist; unquoted, the value
  * splits into words. The throw is the gate's existing "unevaluable" path (a `usage` failure). The check is a
  * conservative refusal (`firstUnprovenMarker`, the shared shell scanner, which lists the refused forms), so it
- * also refuses some correct commands: assign the placeholder to a variable first. A double-quoted placeholder in
+ * also refuses some correct commands: move the refused part into a script and pass the placeholder as its argument (`sh check.sh "${GSD_PHASE_DIR}"`). A double-quoted placeholder in
  * a position outside the allow rule of token-scanner.cts (`allowedPosition`) is refused too: the value could run as code there.
  */
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
