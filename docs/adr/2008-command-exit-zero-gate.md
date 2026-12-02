@@ -162,7 +162,7 @@ The 2000-character cap on the whole `message`, prefix included, is unchanged. Wh
 
 ## Amendment (2026-11-18): placeholders are environment values (#5482)
 
-The Interpolation row above describes the first revision, which pasted the values into the command text. A directory name that held shell syntax then ran as a command. The gate shell now receives `GSD_PHASE_NUMBER`, `GSD_PHASE_DIR` and `GSD_PHASE_REQ_IDS` as environment values, in addition to the inherited process environment (the Environment row). The `GSD_` prefix keeps them apart from ordinary user shell variables. This follows the maintainer ruling on #5318.
+The first revision pasted the values into the command text. A directory name that held shell syntax then ran as a command. The gate shell now receives `GSD_PHASE_NUMBER`, `GSD_PHASE_DIR` and `GSD_PHASE_REQ_IDS` as environment values, in addition to the inherited process environment (the Environment row). The `GSD_` prefix keeps them apart from ordinary user shell variables. This follows the maintainer ruling on #5318.
 
 GSD pastes no value into the command text; the command reaches `sh` unchanged, so a gate double-quotes the variable (`"${GSD_PHASE_DIR}"`).
 
@@ -176,5 +176,7 @@ The evaluator throws (`unevaluable`) unless every `GSD_PHASE_*` variable is prov
 - `d="${GSD_PHASE_DIR}"; eval 'test -d "$d"'` replaces `eval "test -d \"${GSD_PHASE_DIR}\""`; the text that `eval` parses holds `$d`, never the value. `trap` takes the same spelling: `d="${GSD_PHASE_DIR}"; trap 'rm "$d"' EXIT`.
 - `printf '%s\0' "${GSD_PHASE_DIR}" | xargs -0 ls` replaces `echo "${GSD_PHASE_DIR}" | xargs ls`.
 - `test -d "${GSD_PHASE_DIR}" # note` replaces a comment line before the variable.
+
+## Amendment (2026-11-18): the milestone engine backstop (#5482)
 
 A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable; when they cannot be read, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn.

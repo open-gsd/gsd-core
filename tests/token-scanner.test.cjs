@@ -236,7 +236,7 @@ describe('firstUnprovenMarker', () => {
       // The code word of each interpreter, remote shell and command runner.
       'awk -v x=1 "@"', 'gawk -e "@"', 'ssh -p 22 host "@"', 'awk -v d="@" \'{print d}\'', 'awk -f p.awk "@"', 'ssh -p "@" host ls', 'perl -ne "@"', 'flock f -c "@"', 'runuser -u x -c "@"', 'script -qc "@" /dev/null', 'fish -c "echo @"', 'rbash -c "echo @"',
       'Rscript -e "@"', 'R -e "@"', 'julia -e "@"', 'lua -e "@"', 'deno eval "@"', 'bun -e "@"', 'nodejs -e "@"', 'watch -n 1 "@"', 'parallel echo "@"',
-      'perl -E "@"', 'ruby -C "@"', 'node --print "@"', 'pwsh --command "@"',
+      'perl -E "@"', 'ruby -C "@"', 'node --print "@"', 'lua --command "@"',
       // The builtins that read a word as arithmetic or as a subscripted name, and a value read from input as a script.
       '[[ "@" -eq 1 ]]', '(( n = "@" ))', 'let "x=@"', 'test -v "@"', '[ -v "@" ]', 'unset "@"',
       'echo "@" | sh', 'printf "%s\\n" "@" | bash -s', 'echo "@" | python3 -', 'echo "@" | sudo node', 'echo "@" | sh -s -- a', 'source <(echo "@")', 'echo "@"; . /dev/stdin',
