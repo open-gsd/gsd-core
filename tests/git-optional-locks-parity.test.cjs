@@ -220,7 +220,7 @@ describe('#5048 every read-only seam hands GIT_OPTIONAL_LOCKS=0 to the OS', () =
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5048-'));
     t.after(() => helpers.cleanup(root));
     const plan = { alreadyMigrated: false, phases: [], roadmapEdits: [], crossRefEdits: [] };
-    const calls = captureSpawns(() => applyMigration(root, plan, { dryRun: false }));
+    const calls = captureSpawns(() => applyMigration(stubProjectContext(root), plan, { dryRun: false }));
     const git = gitSpawns(calls);
     assert.ok(git.length > 0, 'applyMigration spawned no git; the probe is broken');
     assert.ok(
@@ -416,7 +416,7 @@ describe('#5048 every seam reads the shared owner instead of hand-writing the bl
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5048-'));
     t.after(() => helpers.cleanup(root));
     const plan = { alreadyMigrated: false, phases: [], roadmapEdits: [], crossRefEdits: [] };
-    const calls = withPatchedOwner(() => captureSpawns(() => applyMigration(root, plan, { dryRun: false })));
+    const calls = withPatchedOwner(() => captureSpawns(() => applyMigration(stubProjectContext(root), plan, { dryRun: false })));
     assertFromOwner(gitSpawns(calls), 'roadmap-upgrade');
   });
 
