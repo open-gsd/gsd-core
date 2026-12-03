@@ -244,7 +244,7 @@ Module owning legacy-key normalization, defaults merge, and explicit on-disk mig
 ### Git Commit Timeout Module
 Leaf module (`src/git-commit-timeout.cts`) owning the rule and default for `git.commit_timeout_ms` (#5231): `COMMIT_TIMEOUT_DEFAULT_MS` (30000), `COMMIT_TIMEOUT_MAX_MS` (3600000), `isValidCommitTimeoutMs`, and `commitTimeoutMs` (the reader). A missing, non-integer, below-1 or above-ceiling value falls back to the default (an invalid configured value also writes one deduplicated stderr warning from `_warnInvalidCommitTimeout` in `src/config-loader.cts`, ADR-1411), so a repo-controlled `.planning/config.json` cannot remove the subprocess bound. `SCHEMA_DEFAULTS` and `config-defaults.manifest.json` carry the default; a parity test pins the manifest.
 
-`SEAM.git-commit-timeout.owns=commitTimeoutMs / isValidCommitTimeoutMs (src/git-commit-timeout.cts) are the single owners of the rule and default for git.commit_timeout_ms (#5231); the pointer below covers the module boundary, and tests/commands.platform.test.cjs and tests/commit-files-pathspec.test.cjs cover the commit sites`
+`SEAM.git-commit-timeout.owns=commitTimeoutMs / isValidCommitTimeoutMs (src/git-commit-timeout.cts) own the rule and default for git.commit_timeout_ms (#5231) at the module boundary only; the pointer below enforces that boundary, and tests/commands.platform.test.cjs and tests/commit-files-pathspec.test.cjs exercise the commit sites without enforcing the SEAM`
 `SEAM.git-commit-timeout.enforced-by=test:tests/git-commit-timeout.property.test.cjs`
 
 ### Planning Scope Module
