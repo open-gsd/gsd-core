@@ -145,7 +145,7 @@ When SUBCMD=resume and SLUG is set (already sanitized):
 
 1. If RESUME_FLAGS holds `--ws <name>`, set `GSD_WS="--ws <name>"` first (name: `[A-Za-z0-9._-]` only), so the
    lookup searches that workstream. Look the task up by its exact slug. `init.quick --resume` matches only a directory named
-   `{quick_id}-{SLUG}` (or a legacy `YYYYMMDD-{SLUG}`), returns that task's own `quick_id`, `slug`,
+   `{quick_id}-{SLUG}` (or a legacy `YYYYMMDD-{SLUG}` or three-digit `NNN-{SLUG}`), returns that task's own `quick_id`, `slug`,
    `task_dir` and `branch_name`, and never allocates a new id:
    ```bash
    RESUME_INIT=$(gsd-tools query init.quick ${GSD_WS:+--ws=${GSD_WS##* }} --resume "{SLUG}")
@@ -180,7 +180,7 @@ Preserve all workflow gates (validation, task description, planning, execution, 
 
 <notes>
 - Quick tasks live in `.planning/quick/` — separate from phases, not tracked in ROADMAP.md
-- Each quick task gets a `{quick_id}-{slug}/` directory (`quick_id` is `YYMMDD-xxx`) with `{quick_id}-PLAN.md` and eventually `{quick_id}-SUMMARY.md`; a legacy `YYYYMMDD-{slug}/` directory can still be resumed
+- Each quick task gets a `{quick_id}-{slug}/` directory (`quick_id` is `YYMMDD-xxx`) with `{quick_id}-PLAN.md` and eventually `{quick_id}-SUMMARY.md`; a legacy `YYYYMMDD-{slug}/` or `NNN-{slug}/` directory can still be resumed
 - STATE.md "Quick Tasks Completed" table is updated on completion
 - Use `list` to audit accumulated tasks; use `resume` to continue in-progress work
 </notes>

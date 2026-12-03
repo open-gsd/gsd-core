@@ -3,8 +3,8 @@
  * slug fix, split from the `TASK.json` schema-2 / `executed_head` re-entry).
  * `/gsd-quick resume <slug>` used to glob `*-<slug>` (first listed wins) and
  * ran `init.quick` with no slug, minting a fresh clock id. `resolveQuickResume`
- * finds the one directory named `<quick_id>-<slug>` (or legacy
- * `YYYYMMDD-<slug>`) and returns that task's own ids; it never allocates an id
+ * finds the one directory named `<quick_id>-<slug>` (or a legacy
+ * `YYYYMMDD-<slug>` or `NNN-<slug>`) and returns that task's own ids; it never allocates an id
  * and never writes. Not here yet (they need `TASK.json`, #6533 / ADR-6178):
  * `task_json`, `task_json_error`, `executed_head_reachable`, `modes`, and the
  * mode-flag check against the recorded modes.
@@ -40,7 +40,11 @@ const { hasQuickTaskRow } = quickBatch;
 const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
 // The legacy directory form `YYYYMMDD-<slug>` that commands/gsd/quick.md once
 // documented.
-const LEGACY_PREFIX_RE = /^\d{8}$/;
+const LEGACY_DATE_RE = /^\d{8}$/;
+// The legacy directory form `NNN-<slug>` the first quick workflow created
+// (`printf "%03d"`, three digits) before the quick id replaced it (#1012).
+// Its STATE.md row's `#` is that number, unique per task.
+const LEGACY_NUMBER_RE = /^\d{3}$/;
 // The slug rule commands/gsd/quick.md applies before any lookup: only
 // [a-z0-9-], at most 60 characters. `..` and `/` cannot pass it.
 const SLUG_RE = /^[a-z0-9-]{1,60}$/;
@@ -56,10 +60,10 @@ type ResumeFailureReason = (typeof RESUME_FAILURE)[keyof typeof RESUME_FAILURE];
 
 interface QuickResumeMatch {
   ok: true;
-  /** The task's quick id, or null for a legacy `YYYYMMDD-<slug>` directory. */
+  /** The task's quick id, or null for a legacy `YYYYMMDD-<slug>` or `NNN-<slug>` directory. */
   quick_id: string | null;
   slug: string;
-  /** The directory name's id prefix: the quick id, or the 8-digit date for a legacy directory. */
+  /** The directory name's id prefix: the quick id, or a legacy directory's 8-digit date or 3-digit number. */
   id_prefix: string;
   dir_name: string;
   /** Absolute, POSIX separators (same form as `cmdInitQuick`'s `task_dir`). */
@@ -83,13 +87,16 @@ interface QuickResumeFailure {
 
 type QuickResumeResult = QuickResumeMatch | QuickResumeFailure;
 
+type IdForm = 'quick_id' | 'legacy_date' | 'legacy_number';
+
 /** The id prefix a directory name carries for `slug`, or null when it is not that task's directory. */
-function idPrefixFor(dirName: string, slug: string): { prefix: string; legacy: boolean } | null {
+function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdForm } | null {
   const suffix = '-' + slug;
   if (!dirName.endsWith(suffix)) return null;
   const prefix = dirName.slice(0, dirName.length - suffix.length);
-  if (QUICK_ID_RE.test(prefix)) return { prefix, legacy: false };
-  if (LEGACY_PREFIX_RE.test(prefix)) return { prefix, legacy: true };
+  if (QUICK_ID_RE.test(prefix)) return { prefix, form: 'quick_id' };
+  if (LEGACY_DATE_RE.test(prefix)) return { prefix, form: 'legacy_date' };
+  if (LEGACY_NUMBER_RE.test(prefix)) return { prefix, form: 'legacy_number' };
   return null;
 }
 
@@ -107,7 +114,7 @@ function hasPlanFile(taskDir: string): boolean {
 const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
 
 /**
- * `hasQuickTaskRow` (src/quick-batch.cts) for a legacy directory: the same
+ * `hasQuickTaskRow` (src/quick-batch.cts) for a legacy dated directory: the same
  * section and table resolution, and the row must also name `dirName` in its
  * `Directory` cell, as a whole `[0-9a-z-]` run (so `x-fix` never matches
  * `x-fix-login`). A legacy row's `#` is only its date, which two tasks from
@@ -156,7 +163,7 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
   }
 
   // Real directories only: a file, or a symlink, named like a task is not a task.
-  const matches: Array<{ name: string; prefix: string; legacy: boolean }> = [];
+  const matches: Array<{ name: string; prefix: string; form: IdForm }> = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const id = idPrefixFor(entry.name, slug);
@@ -170,7 +177,8 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
 
   const match = matches[0];
   const taskDir = path.join(quickDir, match.name);
-  const quickId = match.legacy ? null : match.prefix;
+  const legacy = match.form !== 'quick_id';
+  const quickId = legacy ? null : match.prefix;
   return {
     ok: true,
     quick_id: quickId,
@@ -178,15 +186,15 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
     id_prefix: match.prefix,
     dir_name: match.name,
     task_dir: toPosixPath(taskDir),
-    legacy: match.legacy,
+    legacy,
     resume: {
       has_plan: hasPlanFile(taskDir),
       has_summary: resolveQuickTaskSummaryFile(taskDir, match.name) !== null,
-      // The STATE.md row is keyed by the id prefix: the quick id, or a legacy
-      // directory's date prefix (gsd-core/workflows/quick.md Step 2). Two
-      // legacy tasks of one day share that date, so a legacy row must also
-      // name this directory.
-      state_row: match.legacy
+      // The STATE.md row is keyed by the id prefix: the quick id, a legacy
+      // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
+      // Step 2). Two legacy tasks of one day share that date, so a dated row
+      // must also name this directory; a quick id or a number is unique.
+      state_row: match.form === 'legacy_date'
         ? hasLegacyQuickTaskRow(readStateContent(ctx), match.prefix, match.name)
         : hasQuickTaskRow(readStateContent(ctx), match.prefix),
     },

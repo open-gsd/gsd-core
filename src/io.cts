@@ -469,7 +469,7 @@ const ERROR_REASON = Object.freeze({
   // count, so the command refuses before any write instead of exiting 0 without recording it.
   STATE_PLANS_NO_LINE: 'plans_no_line',
   // init.quick --resume (#6530): no quick task directory is named `<quick_id>-<slug>` (or legacy
-  // `YYYYMMDD-<slug>`), or more than one is; the ambiguity carries the candidates in `matches`.
+  // `YYYYMMDD-<slug>` / `NNN-<slug>`), or more than one is; the ambiguity carries the candidates in `matches`.
   QUICK_RESUME_NOT_FOUND: 'quick_resume_not_found',
   QUICK_RESUME_AMBIGUOUS: 'quick_resume_ambiguous',
   // generic

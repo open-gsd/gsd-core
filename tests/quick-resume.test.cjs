@@ -157,6 +157,38 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.deepEqual(out.resume, { has_plan: true, has_summary: true, state_row: false });
   });
 
+  // The first quick workflow numbered tasks `NNN-<slug>` (three digits, `printf "%03d"`), with
+  // `NNN-PLAN.md` / `NNN-SUMMARY.md` and a STATE.md row whose `#` is that number; the old
+  // `*-<slug>` glob resumed them, so the exact lookup must too.
+  test('a legacy NNN-<slug> directory matches with quick_id null, legacy true and its numbered STATE.md row', () => {
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'config.json'),
+      JSON.stringify({ quick_branch_template: 'gsd/quick-{quick}-{slug}' }),
+    );
+    const taskDir = makeTask(tmpDir, '001-fix-login', { '001-PLAN.md': '# plan\n', '001-SUMMARY.md': '---\nstatus: complete\n---\n' });
+    makeTask(tmpDir, '002-other');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), [
+      '# STATE',
+      '',
+      '## Quick Tasks Completed',
+      '',
+      '| # | Description | Date | Commit | Directory |',
+      '|---|-------------|------|--------|-----------|',
+      '| 001 | Fix login | 2026-02-07 | abc1234 | [001-fix-login](./quick/001-fix-login/) |',
+      '',
+    ].join('\n'));
+    const out = okJson(initQuick(tmpDir, ['--resume', 'fix-login'], clockEnv(PINNED_MS)));
+    assert.equal(out.quick_id, null);
+    assert.equal(out.legacy, true);
+    assert.equal(out.slug, 'fix-login');
+    assert.equal(out.task_dir, toPosixPath(taskDir));
+    assert.equal(out.branch_name, 'gsd/quick-001-fix-login');
+    assert.equal(out.resume.has_plan, true);
+    assert.equal(out.resume.has_summary, true);
+    assert.equal(out.resume.state_row, true);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'other'])).resume.state_row, false);
+  });
+
   test('branch_name is built from the task\'s own id (and a legacy directory\'s date prefix), not the clock', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'config.json'),
@@ -260,10 +292,13 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       assert.equal(failure(tmpDir, ['--resume', 'fix-login']).reason, 'quick_resume_not_found');
     });
 
-    test('a directory whose prefix is not a quick id or a legacy date does not match', () => {
+    test('a directory whose prefix is not a quick id, a legacy date or a legacy number does not match', () => {
       makeTask(tmpDir, '2601-abc-fix-login');
       makeTask(tmpDir, '260101-ABC-fix-login');
       makeTask(tmpDir, 'x260101-abc-fix-login');
+      // A legacy number is exactly three digits.
+      makeTask(tmpDir, '01-fix-login');
+      makeTask(tmpDir, '0001-fix-login');
       assert.equal(failure(tmpDir, ['--resume', 'fix-login']).reason, 'quick_resume_not_found');
     });
   });
