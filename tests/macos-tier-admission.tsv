@@ -76,10 +76,12 @@ tests/cursor-subagent-isolation.test.cjs	baseline (#6551)
 tests/custom-phase-readers.process.test.cjs	baseline (#6551)
 tests/custom-phase-readers.test.cjs	baseline (#6551)
 tests/custom-phase-review-round7.test.cjs	baseline (#6551)
+tests/decisions.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
 tests/drift-whole-change-set.test.cjs	baseline (#6551)
+tests/effort-local-install.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/effort-surface-axis.test.cjs	baseline (#6551)
 tests/effort-sync-installed-runtime.test.cjs	baseline (#6551)
 tests/emitted-attribution.test.cjs	baseline (#6551)
