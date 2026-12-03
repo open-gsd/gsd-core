@@ -44,29 +44,62 @@ gsd_run query phases.list
 ```
 
 - Parse version from arguments or detect current from ROADMAP.md
-- Identify all phase directories in scope
+- Identify the milestone's phases: its `### Phase N:` headings in ROADMAP.md. Step 2's `PHASE` is N as written there, an integer (`3`), a decimal (`2.1`) or a custom id (`phase_naming: custom`); find-phase matches `3` to `03-*` itself, so never pad or reformat it
+- `VERSION` is the audited milestone's version (`1.0`); its archived phases live under `milestones/v1.0-phases/`
 - Extract milestone definition of done from ROADMAP.md
 - Extract requirements mapped to this milestone from REQUIREMENTS.md
 
 ## 2. Read All Phase Verifications
 
-For each phase directory, read the VERIFICATION.md:
+For each phase of the milestone in ROADMAP.md (`PHASE` is its number, whether or not it has a directory), ask the owner for the phase's verification status:
 
 ```bash
-# For each phase, use find-phase to resolve the directory (handles archived phases)
-PHASE_INFO=$(gsd_run query find-phase 01 --raw)
-# Extract directory from JSON, then read VERIFICATION.md from that directory
-# Repeat for each phase number from ROADMAP.md
+# Once per audit: the scope's planning root, and a reader for one field of a JSON answer.
+PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || { echo "planning.inspect failed — see the error above." >&2; exit 1; }
+: "${PLANNING_ROOT:?}" "${VERSION:?}"
+_gsd_field() { node -e 'const v=JSON.parse(process.argv[1])[process.argv[2]];process.stdout.write(v==null?"":String(v))' "$1" "$2"; }
+# Per phase. find-phase searches the active phases, then each milestone archive, oldest first. It answers none when
+# the phase has none, and none with ambiguous_matches when the number matches several directories in one place.
+FOUND=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "find-phase failed for phase ${PHASE} — see the error above." >&2; exit 1; }
+PHASE_DIR=$(_gsd_field "$FOUND" directory) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+AMBIGUOUS=$(_gsd_field "$FOUND" ambiguous_matches) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+[ -z "$AMBIGUOUS" ] || { echo "Phase number ${PHASE} matches several directories (${AMBIGUOUS}), which may belong to another milestone; find-phase cannot scope by version. Audit this phase by hand. If they are this milestone's, give each its own number." >&2; exit 1; }
+# Only this milestone's archive holds its phases. After --reset-phase-numbers another archive can hold the same number
+# and find-phase answers the oldest. The block cannot order versions: when another archive answers, it stops if this milestone has an archive of its own, else the phase has no directory.
+case "$PHASE_DIR" in
+  */milestones/v"${VERSION#v}"-phases/*) ;;
+  */milestones/v*-phases/*) [ ! -d "${PLANNING_ROOT}/milestones/v${VERSION#v}-phases" ] || { echo "Phase ${PHASE} of v${VERSION#v} resolved to another milestone's archive (${PHASE_DIR}); find-phase cannot scope by version. Audit this phase by hand." >&2; exit 1; }
+    PHASE_DIR= ;;
+esac
+# #6812: the status is the owner's, never the report's own. A phase with no directory is asked about under phases/,
+# where find-phase found none, so the owner answers phase_dir_not_found; an empty argument is a usage error.
+VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/phases/${PHASE}}"
+# One owner read per phase, so the status and its next step describe the same files. A refusal (a report status
+# outside passed | gaps_found | human_needed) stops the audit; it is never "no status". planning.inspect reads every
+# active phase's report through the same owner, so it can refuse such a report first.
+VERIFICATION=$(gsd_run query verification.status "${VERIFY_DIR}") || { echo "verification.status refused phase ${PHASE}'s report — see the error above. Fix it before auditing." >&2; exit 1; }
+VERIFICATION_STATUS=$(_gsd_field "$VERIFICATION" status) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+NEXT_ACTION=$(_gsd_field "$VERIFICATION" next_action) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 ```
 
-From each VERIFICATION.md, extract:
-- **Status:** passed | gaps_found
+`VERIFICATION_STATUS` is one of `passed`, `gaps_found`, `human_needed`, `stale`, `missing`, `unparseable`, `phase_dir_not_found`. Record it per phase, with `PHASE_DIR` (step 5c reads it); step 5d keys on the status. Do not read or reinterpret the report's own status.
+
+- `human_needed`: human verification is pending.
+- `stale`: the report predates a change to its covered files; the phase must be re-verified (#4682).
+- `missing`: no report, or a report without a status. Flag it as "unverified phase"; this is a blocker.
+- `unparseable`: the report's frontmatter is not YAML. This is a blocker.
+- `phase_dir_not_found`: the phase has no directory in this milestone. This is a blocker.
+
+For `gaps_found`, `human_needed`, `stale`, `missing` and `unparseable`, list `NEXT_ACTION` with the phase's gaps and, when `NEXT_COMMAND` is non-empty, `NEXT_COMMAND` as the command to run next.
+
+For `phase_dir_not_found`, list the phase as never planned or executed. Ignore its `NEXT_ACTION` and `NEXT_COMMAND`: they are written for a caller that passed a wrong path.
+
+From each phase's VERIFICATION.md, when it has one, extract:
 - **Critical gaps:** (if any — these are blockers)
 - **Non-critical gaps:** tech debt, deferred items, warnings
 - **Anti-patterns found:** TODOs, stubs, placeholders
 - **Requirements coverage:** which requirements satisfied/blocked
-
-If a phase is missing VERIFICATION.md, flag it as "unverified phase" — this is a blocker.
 
 ## 3. Spawn Integration Checker
 
@@ -129,14 +162,12 @@ For each phase's VERIFICATION.md, extract the expanded requirements table:
 
 ### 5c. Extract SUMMARY.md Frontmatter Cross-Check
 
-For each phase's SUMMARY.md, extract `requirements-completed` from YAML frontmatter:
+For each phase with a `PHASE_DIR` from step 2 (archived phases included), extract `requirements-completed` from its SUMMARY.md frontmatter:
 ```bash
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
-PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
-: "${PLANNING_ROOT:?}"
-for summary in "${PLANNING_ROOT}"/phases/*-*/*-SUMMARY.md; do
+for summary in "${PHASE_DIR:?}"/*-SUMMARY.md; do
   [ -e "$summary" ] || continue
   gsd_run query summary-extract "$summary" --fields requirements_completed --pick requirements_completed
 done
@@ -144,16 +175,21 @@ done
 
 ### 5d. Status Determination Matrix
 
-For each REQ-ID, determine status using all three sources:
+For each REQ-ID, determine status from the three sources. The first two columns come from VERIFICATION.md: the phase's `VERIFICATION_STATUS` from step 2, and the requirement's Status in the report's table (5b), where `other` is any other Status or no row. Rows are read top to bottom; the first match wins.
 
-| VERIFICATION.md Status | SUMMARY Frontmatter | REQUIREMENTS.md | → Final Status |
-|------------------------|---------------------|-----------------|----------------|
-| passed                 | listed              | `[x]`           | **satisfied**  |
-| passed                 | listed              | `[ ]`           | **satisfied** (update checkbox) |
-| passed                 | missing             | any             | **partial** (verify manually) |
-| gaps_found             | any                 | any             | **unsatisfied** |
-| missing                | listed              | any             | **partial** (verification gap) |
-| missing                | missing             | any             | **unsatisfied** |
+| Owner Status        | Report Row      | SUMMARY Frontmatter | REQUIREMENTS.md | → Final Status |
+|---------------------|-----------------|---------------------|-----------------|----------------|
+| passed              | `? NEEDS HUMAN` | any                 | any             | **partial** (human verification pending) |
+| passed              | other           | listed              | `[x]`           | **satisfied**  |
+| passed              | other           | listed              | `[ ]`           | **satisfied** (update checkbox) |
+| passed              | other           | missing             | any             | **partial** (verify manually) |
+| gaps_found          | any             | any                 | any             | **unsatisfied** |
+| human_needed        | any             | any                 | any             | **partial** (human verification pending) |
+| stale               | any             | any                 | any             | **partial** (re-verify with the phase's `NEXT_COMMAND`, #4682) |
+| missing             | any             | listed              | any             | **partial** (verification gap) |
+| missing             | any             | missing             | any             | **unsatisfied** |
+| unparseable         | any             | any                 | any             | **unsatisfied** |
+| phase_dir_not_found | any             | any                 | any             | **unsatisfied** |
 
 ### 5e. FAIL Gate and Orphan Detection
 
@@ -192,7 +228,7 @@ Discovery only — never auto-calls `/gsd:validate-phase`.
 
 ## 6. Aggregate into v{version}-MILESTONE-AUDIT.md
 
-(`PLANNING_ROOT` is `$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)`, the same scope root the phase globs above use, so a named-project or workstream audit lands beside its own phases.)
+(`PLANNING_ROOT` is `$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)`, the same scope root step 2 reads, so a named-project or workstream audit lands beside its own phases.)
 
 Create `${PLANNING_ROOT}/v{version}-MILESTONE-AUDIT.md` with:
 
@@ -213,7 +249,7 @@ gaps:  # Critical blockers
       phase: "{assigned phase}"
       claimed_by_plans: ["{plan files that reference this requirement}"]
       completed_by_plans: ["{plan files whose SUMMARY marks it complete}"]
-      verification_status: "passed | gaps_found | missing | orphaned"
+      verification_status: "passed | gaps_found | human_needed | stale | missing | unparseable | phase_dir_not_found | orphaned"
       evidence: "{specific evidence or lack thereof}"
   integration: [...]
   flows: [...]
@@ -380,7 +416,7 @@ or `5.2` if `5.1` exists), never `<after-phase>`.
 
 <success_criteria>
 - [ ] Milestone scope identified
-- [ ] All phase VERIFICATION.md files read
+- [ ] Each phase's status read from `verification.status` (a refusal stops the audit)
 - [ ] SUMMARY.md `requirements-completed` frontmatter extracted for each phase
 - [ ] REQUIREMENTS.md traceability table parsed for all milestone REQ-IDs
 - [ ] 3-source cross-reference completed (VERIFICATION + SUMMARY + traceability)
