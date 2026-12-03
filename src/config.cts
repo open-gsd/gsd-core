@@ -35,6 +35,10 @@ const { resolveConfigValue } = configValueResolver;
 import configSchema = require('./config-schema.cjs');
 const { VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isValidConfigKey, getCapabilityConfigSchema } = configSchema;
 import { isSecretKey, maskIfSecret, maskSecret } from './secrets.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver exports through `export =` (#5329)
+import modelResolver = require('./model-resolver.cjs');
+const { hasNativeModelAliases } = modelResolver;
+import { resolveActiveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
 import { migrateOnDisk } from './configuration.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
@@ -43,6 +47,7 @@ import { migrateOnDisk } from './configuration.cjs';
 // of configuration.cts.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInputModule = require('./unusable-input.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputModule;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -328,6 +333,8 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   const hasPerplexity = !!(process.env['PERPLEXITY_API_KEY'] || fs.existsSync(perplexityKeyFile));
   const jinaKeyFile = path.join(gsdHome, '.gsd', 'jina_api_key');
   const hasJina = !!(process.env['JINA_API_KEY'] || fs.existsSync(jinaKeyFile));
+  const serplyKeyFile = path.join(gsdHome, '.gsd', 'serply_api_key');
+  const hasSerplySearch = !!(process.env['SERPLY_API_KEY'] || fs.existsSync(serplyKeyFile));
 
   // Load user-level defaults from $GSD_HOME/.gsd/defaults.json if available
   const globalDefaultsPath = configLoader.globalDefaultsPath(gsdHome);
@@ -361,6 +368,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     ref_search: hasRefSearch,
     perplexity: hasPerplexity,
     jina: hasJina,
+    serply_search: hasSerplySearch,
     git: {
       branching_strategy: CONFIG_DEFAULTS.branching_strategy,
       create_tag: true,
@@ -425,12 +433,20 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   // #2840: `runtime` is host-specific (written by the installer for whichever
   // runtime's install ran last). On a machine with 2+ runtimes, it poisons every
   // new project config — e.g. a Codex install's `runtime:"codex"` leaks into
-  // Claude Code projects, resolving agents to wrong model IDs. `resolve_model_ids`
-  // already has a per-install guard (#2297); `runtime` gets the same treatment
-  // by excluding it from the defaults spread. Projects detect the runtime from
-  // the install path / .gsd-runtime marker, not from a copied config key.
+  // Claude Code projects, resolving agents to wrong model IDs. Shared
+  // `resolve_model_ids:"omit"` is excluded only when the ACTIVE runtime has
+  // native model aliases (#5329): copying it into a Claude project
+  // makes the resolver treat it as explicit project intent, bypassing the #2297
+  // shared-defaults guard. Every non-native runtime still needs the shared omit
+  // to avoid receiving a Claude alias it cannot resolve. Preserve boolean defaults
+  // and every explicit choice.
+  // Projects detect the runtime from the install path / .gsd-runtime marker.
   const safeDefaults = { ...userDefaults };
   delete safeDefaults['runtime'];
+  const activeRuntime = resolveActiveRuntime(choices);
+  if (safeDefaults['resolve_model_ids'] === 'omit' && hasNativeModelAliases(activeRuntime)) {
+    delete safeDefaults['resolve_model_ids'];
+  }
 
   // Three-level deep merge: hardcoded <- userDefaults <- choices
   const config: Record<string, unknown> = {
@@ -628,7 +644,9 @@ interface ConfigNewProjectOptions {
  * Idempotent: if config.json already exists, returns { created: false } once
  * the choices have been checked; a refused choice is refused either way.
  */
-function cmdConfigNewProject(cwd: string, choicesJson: string | undefined, raw: boolean, options: ConfigNewProjectOptions = {}): void {
+function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefined, raw: boolean, options: ConfigNewProjectOptions = {}): void {
+  requireProjectContext(ctx, 'cmdConfigNewProject');
+  const cwd = ctx.projectRoot;
   const dryRun = options.dryRun === true;
   const planningBase = planningDir(cwd);
   const configPath = path.join(planningBase, 'config.json');
@@ -731,7 +749,9 @@ function ensureConfigFile(cwd: string): { created: boolean; reason?: string; pat
  * Note that this exits the process (via `output()`) even in the happy path; use
  * `ensureConfigFile()` directly if you need to avoid this.
  */
-function cmdConfigEnsureSection(cwd: string, raw: boolean): void {
+function cmdConfigEnsureSection(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdConfigEnsureSection');
+  const cwd = ctx.projectRoot;
   const ensureConfigFileResult = ensureConfigFile(cwd);
   if (ensureConfigFileResult && ensureConfigFileResult.created) {
     output(ensureConfigFileResult, raw, 'created');
@@ -1025,7 +1045,9 @@ interface ConfigSetOptions {
   dryRun?: boolean;
 }
 
-function cmdConfigSet(cwd: string, keyPath: string | undefined, value: string | undefined, raw: boolean, options: ConfigSetOptions = {}): void {
+function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: string | undefined, raw: boolean, options: ConfigSetOptions = {}): void {
+  requireProjectContext(ctx, 'cmdConfigSet');
+  const cwd = ctx.projectRoot;
   const dryRun = options.dryRun === true;
   if (!keyPath) {
     error('Usage: config-set <key.path> <value>', ERROR_REASON.USAGE);
@@ -1446,7 +1468,9 @@ function validateConfigValue(cwd: string, kp: string, parsedValue: unknown, val:
   return parsedValue;
 }
 
-function cmdConfigGet(cwd: string, keyPath: string | undefined, raw: boolean, defaultValue: string | undefined): void {
+function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boolean, defaultValue: string | undefined): void {
+  requireProjectContext(ctx, 'cmdConfigGet');
+  const cwd = ctx.projectRoot;
   const configPath = planningWorkspace.projectConfigPath(cwd);
 
   if (!keyPath) {
@@ -1617,7 +1641,9 @@ function resolveInheritedValue(cwd: string, kp: string): { found: boolean; value
  *
  * Note that this exits the process (via `output()`) even in the happy path.
  */
-function cmdConfigSetModelProfile(cwd: string, profile: string | undefined, raw: boolean): void {
+function cmdConfigSetModelProfile(ctx: ProjectContext, profile: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdConfigSetModelProfile');
+  const cwd = ctx.projectRoot;
   if (!profile) {
     error(`Usage: config-set-model-profile <${VALID_PROFILES.join('|')}>`);
   }
@@ -1680,7 +1706,9 @@ function getCmdConfigSetModelProfileResultMessage(
  * Print the resolved config.json path (workstream-aware). Used by settings.md
  * so the workflow writes/reads the correct file when a workstream is active (#2282).
  */
-function cmdConfigPath(cwd: string, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
+function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
+  requireProjectContext(ctx, 'cmdConfigPath');
+  const cwd = ctx.projectRoot;
   // Always emit as plain text — a file path is used via shell substitution,
   // never consumed as JSON. Passing raw=true forces plain-text output.
   const configPath = workstreamContext && workstreamContext.configPath
@@ -1705,7 +1733,9 @@ function cmdConfigPath(cwd: string, _raw: boolean, workstreamContext: Workstream
  * forward-compatibility but no await is needed. Dropped async per ADR-457 policy
  * (caller uses `await` which is safe on a sync return value).
  */
-function cmdMigrateConfig(cwd: string, raw: boolean): void {
+function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdMigrateConfig');
+  const cwd = ctx.projectRoot;
   const ws = resolveEnvWorkstream();
   // #3749: resolve the migration target through the project-aware resolver so
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
