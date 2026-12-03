@@ -351,7 +351,7 @@ const shellDashCPayloads = (str) => {
     // command name. Those are not commands; `echo` is, which is exactly the
     // line the search-anywhere version got wrong.
     const gi = group.findIndex((t) => !skippable(t));
-    if (gi !== -1 && SHELL_INVOKER_RE.test(bareCommandName(group[gi]))) {
+    if (gi !== -1 && SHELL_INVOKER_RE.test(bareCommandName(group[gi]).replace(/^`/, ''))) {
       const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]*c$/.test(t.value));
       const payload = ci !== -1 ? group.slice(ci + 1).find((t) => !t.redir) : undefined;
       if (payload) payloads.push(payload.value);
