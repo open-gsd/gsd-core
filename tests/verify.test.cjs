@@ -5990,6 +5990,10 @@ describe('#6602: scanQuantitativeCriteria — R4 on a gate piped into tail, head
     ['pipefail on inside a { } group', '{ set -o pipefail; npm test | tail -5; }'],
     ['pipefail on after a ( ) group has closed', '(cd app; true); set -o pipefail; npm test | tail -5'],
     ['pipefail on, then turned off inside a ( ) group', 'set -o pipefail; (true; set +o pipefail); pytest -x | tail -n 20'],
+    ['pipefail on, with head', 'set -o pipefail; npm test | head -5'],
+    ['pipefail on, with grep -q', 'set -o pipefail; npm test | grep -q passed'],
+    ['pipefail on, with grep -m', 'set -o pipefail; npm test | grep -m 1 passed'],
+    ['pipefail on, under !', 'set -o pipefail; ! npm test | grep -q FAIL'],
     ['pipefail on inside the ( ) group that holds the pipeline', '(set -o pipefail; npm test | tail -5)'],
     ['pipefail on inside a ( ) group, spaced', '( set -o pipefail; npm test | tail -5 )'],
     ['pipefail on in a ( ) group, the pipeline in a group inside it', '(set -o pipefail; (npm test | tail -5))'],
@@ -6163,6 +6167,7 @@ describe('#6602: verify plan-structure — a piped gate warns and the plan stays
 describe('#6602: the planner documents and the rule agree', () => {
   const PLANNER_MD = path.join(__dirname, '..', 'agents', 'gsd-planner.md');
   const ANTIPATTERNS_MD = path.join(__dirname, '..', 'gsd-core', 'references', 'planner-antipatterns.md');
+  const GUIDANCE_MD = path.join(__dirname, '..', 'gsd-core', 'references', 'planner-guidance.md');
   let scanQuantitativeCriteria;
   const before = require('node:test').before;
 
@@ -6181,6 +6186,17 @@ describe('#6602: the planner documents and the rule agree', () => {
     for (const term of ['piped into `tail`/`head`/`grep`', "that program's status", '(R4)']) {
       assert.ok(paragraph[0].includes(term), `the Grep gate hygiene paragraph must say ${term}: ${paragraph[0]}`);
     }
+  });
+
+  test('the R4 line and message say R4 stays quiet once pipefail is on, and it does with head', () => {
+    const content = fs.readFileSync(GUIDANCE_MD, 'utf8');
+    const line = /^- \*\*R4\*\*.*$/m.exec(content);
+    assert.ok(line, 'planner-guidance.md must carry the R4 line');
+    const sentence = 'R4 does not warn once `pipefail` is on';
+    assert.ok(line[0].includes(sentence), `the R4 line must say ${sentence}: ${line[0]}`);
+    const [message] = r4Warnings('pytest -x | tail -n 20');
+    assert.ok(message && message.includes(sentence), `the R4 message must say ${sentence}: ${message}`);
+    assert.deepStrictEqual(r4Warnings('set -o pipefail; npm test | head -5'), []);
   });
 
   test("the planner's own grep-count recipe draws no R4 warning", () => {

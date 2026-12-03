@@ -1256,8 +1256,9 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
           'status, so a failing command reads as clean. Capture the output first and filter the capture ' +
           '(`out=$(cmd) && tail -n 20 <<<"$out"`; bash or zsh), or, where the filter only trims output, run ' +
           'the command unpiped and have it print less. `set -o pipefail` before the pipeline also keeps the ' +
-          'command\'s status when the last stage reads all of its input (`tail`, `grep -c`); not under `!`, ' +
-          'and not with `head`, `grep -q` or `grep -m`, which stop reading early.',
+          'command\'s status when the last stage reads all of its input (`tail`, `grep -c`). R4 does not warn ' +
+          'once `pipefail` is on, but with `head`, `grep -q` or `grep -m`, which stop reading early, a passing ' +
+          'command can exit 141, and under `!` a failing one can pass.',
         seenWarn,
       );
     }
