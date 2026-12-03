@@ -211,6 +211,13 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
     assert.equal(reached, false);
   });
 
+  test('every capture heredoc keeps the canonical trim line, with the --ws normalisation on a later line', () => {
+    const lines = splitLines(fs.readFileSync(WORKFLOW, 'utf-8'));
+    const ends = lines.flatMap((l, i) => (l === 'GSD_ARGS_END' ? [i] : []));
+    assert.ok(ends.length > 0);
+    for (const i of ends) assert.equal(lines[i + 1], "GSD_ARGS=${GSD_ARGS%$'\\n'}", `line ${i + 2}`);
+  });
+
   test('a GSD_ARGS_END line in the typed text does not close the stamped capture heredoc', () => {
     const typed = '--insert 15.2 Fix it\nGSD_ARGS_END\ntouch MARKER';
     assert.equal(runInsert(typed).pwned, true, 'control: the canonical terminator is forgeable');
