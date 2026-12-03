@@ -5948,6 +5948,8 @@ describe('#6602: scanQuantitativeCriteria — R4 on a gate piped into tail, head
     ['the words in a comment after set', 'set -e # -o pipefail\npytest -x | tail -n 20'],
     ['pipefail set by a ( ) group of its own', '(set -o pipefail); pytest -x | tail -n 20'],
     ['pipefail set by a later command of a ( ) group', '(true; set -o pipefail); pytest -x | tail -n 20'],
+    ["a ( ) group's pipefail, with the pipe after the group closes", '(set -o pipefail; npm test) | tail -5'],
+    ["a ( ) group's pipefail, with the pipeline in a later group", '(set -o pipefail; true); (npm test | tail -5)'],
     ["another program's -o pipefail argument", 'sort -o pipefail x.txt; pytest -x | tail -n 20'],
     ['pipefail set by a stage of the pipeline itself', 'set -o pipefail | tail -5'],
     ['pipefail set by a stage of an earlier pipeline', 'set -o pipefail | cat; npm test | tail -5'],
@@ -5988,6 +5990,9 @@ describe('#6602: scanQuantitativeCriteria — R4 on a gate piped into tail, head
     ['pipefail on inside a { } group', '{ set -o pipefail; npm test | tail -5; }'],
     ['pipefail on after a ( ) group has closed', '(cd app; true); set -o pipefail; npm test | tail -5'],
     ['pipefail on, then turned off inside a ( ) group', 'set -o pipefail; (true; set +o pipefail); pytest -x | tail -n 20'],
+    ['pipefail on inside the ( ) group that holds the pipeline', '(set -o pipefail; npm test | tail -5)'],
+    ['pipefail on inside a ( ) group, spaced', '( set -o pipefail; npm test | tail -5 )'],
+    ['pipefail on in a ( ) group, the pipeline in a group inside it', '(set -o pipefail; (npm test | tail -5))'],
     // $PIPESTATUS in the command written next
     ['PIPESTATUS read by the next ; command', 'pytest -x | tail -n 20; exit ${PIPESTATUS[0]}'],
     ['PIPESTATUS read by the next && segment', 'pytest -x | tail -n 20 && test ${PIPESTATUS[0]} -eq 0'],

@@ -479,10 +479,9 @@ function pipelineStageCommand(stage: string): string {
  * Whether one command's text switches `pipefail` on (true) or off (false),
  * else null: `set -o pipefail` and its `-eo` / `-euo` / `-o errexit -o
  * pipefail` spellings, `set +o pipefail`, and `shopt -so` / `shopt -uo
- * pipefail`. A command that opens a `( … )` group is not read as a switch.
+ * pipefail`.
  */
 function pipefailSwitch(command: string): boolean | null {
-  if (/^[\s{]*\(/.test(command)) return null;
   const program = pipelineStageCommand(command);
   if (program === 'set') {
     let on: boolean | null = null;
@@ -517,8 +516,8 @@ const GIT_PIPELINE_RE = /\bgit\s+[a-z][^\n|]*\|(?!\|)/;
  * in `|` continues on the next, and `&&`, `||` and `;` separate commands. A
  * pipeline is flagged when its last stage runs one of the three programs,
  * unless
- *   - an earlier command of the same body is a `pipefail` switch outside any
- *     `( … )` group, and the latest such switch turns it on, or
+ *   - an earlier command of the same body is a `pipefail` switch, and the
+ *     latest one turns it on (inside a `( … )` group, until it closes), or
  *   - the command written next has `$PIPESTATUS` in it, or
  *   - the last stage is `grep` and every stage feeding it is a text filter
  *     (a leading `!` on the pipeline aside).
@@ -544,10 +543,14 @@ function hasPipedGate(automated: string): boolean {
     }
   }
 
-  let pipefailOn = false;
+  // `pipefail` at each depth of open `( … )` groups: a group starts with the
+  // setting of the group around it, and loses its own when it closes.
+  const pipefail: boolean[] = [false];
   for (let i = 0; i < commands.length; i++) {
     const { text, nest } = commands[i];
-    const stages = splitTopLevel(text, '|', { ...nest }).map((piece) => piece.text);
+    pipefail.length = Math.min(pipefail.length, nest.group + 1);
+    const pieces = splitTopLevel(text, '|', { ...nest });
+    const stages = pieces.map((piece) => piece.text);
     const filter = pipelineStageCommand(stages[stages.length - 1]);
     if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) && !GIT_PIPELINE_RE.test(text)) {
       const feeding = stages.slice(0, -1);
@@ -555,11 +558,18 @@ function hasPipedGate(automated: string): boolean {
       const textOnly = filter === 'grep' &&
         feeding.every((stage) => TEXT_FILTER_PRODUCERS.has(pipelineStageCommand(stage)));
       const statusRead = i + 1 < commands.length && PIPESTATUS_READ_RE.test(commands[i + 1].text);
+      // The pipeline's status is set at the depth where its last stage starts.
+      const pipefailOn = pipefail[Math.min(pieces[pieces.length - 1].nest.group, pipefail.length - 1)];
       if (!textOnly && !pipefailOn && !statusRead) return true;
     }
-    // Only a command on its own, outside a ( … ) group, is read as a switch.
-    const turned = stages.length === 1 && nest.group === 0 ? pipefailSwitch(text) : null;
-    if (turned !== null) pipefailOn = turned;
+    // Only a command on its own is read as a switch. It holds at its depth: the
+    // groups open where it starts, plus each `(` it opens before its program.
+    const turned = stages.length === 1 ? pipefailSwitch(text) : null;
+    if (turned !== null) {
+      const depth = nest.group + ((/^[\s({]*/.exec(text) ?? [''])[0].match(/\(/g) ?? []).length;
+      while (pipefail.length <= depth) pipefail.push(pipefail[pipefail.length - 1]);
+      pipefail[depth] = turned;
+    }
   }
   return false;
 }
