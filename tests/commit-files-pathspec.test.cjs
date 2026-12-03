@@ -3309,13 +3309,14 @@ describe('commit timeout reporting (#3886)', () => {
   // above, verb-swapped to `commit`: the killed `git commit` surfaces the
   // SIGTERM+ETIMEDOUT shape (posix) or the ETIMEDOUT-only shape (Windows —
   // #3050: signal is not reliably reported there).
-  function commitWithTimedOutCommit({ cwd, files, stderr = "warning: LF will be replaced by CRLF", timeoutShape = 'posix' }) {
+  function commitWithTimedOutCommit(t, { cwd, files, stderr = "warning: LF will be replaced by CRLF", timeoutShape = 'posix', ws }) {
     // #5231: the shared probe also reports the `timeout` option execGit was handed for `git commit`.
-    const run = runWithTimedOutCommit(`cmds.cmdCommit(ctx(${JSON.stringify(cwd)}), 'docs: probe', ${JSON.stringify(files)}, false, false, false);`, { stderr, timeoutShape });
-    if (run.status !== 0 && !run.stdout) {
-      throw new Error(`probe crashed: ${run.stderr}`);
-    }
-    return { result: JSON.parse(run.stdout), timeout: run.timeout };
+    const args = ['commit', 'docs: probe', '--files', ...files, ...(ws ? ['--ws', ws] : [])];
+    const run = runWithTimedOutCommit(t, args, cwd, { stderr, timeoutShape });
+    assert.ok(run.success, `probe crashed: ${run.error}`);
+    const result = JSON.parse(run.output);
+    assert.ok(result && typeof result === 'object', `commit printed no JSON object: ${run.output}`);
+    return { result, timeout: run.timeout };
   }
 
   let tmpDir;
@@ -3337,8 +3338,8 @@ describe('commit timeout reporting (#3886)', () => {
   afterEach(() => cleanup(tmpDir));
 
   for (const shape of ['posix', 'windows']) {
-    test(`a timed-out git commit reports commit_timeout (${shape} shape), naming the stale lock`, () => {
-      const { result } = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'], timeoutShape: shape });
+    test(`a timed-out git commit reports commit_timeout (${shape} shape), naming the stale lock`, (t) => {
+      const { result } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'], timeoutShape: shape });
       assert.equal(result.committed, false);
       assert.equal(result.reason, 'commit_timeout', `a timeout must not read as commit_failed (${shape})`);
       assert.equal(result.timed_out, true);
@@ -3354,53 +3355,54 @@ describe('commit timeout reporting (#3886)', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ git }));
   }
 
-  test('#5231: git.commit_timeout_ms sets the git commit timeout and the reported error head names the configured value', () => {
+  test('#5231: git.commit_timeout_ms sets the git commit timeout and the reported error head names the configured value', (t) => {
     writeGitConfig({ commit_timeout_ms: 60000 });
-    const { result, timeout } = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'] });
+    const { result, timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
     assert.equal(timeout, 60000, 'execGit(commit) must receive the configured timeout');
     assert.equal(result.reason, 'commit_timeout');
     assert.equal(result.timed_out, true);
     writeGitConfig({ commit_timeout_ms: 30000 });
-    const other = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'] });
+    const other = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
     assert.equal(other.timeout, 30000);
     // The expected head comes from the owner, so no prose literal is compared (ADR-456).
-    const { commitTimeoutHead } = require('../gsd-core/bin/lib/commands.cjs');
-    assert.ok(result.error.startsWith(commitTimeoutHead(tmpDir, 60000)), result.error);
-    assert.ok(other.result.error.startsWith(commitTimeoutHead(tmpDir, 30000)), other.result.error);
+    const { commitTimeoutMessage } = require('../gsd-core/bin/lib/commands.cjs');
+    const repoCwd = fs.realpathSync(tmpDir);
+    assert.equal(result.error, commitTimeoutMessage(repoCwd, 60000, "warning: LF will be replaced by CRLF", ''));
+    assert.equal(other.result.error, commitTimeoutMessage(repoCwd, 30000, "warning: LF will be replaced by CRLF", ''));
   });
 
-  test('#5231: an active workstream config wins over the root config, and an invalid workstream value shadows a valid root value', () => {
+  test('#5231: an active workstream config wins over the root config, and an invalid workstream value shadows a valid root value', (t) => {
     writeGitConfig({ commit_timeout_ms: 45000 });
     const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws');
     fs.mkdirSync(wsDir, { recursive: true });
     fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ git: { commit_timeout_ms: 60000 } }));
-    const run = runWithTimedOutCommit(`process.env.GSD_WORKSTREAM = 'ws'; cmds.cmdCommit(ctx(${JSON.stringify(tmpDir)}), 'docs: probe', ['.planning/STATE.md'], false, false, false);`);
-    assert.equal(run.timeout, 60000, run.stderr);
+    const run = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'], ws: 'ws' });
+    assert.equal(run.timeout, 60000);
     // An invalid workstream value shadows a valid root value: the default applies, not the root's 60000.
     fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ git: { commit_timeout_ms: 0 } }));
     writeGitConfig({ commit_timeout_ms: 60000 });
-    const shadowed = runWithTimedOutCommit(`process.env.GSD_WORKSTREAM = 'ws'; cmds.cmdCommit(ctx(${JSON.stringify(tmpDir)}), 'docs: probe', ['.planning/STATE.md'], false, false, false);`);
-    assert.equal(shadowed.timeout, 30000, shadowed.stderr);
+    const shadowed = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'], ws: 'ws' });
+    assert.equal(shadowed.timeout, 30000);
   });
 
-  test('#5231: unset git.commit_timeout_ms defaults to 30000', () => {
-    const { result, timeout } = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'] });
+  test('#5231: unset git.commit_timeout_ms defaults to 30000', (t) => {
+    const { result, timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
     assert.equal(timeout, 30000);
     assert.equal(result.reason, 'commit_timeout');
   });
 
-  test('#5231: invalid git.commit_timeout_ms (0, -1, abc, "60000", 1500.5, null, ceiling+1, MAX_SAFE_INTEGER+1) falls back to 30000', () => {
+  test('#5231: invalid git.commit_timeout_ms (0, -1, abc, "60000", 1500.5, null, ceiling+1, MAX_SAFE_INTEGER+1) falls back to 30000', (t) => {
     for (const bad of [0, -1, 'abc', '60000', 1500.5, null, 3600001, Number.MAX_SAFE_INTEGER + 1]) {
       writeGitConfig({ commit_timeout_ms: bad });
-      const { timeout } = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'] });
+      const { timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
       assert.equal(timeout, 30000, JSON.stringify(bad));
     }
   });
 
-  test('#5231: git.commit_timeout_ms accepts 1, 2, ceiling-1 and the 3600000 ceiling', () => {
+  test('#5231: git.commit_timeout_ms accepts 1, 2, ceiling-1 and the 3600000 ceiling', (t) => {
     for (const ok of [1, 2, 3599999, 3600000]) {
       writeGitConfig({ commit_timeout_ms: ok });
-      const { timeout } = commitWithTimedOutCommit({ cwd: tmpDir, files: ['.planning/STATE.md'] });
+      const { timeout } = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
       assert.equal(timeout, ok);
     }
   });
