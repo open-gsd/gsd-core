@@ -963,13 +963,12 @@ function getRegistry(): RegistryLike {
  * applySurface, which copies every staged file, wrote the twins back. Excluding
  * here gives the install plan, the standalone agents installer and applySurface
  * one agent set. `undefined` when there is nothing to exclude, so a runtime
- * that declares neither stages exactly what it staged before.
+ * that declares neither stages exactly what it staged before. A suffix both
+ * sources name is listed twice, which the stager's `some` test ignores.
  */
 function agentExcludeSuffixes(entry: ArtifactKindDescriptor, runtime: string, registry: RegistryLike): string[] | undefined {
   const suffixes = [...(entry.excludeSuffixes ?? [])];
-  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true && !suffixes.includes('.compact.md')) {
-    suffixes.push('.compact.md');
-  }
+  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true) suffixes.push('.compact.md');
   return suffixes.length > 0 ? suffixes : undefined;
 }
 
