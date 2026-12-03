@@ -179,7 +179,7 @@ function owners(): Owners {
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
-    getMilestoneInfo: (cwd: string) => roadmapParserMod.getMilestoneInfo(projectContextMod.contextForRoot(cwd)),
+    getMilestoneInfo: (cwd: string) => roadmapParserMod.getMilestoneInfo(cwd ? projectContextMod.contextForRoot(cwd) : undefined),
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,

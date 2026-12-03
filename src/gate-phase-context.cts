@@ -128,12 +128,13 @@ export function resolvePhaseDirByToken(
   directoryContext?: PhaseDirectoryContext,
 ): string | null {
   const rootCtx = contextForRoot(cwd);
-  const lookup = resolvePhaseDirectoryLookup(rootCtx, phaseArg, undefined, directoryContext ?? phaseDirectoryOptions(rootCtx));
+  const dirCtx = directoryContext ?? phaseDirectoryOptions(rootCtx);
+  const lookup = resolvePhaseDirectoryLookup(rootCtx, phaseArg, undefined, dirCtx);
   const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
   const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.
   // Bracket is the only opt-in grammar; all other conventions remain legacy.
-  const matched = matchPhaseDirsForLookup(dirNames, lookup, undefined, directoryContext).matches[0];
+  const matched = matchPhaseDirsForLookup(dirNames, lookup, undefined, dirCtx).matches[0];
   if (matched) return path.join(phasesDir, matched);
   const contained = tryWithinRoot(phaseArg, phasesDir);
   if (contained !== null && statEvidence(contained).kind === 'found') return contained;
