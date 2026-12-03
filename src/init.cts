@@ -23,7 +23,7 @@ import configLoader = require('./config-loader.cjs');
 import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module
 import capabilityLedger = require('./capability-ledger.cjs');
-import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver.cjs is an export= CommonJS module
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
@@ -4704,7 +4704,7 @@ function cmdAgentSkills(
 
   // The context is already anchored to the project root (#1415/#1366 cwd-drift fix): the dispatcher resolves it once.
   const projectRoot = ctx.projectRoot;
-  const { config, source, degraded } = loadConfigResolved(contextForRoot(projectRoot));
+  const { config, source, degraded } = loadConfigResolved(ctx);
   const diagnostics = { warnings: [] as string[] };
   let block = buildAgentSkillsBlock(
     config,

@@ -18,6 +18,7 @@
  *   - ./unusable-input.cjs   (warnUnusableInput, UNUSABLE_REASON — #3760)
  *   - ./config-schema.cjs    (VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS)
  *   - ./planning-workspace.cjs (planningDir, planningRoot)
+ *   - ./project-context.cjs  (requireProjectContext, ProjectContext — the loader takes the resolved context, #6934)
  *   - ./shell-command-projection.cjs (execGit, platformWriteSync)
  *   - ./config-file-read.cjs (CONFIG_MAX_BYTES, readConfigFileBounded — bounded regular-file read, #5759)
  *   - ./core-utils.cjs       (detectSubRepos)

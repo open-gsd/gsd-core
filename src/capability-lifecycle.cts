@@ -906,7 +906,7 @@ function resolveReviewerEgressHost(
     if (key) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const cfgLoader = require('./config-loader.cjs') as {
-        loadConfigResolved?: (ctx: unknown) => { config?: Record<string, unknown> };
+        loadConfigResolved?: (ctx: import('./project-context.cjs').ProjectContext) => { config?: Record<string, unknown> };
       };
       const root = projectRootMod.consentProjectRoot(opts.runtimeDir);
       // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6934 lazy like the config-loader require above: this module keeps its top-level imports to leaf modules

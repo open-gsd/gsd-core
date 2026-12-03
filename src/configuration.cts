@@ -357,7 +357,13 @@ function readConfigBounded(filePath: string): string {
 
 function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskResult {
   // The runtime guard of requireProjectContext, inlined: this module may not require project-context.cjs.
-  if (ctx === null || typeof ctx !== 'object' || typeof (ctx as Partial<ProjectContext>).projectRoot !== 'string') {
+  // Same predicate, same message shape; a parity test in tests/project-context-cli.test.cjs pins the two together.
+  const candidate = ctx as Partial<ProjectContext> | null | undefined;
+  if (
+    candidate === null || typeof candidate !== 'object' ||
+    typeof candidate.worktreeRoot !== 'string' || typeof candidate.projectRoot !== 'string' ||
+    candidate.provenance === null || typeof candidate.provenance !== 'object'
+  ) {
     throw new TypeError(`migrateOnDisk: a ProjectContext is required (resolveProjectContext); got ${typeof ctx}`);
   }
   // #3749: the caller (cmdMigrateConfig in config.cts) supplies the config

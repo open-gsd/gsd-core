@@ -14,6 +14,7 @@
  *   - ./runtime-name-policy.cjs (resolveRuntimeNameFromCandidates — canonicalize the active runtime)
  *   - ./planning-workspace.cjs  (planningDir — workstream/project-aware project-config path)
  *   - ./config-loader.cjs    (loadConfig)
+ *   - ./project-context.cjs  (requireProjectContext, ProjectContext — every resolver takes the resolved context, #6934)
  *   - ./configuration.cjs    (CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS)
  *   - ./model-profiles.cjs   (MODEL_PROFILES, AGENT_TO_PHASE_TYPE, AGENT_DEFAULT_TIERS, VALID_AGENT_TIERS, nextTier)
  *   - ./model-catalog.cjs    (MODEL_ALIAS_MAP, RUNTIME_PROFILE_MAP, PROVIDER_PRESETS, VALID_TIERS,
@@ -1093,7 +1094,7 @@ interface FastModeOpts {
 }
 
 /**
- * #443 — Resolve a universal effort string for (cwd, agentType).
+ * #443 — Resolve a universal effort string for (ctx, agentType).
  */
 function resolveEffortInternal(ctx: ProjectContext, agentType: string, opts?: EffortOpts): string {
   requireProjectContext(ctx, 'resolveEffortInternal');
@@ -1165,7 +1166,7 @@ function resolveEffortInternal(ctx: ProjectContext, agentType: string, opts?: Ef
 }
 
 /**
- * #443 — Resolve fast_mode boolean for (cwd, agentType).
+ * #443 — Resolve fast_mode boolean for (ctx, agentType).
  */
 function resolveFastModeInternal(ctx: ProjectContext, agentType: string, opts?: FastModeOpts): boolean {
   requireProjectContext(ctx, 'resolveFastModeInternal');

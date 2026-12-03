@@ -2036,10 +2036,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Reuse the exact effort-aware, per-lane plan `plan` builds above (DISP-03: "planned
       // through the existing `review-lane plan` interface") rather than the interpreter's
       // simpler default plan callback, which does not resolve per-host effort.
-      const planFn = (lane, ctx) => {
+      const planFn = (lane, laneCtx) => {
         const effort = effortFor(lane.slug);
         return resolveLanePlan({
-          lane, configGet: ctx.configGet, runDir: ctx.runDir, repoRoot: ctx.repoRoot,
+          lane, configGet: laneCtx.configGet, runDir: laneCtx.runDir, repoRoot: laneCtx.repoRoot,
           effortArgs: effort.argv, effortValue: effort.value,
         });
       };

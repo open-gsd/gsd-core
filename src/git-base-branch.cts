@@ -145,7 +145,8 @@ export function _readGitKey(config: Record<string, unknown>, field: string): unk
  */
 function readEffectiveGitConfig(
   cwd: string,
-  deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>
+  deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>,
+  ctx?: ProjectContext,
 ): EffectiveGitConfig {
   let config: Record<string, unknown> = {};
 
@@ -166,7 +167,7 @@ function readEffectiveGitConfig(
     }
   } else {
     try {
-      config = (deps?.loadConfig ?? loadConfigSeam)(contextForRoot(cwd), { persist: false });
+      config = (deps?.loadConfig ?? loadConfigSeam)(ctx ?? contextForRoot(cwd), { persist: false });
     } catch { /* configuration loading is fail-soft for branch resolution */ }
   }
 
@@ -628,7 +629,7 @@ export function cmdGitBaseBranch(
     error(`Unknown flag for git.base-branch: ${args[0]}`, ERROR_REASON.USAGE);
   }
 
-  const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx.projectRoot, deps);
+  const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx.projectRoot, deps, ctx);
   const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(ctx.worktreeRoot, configuredBase, deps);
   if (!verified) {
     const writeDiagnostic = deps?.writeDiagnostic ?? ((s: string) => process.stderr.write(s));

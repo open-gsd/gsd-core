@@ -1408,5 +1408,35 @@ describe('project-context CLI: workspace and verb', () => {
       const cfg = configLoader.loadConfig(stubProjectContext(dir));
       assert.equal(typeof cfg.model_profile, 'string');
     });
+
+    // configuration.cts may not require project-context.cjs (#3571 install layout), so migrateOnDisk inlines the
+    // guard. Two surfaces share one contract: they must accept and reject exactly the same inputs.
+    describe('migrateOnDisk\'s inlined guard agrees with requireProjectContext', () => {
+      const { requireProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const good = stubProjectContext('/tmp/gsd-6934-parity');
+      const INPUTS = [
+        ['undefined', undefined],
+        ['null', null],
+        ['a string', '/tmp/gsd-6934-parity'],
+        ['a number', 7],
+        ['an empty object', {}],
+        ['only projectRoot', { projectRoot: '/tmp/x' }],
+        ['no worktreeRoot', { projectRoot: '/tmp/x', provenance: {} }],
+        ['no projectRoot', { worktreeRoot: '/tmp/x', provenance: {} }],
+        ['null provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x', provenance: null }],
+        ['a resolved context', good],
+      ];
+      const rejects = (fn) => {
+        try { fn(); return false; } catch (err) { return err instanceof TypeError && err.message.includes('a ProjectContext is required'); }
+      };
+      for (const [label, input] of INPUTS) {
+        test(`both agree for ${label}`, () => {
+          const owner = rejects(() => requireProjectContext(input, 'migrateOnDisk'));
+          const inlined = rejects(() => configuration.migrateOnDisk(input, '/nonexistent/gsd-6934-parity/config.json'));
+          assert.equal(inlined, owner);
+        });
+      }
+    });
   });
 }
