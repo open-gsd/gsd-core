@@ -67,7 +67,7 @@ describe('ci-test-scope.cjs', () => {
   // test, the workflow it pins or a helper its rows run through, so a change elsewhere never starts the zsh install.
   for (const file of ['tests/insert-phase-sibling-docs.test.cjs', 'gsd-core/workflows/insert-phase.md',
     'tests/helpers/doc-bash-span.cjs', 'tests/helpers/bash-probe.cjs', 'tests/helpers/jq-subset-stub.cjs',
-    'tests/helpers/fast-check-setup.cjs', 'src/cli-surface.cts', 'tests/helpers.cjs']) {
+    'tests/helpers/fast-check-setup.cjs', 'src/cli-surface.cts', 'src/args-terminator.cts', 'src/text-lines.cts', 'tests/helpers.cjs']) {
     test(`zsh_changed is true for ${file}`, () => {
       // A renamed or deleted entry would leave the trigger naming a dead path.
       assert.ok(fs.existsSync(path.join(ROOT, file)), `${file} exists`);

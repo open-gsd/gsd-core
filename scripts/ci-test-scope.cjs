@@ -97,7 +97,9 @@ const DATA_LOG_FILES = new Set([
 // `src/cli-surface.cts` (it builds the untracked `cli-surface.cjs`), whose `GLOBAL_FLAGS` drive the refused-description rows.
 const ZSH_JOB_FILES = new Set([
   'gsd-core/workflows/insert-phase.md',
+  'src/args-terminator.cts',
   'src/cli-surface.cts',
+  'src/text-lines.cts',
   'tests/helpers.cjs',
   'tests/helpers/bash-probe.cjs',
   'tests/helpers/doc-bash-span.cjs',

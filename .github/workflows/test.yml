@@ -656,7 +656,7 @@ jobs:
     needs: [changes, preflight]
     if: needs.changes.outputs.zsh_changed == 'true'
     runs-on: ubuntu-latest
-    # Evidence: run 44612023259 took about 85 s with the zsh install, so 10 minutes is a margin of about 7x.
+    # Runtime evidence for the timeout: docs/research/data/2026-12-03-test-insert-shell-job-runtime.txt
     timeout-minutes: 10
     env:
       GSD_PLUGIN_ROOT: .ci-gsd-plugin-root-disabled
