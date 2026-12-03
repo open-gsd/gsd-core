@@ -2315,4 +2315,34 @@ describe('appendQuickTaskRow numbering after rows were pruned (#6389)', () => {
   test('an explicit quick id is still used verbatim', () => {
     assert.equal(firstCell(append(table([ordinal(9)]), { quickId: '261122-zzz' }).value.row), '261122-zzz');
   });
+
+  // #6389 review: over any mix of `#` cells (small and huge numbers, leading zeros, quick ids, non-ASCII digits and
+  // other near-numbers), each appended number is all digits, greater than every all-digit `#` already in the table,
+  // at least rows.length + 1, and a run of appends never repeats one.
+  test('property: an appended number is new, above every numeric `#`, and at least rows.length + 1', () => {
+    const cell = fc.oneof(
+      fc.nat(60).map(String),
+      fc.bigInt({ min: 9007199254740990n, max: 10n ** 22n }).map(String),
+      fc.nat(60).map((n) => `00${n}`),
+      fc.tuple(fc.integer({ min: 260101, max: 261231 }), fc.constantFrom('abc', 'zz9')).map(([d, s]) => `${d}-${s}`),
+      fc.constantFrom('12a', '-40', '4.5', '+9', '٣٣', '0x99', '1e9', '—'),
+    );
+    fc.assert(fc.property(fc.array(cell, { maxLength: 15 }), fc.integer({ min: 1, max: 3 }), (cells, appends) => {
+      let state = table(cells.map(other));
+      const numeric = cells.filter((c) => /^[0-9]+$/.test(c)).map(BigInt);
+      const seen = new Set(cells);
+      for (let k = 0; k < appends; k++) {
+        const appended = append(state);
+        assert.equal(appended.ok, true);
+        const n = firstCell(appended.value.row);
+        assert.match(n, /^[0-9]+$/);
+        for (const prior of numeric) assert.ok(BigInt(n) > prior, `${n} > ${prior}`);
+        assert.ok(BigInt(n) >= BigInt(cells.length + k + 1), `${n} >= rows.length + 1 = ${cells.length + k + 1}`);
+        assert.ok(!seen.has(n), `${n} is not already a # in the table`);
+        seen.add(n);
+        numeric.push(BigInt(n));
+        state = appended.value.content;
+      }
+    }), { seed: 6389 });
+  });
 });

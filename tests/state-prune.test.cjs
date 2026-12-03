@@ -2481,6 +2481,46 @@ describe('#6389: state prune --keep-recent-quick', () => {
       });
     }
 
+    // #6389 review: extending a block written by an append with more rows and sections renders exactly what one append
+    // of the union would have written: each section's added lines continue it, new sections follow in their order, and
+    // a hand-added `## ` section after the block stays after it, byte-identical.
+    test('property: an extension of an appended block renders as the append of the union', () => {
+      const PHASE_SECTIONS = ['Decisions', 'Recently Completed'];
+      const decision = fc.tuple(fc.integer({ min: 1, max: 40 }), fc.constantFrom('one', 'pick X', 'a | pipe', 'é')).map(([n, w]) => `- [Phase ${n}]: ${w}`);
+      const quickRow = fc.integer({ min: 1, max: 999 }).map(row);
+      const linesFor = (name) => fc.array(name === QUICK ? quickRow : decision, { minLength: 1, maxLength: 4 });
+      const section = (name, lines) => ({ section: name, count: lines.length, lines, ...(name === QUICK ? { head: [HEADER, DELIM] } : {}) });
+      // The first run's sections, and the second's: more lines for some of them, then sections the first run lacked.
+      const runs = fc.subarray([...PHASE_SECTIONS, QUICK], { minLength: 1 }).chain((firstNames) => {
+        const rest = [...PHASE_SECTIONS, QUICK].filter((n) => !firstNames.includes(n));
+        return fc.record({
+          first: fc.tuple(...firstNames.map((n) => linesFor(n).map((l) => section(n, l)))),
+          more: fc.tuple(...firstNames.map((n) => fc.option(linesFor(n), { nil: null }))),
+          added: fc.shuffledSubarray(rest).chain((names) => fc.tuple(...names.map((n) => linesFor(n).map((l) => section(n, l))))),
+        });
+      });
+      const prior = fc.constantFrom(null, '', '# STATE Archive\n', `# STATE Archive\n\n## Pruned 2026-01-01 (quick: kept recent 5)\n\n### ${QUICK}\n\n${HEADER}\n${DELIM}\n${row(900)}\n`,
+        '# STATE Archive\n\n## Pruned 2026-01-01 (phases 1-2, kept recent 3)\n\n### Decisions\n\n- [Phase 1]: old');
+      const notes = fc.constantFrom('', '## Notes\n\nhand-written\n', '## Notes\r\n\r\nCRLF note\r\n');
+      const meta = fc.record({ cutoff: fc.option(fc.nat(30), { nil: null }), keepRecentQuick: fc.nat(50) })
+        .map(({ cutoff, keepRecentQuick }) => ({ date: DAY, cutoff, keepRecent: cutoff === null ? null : 3, keepRecentQuick }));
+
+      fc.assert(fc.property(prior, runs, notes, meta, (base, { first, more, added }, trailer, m) => {
+        const appended = stateLib.renderStateArchiveAppend(stateLib.planStateArchiveAppend(base, first, m));
+        const second = [
+          ...first.flatMap((s, i) => (more[i] === null ? [] : [section(s.section, more[i])])),
+          ...added,
+        ];
+        fc.pre(second.length > 0);
+        const extended = stateLib.renderStateArchiveExtend(stateLib.planStateArchiveExtend(appended + trailer, second, m));
+        const union = [
+          ...first.map((s, i) => section(s.section, [...s.lines, ...(more[i] ?? [])])),
+          ...added,
+        ];
+        assert.strictEqual(extended, stateLib.renderStateArchiveAppend(stateLib.planStateArchiveAppend(base, union, m)) + trailer);
+      }), { seed: 6389 });
+    });
+
     test('a heading with no date before its options (hand-written) takes the run\'s date', () => {
       for (const heading of ['## Pruned (quick: kept recent 20)', '## Pruned  (quick: kept recent 20)', '## Pruned 2026-01-01(quick: kept recent 20)']) {
         const text = `# STATE Archive\n\n${heading}\n\n### ${QUICK}\n\n${HEADER}\n${DELIM}\n${row(1)}\n`;
