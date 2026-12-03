@@ -3456,7 +3456,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   test('every shell -<cluster>c spelling and an unquoted $-word pathspec are unscoped', () => {
-    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
     for (const c of ['bash -lc "git commit -m x -- a"', 'git commit -m x -- "$FILES"', "git commit -m x -- '$FILES'", 'git commit -m x -- $A b', 'git commit -m x -- a$B', 'git commit -m x -- "$A" "$B"', 'bash <<< "git commit -m x -- a"', 'cat <<< "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 0, c);
   });
 
@@ -3692,12 +3692,12 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const merge = guard('**Merge with history:**');
     const commit = bashFenceAfter('gsd-core/workflows/complete-milestone.md', '<step name="git_commit_milestone">', true).join('\n');
     const re = String.raw`[[ $p =~ ^(.*/)?\.planning/(.*/)?REQUIREMENTS\.md$ ]]`;
-    // allow-test-rule: docs-parity (#5211)
+    // allow-test-rule: source-text-is-the-product (#5211)
     for (const f of [squash, merge, commit]) assert.ok(f.includes(re), 'the .planning REQUIREMENTS.md regex is the same in every fence');
-    // allow-test-rule: docs-parity (#5211)
+    // allow-test-rule: source-text-is-the-product (#5211)
     for (const f of [squash, merge]) assert.ok(f.includes('STAGED=0'), 'both merge guards hold the STAGED=0 parser loop');
     const loop = (f) => f.slice(f.indexOf('STAGED=0'));
-    // allow-test-rule: docs-parity (#5211)
+    // allow-test-rule: source-text-is-the-product (#5211)
     assert.equal(loop(squash), loop(merge), 'the squash and merge guards run the same parser');
   });
   test('the staged-path guards refuse a staged submodule bump under diff.ignoreSubmodules=all', (t) => {
@@ -3748,14 +3748,14 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
   test('stop-tracking recipe in planning-config.md carries its four fragments in order', () => {
     const norm = (s) => s.replace(/;/g, ' ').replace(/\s+/g, ' ');
-    const recipe = 'if git diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; fi';
-    const frags = ["git diff --cached --quiet --ignore-submodules=none -- ':!.planning'", 'git rm -r --cached .planning/',
+    const recipe = 'if git diff --cached --quiet --ignore-submodules=none --no-relative -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; fi';
+    const frags = ["git diff --cached --quiet --ignore-submodules=none --no-relative -- ':!.planning'", 'git rm -r --cached .planning/',
       'git commit -m "chore: stop tracking planning docs"', 'unrelated staged paths; unstage them first'];
     const f = 'gsd-core/references/planning-config.md';
     const md = fs.readFileSync(path.join(root, f), 'utf8');
-    // allow-test-rule: docs-parity (#5211)
+    // allow-test-rule: source-text-is-the-product (#5211)
     for (const frag of frags) assert.ok(md.includes(frag), `${f}: ${frag}`);
-    // allow-test-rule: docs-parity (#5211)
+    // allow-test-rule: source-text-is-the-product (#5211)
     // The scan declaration sits on the commit line only; it is not part of the recipe.
     assert.ok(norm(splitLines(md).map((l) => (l.includes('# gsd-scan-ignore:') ? l.slice(0, l.indexOf('# gsd-scan-ignore:')) : l)).join('\n')).includes(norm(recipe)), `${f}: recipe order`);
   });
@@ -3766,10 +3766,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       const blk = scanFencedBlocks(lines).find((b) => b.openLineIdx === add - 1);
       const fence = blk ? lines.slice(add, blk.closeLineIdx) : [];
       // With no test files the pathspec is empty and the commit would take the whole index.
-      // allow-test-rule: docs-parity (#5211)
+      // allow-test-rule: source-text-is-the-product (#5211)
       assert.ok(add > 2 && blk?.infoString === 'bash' && /^If .*test.*commit/.test(lines[add - 3]), `${f}: a condition line precedes the test-file commit`);
       // The condition covers its own fence only: no other commit may share it.
-      // allow-test-rule: docs-parity (#5211)
+      // allow-test-rule: source-text-is-the-product (#5211)
       assert.ok(!fence.some((l) => l.includes('gsd_run query commit')), `${f}: the test-file fence holds no other commit`);
     }
   });
@@ -3811,10 +3811,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     // The example commands are what an agent copies, so their quoting is the shipped contract.
     const md = fs.readFileSync(path.join(root, f), 'utf8');
     const tails = [...md.matchAll(/^" -- (.+)$/gm)].map((m) => m[1]);
-    // allow-test-rule: docs-parity (#5211)
+    // allow-test-rule: source-text-is-the-product (#5211)
     assert.equal(tails.length, 3, f);
     for (const t of tails) {
-      // allow-test-rule: docs-parity (#5211)
+      // allow-test-rule: source-text-is-the-product (#5211)
       assert.match(t, /^(':\(literal\)[^' ]+' ?)+$/, `${f}: ${t}`);
     }
   });

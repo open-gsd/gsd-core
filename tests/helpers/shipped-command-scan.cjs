@@ -391,8 +391,10 @@ const gitSubcommandIdx = (toks, gi) => {
 };
 // `:(literal)*` names a file called `*`, not the tree.
 const isWholeTree = (a) => !/^:\([^)]*\bliteral\b[^)]*\)\*/.test(a) && /^(?::\((?:top|literal|glob|icase)[^)]*\)|:\/)?(?:\.\.?(?:\/+\.\.?)*\/*|\/?)(?:\*+(?:\/+\*+)*)?$/.test(a);
-// A pathspec made only of expansion words (`$A`, `${A}`, `$(cmd)`, a backtick command), none quoted and none carrying a literal part: each may expand to nothing, so the commit can take the whole index.
-const ONLY_EXPANSIONS_RE = /^(?:\s*(?:\$\{[^}]*\}|\$[A-Za-z_]\w*|\$\([^)]*\)|`[^`]*`))+\s*$/;
+// A pathspec made only of expansion words (`$A`, `$1`, `$@`, `${A}`, `$(cmd)`, a backtick command), none quoted and none carrying a literal part: each may expand to nothing, so the commit can take the whole index.
+const ONLY_EXPANSIONS_RE = /^(?:\s*(?:\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[0-9@*#?!-]|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`))+\s*$/;
+// A trailing `)` with no opener in the word, or an odd backtick, closes the enclosing substitution, not the word.
+const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/\(/g) || []).length) || (/`$/.test(a) && a.match(/`/g).length % 2 === 1) ? a.slice(0, -1) : a);
 // Exclude magic in either spelling: the short run `:!`, `:^`, `:/!` and the long list `:(top,exclude)`, `:(exclude,glob)`.
 const isExcludeMagic = (a) => /^:(?:\([^)]*\bexclude\b[^)]*\)|\/*[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
@@ -416,7 +418,7 @@ const unscopedGitCommits = (raw, inline = false) => {
       while (k >= 0 && !toks[k].op && !newlineBetween(text, toks[k].end, toks[k + 1].start)) k -= 1;
       let w = k + 1;
       while (toks[w] && (skippable(toks[w]) || toks[w].value === '{')) w += 1;
-      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(toks[i].value, inline));
+      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(toks[i].value.replace(/^`/, ''), inline));
       continue;
     }
     const c = gitSubcommandIdx(toks, i);
@@ -430,9 +432,11 @@ const unscopedGitCommits = (raw, inline = false) => {
       prev = toks[j];
       skipTo = j;
     }
+    // A commit inside `$(...)`, `(...)` or backticks leaves the closer glued to the last word.
+    if (argv.length) argv[argv.length - 1] = stripCloser(argv[argv.length - 1]);
     const dd = argv.indexOf('--');
     const spec = dd === -1 ? [] : argv.slice(dd + 1).filter((a) => !isExcludeMagic(a));
-    const onlyExpansions = dd !== -1 && dd < argv.length - 1 && ONLY_EXPANSIONS_RE.test(text.slice(argvTok[dd].end, prev.end));
+    const onlyExpansions = dd !== -1 && dd < argv.length - 1 && ONLY_EXPANSIONS_RE.test(text.slice(argvTok[dd].end, argvTok[argvTok.length - 1].end));
     const wholeTree = dd !== -1 && dd < argv.length - 1 && (spec.length === 0 || spec.some(isWholeTree) || onlyExpansions);
     // -i/--include, also bundled as in -qi, commits the whole index plus the named paths.
     // A word after -m, -F, -C, -c or -t is that option's value (a message may start with `- `), not an option.
