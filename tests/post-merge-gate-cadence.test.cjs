@@ -118,7 +118,7 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     assert.equal(fs.existsSync(path.join(tmpDir, '.git', 'gsd-handoff', 'wave-failures')), false, 'a skip records no wave failure');
   });
 
-  test('on_merge with use_worktrees false runs both gates when HEAD^2 resolves', () => {
+  test('on_merge with use_worktrees false runs both gates when HEAD^2 resolves (control)', () => {
     writeWorkflowConfig(tmpDir, { post_merge_gate: 'on_merge', use_worktrees: false });
     mergeABranch(tmpDir);
     const r = runGate(tmpDir);
@@ -135,7 +135,7 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     ['on_merge with use_worktrees unset', { post_merge_gate: 'on_merge' }],
     ['a hand-edited value other than on_merge with use_worktrees false', { post_merge_gate: 'ON_MERGE', use_worktrees: false }],
   ]) {
-    test(`${label} runs both gates`, () => {
+    test(`${label} runs both gates (control)`, () => {
       writeWorkflowConfig(tmpDir, workflow);
       const r = runGate(tmpDir);
       assert.equal(r.built, true, `the build command must run:\n${r.build}`);
