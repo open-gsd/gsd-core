@@ -146,6 +146,7 @@ const BLOCKED_SECTION_PROJECTIONS: Readonly<Record<string, readonly string[]>> =
     'research_before_questions', 'mvp_mode', 'tdd_mode', 'text_mode',
     'compact_content', 'auto_advance', '_auto_chain_active', 'subagent_timeout',
     'security_enforcement', 'security_asvs_level', 'security_block_on',
+    'security_audit_phase',
     'smart_zone_tokens', 'inline_plan_threshold',
   ],
   git: [

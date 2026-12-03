@@ -91,7 +91,7 @@ describe('security_audit_phase: config key registration and validation', () => {
     );
   });
 
-  test('unknown sibling spellings are still rejected', () => {
+  test('unknown sibling spellings are still rejected (control)', () => {
     const result = runGsdTools(['config-set', 'workflow.security_audit', 'true'], tmpDir);
     assert.strictEqual(result.success, false, 'workflow.security_audit is not a valid key');
   });

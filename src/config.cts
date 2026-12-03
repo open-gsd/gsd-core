@@ -405,6 +405,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
       security_enforcement: CONFIG_DEFAULTS.security_enforcement,
       security_asvs_level: CONFIG_DEFAULTS.security_asvs_level,
       security_block_on: CONFIG_DEFAULTS.security_block_on,
+      security_audit_phase: CONFIG_DEFAULTS.security_audit_phase,
     },
     ship: {
       pr_body_sections: [],
