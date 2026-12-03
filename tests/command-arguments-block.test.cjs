@@ -300,12 +300,25 @@ function argumentSpliceViolations(text) {
         violations.push(`${where}: $ARGUMENTS in a shell position: ${line.trim().slice(0, 80)}`);
       }
       if (VAR_RE.test(line) && !inCapture && (cap === -1 || i < cap)) {
-        violations.push(`${where}: $GSD_ARGS used before the capture block (the four canonical capture lines must stay consecutive and unchanged)`);
+        violations.push(`${where}: $GSD_ARGS used before the capture block`);
       }
     });
   }
   return violations;
 }
+
+describe('#5583 insert-phase normalises --ws the same way in every capture fence', () => {
+  test('one identical --ws normalisation line follows the canonical capture in each fence', () => {
+    const text = fs.readFileSync(path.join(WORKFLOWS_DIR, 'insert-phase.md'), 'utf8');
+    const next = shellFences(text)
+      .map((f) => [f.lines, captureIndex(f.lines)])
+      .filter(([, cap]) => cap !== -1)
+      .map(([lines, cap]) => lines[cap + CAPTURE_LINES.length]);
+    assert.ok(next.length >= 4, 'insert-phase.md captures the typed text in at least four fences');
+    assert.equal(new Set(next).size, 1);
+    assert.match(next[0], /--ws=/);
+  });
+});
 
 describe('#5143 no shipped workflow fence splices the typed text into a shell position', () => {
   for (const file of listWorkflowFiles()) {
