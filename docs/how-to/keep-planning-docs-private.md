@@ -41,6 +41,7 @@ if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- 
   git commit -m "chore: stop tracking planning docs"
 else
   echo "unrelated staged paths; unstage them first" >&2
+  exit 1
 fi
 ```
 
