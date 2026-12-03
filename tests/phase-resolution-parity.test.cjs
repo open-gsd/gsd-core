@@ -33,6 +33,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 const { findPhaseInternal } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // Path 4 has no JSON resolution surface to read: `detectVerifyFailed` resolves a
 // directory and then reports a boolean about its contents. So selection is
@@ -58,7 +59,7 @@ function smartEntrySeesFailureIn(tmpDir, dirs, failingDirs) {
     const summary = path.join(tmpDir, '.planning', 'phases', d, 'SUMMARY.md');
     fs.writeFileSync(summary, failingDirs.includes(d) ? FAILED_SUMMARY : PASSED_SUMMARY);
   }
-  return detectSignals(tmpDir).verify_failed;
+  return detectSignals(stubProjectContext(tmpDir)).verify_failed;
 }
 
 // Each scenario: phase dirs on disk, the user's bare input, and the expected
