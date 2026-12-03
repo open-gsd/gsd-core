@@ -1226,7 +1226,7 @@ function unsummarizedPlansForPositionPhase(
   // a milestone enumeration, so the unscoped retry is in-contract.
   const convention = resolvePhaseIdConvention(cwd);
   const lookup = resolvePhaseDirectoryLookup(rootCtx, positionPhase);
-  const windowed = listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd), phaseIdConvention: convention });
+  const windowed = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx, phaseIdConvention: convention });
   const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
   // Canonical phase-token → directory matching (phase-id owner, #2562): both
   // sides of the comparison derived by the same function, never a local regex.
@@ -3365,7 +3365,8 @@ function scanStatePhaseDirs(
   let roadmapScope: string | null = null;
   let roadmapRaw: string | null = null;
   let retiredPhaseNums = new Set<string>();
-  let directoryContext = phaseDirectoryOptions(contextForRoot(cwd), undefined, '');
+  const rootCtx = contextForRoot(cwd);
+  let directoryContext = phaseDirectoryOptions(rootCtx, undefined, '');
   try {
     const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
     roadmapRaw = platformReadSync(roadmapPath);
@@ -3384,7 +3385,7 @@ function scanStatePhaseDirs(
   // instead of a hand-rolled readdirSync + isDirInMilestone filter
   // (which also never excluded sentinels, unlike the owner).
   const { value: allMatchingDirs, scope: phaseDirScope } = listMilestonePhaseDirs(phasesDir, {
-    ctx: contextForRoot(cwd),
+    ctx: rootCtx,
     versionOverride: storedMilestone ?? null,
     phaseIdConvention: phaseConvention,
   });

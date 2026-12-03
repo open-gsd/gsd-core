@@ -1526,10 +1526,10 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
 }
 
 function cmdVerifyPhaseCompleteness(cwd: string, phase: string, raw: boolean): void {
-  const rootCtx = contextForRoot(cwd);
   if (!phase) {
     error('phase required');
   }
+  const rootCtx = contextForRoot(cwd);
   const phaseInfoRaw = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   if (!phaseInfoRaw || !(phaseInfoRaw as unknown as Record<string, unknown>)['found']) {
     // An unresolvable phase is "could not look" (#5170): there is no phase to evaluate.

@@ -1313,6 +1313,34 @@ describe('project-context CLI: workspace and verb', () => {
       assert.equal(typeof result.scope, 'string');
     });
 
+    describe('contextForRoot keeps the root it is given', () => {
+      const { contextForRoot, resolveProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+
+      test('a subdirectory of a planned project is its own root, with no walk up to the ancestor', (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        const sub = path.join(dir, 'packages', 'app');
+        fs.mkdirSync(sub, { recursive: true });
+        assert.equal(contextForRoot(sub).projectRoot, sub);
+        assert.equal(resolveProjectContext(sub).projectRoot, dir, 'control: the resolver walks up to the planned ancestor');
+      });
+
+      test('a relative root is resolved against the working directory', (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        const rel = path.relative(process.cwd(), dir);
+        assert.equal(contextForRoot(rel).projectRoot, dir);
+      });
+
+      test('an empty string names the working directory, not an ancestor walk', () => {
+        assert.equal(contextForRoot('').projectRoot, process.cwd());
+      });
+
+      for (const bad of [undefined, null, 7, {}]) {
+        test(`rejects ${bad === null ? 'null' : typeof bad} with a TypeError`, () => {
+          assert.throws(() => contextForRoot(bad), (err) => err instanceof TypeError && err.message.includes('contextForRoot'));
+        });
+      }
+    });
+
     test('listMilestonePhaseDirs rejects a string ctx option with a TypeError naming the function', (t) => {
       const dir = mkRepo(mkTmp(t), { planning: true });
       assert.throws(

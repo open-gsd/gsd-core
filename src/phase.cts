@@ -311,7 +311,7 @@ function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): vo
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
       // archived when asked (c).
-      const enumerated = listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd) });
+      const enumerated = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx });
       phaseScope = enumerated.scope;
       dirs = [...enumerated.value, ...archivedLabels];
       const directoryContext = phaseDirectoryOptions(rootCtx);
@@ -616,10 +616,10 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean
 }
 
 function cmdFindPhase(cwd: string, phase: string, raw: boolean): void {
-  const rootCtx = contextForRoot(cwd);
   if (!phase) {
     error('phase identifier required');
   }
+  const rootCtx = contextForRoot(cwd);
 
   const planBase = planningDir(cwd);
   const directoryContext = phaseDirectoryOptions(rootCtx);

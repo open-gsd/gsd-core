@@ -89,9 +89,9 @@ export function unresolvableProbeVerdict(readError: string): UnreadableVerdict {
  * is a locator that failed while looking (a gate must not read that as "no phase").
  */
 export function resolvePhaseDir(projectDir: string, phase: string): Evidence<string> {
-  const rootCtx = contextForRoot(projectDir);
   let result: ReturnType<typeof findPhaseInternal> | string;
   try {
+    const rootCtx = contextForRoot(projectDir);
     result = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   } catch (err) {
     return evidenceFromError<string>(err, `phase ${phase}`);
@@ -125,9 +125,10 @@ export function resolvePhaseDirByToken(
   cwd: string,
   phasesDir: string,
   phaseArg: string,
-  directoryContext: PhaseDirectoryContext = phaseDirectoryOptions(contextForRoot(cwd)),
+  directoryContext?: PhaseDirectoryContext,
 ): string | null {
-  const lookup = resolvePhaseDirectoryLookup(contextForRoot(cwd), phaseArg, undefined, directoryContext);
+  const rootCtx = contextForRoot(cwd);
+  const lookup = resolvePhaseDirectoryLookup(rootCtx, phaseArg, undefined, directoryContext ?? phaseDirectoryOptions(rootCtx));
   const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
   const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.

@@ -1029,7 +1029,7 @@ function buildSectionManifestField(
 }
 
 /**
- * #3216 review Finding 1: `getMilestoneInfo(cwd).value` unwrap-and-cast was
+ * #3216 review Finding 1: `getMilestoneInfo(ctx).value` unwrap-and-cast was
  * repeated identically (comment included) at five init call sites — factored
  * out once so the cast and its `?? {}` "no milestone resolved" fallback live
  * in exactly one place. Behavior-preserving: same call, same fallback, same

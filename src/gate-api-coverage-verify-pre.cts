@@ -188,7 +188,8 @@ export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: 
   let resolvedDir: string | null = null;
   let phaseNumber = '';
   if (token) {
-    const found = findPhaseInternal(contextForRoot(projectDir), token, undefined, phaseDirectoryOptions(contextForRoot(projectDir)));
+    const rootCtx = contextForRoot(projectDir);
+    const found = findPhaseInternal(rootCtx, token, undefined, phaseDirectoryOptions(rootCtx));
     if (found && found.directory) {
       // findPhaseInternal's `directory` is relative to the project root; anchor it to `projectDir`
       // (not the process cwd) so the gate reads the same files in-process as it does from the CLI.

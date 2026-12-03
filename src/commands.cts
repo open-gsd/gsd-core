@@ -3573,7 +3573,7 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
     // directly with neither, which is why `query progress` listed 999.*
     // backlog directories as current-milestone phases (#3167).
     const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      ctx: contextForRoot(cwd),
+      ctx: rootCtx,
       phaseIdConvention,
     });
     phaseScope = scope;
@@ -3949,13 +3949,16 @@ function cmdTodoComplete(cwd: string, filename: string | undefined, options: Tod
 }
 
 function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: boolean): void {
-  const rootCtx = contextForRoot(cwd);
   const { phase, name } = options;
   const padded = phase ? normalizePhaseName(phase) : '00';
   const today = realClock.localToday();
 
   // Find phase directory
-  const phaseInfo = phase && type !== 'phase-dir' ? findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null : null;
+  let phaseInfo: Record<string, unknown> | null = null;
+  if (phase && type !== 'phase-dir') {
+    const rootCtx = contextForRoot(cwd);
+    phaseInfo = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null;
+  }
   const phaseDir = phaseInfo ? path.join(cwd, phaseInfo['directory'] as string) : null;
 
   if (phase && !phaseDir && type !== 'phase-dir') {
@@ -3987,6 +3990,7 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
       }
       const slug = generateSlugInternal(name);
       // #3287: apply project_code prefix to stay consistent with phase.add/phase.insert
+      const rootCtx = contextForRoot(cwd);
       const scaffoldConfig = phaseDirectoryOptions(rootCtx, undefined, '');
       const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)

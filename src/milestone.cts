@@ -1446,7 +1446,7 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
  * survives a milestone switch; nothing is deleted.
  *
  * Archive-version precedence (#2288): an explicit `archiveVersionOverride` wins
- * first, then a live `getMilestoneInfo(cwd)` read (which itself defaults to a
+ * first, then a live `getMilestoneInfo(ctx)` read (which itself defaults to a
  * version like `v1.0` when ROADMAP/STATE is absent), and only a dated fallback
  * label if no safe version label is resolvable at all. The override is validated
  * by the caller (`cmdPhasesClear`); the live-read value is re-validated here

@@ -1406,7 +1406,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // thread convention here too, so this write path's completion reading
   // agrees with the read path's under the bracket convention.
   const convention = resolvePhaseIdConvention(ctx);
-  const completionResult = isPhaseComplete(phaseDir, { ctx: ctx, convention });
+  const completionResult = isPhaseComplete(phaseDir, { ctx, convention });
   // #5118: no write before the error — a report whose `status` is outside the
   // closed set fails this writer before ROADMAP.md is touched.
   if (completionResult.value.statusError) failOnVerificationStatusError(completionResult.value.statusError);

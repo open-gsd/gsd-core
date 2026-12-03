@@ -540,9 +540,9 @@ function sortWorkstreamInventories(inventories: WorkstreamInventory[], activeWor
 }
 
 function inspectWorkstream(cwd: string, name: string, options: InspectWorkstreamOptions = {}): WorkstreamInventory | null {
-  const rootCtx = contextForRoot(cwd);
   const wsDir = path.join(workstreamsRoot(cwd), name);
   if (!fs.existsSync(wsDir)) return null;
+  const rootCtx = contextForRoot(cwd);
 
   const activeWorkstreamName = options.active === undefined ? getActiveWorkstream(cwd) : options.active;
   const writeDiagnostic = options.writeDiagnostic ?? ((message: string) => process.stderr.write(message));

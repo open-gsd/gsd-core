@@ -1347,7 +1347,7 @@ function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): P
   // publishes), while `phaseDirs` keeps `listMilestonePhaseDirs`'s lazy
   // PROJECT-only resolve — the divergence documented above is unchanged by
   // this thread. No behavior change.
-  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx: contextForRoot(cwd) });
+  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx: rootCtx });
 
   const phasesValue = phaseDirs.value.map((dir) => buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
   const stateFields = buildStateFields(paths.state);

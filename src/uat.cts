@@ -164,7 +164,8 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
   // #3804: the guard AND the scan use the cross-workstream enumeration —
   // a project whose only phases live in workstream milestone trees is a
   // fully-populated audit, not a broken install.
-  const archivedDirs = getAllArchivedPhaseDirs(contextForRoot(cwd));
+  const rootCtx = contextForRoot(cwd);
+  const archivedDirs = getAllArchivedPhaseDirs(rootCtx);
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }
@@ -190,7 +191,7 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
     // #3185 (ADR-3180 Decision 1): routed through the canonical owner
     // instead of a hand-rolled readdirSync + isDirInMilestone filter, which
     // also never excluded sentinels, unlike the owner.
-    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd) }).value;
+    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx }).value;
     for (const dir of dirs) {
       scanTargets.push({ dir, phaseDir: path.join(phasesDir, dir) });
     }
