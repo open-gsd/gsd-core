@@ -160,6 +160,7 @@ const { rebuildStateTransaction } = stateTransitionMod;
 import { realClock } from './clock.cjs';
 import { platformReadSync as safeReadFile, platformWriteSync } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
+import { resolveProjectContext } from './project-context.cjs';
 
 // ─── Evaluator ──────────────────────────────────────────────────────────────
 
@@ -369,7 +370,7 @@ function runRepairAction(
 
     case REMEDY_ACTION.REGENERATE_STATE: {
       const extraDetails: { action: string; success: boolean; path?: string }[] = [];
-      const milestone = getMilestoneInfo(cwd).value;
+      const milestone = getMilestoneInfo(resolveProjectContext(cwd)).value;
       const projectRef = path
         .relative(cwd, path.join(rootBase, 'PROJECT.md'))
         .split(path.sep)

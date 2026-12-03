@@ -61,6 +61,7 @@ import type { AnalyzedFile, Candidate, Evaluation, Proposal } from './complexity
 import type * as GitBaseBranchModule from './git-base-branch.cjs';
 import type * as BrokenWindowsModule from './broken-windows.cjs';
 import type { Ledger, WindowEntry } from './broken-windows.cjs';
+import { resolveProjectContext } from './project-context.cjs';
 
 const { output } = io;
 const { makeInvalidArgs } = commandRoutingHub;
@@ -214,7 +215,7 @@ interface ResolvedPhase {
  * REFACTOR_GIT_UNAVAILABLE, for this case.
  */
 function resolvePhaseDirForArg(cwd: string, phaseArg: string): ResolvedPhase | null {
-  const search = findPhaseInternal(cwd, phaseArg, undefined, phaseDirectoryOptions(cwd));
+  const search = findPhaseInternal(resolveProjectContext(cwd), phaseArg, undefined, phaseDirectoryOptions(resolveProjectContext(cwd)));
   if (!search || search.found !== true) return null;
   return { phaseDir: search.directory, padded: search.phase_number };
 }

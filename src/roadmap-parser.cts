@@ -73,6 +73,7 @@ import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
 import { findProgressSection } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -815,12 +816,14 @@ function echoStateMilestone(value: string): string {
  *    `hasRecognizedVersionedMilestoneHeading` does not): reword the title; `milestone: null` changes nothing.
  * Returns '' when a file is unreadable. The version is STATE.md text, so it goes through the #5726 sanitizer.
  */
-function describeUnscopedMilestone(cwd: string, ws?: string | null): string {
+function describeUnscopedMilestone(ctx: ProjectContext, ws?: string | null): string {
+  requireProjectContext(ctx, 'describeUnscopedMilestone');
+  const cwd = ctx.projectRoot;
   let content: string | null = null;
   let stateRaw: string | null = null;
   try {
-    content = platformReadSync(path.join(planningDir(cwd, ws), 'ROADMAP.md'));
-    stateRaw = platformReadSync(path.join(planningDir(cwd, ws), 'STATE.md'));
+    content = platformReadSync(path.join(planningDir(ctx, ws), 'ROADMAP.md'));
+    stateRaw = platformReadSync(path.join(planningDir(ctx, ws), 'STATE.md'));
   } catch {
     return '';
   }
@@ -2446,7 +2449,9 @@ function findRoadmapBulletPhaseInContent(content: string, phaseNum: unknown, pha
   };
 }
 
-function getRoadmapPhaseInternal(cwd: string, phaseNum: unknown): RoadmapPhaseResult | null {
+function getRoadmapPhaseInternal(ctx: ProjectContext, phaseNum: unknown): RoadmapPhaseResult | null {
+  requireProjectContext(ctx, 'getRoadmapPhaseInternal');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) return null;
   const normalizedPhase = stripProjectCodePrefix(phaseNum);
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
@@ -2461,7 +2466,7 @@ function getRoadmapPhaseInternal(cwd: string, phaseNum: unknown): RoadmapPhaseRe
   let roadmapPath: string | undefined;
 
   try {
-    roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+    roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     if (!fs.existsSync(roadmapPath)) return null;
     const roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw === null) throw new Error('missing');
@@ -2664,7 +2669,11 @@ function scoped(value: MilestoneInfo | null, scope: Scope): { value: MilestoneIn
   return { value, scope };
 }
 
-function getMilestoneInfo(cwd?: string): { value: MilestoneInfo | null; scope: Scope } {
+function getMilestoneInfo(ctx?: ProjectContext): { value: MilestoneInfo | null; scope: Scope } {
+  // An absent context stays the documented UNREADABLE answer (this function never throws for a missing root);
+  // a present value must be a resolved context, so a hand-built string fails loud at the boundary.
+  if (ctx !== undefined) requireProjectContext(ctx, 'getMilestoneInfo');
+  const cwd = ctx?.projectRoot;
   // Declared here but RESOLVED INSIDE the try, so the catch can name the file without
   // moving planningDir() out of the protected region. planningDir throws a plain Error
   // for an invalid GSD_WORKSTREAM/GSD_PROJECT segment, and hoisting the call let that
@@ -2675,7 +2684,7 @@ function getMilestoneInfo(cwd?: string): { value: MilestoneInfo | null; scope: S
   try {
     if (!cwd) return scoped(null, SCOPE.UNREADABLE);
 
-    roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+    roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     const roadmap = platformReadSync(roadmapPath);
     if (roadmap === null) throw new Error('missing');
 
@@ -2687,7 +2696,7 @@ function getMilestoneInfo(cwd?: string): { value: MilestoneInfo | null; scope: S
     let explicitlyNoMilestone = false;
     if (cwd) {
       try {
-        const statePath = path.join(planningDir(cwd), 'STATE.md');
+        const statePath = path.join(planningDir(ctx), 'STATE.md');
         const stateRaw = platformReadSync(statePath);
         if (stateRaw !== null) {
           const milestoneScalar = readStateMilestoneScalar(stateRaw);
@@ -2871,7 +2880,9 @@ type MilestonePhaseFilter = ((dirName: string) => boolean) & {
  *   resolution exactly, including its `GSD_WORKSTREAM` env fallback — every
  *   pre-#2562 call site is unaffected.
  */
-function getMilestonePhaseFilter(cwd: string, versionOverride?: string | null, phaseIdConvention?: string | null, ws?: string | null, context?: ReturnType<typeof phaseIdModule.phaseDirectoryContext>): MilestonePhaseFilter {
+function getMilestonePhaseFilter(ctx: ProjectContext, versionOverride?: string | null, phaseIdConvention?: string | null, ws?: string | null, context?: ReturnType<typeof phaseIdModule.phaseDirectoryContext>): MilestonePhaseFilter {
+  requireProjectContext(ctx, 'getMilestonePhaseFilter');
+  const cwd = ctx.projectRoot;
   const milestonePhaseNums = new Set<string>();
   // #612: the milestone-QUALIFIED form (`{CODE}.{MM}-{PP}`) of each in-scope
   // bracket heading, kept in its OWN set — deliberately not in
@@ -2895,7 +2906,7 @@ function getMilestonePhaseFilter(cwd: string, versionOverride?: string | null, p
   let versionSectionFound = false;
   let scope: Scope = SCOPE.UNREADABLE;
   try {
-    const roadmapPath = path.join(planningDir(cwd, ws), 'ROADMAP.md');
+    const roadmapPath = path.join(planningDir(ctx, ws), 'ROADMAP.md');
     const roadmapContent = platformReadSync(roadmapPath);
     if (roadmapContent === null) throw new Error('missing');
     const scopedResult = extractCurrentMilestoneScoped(roadmapContent, cwd, ws, phaseIdConvention);
@@ -2969,7 +2980,7 @@ function getMilestonePhaseFilter(cwd: string, versionOverride?: string | null, p
     // explicit null still means "resolved and non-bracket." A split convention
     // would widen the ROADMAP side while leaving bracket directories unmatched.
     headingConvention = phaseIdConvention === undefined
-      ? resolvePhaseIdConvention(cwd, ws)
+      ? resolvePhaseIdConvention(ctx, ws)
       : phaseIdConvention;
     // #3262 remains the single owner of the phase-set scan. #612 extends its
     // return with qualified bracket ids rather than restoring the superseded

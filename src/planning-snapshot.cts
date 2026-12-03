@@ -1321,13 +1321,13 @@ function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): P
   // See the `phaseIdConvention` field's comment for why one resolution point is
   // load-bearing rather than a micro-optimisation.
   const phaseIdConvention = resolvePhaseIdConvention(cwd) ?? null;
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd));
   // #4257: the workstream `planningPaths(cwd)` just scoped every read to
   // (its `planningDir` call applies this exact discriminator when handed no
   // `ws`), resolved through the same owner so W002's scope clause names the
   // scope the valid set was ACTUALLY built from.
   const workstream = resolveEnvWorkstream();
-  const milestone = getMilestoneInfo(cwd);
+  const milestone = getMilestoneInfo(resolveProjectContext(cwd));
   // #612: deliberately LEFT to `listMilestonePhaseDirs`'s own lazy resolve —
   // this call is byte-identical to upstream's.
   //

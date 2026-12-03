@@ -15,6 +15,7 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks, tokenizeHeadings, collectSection, iterateBullets } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitTableRow, isDelimiterRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { extractPhaseFieldMultiline } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 describe('roadmap get-phase command', () => {
   let tmpDir;
@@ -1495,7 +1496,7 @@ describe('#3057 B3: roadmap update-plan-progress — verification staleness-chec
    * corrupts the captured payload into two concatenated JSON objects).
    */
   function captureUpdatePlanProgress(t, cwd, phaseNum) {
-    const captured = captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(cwd, phaseNum, false));
+    const captured = captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(cwd), phaseNum, false));
     assert.ok(captured.length > 0, 'cmdRoadmapUpdatePlanProgress produced no stdout output');
     return captured;
   }
@@ -5827,7 +5828,7 @@ describe('#3885 (ADR-3473 §8.5): countPhasePlansAndSummaries distinguishes unre
       return len;
     };
     try {
-      roadmapLib.cmdRoadmapAnalyze(cwd, false);
+      roadmapLib.cmdRoadmapAnalyze(stubProjectContext(cwd), false);
     } finally {
       fs.writeSync = origWriteSync;
     }
@@ -6030,7 +6031,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.writeFileSync(path.join(p1, '01-01-SUMMARY.md'), '# Summary 1');
       fs.writeFileSync(path.join(p1, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n# Verification\n');
 
-      const first = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const first = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const firstOut = JSON.parse(first.stdout);
       assert.strictEqual(firstOut.updated, true, 'setup: first run must be a real change');
 
@@ -6038,7 +6039,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const beforeSecond = fs.readFileSync(roadmapPath, 'utf-8');
       const beforeMtime = fs.statSync(roadmapPath).mtimeMs;
 
-      const second = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const second = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const secondOut = JSON.parse(second.stdout);
 
       assert.strictEqual(secondOut.updated, false, 'idempotent re-run must not report updated:true');
@@ -6076,7 +6077,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.writeFileSync(path.join(p1, '01-02-PLAN.md'), '# Plan 2');
       fs.writeFileSync(path.join(p1, '01-01-SUMMARY.md'), '# Summary 1');
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, true);
       assert.strictEqual(stderr, '', 'a real change must not emit a decline disclosure');
@@ -6093,7 +6094,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.mkdirSync(p1, { recursive: true });
       fs.writeFileSync(path.join(p1, '01-01-PLAN.md'), '# Plan 1');
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'ROADMAP.md not found');
@@ -6113,7 +6114,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.mkdirSync(p1, { recursive: true });
       fs.writeFileSync(path.join(p1, '01-CONTEXT.md'), '# Context');
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'No plans found');
@@ -6137,7 +6138,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       );
       // No .planning/phases/* directory for phase 2 anywhere on disk.
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '2', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '2', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'phase 2 not found');
@@ -6154,7 +6155,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       );
       fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-foundation'), { recursive: true });
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'phase 1 has no plans');
@@ -6168,7 +6169,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       // is created at all, which is the fixture this row needs.
       tmpDir = createTempProject();
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'ROADMAP.md not found');
@@ -6204,7 +6205,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       };
       let stdout, stderr;
       try {
-        ({ stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '1', false); }));
+        ({ stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '1', false); }));
       } finally {
         fs.readFileSync = originalReadFileSync;
       }
@@ -8076,7 +8077,7 @@ describe('roadmap update-plan-progress active-region scoping (#5553)', () => {
       return { ...masked, visible: masked.visible.replace(/<!-- gsd-archived-details-\S+ -->/, '') };
     });
     t.mock.method(process.stderr, 'write', () => true);
-    const out = JSON.parse(captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false)));
+    const out = JSON.parse(captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false)));
     assert.strictEqual(out.updated, false);
     assert.strictEqual(out.reason, 'archive_placeholder_lost');
     assert.ok(fs.readFileSync(roadmapPath).equals(before), 'ROADMAP.md byte-identical');
@@ -8158,7 +8159,7 @@ describe('inserted phase name readers agree on the bare name (#5824)', () => {
 
   test('getRoadmapPhaseInternal returns the bare name for an inserted phase (#5824)', () => {
     const { getRoadmapPhaseInternal } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    assert.strictEqual(getRoadmapPhaseInternal(tmpDir, '1.1').phase_name, 'Hotfix rows');
+    assert.strictEqual(getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1.1').phase_name, 'Hotfix rows');
   });
 
   test('a user description containing (INSERTED) keeps it; only the trailing tool marker is stripped (#5824)', () => {

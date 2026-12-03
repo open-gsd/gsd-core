@@ -115,7 +115,7 @@ function countRoadmapPhases(roadmapPath: string, fallbackCount: number, cwd?: st
     // `null` -> 0 (fallback), `undefined` -> 3. A non-bracket workstream
     // resolves to a value that compiles the same base grammar `null` did, so
     // its count is unchanged (verified against a legacy control).
-    const filter = getMilestonePhaseFilter(cwd, versionOverride ?? null, undefined, ws ?? null, phaseDirectoryOptions(cwd, undefined, undefined, ws ?? null));
+    const filter = getMilestonePhaseFilter(resolveProjectContext(cwd), versionOverride ?? null, undefined, ws ?? null, phaseDirectoryOptions(resolveProjectContext(cwd), undefined, undefined, ws ?? null));
     // A pass-all degrade (phaseCount 0) means the window declared no phases —
     // fall back rather than reporting a confident zero.
     return filter.phaseCount > 0 ? filter.phaseCount : fallbackCount;
@@ -548,7 +548,7 @@ function inspectWorkstream(cwd: string, name: string, options: InspectWorkstream
   const phaseDirNames = readSubdirectories(p.phases);
   let roadmap = '';
   try { roadmap = fs.readFileSync(p.roadmap, 'utf8'); } catch { /* no roadmap */ }
-  const directoryContext = phaseDirectoryOptions(cwd, undefined, roadmap, name);
+  const directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd), undefined, roadmap, name);
 
   // #2562: scope progress to the CURRENT milestone. Membership and the
   // denominator are derived in ONE key space (`phaseKeyFromDir` /
@@ -581,7 +581,7 @@ function inspectWorkstream(cwd: string, name: string, options: InspectWorkstream
   // it is exactly the caller that cannot set `GSD_WORKSTREAM`; spelling `null`
   // pinned every workstream to the legacy grammar and made `headingScoped`
   // unreachable (`phaseCount > 0` never held) on a bracket workstream.
-  const headingFilter = getMilestonePhaseFilter(cwd, currentVersion, undefined, name, directoryContext);
+  const headingFilter = getMilestonePhaseFilter(resolveProjectContext(cwd), currentVersion, undefined, name, directoryContext);
   const headingScoped = headingFilter.versionScoped && headingFilter.phaseCount > 0;
 
   // Phase keys the ROADMAP attributes to some OTHER milestone. A row carrying an

@@ -218,7 +218,7 @@ function guardedFindPhase(
   phaseNaming: unknown,
 ): Record<string, unknown> | null {
   const cwd = ctx.projectRoot;
-  let phaseInfo = findPhaseInternal(cwd, phase, undefined, phaseDirectoryOptions(cwd, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
+  let phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
   if (isForeignPrefixedPhaseQuery(phase, projectCode) && !phaseInfoMatchesExactPrefix(phaseInfo, phase)) {
     phaseInfo = null;
   }
@@ -231,7 +231,7 @@ function guardedGetRoadmapPhase(
   projectCode: unknown,
 ): Record<string, unknown> | null {
   const cwd = ctx.projectRoot;
-  let roadmapPhase = getRoadmapPhaseInternal(cwd, phase) as unknown as Record<string, unknown> | null;
+  let roadmapPhase = getRoadmapPhaseInternal(ctx, phase) as unknown as Record<string, unknown> | null;
   if (isForeignPrefixedPhaseQuery(phase, projectCode) && !roadmapPhaseMatchesExactPrefix(roadmapPhase, phase)) {
     roadmapPhase = null;
   }
@@ -1039,7 +1039,7 @@ function buildSectionManifestField(
  */
 function milestoneRecord(ctx: ProjectContext): Record<string, unknown> {
   const cwd = ctx.projectRoot;
-  return (getMilestoneInfo(cwd).value ?? {}) as unknown as Record<string, unknown>;
+  return (getMilestoneInfo(ctx).value ?? {}) as unknown as Record<string, unknown>;
 }
 
 /**
@@ -3102,7 +3102,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   }
   const rawContent = fs.readFileSync(paths.roadmap, 'utf-8');
   const content = extractCurrentMilestone(rawContent, cwd);
-  const directoryContext = phaseDirectoryOptions(cwd, config, rawContent);
+  const directoryContext = phaseDirectoryOptions(ctx, config, rawContent);
 
   // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
   // CURRENT milestone" is the scoped question listMilestonePhaseDirs owns —
@@ -3196,7 +3196,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
       // of reporting no_directory/phase_complete:false. Five other init
       // commands already route through this same primitive; this was the
       // holdout private copy (#4793-family declared-owner drift).
-      const located = findPhaseInternal(cwd, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
+      const located = findPhaseInternal(ctx, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
       const dirMatch = located && located['found']
         ? path.posix.basename(String(located['directory']))
         : null;
@@ -4047,7 +4047,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   }
 
   const phasesDir = path.join(planningDir(ctx), 'phases');
-  const directoryContext = phaseDirectoryOptions(cwd, config);
+  const directoryContext = phaseDirectoryOptions(ctx, config);
   const phases: Record<string, unknown>[] = [];
   let currentPhase: Record<string, unknown> | null = null;
   let nextPhase: Record<string, unknown> | null = null;

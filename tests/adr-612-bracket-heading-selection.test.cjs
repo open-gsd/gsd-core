@@ -34,6 +34,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 
 const core = require('../gsd-core/bin/lib/phase-id.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const B = core.PHASE_HEADING_BASELINE;
 
 // ─── Base spellings, transcribed by hand from d04592de ─────────────────────
@@ -665,8 +666,8 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
   test('repro B: arg/env parity holds through getMilestonePhaseFilter too', () => {
     const d = setup({ root: 'milestone-prefixed', ws: 'bracket' });
     try {
-      const viaArg = withWs(null, () => getMilestonePhaseFilter(d, 'v2.0', undefined, 'foo'));
-      const viaEnv = withWs('foo', () => getMilestonePhaseFilter(d, 'v2.0', undefined, undefined));
+      const viaArg = withWs(null, () => getMilestonePhaseFilter(stubProjectContext(d), 'v2.0', undefined, 'foo'));
+      const viaEnv = withWs('foo', () => getMilestonePhaseFilter(stubProjectContext(d), 'v2.0', undefined, undefined));
       assert.equal(viaArg.phaseCount, viaEnv.phaseCount);
       assert.equal(viaArg.phaseCount, 3, 'v2.0 declares exactly 3 bracket phases');
     } finally { cleanupDir(); }
@@ -679,9 +680,9 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
     const d = setup({ root: undefined, ws: 'bracket' });
     try {
       withWs(null, () => {
-        assert.equal(getMilestonePhaseFilter(d, 'v2.0', undefined, 'foo').phaseCount, 3,
+        assert.equal(getMilestonePhaseFilter(stubProjectContext(d), 'v2.0', undefined, 'foo').phaseCount, 3,
           'undefined must resolve foo\'s bracket convention');
-        assert.equal(getMilestonePhaseFilter(d, 'v2.0', null, 'foo').phaseCount, 0,
+        assert.equal(getMilestonePhaseFilter(stubProjectContext(d), 'v2.0', null, 'foo').phaseCount, 0,
           'null still means "explicitly not bracket" — the discriminator is intact');
       });
     } finally { cleanupDir(); }
@@ -698,8 +699,8 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
     fs.writeFileSync(path.join(wsDir, 'STATE.md'), '---\nmilestone: v2.0\n---\n');
     try {
       withWs(null, () => {
-        const asNull = getMilestonePhaseFilter(dir, 'v2.0', null, 'bar');
-        const asUndef = getMilestonePhaseFilter(dir, 'v2.0', undefined, 'bar');
+        const asNull = getMilestonePhaseFilter(stubProjectContext(dir), 'v2.0', null, 'bar');
+        const asUndef = getMilestonePhaseFilter(stubProjectContext(dir), 'v2.0', undefined, 'bar');
         assert.equal(asNull.phaseCount, asUndef.phaseCount);
         assert.equal(asUndef.phaseCount, 2);
       });

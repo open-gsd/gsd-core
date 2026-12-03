@@ -469,7 +469,7 @@ function cmdHistoryDigest(cwd: string, raw: boolean): void {
   const allPhaseDirs: Array<{ name: string; fullPath: string; milestone: string | null }> = [];
 
   // Add archived phases first (oldest milestones first)
-  const archived = getArchivedPhaseDirs(cwd) as ArchivedPhaseDir[];
+  const archived = getArchivedPhaseDirs(resolveProjectContext(cwd)) as ArchivedPhaseDir[];
   for (const a of archived) {
     allPhaseDirs.push({ name: a.name, fullPath: a.fullPath, milestone: a.milestone });
   }
@@ -2223,7 +2223,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // phase — the phase arm must never branch-mutate for it (isSentinelPhaseId
       // is the invariant's single owner, src/phase-id.cts).
       if (phaseNum && !isSentinelPhaseId(phaseNum)) {
-        const phaseInfo = findPhaseInternal(planningCwd, phaseNum, undefined, phaseDirectoryOptions(planningCwd, config)) as Record<string, unknown> | null;
+        const phaseInfo = findPhaseInternal(resolveProjectContext(planningCwd), phaseNum, undefined, phaseDirectoryOptions(resolveProjectContext(planningCwd), config)) as Record<string, unknown> | null;
         if (phaseInfo) {
           // #4126: shared with init.cts's cmdInitExecutePhase branch_name field
           // via the one canonical renderer (src/phase-id.cts) so an undeliverable
@@ -2241,7 +2241,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         }
       }
     } else if (branchingStrategy === 'milestone') {
-      const milestoneInfo = getMilestoneInfo(planningCwd);
+      const milestoneInfo = getMilestoneInfo(resolveProjectContext(planningCwd));
       // #3216 review Finding 3: explicit scope gate instead of plain truthiness.
       // COMPLETE and TRUNCATED both carry a real `version` (ADR-3180 §7.2 rule
       // 6 — TRUNCATED means the version resolved but the milestone's NAME did
@@ -3550,14 +3550,14 @@ async function cmdWebsearch(query: string | undefined, options: WebsearchOptions
 
 function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean): void {
   const phasesDir = planningPaths(cwd).phases;
-  const milestone = getMilestoneInfo(cwd).value;
+  const milestone = getMilestoneInfo(resolveProjectContext(cwd)).value;
   const phaseIdConvention = resolvePhaseIdConvention(cwd);
   const milestoneDisplay = phaseIdConvention === 'bracket'
     ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(cwd).project_code)
     : null;
   const milestoneVersion = milestoneDisplay ?? milestone?.version ?? null;
 
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd));
   const phases: PhaseProgress[] = [];
   let totalPlans = 0;
   let totalSummaries = 0;
@@ -3717,7 +3717,7 @@ function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean)
   }
 
   // Load phase goal/name from ROADMAP
-  const phaseInfo = getRoadmapPhaseInternal(cwd, phase) as Record<string, unknown> | null;
+  const phaseInfo = getRoadmapPhaseInternal(resolveProjectContext(cwd), phase) as Record<string, unknown> | null;
   const phaseName = phaseInfo ? ((phaseInfo['phase_name'] as string) || '') : '';
   const phaseGoal = phaseInfo ? ((phaseInfo['goal'] as string) || '') : '';
   const phaseSection = phaseInfo ? ((phaseInfo['section'] as string) || '') : '';
@@ -3732,7 +3732,7 @@ function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean)
   );
 
   // Find phase directory to get expected file paths
-  const phaseInfoDisk = findPhaseInternal(cwd, phase, undefined, phaseDirectoryOptions(cwd)) as Record<string, unknown> | null;
+  const phaseInfoDisk = findPhaseInternal(resolveProjectContext(cwd), phase, undefined, phaseDirectoryOptions(resolveProjectContext(cwd))) as Record<string, unknown> | null;
   const phasePlans: string[] = [];
   if (phaseInfoDisk && phaseInfoDisk['found']) {
     try {
@@ -3952,7 +3952,7 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
   const today = realClock.localToday();
 
   // Find phase directory
-  const phaseInfo = phase && type !== 'phase-dir' ? findPhaseInternal(cwd, phase, undefined, phaseDirectoryOptions(cwd)) as Record<string, unknown> | null : null;
+  const phaseInfo = phase && type !== 'phase-dir' ? findPhaseInternal(resolveProjectContext(cwd), phase, undefined, phaseDirectoryOptions(resolveProjectContext(cwd))) as Record<string, unknown> | null : null;
   const phaseDir = phaseInfo ? path.join(cwd, phaseInfo['directory'] as string) : null;
 
   if (phase && !phaseDir && type !== 'phase-dir') {
@@ -3984,11 +3984,11 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
       }
       const slug = generateSlugInternal(name);
       // #3287: apply project_code prefix to stay consistent with phase.add/phase.insert
-      const scaffoldConfig = phaseDirectoryOptions(cwd, undefined, '');
+      const scaffoldConfig = phaseDirectoryOptions(resolveProjectContext(cwd), undefined, '');
       const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)
         ? fs.readFileSync(roadmapPath, 'utf8') : '';
-      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(cwd, [{
+      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(resolveProjectContext(cwd), [{
         id: phase, slug: slug || '',
         directoryId: scaffoldConfig.phaseNaming === 'custom' && isCustomPhaseId(phase) ? phase : padded,
       }], {...scaffoldConfig, roadmap}, false);
@@ -4020,7 +4020,7 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   const roadmapPath = planningPaths(cwd).roadmap;
   const reqPath = planningPaths(cwd).requirements;
   const statePath = planningPaths(cwd).state;
-  const milestone = getMilestoneInfo(cwd).value;
+  const milestone = getMilestoneInfo(ctx).value;
   const phaseIdConvention = resolvePhaseIdConvention(cwd);
   const milestoneDisplay = phaseIdConvention === 'bracket'
     ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(cwd).project_code)

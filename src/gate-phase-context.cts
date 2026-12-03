@@ -36,6 +36,7 @@ import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapModule = require('./roadmap.cjs');
+import { resolveProjectContext } from './project-context.cjs';
 const { getRoadmapPhaseWithFallback } = roadmapModule;
 
 /**
@@ -90,7 +91,7 @@ export function unresolvableProbeVerdict(readError: string): UnreadableVerdict {
 export function resolvePhaseDir(projectDir: string, phase: string): Evidence<string> {
   let result: ReturnType<typeof findPhaseInternal> | string;
   try {
-    result = findPhaseInternal(projectDir, phase, undefined, phaseDirectoryOptions(projectDir));
+    result = findPhaseInternal(resolveProjectContext(projectDir), phase, undefined, phaseDirectoryOptions(resolveProjectContext(projectDir)));
   } catch (err) {
     return evidenceFromError<string>(err, `phase ${phase}`);
   }
@@ -123,9 +124,9 @@ export function resolvePhaseDirByToken(
   cwd: string,
   phasesDir: string,
   phaseArg: string,
-  directoryContext: PhaseDirectoryContext = phaseDirectoryOptions(cwd),
+  directoryContext: PhaseDirectoryContext = phaseDirectoryOptions(resolveProjectContext(cwd)),
 ): string | null {
-  const lookup = resolvePhaseDirectoryLookup(cwd, phaseArg, undefined, directoryContext);
+  const lookup = resolvePhaseDirectoryLookup(resolveProjectContext(cwd), phaseArg, undefined, directoryContext);
   const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
   const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.
@@ -176,7 +177,7 @@ export interface RoadmapPhaseLookup {
 export function lookupRoadmapPhase(projectDir: string, phase: string): RoadmapPhaseLookup {
   let section: string | null;
   try {
-    section = getRoadmapPhaseWithFallback(projectDir, phase);
+    section = getRoadmapPhaseWithFallback(resolveProjectContext(projectDir), phase);
   } catch (err) {
     const failure = evidenceFromError<string>(err, 'ROADMAP.md');
     if (failure.kind === 'unreadable') {

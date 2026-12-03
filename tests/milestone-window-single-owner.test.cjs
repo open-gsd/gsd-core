@@ -39,6 +39,7 @@ const shellProj = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-milestone-window-drift.cjs');
 const { sanitizeForReport } = require('../scripts/lib/drift-scan.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const {
   classifyMilestoneWindow,
@@ -172,7 +173,7 @@ test('absent milestone section is UNSCOPED', (t) => {
   // missingExplicitVersion is a getMilestonePhaseFilter-only field (not on
   // ScopedResult) -- confirm the SAME "absent section" disposition is
   // preserved there too, for the explicit-version-override argument shape.
-  const filter = getMilestonePhaseFilter(cwd, 'v9.9');
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd), 'v9.9');
   assert.strictEqual(filter.missingExplicitVersion, true);
   assert.strictEqual(filter.scope, SCOPE.UNSCOPED);
 });
@@ -190,7 +191,7 @@ test('unreadable roadmap reports UNREADABLE', (t) => {
     cleanup(cwd);
   });
 
-  const filter = getMilestonePhaseFilter(cwd);
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd));
   assert.strictEqual(filter.scope, SCOPE.UNREADABLE);
   // The filter still degrades pass-all -- it is not a destructive consumer.
   assert.strictEqual(filter('anything-01'), true);
@@ -622,7 +623,7 @@ test('three former copies agree via one owner', (t) => {
 
   // Consumer 3: getMilestonePhaseFilter's versionOverride branch -- same
   // phase set as slicing [start,end) directly would produce.
-  const filter = getMilestonePhaseFilter(cwd, 'v1.0');
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd), 'v1.0');
   assert.strictEqual(filter('01-foo'), true);
 });
 
@@ -657,7 +658,7 @@ test('roadmap.analyze phase set matches the owner window', (t) => {
   const analyzedNumbers = analyzed.phases.map((p) => p.number).sort();
 
   // Owner window: getMilestonePhaseFilter membership for the SAME cwd/version.
-  const filter = getMilestonePhaseFilter(cwd, 'v2.0');
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd), 'v2.0');
   assert.strictEqual(filter('01-foo'), true);
   assert.strictEqual(filter('02-bar'), true);
   assert.deepStrictEqual(analyzedNumbers, ['1', '2']);
@@ -879,7 +880,7 @@ test('milestone.complete scoping matches the owner window', (t) => {
   assert.strictEqual(dryRun.success, true, dryRun.error);
   const parsed = JSON.parse(dryRun.output);
 
-  const filter = getMilestonePhaseFilter(cwd, 'v2.0');
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd), 'v2.0');
   const expectedArchived = ['05-old-shipped', '01-foo'].filter((name) => filter(name)).sort();
   assert.deepStrictEqual([...parsed.would_archive.phases].sort(), expectedArchived);
   assert.strictEqual(expectedArchived.includes('01-foo'), true);
@@ -893,7 +894,7 @@ test('filter membership matches the owner window', (t) => {
   const content = ['## v1.0 Current 🚧', '', '### Phase 1: Foo', '', '### Phase 2: Bar'].join('\n');
   writeRoadmap(cwd, content);
 
-  const filter = getMilestonePhaseFilter(cwd);
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd));
   assert.strictEqual(filter.phaseCount, 2);
   assert.strictEqual(filter('01-foo'), true);
   assert.strictEqual(filter('02-bar'), true);
@@ -922,7 +923,7 @@ test('fenced bullet-phase example does not inflate phaseCount', (t) => {
   ].join('\n');
   writeRoadmap(cwd, content);
 
-  const filter = getMilestonePhaseFilter(cwd, 'v1.0');
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd), 'v1.0');
   // Only the real heading (Phase 1) counts -- the fenced bullet example
   // (Phase 3) must not.
   assert.strictEqual(filter.phaseCount, 1);
@@ -1080,7 +1081,7 @@ test('genuinely empty milestone still completes', (t) => {
   writeState(cwd, { milestone: 'v1.0' });
   writeRoadmap(cwd, ['# Roadmap', '', '## v1.0 Current 🚧', '', 'Nothing planned yet.'].join('\n'));
 
-  const filter = getMilestonePhaseFilter(cwd, 'v1.0');
+  const filter = getMilestonePhaseFilter(stubProjectContext(cwd), 'v1.0');
   assert.strictEqual(filter.scope, SCOPE.COMPLETE);
 
   const result = runGsdTools(['milestone', 'complete', 'v1.0', '--cwd', cwd, '--raw', '--confirm'], cwd);
@@ -1515,7 +1516,7 @@ function buildHFixture(t, entry, crlf = false) {
 
 test('stateVersionWithNamedHeadingReportsBothAndCompleteScope', (t) => {
   const cwd = buildHFixture(t, H_CRLF_TABLE[0]);
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.deepStrictEqual(result.value, { version: 'v3.3', name: 'Portability' });
 });
@@ -1533,7 +1534,7 @@ test('progressMarkerBulletIsConsultedBeforeHeading', (t) => {
   ].join('\n');
   writeRoadmap(cwd, content);
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   // The 🚧 bullet is consulted BEFORE the heading (#2135) -- its name wins
   // even though a differently-named heading for the same version exists too.
@@ -1543,7 +1544,7 @@ test('progressMarkerBulletIsConsultedBeforeHeading', (t) => {
 // (RED) #3171: the heading-name capture must not truncate at '('.
 test('headingNameRetainsParentheticalInsteadOfTruncating', (t) => {
   const cwd = buildHFixture(t, H_CRLF_TABLE[1]);
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, 'Portability (Windows)');
 });
@@ -1552,7 +1553,7 @@ test('headingNameRetainsParentheticalInsteadOfTruncating', (t) => {
 // milestone heading -- even on the STATE-anchored path.
 test('phaseHeadingIsNeverAcceptedAsTheMilestoneHeadingOnStatePath', (t) => {
   const cwd = buildHFixture(t, H_CRLF_TABLE[2]);
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.TRUNCATED);
   assert.deepStrictEqual(result.value, { version: 'v3.3', name: null });
 });
@@ -1561,7 +1562,7 @@ test('phaseHeadingIsNeverAcceptedAsTheMilestoneHeadingOnStatePath', (t) => {
 // version to anchor on).
 test('phaseHeadingIsNeverAcceptedAsTheMilestoneHeadingOnFallbackPath', (t) => {
   const cwd = buildHFixture(t, H_CRLF_TABLE[3]);
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.UNSCOPED);
   assert.strictEqual(result.value, null);
 });
@@ -1572,7 +1573,7 @@ test('shippedHeadingIsNotReportedAsCurrentMilestone', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['# Roadmap', '', '## v3.3 — Old ✅ SHIPPED', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   // A shipped heading for the STATE-stored version is not "current" -- this
   // reduces to the same disposition as "no live heading found".
   assert.equal(result.scope, SCOPE.TRUNCATED);
@@ -1585,7 +1586,7 @@ test('knownVersionWithNoHeadingReportsVersionAndNullName', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['# Roadmap', '', '## Overview', '', 'No milestone headings here.'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.TRUNCATED);
   assert.deepStrictEqual(result.value, { version: 'v3.3', name: null });
 });
@@ -1601,7 +1602,7 @@ test('bareVersionInProseYieldsTruncatedWithNoName', (t) => {
   t.after(() => cleanup(cwd));
   writeRoadmap(cwd, ['# Roadmap', '', '## Overview', '', 'Targeting v3.3 for the next release.'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.TRUNCATED);
   assert.deepStrictEqual(result.value, { version: 'v3.3', name: null });
 });
@@ -1613,7 +1614,7 @@ test('freeFormRoadmapWithNoVersionYieldsUnscopedNotV1Default', (t) => {
   t.after(() => cleanup(cwd));
   writeRoadmap(cwd, ['# Roadmap', '', '## Overview', '', '### Phase 1: Foo'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.UNSCOPED);
   assert.strictEqual(result.value, null);
 });
@@ -1629,7 +1630,7 @@ test('genuineV1ProjectIsDistinguishableFromTheOldFailureDefault', (t) => {
   writeState(cwd, { milestone: 'v1.0' });
   writeRoadmap(cwd, ['# Roadmap', '', '## v1.0 — Foundation Release', '', '### Phase 1: Bootstrap'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.deepStrictEqual(result.value, { version: 'v1.0', name: 'Foundation Release' });
   // The name is deliberately NOT the literal string 'milestone' -- that is the
@@ -1645,7 +1646,7 @@ test('absentRoadmapIsUnreadableScopeAndStaysSilent', (t) => {
   // No ROADMAP.md written at all -- ENOENT.
   _resetUnusableInputWarningsForTests();
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.UNREADABLE);
   assert.strictEqual(result.value, null);
   // #1881: absence alone must never be reported -- every brand-new project
@@ -1669,7 +1670,7 @@ test('unreadableRoadmapReportsDiagnosticAndUnreadableScope', (t) => {
     cleanup(cwd);
   });
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.UNREADABLE);
   assert.strictEqual(result.value, null);
   // ADR-1411: unlike absence, a genuine read fault IS reported.
@@ -1697,7 +1698,7 @@ test('unreadableStateFallsBackWithoutFabricatingAVersion', (t) => {
     cleanup(cwd);
   });
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   // Falls back to ROADMAP-only heuristics -- which find no version -- rather
   // than fabricating v1.0 or trusting a version it could not actually read.
   assert.equal(result.scope, SCOPE.UNSCOPED);
@@ -1709,7 +1710,7 @@ test('emptyRoadmapYieldsUnscoped', (t) => {
   t.after(() => cleanup(cwd));
   writeRoadmap(cwd, '');
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.UNSCOPED);
   assert.strictEqual(result.value, null);
 });
@@ -1719,7 +1720,7 @@ test('whitespaceOnlyRoadmapYieldsUnscoped', (t) => {
   t.after(() => cleanup(cwd));
   writeRoadmap(cwd, '   \n\n\t  \n');
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.UNSCOPED);
   assert.strictEqual(result.value, null);
 });
@@ -1734,7 +1735,7 @@ test('headingLevelsOneThroughThreeAreAllAccepted', (t) => {
     writeState(cwd, { milestone: 'v3.3' });
     writeRoadmap(cwd, [`${'#'.repeat(level)} v3.3 — Name`, '', 'body'].join('\n'));
 
-    const result = getMilestoneInfo(cwd);
+    const result = getMilestoneInfo(stubProjectContext(cwd));
     assert.equal(result.scope, SCOPE.COMPLETE, `level ${level}`);
     assert.strictEqual(result.value.name, 'Name', `level ${level}`);
   }
@@ -1746,7 +1747,7 @@ test('headingLevelFourIsRejected', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['#### v3.3 — Name', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   // #{1,3} is the owner's level ceiling -- a level-4 heading is invisible to
   // it, same as no heading at all.
   assert.equal(result.scope, SCOPE.TRUNCATED);
@@ -1763,7 +1764,7 @@ test('versionSegmentCountsAtAndAroundTwoAreHandled', (t) => {
     writeState(cwd, { milestone: version });
     writeRoadmap(cwd, [`## ${version} — Name`, '', 'body'].join('\n'));
 
-    const result = getMilestoneInfo(cwd);
+    const result = getMilestoneInfo(stubProjectContext(cwd));
     assert.equal(result.scope, SCOPE.COMPLETE, version);
     assert.deepStrictEqual(result.value, { version, name: 'Name' }, version);
   }
@@ -1771,14 +1772,14 @@ test('versionSegmentCountsAtAndAroundTwoAreHandled', (t) => {
 
 test('realMilestoneHeadingWinsOverAPhaseHeadingMentioningTheSameVersion', (t) => {
   const cwd = buildHFixture(t, H_CRLF_TABLE[4]);
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, 'Real Name');
 });
 
 test('prefersTheNonClosedHeadingWhenAVersionAppearsTwice', (t) => {
   const cwd = buildHFixture(t, H_CRLF_TABLE[5]);
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, 'New');
 });
@@ -1798,7 +1799,7 @@ test('subMilestoneSelectionIsPreservedForBoundaryWordChars', (t) => {
     '## v8.0-B — LiveMarker',
   ].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.version, 'v8.0');
   // Exact equality, not .includes(): the name derives from the heading's OWN
@@ -1819,7 +1820,7 @@ test('versionPrefixMatchInsideLongerVersionIsRetainedDeliberately', (t) => {
   writeState(cwd, { milestone: 'v2.0' });
   writeRoadmap(cwd, ['## v2.0.1 — Name', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.version, 'v2.0');
   // Exact equality, not .includes(): the name derives from the heading's OWN
@@ -1837,7 +1838,7 @@ test('leadingDelimiterIsStrippedFromName', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['## v3.3 — Delimited Name', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, 'Delimited Name');
 });
@@ -1851,7 +1852,7 @@ test('hashLedNameIsLeftLoudRatherThanCleaned', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['## v3.3 #HashName', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, '#HashName');
 });
@@ -1872,8 +1873,8 @@ test('crlfRoadmapsProduceIdenticalIdentityToLf', (t) => {
     writeRoadmap(lfCwd, lfContent);
     writeRoadmap(crlfCwd, lfContent.replace(/\n/g, '\r\n'));
 
-    const lfResult = getMilestoneInfo(lfCwd);
-    const crlfResult = getMilestoneInfo(crlfCwd);
+    const lfResult = getMilestoneInfo(stubProjectContext(lfCwd));
+    const crlfResult = getMilestoneInfo(stubProjectContext(crlfCwd));
     assert.equal(crlfResult.scope, lfResult.scope, `scope mismatch for ${entry.label}`);
     assert.strictEqual(crlfResult.value?.name ?? null, lfResult.value?.name ?? null, `name mismatch for ${entry.label}`);
     if (crlfResult.value?.name) {
@@ -1888,7 +1889,7 @@ test('unicodeNameIsPreserved', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['## v3.3 — Ünïcode ▲', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, 'Ünïcode ▲');
 });
@@ -1900,7 +1901,7 @@ test('veryLongNameIsNotTruncated', (t) => {
   const longName = 'X'.repeat(4096);
   writeRoadmap(cwd, [`## v3.3 — ${longName}`, '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name.length, 4096);
   assert.strictEqual(result.value.name, longName);
@@ -1915,7 +1916,7 @@ test('fencedHeadingStillMatchesAsADocumentedKnownLimit', (t) => {
   writeState(cwd, { milestone: 'v3.3' });
   writeRoadmap(cwd, ['# Roadmap', '', '```markdown', '## v3.3 — Fenced Name', '```', '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.name, 'Fenced Name');
 });
@@ -1934,8 +1935,8 @@ test('versionWithRegexMetacharactersIsEscaped', (t) => {
   writeRoadmap(cwd, [`## ${hostileVersion} — Name`, '', 'body'].join('\n'));
 
   // 1. No crash.
-  assert.doesNotThrow(() => getMilestoneInfo(cwd));
-  const result = getMilestoneInfo(cwd);
+  assert.doesNotThrow(() => getMilestoneInfo(stubProjectContext(cwd)));
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.strictEqual(result.value.version, hostileVersion, 'the raw hostile version is preserved verbatim');
 
   // 2. Metacharacters are treated as literals, never as regex operators. If
@@ -1957,7 +1958,7 @@ test('versionWithRegexMetacharactersIsEscaped', (t) => {
   const hostileRepeated = 'v1.0+(x)'.repeat(5000);
   writeState(cwd, { milestone: hostileRepeated });
   writeRoadmap(cwd, [`## ${hostileRepeated} — Name`, '', 'body'].join('\n'));
-  assert.doesNotThrow(() => getMilestoneInfo(cwd));
+  assert.doesNotThrow(() => getMilestoneInfo(stubProjectContext(cwd)));
 });
 
 test('versionWithReplacementPatternIsTreatedLiterally', (t) => {
@@ -1967,7 +1968,7 @@ test('versionWithReplacementPatternIsTreatedLiterally', (t) => {
   writeState(cwd, { milestone: hostileVersion });
   writeRoadmap(cwd, [`## ${hostileVersion} — Name`, '', 'body'].join('\n'));
 
-  const result = getMilestoneInfo(cwd);
+  const result = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(result.scope, SCOPE.COMPLETE);
   assert.strictEqual(result.value.version, hostileVersion);
   // '$&'/'$1' must never be interpreted as a String.replace() substitution
@@ -2045,7 +2046,7 @@ test('undefinedCwdDoesNotThrow', () => {
   // calling getMilestoneInfo, but getMilestoneInfo itself must survive being
   // called with cwd === undefined directly (#2245).
   let result;
-  assert.doesNotThrow(() => { result = getMilestoneInfo(undefined); });
+  assert.doesNotThrow(() => { result = getMilestoneInfo(stubProjectContext(undefined)); });
   assert.ok(result && typeof result === 'object' && 'scope' in result && 'value' in result);
   assert.ok(Object.values(SCOPE).includes(result.scope));
 });
@@ -2119,7 +2120,7 @@ test('getMilestoneInfoNeverThrowsAcrossEveryInputClass', (t) => {
 
   for (const build of inputClasses) {
     const cwd = build();
-    assert.doesNotThrow(() => getMilestoneInfo(cwd), `getMilestoneInfo threw for input class producing cwd=${cwd}`);
+    assert.doesNotThrow(() => getMilestoneInfo(stubProjectContext(cwd)), `getMilestoneInfo threw for input class producing cwd=${cwd}`);
   }
 });
 
@@ -2138,7 +2139,7 @@ test('consumerOutputsMatchTheOwnersScopedResultForTheSameFixture', (t) => {
   gitOrThrow(['add', '-A'], { cwd });
   gitOrThrow(['commit', '-m', 'seed fixture'], { cwd });
 
-  const owner = getMilestoneInfo(cwd);
+  const owner = getMilestoneInfo(stubProjectContext(cwd));
   assert.equal(owner.scope, SCOPE.COMPLETE);
 
   // Consumer 1: buildStateFrontmatter, via `state sync` -> `state json`.
@@ -2208,7 +2209,7 @@ test('phasesClearFallsBackToDatedLabelWhenIdentityIsNotComplete', (t) => {
   gitOrThrow(['add', '-A'], { cwd });
   gitOrThrow(['commit', '-m', 'seed fixture'], { cwd });
 
-  const owner = getMilestoneInfo(cwd);
+  const owner = getMilestoneInfo(stubProjectContext(cwd));
   assert.notEqual(owner.scope, SCOPE.COMPLETE);
 
   const result = runGsdTools(['phases', 'clear', '--confirm', '--cwd', cwd, '--raw'], cwd);
@@ -2238,7 +2239,7 @@ test('propertyHeadingNameRoundTripsWithoutTruncation', (t) => {
   const report = fc.check(
     fc.property(nameGen, (name) => {
       writeRoadmap(cwd, [`## v3.3 — ${name}`, '', 'body'].join('\n'));
-      const result = getMilestoneInfo(cwd);
+      const result = getMilestoneInfo(stubProjectContext(cwd));
       return result.scope === SCOPE.COMPLETE && result.value.name === name;
     }),
     { seed: 3216, numRuns: 100 },
@@ -2263,7 +2264,7 @@ test('propertyPhaseHeadingsNeverYieldCompleteScope', (t) => {
   const report = fc.check(
     fc.property(phaseNumGen, phaseWordGen, (num, word) => {
       writeRoadmap(cwd, [`### Phase ${num}: Close v3.3 ${word}`, '', 'body'].join('\n'));
-      const result = getMilestoneInfo(cwd);
+      const result = getMilestoneInfo(stubProjectContext(cwd));
       return result.scope !== SCOPE.COMPLETE;
     }),
     { seed: 3216, numRuns: 100 },

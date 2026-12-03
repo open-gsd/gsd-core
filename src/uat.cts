@@ -47,7 +47,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, type ProjectContext, resolveProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -164,7 +164,7 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
   // #3804: the guard AND the scan use the cross-workstream enumeration —
   // a project whose only phases live in workstream milestone trees is a
   // fully-populated audit, not a broken install.
-  const archivedDirs = getAllArchivedPhaseDirs(cwd);
+  const archivedDirs = getAllArchivedPhaseDirs(resolveProjectContext(cwd));
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }

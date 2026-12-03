@@ -58,6 +58,7 @@ const { parsePlanDocument } = require('../gsd-core/bin/lib/plan-document.cjs');
 const { computeDependencyLevels, buildShortFormToId } = require('../gsd-core/bin/lib/phase.cjs');
 const { extractCanonicalPlanId } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const FIXTURE_ROOT = path.join(__dirname, 'fixtures', 'roadmap-upgrade-bracket');
 const COMMAND_TIMEOUT_MS = 60000;
@@ -468,7 +469,7 @@ describe('roadmap upgrade --convention bracket', () => {
     const planningPath = path.join(cwd, '.planning');
     const configPath = path.join(planningPath, 'config.json');
 
-    const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+    const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
     assert.equal(plan.alreadyMigrated, false);
     assert.ok(plan.phases.length >= 1, 'fixture must produce phase renames');
     assert.ok(plan.roadmapEdits.length >= 1, 'fixture must produce roadmap edits');
@@ -504,7 +505,7 @@ describe('roadmap upgrade --convention bracket', () => {
 
     let caught;
     try {
-      applyMigration(cwd, plan, { dryRun: false });
+      applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     } catch (err) {
       caught = err;
     }
@@ -544,7 +545,7 @@ describe('roadmap upgrade --convention bracket', () => {
       t.after(() => writeMock.mock.restore());
       let caught;
       try {
-        applyMigration(cwd, plan, { dryRun: false });
+        applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
       } catch (err) {
         caught = err;
       }
@@ -567,7 +568,7 @@ describe('roadmap upgrade --convention bracket', () => {
     function legacyFixtureWithStateAndProject() {
       const cwd = materializeFixture('legacy-multi-milestone');
       for (const [name, text] of Object.entries(SEEDED)) fs.writeFileSync(path.join(cwd, '.planning', name), text, 'utf8');
-      const plan = computeMigrationPlan(cwd, {});
+      const plan = computeMigrationPlan(stubProjectContext(cwd), {});
       assert.deepEqual([...new Set(plan.crossRefEdits.map((e) => e.file))].sort(), ['PROJECT.md', 'STATE.md'], 'precondition: both files are rewritten');
       return { cwd, plan };
     }
@@ -575,7 +576,7 @@ describe('roadmap upgrade --convention bracket', () => {
     test('an external edit to ROADMAP.md survives, is named, and every other file is restored', (t) => {
       const cwd = materializeFixture('legacy-multi-milestone');
       const planningPath = path.join(cwd, '.planning');
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       const before = snapshotTree(planningPath);
       const external = '# Roadmap rewritten by another writer\n';
 
@@ -614,7 +615,7 @@ describe('roadmap upgrade --convention bracket', () => {
     test('an external edit to a file the migration rewrote under a renamed phase directory survives at its original path', (t) => {
       const cwd = materializeFixture('legacy-multi-milestone');
       const planningPath = path.join(cwd, '.planning');
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       const entry = plan.phases.find((phase) => (phase.dependsOnRewrites ?? []).length > 0);
       assert.ok(entry, 'fixture must provide a depends_on rewrite');
       const rewrite = entry.dependsOnRewrites[0];
@@ -631,7 +632,7 @@ describe('roadmap upgrade --convention bracket', () => {
     test('a write that fails partway tears the file but is the migration\'s own: ROADMAP.md is restored, not blamed on another writer', (t) => {
       const cwd = materializeFixture('legacy-multi-milestone');
       const planningPath = path.join(cwd, '.planning');
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       const before = snapshotTree(planningPath);
 
       const caught = failWrite(t, cwd, plan, {
@@ -646,7 +647,7 @@ describe('roadmap upgrade --convention bracket', () => {
     test('a config.json write that fails partway is restored to its snapshot, and a config.json the migration was creating is removed', (t) => {
       const existing = materializeFixture('legacy-multi-milestone');
       const existingPlanning = path.join(existing, '.planning');
-      const existingPlan = computeMigrationPlan(existing, { convention: 'bracket' });
+      const existingPlan = computeMigrationPlan(stubProjectContext(existing), { convention: 'bracket' });
       const existingBefore = snapshotTree(existingPlanning);
       const torn = failWrite(t, existing, existingPlan, { onFail: concurrentWriter([[path.join(existingPlanning, 'config.json'), '{"proj']]) });
       assert.doesNotMatch(torn.message, /NOT restored/);
@@ -656,7 +657,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const createdPlanning = path.join(created, '.planning');
       // the plan needs project_code from config.json, so it is computed first; the file then goes missing, so the
       // migration creates it
-      const createdPlan = computeMigrationPlan(created, { convention: 'bracket' });
+      const createdPlan = computeMigrationPlan(stubProjectContext(created), { convention: 'bracket' });
       fs.unlinkSync(path.join(createdPlanning, 'config.json'));
       const createdBefore = snapshotTree(createdPlanning);
       const tornCreate = failWrite(t, created, createdPlan, { onFail: concurrentWriter([[path.join(createdPlanning, 'config.json'), '{"proj']]) });
@@ -794,7 +795,7 @@ describe('roadmap upgrade --convention bracket', () => {
         targetConvention: 'bracket',
       };
 
-      const result = applyMigration(cwd, emptyPlan, { dryRun: false });
+      const result = applyMigration(stubProjectContext(cwd), emptyPlan, { dryRun: false });
 
       assert.equal(result.applied, true);
       assert.equal(
@@ -884,7 +885,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const plan = withPhaseDirOrder(
         phasesDir,
         ['GSD-02-04-parent', 'GSD-02-01-foundation', 'GSD-02-04-01-deep-slice'],
-        () => computeMigrationPlan(cwd, { convention: 'bracket' }),
+        () => computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' }),
       );
 
       assert.deepEqual(
@@ -899,7 +900,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const plan = withPhaseDirOrder(
         phasesDir,
         ['GSD-02-04-01-deep-slice', 'GSD-02-01-foundation', 'GSD-02-04-parent'],
-        () => computeMigrationPlan(cwd, { convention: 'bracket' }),
+        () => computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' }),
       );
 
       assert.deepEqual(
@@ -918,7 +919,7 @@ describe('roadmap upgrade --convention bracket', () => {
       // parent/child specificity claim the two tests above already cover.
       cleanup(path.join(phasesDir, 'GSD-02-04-parent'));
 
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
 
       const auditRename = plan.phases.find((p) => p.oldDir === 'GSD-02-04-2024-audit');
       assert.ok(auditRename, 'the digit-leading-slug directory must still be matched to the 2-04 mapping');
@@ -942,7 +943,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const cwd = materializeFixture('legacy-multi-milestone');
       cleanup(path.join(cwd, '.planning', 'phases'));
 
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       assert.equal(plan.alreadyMigrated, false);
       assert.equal(plan.phases.length, 0, 'fixture must have zero phase directories after removal');
       assert.ok(plan.roadmapEdits.length >= 1, 'fixture must still produce heading conversions');
@@ -1147,7 +1148,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const planningPath = path.join(cwd, '.planning');
       const roadmapPath = path.join(planningPath, 'ROADMAP.md');
 
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       assert.equal(plan.alreadyMigrated, false);
       const gammaEntry = plan.phases.find((p) => p.oldDir === '03-gamma');
       assert.ok(gammaEntry, 'fixture must produce the 03-gamma rename');
@@ -1170,7 +1171,7 @@ describe('roadmap upgrade --convention bracket', () => {
 
       let caught;
       try {
-        applyMigration(cwd, plan, { dryRun: false });
+        applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
       } catch (err) {
         caught = err;
       }
@@ -1390,7 +1391,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const planningPath = path.join(cwd, '.planning');
       const roadmapPath = path.join(planningPath, 'ROADMAP.md');
 
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       assert.equal(plan.alreadyMigrated, false);
       const depsEntry = plan.phases.find((p) => p.oldDir === '03-deps');
       assert.ok(depsEntry, 'fixture must produce the 03-deps rename');
@@ -1412,7 +1413,7 @@ describe('roadmap upgrade --convention bracket', () => {
 
       let caught;
       try {
-        applyMigration(cwd, plan, { dryRun: false });
+        applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
       } catch (err) {
         caught = err;
       }
@@ -2067,7 +2068,7 @@ describe('roadmap upgrade --convention bracket', () => {
       const planningPath = path.join(cwd, '.planning');
       const roadmapPath = path.join(planningPath, 'ROADMAP.md');
 
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       assert.equal(plan.alreadyMigrated, false);
       const depsEntry = plan.phases.find((p) => p.oldDir === '03-deps');
       assert.ok(depsEntry, 'fixture must produce the 03-deps rename');
@@ -2089,7 +2090,7 @@ describe('roadmap upgrade --convention bracket', () => {
 
       let caught;
       try {
-        applyMigration(cwd, plan, { dryRun: false });
+        applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
       } catch (err) {
         caught = err;
       }
@@ -3755,7 +3756,7 @@ describe('roadmap upgrade --convention bracket', () => {
       fs.mkdirSync(path.join(phasesDir, '03-beta'), { recursive: true });
       fs.writeFileSync(path.join(phasesDir, '03-beta', '03-01-PLAN.md'), '---\nphase: "03"\n---\n\nBeta plan.\n', 'utf8');
 
-      const plan = computeMigrationPlan(cwd, { convention: 'bracket' });
+      const plan = computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
       assert.equal(plan.alreadyMigrated, false);
       assert.ok(plan.phases.length >= 3, 'fixture must produce at least three directory renames');
       const alphaEntry = plan.phases.find((p) => p.oldDir === '01.5-alpha');
@@ -3786,7 +3787,7 @@ describe('roadmap upgrade --convention bracket', () => {
 
       let caught;
       try {
-        applyMigration(cwd, plan, { dryRun: false });
+        applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
       } catch (err) {
         caught = err;
       }
@@ -4128,7 +4129,7 @@ describe('roadmap upgrade --convention bracket: transform properties', () => {
         'utf8',
       );
       fs.writeFileSync(roadmapPath, content, 'utf8');
-      return computeMigrationPlan(cwd, { convention: 'bracket' });
+      return computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
     };
 
     // Coverage guard: a future generator change that stopped producing one of
@@ -4249,7 +4250,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
   const seed = (cwd, files) => {
     for (const [name, text] of Object.entries(files)) fs.writeFileSync(planningFile(cwd, name), text, 'utf8');
   };
-  const planBracket = (cwd) => computeMigrationPlan(cwd, { convention: 'bracket' });
+  const planBracket = (cwd) => computeMigrationPlan(stubProjectContext(cwd), { convention: 'bracket' });
   const editKeys = (plan) => plan.crossRefEdits.map(({ file, from, to }) => `${file}|${from}|${to}`).sort();
   const stateText = (...bodyLines) => [...STATE_HEAD, ...bodyLines, ''].join('\n');
   // STATE.md is written through its own read-modify-write seam, which resyncs the frontmatter (timestamps, progress),
@@ -4283,7 +4284,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     ].sort());
     assert.deepEqual(plan.crossRefSkipped, []);
 
-    applyMigration(cwd, plan, { dryRun: false });
+    applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     assert.equal(
       stateBody(readPlanning(cwd, 'STATE.md')),
       stateBody(stateText('Stopped at: [GSD.01] 01: Alpha review, [GSD.01] 01: padded and [GSD.01] 02: Beta.', '', 'Next: [GSD.02] 01: Gamma')),
@@ -4311,7 +4312,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
       'STATE.md|Phase 2-04-01:|[GSD.02] 04.01:',
     ].sort());
 
-    applyMigration(cwd, plan, { dryRun: false });
+    applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     assert.equal(
       stateBody(readPlanning(cwd, 'STATE.md')),
       stateBody(stateText('Done: [GSD.02] 01: Foundation. Next: [GSD.02] 04.01: Deep slice.')),
@@ -4332,7 +4333,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     assert.deepEqual(editKeys(plan), ['STATE.md|Phase 2:|[GSD.02] 02:']);
     assert.deepEqual(plan.crossRefSkipped, [{ file: 'STATE.md', from: 'Phase 1:', reason: 'ambiguous-milestone' }]);
 
-    applyMigration(cwd, plan, { dryRun: false });
+    applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     assert.equal(
       stateBody(readPlanning(cwd, 'STATE.md')),
       stateBody(stateText('Phase 1: shared number and [GSD.02] 02: unique number')),
@@ -4418,7 +4419,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     const cwd = materializeFixture('legacy-multi-milestone');
     seed(cwd, { 'STATE.md': stateText('```', 'Phase 1: inside the fence', '```', '', 'Phase 1: Alpha in prose') });
 
-    applyMigration(cwd, planBracket(cwd), { dryRun: false });
+    applyMigration(stubProjectContext(cwd), planBracket(cwd), { dryRun: false });
 
     assert.equal(
       stateBody(readPlanning(cwd, 'STATE.md')),
@@ -4452,7 +4453,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
 
     assert.deepEqual(plan.crossRefSkipped, [{ file: 'PROJECT.md', reason: 'file-unreadable' }]);
     assert.deepEqual(editKeys(plan), ['STATE.md|Phase 3:|[GSD.02] 01:']);
-    applyMigration(cwd, plan, { dryRun: false });
+    applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     assert.equal(readPlanning(cwd, 'PROJECT.md'), unterminated, 'the unparseable file is left byte-intact');
   });
 
@@ -4474,7 +4475,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     const crlf = (text) => text.replaceAll('\n', '\r\n');
     seed(cwd, { 'PROJECT.md': crlf(['# Project', '', 'Phase 1: Alpha first', 'Phase 3: Gamma last', ''].join('\n')) });
 
-    applyMigration(cwd, planBracket(cwd), { dryRun: false });
+    applyMigration(stubProjectContext(cwd), planBracket(cwd), { dryRun: false });
 
     assert.equal(
       readPlanning(cwd, 'PROJECT.md'),
@@ -4492,7 +4493,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     assert.deepEqual(plan.crossRefSkipped, [{ file: 'STATE.md', reason: 'file-unreadable' }]);
     assert.deepEqual(editKeys(plan), ['PROJECT.md|Phase 1:|[GSD.01] 01:']);
 
-    applyMigration(cwd, plan, { dryRun: false });
+    applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     assert.equal(readPlanning(cwd, 'PROJECT.md'), projectText('[GSD.01] 01: Alpha'));
   });
 
@@ -4503,7 +4504,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     const plan = planBracket(cwd);
     assert.deepEqual(editKeys(plan), ['STATE.md|Phase 1:|[GSD.01] 01:', 'STATE.md|Phase 2.1:|[GSD.01] 02:'].sort());
 
-    applyMigration(cwd, plan, { dryRun: false });
+    applyMigration(stubProjectContext(cwd), plan, { dryRun: false });
     assert.equal(
       stateBody(readPlanning(cwd, 'STATE.md')),
       stateBody(stateText('[GSD.01] 01: a, Phase 11: b, [GSD.01] 02: c, [GSD.01] 01: d')),
@@ -4546,7 +4547,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     t.after(() => writeMock.mock.restore());
     assert.throws(() => fs.writeFileSync(configPath, 'probe'), /EACCES/, 'the injection must block config.json');
 
-    assert.throws(() => applyMigration(cwd, plan, { dryRun: false }), /Migration failed and rolled back/);
+    assert.throws(() => applyMigration(stubProjectContext(cwd), plan, { dryRun: false }), /Migration failed and rolled back/);
     writeMock.mock.restore();
 
     assert.deepEqual(snapshotTree(path.join(cwd, '.planning')), before, 'the ignored planning tree is byte-restored');
@@ -4555,7 +4556,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
   test('an applied migration plans no cross-reference edits on re-run', () => {
     const cwd = materializeFixture('legacy-multi-milestone');
     seed(cwd, { 'STATE.md': stateText('Stopped at: Phase 3: Gamma') });
-    applyMigration(cwd, planBracket(cwd), { dryRun: false });
+    applyMigration(stubProjectContext(cwd), planBracket(cwd), { dryRun: false });
     assert.equal(
       stateBody(readPlanning(cwd, 'STATE.md')),
       stateBody(stateText('Stopped at: [GSD.02] 01: Gamma')),
@@ -4573,7 +4574,7 @@ describe('roadmap upgrade --convention bracket: STATE.md and PROJECT.md labels (
     const cwd = materializeFixture('legacy-multi-milestone');
     seed(cwd, { 'STATE.md': stateText('Stopped at: Phase 3: Gamma') });
 
-    const plan = computeMigrationPlan(cwd, {});
+    const plan = computeMigrationPlan(stubProjectContext(cwd), {});
 
     assert.equal(Object.hasOwn(plan, 'crossRefSkipped'), false);
     assert.ok(plan.crossRefEdits.some((edit) => edit.file === 'STATE.md' && edit.to === 'Phase 2-01:'));
