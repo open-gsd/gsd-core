@@ -1344,7 +1344,7 @@
     {
       "id": "SEAM.git-commit-timeout.owns",
       "klass": "SEAM",
-      "value": "commitTimeoutMs / isValidCommitTimeoutMs (src/git-commit-timeout.cts) are the single owners of the rule and default for git.commit_timeout_ms (#5231); the pointer below covers the module boundary, and tests/commands.platform.test.cjs and tests/commit-files-pathspec.test.cjs cover the commit sites"
+      "value": "commitTimeoutMs / isValidCommitTimeoutMs (src/git-commit-timeout.cts) own the rule and default for git.commit_timeout_ms (#5231) at the module boundary only; the pointer below enforces that boundary, and tests/commands.platform.test.cjs and tests/commit-files-pathspec.test.cjs exercise the commit sites without enforcing the SEAM"
     },
     {
       "id": "SEAM.git-query-readonly-seam.enforced-by",
