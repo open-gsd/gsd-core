@@ -234,11 +234,12 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   that same block, so one interrupted run stays one block; the block keeps its date and its heading records the
   cutoff it now covers). A retry with the same option set that prunes less than the interrupted run, in no part more
   and in at least one part less (a smaller phase cutoff, that is a larger `--keep-recent`, or a larger N), finishes
-  the interrupted run at its options when the prune at those options equals that block exactly, and reports them;
-  with any other options it appends its whole prune, so rows may then appear twice but none is lost.
+  the interrupted run at its options when that block's phase cutoff is not above the current phase and the prune at
+  those options equals that block exactly, and reports them; with any other options it appends its whole prune, so
+  rows may then appear twice but none is lost.
 - **Refusals (exit 1, nothing written).** `--keep-recent-quick` refuses while any
-  `.planning/quick-batches/*/BATCH.json` has an item that is not `complete`, or whose manifest cannot be read
-  (`quick_batch_unfinished`), because a resumed batch treats a missing row as "not yet run"; and when the Quick Tasks
+  `.planning/quick-batches/*/BATCH.json` has an item that is not `complete`, or whose manifest cannot be read (a
+  FIFO, device or directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because a resumed batch treats a missing row as "not yet run"; and when the Quick Tasks
   section is not a table GSD can address (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a
   legacy table). A missing, empty, repeated or non-digit `--keep-recent-quick` value is a usage error.
 - **Output.** `{ pruned, cutoff_phase, keep_recent, sections: [{ section, entries_archived }], total_archived,
