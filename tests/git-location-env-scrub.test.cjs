@@ -147,7 +147,7 @@ describe('git location env scrub (#5548)', () => {
       fs.mkdirSync(path.join(a, '.planning'), { recursive: true });
       fs.writeFileSync(path.join(a, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: null }) + '\n');
       const emptyPlan = { alreadyMigrated: false, phases: [], roadmapEdits: [], crossRefEdits: [] };
-      const r = withEnv(leak(b), () => lib('roadmap-upgrade').applyMigration(a, emptyPlan, { dryRun: false }));
+      const r = withEnv(leak(b), () => lib('roadmap-upgrade').applyMigration(stubProjectContext(a), emptyPlan, { dryRun: false }));
       assert.equal(r.applied, true);
     });
 
