@@ -167,7 +167,7 @@ To use uncommitted mode:
      git commit -m "chore: stop tracking planning docs"  # gsd-scan-ignore: #5211 commits the index removals: a -- .planning/ pathspec fails after git rm --cached; a staged-paths guard precedes it
    else
      echo "unrelated staged paths; unstage them first" >&2
-     exit 1
+     false
    fi
    ```
 

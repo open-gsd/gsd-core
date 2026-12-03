@@ -146,7 +146,7 @@ GSD는 프로젝트 설정을 `.planning/config.json`에 저장합니다. `/gsd-
      git commit -m "chore: stop tracking planning docs"
    else
      echo "unrelated staged paths; unstage them first" >&2
-     exit 1
+     false
    fi
    ```
 
