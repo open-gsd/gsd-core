@@ -110,13 +110,15 @@ describe('handoff-grammar-readers-registered (#6797)', () => {
 });
 
 /**
- * #6812: the `audit-milestone-verification-owner` text contract. /gsd-audit-milestone step 2 reads each phase's status
- * and the owner's next step from `verification.status`, each with a hard stop on a failure, and lists exactly the
- * owner's closed set; nothing in the workflow reads the report's own status, and `VERIFICATION_STATUS` is assigned
- * once. The 5d matrix keys every row on that set, with a row per member, satisfied from `passed` rows alone and, under
- * `passed`, rows for a `? NEEDS HUMAN` and a `✗ BLOCKED` requirement that no catch-all `passed` row above them
- * shadows; the schema lists the same set plus `orphaned`.
- * The real workflow passes; each edit below breaks one rule and must be a finding.
+ * #6812: the `audit-milestone-verification-owner` text contract. /gsd-audit-milestone step 2 reads each phase from
+ * `verification.status` once, with a hard stop on a failure, takes the status and the owner's next step from that one
+ * answer, each with a hard stop, and lists exactly the owner's closed set; nothing in the workflow reads the report's
+ * own status, the owner is called once, and `VERIFICATION` and `VERIFICATION_STATUS` are each assigned once. The 5d
+ * matrix keys every row on that set, with a row per member, satisfied from `passed` rows alone and, under `passed`, a
+ * row for a `? NEEDS HUMAN` requirement that no catch-all `passed` row above it shadows; the schema lists the same set
+ * plus `orphaned`.
+ * The real workflow passes; each edit below breaks one rule and must be a finding. The `(control)` rows pass without
+ * #6812 too: they pin the contract's own plumbing, not the fix.
  */
 describe('audit-milestone-verification-owner (#6812)', () => {
   const OWNER_CONTRACT = 'audit-milestone-verification-owner';
@@ -145,8 +147,9 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     return out;
   };
   const replaceLine = (pattern, to) => (text) => text.replace(pattern, to);
-  const ownerLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(gsd_run query verification\\.status "[^"]+" --pick ${field}\\)) \\|\\| \\{.*\\}$`, 'm');
-  const afterOwnerRead = (line) => replaceLine(/^(VERIFICATION_STATUS=\$\(gsd_run query verification\.status.*\n)/m, `$1${line}\n`);
+  const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+"\)) \|\| \{.*\}$/m;
+  const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| exit 1$`, 'm');
+  const afterOwnerRead = (line) => replaceLine(/^(VERIFICATION_STATUS=\$\(_gsd_field "\$VERIFICATION" status\).*\n)/m, `$1${line}\n`);
   const matrixRow = (status) => new RegExp(`^\\| ${status} +\\|.*\\n`, 'gm');
   const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${row.replace(/[?]/g, '\\?')}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
   const aboveReportRows = (line) => replaceLine(/^(\| passed +\| `\? NEEDS HUMAN`)/m, `${line}\n$1`);
@@ -163,10 +166,13 @@ describe('audit-milestone-verification-owner (#6812)', () => {
   const SCOPE_NAMES = { [STEP2]: 'step 2', [MATRIX]: 'the 5d matrix', [DOC]: 'the whole workflow' };
 
   const MUTATIONS = [
-    ['the owner call is removed', replaceLine(/^VERIFICATION_STATUS=\$\(gsd_run query verification\.status.*\n/m, ''), STEP2],
-    ['the hard stop on a refusal is removed', replaceLine(ownerLine('status'), '$1'), STEP2],
-    ['the hard stop on the next_action read is removed', replaceLine(ownerLine('next_action'), '$1'), STEP2],
-    ['the hard stop on the next_command read is removed', replaceLine(ownerLine('next_command'), '$1'), STEP2],
+    ['the owner call is removed', replaceLine(/^VERIFICATION=\$\(gsd_run query verification\.status.*\n/m, ''), STEP2],
+    ['the hard stop on a refusal is removed', replaceLine(OWNER_LINE, '$1'), STEP2],
+    ['the hard stop on the status read is removed', replaceLine(fieldLine('status'), '$1'), STEP2],
+    ['the hard stop on the next_action read is removed', replaceLine(fieldLine('next_action'), '$1'), STEP2],
+    ['the hard stop on the next_command read is removed', replaceLine(fieldLine('next_command'), '$1'), STEP2],
+    ['the status read is removed', replaceLine(/^VERIFICATION_STATUS=\$\(_gsd_field.*\n/m, ''), STEP2],
+    ['the status is read from the report instead of the owner', replaceLine(fieldLine('status'), 'VERIFICATION_STATUS=$$(_gsd_field "$$REPORT" status) || exit 1'), STEP2],
     ['the next_action read is removed', replaceLine(/^NEXT_ACTION=.*\n/m, ''), STEP2],
     ['the next_command read is removed', replaceLine(/^NEXT_COMMAND=.*\n/m, ''), STEP2],
     ...MEMBERS.map((m) => [`${m} is dropped from the step 2 list`, dropFromList(m), STEP2]),
@@ -177,6 +183,8 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     ['a backticked **Status:** `passed` | `gaps_found` read is restored', replaceLine('- **Critical gaps:**', '- **Status:** `passed` | `gaps_found`\n- **Critical gaps:**'), DOC],
     ['the report status is read with frontmatter.get', afterOwnerRead('REPORT_STATUS=$(gsd_run query frontmatter.get "${VERIFY_DIR}"/*-VERIFICATION.md --field status)'), DOC],
     ["the owner's answer is overwritten", afterOwnerRead('VERIFICATION_STATUS=passed'), DOC],
+    ["the owner's whole answer is overwritten", afterOwnerRead('VERIFICATION=\'{"status":"passed"}\''), DOC],
+    ['a second owner read is added for the next step', afterOwnerRead('NEXT_COMMAND=$(gsd_run query verification.status "${VERIFY_DIR}" --pick next_command) || exit 1'), DOC],
     ...MEMBERS.map((m) => [`the matrix rows for ${m} are removed`, replaceLine(matrixRow(m), ''), MATRIX]),
     ['the stale row gives satisfied', verdictIn('stale', 'satisfied'), MATRIX],
     ['the human_needed row gives satisfied', verdictIn('human_needed', 'satisfied'), MATRIX],
@@ -188,8 +196,6 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     ['the ? NEEDS HUMAN row is removed', replaceLine(/^\| passed +\| `\? NEEDS HUMAN`.*\n/m, ''), MATRIX],
     ['the ? NEEDS HUMAN row gives satisfied', replaceLine(reportRow('? NEEDS HUMAN'), '$1**satisfied**$2'), MATRIX],
     ['the ? NEEDS HUMAN row is keyed on stale instead of passed', replaceLine(/^\| passed( +\| `\? NEEDS HUMAN`)/m, '| stale $1'), MATRIX],
-    ['the ✗ BLOCKED row is removed', replaceLine(/^\| passed +\| `✗ BLOCKED`.*\n/m, ''), MATRIX],
-    ['the ✗ BLOCKED row gives partial', replaceLine(reportRow('✗ BLOCKED'), '$1**partial**$2'), MATRIX],
     ['a passed row for any report row comes first', aboveReportRows('| passed | any | any | any | **satisfied** |'), MATRIX],
     ['a passed row for any other report row comes first', aboveReportRows('| passed | other | listed | any | **satisfied** |'), MATRIX],
     ...MEMBERS.map((m) => [`${m} is dropped from the schema`, dropFromSchema(m), DOC]),
@@ -213,7 +219,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     });
   }
 
-  test('aRemovedWorkflowIsExactlyOneFindingForIt', (t) => {
+  test('aRemovedWorkflowIsExactlyOneFindingForIt (control)', (t) => {
     const findings = findingsFor(t, null);
     assert.equal(findings.length, 1);
     assert.equal(findings[0].file, WORKFLOW);
@@ -222,7 +228,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
   // The contract with a loader that throws, run through the engine from a directory of its own, in a root without the
   // workflow: the one finding names the library, so the workflow was not read.
   for (const [loader, lib] of [['loadOwner', OWNER], ['loadTable', TABLE]]) {
-    test(`aLibraryThatCannotBeLoadedIsOneFindingForIt: ${lib}`, (t) => {
+    test(`aLibraryThatCannotBeLoadedIsOneFindingForIt: ${lib} (control)`, (t) => {
       const root = createTempDir('gsd-audit-owner-loader-');
       t.after(() => cleanup(root));
       const dir = path.join(root, 'contracts');

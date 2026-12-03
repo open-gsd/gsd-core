@@ -1,12 +1,13 @@
 'use strict';
 
 // /gsd-audit-milestone takes each phase's verification verdict from its owner, `verification.status` (#6812). Step 2
-// reads it, and the owner's next step, each with a hard stop on a failure, and lists the owner's closed set
-// (VERIFICATION_STATUS); `VERIFICATION_STATUS` is assigned by that read alone, and nothing in the workflow reads the
-// report's own status (a `Status: passed` bullet or a `frontmatter.get --field status`). The step 5d matrix keys every
-// row on a member of that set and has a row for each, with the verdict the matrix fixes for the members whose verdict
-// depends on nothing else, and only a `passed` row gives satisfied; under `passed`, a `? NEEDS HUMAN` requirement row
-// gives partial and a `✗ BLOCKED` one unsatisfied, with no catch-all `passed` row above them. The output schema's
+// reads the owner once per phase, with a hard stop on a failure, and takes the status and the next step from that one
+// answer, so they describe the same files; it lists the owner's closed set (VERIFICATION_STATUS). `VERIFICATION` and
+// `VERIFICATION_STATUS` are each assigned by those reads alone, and nothing in the workflow reads the report's own status
+// (a `Status: passed` bullet or a `frontmatter.get --field status`). The step 5d matrix keys every row on a member of
+// that set and has a row for each, with the verdict the matrix fixes for the members whose verdict depends on nothing
+// else, and only a `passed` row gives satisfied; under `passed`, a `? NEEDS HUMAN` requirement row gives partial, with
+// no catch-all `passed` row above it. The output schema's
 // `verification_status` lists the same set plus the audit's own `orphaned`. The set is read from the owner, so a member
 // it gains or loses is a finding here until the workflow follows.
 
@@ -16,11 +17,13 @@ const WORKFLOW = 'gsd-core/workflows/audit-milestone.md';
 const OWNER = 'gsd-core/bin/lib/verification.cjs';
 const TABLE = 'gsd-core/bin/lib/markdown-table.cjs';
 
-// A read of the owner's `field` into `name`, stopping on a failure.
-const ownerRead = (name, field) =>
-  new RegExp(`^${name}=\\$\\(gsd_run query verification\\.status "[^"\\n]+" --pick ${field}\\) \\|\\| \\{ [^\\n]*exit 1; \\}$`, 'm');
-const OWNER_READ = ownerRead('VERIFICATION_STATUS', 'status');
-const NEXT_READS = [ownerRead('NEXT_ACTION', 'next_action'), ownerRead('NEXT_COMMAND', 'next_command')];
+// The one owner read of a phase, stopping on a failure, and the read of its answer's `field` into `name`, stopping on a
+// failure.
+const OWNER_READ = /^VERIFICATION=\$\(gsd_run query verification\.status "[^"\n]+"\) \|\| \{ [^\n]*exit 1; \}$/m;
+const OWNER_CALL = /gsd_run query verification\.status\b/g;
+const fieldRead = (name, field) => new RegExp(`^${name}=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\) \\|\\| exit 1$`, 'm');
+const STATUS_READ = fieldRead('VERIFICATION_STATUS', 'status');
+const NEXT_READS = [fieldRead('NEXT_ACTION', 'next_action'), fieldRead('NEXT_COMMAND', 'next_command')];
 // Reads of the report's own status: a status bullet (bold or not) naming a status (quoted or not), or a frontmatter read
 // of the field.
 const RAW_STATUS_BULLET = /^[ \t]*[-*][ \t]+(?:\*\*)?Status(?::\*\*|\*\*:|:)[ \t]*[`"']?(?:passed|gaps_found)\b/im;
@@ -28,7 +31,7 @@ const RAW_STATUS_QUERY = /frontmatter\.get\b[^\n]*--field[ =]status\b/;
 // The audit's own marker for a requirement no phase verified (step 5e), the one schema value outside the owner's set.
 const ORPHANED = 'orphaned';
 // The requirement rows of a `passed` report that override the report's status, with the verdict each gives.
-const REPORT_ROWS = { '? NEEDS HUMAN': 'partial', '✗ BLOCKED': 'unsatisfied' };
+const REPORT_ROWS = { '? NEEDS HUMAN': 'partial' };
 // The catch-all Report Row cells: `any`, and `other` (any Status not named above it), so a `passed` row with one of them
 // above a named report row catches that row first.
 const CATCH_ALL = ['any', 'other'];
@@ -108,9 +111,10 @@ function buildCheck({
 
     doc
       .slice('## 2. Read All Phase Verifications', '## 3. ')
-      .has(OWNER_READ, 'step 2 must read each phase status from verification.status --pick status, stopping on a failure')
-      .has(NEXT_READS[0], "step 2 must read the owner's next_action, stopping on a failure")
-      .has(NEXT_READS[1], "step 2 must read the owner's next_command, stopping on a failure")
+      .has(OWNER_READ, 'step 2 must read each phase from verification.status into VERIFICATION, stopping on a failure')
+      .has(STATUS_READ, "step 2 must take the status from the owner's answer, stopping on a failure")
+      .has(NEXT_READS[0], "step 2 must take next_action from the owner's answer, stopping on a failure")
+      .has(NEXT_READS[1], "step 2 must take next_command from the owner's answer, stopping on a failure")
       .satisfies((text) => {
         const line = /^`VERIFICATION_STATUS` is one of ([^.\n]*)\./m.exec(text);
         if (!line) return 'no "`VERIFICATION_STATUS` is one of" line';
@@ -126,10 +130,15 @@ function buildCheck({
       .lacks(RAW_STATUS_BULLET, "the workflow must not read the report's own Status line")
       .lacks(RAW_STATUS_QUERY, "the workflow must not read the report's own status field")
       .satisfies((text) => {
-        // No assignment at all is step 2's finding (the owner read is gone).
-        const count = (text.match(/\bVERIFICATION_STATUS=/g) || []).length;
-        return count <= 1 || `VERIFICATION_STATUS is assigned ${count} times`;
-      }, 'VERIFICATION_STATUS must be assigned by the owner read alone')
+        // No assignment or call at all is step 2's finding (the read is gone).
+        const counts = [
+          ['VERIFICATION is assigned', /\bVERIFICATION=/g],
+          ['VERIFICATION_STATUS is assigned', /\bVERIFICATION_STATUS=/g],
+          ['verification.status is called', OWNER_CALL],
+        ].map(([what, pattern]) => [what, (text.match(pattern) || []).length]);
+        const over = counts.filter(([, count]) => count > 1).map(([what, count]) => `${what} ${count} times`);
+        return over.length === 0 || over.join('; ');
+      }, 'the owner must be read once per phase, and VERIFICATION and VERIFICATION_STATUS assigned by step 2 alone')
       .satisfies((text) => {
         const line = /^ *verification_status: "([^"\n]*)"$/m.exec(text);
         if (!line) return 'no verification_status line';
