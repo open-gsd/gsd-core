@@ -21,8 +21,6 @@ const { spawnSync } = require('child_process');
 const { createTempGitProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { execFileSync } = require('node:child_process');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { scanFencedBlocks, stripFencedCode, scanInlineCodeSpans } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -30,8 +28,12 @@ const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
-const { PROMPT_ROOTS, listScanFiles } = require('../scripts/lib/scan-files.cjs');
+const { PROMPT_ROOTS } = require('../scripts/lib/scan-files.cjs');
 const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
+const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
+const { holdsRecipe, RECIPE } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
+const { conditionLineProblems } = require('../scripts/static-checks/test-commit-condition-line.cjs');
+const { wipRootNoteProblems } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3423,8 +3425,6 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   // next operator or unquoted newline, so a multi-line -m body is one command.
   // tokenize() stops at the first unquoted `#`, so comments are stripped per
   // line first or a later commit in the same block would be hidden.
-  const root = path.join(__dirname, '..');
-  const promptFiles = () => listScanFiles(root, PROMPT_ROOTS).sort();
   test('scanner flags unscoped commits and passes scoped ones', () => {
     assert.equal(unscopedGitCommits('git commit -m "x"').length, 1);
     assert.equal(unscopedGitCommits('# note\ngit commit -m "x"').length, 1);
@@ -3503,21 +3503,12 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(unscopedGitCommits('git commit -m "first\nbody" -- .  # gsd-scan-ignore: #5211 closing line').length, 0);
   });
 
-  test('every git commit with arguments carries a -- pathspec', () => {
-    const offenders = [];
-    for (const f of promptFiles()) {
-      const md = fs.readFileSync(path.join(root, f), 'utf8');
-      const lines = splitLines(md);
-      const segments = scanFencedBlocks(lines).map((b) =>
-        [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false]);
-      for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true]);
-      for (const [seg, inline] of segments) {
-        for (const cmd of unscopedGitCommits(seg, inline)) offenders.push(`${f}: ${cmd.split('\n')[0]}`);
-      }
-    }
-    // allow-test-rule: source-text-is-the-product (#5211)
-    assert.deepStrictEqual(offenders, [],
-      'unscoped `git commit` in shipped prompts sweeps foreign staged files (#5211); append `-- <paths>` or declare it with `# gsd-scan-ignore: #NNN <reason>`');
+  // The repo scan is the static check scripts/static-checks/unscoped-git-commit.cjs; this holds its verdicts.
+  test('a fenced block and an inline code span are each scanned for unscoped commits', () => {
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x\n```\n'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('run `git commit -m x` now'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x -- a.md\n```\n'), []);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('prose that names git commit only'), []);
   });
 
   const word = fc.stringMatching(/^[a-z0-9][a-z0-9._/]{0,7}$/);
@@ -3547,29 +3538,18 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     }), { seed: 5211, numRuns: 100 });
   });
 
-  test('every copy of the stop-tracking recipe carries the same guarded commands in order', () => {
-    const norm = (s) => s.replace(/;/g, ' ').replace(/\s+/g, ' ');
-    const recipe = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; false; fi';
-    for (const f of ['gsd-core/references/planning-config.md', 'docs/how-to/keep-planning-docs-private.md', 'docs/zh-CN/references/planning-config.md', 'docs/ja-JP/CONFIGURATION.md', 'docs/ko-KR/CONFIGURATION.md']) {
-      const md = fs.readFileSync(path.join(root, f), 'utf8');
-      // The scan declaration sits on the commit line only; it is not part of the recipe.
-      // allow-test-rule: source-text-is-the-product (#5211)
-      assert.ok(norm(splitLines(md).map((l) => (l.includes('# gsd-scan-ignore:') ? l.slice(0, l.indexOf('# gsd-scan-ignore:')) : l)).join('\n')).includes(norm(recipe)), `${f}: recipe order`);
-    }
+  // The repo scan is the static check scripts/static-checks/stop-tracking-recipe-parity.cjs; this holds its verdicts.
+  test('the stop-tracking recipe check accepts the recipe, with or without a scan declaration, and refuses a reordered one', () => {
+    assert.equal(holdsRecipe(`\`\`\`bash\n${RECIPE}\n\`\`\``), true);
+    assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
+    assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
   });
-  test('add-tests.md and validate-phase.md guard the test-file commit with a condition line', () => {
-    for (const f of ['gsd-core/workflows/add-tests.md', 'gsd-core/workflows/validate-phase.md']) {
-      const lines = splitLines(fs.readFileSync(path.join(root, f), 'utf8'));
-      const add = lines.findIndex((l) => /^git add \{test[ _]files\}/.test(l));
-      const blk = scanFencedBlocks(lines).find((b) => b.openLineIdx === add - 1);
-      const fence = blk ? lines.slice(add, blk.closeLineIdx) : [];
-      // With no test files the pathspec is empty and the commit would take the whole index.
-      // allow-test-rule: source-text-is-the-product (#5211)
-      assert.ok(add > 2 && blk?.infoString === 'bash' && /^If .*test.*commit/.test(lines[add - 3]), `${f}: a condition line precedes the test-file commit`);
-      // The condition covers its own fence only: no other commit may share it.
-      // allow-test-rule: source-text-is-the-product (#5211)
-      assert.ok(!fence.some((l) => l.includes('gsd_run query commit')), `${f}: the test-file fence holds no other commit`);
-    }
+  // The repo scan is the static check scripts/static-checks/test-commit-condition-line.cjs; this holds its verdicts.
+  test('a test-file commit needs its own condition line and shares its fence with no other commit', () => {
+    const ok = 'If there are test files, commit them:\n\n```bash\ngit add {test_files}\n```\n';
+    assert.deepStrictEqual(conditionLineProblems(ok), []);
+    assert.equal(conditionLineProblems(ok.replace('If there are test files, commit them:', 'Commit them:')).length, 1);
+    assert.equal(conditionLineProblems(ok.replace('git add {test_files}', 'git add {test_files}\ngsd_run query commit x')).length, 1);
   });
 
   // The repo scan is the static check scripts/static-checks/pasted-path-placeholder.cjs; this holds its verdicts.
@@ -3605,18 +3585,12 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       assert.equal(badPlaceholderLines(`git commit -m x -- {${w}}`).length, 1);
     }), { seed: 5211, numRuns: 100 });
   });
-  test('WIP and recovery examples that use -- . say they run from the worktree root', () => {
-    for (const f of ['gsd-core/workflows/execute-phase.md', 'agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md']) {
-      // The example lines are what the agent runs, so the root note beside `-- .` is the shipped contract.
-      const hits = splitLines(fs.readFileSync(path.join(root, f), 'utf8')).filter((l) => /git add -A( --)? \.?.{0,200}git commit .{0,200} -- \./.test(l));
-      // allow-test-rule: source-text-is-the-product (#5211)
-      assert.ok(hits.length > 0, f);
-      for (const l of hits) {
-        // allow-test-rule: source-text-is-the-product (#5211)
-        assert.ok(l.includes("# from THIS worktree's root"), `${f}: ${l}`);
-        // allow-test-rule: source-text-is-the-product (#5211)
-        assert.ok(l.includes('git add -A -- .'), `${f}: ${l}`);
-      }
-    }
+  // The repo scan is the static check scripts/static-checks/wip-worktree-root-note.cjs; this holds its verdicts.
+  test('a WIP example that uses -- . needs the worktree-root note and the git add -A -- . staging', () => {
+    const ok = "git add -A -- . && git commit -m wip -- .  # from THIS worktree's root";
+    assert.deepStrictEqual(wipRootNoteProblems(ok), []);
+    assert.equal(wipRootNoteProblems(ok.replace("  # from THIS worktree's root", '')).length, 1);
+    assert.equal(wipRootNoteProblems(ok.replace('git add -A -- .', 'git add -A .')).length, 1);
+    assert.equal(wipRootNoteProblems('nothing here').length, 1);
   });
 });
