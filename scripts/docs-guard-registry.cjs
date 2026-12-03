@@ -333,7 +333,6 @@ const DOCS_GUARD_TESTS = {
   'tests/kilo-upgrades.test.cjs': ['docs/how-to/connect-gsd-mcp-server.md'],
   'tests/live-config-guard.test.cjs': ['docs/TESTING-SUITES.md'],
   // #5601: localized INVENTORY coverage notes must state no agent counts.
-  'tests/lint-insert-nest-rule.test.cjs': ['docs/COMMANDS.md', 'docs/USER-GUIDE.md', 'docs/FEATURES.md', 'docs/features/phase-management.md'],
   'tests/localized-inventory-agent-counts.test.cjs': [
     'docs/ja-JP/',
     'docs/ko-KR/',

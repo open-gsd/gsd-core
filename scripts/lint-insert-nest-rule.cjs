@@ -14,7 +14,7 @@ const path = require('path');
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
-const NEST_RULE = /bracket[^\n]*decimal phase[^\n]*--sibling/i;
+const NEST_RULE = /bracket[^\n]{0,200}decimal phase[^\n]{0,200}--sibling/i;
 const SURFACES = [
   'gsd-core/workflows/insert-phase.md',
   'commands/gsd/phase.md',

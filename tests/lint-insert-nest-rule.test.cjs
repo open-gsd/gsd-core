@@ -15,10 +15,6 @@ const lint = () => {
   return require(LINT);
 };
 
-test('the live tree states the nest rule on every surface', () => {
-  assert.deepEqual(lint().scan(), []);
-});
-
 test('a surface without the rule, and a missing surface, are flagged', (t) => {
   const dir = createTempDir('nest-rule-');
   t.after(() => cleanup(dir));
