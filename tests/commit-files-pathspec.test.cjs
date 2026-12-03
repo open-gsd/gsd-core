@@ -31,6 +31,7 @@ const {
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
 const { SCAN_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
+const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3580,23 +3581,15 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     }
   });
 
-  test('a pasted-path placeholder after a commit -- is a single-quoted :(literal) word in every shipped prompt: never unquoted, never double-quoted', () => {
-    const bad = [];
-    for (const f of promptFiles()) {
-      // allow-test-rule: source-text-is-the-product (#5211)
-      // The prompt text is what the model pastes a path into, so its quoting is the shipped contract.
-      for (const l of splitLines(fs.readFileSync(path.join(root, f), 'utf8'))) {
-        // A multi-line message ends on a line that holds only the closing quote and the pathspec.
-        const tail = l.startsWith('" -- ');
-        const at = l.includes('git commit') || tail ? l.indexOf(' -- ', l.indexOf('git commit')) : -1;
-        // Single-quoted spans and shell `${...}` expansions are fine; a `{...}` or `<...>` placeholder left over is an unquoted pasted path.
-        const rest = at === -1 ? '' : l.slice(at + 4).split('`')[0].replace(/'[^']{0,200}'/g, '').replace(/\$\{[^}]{0,80}\}/g, '');
-        // allow-test-rule: source-text-is-the-product (#5211)
-        if (/[{<][^}>]{1,80}[}>]/.test(rest) || /":\(literal\)[^"]{1,80}[}>]"/.test(l) || (tail && f.endsWith('git-integration.md') && rest.trim() !== '')) bad.push(`${f}: ${l.trim()}`);
-      }
-    }
-    // allow-test-rule: source-text-is-the-product (#5211)
-    assert.deepStrictEqual(bad, []);
+  // The repo scan is the static check scripts/static-checks/pasted-path-placeholder.cjs; this holds its verdicts.
+  test('a pasted-path placeholder after a commit -- is flagged unless it is a single-quoted :(literal) word', () => {
+    assert.deepStrictEqual(badPlaceholderLines("git commit -m x -- ':(literal)<path>'"), []);
+    assert.deepStrictEqual(badPlaceholderLines('git commit -m x -- ${FILES}'), []);
+    assert.equal(badPlaceholderLines('git commit -m x -- <path>').length, 1);
+    assert.equal(badPlaceholderLines('git commit -m x -- {file}').length, 1);
+    assert.equal(badPlaceholderLines('git commit -m x -- ":(literal){path}"').length, 1);
+    assert.equal(badPlaceholderLines('" -- <path>').length, 1);
+    assert.equal(badPlaceholderLines('" -- x', 'docs/git-integration.md').length, 1);
   });
   test('WIP and recovery examples that use -- . say they run from the worktree root', () => {
     for (const f of ['gsd-core/workflows/execute-phase.md', 'agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md']) {
