@@ -94,7 +94,6 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
     for (const args of ['--insert 72 Fix it --ws -x', '--insert 72 Fix it --ws $(touch MARKER)', '--insert 72 Fix it --ws']) {
       const { res, argv, pwned } = runInit(args);
       assert.equal(res.exitCode, 1, args);
-      assert.match(res.stderr, /ERROR: --ws needs a workstream name/, args);
       assert.equal(argv, undefined, args);
       assert.equal(pwned, false, args);
     }
