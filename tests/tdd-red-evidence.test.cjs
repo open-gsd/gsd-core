@@ -2275,7 +2275,7 @@ describe('#6641 — pytest JUnit harness errors are never a RED target', () => {
     ...extra,
   });
 
-  test('a genuine pytest RED (assertion in the test body) is RED_EVIDENCE_OK by name and by classname#name', () => {
+  test('a genuine pytest RED (assertion in the test body) is RED_EVIDENCE_OK by name and by classname#name (control)', () => {
     for (const target of ['test_target', 'test_evidence#test_target']) {
       const result = classifyPytest('pytest-red.xml', target, { targetFile: 'test_evidence.py' });
       assert.equal(result.verdict, 'RED_EVIDENCE_OK', target);
@@ -2283,7 +2283,7 @@ describe('#6641 — pytest JUnit harness errors are never a RED target', () => {
     }
   });
 
-  test('a class-based or parametrized pytest RED is named by classname#name exactly as the report writes it', () => {
+  test('a class-based or parametrized pytest RED is named by classname#name exactly as the report writes it (control)', () => {
     // pytest-class-red.xml: tests/test_widget.py, TestWidget.test_x and test_param[a-1] both assert 1 == 2.
     for (const [target, matched] of [
       ['tests.test_widget.TestWidget#test_x', 'tests.test_widget.TestWidget#test_x'],
@@ -2341,7 +2341,7 @@ describe('#6641 — pytest JUnit harness errors are never a RED target', () => {
     assert.deepEqual(other.tests.map((t) => [t.status, Boolean(t.loadFailure)]), [['failed', false]]);
   });
 
-  test('classifier: a Surefire <error> classifies exactly as before, by method name and by class#method', () => {
+  test('classifier: a Surefire <error> classifies exactly as before, by method name and by class#method (control)', () => {
     const output = '<testsuite tests="1"><testcase classname="com.example.AppTest" name="explodes">'
       + '<error message="boom" type="java.lang.IllegalStateException">java.lang.IllegalStateException: boom\n'
       + '\tat com.example.App.run(App.java:12)\n\tat com.example.AppTest.explodes(AppTest.java:9)</error>'

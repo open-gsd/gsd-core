@@ -406,7 +406,7 @@ test('#6641 property: a harness-only <error> is always a load failure, never a R
   }));
 });
 
-test('#6641 property: any other <error> message stays a plain failed test and a valid RED target', () => {
+test('#6641 property: any other <error> message stays a plain failed test and a valid RED target (control)', () => {
   fc.assert(fc.property(otherErrorMessage, (message) => {
     const output = pytestCase(errorTag(message));
     const report = parseTestReport(output);
@@ -419,7 +419,7 @@ test('#6641 property: any other <error> message stays a plain failed test and a 
   }));
 });
 
-test('#6641 property: a <failure> beside a harness <error> in one testcase is not a load failure, in either order', () => {
+test('#6641 property: a <failure> beside a harness <error> in one testcase is not a load failure, in either order (control)', () => {
   fc.assert(fc.property(pytestHarnessMessage, fc.boolean(), (message, failureFirst) => {
     const children = failureFirst ? `<failure/>${errorTag(message)}` : `${errorTag(message)}<failure/>`;
     const output = pytestCase(children);
@@ -444,7 +444,7 @@ test('#6641 property: several <error> elements in one testcase are a load failur
   }));
 });
 
-test('#6641: a harness <error> beside a non-harness <error> in one testcase is a plain failed test, in either order', () => {
+test('#6641: a harness <error> beside a non-harness <error> in one testcase is a plain failed test, in either order (control)', () => {
   // The non-harness <error> is an unexpected exception in the test (the Surefire shape), so the testcase
   // failed on its own account; only a testcase whose every <error> is a pytest harness message is a load failure.
   for (const children of [
