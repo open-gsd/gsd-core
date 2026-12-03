@@ -26,11 +26,9 @@ function runWithTimedOutCommit(t, args, cwd, { stderr = '', timeoutShape = 'posi
     e.code = 'ETIMEDOUT';
     return { exitCode: 1, stdout: '', stderr, signal: timeoutShape === 'posix' ? 'SIGTERM' : null, error: e };
   });
-  try {
-    return { ...runGsdTools(args, cwd), timeout };
-  } finally {
-    mock.mock.restore();
-  }
+  const result = runGsdTools(args, cwd);
+  mock.mock.restore(); // a throw above leaves the mock to the test context, which undoes it at test end
+  return { ...result, timeout };
 }
 
 module.exports = { runWithTimedOutCommit };

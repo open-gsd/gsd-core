@@ -288,7 +288,12 @@ describe('loadConfig — unknown-key warning dedup', () => {
     writeConfig(tmpDir, { git: { commit_timeout_ms: 0 } });
     assert.equal(loadConfig(tmpDir).commit_timeout_ms, 0);
     loadConfig(tmpDir);
-    assert.equal(stderrLines.filter((l) => l.includes('git.commit_timeout_ms')).length, 1);
+    assert.equal(
+      [...configLoader._warnedConfigKeys].filter((k) => k.includes('::git.commit_timeout_ms::')).length,
+      1,
+      'one dedup entry for the invalid value',
+    );
+    assert.equal(stderrLines.length, 1, 'one stderr write across both loads');
   });
 });
 
