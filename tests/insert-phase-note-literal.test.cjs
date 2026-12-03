@@ -85,6 +85,18 @@ describe('#6195: the three argument splits of insert-phase stay one parser', () 
     assert.equal(b.insert_phase, b.init_context, 'phase.insert and init.phase-op must read the same split');
     assert.equal(b.update_project_state, b.init_context, 'the roadmap-evolution note must read the same split');
   });
+
+  test('insert_phase and update_project_state strip --sibling with the identical sed', () => {
+    const text = fs.readFileSync(WORKFLOW, 'utf-8');
+    const stripOf = (step) => {
+      const open = text.indexOf(`<step name="${step}">`);
+      const lines = splitLines(text.slice(open, text.indexOf('</step>', open)));
+      const line = lines.find((l) => l.includes("-e ':a'") && l.includes('--sibling'));
+      assert.ok(line, `${step} strips --sibling in a repeat-safe loop`);
+      return line.slice(line.indexOf('sed -E'), line.indexOf("-e 'ta'") + "-e 'ta'".length);
+    };
+    assert.equal(stripOf('update_project_state'), stripOf('insert_phase'));
+  });
 });
 
 describe('#6195: the roadmap-evolution note carries the typed description as literal text', () => {
