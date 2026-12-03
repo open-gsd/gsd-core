@@ -176,8 +176,8 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       // Control: git exits 0 here (it throws on 1), so only the pin lets a guard see the bump.
       git('diff', '--cached', '--quiet', '--', ':!.planning');
       const r = runFence(dir, fence);
-      if (fence === recipe) assert.equal(Number(git('rev-list', '--count', 'HEAD')), 2, 'the recipe commits nothing');
-      else assert.equal(r.exitCode, 1, 'the guard refuses the staged gitlink bump');
+      assert.equal(r.exitCode, 1, 'the guard refuses the staged gitlink bump');
+      assert.equal(Number(git('rev-list', '--count', 'HEAD')), 2, 'nothing is committed');
     }
   });
   test('pr-branch.md preflight refuses a staged foreign path', (t) => {

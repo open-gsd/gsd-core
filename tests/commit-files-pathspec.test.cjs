@@ -3557,7 +3557,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
 
   test('every copy of the stop-tracking recipe carries the same guarded commands in order', () => {
     const norm = (s) => s.replace(/;/g, ' ').replace(/\s+/g, ' ');
-    const recipe = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; exit 1; fi';
+    const recipe = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; false; fi';
     for (const f of ['gsd-core/references/planning-config.md', 'docs/how-to/keep-planning-docs-private.md', 'docs/zh-CN/references/planning-config.md', 'docs/ja-JP/CONFIGURATION.md', 'docs/ko-KR/CONFIGURATION.md']) {
       const md = fs.readFileSync(path.join(root, f), 'utf8');
       // The scan declaration sits on the commit line only; it is not part of the recipe.

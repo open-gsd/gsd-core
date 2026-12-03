@@ -110,7 +110,7 @@ CLI 在内部检查 `commit_docs` 配置和 gitignore 状态 —— 无需手动
      git commit -m "chore: stop tracking planning docs"
    else
      echo "unrelated staged paths; unstage them first" >&2
-     exit 1
+     false
    fi
    ```
 
