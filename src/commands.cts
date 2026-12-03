@@ -4585,8 +4585,6 @@ export = {
   commitRefusal,
   commitDocsPolicyFor,
   cmdCommit,
-  commitTimeoutHead,
-  commitTimeoutMessage,
   cmdCommitToSubrepo,
   cmdPrSubrepo,
   cmdSummaryExtract,

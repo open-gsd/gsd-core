@@ -2936,7 +2936,12 @@ describe('#5231: git.commit_timeout_ms config key', () => {
     const tmpDir = createTempProject('gsd-5231-');
     t.after(() => cleanup(tmpDir));
     const env = homeSandboxEnv(tmpDir);
-    const stored = () => JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8')).git.commit_timeout_ms;
+    const stored = () => {
+      const raw = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+      const parsed = JSON.parse(raw);
+      assert.ok(parsed && typeof parsed.git === 'object' && parsed.git !== null, `no git object in config.json: ${raw}`);
+      return parsed.git.commit_timeout_ms;
+    };
     // [value, accepted?] — 0/1/2 around the floor, ceiling-1/ceiling/ceiling+1 (3600000), then non-integers and non-numbers.
     const cases = [['60000', true], ['1', true], ['0', false], ['2', true], ['3599999', true], ['3600000', true],
       ['3600001', false], ['9007199254740991', false], ['9007199254740992', false], ['-1', false], ['abc', false], ['1500.5', false], ['', false], [' ', false]];
@@ -2948,7 +2953,9 @@ describe('#5231: git.commit_timeout_ms config key', () => {
         last = Number(value);
       } else {
         assert.ok(!r.success, `'${value}' should be rejected`);
-        assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.USAGE);
+        const err = JSON.parse(r.error);
+        assert.ok(err && typeof err === 'object', `stderr is not a JSON object: ${r.error}`);
+        assert.strictEqual(err.reason, ERROR_REASON.USAGE);
       }
       assert.strictEqual(stored(), last, `after '${value}' the stored value must be the last accepted number`);
       assert.strictEqual(typeof stored(), 'number');
@@ -2963,7 +2970,10 @@ describe('#5231: git.commit_timeout_ms config key', () => {
     assert.ok(runGsdTools(['config-set', 'git.commit_timeout_ms', '60000'], tmpDir, env).success);
     const r = runGsdTools(['config-set', 'git.commit_timeout_ms', 'null'], tmpDir, env);
     assert.ok(r.success, `config-set null failed:\n${r.error}`);
-    const git = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8')).git ?? {};
+    const raw = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    assert.ok(parsed && typeof parsed === 'object', `config.json is not an object: ${raw}`);
+    const git = parsed.git ?? {};
     assert.ok(!('commit_timeout_ms' in git), 'the key must be gone from config.json');
     assert.strictEqual(runGsdTools(['config-get', 'git.commit_timeout_ms'], tmpDir, env).output.trim(), '30000');
   });

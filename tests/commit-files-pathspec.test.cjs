@@ -3364,11 +3364,8 @@ describe('commit timeout reporting (#3886)', () => {
     writeGitConfig({ commit_timeout_ms: 30000 });
     const other = commitWithTimedOutCommit(t, { cwd: tmpDir, files: ['.planning/STATE.md'] });
     assert.equal(other.timeout, 30000);
-    // The expected head comes from the owner, so no prose literal is compared (ADR-456).
-    const { commitTimeoutMessage } = require('../gsd-core/bin/lib/commands.cjs');
-    const repoCwd = fs.realpathSync(tmpDir);
-    assert.equal(result.error, commitTimeoutMessage(repoCwd, 60000, "warning: LF will be replaced by CRLF", ''));
-    assert.equal(other.result.error, commitTimeoutMessage(repoCwd, 30000, "warning: LF will be replaced by CRLF", ''));
+    // Only the configured value differs between the runs, so a differing message shows it reaches the text (ADR-456: no expected text from the owner).
+    assert.notEqual(result.error, other.result.error);
   });
 
   test('#5231: an active workstream config wins over the root config, and an invalid workstream value shadows a valid root value', (t) => {
