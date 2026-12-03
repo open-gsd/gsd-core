@@ -17,6 +17,7 @@ const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup, toPosixPath } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { resolveQuickResume, splitQuickResumeArgs } = require('../gsd-core/bin/lib/quick-resume.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PINNED_MS = 1_700_000_000_000; // 2023-11-14T22:13:20Z
@@ -317,7 +318,12 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
 
     test('the lookup itself refuses a 0-character slug', () => {
       makeTask(tmpDir, '260101-abc-fix-login');
-      assert.deepEqual(resolveQuickResume(tmpDir, ''), { ok: false, reason: 'invalid_slug' });
+      assert.deepEqual(resolveQuickResume(stubProjectContext(tmpDir), ''), { ok: false, reason: 'invalid_slug' });
+    });
+
+    test('the lookup takes the ProjectContext, not a directory string (#4908)', () => {
+      makeTask(tmpDir, '260101-abc-fix-login');
+      assert.throws(() => resolveQuickResume(tmpDir, 'fix-login'), { name: 'TypeError', message: /resolveQuickResume: a ProjectContext is required/ });
     });
 
     const usage = [
@@ -375,7 +381,7 @@ describe('#6530 quick-resume properties', () => {
       fc.property(fc.uniqueArray(slugArb, { minLength: 1, maxLength: 5 }), slugArb, (slugs, query) => {
         const dir = fs.mkdtempSync(path.join(root, 'run-'));
         slugs.forEach((slug, i) => makeTask(dir, `260101-a${String(i).padStart(2, '0')}-${slug}`));
-        const r = resolveQuickResume(dir, query);
+        const r = resolveQuickResume(stubProjectContext(dir), query);
         const index = slugs.indexOf(query);
         if (index === -1) {
           assert.deepEqual(r, { ok: false, reason: 'not_found' });

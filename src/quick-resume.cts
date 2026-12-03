@@ -17,6 +17,7 @@ import { isFlagToken } from './command-arg-projection.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable, matchTableSchema } from './markdown-table.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
@@ -128,20 +129,21 @@ function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName
   return false;
 }
 
-function readStateContent(cwd: string): string {
+function readStateContent(ctx: ProjectContext): string {
   try {
-    return fs.readFileSync(path.join(planningDir(cwd), 'STATE.md'), 'utf-8');
+    return fs.readFileSync(path.join(planningDir(ctx), 'STATE.md'), 'utf-8');
   } catch {
     return '';
   }
 }
 
-function resolveQuickResume(cwd: string, slug: string): QuickResumeResult {
+function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResult {
+  requireProjectContext(ctx, 'resolveQuickResume');
   if (typeof slug !== 'string' || !SLUG_RE.test(slug)) {
     return { ok: false, reason: RESUME_FAILURE.INVALID_SLUG };
   }
 
-  const quickDir = quickDirFrom(planningDir(cwd));
+  const quickDir = quickDirFrom(planningDir(ctx));
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(quickDir, { withFileTypes: true });
@@ -185,8 +187,8 @@ function resolveQuickResume(cwd: string, slug: string): QuickResumeResult {
       // legacy tasks of one day share that date, so a legacy row must also
       // name this directory.
       state_row: match.legacy
-        ? hasLegacyQuickTaskRow(readStateContent(cwd), match.prefix, match.name)
-        : hasQuickTaskRow(readStateContent(cwd), match.prefix),
+        ? hasLegacyQuickTaskRow(readStateContent(ctx), match.prefix, match.name)
+        : hasQuickTaskRow(readStateContent(ctx), match.prefix),
     },
   };
 }
@@ -197,8 +199,8 @@ function resolveQuickResume(cwd: string, slug: string): QuickResumeResult {
  * candidate itself, since the shipped `/gsd-quick resume` call does not ask
  * for `--json-errors`.
  */
-function resolveQuickResumeOrExit(cwd: string, slug: string): QuickResumeMatch {
-  const result = resolveQuickResume(cwd, slug);
+function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResumeMatch {
+  const result = resolveQuickResume(ctx, slug);
   if (result.ok) return result;
   switch (result.reason) {
     case RESUME_FAILURE.INVALID_SLUG:
