@@ -487,60 +487,10 @@ proves command by command that both give the same exit code, stdout and stderr. 
 
 ### In-process CLI tests: the rules
 
-Since ADR-6315 items 14 and 15, a CLI test runs the command inside the test's own process. That is what made
-the suite's CLI tests cheap, and it puts rules on tests and on product code that a process per call used to
-hide. Each rule below names what enforces it. Where nothing does yet, the rule says so.
-
-**For tests**
-
-1. **Pick the helper by what the test is about.** `runGsdTools` for a synchronous command,
-   `await runGsdToolsAsync` for an asynchronous one, `runGsdToolsProcess` only when the subject is the process
-   itself (exit of a real process, signals, real stdin, what a missing working directory does). The in-process
-   helpers never spawn as a fallback; each throws and names the helper to use. *Enforced by the helpers.*
-2. **A test that needs a real process lives in a `*.process.test.cjs` file and says why in its title.**
-   `tests/cli-parity.process.test.cjs` is the model: it starts the real binary on purpose, once per row, so
-   that other tests do not have to. *Enforced by review today;
-   ADR-6315 item 20 adds the lint.*
-3. **Inject a failure by mocking, not by preloading.** The command runs in your process, so
-   `t.mock.method(module, 'fn', …)` on the module the command uses is what the command calls. A per-call
-   `NODE_OPTIONS=--require …` does nothing in-process and is refused. *Enforced by the helpers.*
-4. **Mock a method once per test.** `node:test` restores mocks in creation order, so mocking the same method
-   a second time leaves the first mock installed when the test ends, for every test after it. Re-point the one
-   mock with `mock.mockImplementation(…)`. *Not enforced; found in review.*
-5. **Do not rely on the command's process ending.** State the command leaves in memory is still there for the
-   next call unless a reset is registered for it (rule 8). If a second call in the same file sees the first
-   call's state, that is a product defect: fix the product, do not move the test to a spawned call.
-6. **When you compare output across two runs, mask what differs by name, not by path.** Two runs get two temp
-   directories. The CLI prints a directory in several spellings (backslashes, JSON-escaped backslashes, and
-   forward slashes from the commands that emit POSIX paths), and on Windows `fs.realpathSync` keeps an 8.3
-   short name that `fs.realpathSync.native` expands. Mask the directory's own name, and build fixture paths
-   with `fs.realpathSync.native`. *Covered by a test of the mask in `tests/cli-parity.process.test.cjs`; the
-   Windows lanes run only in the merge queue, so a Windows-only mistake here costs a queue ejection.*
-7. **A new synchronous call to an asynchronous command fails loudly.** The commands are
-   `asyncHostCommandNames()` in `gsd-tools.cjs`, the capability routers named in a module's `asyncRouters`,
-   and `run-with-timeout`. *Enforced by `runGsdTools`.*
-
-**For product code, so that it stays testable in-process**
-
-8. **No state computed from the environment when a module loads.** `os.homedir()`, `os.tmpdir()`,
-   `process.cwd()` and `process.env` are read when they are used, never into a module-level constant: the
-   second command in a process has a different home, temp root or working directory than the first. A
-   module-level cache or warned-once set registers a reset with `registerInvocationReset`
-   (`src/invocation-scope.cts`). *Covered for the known cases by tests in `tests/in-process-cli.test.cjs`;
-   ADR-6315 item 14b (#6354) adds the lint.*
-9. **A command router returns the promise of its asynchronous work and is declared asynchronous.** Make it an
-   `async function`, or name it in its module's `asyncRouters` (capability routers) or in
-   `MAYBE_ASYNC_HOST_COMMANDS`. A router that drops its promise finishes after `main` has returned: the binary
-   only works because the event loop is not empty, and an in-process call returns before the output exists.
-   *Enforced: an undeclared promise is `in_process_async_started` in a synchronous call, and
-   `tests/cli-parity.process.test.cjs` compares every top-level command in-process against the spawned binary.*
-10. **A command reads stdin only with `fs.readFileSync(0)` or `fs.readSync(0, …)`.** Those are served from
-    `options.stdin` in-process. `process.stdin` as a stream and `/dev/stdin` reach the host's real stdin.
-    *Not enforced; no command does otherwise today.*
-11. **A new top-level command needs no parity row.** The rows are generated from the dispatch tables, and a
-    test requires those tables to match the declared CLI surface. If your command's output holds something
-    that differs between two runs other than a temp directory name or a timestamp, extend the mask and the
-    mask's own test.
+The rules that in-process CLI tests put on tests and on product code are in
+[`TESTING-STANDARDS.md` — "In-process CLI tests: the rules"](TESTING-STANDARDS.md#in-process-cli-tests-the-rules).
+The helper table above says which helper to call; that section says what a test and the code under
+test must and must not do, and what enforces each rule.
 
 ### Spawning a subprocess: use the process seam
 
@@ -774,6 +724,70 @@ on purpose. Without the fixture, the result depends on which runtimes the develo
 If the code under test also searches upward for `.planning/config.json`, start it inside a
 `createHermeticRoot()` directory as well (#4613).
 
+#### The lint rule that enforces child-env isolation
+
+`local/no-adhoc-env-isolation` (`eslint-rules/no-adhoc-env-isolation.cjs`) fails two hand-written
+copies under `tests/`:
+
+- a split of `process.env.PATH`, or any `X.split(path.delimiter).filter(...)`, which is the copy
+  `isolatedPath()` replaces;
+- an object literal with a `HOME` or `USERPROFILE` key, or an assignment to `env.HOME` or
+  `env.USERPROFILE` on any object other than `process.env`, which is the copy `isolatedEnv()`
+  replaces.
+
+A value that cannot be a per-test sandbox is not a copy, so the rule skips it: a string literal
+(`{ HOME: '/h' }`, a fixture handed to a pure function or compared against), a read of the same key
+off `process.env` (`{ HOME: process.env.HOME }`, saving the ambient value; `HOME:
+process.env.USERPROFILE` is another key and is flagged), and a PATH split read only for `.length`.
+A fixed string is skipped even in an env handed to a child, but it is not hermetic: use
+`isolatedEnv()` whenever the test writes under its home.
+
+The rule and the count below read `tests/**/*.cjs` files only. A copy in a `.mjs`, `.js` or
+`.cts` test file, or in a file outside `tests/`, is neither flagged nor counted.
+
+An in-process assignment spelled `process.env.HOME = …` is not flagged; that case uses
+`sandboxHome()`, above. Three other spellings of it are flagged:
+`globalThis.process.env.HOME = …`, `const env = process.env; env.HOME = …` and
+`Object.assign(process.env, { HOME: … })`. `tests/helpers/isolated-env.cjs` is the one exempt
+file. [docs/contributing/no-adhoc-env-isolation.md](docs/contributing/no-adhoc-env-isolation.md)
+states the forms each arm recognises. Every other spelling, such as a `HOME=` inside a shell
+script string, is out of scope; the page gives examples.
+
+`isolatedEnv()` covers the env a test hands to a child. A test that calls the product in-process,
+or a helper that spreads `process.env` (`runGsdTools`, `installSpawnEnv`), reads the env the runner
+passed down instead, so `scripts/run-tests.cjs` closes that case once for every chunk
+(`setupRunHermeticEnv`, #4635): it deletes every config-location variable in the registry-derived
+list (`CONFIG_LOCATION_ENV_KEYS` in `tests/helpers.cjs`, so `CODEX_HOME`, `KILO_CONFIG`,
+`ANTIGRAVITY_CONFIG_DIR` and the rest follow the registry, never a hand-written list) and sets
+`HOME` and `USERPROFILE` to a `gsd-test-userhome-*` directory under the run temp root, shared by every chunk of the run, and leaves the real-home guard
+marker unset so a test that forgot `sandboxHome()` still fails loudly. A real
+`~/.gsd/defaults.json` or `~/.claude` is not there for a chunk to read, and an exported
+`CLAUDE_CONFIG_DIR` does not reach one. The one variable kept is a `GSD_HOME` that is already a run
+sandbox. The step runs after the live-config guard has snapshotted the real config roots, so the
+guard still watches them. A test file run outside the runner (`node` on one file) does not get the
+step; use `isolatedEnv()` or `sandboxHome()` there.
+
+There is no allowlist: the rule takes no options, and every file under `tests/` except the helper
+holds zero copies. `tests/helpers/isolated-env.cjs` is the only
+route. `tests/no-adhoc-env-isolation.rule.test.cjs` lints every `tests/**/*.cjs` file with the rule
+on and inline config off, and fails on any site. It also fails when ESLint skips a `.cjs` file
+under `tests/`, so an ESLint ignore over a `tests/` subtree cannot hide that subtree's copies, and
+when the allowlist file reappears or the rule is given an option. An `eslint-disable` comment for
+this rule exempts nothing: the count runs with inline config off and still sees the site, and an
+unused directive fails `npm run lint`.
+
+[docs/how-to/replace-a-hand-written-env-isolation-copy.md](docs/how-to/replace-a-hand-written-env-isolation-copy.md)
+shows each replacement. Build a child env with `isolatedEnv()` instead of a copy: `home` sets `HOME` and `USERPROFILE`
+(`userProfile` sets `USERPROFILE` to another directory, only for a test whose subject is the two
+diverging), `claudeConfigDir` sets `CLAUDE_CONFIG_DIR`, `path` sets `PATH`, and `override` carries
+every other key the test needs the helper to set or keep. A `HOME` or `USERPROFILE` key in
+`override` is an object-literal copy, so the rule flags it. Build a filtered PATH with
+`isolatedPath()`. Where a full env is not what the site needs, the same module has the two
+narrower routes: `homePair(dir)` is the one spelling of the `HOME` / `USERPROFILE` pair to spread
+into a larger literal, and `setEnvForTest(t, vars)` / `withHome(t, dir)` set variables on
+`process.env` for one test and restore them. If none of these can build it, change the helper in
+the same PR so the next site can use it; there is no per-file exemption to add.
+
 ### Test Structure
 
 ```javascript
@@ -966,6 +980,12 @@ Required cases where relevant:
 - Runtime `.cjs` and SDK `.ts` generated surfaces disagree
 
 Generator tests should run in temp fixtures and assert atomic output behavior. Do not mutate production generated files except in explicit freshness checks.
+
+### A parser or reader that must agree with an external tool
+
+Code that gives the answer another program gives, without running it, is tested against that
+program. The rules are in
+[`TESTING-STANDARDS.md` — "A parser or reader that must agree with an external tool"](TESTING-STANDARDS.md#a-parser-or-reader-that-must-agree-with-an-external-tool).
 
 ### Prohibited: Source-Grep Tests
 

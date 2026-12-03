@@ -3,7 +3,7 @@
 /**
  * #5231: runs a JS snippet in a child process where the SDK's `git commit` (execGit) always times out,
  * and reports the `timeout` option execGit was handed — so the resolved commit bound is observable
- * without parsing any prose. `callSrc` may use `cmds` (the built commands.cjs); an `ExitError` thrown by
+ * without parsing any prose. `callSrc` may use `cmds` (the built commands.cjs) and `ctx(dir)` (resolveProjectContext). An `ExitError` thrown by
  * `error()` is swallowed after its message reaches stderr; any other error propagates.
  */
 
@@ -34,6 +34,7 @@ let failure = null;
 io.error = (message, reason = io.ERROR_REASON.UNKNOWN, extra) => { failure = { reason, message }; return realError(message, reason, extra); };
 const projection = require(path.join(LIB, 'shell-command-projection.cjs'));
 const cmds = require(path.join(LIB, 'commands.cjs'));
+const ctx = require(path.join(LIB, 'project-context.cjs')).resolveProjectContext;
 const real = projection.execGit;
 let seenTimeout;
 let thrown = null;

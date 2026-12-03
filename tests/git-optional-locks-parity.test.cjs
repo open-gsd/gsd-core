@@ -66,6 +66,7 @@ const { runNode, runGit, runHook } = require('./helpers/process-seam.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS, GIT_TIMEOUT_MS, STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { recordSpawns, gitSubcommand } = require('./helpers/git-optional-locks-probe.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -186,7 +187,7 @@ describe('#5048 every read-only seam hands GIT_OPTIONAL_LOCKS=0 to the OS', () =
     // exported, so this drives the real code path rather than a stand-in.
     const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
     const calls = captureSpawns(() => {
-      detectSignals(REPO_ROOT);
+      detectSignals(stubProjectContext(REPO_ROOT));
     });
     const git = gitSpawns(calls);
     assert.ok(git.length > 0, 'smart-entry spawned no git; the probe is broken');
@@ -398,7 +399,7 @@ describe('#5048 every seam reads the shared owner instead of hand-writing the bl
 
   test('smart-entry readGitSignals, reached through detectSignals', () => {
     const calls = withPatchedOwner(() => captureSpawns(() => {
-      require('../gsd-core/bin/lib/smart-entry.cjs').detectSignals(REPO_ROOT);
+      require('../gsd-core/bin/lib/smart-entry.cjs').detectSignals(stubProjectContext(REPO_ROOT));
     }));
     assertFromOwner(gitSpawns(calls), 'smart-entry');
   });

@@ -352,7 +352,10 @@ describe('commit-docs-guard enable/disable (#3588 B1-B15)', () => {
     fs.chmodSync(hookPath, 0o755);
     const result = runGsdTools('commit-docs-guard enable --raw', tmpDir);
     assert.ok(!result.success, 'enable must refuse to overwrite a foreign hook');
-    assert.ok(result.error.includes(hookPath), result.error);
+    // #6821: the verb runs git in ctx.worktreeRoot, which is the canonical checkout path, so the
+    // refusal names the hook under that spelling (Windows 8.3 RUNNER~1 vs runneradmin, macOS /var vs /private/var).
+    const canonicalHookPath = path.join(fs.realpathSync.native(tmpDir), '.git', 'hooks', 'pre-commit');
+    assert.ok(result.error.includes(canonicalHookPath), result.error);
     assert.strictEqual(fs.readFileSync(hookPath, 'utf8'), foreignContent, 'foreign hook must be byte-unchanged');
   });
 
@@ -962,7 +965,7 @@ describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo'
 
   test('commit-to-subrepo passes the configured timeout to git commit', () => {
     setup({ commit_timeout_ms: 60000 });
-    const r = runWithTimedOutCommit(`cmds.cmdCommitToSubrepo(${JSON.stringify(rootDir)}, 'chore: probe', ['backend/seed.js'], false);`);
+    const r = runWithTimedOutCommit(`cmds.cmdCommitToSubrepo(ctx(${JSON.stringify(rootDir)}), 'chore: probe', ['backend/seed.js'], false);`);
     assert.strictEqual(r.timeout, 60000, `stderr: ${r.stderr}`);
     const backend = JSON.parse(r.stdout).repos.backend;
     assert.strictEqual(backend.reason, 'commit_timeout');
@@ -971,7 +974,7 @@ describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo'
 
   test('commit-to-subrepo timeout message follows the configured value', () => {
     setup({ commit_timeout_ms: 60000 });
-    const call = `cmds.cmdCommitToSubrepo(${JSON.stringify(rootDir)}, 'chore: probe', ['backend/seed.js'], false);`;
+    const call = `cmds.cmdCommitToSubrepo(ctx(${JSON.stringify(rootDir)}), 'chore: probe', ['backend/seed.js'], false);`;
     const longer = JSON.parse(runWithTimedOutCommit(call).stdout).repos.backend.error;
     setTimeoutConfig(30000);
     const shorter = JSON.parse(runWithTimedOutCommit(call).stdout).repos.backend.error;
@@ -985,7 +988,7 @@ describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo'
 
   test('commit-to-subrepo accepts the 3600000 ceiling', () => {
     setup({ commit_timeout_ms: 3600000 });
-    const r = runWithTimedOutCommit(`cmds.cmdCommitToSubrepo(${JSON.stringify(rootDir)}, 'chore: probe', ['backend/seed.js'], false);`);
+    const r = runWithTimedOutCommit(`cmds.cmdCommitToSubrepo(ctx(${JSON.stringify(rootDir)}), 'chore: probe', ['backend/seed.js'], false);`);
     assert.strictEqual(r.timeout, 3600000, `stderr: ${r.stderr}`);
   });
 
@@ -995,12 +998,12 @@ describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo'
   for (const [label, git] of FALLBACK_CASES) {
     test(`commit-to-subrepo falls back to 30s when git.commit_timeout_ms is ${label}`, () => {
       setup(git);
-      const r = runWithTimedOutCommit(`cmds.cmdCommitToSubrepo(${JSON.stringify(rootDir)}, 'chore: probe', ['backend/seed.js'], false);`);
+      const r = runWithTimedOutCommit(`cmds.cmdCommitToSubrepo(ctx(${JSON.stringify(rootDir)}), 'chore: probe', ['backend/seed.js'], false);`);
       assert.strictEqual(r.timeout, 30000);
     });
     test(`pr-subrepo falls back to 30s when git.commit_timeout_ms is ${label}`, () => {
       setup(git);
-      const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(${JSON.stringify(rootDir)}, 'backend', 'fix-5231-default', 'fix: probe', false);`);
+      const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(ctx(${JSON.stringify(rootDir)}), 'backend', 'fix-5231-default', 'fix: probe', false);`);
       assert.strictEqual(r.timeout, 30000);
     });
   }
@@ -1018,21 +1021,21 @@ describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo'
 
   test('pr-subrepo accepts the 3600000 ceiling', () => {
     setup({ commit_timeout_ms: 3600000 });
-    const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(${JSON.stringify(rootDir)}, 'backend', 'fix-5231-ceiling', 'fix: probe', false);`);
+    const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(ctx(${JSON.stringify(rootDir)}), 'backend', 'fix-5231-ceiling', 'fix: probe', false);`);
     assert.strictEqual(r.timeout, 3600000, `stderr: ${r.stderr}`);
   });
 
   test('pr-subrepo passes the configured timeout to git commit', () => {
     setup({ commit_timeout_ms: 60000 });
-    const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(${JSON.stringify(rootDir)}, 'backend', 'fix-5231-timeout', 'fix: probe', false);`);
+    const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(ctx(${JSON.stringify(rootDir)}), 'backend', 'fix-5231-timeout', 'fix: probe', false);`);
     assert.strictEqual(r.timeout, 60000, `stderr: ${r.stderr}`);
   });
 
   test('pr-subrepo timeout message follows the configured value', () => {
     setup({ commit_timeout_ms: 60000 });
-    const longer = runWithTimedOutCommit(`cmds.cmdPrSubrepo(${JSON.stringify(rootDir)}, 'backend', 'fix-5231-msg-a', 'fix: probe', false);`);
+    const longer = runWithTimedOutCommit(`cmds.cmdPrSubrepo(ctx(${JSON.stringify(rootDir)}), 'backend', 'fix-5231-msg-a', 'fix: probe', false);`);
     setTimeoutConfig(30000);
-    const shorter = runWithTimedOutCommit(`cmds.cmdPrSubrepo(${JSON.stringify(rootDir)}, 'backend', 'fix-5231-msg-b', 'fix: probe', false);`);
+    const shorter = runWithTimedOutCommit(`cmds.cmdPrSubrepo(ctx(${JSON.stringify(rootDir)}), 'backend', 'fix-5231-msg-b', 'fix: probe', false);`);
     // The expected text comes from the owner, so the repo slot is pinned without a prose literal.
     const { commitTimeoutHead } = require('../gsd-core/bin/lib/commands.cjs');
     // macOS tmpdir is a symlink (/var -> /private/var); cmdPrSubrepo resolves the sub-repo path with tryWithinRoot (realpath).
@@ -1047,7 +1050,7 @@ describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo'
     // Hand-written spacing unlike JSON.stringify: any rewrite of the file changes the bytes.
     fs.writeFileSync(cfgPath, '{"base_branch": "develop", "planning": {"sub_repos": ["backend"]}}\n');
     const before = fs.readFileSync(cfgPath);
-    const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(${JSON.stringify(rootDir)}, 'backend', 'fix-5231-legacy', 'fix: probe', false);`);
+    const r = runWithTimedOutCommit(`cmds.cmdPrSubrepo(ctx(${JSON.stringify(rootDir)}), 'backend', 'fix-5231-legacy', 'fix: probe', false);`);
     // Positive control: the config was read and the commit was reached.
     assert.strictEqual(r.timeout, 30000, `stderr: ${r.stderr}`);
     assert.deepStrictEqual(fs.readFileSync(cfgPath), before);

@@ -31,6 +31,7 @@ const {
   captureFdSync,
 } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-phase-enumeration-drift.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── findPhaseInternal — basic active-phase lookup ────────────────────────────
 
@@ -1733,7 +1734,7 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
       // Forced order: '01-duplicate' (no summary) BEFORE '01-real' (has one).
       const order = ['01-duplicate', '01-real'];
       const analyzeOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, roadmap.cmdRoadmapAnalyze);
-      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, init.cmdInitMilestoneOp);
+      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, (dir, raw) => init.cmdInitMilestoneOp(stubProjectContext(dir), raw));
 
       const analyzedPhase = analyzeOut.phases.find((p) => p.number === '01');
       assert.ok(analyzedPhase, 'phase 01 must resolve despite the collision');
@@ -1756,7 +1757,7 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
       // Reversed order: '01-real' (has summary) BEFORE '01-duplicate' (none).
       const order = ['01-real', '01-duplicate'];
       const analyzeOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, roadmap.cmdRoadmapAnalyze);
-      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, init.cmdInitMilestoneOp);
+      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, (dir, raw) => init.cmdInitMilestoneOp(stubProjectContext(dir), raw));
 
       const analyzedPhase = analyzeOut.phases.find((p) => p.number === '01');
       assert.equal(analyzedPhase.summary_count, 1,

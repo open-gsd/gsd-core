@@ -127,7 +127,8 @@
  *                                      separate, requirement rows with mapped-phase
  *                                      traceability, plan/task rows with planned+changed
  *                                      file provenance, and independent accepted_phases /
- *                                      completed_plans fractions). Takes no arguments.
+ *                                      completed_plans / halted_plans fractions). Takes no
+ *                                      arguments.
  *
  * Progress:
  *   progress [json|table|bar]          Render progress in various formats
@@ -205,6 +206,11 @@
  *   state record-session               Update session continuity
  *     --stopped-at "..."
  *     [--resume-file path]
+ *     [--session ID] [--role TEXT] [--role-id SLUG]   Also write .planning/sessions/<ID>.json
+ *   state session-resume               Resume this session: record it, repair a legacy paused status, remove its own handoff
+ *     [--session ID] [--role TEXT] [--role-id SLUG] [--action TEXT] [--handoff NAME] [--keep-handoff]
+ *   state sessions                     List handoffs and session records; who owns each (read-only)
+ *     [--session ID] [--role TEXT] [--role-id SLUG]
  *
  * Compound Commands (workflow-specific initialization):
  *   init execute-phase <phase>         All context for execute-phase workflow
@@ -297,33 +303,29 @@ try {
 const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput } = io;
-const projectRoot = require('./lib/project-root.cjs');
 const { resolveProjectContext, legacyDispatchCwd } = require('./lib/project-context.cjs');
-// Resolve findProjectRoot lazily at call time rather than binding it at module
-// load. It is sourced from project-root.cjs; a call-time lookup is robust
-// against any require/load-ordering edge where the export isn't bound yet
-// when this entrypoint is first required (#604).
-const findProjectRoot = (...args) => projectRoot.findProjectRoot(...args);
 
 // #1754: CLI skew detection — warn (stderr, non-blocking) if this gsd-tools.cjs
 // is NOT the project-local install while a project-local install exists. Catches
 // the shadowing scenario from #1748 (stale global canary shadowing project-local).
-try {
-  const _skew = require('./lib/cli-skew-check.cjs');
-  const _skewRoot = findProjectRoot(process.cwd());
-  if (_skewRoot) {
-    const _skewLocal = path.join(_skewRoot, '.claude', 'gsd-core', 'bin', 'gsd-tools.cjs');
-    const _skewWarn = _skew.checkCliSkew({
+// #6820 (ADR-4908): keyed on the ProjectContext main() resolves once, so `--cwd`
+// and `--project-dir` name the project the check looks in (it used to walk up
+// from process.cwd() at module load).
+function warnOnCliSkew(ctx) {
+  try {
+    const skew = require('./lib/cli-skew-check.cjs');
+    const projectLocal = path.join(ctx.projectRoot, '.claude', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const warning = skew.checkCliSkew({
       resolvedPath: path.resolve(__filename),
-      projectRoot: _skewRoot,
-      projectLocalExists: fs.existsSync(_skewLocal),
+      projectRoot: ctx.projectRoot,
+      projectLocalExists: fs.existsSync(projectLocal),
     });
-    if (_skewWarn) process.stderr.write(_skewWarn + '\n');
-  }
-} catch { /* advisory — never block */ }
+    if (warning) process.stderr.write(warning + '\n');
+  } catch { /* advisory — never block */ }
+}
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS } = require('./lib/cli-surface.cjs');
+const { specFor, GLOBAL_FLAGS, CLI_SURFACE } = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -538,7 +540,7 @@ function _dispatchNonFamily({ registryCommand, registryArgs, legacyCommand, lega
  *   a promise of true when the router is one its module declares in `asyncRouters` and it
  *   returned a promise (#6332)
  */
-function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule }) {
+function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule, ctx }) {
   // Prototype-pollution guard: reject reserved property names as command keys
   if (command === '__proto__' || command === 'constructor' || command === 'prototype') {
     return false;
@@ -615,7 +617,8 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
 
   let _result;
   try {
-    _result = fn({ args, cwd, raw, error });
+    // `ctx` (#6879): the ProjectContext main() resolved once; a router that runs git reads it, the rest ignore it.
+    _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
     if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
@@ -826,7 +829,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     });
   }
 
-  function routeGit({ args, cwd }) {
+  function routeGit({ args, ctx }) {
     const subcommand = args[1];
     if (subcommand !== 'base-branch') {
       error(
@@ -835,10 +838,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       );
       return;
     }
-    cmdGitBaseBranch(cwd, args.slice(2));
+    cmdGitBaseBranch(ctx, args.slice(2));
   }
 
-  function routeConfigEnsureSection({ args, cwd, raw }) {
+  function routeConfigEnsureSection({ args, cwd, raw, ctx }) {
+    parseNamedArgsOrExit(args, specFor('config-ensure-section'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-ensure-section',
       registryArgs: args.slice(1),
@@ -849,10 +853,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigEnsureSection(cwd, raw);
+    if (!handled) config.cmdConfigEnsureSection(ctx, raw);
   }
 
-  function routeConfigSet({ args, cwd, raw }) {
+  function routeConfigSet({ args, cwd, raw, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('config-set'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-set',
@@ -864,10 +868,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigSet(cwd, args[1], args[2], raw, { dryRun: parsed['dry-run'] });
+    if (!handled) config.cmdConfigSet(ctx, args[1], args[2], raw, { dryRun: parsed['dry-run'] });
   }
 
-  function routeConfigSetModelProfile({ args, cwd, raw }) {
+  function routeConfigSetModelProfile({ args, cwd, raw, ctx }) {
+    // The seam starts after the owned profile slot; refuse flag-shaped profiles too.
+    if (typeof args[1] === 'string' && args[1].startsWith('-')) {
+      error(`Unknown flag for ${args[0]}: ${args[1]}`, ERROR_REASON.USAGE);
+    }
+    parseNamedArgsOrExit(args, specFor('config-set-model-profile'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-set-model-profile',
       registryArgs: args.slice(1),
@@ -878,10 +887,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigSetModelProfile(cwd, args[1], raw);
+    if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -895,10 +904,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigGet(cwd, args[1], raw, defaultValue);
+    if (!handled) config.cmdConfigGet(ctx, args[1], raw, defaultValue);
   }
 
-  function routeConfigNewProject({ args, cwd, raw }) {
+  function routeConfigNewProject({ args, cwd, raw, ctx }) {
     // A flag is a dash followed by a letter (`-x`, `--force`); `-1` is a negative-number JSON argument.
     // The spec's rejectShortFlags/unknownFlagMessage refuse both forms with today's wording (#5268 pins both).
     const parsed = parseNamedArgsOrExit(args, specFor('config-new-project'), error);
@@ -925,17 +934,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (positionals.length > 1) {
       error(`Unexpected argument for config-new-project: ${positionals[1]}. Usage: config-new-project [choices-json] [--dry-run]`, ERROR_REASON.USAGE);
     }
-    config.cmdConfigNewProject(cwd, positionals[0], raw, { dryRun: parsed['dry-run'] });
+    config.cmdConfigNewProject(ctx, positionals[0], raw, { dryRun: parsed['dry-run'] });
   }
 
-  function routeConfigPath({ args, cwd, raw, workstreamContext }) {
+  function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {
     parseNamedArgsOrExit(args, specFor('config-path'), error);
-    config.cmdConfigPath(cwd, raw, workstreamContext);
+    config.cmdConfigPath(ctx, raw, workstreamContext);
   }
 
-  async function routeMigrateConfig({ args, cwd, raw }) {
+  async function routeMigrateConfig({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('migrate-config'), error);
-    await config.cmdMigrateConfig(cwd, raw);
+    await config.cmdMigrateConfig(ctx, raw);
   }
 
   function routeResearchStore({ args, cwd, raw }) {
@@ -1000,12 +1009,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeAgentCommand({ args, raw });
   }
 
-  function routeSmartEntry({ args, cwd, raw, error }) {
-    smartEntryMod.runSmartEntry(cwd, args, raw);
+  function routeSmartEntry({ args, raw, error, ctx }) {
+    smartEntryMod.runSmartEntry(ctx, args, raw);
   }
 
-  function routeCheck({ args, cwd, raw, error }) {
-    routeCheckCommand({ args, cwd, raw });
+  function routeCheck({ args, cwd, raw, error, ctx }) {
+    routeCheckCommand({ args, cwd, raw, ctx });
   }
 
   function routeFindPhase({ args, cwd, raw, error }) {
@@ -1260,33 +1269,33 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // unquoted (multi word msg) invocations from different shells
           const head = firstListFlag !== -1 ? args.slice(0, firstListFlag) : args;
           const message = positionalWords(head, spec).join(' ') || undefined;
-          commands.cmdCommit(cwd, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed'], ctx);
+          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed']);
   }
 
-  function routeCheckCommit({ args, cwd, raw, error }) {
+  function routeCheckCommit({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('check-commit'), error);
-    commands.cmdCheckCommit(cwd, raw);
+    commands.cmdCheckCommit(ctx, raw);
   }
 
-  function routeCommitDocsGuard({ args, cwd, raw, error }) {
+  function routeCommitDocsGuard({ args, raw, error, ctx }) {
     const subcommand = args[1];
     if (subcommand === 'enable') {
       parseNamedArgsOrExit(args, specFor('commit-docs-guard.enable'), error);
-      commands.cmdCommitDocsGuardEnable(cwd, raw);
+      commands.cmdCommitDocsGuardEnable(ctx, raw);
     } else if (subcommand === 'disable') {
       parseNamedArgsOrExit(args, specFor('commit-docs-guard.disable'), error);
-      commands.cmdCommitDocsGuardDisable(cwd, raw);
+      commands.cmdCommitDocsGuardDisable(ctx, raw);
     } else {
       error('Unknown commit-docs-guard subcommand. Available: enable, disable', ERROR_REASON.SDK_UNKNOWN_COMMAND);
     }
   }
 
-  function routeCommitToSubrepo({ args, cwd, raw, error }) {
+  function routeCommitToSubrepo({ args, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('commit-to-subrepo'), error);
-          commands.cmdCommitToSubrepo(cwd, args[1], parsed.files, raw);
+          commands.cmdCommitToSubrepo(ctx, args[1], parsed.files, raw);
   }
 
-  function routePrSubrepo({ args, cwd, raw, error }) {
+  function routePrSubrepo({ args, raw, error, ctx }) {
     // #3884: the commit message is an optional leading positional the caller
           // owns (args[1]); when it is OMITTED, args[1] is itself the first flag
           // (e.g. `--repo`). The spec makes words past the verb free, so a flag's own
@@ -1304,14 +1313,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               ERROR_REASON.USAGE,
             );
           }
-          commands.cmdPrSubrepo(cwd, repo, branch, args[1], raw);
+          commands.cmdPrSubrepo(ctx, repo, branch, args[1], raw);
   }
 
-  function routeVerifySummary({ args, cwd, raw, error }) {
+  function routeVerifySummary({ args, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('verify-summary'), error);
     const summaryPath = args[1];
           const checkCount = parsed['check-count'] !== null ? parseInt(parsed['check-count'], 10) : 2;
-          verify.cmdVerifySummary(cwd, summaryPath, checkCount, raw);
+          verify.cmdVerifySummary(ctx, summaryPath, checkCount, raw);
   }
 
   function routeTemplate({ args, cwd, raw, error }) {
@@ -1396,11 +1405,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeEvalCommand({ evalMod, args, cwd, raw, error });
   }
 
-  function routeVerification({ args, cwd, raw, error }) {
+  function routeVerification({ args, cwd, raw, error, ctx }) {
     routeVerificationCommand({
             verification,
             args,
             cwd,
+            ctx,
             raw,
             error,
           });
@@ -2400,6 +2410,50 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
+  /**
+   * #4222 — re-derive the #683 worktree base-check degrade in-process, the
+   * same way `projectWorktreesOptedOut` re-derives the #3737 opt-out: the
+   * one evaluation `worktree base-check` (a sibling subcommand of this file)
+   * performs, reached through the shared `evaluateWorktreeBaseDegradeForCwd`
+   * so the resolver and the CLI subcommand can never disagree on the fork
+   * base. True only when the evaluation ran and said `shouldDegrade`; a
+   * mode this check does not apply to (`none`), an unbuilt runtime lib, or
+   * any thrown error degrades to false — "no degrade re-derived", which
+   * leaves the workflow's own shell-computed `--force-isolation none` as the
+   * record exactly as before this fix. Never throws.
+   */
+  function baseCheckDegrades(cwd, isolationMode) {
+    try {
+      // #4630 child 1 — the base-check subset is READ FROM THE OWNER, not
+      // re-stated here. Loaded inside this existing `try`, beside
+      // worktree-base-ref.cjs, so an unbuilt runtime lib takes the same
+      // warn-and-`false` fallback the evaluation itself does; there is
+      // deliberately no catch-side literal, which would be a fresh copy of
+      // the very thing the seam removes.
+      const { isBaseCheckIsolationMode } = dispatchIsolationOwner();
+      if (!isBaseCheckIsolationMode(isolationMode)) return false;
+      const { evaluateWorktreeBaseDegradeForCwd } = require('./lib/worktree-base-ref.cjs');
+      const evaluation = evaluateWorktreeBaseDegradeForCwd(cwd, isolationMode);
+      // #4734 landed after #4232 closed and flipped the verified
+      // no-git-repository case from `shouldDegrade: false` to `true`. That is
+      // right for the GUARD — a non-git root can never host a harness worktree,
+      // and #4734's own fallback already allows the flag-less dispatch there —
+      // but it is not a BASE CHECK: there is no HEAD to compare against a fork
+      // base, so the resolver has re-derived nothing. Recording it here would
+      // make the resolver the second owner of #4734's decision and would flip
+      // the recorded isolation of every non-git project root. Left to the
+      // guard. `headAbsenceVerified === true` is git's definitive "no
+      // repository" answer (exit 128) and is set by no other outcome; the
+      // indeterminate `head-unresolvable` degrade is deliberately NOT caught
+      // here, because failing closed on an indeterminate answer is #3050's
+      // rule and still applies.
+      if (evaluation.headAbsenceVerified === true) return false;
+      return evaluation.shouldDegrade === true;
+    } catch {
+      return false;
+    }
+  }
+
   function routeDispatchIsolation({ args, cwd, raw, error }) {
     const parsed = parseNamedArgsOrExit(args, specFor('dispatch-isolation'), error);
     // #2584 Phase 3 (#2627): typed query exposing the negotiated
@@ -2420,8 +2474,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     //
     // Output:
     //   --raw   → prints exactly harness-worktree | orchestrator-worktree | none
-    //   --json  → prints { runtime, isolation, exec }
+    //   --json  → prints { runtime, executorRuntime, isolation, exec, harnessFlag,
+    //             fallback, held, decidedAt }
     //   default → same as --raw
+    //
+    // `held` is true when a plain query is holding a recorded degrade (#4561,
+    // below); `isolation` is then that degrade's `none`, unless the plan goes to
+    // another runtime (#6303, below), and `decidedAt` the epoch ms it was
+    // decided (null whenever `held` is false).
     //
     // `exec` is the resolved orchestratorExec argv/cwd shape, present only for
     // `orchestrator-worktree`. It requires `--cwd-target` (the GSD-created
@@ -2443,7 +2503,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // additional context this resolver cannot see (the #2474 per-plan
     // submodule intersection, computed in shell in
     // `per-plan-worktree-gate.md`) override the naturally-resolved mode
-    // while still going through this single write path. Best-effort: a
+    // while still going through this single write path. `--renew-held <ms>`,
+    // beside `--force-isolation none`, marks that write as a dispatch site
+    // following a held degrade rather than deciding a new one, and carries the
+    // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
@@ -2456,7 +2519,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // not a hard usage gate. Forcing to 'none' clears harnessFlag/exec since
     // neither applies to sequential dispatch.
     const forcedIsolation = parsed['force-isolation'];
-    if (forcedIsolation && DISPATCH_ISOLATION_VOCABULARY.has(forcedIsolation)) {
+    // Decided once: the hold and the record's provenance below read it too.
+    const forcedApplied = dispatchIsolationOwner().isDispatchIsolation(forcedIsolation);
+    if (forcedApplied) {
       isolation = forcedIsolation;
       if (isolation === 'none') {
         harnessFlag = null;
@@ -2488,7 +2553,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
     // #6303 (ADR-3711): a plan that declares `executor_runtime` resolves to the target runtime's
     // exec when the gate and every precondition hold, else to `fallback` (one reason) with the host
-    // decision untouched. The single sentinel write below records whichever decision stands.
+    // decision untouched. The single sentinel write below records whichever decision stands. A query
+    // that holds a caller's `none` (#4904, below) writes no decision record, and its stdout and --json
+    // still carry the foreign dispatch resolved here: the hold governs what the guards read, and a
+    // foreign plan is launched as a process the guards do not see.
     const cross = resolveCrossRuntimeDispatch({ cwd, parsed, hostRuntimeId: runtimeId });
     const foreign = cross.isolation !== null;
     if (foreign) {
@@ -2499,29 +2567,119 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       process.stderr.write(`note: plan ${planArg} declares executor_runtime${cross.executorRuntime ? ` '${cross.executorRuntime}'` : ''} but is dispatched on the host (${cross.fallback}).\n`);
     }
 
-    // Side-effect write (#3045 CORE REDESIGN) — see the doc comment above.
-    // Never allowed to affect this query's own stdout contract or throw.
+    // #4222: the #683 worktree base-check degrade is re-derived here for the
+    // RECORDED decision, as #3737 re-derives the opt-out above, so a plain
+    // re-query re-derives `none` instead of re-persisting the host capability
+    // over the degrade the shell recorded. It reads live git state each time it
+    // runs, so nothing is sticky. It reaches the sentinel only, never stdout:
+    // stdout is the host capability the dispatch sites branch on, and they
+    // fail closed on an unguarded `none`. It applies after --force-isolation,
+    // as #3737 does, because the harness forks from the diverged base whatever
+    // the caller asked. A query that carries `--plan`, even with an empty
+    // value, does not re-derive it: that write is a plan's record (ADR-4630
+    // Decision 2, "A plan-scoped write does not re-derive the base check").
+    const heldDegrade = !forcedApplied
+      ? heldDegradeRecord(cwd, { phase: phaseArg, plan: planArg })
+      : null;
+    // WHAT A HELD QUERY REFRESHES (#4904 review 2026-11-17, option (c)): no
+    // decision record, so neither the hold nor the guards' ten-minute window
+    // moves; only the executor identity it derives, to its own scope's
+    // identity record, which the guards' classification (isExecutorDispatch)
+    // unions with the decision records. If that write cannot land, the query
+    // still holds and writes no decision record: the caller's `none` stands.
+    // While any hold-eligible record is among those read, the guards' reader
+    // fails classification closed in the write-stopping states ADR-4630 lists
+    // (a transient I/O error leaves no trace); the state ends once no such
+    // record remains, ten minutes after the latest one's `decided_at` at the
+    // latest. A decision write removes its scope's identity record. Decided
+    // before the #4222 re-derivation below, so a query that stops holding
+    // re-derives (ADR-4630 Decision 2, "A held query refreshes executor identity").
     let truncatedRecord = false;
-    try {
-      const written = writeDispatchIsolationSentinel(cwd, {
-        isolation, harnessFlag, phase: phaseArg, plan: planArg,
-        ...(foreign ? { producer: 'dispatch-isolation', executorRuntime: cross.executorRuntime } : {}),
-        // #6213: a plan-scoped record names its own executor (`executor_type`); a phase-level record
-        // (no plan) names every routable hinted executor of its phase (`executor_types`).
-        executorType: deriveRecordedExecutor(cwd, phaseArg, planArg).resolved,
-        executorTypes: planArg ? null : deriveRecordedExecutorTypes(cwd, phaseArg, planArg),
+    const warnDropped = (dropped) => {
+      truncatedRecord = true;
+      process.stderr.write(`warning: dispatch-isolation phase ${phaseArg}: executor_types capped at 64 names or did not fit the record; names left out: ${dropped.join(', ')} (#6213)\n`);
+    };
+    if (heldDegrade !== null) {
+      const identity = writeExecutorIdentityRecord(cwd, {
+        phase: phaseArg, plan: planArg,
+        executorType: planArg ? deriveRecordedExecutor(cwd, phaseArg, planArg).resolved : null,
+        executorTypes: planArg ? [] : deriveRecordedExecutorTypes(cwd, phaseArg, planArg),
       });
-      truncatedRecord = !!written.droppedExecutorTypes;
-      if (written.droppedExecutorTypes) {
-        process.stderr.write(`warning: dispatch-isolation phase ${phaseArg}: executor_types capped at 64 names or did not fit the record; names left out: ${written.droppedExecutorTypes.join(', ')} (#6213)\n`);
+      if (identity.recorded) {
+        if (identity.dropped.length > 0) warnDropped(identity.dropped);
+      } else {
+        process.stderr.write('warning: dispatch-isolation: could not record executor identity for a held decision; the decision stands unchanged (#4904)\n');
       }
-    } catch {
-      // writeDispatchIsolationSentinel already swallows its own errors into
-      // a { recorded: false } result; this catch is defense in depth only.
+    }
+    let recordedIsolation = isolation;
+    let recordedHarnessFlag = harnessFlag;
+    // `plan` is a bareEmptyFlags member of the verb's spec (src/cli-surface.cts),
+    // so a bare `--plan` reads '' and only an absent flag reads null.
+    if (recordedIsolation !== 'none' && parsed.plan === null && heldDegrade === null && baseCheckDegrades(cwd, recordedIsolation)) {
+      recordedIsolation = 'none';
+      recordedHarnessFlag = null;
     }
 
+    // #4561: a PLAIN query holds a fresh, in-scope `none` a caller recorded
+    // instead of overwriting it. Three dispatch sites compute a degrade the
+    // resolver cannot re-derive (the gate's single-agent fallback, the #2474
+    // per-plan submodule intersection, execute-plan's Pattern B segments) and
+    // record it with `--force-isolation none`; a later plain query used to
+    // re-persist the host capability over it, and the guard then denied the
+    // sequential dispatch (#4222's race). A forced write always records. A
+    // plain query holds a record that is fresh, well-formed, `none`, decided by
+    // the caller less than ten minutes ago (`decided_at`), and equal to every
+    // scope identifier the query names. A held query prints `none`, `held: true`
+    // under --json and no `harnessFlag` or `exec`, unless its plan goes to
+    // another runtime (#6303). The hold is consulted on every plain query, even
+    // one deriving `none` itself, so a caller's record is never re-owned as
+    // `resolver`. The read-then-write takes no lock. ADR-4630 Decision 2.
+
+    // Side-effect write (#3045 CORE REDESIGN): it never changes this query's
+    // stdout and never throws. Provenance names who produced the recorded
+    // VALUE: the #3737 opt-out and the #4222 degrade run after --force-isolation
+    // and can overrule it, and a `none` they substitute is the resolver's own,
+    // so the record is the caller's only when it records exactly what was forced.
+    const decidedBy = forcedApplied && recordedIsolation === forcedIsolation ? 'caller' : 'resolver';
+    // `--renew-held <ms>` (#4904): a dispatch site re-recording the
+    // `none` its own plain query reported as held passes that answer's
+    // `decidedAt`, so the record keeps the decision it followed and the hold
+    // does not outlive the degrade that started it. The value comes from the
+    // answer the site acted on, never from the file at write time: by then the
+    // file can hold another plan's record, whose time is not this hold's.
+    // Honoured only for a caller-owned forced `none` and a non-negative
+    // integer; anything else is a fresh decision. The reader clamps it to the
+    // write time, so it cannot run past the write time (a forced `none`).
+    const decidedAt = decidedBy === 'caller' && recordedIsolation === 'none'
+      ? dispatchIsolationOwner().parseRenewHeldMs(parsed['renew-held'])
+      : null;
+    if (heldDegrade === null) {
+      try {
+        const written = writeDispatchIsolationSentinel(cwd, {
+          isolation: recordedIsolation, harnessFlag: recordedHarnessFlag, phase: phaseArg, plan: planArg, decidedBy, decidedAt,
+          ...(foreign ? { producer: 'dispatch-isolation', executorRuntime: cross.executorRuntime } : {}),
+          // #6213: a plan-scoped record names its own executor (`executor_type`); a phase-level record
+          // (no plan) names every routable hinted executor of its phase (`executor_types`). A held query
+          // does not reach this write; it refreshes identity through writeExecutorIdentityRecord above.
+          executorType: deriveRecordedExecutor(cwd, phaseArg, planArg).resolved,
+          executorTypes: planArg ? null : deriveRecordedExecutorTypes(cwd, phaseArg, planArg),
+        });
+        if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
+      } catch {
+        // writeDispatchIsolationSentinel already swallows its own errors into
+        // a { recorded: false } result; this catch is defense in depth only.
+      }
+    }
+
+    const held = heldDegrade !== null;
+    // A held foreign dispatch keeps the target runtime's answer (see the #6303 block above).
+    if (held && !foreign) {
+      isolation = 'none';
+      harnessFlag = null;
+      exec = null;
+    }
     if (parsed.json) {
-      output({ runtime: runtimeId, executorRuntime: cross.executorRuntime, isolation, exec, harnessFlag, fallback: cross.fallback, ...(truncatedRecord ? { executor_types_truncated: true } : {}) }, raw);
+      output({ runtime: runtimeId, executorRuntime: cross.executorRuntime, isolation, exec, harnessFlag, fallback: cross.fallback, held, decidedAt: held ? (heldDegrade.decidedAt ?? null) : null, ...(truncatedRecord ? { executor_types_truncated: true } : {}) }, raw);
     } else {
       process.stdout.write(isolation);
     }
@@ -2736,7 +2894,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   // id — `-c`, `--config`, `-`, `--`, `-p` are unsafe to hand to
   // resolveOrchestratorExec, whose own `unsafe_leading_dash_model` guard
   // rejects them and fails the WHOLE resolution to `{ ok: false }` ->
-  // exec:null -> a FATAL wave abort (executor-isolation-dispatch.md:299-303),
+  // exec:null -> a FATAL wave abort (the EXEC_OK fail-closed halt of executor-isolation-dispatch.md),
   // even on hosts (e.g. kimi-code) that declare no modelFlag at all and
   // previously ignored the pin entirely. This check MUST run BEFORE
   // MODEL_ID_CHARSET_RE below: the charset is anchored to `[A-Za-z0-9]` at
@@ -2786,7 +2944,37 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     return trimmed;
   }
 
-  const DISPATCH_ISOLATION_VOCABULARY = new Set(['harness-worktree', 'orchestrator-worktree', 'none']);
+  // #4561: the closed vocabulary has ONE owner — src/dispatch-isolation.cts,
+  // compiled to ./lib/dispatch-isolation.cjs. Previously a hand-written Set,
+  // one of eight uncross-checked copies.
+  //
+  // Loaded on first use, never at module load. This is module scope, so a
+  // top-level require ran on EVERY gsd-tools command, and the bootstrap's
+  // ensureRuntimeBuild cannot cover the gap: its fast path keys on a single
+  // sentinel, so a lib compiled before this module existed reads as built and
+  // every command died on a bare `Cannot find module`. Loaded lazily, a
+  // command that loads neither this owner nor capability-validator.cjs still
+  // runs on such a tree. One that loads either names the `build:lib` remedy:
+  // the dispatch-isolation verbs here, and any command that reaches
+  // capability-source.cjs or capability-lifecycle.cjs, which require the
+  // validator at load, where it raises the same error.
+  let _dispatchIsolationOwner;
+  function dispatchIsolationOwner() {
+    if (_dispatchIsolationOwner === undefined) {
+      try {
+        _dispatchIsolationOwner = require('./lib/dispatch-isolation.cjs');
+      } catch (err) {
+        if (err && err.code === 'MODULE_NOT_FOUND' && /dispatch-isolation\.cjs/.test(String(err.message))) {
+          throw new Error(
+            'gsd-tools: the compiled runtime lib ./lib/dispatch-isolation.cjs is missing — this tree was built '
+            + 'before src/dispatch-isolation.cts existed. Run `npm run build:lib` (#4561).',
+          );
+        }
+        throw err;
+      }
+    }
+    return _dispatchIsolationOwner;
+  }
 
   /**
    * Shared, side-effect-free resolution of the negotiated dispatch isolation:
@@ -2800,6 +2988,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * recorded to the sentinel.
    */
   function resolveDispatchIsolationDecision({ parsed, cwd }) {
+    // Load the owner BEFORE the try below. Its catch turns any failure into a
+    // successful `none`, which dispatch-isolation-gate.md reads as "the runtime
+    // declares no isolation primitive" (#2652 keeps those distinguishable). A
+    // lib built before the owner existed is a failure to resolve, so it must
+    // exit non-zero with the build:lib remedy, never answer `none`.
+    dispatchIsolationOwner();
     let isolation = 'none';
     let runtimeId = null;
     let exec = null;
@@ -2826,7 +3020,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         ? registry.runtimes[runtimeId]
         : null;
       const declared = runtimeEntry?.runtime?.hostIntegration?.dispatch?.isolation ?? null;
-      if (typeof declared === 'string' && DISPATCH_ISOLATION_VOCABULARY.has(declared)) {
+      if (dispatchIsolationOwner().isDispatchIsolation(declared)) {
         isolation = declared;
       }
 
@@ -2886,14 +3080,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           if (declaresModelFlag) {
             const { readGsdEffectiveModelOverrides, resolveAgentModelOverride } =
               require('./lib/install-model-override-resolver.cjs');
+            // #4669: the 4th arg names the host being dispatched to, so a runtime-keyed
+            // `model_overrides["gsd-executor"]` entry selects THIS host's pin. It does not
+            // loosen the explicit-pin-only rule above: the runtime resolver stays `null`.
             const pinned = resolveAgentModelOverride(
-              'gsd-executor', readGsdEffectiveModelOverrides(cwd), null);
+              'gsd-executor', readGsdEffectiveModelOverrides(cwd), null, runtimeId);
             model = resolveDispatchModelPin('gsd-executor', pinned);
           }
           const resolution = resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model);
           // A host declaring orchestrator-worktree whose exec descriptor does not
           // resolve halts THIS wave's dispatch: isolation is forced to 'none' here,
-          // and executor-isolation-dispatch.md:299-303 treats a null exec as FATAL
+          // and the EXEC_OK fail-closed halt of executor-isolation-dispatch.md treats a null exec as FATAL
           // (exit 1) after the worktree has already been created — it does not
           // degrade to sequential execution. resolveDispatchModelPin rejects any
           // leading-dash value (flag/option shape) before it ever reaches this
@@ -2961,7 +3158,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (projectWorktreesOptedOut(cwd)) return degrade('worktrees_off');
       // A caller that forced this plan's isolation (the #2474 submodule gate, the #683 base-check
       // degrade) has decided it with context this resolver cannot see; the foreign dispatch never overrides it.
-      if (parsed['force-isolation'] && DISPATCH_ISOLATION_VOCABULARY.has(parsed['force-isolation'])) return degrade('forced_isolation');
+      if (dispatchIsolationOwner().isDispatchIsolation(parsed['force-isolation'])) return degrade('forced_isolation');
       const runtimes = require('./lib/capability-registry.cjs').runtimes;
       if (!runtimes || !Object.hasOwn(runtimes, target)) return degrade('unknown_runtime');
       if (target === hostRuntimeId) return degrade('same_runtime');
@@ -3039,10 +3236,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     //     read has nothing to record.
     const { runtimeId, isolation, exec, harnessFlag } = resolveDispatchIsolationDecision({ parsed, cwd });
     if (parsed.json) {
-      // #6303: the same key set as `dispatch-isolation --json`, so a consumer written against either verb
-      // reads the other verbatim. This read has no plan (--plan is refused above), so it declares no
-      // executor runtime and never reports a fallback.
-      output({ runtime: runtimeId, executorRuntime: null, isolation, exec, harnessFlag, fallback: null }, raw);
+      // #6303 / #4904: the same key set as `dispatch-isolation --json`, so a consumer written against
+      // either verb reads the other verbatim. This read has no plan (--plan is refused above), so it
+      // declares no executor runtime and never reports a fallback; it reads no record, so it never
+      // holds one.
+      output({ runtime: runtimeId, executorRuntime: null, isolation, exec, harnessFlag, fallback: null, held: false, decidedAt: null }, raw);
     } else {
       process.stdout.write(isolation);
     }
@@ -3067,12 +3265,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const keyedFile = payload.plan
         ? keyedSentinelPath(cwd, payload.phase, payload.plan)
         : phaseSentinelPath(cwd, payload.phase);
-      if (!keyedFile) return;
+      if (!keyedFile) return 'none';
       const keyedDir = nodePath.join(cwd, KEYED_SENTINEL_DIR);
       nodeFs.mkdirSync(keyedDir, { recursive: true });
       if (nodeFs.lstatSync(keyedDir).isSymbolicLink() ||
           nodePath.relative(nodeFs.realpathSync(sentinelDir), nodeFs.realpathSync(keyedDir)) !== 'dispatch-isolation') {
-        return;
+        return 'failed';
       }
       const tmpPath = `${keyedFile}.tmp-${process.pid}-${require('crypto').randomBytes(6).toString('hex')}`;
       try {
@@ -3093,7 +3291,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           if (nodeFs.lstatSync(file).mtimeMs < cutoff) nodeFs.unlinkSync(file);
         } catch (_) { /* best-effort prune */ }
       }
-    } catch (_) { /* keyed record is best-effort; the legacy record already landed */ }
+      return 'written';
+    } catch (_) {
+      /* keyed record is best-effort; the legacy record already landed */
+      return 'failed';
+    }
   }
 
   /**
@@ -3106,11 +3308,126 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * per-plan degrade call site and back-compat/tests) share exactly one
    * write implementation. Never throws — returns `{ recorded, path, error? }`.
    */
-  function writeDispatchIsolationSentinel(cwd, { isolation, harnessFlag = null, phase = null, plan = null, executorType = null, executorTypes = null, producer = null, executorRuntime = null }, { clock = require('./lib/clock.cjs').realClock } = {}) {
+  // The `.gsd/.gitignore` rules both dispatch-isolation writers seed (#5757 tool-owned directory), so the
+  // executor-identity directory (#4904) is ignored whichever writer runs first.
+  const DISPATCH_SENTINEL_IGNORE = Object.freeze({
+    marker: '# gsd-core dispatch sentinel',
+    rules: Object.freeze([
+      '/dispatch-isolation-sentinel.json',
+      '/dispatch-isolation-sentinel.json.tmp-*',
+      '/dispatch-isolation/',
+      '/dispatch-isolation-identity/',
+      '/.gitignore',
+    ]),
+  });
+
+  /**
+   * #4904 (option (c), ADR-4630): write the executor identity a HELD plain query derived, for its own scope,
+   * to `.gsd/dispatch-isolation-identity/<scope>.json` (`identityRecordName`). Only a held query calls this:
+   * it writes no decision record, so without it the names the guards classify by would be as of the caller's
+   * write. Never touches a decision record. Each scope (plan, phase, neither) has its own file, replaced whole
+   * by an exclusive temp file and a rename, so a reader sees one complete snapshot; two queries at the same
+   * scope race on the rename, and the file holds the snapshot renamed last. Records older than
+   * AGED_NONE_MAX_MS are pruned, as in the keyed directory. Returns `{ recorded, dropped }`; never throws.
+   */
+  function writeExecutorIdentityRecord(cwd, { phase, plan, executorType, executorTypes }, { clock = require('./lib/clock.cjs').realClock } = {}) {
+    const nodePath = require('path');
+    const nodeFs = require('fs');
+    let tmpPath = null;
+    try {
+      const sentinelLib = require('../../hooks/lib/isolation-sentinel.js');
+      const executorTypeLib = require('./lib/executor-type.cjs');
+      const name = sentinelLib.identityRecordName(phase, plan);
+      if (!name) return { recorded: false, dropped: [] };
+      const { record, dropped } = executorTypeLib.buildExecutorIdentityRecord({ phase, plan }, executorType, executorTypes, clock.now());
+      const toolDir = require('./lib/gsd-tool-dir.cjs');
+      toolDir.ensureToolOwnedGsdDir(cwd, DISPATCH_SENTINEL_IGNORE);
+      const gsdDir = nodePath.join(cwd, '.gsd');
+      const identityDir = nodePath.join(cwd, sentinelLib.IDENTITY_RECORD_DIR);
+      nodeFs.mkdirSync(identityDir, { recursive: true });
+      // The tool-owned .gsd owner vetted `.gsd`; the record directory must be a real directory directly inside it.
+      if (nodeFs.lstatSync(identityDir).isSymbolicLink() ||
+          nodePath.relative(nodeFs.realpathSync(gsdDir), nodeFs.realpathSync(identityDir)) !== executorTypeLib.EXECUTOR_IDENTITY_DIR) {
+        return { recorded: false, dropped };
+      }
+      const file = nodePath.join(identityDir, name);
+      const candidateTmp = `${file}.tmp-${process.pid}-${require('crypto').randomBytes(6).toString('hex')}`;
+      // Tracked from the exclusive create, so a failed write never leaves a partial temp file behind.
+      const tmpFd = nodeFs.openSync(candidateTmp, 'wx');
+      tmpPath = candidateTmp;
+      try {
+        nodeFs.writeFileSync(tmpFd, JSON.stringify(record));
+      } finally {
+        nodeFs.closeSync(tmpFd);
+      }
+      require('./lib/shell-command-projection.cjs').retryRenameSync(tmpPath, file);
+      tmpPath = null;
+      // The record has landed: the prune is best-effort and its own failure never voids the write. It reads
+      // at most the reader's entry bound per write, so a crowded directory costs a write no more than it
+      // costs a guard read; each later write prunes further.
+      try {
+        const cutoff = clock.now() - sentinelLib.AGED_NONE_MAX_MS;
+        const handle = nodeFs.opendirSync(identityDir);
+        try {
+          let seen = 0;
+          for (let ent = handle.readSync(); ent !== null && seen < sentinelLib.MAX_SCANNED_DIR_ENTRIES; ent = handle.readSync()) {
+            seen += 1;
+            const entry = ent.name;
+            if (entry === name || !(sentinelLib.hasJsonSuffix(entry) || entry.includes('.json.tmp-'))) continue;
+            try {
+              const old = nodePath.join(identityDir, entry);
+              if (nodeFs.lstatSync(old).mtimeMs < cutoff) nodeFs.unlinkSync(old);
+            } catch (_) { /* best-effort prune */ }
+          }
+        } finally {
+          handle.closeSync();
+        }
+      } catch (_) { /* best-effort prune: the record is written */ }
+      return { recorded: true, dropped };
+    } catch (_) {
+      return { recorded: false, dropped: [] };
+    } finally {
+      if (tmpPath) {
+        try { nodeFs.unlinkSync(tmpPath); } catch (_) { /* best-effort cleanup */ }
+      }
+    }
+  }
+
+  /**
+   * #4904: remove the executor-identity record of one query scope, after a decision write recorded that
+   * scope's decision (an unheld or forced `dispatch-isolation` query and `record-dispatch-isolation` alike):
+   * the guards then read that decision for the scope, as on `next`. A regular file or a link is removed;
+   * anything else, or any failure, is left for the reader's fail-closed rules and the 24-hour prune.
+   * Never throws.
+   */
+  function removeExecutorIdentityRecord(cwd, phase, plan) {
+    try {
+      const nodePath = require('path');
+      const nodeFs = require('fs');
+      const sentinelLib = require('../../hooks/lib/isolation-sentinel.js');
+      const name = sentinelLib.identityRecordName(phase, plan);
+      if (!name) return;
+      // Only inside the project: `.gsd` and the record directory must both be real directories, so a
+      // linked directory can never steer the unlink to a file elsewhere.
+      const gsdDir = nodePath.join(cwd, '.gsd');
+      const identityDir = nodePath.join(cwd, sentinelLib.IDENTITY_RECORD_DIR);
+      for (const dir of [gsdDir, identityDir]) {
+        const st = nodeFs.lstatSync(dir);
+        if (!st.isDirectory() || st.isSymbolicLink()) return;
+      }
+      const file = nodePath.join(identityDir, name);
+      const st = nodeFs.lstatSync(file);
+      if (st.isFile() || st.isSymbolicLink()) nodeFs.unlinkSync(file);
+    } catch (_) { /* absent, or not ours to remove */ }
+  }
+
+  function writeDispatchIsolationSentinel(cwd, { isolation, harnessFlag = null, phase = null, plan = null, decidedBy = 'caller', decidedAt = null, executorType = null, executorTypes = null, producer = null, executorRuntime = null }, { clock = require('./lib/clock.cjs').realClock } = {}) {
     const nodePath = require('path');
     const nodeFs = require('fs');
     const sentinelDir = nodePath.join(cwd, '.gsd');
     const sentinelPath = nodePath.join(sentinelDir, 'dispatch-isolation-sentinel.json');
+    // The clock seam, so a test can pin both timestamps (GSD_NOW_MS, #474).
+    const writtenAt = clock.now();
     const payload = {
       isolation,
       harness_flag: harnessFlag || null,
@@ -3118,7 +3435,24 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       plan: plan || null,
       // #6213: a type the guards would refuse to read back is recorded as null (resolved just below).
       executor_type: null,
-      written_at: clock.now(),
+      // #4630 ADR Phase 2 — the record states WHO decided, so a re-query can
+      // tell a decision it may re-derive from one it must honour. `resolver`:
+      // derived here from state this resolver reads live on every call (the
+      // #3737 opt-out, the #4222 base check), so a later query re-evaluates it
+      // rather than holding it. `caller`: a `--force-isolation` decision from a
+      // dispatch site that computed a degrade this resolver structurally
+      // cannot reconstruct, so a later plain query must hold it. Defaulted to
+      // `caller` on purpose: holding a degrade that could have been re-derived
+      // costs one sequential run, while clobbering one the caller owns makes
+      // the guard refuse the dispatch and the work does not run at all.
+      decided_by: decidedBy,
+      // #4904 — WHEN the decision was first made, so a renewed hold
+      // lapses ten minutes after the degrade itself, not after the last gate
+      // that re-recorded it. A fresh decision is decided as it is written; a
+      // `--renew-held` re-record passes the held record's value through; the
+      // reader clamps it to `written_at`, which covers every writer.
+      decided_at: decidedAt ?? writtenAt,
+      written_at: writtenAt,
       // #6303 (ADR-3711 D8): present only on a foreign dispatch's record, so every other record is unchanged.
       ...(producer ? { producer } : {}),
       ...(executorRuntime ? { executor_runtime: executorRuntime } : {}),
@@ -3161,15 +3495,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // ignore-file IO failure must not prevent recording isolation.
       const toolDir = require('./lib/gsd-tool-dir.cjs');
       try {
-        toolDir.ensureToolOwnedGsdDir(cwd, {
-          marker: '# gsd-core dispatch sentinel',
-          rules: [
-            '/dispatch-isolation-sentinel.json',
-            '/dispatch-isolation-sentinel.json.tmp-*',
-            '/dispatch-isolation/',
-            '/.gitignore',
-          ],
-        });
+        toolDir.ensureToolOwnedGsdDir(cwd, DISPATCH_SENTINEL_IGNORE);
       } catch (ownerError) {
         // The recorded `error` text is observable JSON (hyrums-law): keep the
         // sentinel's historical wording, translating by the owner's stable code.
@@ -3198,7 +3524,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
       require('./lib/shell-command-projection.cjs').retryRenameSync(tmpPath, sentinelPath);
       tmpPath = null;
-      writeKeyedDispatchIsolationRecord(cwd, sentinelDir, payload, clock);
+      const keyed = writeKeyedDispatchIsolationRecord(cwd, sentinelDir, payload, clock);
+      // #4904: this scope's decision is now what the guards read for it, so its identity record is
+      // superseded, as on `next` where the decision write replaces the record that carried the names.
+      // Only once the scope's own keyed record landed (or it has none): a failed keyed write leaves the
+      // identity record in place rather than leave the scope with neither.
+      if (keyed !== 'failed') removeExecutorIdentityRecord(cwd, payload.phase, payload.plan);
       return {
         recorded: true,
         path: '.gsd/dispatch-isolation-sentinel.json',
@@ -3210,6 +3541,53 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (tmpPath) {
         try { nodeFs.unlinkSync(tmpPath); } catch (_) { /* best-effort cleanup */ }
       }
+    }
+  }
+
+  /**
+   * #4561 — the degrade record a PLAIN `dispatch-isolation` query must not
+   * overwrite, or `null`. Reads what `writeDispatchIsolationSentinel` writes
+   * under `<cwd>/.gsd/` through the guards' shared reader, at the query's own
+   * scope (`ownScope`; #5682 keyed records), so a parallel orchestrator's write
+   * can neither hide the record nor outrank it. Returns it only when it is
+   * present, fresh, well-formed, inside its hold window (`holdExpired`, from
+   * `decided_at`, which `--renew-held` does not move), `none`, decided by the
+   * caller, and every identifier the query names equals the record's. Never
+   * throws: where hooks/lib/ is not installed
+   * (`hostBehaviors.skipSharedHooksInstall`) it returns `null`, the pre-#4561
+   * behaviour on installs that have no guard hook.
+   */
+  function heldDegradeRecord(cwd, { phase, plan }) {
+    const held = readDegradeRecord(cwd, { phase, plan });
+    if (!held || !held.present || held.stale || held.holdExpired || held.malformed) return null;
+    if (held.isolation !== 'none') return null;
+    // #4630 ADR Phase 2. Pre-fix this held ANY fresh in-scope `none`, which
+    // made #4222 and #4561 mutually exclusive: the degrade #4222 re-derives is
+    // itself written as a fresh in-scope `none`, so the next plain query held
+    // the resolver's OWN prior answer and #4222's "reads live git state" was
+    // silently untrue. Only a decision this resolver cannot re-derive is held.
+    if (held.decidedBy !== 'caller') return null;
+    if (phase !== null && phase !== held.phase) return null;
+    if (plan !== null && plan !== held.plan) return null;
+    return held;
+  }
+
+  // The shared reader at the resolver's own path and clock, for the query's
+  // own scope, or null when the reader cannot be loaded or throws (see
+  // heldDegradeRecord).
+  function readDegradeRecord(cwd, dispatchIds) {
+    let readSentinelAt;
+    let realClock;
+    try {
+      ({ readSentinelAt } = require('../../hooks/lib/isolation-sentinel.js'));
+      ({ realClock } = require('./lib/clock.cjs'));
+    } catch {
+      return null;
+    }
+    try {
+      return readSentinelAt(cwd, { clock: realClock, dispatchIds, ownScope: true });
+    } catch {
+      return null;
     }
   }
 
@@ -3230,12 +3608,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // registry+config check, so a missing sentinel is safe, just less precise.
     //
     // Output: { recorded: true|false, path, error? }
-    const VALID_ISOLATION = new Set(['harness-worktree', 'orchestrator-worktree', 'none']);
     const parsed = parseNamedArgsOrExit(args, specFor('record-dispatch-isolation'), error);
+    // #4561: the same owner guard `routeDispatchIsolation` validates with — the
+    // two verbs can no longer disagree on what a mode is.
     const isolation = parsed.isolation;
-    if (!VALID_ISOLATION.has(isolation)) {
+    if (!dispatchIsolationOwner().isDispatchIsolation(isolation)) {
+      // The mode list is read from the owner, so the usage text cannot name a
+      // vocabulary the validation one line up does not accept.
       error(
-        'Usage: record-dispatch-isolation --isolation <harness-worktree|orchestrator-worktree|none> ' +
+        `Usage: record-dispatch-isolation --isolation <${dispatchIsolationOwner().DISPATCH_ISOLATION_MODES.join('|')}> ` +
         '[--harness-flag <flag>|--harness-flag=<flag>] [--phase <n>] [--plan <id>] [--executor-type <agent>]',
         ERROR_REASON.USAGE,
       );
@@ -3267,7 +3648,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       warnRefusedExecutorType(executorType);
       executorType = null;
     }
-    const result = writeDispatchIsolationSentinel(cwd, { isolation, harnessFlag, phase, plan, executorType });
+    // `record-dispatch-isolation` records a caller's own decision, the same
+    // record `query dispatch-isolation --force-isolation` writes for the
+    // dispatch sites. Stated rather than defaulted: this is the record #4561's
+    // hold exists to protect (#4630 ADR Phase 2).
+    const result = writeDispatchIsolationSentinel(cwd, { isolation, harnessFlag, phase, plan, executorType, decidedBy: 'caller' });
     output(result, raw);
   }
 
@@ -3467,7 +3852,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeAgentSkills({ args, cwd, raw, error }) {
+  function routeAgentSkills({ args, raw, error, ctx }) {
     // --json emits typed IR { agent_type, block, skills_count } for test assertions
           // (#455). Default (no flag) outputs raw XML so workflow shell expansions work.
           // #5122: `--skills-only` is the agent's own self-load, asking for configured
@@ -3475,11 +3860,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // The agent type is the first free word, whichever side of the flags it sits on.
           const agentSkillsSpec = specFor('agent-skills');
           const agentSkillsFlags = parseNamedArgsOrExit(args, agentSkillsSpec, error);
-          init.cmdAgentSkills(cwd, positionalWords(args, agentSkillsSpec)[0], raw, agentSkillsFlags.json, agentSkillsFlags['skills-only']);
+          init.cmdAgentSkills(ctx, positionalWords(args, agentSkillsSpec)[0], raw, agentSkillsFlags.json, agentSkillsFlags['skills-only']);
   }
 
-  function routeSkillManifest({ args, cwd, raw, error }) {
-    init.cmdSkillManifest(cwd, args, raw);
+  function routeSkillManifest({ args, raw, error, ctx }) {
+    init.cmdSkillManifest(ctx, args, raw);
   }
 
   function routeHistoryDigest({ args, cwd, raw, error }) {
@@ -3487,7 +3872,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdHistoryDigest(cwd, raw);
   }
 
-  function routePhases({ args, cwd, raw, error }) {
+  function routePhases({ args, cwd, raw, error, ctx }) {
     routePhasesCommand({
             phase,
             milestone,
@@ -3495,6 +3880,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             cwd,
             raw,
             error,
+            ctx,
           });
   }
 
@@ -3545,21 +3931,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           error(`Unknown assumption-delta subcommand: ${sub}. Available: scan`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 
-  function routeRequirements({ args, cwd, raw, error }) {
+  function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'mark-complete') {
-            milestone.cmdRequirementsMarkComplete(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
             // #2388: read-only shared-ID gate — computes which of the given
             // requirement IDs are safe to hand to mark-complete right now
             // (no sibling *-PLAN.md in the same phase dir still missing its
             // *-SUMMARY.md for that ID).
-            milestone.cmdRequirementsReadyIds(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsReadyIds(ctx, args.slice(2), raw);
           } else if (subcommand === 'revert-phase') {
             // #2388: gaps_found-only revert — flips this phase's own
             // requirement IDs back out of Complete (checkbox + traceability
             // row) before the gap report renders.
-            milestone.cmdRequirementsRevertPhase(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsRevertPhase(ctx, args.slice(2), raw);
           } else {
             error('Unknown requirements subcommand. Available: mark-complete, ready-ids, revert-phase', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -3571,7 +3957,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           gapChecker.cmdGapAnalysis(cwd, args.slice(1), raw);
   }
 
-  function routeMilestone({ args, cwd, raw, error }) {
+  function routeMilestone({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'complete') {
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.complete'), error);
@@ -3597,14 +3983,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(cwd, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(cwd, args[2], { dryRun: parsed['dry-run'] }, raw);
+            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(cwd, args, raw);
@@ -3619,12 +4005,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           commands.cmdProgressRender(cwd, subcommand, raw);
   }
 
-  function routeUat({ args, cwd, raw, error }) {
+  function routeUat({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'render-checkpoint') {
             const uat = require('./lib/uat.cjs');
             const options = parseNamedArgsOrExit(args, specFor('uat.render-checkpoint'), error);
-            uat.cmdRenderCheckpoint(cwd, options, raw);
+            uat.cmdRenderCheckpoint(ctx, options, raw);
           } else if (subcommand === 'classify-coverage') {
             const coverage = require('./lib/coverage.cjs');
             const options = parseNamedArgsOrExit(args, specFor('uat.classify-coverage'), error);
@@ -3633,16 +4019,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             const uat = require('./lib/uat.cjs');
             const uatPath = args[2];
             const options = parseNamedArgsOrExit(args, specFor('uat.complete-session'), error);
-            return uat.cmdUatCompleteSession(cwd, uatPath, { message: options.message }, raw);
+            return uat.cmdUatCompleteSession(ctx, uatPath, { message: options.message }, raw);
           } else {
             error('Unknown uat subcommand. Available: render-checkpoint, classify-coverage, complete-session', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
-  function routeStats({ args, cwd, raw, error }) {
+  function routeStats({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('stats.json'), error);
     const subcommand = args[1] || 'json';
-          commands.cmdStats(cwd, subcommand, raw);
+          commands.cmdStats(ctx, subcommand, raw);
   }
 
   function routeTodo({ args, cwd, raw, error }) {
@@ -3729,55 +4115,55 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }, raw);
   }
 
-  function routeWorkstream({ args, cwd, raw, error }) {
+  function routeWorkstream({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           const WORKSTREAM_SUBCOMMANDS = ['create', 'list', 'status', 'complete', 'set', 'get', 'progress'];
           const parsed = WORKSTREAM_SUBCOMMANDS.includes(subcommand)
             ? parseNamedArgsOrExit(args, specFor(`workstream.${subcommand}`), error)
             : null;
           if (subcommand === 'create') {
-            workstream.cmdWorkstreamCreate(cwd, args[2], {
+            workstream.cmdWorkstreamCreate(ctx, args[2], {
               migrate: !parsed['no-migrate'],
               migrateName: parsed['migrate-name'],
             }, raw);
           } else if (subcommand === 'list') {
-            workstream.cmdWorkstreamList(cwd, raw);
+            workstream.cmdWorkstreamList(ctx, raw);
           } else if (subcommand === 'status') {
-            workstream.cmdWorkstreamStatus(cwd, args[2], raw);
+            workstream.cmdWorkstreamStatus(ctx, args[2], raw);
           } else if (subcommand === 'complete') {
-            workstream.cmdWorkstreamComplete(cwd, args[2], {}, raw);
+            workstream.cmdWorkstreamComplete(ctx, args[2], {}, raw);
           } else if (subcommand === 'set') {
-            workstream.cmdWorkstreamSet(cwd, args[2], raw);
+            workstream.cmdWorkstreamSet(ctx, args[2], raw);
           } else if (subcommand === 'get') {
-            workstream.cmdWorkstreamGet(cwd, raw);
+            workstream.cmdWorkstreamGet(ctx, raw);
           } else if (subcommand === 'progress') {
-            workstream.cmdWorkstreamProgress(cwd, raw);
+            workstream.cmdWorkstreamProgress(ctx, raw);
           } else {
             error('Unknown workstream subcommand. Available: create, list, status, complete, set, get, progress', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
-  function routeWorktree({ args, cwd, raw, error }) {
+  function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
           if (subcommand === 'cleanup-wave') {
-            worktreeSafety.cmdWorktreeCleanupWave(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCleanupWave(ctx, args.slice(2));
           } else if (subcommand === 'record-agent') {
-            worktreeSafety.cmdWorktreeRecordAgent(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
-            worktreeSafety.cmdWorktreeReapOrphans(cwd);
+            worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
-            worktreeSafety.cmdWorktreeWorkerRecord(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
           } else if (subcommand === 'worker-status') {
-            worktreeSafety.cmdWorktreeWorkerStatus(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
-            worktreeSafety.cmdWorktreeWorkerComplete(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
           } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
           } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
           } else if (subcommand === 'create') {
-            worktreeSafety.cmdWorktreeCreate(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {
             error('Unknown worktree subcommand. Available: cleanup-wave, record-agent, reap-orphans, base-check, set-baseref, create, worker-record, worker-status, worker-complete', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -3799,7 +4185,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           if (!handled) docs.cmdDocsInit(cwd, raw);
   }
 
-  function routeLearnings({ args, cwd, raw, error }) {
+  function routeLearnings({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           const LEARNINGS_SUBCOMMANDS = ['list', 'query', 'copy', 'prune', 'delete'];
           const parsed = LEARNINGS_SUBCOMMANDS.includes(subcommand)
@@ -3810,7 +4196,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'query') {
             learnings.cmdLearningsQuery(parsed.tag, raw);
           } else if (subcommand === 'copy') {
-            learnings.cmdLearningsCopy(cwd, raw);
+            learnings.cmdLearningsCopy(ctx, raw);
           } else if (subcommand === 'prune') {
             learnings.cmdLearningsPrune(parsed['older-than'], raw);
           } else if (subcommand === 'delete') {
@@ -4726,8 +5112,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           let configuredAuthority = 'grep';
           let intelEnabled = false;
           try {
-            const { planningDir } = require('./lib/planning-workspace.cjs');
-            const cfgPath = require('path').join(planningDir(cwd), 'config.json');
+            const { projectConfigPath } = require('./lib/planning-workspace.cjs');
+            const cfgPath = projectConfigPath(cwd);
             // #5759: bounded regular-file read — a FIFO/device/oversized config throws to the
             // catch below (defaults apply) instead of blocking; null is an absent file.
             const rawCfgText = require('./lib/config-file-read.cjs').readConfigFileBounded(cfgPath);
@@ -4995,7 +5381,7 @@ const HOST_COMMAND_ROUTERS = {
   // `verify` subcommand on purpose -- the verify family is read-only by
   // contract and this one mutates; ADR-2346 promotes a leaf to a family only at
   // >=3 verbs, and this is one.
-  'stamp-codebase-map': ({ args, cwd, raw, error }) => {
+  'stamp-codebase-map': ({ args, raw, error, ctx }) => {
     const { files } = parseNamedArgsOrExit(args, specFor('stamp-codebase-map'), error);
     // The spec reads a bare `--files` as '' and an absent one as null, so a bare
     // `--files` (an unquoted empty shell variable) hits the empty-filter refusal
@@ -5003,7 +5389,7 @@ const HOST_COMMAND_ROUTERS = {
     const only = files !== null
       ? files.split(',').map((f) => f.trim()).filter(Boolean)
       : undefined;
-    verify.cmdStampCodebaseMap(cwd, raw, only);
+    verify.cmdStampCodebaseMap(ctx, raw, only);
   },
   'estimate-calibrate': ({ args, cwd, raw }) => estimateCli.cmdEstimateCalibrate(cwd, args.slice(1), raw),
   'config-new-project': routeConfigNewProject,
@@ -5421,6 +5807,7 @@ function runWithTimeout(argv) {
 // independently hand-maintained sites and nothing previously caught them
 // drifting apart when a query command was added to only one or two.
 const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <field>] [--cwd <path>] [--project-dir <path>] [--ws <name>] [--json-errors] [--exit-contract=<v>]\n' +
+  'The config-ensure-section, config-set-model-profile and migrate-config commands reject --pick and --default.\n' +
   'Commands: agent, agent-skills, assumption-delta, audit-open, audit-uat, check, check-commit, commit, commit-docs-guard, commit-to-subrepo, pr-subrepo, project-context, ' +
   'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
@@ -5464,7 +5851,7 @@ const SKIP_ROOT_RESOLUTION = new Set([
   // #2844: verify-summary was previously skipped, leaving relative file-claim
   // paths resolved against the raw process.cwd() — invoking from a subdirectory
   // manufactured "missing files" on an otherwise-correct SUMMARY. It now goes
-  // through findProjectRoot so claims resolve against the project root.
+  // through resolveProjectContext so claims resolve against the project root.
   'template', 'frontmatter', 'detect-custom-files',
   // #1854: restore-custom-files operates on a runtime config dir passed
   // explicitly via --config-dir; it never reads .planning/.
@@ -5485,7 +5872,7 @@ const SKIP_ROOT_RESOLUTION = new Set([
   // invocations that run before .planning/ exists (new-project Step 1).
   'project-instruction-file',
   // #1579: eval.score is pure arithmetic (covered/total + infra weights); it
-  // needs no .planning/ access, so skip the findProjectRoot traversal.
+  // needs no .planning/ access, so skip the resolveProjectContext traversal.
   'eval',
 ]);
 
@@ -5647,9 +6034,9 @@ function main() {
 
   // #3881: --project-dir <path> is a documented (docs/CONFIGURATION.md,
   // "Project-Root Resolution in Multi-Repo Workspaces") explicit override of
-  // the project root. It is idempotent under findProjectRoot's ancestor
+  // the project root. It is idempotent under resolveProjectContext's ancestor
   // walk-up — i.e. it short-circuits the walk-up rather than seeding it —
-  // so it MUST be validated and applied here, before findProjectRoot ever
+  // so it MUST be validated and applied here, before resolveProjectContext ever
   // runs, and its result must skip that call entirely below. A relative
   // value resolves against process.cwd(), matching --cwd's own resolution.
   let projectDirExplicit = false;
@@ -5690,11 +6077,9 @@ function main() {
   const preWorktreeRemapCwd = cwd;
   const ctx = resolveProjectContext(cwd, { explicit: projectDirExplicit ? cwd : null });
   warnIfGitTimedOut(ctx);
-  // #4894: verification derives its root from a phase directory, not `cwd`, so
-  // hand it the validated explicit root. Always (re)set — `null` when the flag is
-  // absent — so a prior in-process main() call can never leak an override.
-  // Deleted in Phase 2 (#6044) when verification takes the context itself.
-  projectRoot.setExplicitProjectRoot(projectDirExplicit ? ctx.projectRoot : null);
+  // #4894/#6820: verification takes `ctx` itself (`ctx.provenance.source` is
+  // `explicit` under `--project-dir`), so there is no module global to set or leak.
+  warnOnCliSkew(ctx);
   // SKIP_ROOT_RESOLUTION commands and workstream resolution keep the value the
   // retired resolveMainWorktreeCwd produced (Phase 2 migrates them to named fields).
   cwd = legacyDispatchCwd(ctx, cwd);
@@ -5730,6 +6115,21 @@ function main() {
   const rawIndex = args.indexOf('--raw');
   const raw = rawIndex !== -1;
   if (rawIndex !== -1) args.splice(rawIndex, 1);
+
+  // Closed mutation verbs do not consume output selectors or config-get defaults.
+  // Refuse them before global value extraction can hide an unsupported flag.
+  const closedConfigMutations = Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].rejectedGlobalFlags);
+  // eslint-disable-next-line local/named-args-spec-from-registry -- main preserves global flags declared by GLOBAL_FLAGS before extraction; rejection policy comes from CLI_SURFACE (#5286)
+  const originalGlobalValueFlags = GLOBAL_FLAGS.valueFlags.filter((flag) => args.includes(`--${flag}`));
+  function rejectConfigMutationValueFlags(verb) {
+    const rejected = CLI_SURFACE[verb]?.rejectedGlobalFlags ?? [];
+    const flag = rejected.find((name) => originalGlobalValueFlags.includes(name));
+    if (flag) error(`Unknown flag for ${verb}: --${flag}`, ERROR_REASON.USAGE);
+  }
+  const restrictedGlobalNames = new Set(Object.values(CLI_SURFACE).flatMap((spec) => spec.rejectedGlobalFlags ?? []));
+  let prefixEnd = 0;
+  while (typeof args[prefixEnd] === 'string' && isFlagToken(args[prefixEnd]) && restrictedGlobalNames.has(args[prefixEnd].slice(2))) prefixEnd += 2;
+  rejectConfigMutationValueFlags(args[prefixEnd] === 'query' ? args[prefixEnd + 1] : args[prefixEnd]);
 
   // --pick <name>: extract a single field from JSON output (replaces jq dependency).
   // Supports dot-notation (e.g., --pick workflow.research) and bracket notation
@@ -5781,6 +6181,16 @@ function main() {
       command = head;
       args = [head, rest, ...args.slice(1)];
     }
+  }
+
+  // A global value flag may precede the verb. Its original presence survives
+  // extraction so a dash-led value cannot be swallowed before route validation.
+  rejectConfigMutationValueFlags(command);
+  if (closedConfigMutations.includes(command)) {
+    // Idempotent global --raw is consumed before the declared migrate-config
+    // router, just as it is for the other two config routers (#5286).
+    // eslint-disable-next-line local/named-args-spec-from-registry -- global raw is declared in GLOBAL_FLAGS and normalized in main, not a verb-local flag (#5286)
+    args = args.filter((arg) => arg !== '--raw');
   }
 
   if (!command) {
@@ -5939,7 +6349,7 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
       // dispatchCapabilityCommand routes it to the capability's registered router.
       // commandFamilies now includes migrated capabilities (e.g. graphify → graphify-command-router.cjs);
       // this returns true when a registered capability owns the command, false otherwise.
-      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error });
+      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error, ctx });
       // A router its module declares asynchronous: main() waits for its promise.
       if (isThenable(viaCapability)) return viaCapability.then(() => undefined);
       if (viaCapability) break;
