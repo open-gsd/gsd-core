@@ -7945,12 +7945,26 @@ function restoreArchiveAfterFailedWrite(
  * are not. Anything else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which
  * turned `0` into 3 and let a negative value move the cutoff past the current phase.
  */
+/**
+ * #6542 review: at most this many characters of a refused `--keep-recent` string are echoed in the error, then
+ * `…` and the value's length. The value is whatever the caller passed, of any length.
+ */
+const KEEP_RECENT_ECHO_MAX_CHARS = 64;
+
+function describeRefusedKeepRecent(value: unknown): string {
+  if (typeof value === 'number') return String(value);
+  if (typeof value !== 'string') return typeof value;
+  if (value.length <= KEEP_RECENT_ECHO_MAX_CHARS) return formatDiagnosticToken(value);
+  // Never end on half a surrogate pair.
+  const end = /[\uD800-\uDBFF]/.test(value[KEEP_RECENT_ECHO_MAX_CHARS - 1]) ? KEEP_RECENT_ECHO_MAX_CHARS - 1 : KEEP_RECENT_ECHO_MAX_CHARS;
+  return `${formatDiagnosticToken(value.slice(0, end))}… (${value.length} characters)`;
+}
+
 function parseKeepRecent(value: unknown): number {
   if (value === undefined) return 3;
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : NaN;
   if (!Number.isSafeInteger(n) || n < 0) {
-    const got = typeof value === 'string' ? formatDiagnosticToken(value) : typeof value === 'number' ? String(value) : typeof value;
-    throw new TypeError(`state prune: --keep-recent must be a whole number >= 0 (got ${got})`);
+    throw new TypeError(`state prune: --keep-recent must be a whole number >= 0 (got ${describeRefusedKeepRecent(value)})`);
   }
   // The number -0 passes both checks; return +0 so a result never reports `keep_recent: -0`.
   return n === 0 ? 0 : n;

@@ -1604,6 +1604,28 @@ describe('#6542: state prune --keep-recent validation', () => {
     });
   }
 
+  test('a refused --keep-recent value is echoed up to 64 characters, then … and its length', () => {
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', '9'.repeat(5000)], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { reason, message } = JSON.parse(result.error);
+    assert.strictEqual(reason, 'usage');
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${'9'.repeat(64)}"… (5000 characters))`);
+  });
+
+  test('the echo of a refused --keep-recent value never ends on half a surrogate pair', () => {
+    const value = 'x'.repeat(63) + '\u{1F600}' + 'x'.repeat(10);
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { message } = JSON.parse(result.error);
+    assert.ok(message.includes(`(got "${'x'.repeat(63)}"… (75 characters))`), message);
+  });
+
+  test('a refused --keep-recent value of exactly 64 characters is echoed whole (control)', () => {
+    const value = 'a'.repeat(64);
+    const { message } = JSON.parse(runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir).error);
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${value}")`);
+  });
+
   for (const value of ['-2', 'abc', '2abc', '1.5', '']) {
     test(`--keep-recent ${JSON.stringify(value)} leaves an existing STATE-ARCHIVE.md byte-identical`, () => {
       fs.writeFileSync(archivePath, '# STATE Archive\r\n\r\n- [Phase 0]: kept\r\n');
