@@ -321,7 +321,7 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
     ['a blank project root', { pick: 'generated_from.cwd', as: 'blank' }, 1],
     ['a project root that does not exist', { pick: 'generated_from.cwd', as: 'missing' }, 1],
   ]) {
-    test(`${label} from gsd-tools stops the fence before any file list is reported`, () => {
+    test(`${label} from gsd-tools stops the fence before any file list is reported, after clearing an earlier list`, () => {
       const { res, kept, stale } = runGate({ dirs: PADDED, phase: '10', rewrite });
       const why = 'a lookup that cannot place the current phase must fail the fence';
       if (exit === null) assert.ok(res.outcome === OUTCOME.EXITED && res.exitCode !== 0, `${why}; got ${formatSeamResult(res)}`);
