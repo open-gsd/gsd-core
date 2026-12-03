@@ -784,7 +784,8 @@ function _federatedConfigSchema(ctx: ProjectContext): Record<string, unknown> | 
   if (_capabilityRegistry !== _capabilityRegistryReal) {
     return _capabilityRegistry.configSchema; // explicit test override
   }
-  if (typeof cwd === 'string' && cwd) {
+  // projectRoot is always a non-empty string for a resolved context; the check keeps an empty root on the first-party schema.
+  if (cwd) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
       const loaderMod: { loadRegistry: (o?: Record<string, unknown>) => { configSchema?: Record<string, unknown> } } = require('./capability-loader.cjs');
