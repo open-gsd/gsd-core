@@ -2514,15 +2514,16 @@ describe('stripGsdFromCodexConfig', () => {
     });
   }
 
-  test('#5991: restores a known-scalar-only markerless agents table once', () => {
+  test('#5991: restores a known-scalar-only markerless agents table once (control)', () => {
     const content = '[agents]\nmax_threads = 3\nmax_depth = 1\n';
     const result = stripGsdFromCodexConfig(content);
 
     assert.deepStrictEqual(parseTomlToObject(result).agents, { max_threads: 3 });
+    assert.strictEqual(result, '[agents]\nmax_threads = 3\n');
     assert.strictEqual(stripGsdFromCodexConfig(result), result);
   });
 
-  test('#5991: preserves an unknown-key-only markerless agents table', () => {
+  test('#5991: preserves an unknown-key-only markerless agents table (control)', () => {
     const content = '[agents]\nhooks = true\n';
     const result = stripGsdFromCodexConfig(content);
 
