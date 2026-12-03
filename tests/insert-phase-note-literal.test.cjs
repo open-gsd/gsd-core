@@ -132,6 +132,13 @@ describe('#6195: the roadmap-evolution note carries the typed description as lit
     assert.equal(noteOf(calls), 'Fix it');
   });
 
+  test('--ws=team1 is forwarded to both state verbs and is not part of the note', () => {
+    const { calls } = runStateFences('--insert 72 Fix it --ws=team1');
+    assert.deepEqual(calls['state.patch'].slice(0, 1), ['--ws=team1']);
+    assert.deepEqual(calls['state.add-roadmap-evolution'].slice(0, 1), ['--ws=team1']);
+    assert.equal(noteOf(calls), 'Fix it');
+  });
+
   test('property: shell metacharacters in a description are carried literally and run nothing', () => {
     fc.assert(fc.property(
       fc.array(fc.constantFrom('$(touch MARKER)', '`touch MARKER`', '"', "'", '$HOME', '${x}', ';', '&&', '|', '*', 'word'), { minLength: 1, maxLength: 5 }),

@@ -48,6 +48,24 @@ function verbArgv(step, verb, args) {
   }
 }
 
+/** Run the init_context fence without asserting success; `argv` is what init.phase-op received, if it ran. */
+function runInit(args) {
+  const dir = createTempDir('gsd-5583-ws-');
+  try {
+    const log = path.join(dir, 'argv.log');
+    const marker = path.join(dir, 'pwned');
+    const fence = stepFence('init_context').replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
+    const script = [
+      'gsd_run() { if [ "$2" = init.phase-op ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; fi; echo \'{"roadmap_exists":true}\'; }',
+      fence,
+    ].join('\n');
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log } }) });
+    return { res, argv: fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : undefined, pwned: fs.existsSync(marker) };
+  } finally {
+    cleanup(dir);
+  }
+}
+
 const phaseOpArgv = (args) => verbArgv('init_context', 'init.phase-op', args);
 const insertArgv = (args) => verbArgv('insert_phase', 'phase.insert', args);
 
@@ -64,6 +82,22 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
     assert.deepEqual(phaseOpArgv('--insert --ws foo 72 Fix critical auth bug'), ['--ws=foo', '72']);
     assert.deepEqual(phaseOpArgv('--ws foo --insert 72 Fix it'), ['--ws=foo', '72']);
     assert.deepEqual(phaseOpArgv('72 --ws "foo" Fix it'), ['--ws=foo', '72']);
+  });
+
+  test('--ws=name and a tab after --ws read as --ws name, and the name stays out of the description', () => {
+    assert.deepEqual(phaseOpArgv('--insert --ws=foo 72 Fix it'), ['--ws=foo', '72']);
+    assert.deepEqual(phaseOpArgv('--insert --ws\tfoo 72 Fix it'), ['--ws=foo', '72']);
+    assert.deepEqual(insertArgv('--insert 15.2 Fix it --ws=foo'), ['15.2', 'Fix it']);
+  });
+
+  test('a --ws whose value does not parse is refused before init.phase-op runs', () => {
+    for (const args of ['--insert 72 Fix it --ws -x', '--insert 72 Fix it --ws $(touch MARKER)', '--insert 72 Fix it --ws']) {
+      const { res, argv, pwned } = runInit(args);
+      assert.equal(res.exitCode, 1, args);
+      assert.match(res.stderr, /ERROR: --ws needs a workstream name/, args);
+      assert.equal(argv, undefined, args);
+      assert.equal(pwned, false, args);
+    }
   });
 
   test('a flag after the description does not change the after-phase', () => {
