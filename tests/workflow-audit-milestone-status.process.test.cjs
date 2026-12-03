@@ -307,12 +307,14 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
   test("[real bash: the block's exit status under a stub CLI] property: an answer is recorded as given for the directory step 2 resolved; a failed, refused or unreadable read, an ambiguous number, or another milestone's archive when the milestone has its own, stops the block before its answer is used, with or without set -e", (t) => {
     const home = createTempDir('gsd-audit-owner-home-');
     t.after(() => cleanup(home));
-    const root = path.join(home, '.planning');
+    // The real CLI answers its planning root with forward slashes, on Windows too.
+    const posix = (p) => (process.platform === 'win32' ? p.replace(/\\/g, '/') : p);
+    const root = posix(path.join(home, '.planning'));
     // Each read fails as the real CLI does: nothing on stdout and a non-zero exit. A junk stage answers text that is not
     // JSON, with exit 0. The owner refuses an empty phase directory (98), as the real one does, and names the directory
     // it was asked about in its next_action, so the property sees which directory the block handed it. The audited
     // milestone (1.0) has an archive of its own only under the second planning root.
-    const ownRoot = path.join(home, 'archived', '.planning');
+    const ownRoot = posix(path.join(home, 'archived', '.planning'));
     fs.mkdirSync(path.join(ownRoot, 'milestones', 'v1.0-phases'), { recursive: true });
     const STUB = [
       'gsd_run() {',
@@ -322,7 +324,8 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
       '    verification.status) [ -n "$3" ] || return 98',
       '      [ "$STUB_FAIL" = owner ] && return "$STUB_RC"',
       '      [ "$STUB_FAIL" = ownerJunk ] && { printf "not json"; return 0; }',
-      '      printf \'{"status":"%s","next_action":"read %s","next_command":"/gsd-next-%s"}\' "$STUB_STATUS" "$3" "$STUB_STATUS" ;;',
+      // A Windows directory carries backslashes, which a JSON string must escape.
+      '      printf \'{"status":"%s","next_action":"read %s","next_command":"/gsd-next-%s"}\' "$STUB_STATUS" "${3//\\\\/\\\\\\\\}" "$STUB_STATUS" ;;',
       '    *) return 97 ;;',
       '  esac',
       '}',
