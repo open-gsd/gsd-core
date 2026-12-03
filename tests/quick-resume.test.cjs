@@ -562,3 +562,60 @@ describe('#6530 hasLegacyQuickTaskRow', () => {
     );
   });
 });
+
+// Minor 4 of the 2026-11-27 review: hasLegacyQuickTaskRow repeats hasQuickTaskRow's section, table
+// and schema resolution (src/quick-batch.cts is frozen for this branch by row 48 of
+// tests/gsd-quick-batch-quick-regression.test.cjs). Over generated STATE.md files where every row's
+// Directory cell names `<#>-task`, the two must agree for every id.
+describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
+  test('(control) property: same answer on any STATE.md when each row names its own directory', () => {
+    const dirOf = (id) => `${id}-task`;
+    const idArb = fc.oneof(fc.stringMatching(/^\d{8}$/), fc.stringMatching(/^\d{6}-[0-9a-z]{3}$/), fc.stringMatching(/^\d{3}$/));
+    const headingArb = fc.constantFrom(
+      '## Quick Tasks Completed',
+      '### Quick Tasks Completed (v1.2)',
+      '## quick tasks completed',
+      '# Quick Tasks Completed',
+      // Not the Quick Tasks section: neither function may read these tables.
+      '## Quick Tasks',
+      '## Completed Quick Tasks',
+    );
+    const sectionArb = fc.oneof(
+      fc.record({
+        kind: fc.constant('table'),
+        heading: headingArb,
+        rows: fc.array(fc.tuple(idArb, fc.constantFrom('link', 'path', 'bare')), { maxLength: 4 }),
+      }),
+      // A Quick Tasks heading over a table of another schema.
+      fc.record({ kind: fc.constant('foreign'), id: idArb }),
+      fc.record({ kind: fc.constant('prose') }),
+    );
+    let agreedTrue = 0;
+    fc.assert(
+      fc.property(fc.array(sectionArb, { minLength: 1, maxLength: 4 }), fc.boolean(), fc.nat(), idArb, (sections, crlf, pick, stray) => {
+        const ids = [];
+        const parts = ['# STATE', ''];
+        for (const s of sections) {
+          if (s.kind === 'table') {
+            for (const [id] of s.rows) ids.push(id);
+            parts.push(quickTasksTable(s.rows.map(([id, form]) => [id, directoryCell(form, dirOf(id))]), { heading: s.heading }));
+          } else if (s.kind === 'foreign') {
+            ids.push(s.id);
+            parts.push('## Quick Tasks Completed', '', '| # | Task |', '|---|------|', `| ${s.id} | ${dirOf(s.id)} |`, '');
+          } else {
+            parts.push('## Notes', '', 'Some prose.', '');
+          }
+        }
+        let state = parts.join('\n');
+        if (crlf) state = state.replace(/\n/g, '\r\n');
+        for (const id of [...ids, stray, ids[pick % (ids.length || 1)] ?? stray]) {
+          const quick = hasQuickTaskRow(state, id);
+          assert.equal(hasLegacyQuickTaskRow(state, id, dirOf(id)), quick, `id ${id}`);
+          if (quick) agreedTrue++;
+        }
+      }),
+      { numRuns: 300 },
+    );
+    assert.ok(agreedTrue > 0, 'the generator must produce rows both functions find');
+  });
+});

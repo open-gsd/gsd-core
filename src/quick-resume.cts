@@ -107,6 +107,11 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
   return null;
 }
 
+// A copy of src/quick-batch.cts's heading rule: that module is frozen for a
+// branch that also edits the quick command and workflow (row 48 of
+// tests/gsd-quick-batch-quick-regression.test.cjs), so the lookup cannot move
+// there in this change. A parity property in tests/quick-resume.test.cjs fails
+// if this copy and hasQuickTaskRow disagree on any generated STATE.md.
 const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
 
 /**
@@ -277,7 +282,7 @@ function assertQuickResumeArgs(resumeCount: number, description: string): void {
 
 export = {
   assertQuickResumeArgs,
-  // Exported for its direct rows and its Directory-cell property (tests/quick-resume.test.cjs).
+  // Exported for its direct rows and its parity property against hasQuickTaskRow (tests/quick-resume.test.cjs).
   hasLegacyQuickTaskRow,
   RESUME_FAILURE,
   resolveQuickResume,
