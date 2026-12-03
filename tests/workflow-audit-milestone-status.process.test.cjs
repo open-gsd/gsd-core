@@ -5,7 +5,7 @@
  * never from the report's own `status:`, and step 5c reads the SUMMARY files of the directory step 2 resolved. The
  * blocks are run here as written, under a real bash: with the real CLI on fixtures (a passed report whose covered file
  * changed reads `stale`; an archived, decimal or workstream phase is read where it lies; an ambiguous number stops the
- * audit; an older milestone's archive is not this milestone's, and stops the audit when this milestone has an archive
+ * audit; another milestone's archive is not this milestone's, and stops the audit when this milestone has an archive
  * of its own), and with a stub CLI for the exit-status property (a failed, refused or unreadable read stops the block
  * before anything reads its answer; an answer is recorded as given). The `(control)` row is the stale row's baseline:
  * the same fixture without the edit. It does not discriminate the fix by its value; on base it fails only because
@@ -162,6 +162,17 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
       S.PASSED,
       '.planning/workstreams/alpha/phases/01-setup',
     ],
+    [
+      // Its path holds a /milestones/ segment that is not a milestone archive.
+      "a phase of a workstream named milestones is read in the workstream, not taken for another milestone's archive",
+      (t) => project(t, {
+        '.planning/workstreams/milestones/ROADMAP.md': ROADMAP,
+        [at('.planning/workstreams/milestones/phases/01-setup')]: report('status: passed'),
+      }),
+      { preamble: ["GSD_WS='--ws milestones'"] },
+      S.PASSED,
+      '.planning/workstreams/milestones/phases/01-setup',
+    ],
   ]) {
     test(`[real bash + real CLI: the block's exit status and variables] ${title}`, (t) => {
       const { dir, home } = make(t);
@@ -197,7 +208,7 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     });
   }
 
-  // The clash can lie in this milestone's active phases or in an older milestone's archive; the block cannot tell which.
+  // The clash can lie in this milestone's active phases or in another milestone's archive; the block cannot tell which.
   for (const [where, files, version] of [
     ['in the active phases', { [at('.planning/phases/03-a', '03-VERIFICATION.md')]: report('status: passed'), '.planning/phases/03-b/': '' }, '1.0'],
     ["in an older milestone's archive", { [at('.planning/milestones/v1.0-phases/03-old', '03-VERIFICATION.md')]: report('status: passed'), '.planning/milestones/v1.0-phases/03-dup/': '' }, '2.0'],
@@ -216,21 +227,43 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     });
   }
 
-  test("[real bash + real CLI: the block's exit status] a phase that resolves to an older milestone's archive while the audited milestone has an archive of its own stops the block before a status is recorded", (t) => {
-    const { dir, home } = project(t, {
-      [at('.planning/milestones/v1.0-phases/01-old')]: report('status: gaps_found'),
-      [at('.planning/milestones/v2.0-phases/01-new')]: report('status: passed'),
+  // find-phase answers the first archive holding the number, oldest first, so this milestone's phase may be one it did
+  // not answer: the stop is the block's. The version is written with and without its v.
+  for (const [where, files, phase, version, answered] of [
+    [
+      'an older',
+      { [at('.planning/milestones/v1.0-phases/01-old')]: report('status: gaps_found'), [at('.planning/milestones/v2.0-phases/01-new')]: report('status: passed') },
+      '01',
+      '2.0',
+      '.planning/milestones/v1.0-phases/01-old',
+    ],
+    [
+      'an older',
+      { [at('.planning/milestones/v1.0-phases/01-old')]: report('status: gaps_found'), [at('.planning/milestones/v2.0-phases/01-new')]: report('status: passed') },
+      '01',
+      'v2.0',
+      '.planning/milestones/v1.0-phases/01-old',
+    ],
+    [
+      'a newer',
+      { [at('.planning/milestones/v1.0-phases/04-done')]: report('status: passed'), [at('.planning/milestones/v2.0-phases/05-new')]: report('status: passed') },
+      '05',
+      '1.0',
+      '.planning/milestones/v2.0-phases/05-new',
+    ],
+  ]) {
+    test(`[real bash + real CLI: the block's exit status] a phase that resolves to ${where} milestone's archive while the audited milestone (${version}) has an archive of its own stops the block before a status is recorded`, (t) => {
+      const { dir, home } = project(t, files);
+      const found = runGsdTools(['query', 'find-phase', phase, '--pick', 'directory'], dir);
+      assert.ok(found.success, found.error);
+      assert.equal(path.normalize(found.output.trim()), path.normalize(answered));
+      const r = runBlock(dir, home, { gsdRun: REAL, phase, version });
+      assert.equal(r.outcome, OUTCOME.EXITED);
+      assert.notEqual(r.exitCode, 0);
+      assert.equal(field(r, 'RECORDED'), undefined);
+      assert.match(r.stderr, /another milestone's archive/);
     });
-    // find-phase answers the oldest archive, so v2.0's phase 01 may be the one it did not answer: the stop is the block's.
-    const found = runGsdTools(['query', 'find-phase', '01', '--pick', 'directory'], dir);
-    assert.ok(found.success, found.error);
-    assert.equal(path.normalize(found.output.trim()), path.normalize('.planning/milestones/v1.0-phases/01-old'));
-    const r = runBlock(dir, home, { gsdRun: REAL, phase: '01', version: '2.0' });
-    assert.equal(r.outcome, OUTCOME.EXITED);
-    assert.notEqual(r.exitCode, 0);
-    assert.equal(field(r, 'RECORDED'), undefined);
-    assert.match(r.stderr, /older milestone's archive/);
-  });
+  }
 
   test("[real bash + real CLI: the block's exit status] an unset VERSION stops the block before a status is recorded", (t) => {
     const { dir, home } = project(t, { [at(PHASE_DIR)]: report('status: passed') });
