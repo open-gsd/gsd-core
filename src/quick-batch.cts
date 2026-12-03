@@ -43,7 +43,7 @@ import {
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { posixNormalize, platformWriteSync, platformReadBytesSync } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -715,7 +715,10 @@ function loadBatch(cwd: string, batchId: string): Result<QuickBatchManifest> {
   const manifestPath = batchManifestPath(cwd, batchId);
   let raw: string;
   try {
-    raw = fs.readFileSync(manifestPath, 'utf-8');
+    // Non-blocking (#6389): a FIFO or device here is refused instead of blocking the caller; absent reads as ENOENT.
+    const bytes = platformReadBytesSync(manifestPath);
+    if (bytes === null) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    raw = bytes.toString('utf-8');
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
     return {
@@ -1082,7 +1085,8 @@ interface UnfinishedBatchItem {
  * `state prune --keep-recent-quick` (#6389), which refuses while any is unfinished: `resumeBatch` reads "the item
  * is not complete but its row exists" as a crash after the row write, so a pruned row would make it run again.
  *
- * Fails closed: a manifest that cannot be read (other than an absent `BATCH.json`, which is not a batch), is not
+ * Fails closed: a manifest that cannot be read (other than an absent `BATCH.json`, which is not a batch; a FIFO,
+ * device or directory there, or a link to one, counts as unreadable and is never opened for a blocking read), is not
  * JSON, has no `items` array, or has an item without a string `status` makes the whole answer `{ok:false}`, since
  * it cannot be shown to be finished. An absent `quick-batches` directory means no batch. Deliberately lighter than
  * `loadBatch` (no worktree or DAG checks): only the statuses matter here.
@@ -1109,9 +1113,12 @@ function findUnfinishedBatchItems(cwd: string): Result<UnfinishedBatchItem[]> {
     const manifestPath = path.join(entryPath, 'BATCH.json');
     let raw: string;
     try {
-      raw = fs.readFileSync(manifestPath, 'utf-8');
+      // Non-blocking: a FIFO or device (or a link to one) is refused as unreadable instead of blocking the prune. A
+      // link to a regular file is read through, as loadBatch reads it, so a batch resumeBatch would see is seen here.
+      const bytes = platformReadBytesSync(manifestPath);
+      if (bytes === null) continue;
+      raw = bytes.toString('utf-8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
       return { ok: false, reason: `unable to read ${manifestPath}: ${(err as Error).message}` };
     }
     const parsed = safeJsonParse(raw, { maxLength: 1048576, label: 'BATCH.json' });

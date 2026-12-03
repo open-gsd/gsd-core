@@ -41,7 +41,9 @@ const {
 const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
-const { runGsdTools, cleanup } = require('./helpers.cjs');
+const { runGsdTools, cleanup, TOOLS_PATH } = require('./helpers.cjs');
+const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // #3677: crash-window duplicate-dispatch guard — combines resumeBatch (this
 // module) with filterAlreadyExecuted (the pure decision extracted into
@@ -1745,6 +1747,86 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       t.after(() => cleanupDir(dir));
       fs.writeFileSync(path.join(dir, '.planning', 'quick-batches'), 'x');
       assert.equal(findUnfinishedBatchItems(dir).ok, false);
+    });
+
+    // #6389 review: a BATCH.json that is a FIFO (or a link to one) must be refused as unreadable, not read: a FIFO
+    // with no writer blocks a plain read forever, and the prune holds no answer until it returns. Each row runs the
+    // reader in a child under a kill timer, so a regression shows as outcome `timed_out`, not as a hung suite.
+    const READ_SCRIPT = 'const [lib, fn, ...a] = process.argv.slice(1);'
+      + 'process.stdout.write(JSON.stringify(require(lib)[fn](...a)))';
+    const QUICK_BATCH_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'quick-batch.cjs');
+
+    /** A FIFO at `p`, or false (and the row skipped) where the platform cannot make one. */
+    function plantFifo(t, p) {
+      try {
+        execFileSync('mkfifo', [p], { stdio: 'ignore', timeout: MKFIFO_PROBE_TIMEOUT_MS });
+      } catch (err) {
+        t.skip(`mkfifo unavailable: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      }
+      // Some Windows runners resolve `mkfifo` to a binary that exits 0 and creates nothing.
+      if (!fs.existsSync(p)) { t.skip('mkfifo exited successfully but created no file on this platform'); return false; }
+      return true;
+    }
+
+    function readInChild(fn, ...args) {
+      const r = runNode(['-e', READ_SCRIPT, QUICK_BATCH_LIB, fn, ...args], { timeoutMs: PROBE_TIMEOUT_MS });
+      assertSeamExit(assert, r, 0, `${fn} must return on its own`);
+      return JSON.parse(r.stdout);
+    }
+
+    for (const viaLink of [false, true]) {
+      test(`a BATCH.json that is ${viaLink ? 'a symlink to ' : ''}a FIFO fails closed without blocking`, (t) => {
+        const dir = mkTmpProject();
+        t.after(() => cleanupDir(dir));
+        const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
+        fs.mkdirSync(batchDir, { recursive: true });
+        const fifo = viaLink ? path.join(dir, 'elsewhere.fifo') : path.join(batchDir, 'BATCH.json');
+        if (!plantFifo(t, fifo)) return;
+        if (viaLink) fs.symlinkSync(fifo, path.join(batchDir, 'BATCH.json'));
+        const found = readInChild('findUnfinishedBatchItems', dir);
+        assert.equal(found.ok, false);
+        assert.match(found.reason, /BATCH\.json.*not a regular file/);
+      });
+    }
+
+    test('a BATCH.json that is a symlink to a regular manifest is still read, as loadBatch reads it (control)', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }]).value;
+      const manifestPath = path.join(dir, '.planning', 'quick-batches', batch.batchId, 'BATCH.json');
+      const moved = path.join(dir, 'moved-BATCH.json');
+      fs.renameSync(manifestPath, moved);
+      fs.symlinkSync(moved, manifestPath);
+      assert.deepEqual(findUnfinishedBatchItems(dir),
+        { ok: true, value: [{ batchId: batch.batchId, quickId: batch.manifest.items[0].quick_id, status: 'pending' }] });
+    });
+
+    test('state prune --keep-recent-quick with a FIFO BATCH.json is refused without blocking, nothing written', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      writeState(dir, stateWithQuickTasksSection());
+      const statePath = path.join(dir, '.planning', 'STATE.md');
+      const before = fs.readFileSync(statePath);
+      const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
+      fs.mkdirSync(batchDir, { recursive: true });
+      if (!plantFifo(t, path.join(batchDir, 'BATCH.json'))) return;
+      const r = runNode([TOOLS_PATH, '--json-errors', 'state', 'prune', '--keep-recent-quick', '1'], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
+      assertSeamExit(assert, r, 1, 'the prune must refuse on its own');
+      assert.equal(JSON.parse(r.stderr).reason, 'quick_batch_unfinished');
+      assert.deepEqual(fs.readFileSync(statePath), before);
+      assert.equal(fs.existsSync(path.join(dir, '.planning', 'STATE-ARCHIVE.md')), false);
+    });
+
+    test('loadBatch: a BATCH.json that is a FIFO fails closed without blocking', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
+      fs.mkdirSync(batchDir, { recursive: true });
+      if (!plantFifo(t, path.join(batchDir, 'BATCH.json'))) return;
+      const loaded = readInChild('loadBatch', dir, 'b1');
+      assert.equal(loaded.ok, false);
+      assert.match(loaded.reason, /unable to read BATCH\.json for batch b1: .*not a regular file/);
     });
 
     test('a workstream reads its own quick-batches directory', (t) => {
