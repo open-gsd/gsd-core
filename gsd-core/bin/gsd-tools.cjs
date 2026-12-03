@@ -3884,7 +3884,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           });
   }
 
-  function routeAssumptionDelta({ args, cwd, raw, error }) {
+  function routeAssumptionDelta({ args, cwd, raw, error, ctx }) {
     // #1561 — advisory architecture checkpoint. `scan <phase>` reads the
           // phase section via the same resolver as roadmap.get-phase and runs the
           // deterministic detectAssumptionDelta, emitting the typed IR as JSON.
@@ -3919,7 +3919,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // (ADR-3889 failure class (c), #3909). Exit stays 0: this is an
             // ADR-2980 degraded result carried in the payload, and ADR-3889 P8
             // pins the gsd-tools exit projection at v1.
-            const section = roadmap.getRoadmapPhaseWithFallback(cwd, phaseNum);
+            const section = roadmap.getRoadmapPhaseWithFallback(ctx, phaseNum);
             if (typeof section !== 'string' || section.trim() === '') {
               output({ skipped: true, reason: 'phase_unresolved' }, raw);
               return;

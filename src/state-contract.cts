@@ -138,7 +138,8 @@ interface Owners {
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
-  getMilestoneInfo: typeof import('./roadmap-parser.cjs')['getMilestoneInfo'];
+  /** Takes the project root string this module is handed; resolves the context for the milestone reader. */
+  getMilestoneInfo: (cwd: string) => ReturnType<typeof import('./roadmap-parser.cjs')['getMilestoneInfo']>;
   collectSection: typeof import('./markdown-sectionizer.cjs')['collectSection'];
   stateFieldValue: typeof import('./state-document.cjs')['stateFieldValue'];
   extractFrontmatter: typeof import('./frontmatter.cjs')['extractFrontmatter'];
@@ -178,7 +179,7 @@ function owners(): Owners {
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
-    getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
+    getMilestoneInfo: (cwd: string) => roadmapParserMod.getMilestoneInfo(cwd ? projectContextMod.contextForRoot(cwd) : undefined),
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
