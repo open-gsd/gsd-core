@@ -11,30 +11,28 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { SCAN_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
+const { PROMPT_ROOTS, listScanFiles } = require('../lib/scan-files.cjs');
 
-const EXTRA_ROOTS = ['pi/package-skills', 'pi/package-agents'];
-
-/** @returns {string[]} the lines of `text` whose pasted-path placeholder is quoted wrongly */
+/** @returns {{line: number, text: string}[]} the 1-based lines of `text` whose pasted-path placeholder is quoted wrongly */
 function badPlaceholderLines(text, file = '') {
   const bad = [];
-  for (const l of splitLines(text)) {
+  splitLines(text).forEach((l, i) => {
     // A multi-line message ends on a line that holds only the closing quote and the pathspec.
     const tail = l.startsWith('" -- ');
     const at = l.includes('git commit') || tail ? l.indexOf(' -- ', l.indexOf('git commit')) : -1;
     // Single-quoted spans and shell `${...}` expansions are fine; a `{...}` or `<...>` placeholder left over is an unquoted pasted path.
     const rest = at === -1 ? '' : l.slice(at + 4).split('`')[0].replace(/'[^']{0,200}'/g, '').replace(/\$\{[^}]{0,80}\}/g, '');
-    if (/[{<][^}>]{1,80}[}>]/.test(rest) || /":\(literal\)[^"]{1,80}[}>]"/.test(l) || (tail && file.endsWith('git-integration.md') && rest.trim() !== '')) bad.push(l.trim());
-  }
+    if (/[{<][^}>]{1,80}[}>]/.test(rest) || /":\(literal\)[^"]{1,80}[}>]"/.test(l) || (tail && file.endsWith('git-integration.md') && rest.trim() !== '')) bad.push({ line: i + 1, text: l.trim() });
+  });
   return bad;
 }
 
 function run({ root }) {
-  return listScanFiles(root, [...SCAN_ROOTS, ...EXTRA_ROOTS]).sort().flatMap((f) =>
+  return listScanFiles(root, PROMPT_ROOTS).sort().flatMap((f) =>
     badPlaceholderLines(fs.readFileSync(path.join(root, f), 'utf8'), f).map((l) => ({
       file: f,
-      line: 0,
-      message: `pasted-path placeholder after a commit -- must be a single-quoted :(literal) word: ${l}`,
+      line: l.line,
+      message: `pasted-path placeholder after a commit -- must be a single-quoted :(literal) word: ${l.text}`,
     })));
 }
 

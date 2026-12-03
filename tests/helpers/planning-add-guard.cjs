@@ -342,20 +342,7 @@ const scanText = (file, text) => {
   return { offenders, untracked };
 };
 
-// The repo-wide walk: every `.md` file (recursive) under each scan root.
-const SCAN_ROOTS = [
-  'gsd-core/workflows',
-  'gsd-core/references',
-  'agents',
-  'commands',
-  'skills',
-];
-
-const listScanFiles = (repoRoot, roots = SCAN_ROOTS) => roots.flatMap((root) => {
-  const rootDir = path.join(repoRoot, root);
-  if (!fs.existsSync(rootDir)) return [];
-  return fs.readdirSync(rootDir, { recursive: true }).map(String).filter((f) => f.endsWith('.md')).map((f) => `${root}/${f.split(path.sep).join('/')}`);
-});
+const { SCAN_ROOTS, listScanFiles } = require('../../scripts/lib/scan-files.cjs');
 
 const scanRepo = (repoRoot, roots = SCAN_ROOTS) => {
   const offenders = [];
