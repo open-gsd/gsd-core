@@ -15,7 +15,7 @@ import path from 'node:path';
 import modelProfiles = require('./model-profiles.cjs');
 const { MODEL_PROFILES } = modelProfiles;
 import { getGlobalConfigDir } from './runtime-homes.cjs';
-import { getDirName, hostBehaviorsFor, NO_LOCAL_CONFIG_DIR_SENTINEL } from './runtime-name-policy.cjs';
+import { assertKnownRuntime, getDirName, hostBehaviorsFor, NO_LOCAL_CONFIG_DIR_SENTINEL, UnknownRuntimeError } from './runtime-name-policy.cjs';
 // #3242 — model-catalog is a genuine leaf (only node:path + its own JSON), which is
 // exactly why Phase 1 (#3241) moved isAnthropicFlavoredModel there: this module can
 // consume it without dragging model-resolver's config-loader chain into a
@@ -42,13 +42,37 @@ import { isAnthropicFlavoredModel } from './model-catalog.cjs';
 // added.
 import { stripBOM, scanTomlLines, deriveCodexSandboxMode, extractToolsValue } from './codex-agent-toml.cjs';
 
+/**
+ * Frozen reason enum for an agents check that could not run (#5236): callers and tests assert on these wire values,
+ * never on prose. Adding a member is a deliberate coordinated change (enum, emitting site, the enum-lock test).
+ */
+const AGENTS_CHECK_REASON = Object.freeze({
+  /** The runtime id is not one GSD resolves (an out-of-tree host plugin, or any unregistered id): there is no agents directory to look in. */
+  UNKNOWN_RUNTIME: 'unknown_runtime',
+} as const);
+
 interface AgentsInstalledResult {
-  agents_installed: boolean;
+  /** `null` when the check could not run (see `agents_check_reason`): not "installed", and not "missing" either. */
+  agents_installed: boolean | null;
   missing_agents: string[];
   installed_agents: string[];
   incomplete_agents: string[];
-  agents_dir: string;
+  /** `null` when the runtime id resolves to no agents directory. */
+  agents_dir: string | null;
   agent_runtime: string;
+  /** Why `agents_installed` is `null`; absent when the check ran. */
+  agents_check_reason?: typeof AGENTS_CHECK_REASON[keyof typeof AGENTS_CHECK_REASON];
+}
+
+/** Whether `runtime` is an id GSD cannot resolve. A retired spelling still throws: that refusal is not this case. */
+function isUnresolvableRuntime(runtime: string): boolean {
+  try {
+    assertKnownRuntime(runtime);
+    return false;
+  } catch (err) {
+    if (err instanceof UnknownRuntimeError) return true;
+    throw err;
+  }
 }
 
 /**
@@ -194,15 +218,58 @@ function getAgentsDir(runtime?: string, projectRoot?: string): string {
 }
 
 /**
+ * The agents the install profile in `configDir` stages, or `null` for "expect every agent". Lazily required: the
+ * installer's profile module is far heavier than this read/verify surface, and a derivation that throws must degrade
+ * to the full list rather than stop a reporting path.
+ */
+function stagedAgentsFor(
+  configDir: string,
+  override?: (configDir: string) => Set<string> | null,
+): Set<string> | null {
+  try {
+    if (override) return override(configDir);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4761 lazy: install-profiles is heavy for this read surface
+    const { agentsStagedByMarker } = require('./install-profiles.cjs') as {
+      agentsStagedByMarker: (configDir: string) => Set<string> | null;
+    };
+    return agentsStagedByMarker(configDir);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Check which GSD agents are installed on disk.
  *
  * @param runtime - the active runtime name; defaults to GSD_RUNTIME env, then 'claude'
  * @param projectRoot - canonical project root for local-install discovery
+ * @param deps - test seam: `stagedAgents(configDir)` replaces the profile-marker derivation
  */
-function checkAgentsInstalled(runtime?: string, projectRoot?: string): AgentsInstalledResult {
+function checkAgentsInstalled(
+  runtime?: string,
+  projectRoot?: string,
+  deps: { stagedAgents?: (configDir: string) => Set<string> | null } = {},
+): AgentsInstalledResult {
   const resolvedRuntime = runtime ?? (process.env['GSD_RUNTIME'] || 'claude');
+  // #5236: this is a reporting path (every `init` bundle carries its result). For an id GSD cannot resolve there is
+  // no agents directory to read, and throwing would stop GSD on any out-of-tree host; say it could not be checked.
+  // The installers keep refusing an unknown id through the accessors themselves.
+  if (isUnresolvableRuntime(resolvedRuntime)) {
+    return {
+      agents_installed: null,
+      missing_agents: [],
+      installed_agents: [],
+      incomplete_agents: [],
+      agents_dir: null,
+      agent_runtime: resolvedRuntime,
+      agents_check_reason: AGENTS_CHECK_REASON.UNKNOWN_RUNTIME,
+    };
+  }
   const agentsDir = getAgentsDir(resolvedRuntime, projectRoot);
-  const expectedAgents = Object.keys(MODEL_PROFILES);
+  // #4761: a tiered install (`.gsd-profile` core/standard) deliberately stages only the agents its skills spawn, so the
+  // expected set is that subset, not the whole catalog. A derivation that cannot run expects every agent, as before.
+  const staged = stagedAgentsFor(path.dirname(agentsDir), deps.stagedAgents);
+  const expectedAgents = Object.keys(MODEL_PROFILES).filter((agent) => staged === null || staged.has(agent));
   const installed: string[] = [];
   const missing: string[] = [];
 
@@ -268,7 +335,7 @@ function checkAgentsInstalled(runtime?: string, projectRoot?: string): AgentsIns
   }
 
   return {
-    agents_installed: installed.length > 0 && missing.length === 0 && incomplete.length === 0,
+    agents_installed: (installed.length > 0 || expectedAgents.length === 0) && missing.length === 0 && incomplete.length === 0,
     missing_agents: missing,
     installed_agents: installed,
     incomplete_agents: incomplete,
@@ -637,6 +704,7 @@ function resolveAgentHint(name: string, runtime?: string, projectRoot?: string):
 export = {
   getAgentsDir,
   checkAgentsInstalled,
+  AGENTS_CHECK_REASON,
   checkCodexModelPosture,
   checkCodexSandboxPosture,
   canonicalAgentSourceDir,

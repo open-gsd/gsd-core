@@ -46,6 +46,7 @@ const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { normalizePhaseReqIds } = require('../gsd-core/bin/lib/gap-checker.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // A safe prefix that always ends in '-', contains no whitespace, commas,
 // brackets, quotes, parens, or dots (those are stripped/split by the
@@ -1027,7 +1028,7 @@ describe('#4014 matrix row 15: unreadable-vs-empty identity is consistent across
         `roadmap analyze surface: got context_scope=${phase3.context_scope}`);
 
       // Surface 3: one init bundle (cmdInitPlanPhase).
-      const initOutput = captureFd1(() => initMod.cmdInitPlanPhase(tmpDir, '03', false));
+      const initOutput = captureFd1(() => initMod.cmdInitPlanPhase(stubProjectContext(tmpDir), '03', false));
       assert.strictEqual(initOutput.context_scope, 'unreadable',
         `init surface: got context_scope=${initOutput.context_scope}`);
 
