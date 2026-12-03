@@ -7826,7 +7826,9 @@ function renderStateArchiveAppend(plan: StateArchiveAppendPlan): string {
  * line break) and the heading that replaces it; `insertions` put rows into sections the block already has, each at
  * the end of that section's last non-blank line (before the line break that ends it, so before the blank separator:
  * the rows continue the same table), as `\n` + the added lines; `tail` is the rendering of sections the block does
- * not have yet, placed at the end after a blank line. Every other byte of the archive is kept. `date` is the date the
+ * not have yet, placed at the block's end after a blank line: at `tailOffset`, which is the end of the archive when
+ * the block is last, or else the start of the `## ` heading that ends the block (a hand-added `## Notes`, say), so the
+ * section stays inside the block `parseLastArchiveBlock` reads back. Every other byte of the archive is kept. `date` is the date the
  * new heading records: the block's own (the date it was first written on), so a retry on a later day does not restamp
  * it; the run's date only when the heading has no `## Pruned <date> (` part to read it from. The rest of the heading
  * is the run's: a phase advance between the kill and the retry widens the cutoff the block covers. The retry matcher
@@ -7838,6 +7840,7 @@ interface StateArchiveExtendPlan {
   heading: { start: number; end: number; text: string };
   insertions: Array<{ offset: number; text: string }>;
   tail: string;
+  tailOffset: number;
 }
 
 /** Pure (#6389): plan the in-place extension of the archive's last block. `existing` must hold a `## Pruned ` block. */
@@ -7868,9 +7871,11 @@ function planStateArchiveExtend(
   // The end offset of each section's last non-blank line, within the last block.
   const lastLineEnd = new Map<string, number>();
   let current: string | null = null;
+  // The line of the `## ` heading that ends the block, or -1 when the block runs to the end of the archive.
+  let nextHeadingIdx = -1;
   for (let i = headingIdx + 1; i < lines.length; i++) {
     const text = lines[i].text.replace(/\r$/, '');
-    if (text.startsWith('## ')) break;
+    if (text.startsWith('## ')) { nextHeadingIdx = i; break; }
     if (text.startsWith('### ')) {
       current = text.slice(4).trimEnd();
       if (!lastLineEnd.has(current)) lastLineEnd.set(current, lines[i].start + lines[i].text.length);
@@ -7889,7 +7894,12 @@ function planStateArchiveExtend(
       tail += renderArchiveSection({ section: s.section, lines: s.lines, ...(s.head ? { head: s.head } : {}) });
     }
   }
-  if (tail.length > 0) {
+  let tailOffset = existing.length;
+  if (nextHeadingIdx !== -1) {
+    // Before the heading that ends the block; the rendered sections end with a blank line, so the heading keeps one.
+    tailOffset = lines[nextHeadingIdx].start;
+    if (tail.length > 0 && lines[nextHeadingIdx - 1].text.replace(/\r$/, '').trim().length > 0) tail = '\n' + tail;
+  } else if (tail.length > 0) {
     const ending = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
     tail = ending + tail;
   }
@@ -7899,6 +7909,7 @@ function planStateArchiveExtend(
     heading: { start: lines[headingIdx].start, end: lines[headingIdx].start + headingText.length, text: renderArchiveHeading(blockMeta) },
     insertions: insertions.sort((a, b) => a.offset - b.offset),
     tail,
+    tailOffset,
   };
 }
 
@@ -7906,15 +7917,17 @@ function planStateArchiveExtend(
 function renderStateArchiveExtend(plan: StateArchiveExtendPlan): string {
   let out = '';
   let pos = 0;
+  // Sorted by offset; the sort is stable, so at one offset a row insertion still comes before the tail.
   const edits = [
     { offset: plan.heading.start, end: plan.heading.end, text: plan.heading.text },
     ...plan.insertions.map(ins => ({ offset: ins.offset, end: ins.offset, text: ins.text })),
+    { offset: plan.tailOffset, end: plan.tailOffset, text: plan.tail },
   ].sort((a, b) => a.offset - b.offset);
   for (const e of edits) {
     out += plan.base.slice(pos, e.offset) + e.text;
     pos = e.end;
   }
-  return out + plan.base.slice(pos) + plan.tail;
+  return out + plan.base.slice(pos);
 }
 
 /** Undo handle for one archive publication (#5831). */

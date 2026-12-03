@@ -2164,6 +2164,27 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.strictEqual(blockCount(), 1);
   });
 
+  // #6389 review: a hand-added `##` heading after the pending block. The extension's new Decisions section goes inside
+  // the block, so a second interrupted retry and a third identical one archive each entry once.
+  test('a trailing `##` heading after the pending block: an extension interrupted again and retried adds no section twice', () => {
+    write(stateDoc({ phase: 3, table: rows(1, 30) }));
+    killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 }); // phase 3: `phases none`, rows 1-10
+    const NOTES = '## Notes\n\nhand-written note\n';
+    fs.appendFileSync(archivePath, `\n${NOTES}`);
+    write(stateDoc({ phase: 8, table: rows(1, 30) }));
+    killedAfterArchive({ keepRecent: '3', keepRecentQuick: 20 }); // phase 8: cutoff 5 adds D1 and D4 to the block
+    const writes = captureArchiveWrites();
+    const out = run({ keepRecent: '3', keepRecentQuick: 20 });
+    assert.strictEqual(writes.length, 0, 'the block already holds this run: nothing is written again');
+    assert.strictEqual(out.total_archived, 12);
+    const text = archiveText();
+    for (const line of [D1, D4, ...rows(1, 10)]) {
+      assert.strictEqual(text.split('\n').filter((l) => l === line).length, 1, `${line} once in the archive`);
+    }
+    assert.ok(text.endsWith(`\n${NOTES}`), 'the notes stay last');
+    assert.ok(text.indexOf(D1) < text.indexOf('## Notes'), 'the Decisions section is inside the block');
+  });
+
   test('a retry on a later day that extends the pending block keeps the block\'s date and records the wider cutoff', () => {
     const KILLED_ON = '2026-11-01';
     write(stateDoc({ table: rows(1, 30) }));
@@ -2413,6 +2434,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
           heading: { start: headingStart, end: headingStart + oldHeading.length, text: NEW_HEADING },
           insertions: [{ offset: lastRowEnd, text: `\n${row(3)}\n${row(4)}\r` }],
           tail: '',
+          tailOffset: text.length,
         });
         const rendered = stateLib.renderStateArchiveExtend(plan);
         assert.strictEqual(Buffer.byteLength(rendered),
@@ -2432,6 +2454,32 @@ describe('#6389: state prune --keep-recent-quick', () => {
           'the block\'s own date, and the cutoff it now covers');
       }
     });
+
+    // #6389 review: a `##` heading after the last block (hand-added notes) ends the block for parseLastArchiveBlock,
+    // so a new section must go before it, not at the end of the file; otherwise an identical retry would not see the
+    // section in the block and would add it again.
+    for (const [label, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+      test(`${label}: with a trailing \`##\` heading, a new section is added inside the block, before that heading`, () => {
+        const notes = `## Notes${eol}${eol}hand-written note${eol}`;
+        for (const gap of [eol, '']) {
+          const blockText = `## Pruned 2026-01-01 (phases none, kept recent 3; quick: kept recent 20)${eol}${eol}### ${QUICK}${eol}${eol}${HEADER}${eol}${DELIM}${eol}${row(1)}${eol}${gap}`;
+          const text = `# STATE Archive${eol}${eol}${blockText}${notes}`;
+          const sections = [{ section: 'Decisions', count: 1, lines: [D1] }];
+          const plan = stateLib.planStateArchiveExtend(text, sections, { date: DAY, cutoff: 1, keepRecent: 3, keepRecentQuick: 20 });
+          const rendered = stateLib.renderStateArchiveExtend(plan);
+          // The added lines are LF, as every line the extension writes; every other byte keeps its own line ends, and
+          // the notes stay last after a blank line.
+          const newBlock = blockText.replace('phases none', 'phases 1-1');
+          assert.strictEqual(rendered, `# STATE Archive${eol}${eol}${newBlock}${gap ? '' : '\n'}### Decisions\n\n${D1}\n\n${notes}`);
+          const block = stateLib.parseLastArchiveBlock(rendered);
+          assert.deepStrictEqual(block.sections.map((s) => [s.section, s.lines]), [[QUICK, [`${row(1)}${eol === '\r\n' ? '\r' : ''}`]], ['Decisions', [D1]]]);
+          // The identical retry sees every line of this run in the block: nothing is left to add.
+          // A quick row is compared byte for byte (it keeps its CR), as the run reads it from a CRLF STATE.md.
+          const run = [{ section: QUICK, count: 1, lines: [`${row(1)}${eol === '\r\n' ? '\r' : ''}`] }, ...sections];
+          assert.deepStrictEqual(stateLib.subtractPendingBlock(block.sections, run), { pending: true, remainder: [] });
+        }
+      });
+    }
 
     test('a heading with no date before its options (hand-written) takes the run\'s date', () => {
       for (const heading of ['## Pruned (quick: kept recent 20)', '## Pruned  (quick: kept recent 20)', '## Pruned 2026-01-01(quick: kept recent 20)']) {
