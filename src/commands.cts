@@ -15,7 +15,7 @@ import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, requireProjectContext, resolveProjectContext, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext, resolveProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -469,7 +469,7 @@ function cmdHistoryDigest(cwd: string, raw: boolean): void {
   const allPhaseDirs: Array<{ name: string; fullPath: string; milestone: string | null }> = [];
 
   // Add archived phases first (oldest milestones first)
-  const archived = getArchivedPhaseDirs(resolveProjectContext(cwd)) as ArchivedPhaseDir[];
+  const archived = getArchivedPhaseDirs(contextForRoot(cwd)) as ArchivedPhaseDir[];
   for (const a of archived) {
     allPhaseDirs.push({ name: a.name, fullPath: a.fullPath, milestone: a.milestone });
   }
@@ -2223,7 +2223,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // phase — the phase arm must never branch-mutate for it (isSentinelPhaseId
       // is the invariant's single owner, src/phase-id.cts).
       if (phaseNum && !isSentinelPhaseId(phaseNum)) {
-        const phaseInfo = findPhaseInternal(resolveProjectContext(planningCwd), phaseNum, undefined, phaseDirectoryOptions(resolveProjectContext(planningCwd), config)) as Record<string, unknown> | null;
+        const phaseInfo = findPhaseInternal(ctx, phaseNum, undefined, phaseDirectoryOptions(ctx, config)) as Record<string, unknown> | null;
         if (phaseInfo) {
           // #4126: shared with init.cts's cmdInitExecutePhase branch_name field
           // via the one canonical renderer (src/phase-id.cts) so an undeliverable
@@ -2241,7 +2241,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         }
       }
     } else if (branchingStrategy === 'milestone') {
-      const milestoneInfo = getMilestoneInfo(resolveProjectContext(planningCwd));
+      const milestoneInfo = getMilestoneInfo(ctx);
       // #3216 review Finding 3: explicit scope gate instead of plain truthiness.
       // COMPLETE and TRUNCATED both carry a real `version` (ADR-3180 §7.2 rule
       // 6 — TRUNCATED means the version resolved but the milestone's NAME did
@@ -3549,15 +3549,16 @@ async function cmdWebsearch(query: string | undefined, options: WebsearchOptions
 }
 
 function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean): void {
+  const rootCtx = contextForRoot(cwd);
   const phasesDir = planningPaths(cwd).phases;
-  const milestone = getMilestoneInfo(resolveProjectContext(cwd)).value;
+  const milestone = getMilestoneInfo(rootCtx).value;
   const phaseIdConvention = resolvePhaseIdConvention(cwd);
   const milestoneDisplay = phaseIdConvention === 'bracket'
     ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(cwd).project_code)
     : null;
   const milestoneVersion = milestoneDisplay ?? milestone?.version ?? null;
 
-  const directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd));
+  const directoryContext = phaseDirectoryOptions(rootCtx);
   const phases: PhaseProgress[] = [];
   let totalPlans = 0;
   let totalSummaries = 0;
@@ -3572,7 +3573,7 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
     // directly with neither, which is why `query progress` listed 999.*
     // backlog directories as current-milestone phases (#3167).
     const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      cwd,
+      ctx: contextForRoot(cwd),
       phaseIdConvention,
     });
     phaseScope = scope;
@@ -3678,6 +3679,7 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
  * Used by discuss-phase to surface relevant todos before scope-setting.
  */
 function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean): void {
+  const rootCtx = contextForRoot(cwd);
   if (!phase) { error('phase required for todo match-phase'); }
 
   // #4256: root-scoped todos read — see cmdListTodos.
@@ -3717,7 +3719,7 @@ function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean)
   }
 
   // Load phase goal/name from ROADMAP
-  const phaseInfo = getRoadmapPhaseInternal(resolveProjectContext(cwd), phase) as Record<string, unknown> | null;
+  const phaseInfo = getRoadmapPhaseInternal(rootCtx, phase) as Record<string, unknown> | null;
   const phaseName = phaseInfo ? ((phaseInfo['phase_name'] as string) || '') : '';
   const phaseGoal = phaseInfo ? ((phaseInfo['goal'] as string) || '') : '';
   const phaseSection = phaseInfo ? ((phaseInfo['section'] as string) || '') : '';
@@ -3732,7 +3734,7 @@ function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean)
   );
 
   // Find phase directory to get expected file paths
-  const phaseInfoDisk = findPhaseInternal(resolveProjectContext(cwd), phase, undefined, phaseDirectoryOptions(resolveProjectContext(cwd))) as Record<string, unknown> | null;
+  const phaseInfoDisk = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null;
   const phasePlans: string[] = [];
   if (phaseInfoDisk && phaseInfoDisk['found']) {
     try {
@@ -3947,12 +3949,13 @@ function cmdTodoComplete(cwd: string, filename: string | undefined, options: Tod
 }
 
 function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: boolean): void {
+  const rootCtx = contextForRoot(cwd);
   const { phase, name } = options;
   const padded = phase ? normalizePhaseName(phase) : '00';
   const today = realClock.localToday();
 
   // Find phase directory
-  const phaseInfo = phase && type !== 'phase-dir' ? findPhaseInternal(resolveProjectContext(cwd), phase, undefined, phaseDirectoryOptions(resolveProjectContext(cwd))) as Record<string, unknown> | null : null;
+  const phaseInfo = phase && type !== 'phase-dir' ? findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null : null;
   const phaseDir = phaseInfo ? path.join(cwd, phaseInfo['directory'] as string) : null;
 
   if (phase && !phaseDir && type !== 'phase-dir') {
@@ -3984,11 +3987,11 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
       }
       const slug = generateSlugInternal(name);
       // #3287: apply project_code prefix to stay consistent with phase.add/phase.insert
-      const scaffoldConfig = phaseDirectoryOptions(resolveProjectContext(cwd), undefined, '');
+      const scaffoldConfig = phaseDirectoryOptions(rootCtx, undefined, '');
       const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)
         ? fs.readFileSync(roadmapPath, 'utf8') : '';
-      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(resolveProjectContext(cwd), [{
+      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(rootCtx, [{
         id: phase, slug: slug || '',
         directoryId: scaffoldConfig.phaseNaming === 'custom' && isCustomPhaseId(phase) ? phase : padded,
       }], {...scaffoldConfig, roadmap}, false);
@@ -4114,7 +4117,7 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
     // predicate when its heading set is empty, at which point every directory
     // on disk passed, backlog included (#3167).
     const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      cwd,
+      ctx,
       phaseIdConvention,
     });
     phaseScope = scope;

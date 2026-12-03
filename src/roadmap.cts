@@ -9,7 +9,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext, type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryPrefixSrc, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
@@ -498,7 +498,6 @@ function collectAnalyzePhases(
   convention: string | null | undefined,
   directoryContext: PhaseDirectoryContext,
 ): AnalyzePhaseCollection {
-  const cwd = ctx.projectRoot;
   // Extract all phase headings: ## Phase N: Name or ### Phase N: Name
   // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag (literal mirror of OPTIONAL_PHASE_TAG_SOURCE).
   // #612: CAPTURING intro under the bracket convention — group 1 is the
@@ -963,7 +962,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   let scopedTotalSummaries = 0;
   let progressScope: Scope = SCOPE.UNREADABLE;
   try {
-    const { value: progressDirs, scope: scopedResult } = listMilestonePhaseDirs(phasesDir, { cwd });
+    const { value: progressDirs, scope: scopedResult } = listMilestonePhaseDirs(phasesDir, { ctx });
     progressScope = scopedResult;
     for (const dir of progressDirs) {
       const scan = scanPhasePlans(path.join(phasesDir, dir));

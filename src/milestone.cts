@@ -17,7 +17,7 @@ import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
-import { requireProjectContext, type ProjectContext, resolveProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
@@ -862,7 +862,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // --dry-run preview) refuses to act on a non-COMPLETE (non-answer) scope;
   // see the guard built from `milestonePhaseScope` further down.
   const { value: milestonePhaseDirs, scope: milestonePhaseScope } = listMilestonePhaseDirs(phasesDir, {
-    cwd,
+    ctx,
     versionOverride: version,
     phaseIdConvention: phaseConvention,
   });
@@ -1475,7 +1475,7 @@ function archivePhaseDirectories(cwd: string, phasesDir: string, dirs: ReadonlyA
       // enough to act on destructively. On any other scope, treat the version
       // as unavailable so control falls through to the dated-label fallback,
       // same as an unreadable ROADMAP/STATE.
-      const info = getMilestoneInfo(resolveProjectContext(cwd));
+      const info = getMilestoneInfo(contextForRoot(cwd));
       const liveVersion = info.scope === SCOPE.COMPLETE ? (info.value?.version ?? null) : null;
       // Defense in depth (#2288 security): getMilestoneInfo reads STATE.md's
       // `milestone:` field, which is unvalidated file content. Only accept it

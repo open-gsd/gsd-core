@@ -1299,9 +1299,33 @@ describe('project-context CLI: workspace and verb', () => {
       });
     }
 
-    test('getMilestoneInfo with no context stays the documented unreadable answer and does not throw', () => {
-      const result = roadmapParser.getMilestoneInfo();
-      assert.deepEqual(result, { value: null, scope: SCOPE.UNREADABLE });
+    for (const absent of [undefined, null]) {
+      test(`getMilestoneInfo with ${String(absent)} stays the documented unreadable answer and does not throw`, () => {
+        const result = roadmapParser.getMilestoneInfo(absent);
+        assert.deepEqual(result, { value: null, scope: SCOPE.UNREADABLE });
+      });
+    }
+
+    test('getMilestoneInfo accepts a resolved context (positive control)', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      const result = roadmapParser.getMilestoneInfo(stubProjectContext(dir));
+      assert.equal(typeof result.scope, 'string');
+    });
+
+    test('listMilestonePhaseDirs rejects a string ctx option with a TypeError naming the function', (t) => {
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      assert.throws(
+        () => phaseLocator.listMilestonePhaseDirs(path.join(dir, '.planning', 'phases'), { ctx: dir }),
+        (err) => err instanceof TypeError && err.message.includes('listMilestonePhaseDirs'),
+      );
+    });
+
+    test('listMilestonePhaseDirs with a resolved context scopes the read (positive control)', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      const result = phaseLocator.listMilestonePhaseDirs(path.join(dir, '.planning', 'phases'), { ctx: stubProjectContext(dir) });
+      assert.deepEqual(result.value, []);
     });
   });
 }

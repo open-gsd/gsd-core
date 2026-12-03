@@ -36,7 +36,7 @@ import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapModule = require('./roadmap.cjs');
-import { resolveProjectContext } from './project-context.cjs';
+import { contextForRoot } from './project-context.cjs';
 const { getRoadmapPhaseWithFallback } = roadmapModule;
 
 /**
@@ -89,9 +89,10 @@ export function unresolvableProbeVerdict(readError: string): UnreadableVerdict {
  * is a locator that failed while looking (a gate must not read that as "no phase").
  */
 export function resolvePhaseDir(projectDir: string, phase: string): Evidence<string> {
+  const rootCtx = contextForRoot(projectDir);
   let result: ReturnType<typeof findPhaseInternal> | string;
   try {
-    result = findPhaseInternal(resolveProjectContext(projectDir), phase, undefined, phaseDirectoryOptions(resolveProjectContext(projectDir)));
+    result = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   } catch (err) {
     return evidenceFromError<string>(err, `phase ${phase}`);
   }
@@ -124,9 +125,9 @@ export function resolvePhaseDirByToken(
   cwd: string,
   phasesDir: string,
   phaseArg: string,
-  directoryContext: PhaseDirectoryContext = phaseDirectoryOptions(resolveProjectContext(cwd)),
+  directoryContext: PhaseDirectoryContext = phaseDirectoryOptions(contextForRoot(cwd)),
 ): string | null {
-  const lookup = resolvePhaseDirectoryLookup(resolveProjectContext(cwd), phaseArg, undefined, directoryContext);
+  const lookup = resolvePhaseDirectoryLookup(contextForRoot(cwd), phaseArg, undefined, directoryContext);
   const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
   const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.
@@ -177,7 +178,7 @@ export interface RoadmapPhaseLookup {
 export function lookupRoadmapPhase(projectDir: string, phase: string): RoadmapPhaseLookup {
   let section: string | null;
   try {
-    section = getRoadmapPhaseWithFallback(resolveProjectContext(projectDir), phase);
+    section = getRoadmapPhaseWithFallback(contextForRoot(projectDir), phase);
   } catch (err) {
     const failure = evidenceFromError<string>(err, 'ROADMAP.md');
     if (failure.kind === 'unreadable') {

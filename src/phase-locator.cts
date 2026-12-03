@@ -73,7 +73,7 @@ import phaseIdDisplayModule = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { type ProjectContext, requireProjectContext, resolveProjectContext } from './project-context.cjs';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -450,7 +450,6 @@ type PhaseDirectoryWrite = {id: string; slug: string; directoryId?: string; reco
 /** Preflight the complete write set, then create directories and identity records. */
 function createPhaseDirectories<T extends PhaseDirectoryWrite>(ctx: ProjectContext, entries: T[], context: PhaseDirectoryContext, gitkeep = true) {
   requireProjectContext(ctx, 'createPhaseDirectories');
-  const cwd = ctx.projectRoot;
   const phasesRoot = path.resolve(planningDir(ctx), 'phases');
   let prepared: (T & {dirName: string; dirPath: string; recordIdentity: boolean})[];
   try {
@@ -769,7 +768,7 @@ function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: str
 function listMilestonePhaseDirs(
   phasesDir: string,
   opts: {
-    cwd?: string;
+    ctx?: ProjectContext;
     ws?: string | null;
     versionOverride?: string | null;
     phaseIdConvention?: string | null;
@@ -785,17 +784,19 @@ function listMilestonePhaseDirs(
   // from different scoped sets (ADR-3180 §7.6 rule 3 violation). That is what
   // made `--ws <name> progress` read `phase_scope: "unreadable"` and withhold
   // `percent` once `workstream create` migrated the root ROADMAP away.
-  const { cwd, ws, versionOverride = null, phaseIdConvention = null } = opts;
+  const { ctx, ws, versionOverride = null, phaseIdConvention = null } = opts;
+  // The scoping root is the resolved context; an absent one stays the unscoped read, a present non-context fails loud.
+  if (ctx !== undefined) requireProjectContext(ctx, 'listMilestonePhaseDirs');
 
-  // Without a cwd there is nothing to scope AGAINST — the caller asked for an
+  // Without a context there is nothing to scope AGAINST — the caller asked for an
   // unscoped read, which is a real answer (mirrors extractCurrentMilestoneScoped's
   // row 1). Sentinels are still refused: they are never milestone phases.
   let directoryContext: PhaseDirectoryContext | undefined;
   let inWindow: (dirName: string) => boolean = () => true;
   let scope: Scope = SCOPE.COMPLETE;
-  if (cwd) {
-    directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd), undefined, undefined, ws);
-    const filter = getMilestonePhaseFilter(resolveProjectContext(cwd), versionOverride, phaseIdConvention, ws, directoryContext);
+  if (ctx) {
+    directoryContext = phaseDirectoryOptions(ctx, undefined, undefined, ws);
+    const filter = getMilestonePhaseFilter(ctx, versionOverride, phaseIdConvention, ws, directoryContext);
     inWindow = filter;
     scope = filter.scope;
   }

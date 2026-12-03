@@ -2843,7 +2843,7 @@ describe('roadmap upgrade --convention bracket', () => {
       });
       try {
         const { computeMigrationPlan: computePlanDirect } = require('../gsd-core/bin/lib/roadmap-upgrade.cjs');
-        const plan = computePlanDirect(cwd, { convention: 'bracket' });
+        const plan = computePlanDirect(stubProjectContext(cwd), { convention: 'bracket' });
         assert.deepEqual(
           plan.phases.map(({ oldDir, newDir }) => ({ oldDir, newDir })).sort((a, b) => a.oldDir.localeCompare(b.oldDir)),
           [

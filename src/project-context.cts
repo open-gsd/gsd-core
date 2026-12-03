@@ -916,6 +916,16 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
 }
 
 /**
+ * #6932 (2c-3 program of #6898): the ProjectContext whose `projectRoot` is exactly `root`, with no walk up to an
+ * ancestor `.planning` and no main-checkout fallback. A caller in a subsystem that has not converted yet still holds
+ * a string root that the old code used verbatim; this hands it to a converted function without changing which
+ * directory is read. Transitional: each later tranche passes its own `ctx` instead, and #6898 deletes this.
+ */
+export function contextForRoot(root: string): ProjectContext {
+  return resolveProjectContext(root, { explicit: root });
+}
+
+/**
  * Transitional cwd for SKIP_ROOT_RESOLUTION commands and the workstream
  * resolution input (Phase 2 deletes this as it migrates skip commands to named
  * fields). Equivalent to the retired `resolveMainWorktreeCwd` remap for

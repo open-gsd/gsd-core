@@ -2046,7 +2046,7 @@ test('undefinedCwdDoesNotThrow', () => {
   // calling getMilestoneInfo, but getMilestoneInfo itself must survive being
   // called with cwd === undefined directly (#2245).
   let result;
-  assert.doesNotThrow(() => { result = getMilestoneInfo(stubProjectContext(undefined)); });
+  assert.doesNotThrow(() => { result = getMilestoneInfo(undefined); });
   assert.ok(result && typeof result === 'object' && 'scope' in result && 'value' in result);
   assert.ok(Object.values(SCOPE).includes(result.scope));
 });
@@ -2120,7 +2120,8 @@ test('getMilestoneInfoNeverThrowsAcrossEveryInputClass', (t) => {
 
   for (const build of inputClasses) {
     const cwd = build();
-    assert.doesNotThrow(() => getMilestoneInfo(stubProjectContext(cwd)), `getMilestoneInfo threw for input class producing cwd=${cwd}`);
+    // An absent root (undefined) is one of the input classes: it is passed as absent, not wrapped in a context.
+    assert.doesNotThrow(() => getMilestoneInfo(cwd === undefined ? undefined : stubProjectContext(cwd)), `getMilestoneInfo threw for input class producing cwd=${cwd}`);
   }
 });
 

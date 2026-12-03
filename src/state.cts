@@ -93,7 +93,7 @@ function phaseDisplayFor(cwd: string, phaseNumber: string | number): string {
     error('phase_id_convention is "bracket" but project_code is missing in .planning/config.json');
   }
 
-  const info = getMilestoneInfo(resolveProjectContext(cwd));
+  const info = getMilestoneInfo(contextForRoot(cwd));
   const version = info.value?.version ?? '';
   const display = renderBracketPhaseDisplay(version, phaseNumber, project);
   if (display === null) {
@@ -136,7 +136,7 @@ import stateMdSchemaMod = require('./state-md-schema.cjs');
 
 // #2573 D5: used to pin `git rev-parse` to the project's own repo. Imports only
 // node builtins, so it introduces no cycle on this path.
-import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 // #3311: advisory (phase, session) claim over the single Current Position slot.
 // Imports only node builtins + planning-workspace + active-workstream-store, so
 // it introduces no cycle on this path.
@@ -1212,6 +1212,7 @@ function unsummarizedPlansForPositionPhase(
   cwd: string,
   positionPhase: string,
 ): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
+  const rootCtx = contextForRoot(cwd);
   const phasesDir = planningPaths(cwd).phases;
   // #3185 (ADR-3180 Decision 1): "which phase directories exist" is owned by
   // listMilestonePhaseDirs — no hand-rolled readdirSync here. The owner
@@ -1224,12 +1225,12 @@ function unsummarizedPlansForPositionPhase(
   // as a real answer. This is a lookup of ONE phase token STATE.md names, not
   // a milestone enumeration, so the unscoped retry is in-contract.
   const convention = resolvePhaseIdConvention(cwd);
-  const lookup = resolvePhaseDirectoryLookup(resolveProjectContext(cwd), positionPhase);
-  const windowed = listMilestonePhaseDirs(phasesDir, { cwd, phaseIdConvention: convention });
+  const lookup = resolvePhaseDirectoryLookup(rootCtx, positionPhase);
+  const windowed = listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd), phaseIdConvention: convention });
   const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
   // Canonical phase-token → directory matching (phase-id owner, #2562): both
   // sides of the comparison derived by the same function, never a local regex.
-  const directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd));
+  const directoryContext = phaseDirectoryOptions(rootCtx);
   const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
   if (matches.length > 0) return scanOutstanding(phasesDir, matches[0]);
   const unscoped = listMilestonePhaseDirs(phasesDir);
@@ -1722,7 +1723,7 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
     // disk versus a decoy directory outside the milestone window that must
     // not be swept in by a pass-all degrade.
     const { value: phaseDirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      cwd,
+      ctx,
       phaseIdConvention: cwd ? resolvePhaseIdConvention(cwd) : null,
     });
     phaseScope = scope;
@@ -3024,7 +3025,7 @@ function cmdStateSnapshot(cwd: string, raw: boolean): void {
   // so it is scopeable exactly like Stopped At under ## Session. Fall back to
   // full-body search only when no ## Current Position section exists, so files
   // with no section heading keep their current behaviour.
-  const directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd));
+  const directoryContext = phaseDirectoryOptions(contextForRoot(cwd));
   const resolvedPhase = resolveStatePhase(fm, body, resolvePhaseIdConvention(cwd), directoryContext);
   const currentPhase = resolvedPhase.phase;
   const currentPhaseName = resolvedPhase.name;
@@ -3364,7 +3365,7 @@ function scanStatePhaseDirs(
   let roadmapScope: string | null = null;
   let roadmapRaw: string | null = null;
   let retiredPhaseNums = new Set<string>();
-  let directoryContext = phaseDirectoryOptions(resolveProjectContext(cwd), undefined, '');
+  let directoryContext = phaseDirectoryOptions(contextForRoot(cwd), undefined, '');
   try {
     const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
     roadmapRaw = platformReadSync(roadmapPath);
@@ -3383,7 +3384,7 @@ function scanStatePhaseDirs(
   // instead of a hand-rolled readdirSync + isDirInMilestone filter
   // (which also never excluded sentinels, unlike the owner).
   const { value: allMatchingDirs, scope: phaseDirScope } = listMilestonePhaseDirs(phasesDir, {
-    cwd,
+    ctx: contextForRoot(cwd),
     versionOverride: storedMilestone ?? null,
     phaseIdConvention: phaseConvention,
   });
@@ -3475,6 +3476,7 @@ function buildStateFrontmatter(
   // counters on a sectioned ROADMAP without the unbound warning.
   milestoneExplicitlyNull?: boolean,
 ): Record<string, unknown> {
+  const rootCtx = cwd ? contextForRoot(cwd) : undefined;
   // #2956: scope `Phase` extraction to ## Current Position (mirrors the read
   // path in cmdStateSnapshot and the Stopped At / Paused At ## Session scoping
   // below). Phase canonically lives in ## Current Position (templates/state.md);
@@ -3485,7 +3487,7 @@ function buildStateFrontmatter(
   const prosePhase = parseProsePhaseField(
     stateExtractField(currentPositionScope, 'Phase'),
     cwd ? resolvePhaseIdConvention(cwd) : null,
-    cwd ? phaseDirectoryOptions(resolveProjectContext(cwd)) : undefined,
+    rootCtx ? phaseDirectoryOptions(rootCtx) : undefined,
   );
   const currentPhase = stateExtractField(bodyContent, 'Current Phase') ?? prosePhase.phase;
   const currentPhaseName = stateExtractField(bodyContent, 'Current Phase Name') ?? prosePhase.name;
@@ -3544,7 +3546,7 @@ function buildStateFrontmatter(
     // (src/milestone.cts), which demands COMPLETE only because it uses the
     // value as a filesystem path component and a TRUNCATED version is not
     // safe to use there.
-    const info = getMilestoneInfo(resolveProjectContext(cwd));
+    const info = getMilestoneInfo(rootCtx);
     assertedMilestoneVersion = info.value ? info.value.version : null;
     if ((info.scope === SCOPE.COMPLETE || info.scope === SCOPE.TRUNCATED) && info.value) {
       milestone = info.value.version;
@@ -5174,7 +5176,7 @@ function syncAndPreserveStateMd(
     statePath,
     options,
     cwd ? resolvePhaseIdConvention(cwd) : null,
-    cwd ? phaseDirectoryOptions(resolveProjectContext(cwd)) : undefined,
+    cwd ? phaseDirectoryOptions(contextForRoot(cwd)) : undefined,
   );
 }
 
@@ -6298,7 +6300,8 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
  * phase locator's own rule, so this agrees with `init` and `phase-plan-index`.
  */
 function firstPlanToRun(cwd: string, phaseNumber: string | number): number | null {
-  const located = phaseLocatorMod.findPhaseInternal(resolveProjectContext(cwd), String(phaseNumber), undefined, phaseDirectoryOptions(resolveProjectContext(cwd)));
+  const rootCtx = contextForRoot(cwd);
+  const located = phaseLocatorMod.findPhaseInternal(rootCtx, String(phaseNumber), undefined, phaseDirectoryOptions(rootCtx));
   if (!located || !located.found) return null;
   const { plans, incomplete_plans: incomplete } = located;
   if (incomplete.length === 0 || incomplete.length === plans.length) return null;
@@ -7366,7 +7369,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // compose it with this scan, rather than restoring the retired direct
   // parser dependency. Legacy retains this scan's prior pass-all behavior.
   const syncMilestonePhaseDirs = syncConvention === 'bracket'
-    ? new Set(listMilestonePhaseDirs(phasesDir, { cwd, phaseIdConvention: syncConvention }).value)
+    ? new Set(listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention: syncConvention }).value)
     : null;
 
   // Scan all phases
@@ -7502,7 +7505,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     // way — there is no silent-inherit exposure to close at this site, only
     // at sites (milestone.cts, cmdStateUpdateProgress above) that also
     // consume `.value`.
-    const syncScope: Scope = listMilestonePhaseDirs(phasesDir, { cwd, versionOverride: versionStr }).scope;
+    const syncScope: Scope = listMilestonePhaseDirs(phasesDir, { ctx, versionOverride: versionStr }).scope;
     if (syncScope !== SCOPE.COMPLETE) {
       // #6271: the same cause-and-fix as `update-progress`, from the one describer.
       const syncHint = syncScope === SCOPE.UNSCOPED ? describeUnscopedMilestone(ctx) : '';

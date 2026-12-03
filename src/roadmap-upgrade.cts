@@ -1227,7 +1227,6 @@ function computeBracketCrossRefs(
 }
 
 function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
-  const cwd = ctx.projectRoot;
   const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
   const configPath = path.join(pDir, 'config.json');
@@ -2036,7 +2035,6 @@ function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
  */
 function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unknown> = {}): MigrationPlan {
   requireProjectContext(ctx, 'computeMigrationPlan');
-  const cwd = ctx.projectRoot;
   if (options['convention'] === 'bracket') return computeBracketPlan(ctx);
   const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');

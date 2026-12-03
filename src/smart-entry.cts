@@ -353,7 +353,6 @@ function phaseTokenFromState(raw: string | null, context?: PhaseDirectoryContext
  * newer phase tree cannot skew routing. Returns true only on a clear positive signal.
  */
 function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null): boolean {
-  const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningPaths(ctx).phases);
   // #4304: both the directory admission scan and the later selector must read
   // the same current-checkout grammar. Bracket is the only opt-in widening.

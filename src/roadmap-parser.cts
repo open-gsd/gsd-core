@@ -818,7 +818,6 @@ function echoStateMilestone(value: string): string {
  */
 function describeUnscopedMilestone(ctx: ProjectContext, ws?: string | null): string {
   requireProjectContext(ctx, 'describeUnscopedMilestone');
-  const cwd = ctx.projectRoot;
   let content: string | null = null;
   let stateRaw: string | null = null;
   try {
@@ -2670,9 +2669,10 @@ function scoped(value: MilestoneInfo | null, scope: Scope): { value: MilestoneIn
 }
 
 function getMilestoneInfo(ctx?: ProjectContext): { value: MilestoneInfo | null; scope: Scope } {
-  // An absent context stays the documented UNREADABLE answer (this function never throws for a missing root);
-  // a present value must be a resolved context, so a hand-built string fails loud at the boundary.
-  if (ctx !== undefined) requireProjectContext(ctx, 'getMilestoneInfo');
+  // An absent context (undefined or null, as before for a falsy root) stays the documented UNREADABLE answer, so this
+  // function still never throws for a missing root; a present value must be a resolved context, so a hand-built string
+  // fails loud at the boundary, as every converted verb does.
+  if (ctx != null) requireProjectContext(ctx, 'getMilestoneInfo');
   const cwd = ctx?.projectRoot;
   // Declared here but RESOLVED INSIDE the try, so the catch can name the file without
   // moving planningDir() out of the protected region. planningDir throws a plain Error

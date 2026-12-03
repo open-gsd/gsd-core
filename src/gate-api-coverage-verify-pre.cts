@@ -48,7 +48,7 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { resolveProjectContext } from './project-context.cjs';
+import { contextForRoot } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 
 /**
@@ -120,7 +120,7 @@ export function readPhaseScope(projectDir: string, phaseDir: string, phaseNumber
   // is non-fatal; a roadmap that exists but cannot be read is a real failure.
   if (phaseNumber) {
     try {
-      const section = getRoadmapPhaseWithFallback(resolveProjectContext(projectDir), phaseNumber);
+      const section = getRoadmapPhaseWithFallback(contextForRoot(projectDir), phaseNumber);
       if (section) return { text: section, readError: null };
     } catch (err) {
       // An absent roadmap/section is "not there yet"; any other failure is a real read failure.
@@ -188,7 +188,7 @@ export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: 
   let resolvedDir: string | null = null;
   let phaseNumber = '';
   if (token) {
-    const found = findPhaseInternal(resolveProjectContext(projectDir), token, undefined, phaseDirectoryOptions(resolveProjectContext(projectDir)));
+    const found = findPhaseInternal(contextForRoot(projectDir), token, undefined, phaseDirectoryOptions(contextForRoot(projectDir)));
     if (found && found.directory) {
       // findPhaseInternal's `directory` is relative to the project root; anchor it to `projectDir`
       // (not the process cwd) so the gate reads the same files in-process as it does from the CLI.
