@@ -15,6 +15,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { cleanup } = require('./helpers.cjs');
+// Every property below runs under the shared seed and run count (GSD_FC_SEED overrides the seed).
+const fc = require('./helpers/fast-check-setup.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
 const PROJECT_SKILLS = require('../scripts/static-checks/text-contracts/lib/project-skills-discovery.cjs');
 
@@ -1343,7 +1345,6 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     withLockVersion('node_modules/re2js', '2.8.7-rc.1'), 'dependency-advisory-floors', /locked at 2\.8\.7-rc\.1, below the patched 2\.8\.7/);
 
   test('compareSemver orders any two numeric versions as a tuple comparison (property)', () => {
-    const fc = require('fast-check');
     const { compareSemver } = require('../scripts/static-checks/text-contracts/dependency-advisory-floors.cjs');
     const version = fc.tuple(fc.nat(1000), fc.nat(1000), fc.nat(1000));
     fc.assert(fc.property(version, version, (a, b) => {
@@ -1685,6 +1686,8 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
   function fixture(t, text, reviewMd = PLAN_CALL) {
     const root = tempDir(t, 'gsd-6713-');
     write(root, 'gsd-core/workflows/review.md', reviewMd);
+    write(root, 'agents/gsd-x.md', '# x\n');
+    write(root, 'capabilities/x/x.md', '# x\n');
     write(root, 'commands/gsd/review.md', '# review\n');
     write(root, 'skills/gsd-review/SKILL.md', '# review\n');
     write(root, 'pi/package-skills/gsd-review/SKILL.md', '# review\n');
@@ -1696,7 +1699,7 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
 
   for (const [title, text, violations] of [
     ['a fenced call with continuation lines', '```bash\ngsd_run query review-lane plan \\\n  --selected "$S" --json \\\n  > out.json | grep --zz\n```\n', ['review-lane.plan passes undeclared --json']],
-    ['CRLF continuation lines', '```bash\r\ngsd_run query review-lane plan \\\r\n  --json \\\r\n  > out.json\r\n```\r\n', ['review-lane.plan passes undeclared --json']],
+    ['continuation lines in a CRLF file (the harness reads every file as LF)', '```bash\r\ngsd_run query review-lane plan \\\r\n  --json \\\r\n  > out.json\r\n```\r\n', ['review-lane.plan passes undeclared --json']],
     ['the dotted review-lane.plan spelling', 'Run `gsd_run query review-lane.plan --selected codex --json`.\n', ['review-lane.plan passes undeclared --json']],
     ['a quoted flag token', '```bash\ngsd_run review-lane plan "--json" \'--zz-quoted\'\n```\n', ['review-lane.plan passes undeclared --json', 'review-lane.plan passes undeclared --zz-quoted']],
     ['a flag inside a ${VAR:+...} expansion', '```bash\ngsd_run query review-lane invoke --slug s ${A:+--zz-agent} ${A:+"$A"}\n```\n', ['review-lane.invoke passes undeclared --zz-agent']],
@@ -1705,6 +1708,8 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
     ['a declared flag in the --flag=value form', '`gsd_run review-lane plan --selected=codex`\n', ['review-lane.plan passes undeclared --selected=']],
     ['a flag before the explicit-from-argv passthrough marker', '`gsd_run review-lane explicit-from-argv --zz-own -- --codex`\n', ['review-lane.explicit-from-argv passes undeclared --zz-own']],
     ['a review-lane sub the registry does not declare', '`gsd_run review-lane zz-sub --selected codex`\n', ['review-lane.zz-sub is not declared in CLI_SURFACE']],
+    ['a flag after a quoted value that holds a flag-like word', '`gsd_run review-lane invoke --slug s --prompt-file "a --zz-b" --zz-c`\n', ['review-lane.invoke passes undeclared --zz-c']],
+    ['a call in a double-backtick span', 'Run ``gsd_run review-lane plan --json`` once.\n', ['review-lane.plan passes undeclared --json']],
   ]) {
     test(`finds: ${title}`, (t) => {
       assert.deepEqual(run(fixture(t, text)), [finding(FIXTURE, violations)]);
@@ -1717,6 +1722,11 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
     ['candidate flags after the passthrough marker, tab-separated', '```bash\ngsd_run review-lane explicit-from-argv\t--\t--codex --zz-candidate\n```\n'],
     ['the reviewer flags outside a $(gsd_run review-lane flags) substitution', '```bash\nfor F in $(gsd_run review-lane flags) --all --text; do :; done\n```\n'],
     ['a span that a blank line ends before the flag', '`gsd_run review-lane plan\n\n--zz-next-paragraph`\n'],
+    ['a <verb> placeholder where the sub goes', '`gsd_run review-lane <verb> --zz-any`\n'],
+    ['prose outside a code span that names the command', 'Every gsd_run review-lane calls --zz-prose the registry.\n'],
+    ['a quoted value that holds a flag-like word', '`gsd_run review-lane invoke --slug s --prompt-file "a --zz-b"`\n'],
+    ['two neighbouring spans that only read as one call together', 'Prefix `gsd_run` and run `review-lane plan --json` later.\n'],
+    ['a commented-out command in a fenced block', '```bash\n# gsd_run review-lane plan --json\n```\n'],
   ]) {
     test(`passes: ${title}`, (t) => {
       assert.deepEqual(run(fixture(t, text)), []);
@@ -1725,7 +1735,45 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
 
   test('review.md without a plan call is a finding, so a scan that matches nothing cannot pass', (t) => {
     assert.deepEqual(run(fixture(t, '# none\n', '# review\n')),
-      [finding('gsd-core/workflows/review.md', ['no review-lane plan call found in review.md'])]);
+      [finding('gsd-core/workflows/review.md', ['no fenced review-lane plan command found in review.md'])]);
+  });
+
+  test('review.md whose plan call is only an inline span is a finding: the presence check wants the fenced command', (t) => {
+    assert.deepEqual(run(fixture(t, '# none\n', 'Run `gsd_run query review-lane plan --selected codex` first.\n')),
+      [finding('gsd-core/workflows/review.md', ['no fenced review-lane plan command found in review.md'])]);
+  });
+
+  test('review.md whose fenced plan command is commented out is a finding', (t) => {
+    assert.deepEqual(run(fixture(t, '# none\n', '```bash\n# gsd_run query review-lane plan --selected codex\n```\n')),
+      [finding('gsd-core/workflows/review.md', ['no fenced review-lane plan command found in review.md'])]);
+  });
+
+  test('agents/ and capabilities/ are scanned too', (t) => {
+    const root = fixture(t, '# none\n');
+    write(root, 'agents/gsd-x.md', '`gsd_run review-lane plan --zz-agent-flag`\n');
+    write(root, 'capabilities/x/x.md', '`gsd_run review-lane plan --zz-capability-flag`\n');
+    assert.deepEqual(run(root).map((f) => f.file).sort(), ['agents/gsd-x.md', 'capabilities/x/x.md']);
+  });
+
+  test('callViolations follows dispatch: every spaced flag kind, eq-flags, rejected globals and rejected short flags', () => {
+    const { callViolations } = require('../scripts/static-checks/text-contracts/review-lane-declared-flags.cjs');
+    const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+    const spec = { positionals: 2, valueFlags: ['v', 'eq'], booleanFlags: ['b'], listFlags: ['tags'], multiwordFlags: ['msg'],
+      optionalValueFlags: ['opt'], eqFlags: ['eq'], rejectedGlobalFlags: ['raw'], rejectShortFlags: true };
+    // The stub is a spec dispatch itself accepts (an eq-flag must also be a value flag).
+    assert.doesNotThrow(() => parseNamedArgs(['a', 'b'], spec));
+    const surface = {
+      CLI_SURFACE: { 'review-lane.zz': spec },
+      GLOBAL_FLAGS: { valueFlags: ['cwd'], booleanFlags: ['raw'], eqFlags: [], helpTokens: ['-h', '--help'] },
+    };
+    const call = (tokens) => callViolations({ sub: 'zz', tokens }, surface);
+    assert.deepEqual(call(['--v', 'x', '--b', '--tags', 'a', '--msg', 'b', '--opt', '--eq=1', '--cwd', '.', '-h', '-1']), []);
+    assert.deepEqual(call(['--raw', '-v', '--v=1', '--zz']), [
+      'review-lane.zz passes undeclared --raw',
+      'review-lane.zz passes short flag -v, which it rejects',
+      'review-lane.zz passes undeclared --v=',
+      'review-lane.zz passes undeclared --zz',
+    ]);
   });
 
   test('review.md absent from the tree is a finding, not a clean pass', (t) => {
@@ -1735,9 +1783,9 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
   });
 
   test('a call is clean exactly when every flag it passes is declared, whatever its spacing, quoting and continuations (property)', (t) => {
-    const fc = require('fast-check');
     const declared = ['selected', 'run-dir', 'repo-root', 'raw', 'cwd'];
     const flag = fc.oneof(fc.constantFrom(...declared), fc.constantFrom('json', 'zz-a', 'zz-b'));
+    // A CRLF continuation reaches the scanner as LF: the harness normalises every file it loads.
     const sep = fc.constantFrom(' ', '\t', '  ', ' \\\n  ', ' \\\r\n\t');
     const quote = fc.constantFrom('', '"', "'");
     const arg = fc.record({ flag, quote, sep, value: fc.constantFrom('', ' "$V"', ' C:\\Program\\ Files') });
@@ -1746,6 +1794,6 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
       const findings = run(fixture(t, `\`\`\`bash\ngsd_run query review-lane plan${call}\n\`\`\`\n`));
       const undeclared = args.filter((a) => !declared.includes(a.flag)).map((a) => `review-lane.plan passes undeclared --${a.flag}`);
       assert.deepEqual(findings, undeclared.length === 0 ? [] : [finding(FIXTURE, undeclared)]);
-    }), { numRuns: 60, seed: 6713 });
+    }));
   });
 });
