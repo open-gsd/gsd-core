@@ -114,6 +114,17 @@ test('resolveExternalJobSettings reads nested config values (config key now func
     assert.strictEqual(s.artifactDir, 'Artifacts/hpc', 'artifact_dir from config');
 });
 
+test('resolveExternalJobSettings loads the project config file itself when no config is passed (the production path of submit and poll)', (t) => {
+    // Production callers pass only `cwd`; the adapter loads the config through the config loader. A load that threw would
+    // be swallowed into `{}` and the registry default would win, so a configured value is the discriminator.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-slurm-config-'));
+    t.after(() => cleanup(dir));
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ external_job: { artifact_dir: 'Artifacts/hpc' } }));
+    const s = resolveExternalJobSettings({ cwd: dir, env: {}, registry: fakeRegistry() });
+    assert.strictEqual(s.artifactDir, 'Artifacts/hpc', 'artifact_dir read from .planning/config.json, not the registry default');
+});
+
 test('resolveExternalJobSettings: env override beats config (precedence env > config > default)', () => {
     const config = { external_job: { submit_timeout_ms: 45000, poll_timeout_ms: 9000 } };
     const env = {
