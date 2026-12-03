@@ -1604,7 +1604,7 @@ describe('#6542: state prune --keep-recent validation', () => {
     });
   }
 
-  test('a refused --keep-recent value is echoed up to 64 characters, then … and its length', () => {
+  test('a refused --keep-recent value is echoed up to 64 UTF-16 code units, then … and its length', () => {
     const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', '9'.repeat(5000)], tmpDir);
     assert.strictEqual(result.exitCode, 1);
     const { reason, message } = JSON.parse(result.error);
@@ -1620,11 +1620,22 @@ describe('#6542: state prune --keep-recent validation', () => {
     assert.ok(message.includes(`(got "${'x'.repeat(63)}"… (75 characters))`), message);
   });
 
-  test('a refused --keep-recent value of exactly 64 characters is echoed whole (control)', () => {
-    const value = 'a'.repeat(64);
-    const { message } = JSON.parse(runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir).error);
-    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${value}")`);
+  test('the echo keeps a surrogate pair that ends exactly at the 64-unit bound whole', () => {
+    const value = 'x'.repeat(62) + '\u{1F600}' + 'x'.repeat(10);
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { message } = JSON.parse(result.error);
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${'x'.repeat(62)}\u{1F600}"… (74 characters))`);
   });
+
+  for (const [length, control] of [[63, true], [64, true], [65, false]]) {
+    test(`a refused --keep-recent value of ${length} code units is ${length <= 64 ? 'echoed whole' : 'cut at 64'}${control ? ' (control)' : ''}`, () => {
+      const value = 'a'.repeat(length);
+      const { message } = JSON.parse(runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir).error);
+      const echo = length <= 64 ? `"${value}"` : `"${'a'.repeat(64)}"… (${length} characters)`;
+      assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got ${echo})`);
+    });
+  }
 
   for (const value of ['-2', 'abc', '2abc', '1.5', '']) {
     test(`--keep-recent ${JSON.stringify(value)} leaves an existing STATE-ARCHIVE.md byte-identical`, () => {
@@ -1756,7 +1767,8 @@ describe('#6542: state prune --keep-recent validation', () => {
 
   test('property: the CLI accepts --keep-recent exactly when the rule and parseKeepRecent do, and reports that number', () => {
     const value = fc.oneof(
-      fc.string({ maxLength: 24 }),
+      // A leading '-' is left to the fixed rows: `-h` and `--help` are the global help flags wherever they appear.
+      fc.string({ maxLength: 24 }).filter((s) => !s.startsWith('-')),
       fc.stringMatching(/^[0-9]{1,17}$/),
       fc.bigInt({ min: 0n, max: 2n ** 53n + 2n }).map(String),
       fc.constantFrom('-0', '+3', ' 3', '3 ', '1e2', '0x10', '1.5', '\u0663', '9007199254740991', '9007199254740992'),
@@ -1780,7 +1792,7 @@ describe('#6542: state prune --keep-recent validation', () => {
       } else {
         assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'a cutoff <= 0 returns early');
       }
-    }), { numRuns: 100 });
+    }), { numRuns: 100 }); // half the shared 200: each run spawns the CLI
   });
 
   test('property: parseKeepRecent returns a whole number >= 0 as itself, with or without leading zeros, and refuses every other number', () => {
