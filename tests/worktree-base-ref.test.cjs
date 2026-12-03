@@ -34,9 +34,15 @@ const {
   findWorktreeCreateHook,
   evaluateWorktreeBaseDegrade,
   classifyGitHead,
-  cmdWorktreeBaseCheck,
-  cmdWorktreeSetBaseRef,
+  cmdWorktreeBaseCheck: cmdWorktreeBaseCheckWithContext,
+  cmdWorktreeSetBaseRef: cmdWorktreeSetBaseRefWithContext,
 } = require(MODULE_PATH);
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+// #6878: the two verbs take a ProjectContext; these suites drive them with a directory (a fake `/repo` or a
+// temp dir) plus injected git/settings deps, so a stub context names that directory as every root.
+const cmdWorktreeBaseCheck = (dir, args, deps) => cmdWorktreeBaseCheckWithContext(stubProjectContext(dir), args, deps);
+const cmdWorktreeSetBaseRef = (dir, args, deps) => cmdWorktreeSetBaseRefWithContext(stubProjectContext(dir), args, deps);
 
 // ─── shortSha ────────────────────────────────────────────────────────────────
 
