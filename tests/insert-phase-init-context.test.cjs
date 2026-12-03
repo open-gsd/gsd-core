@@ -18,23 +18,23 @@ const { stampArgsTerminator } = require('../gsd-core/bin/lib/args-terminator.cjs
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'insert-phase.md');
 
-function stepFence(step) {
+function stepFence(step, nth = 0) {
   const text = fs.readFileSync(WORKFLOW, 'utf-8');
   const open = text.indexOf(`<step name="${step}">`);
   const close = text.indexOf('</step>', open);
   assert.ok(open !== -1 && close > open, `insert-phase.md must have a ${step} step`);
   const lines = splitLines(text.slice(open, close));
-  const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1);
+  const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)[nth];
   assert.ok(hit, 'the step carries a bash fence');
   return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
 }
 
 /** Run one step's fence with `args` as the typed $ARGUMENTS; returns the argv `verb` received. */
-function verbArgv(step, verb, args) {
+function verbArgv(step, verb, args, nth = 0) {
   const dir = createTempDir('gsd-5961-');
   try {
     const log = path.join(dir, 'argv.log');
-    const fence = stepFence(step).replace('$ARGUMENTS', () => args);
+    const fence = stepFence(step, nth).replace('$ARGUMENTS', () => args);
     const script = [
       `gsd_run() { if [ "$1" = query ] && [ "$2" = ${verb} ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; fi; echo '{"roadmap_exists":true}'; }`,
       fence,
@@ -69,6 +69,15 @@ function runInit(args) {
 
 const phaseOpArgv = (args) => verbArgv('init_context', 'init.phase-op', args);
 const insertArgv = (args) => verbArgv('insert_phase', 'phase.insert', args);
+
+describe('#5583: the update_project_state fences read --ws the same way as the other two', () => {
+  test('--ws=name, a tab and a space after --ws each reach the state verbs as --ws=name', () => {
+    for (const ws of ['--ws=foo', '--ws\tfoo', '--ws foo']) {
+      assert.equal(verbArgv('update_project_state', 'state.patch', `--insert 15.2 Fix it ${ws}`, 0)[0], '--ws=foo', ws);
+      assert.equal(verbArgv('update_project_state', 'state.add-roadmap-evolution', `--insert 15.2 Fix it ${ws}`, 1)[0], '--ws=foo', ws);
+    }
+  });
+});
 
 describe('#5961: insert-phase init_context passes the typed after-phase to init.phase-op', () => {
   test('an integer after-phase reaches init.phase-op, not an empty string', () => {
