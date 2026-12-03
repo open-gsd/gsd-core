@@ -1696,7 +1696,10 @@ describe('#6542: state prune --keep-recent validation', () => {
   for (const bad of [-1, 1.5, NaN, Infinity, '-1', 'abc', '', ' 3', '1.5', Number.MAX_SAFE_INTEGER + 1, null]) {
     test(`cmdStatePrune refuses a programmatic keepRecent of ${JSON.stringify(String(bad))}`, () => {
       const before = fs.readFileSync(statePath);
-      assert.throws(() => stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: bad, dryRun: false, silent: true }, true), TypeError);
+      assert.throws(
+        () => stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: bad, dryRun: false, silent: true }, true),
+        { name: 'TypeError', message: /--keep-recent must be a whole number >= 0/ },
+      );
       assert.deepStrictEqual(fs.readFileSync(statePath), before);
       assert.strictEqual(fs.existsSync(archivePath), false);
     });
@@ -1708,4 +1711,66 @@ describe('#6542: state prune --keep-recent validation', () => {
       assert.strictEqual(out.cutoff_phase, cutoff);
     });
   }
+
+  test('a programmatic keepRecent of -0 is 0, and the result reports +0', () => {
+    assert.ok(Object.is(stateLib.parseKeepRecent(-0), 0), 'parseKeepRecent(-0) is +0');
+    const out = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: -0, dryRun: true, silent: true }, true);
+    assert.ok(Object.is(out.keep_recent, 0), 'keep_recent is +0');
+    assert.strictEqual(out.cutoff_phase, 10);
+  });
+
+  // Review of 4b07760 (Minors 1 and 2): `state.parseKeepRecent` is the one owner of the rule. These properties
+  // check it against the rule written out (`/^[0-9]+$/` and a safe integer) and, for the CLI, that the router
+  // accepts exactly what the owner accepts: a value the CLI and `cmdStatePrune` disagree on fails the first one.
+  const ruleAccepts = (s) => /^[0-9]+$/.test(s) && Number.isSafeInteger(Number(s));
+  const ownerParse = (v) => {
+    try {
+      return stateLib.parseKeepRecent(v);
+    } catch (err) {
+      assert.ok(err instanceof TypeError, `parseKeepRecent throws a TypeError, got ${err}`);
+      return null;
+    }
+  };
+
+  test('property: the CLI accepts --keep-recent exactly when the rule and parseKeepRecent do, and reports that number', () => {
+    const value = fc.oneof(
+      fc.string({ maxLength: 24 }),
+      fc.stringMatching(/^[0-9]{1,17}$/),
+      fc.bigInt({ min: 0n, max: 2n ** 53n + 2n }).map(String),
+      fc.constantFrom('-0', '+3', ' 3', '3 ', '1e2', '0x10', '1.5', '\u0663', '9007199254740991', '9007199254740992'),
+    );
+    fc.assert(fc.property(value, (s) => {
+      const owner = ownerParse(s);
+      const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', s, '--dry-run'], tmpDir);
+      if (!ruleAccepts(s)) {
+        assert.strictEqual(owner, null, `parseKeepRecent refuses ${JSON.stringify(s)}`);
+        assert.strictEqual(result.exitCode, 1, `the CLI refuses ${JSON.stringify(s)}`);
+        assert.strictEqual(JSON.parse(result.error).reason, 'usage');
+        return;
+      }
+      const n = Number(s);
+      assert.strictEqual(owner, n, `parseKeepRecent(${JSON.stringify(s)})`);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const out = JSON.parse(result.output);
+      if (n < 10) {
+        assert.strictEqual(out.keep_recent, n);
+        assert.strictEqual(out.cutoff_phase, 10 - n);
+      } else {
+        assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'a cutoff <= 0 returns early');
+      }
+    }), { numRuns: 100 });
+  });
+
+  test('property: parseKeepRecent returns a whole number >= 0 as itself, with or without leading zeros, and refuses every other number', () => {
+    fc.assert(fc.property(fc.maxSafeNat(), fc.nat({ max: 40 }), (n, zeros) => {
+      assert.strictEqual(stateLib.parseKeepRecent(n), n);
+      assert.strictEqual(stateLib.parseKeepRecent(String(n)), n);
+      assert.strictEqual(stateLib.parseKeepRecent('0'.repeat(zeros) + String(n)), n);
+    }));
+    const notWhole = fc.oneof(fc.integer({ min: Number.MIN_SAFE_INTEGER, max: -1 }), fc.double())
+      .filter((d) => !(Number.isSafeInteger(d) && d >= 0));
+    fc.assert(fc.property(notWhole, (d) => {
+      assert.throws(() => stateLib.parseKeepRecent(d), TypeError);
+    }));
+  });
 });

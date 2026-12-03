@@ -7937,18 +7937,23 @@ function restoreArchiveAfterFailedWrite(
 }
 
 /**
- * #6542: the phase retention `state prune` applies. `undefined` is the default 3; otherwise a whole number >= 0, as
- * a safe integer or a string of ASCII digits (`0` keeps no recent phase: the cutoff is the current phase). Anything
- * else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which turned `0` into 3 and
- * let a negative value move the cutoff past the current phase. The CLI rejects bad input as a usage error first.
+ * #6542: the one owner of the `--keep-recent` rule. The state router calls it for the CLI flag and reports its
+ * TypeError as a usage error; `cmdStatePrune` calls it for every programmatic caller (the auto-prune after
+ * `phase complete` passes `'3'`). `undefined` is the default 3; otherwise a whole number >= 0, as a safe integer
+ * or a string of ASCII digits (`0` keeps no recent phase: the cutoff is the current phase). Leading zeros are
+ * allowed (`'007'` is 7) and the number `-0` is 0; a sign, a fraction, an exponent, whitespace and non-ASCII digits
+ * are not. Anything else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which
+ * turned `0` into 3 and let a negative value move the cutoff past the current phase.
  */
 function parseKeepRecent(value: unknown): number {
   if (value === undefined) return 3;
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : NaN;
   if (!Number.isSafeInteger(n) || n < 0) {
-    throw new TypeError(`state prune: keepRecent must be a whole number >= 0 (got ${typeof value === 'string' ? JSON.stringify(value) : typeof value === 'number' ? String(value) : typeof value})`);
+    const got = typeof value === 'string' ? formatDiagnosticToken(value) : typeof value === 'number' ? String(value) : typeof value;
+    throw new TypeError(`state prune: --keep-recent must be a whole number >= 0 (got ${got})`);
   }
-  return n;
+  // The number -0 passes both checks; return +0 so a result never reports `keep_recent: -0`.
+  return n === 0 ? 0 : n;
 }
 
 /**
@@ -8620,6 +8625,8 @@ export = {
   cmdStateValidate,
   cmdStateSync,
   cmdStatePrune,
+  // #6542: the --keep-recent rule's one owner; the state router validates the CLI flag with it.
+  parseKeepRecent,
   // #5831: the archive append's structured plan and its renderer — the IR
   // prune's archive write is built from, exposed so tests assert on it.
   planStateArchiveAppend,
