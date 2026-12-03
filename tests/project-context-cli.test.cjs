@@ -1260,3 +1260,48 @@ describe('project-context CLI: workspace and verb', () => {
     }
   });
 }
+
+// ─── #6932 (Phase 2c-3c of #6898): the roadmap family takes the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const roadmap = require(path.join(libDir, 'roadmap.cjs'));
+  const roadmapParser = require(path.join(libDir, 'roadmap-parser.cjs'));
+  const roadmapUpgrade = require(path.join(libDir, 'roadmap-upgrade.cjs'));
+  const phaseLocator = require(path.join(libDir, 'phase-locator.cjs'));
+  const { SCOPE } = require(path.join(libDir, 'planning-scope.cjs'));
+
+  const ROADMAP_FUNCTIONS = [
+    'getRoadmapPhaseWithFallback', 'cmdRoadmapGetPhase', 'cmdRoadmapAnalyze', 'cmdRoadmapMilestoneScope',
+    'checkPlanRowsAgainstDisk', 'cmdRoadmapUpdatePlanProgress', 'cmdRoadmapAnnotateDependencies',
+  ];
+  const PARSER_FUNCTIONS = ['describeUnscopedMilestone', 'getRoadmapPhaseInternal', 'getMilestoneInfo', 'getMilestonePhaseFilter'];
+  const UPGRADE_FUNCTIONS = ['computeMigrationPlan', 'applyMigration'];
+  const LOCATOR_FUNCTIONS = [
+    'resolvePhaseDirectoryLookup', 'phaseDirectoryOptions', 'customPhaseNamingUsage', 'createPhaseDirectories',
+    'findPhaseInternal', 'getArchivedPhaseDirs', 'getAllArchivedPhaseDirs',
+  ];
+  const ROADMAP_FAMILY = [
+    ...ROADMAP_FUNCTIONS.map((v) => [v, roadmap]),
+    ...PARSER_FUNCTIONS.map((v) => [v, roadmapParser]),
+    ...UPGRADE_FUNCTIONS.map((v) => [v, roadmapUpgrade]),
+    ...LOCATOR_FUNCTIONS.map((v) => [v, phaseLocator]),
+  ];
+
+  describe('#6932 the roadmap family takes a ProjectContext, not a string root', () => {
+    for (const [fn, mod] of ROADMAP_FAMILY) {
+      test(`${fn} rejects a string root with a TypeError naming the function`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[fn](dir),
+          (err) => err instanceof TypeError && err.message.includes(fn),
+        );
+      });
+    }
+
+    test('getMilestoneInfo with no context stays the documented unreadable answer and does not throw', () => {
+      const result = roadmapParser.getMilestoneInfo();
+      assert.deepEqual(result, { value: null, scope: SCOPE.UNREADABLE });
+    });
+  });
+}
