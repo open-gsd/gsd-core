@@ -141,7 +141,7 @@ GSD는 프로젝트 설정을 `.planning/config.json`에 저장합니다. `/gsd-
 2. `.planning/`을 `.gitignore`에 추가
 3. 이미 추적 중인 경우(다른 경로가 스테이징되어 있으면 중단합니다):
    ```bash
-   if git diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then
+   if git diff --cached --quiet --ignore-submodules=none --no-relative -- ':!.planning'; then
      git rm -r --cached .planning/ &&
      git commit -m "chore: stop tracking planning docs"
    else
