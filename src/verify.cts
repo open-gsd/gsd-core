@@ -518,7 +518,7 @@ const GIT_PIPELINE_RE = /\bgit\s+[a-z][^\n|]*\|(?!\|)/;
  * unless
  *   - an earlier command of the same body is a `pipefail` switch, and the
  *     latest one turns it on (inside a `( … )` group, until it closes), or
- *   - the command written next has `$PIPESTATUS` in it, or
+ *   - the command written next has bash's `$PIPESTATUS` in it, or
  *   - the last stage is `grep` and every stage feeding it is a text filter
  *     (a leading `!` on the pipeline aside).
  * Nothing is executed and control flow is not followed: a switch written
@@ -1044,7 +1044,7 @@ function scanFileWideNegativeGateConflict(content: string): { warnings: string[]
  *       Warn-only: the shape is ambiguous unless the criterion reads the status.
  *       #6602: in `<automated>`, also a command piped into `tail`, `head` or
  *       `grep` (hasPipedGate) — quiet when `pipefail` is on, when the next
- *       command reads `PIPESTATUS`, or when the `grep` is the assertion.
+ *       command reads bash's `PIPESTATUS`, or when the `grep` is the assertion.
  *   R5 (error) `wc` output compared by string equality (`… | wc -l | grep -x 0`)
  *       — BSD `wc` pads its output, so the comparison never matches.
  *   R6 (error) `git diff`/`git log` with a relative `HEAD~N` anchor — it names
