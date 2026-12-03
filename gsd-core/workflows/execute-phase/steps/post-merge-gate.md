@@ -102,7 +102,7 @@ fi
 fi # #5822 post_merge_gate
 ```
 
-**If the block printed the skip line:** `BUILD_EXIT` is 0 and nothing was built → proceed to Test gate, which makes the same decision.
+**If the block printed the skip line:** report the build gate as skipped, not passed. `BUILD_EXIT` is 0 and nothing was built → proceed to Test gate, which reads both keys again and decides for itself.
 
 **If `BUILD_EXIT` is 0 (pass):** `✓ Build gate passed` → proceed to Test gate.
 
@@ -113,7 +113,7 @@ fi # #5822 post_merge_gate
 **Step B — Test gate:**
 
 ```bash
-# #5822: the same decision as Step A, made again here rather than read from a variable Step A set.
+# #5822: Step A's check, made again here on a fresh read of both keys rather than read from a variable Step A set.
 POST_MERGE_GATE=$(gsd_run query config-get workflow.post_merge_gate --default always --raw 2>/dev/null || echo "always")
 GATE_USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")
 TEST_EXIT=0
@@ -189,7 +189,7 @@ fi
 fi # #5822 post_merge_gate
 ```
 
-**If the block printed the skip line:** `TEST_EXIT` is 0, no tests ran, and nothing was recorded in the wave-failure handoff file → continue to orchestrator tracking update.
+**If the block printed the skip line:** report the test gate as skipped, not passed. `TEST_EXIT` is 0, no tests ran, and nothing was recorded in the wave-failure handoff file → continue to orchestrator tracking update.
 
 **If `TEST_EXIT` is 0 (pass):** `✓ Post-merge test gate: {N} tests passed — no cross-plan conflicts` → continue to orchestrator tracking update.
 
