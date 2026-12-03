@@ -1,6 +1,6 @@
 'use strict';
 
-// #5583: the nest-rule lint flags a surface that lacks the rule and passes the live tree.
+// #5583: the nest-rule lint flags a surface that lacks the rule, bounded at a 200-character gap.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -23,4 +23,11 @@ test('a surface without the rule, and a missing surface, are flagged', (t) => {
   fs.writeFileSync(path.join(dir, good), 'Bracket ids refuse; after a decimal phase use --sibling.\n');
   fs.writeFileSync(path.join(dir, bad), 'Insert a phase.\n');
   assert.deepEqual(lint().scan(dir, [good, bad, gone]), [bad, gone]);
+});
+
+test('the rule allows a 200-character gap and refuses 201', () => {
+  const { NEST_RULE } = lint();
+  const text = (n) => `bracket${'x'.repeat(n)}decimal phase${'x'.repeat(n)}--sibling`;
+  assert.ok(NEST_RULE.test(text(200)));
+  assert.ok(!NEST_RULE.test(text(201)));
 });
