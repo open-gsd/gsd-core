@@ -219,8 +219,7 @@ function guardedFindPhase(
   projectCode: unknown,
   phaseNaming: unknown,
 ): Record<string, unknown> | null {
-  const cwd = ctx.projectRoot;
-  let phaseInfo = findPhaseInternal(cwd, phase, undefined, phaseDirectoryOptions(cwd, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
+  let phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
   if (isForeignPrefixedPhaseQuery(phase, projectCode) && !phaseInfoMatchesExactPrefix(phaseInfo, phase)) {
     phaseInfo = null;
   }
@@ -232,8 +231,7 @@ function guardedGetRoadmapPhase(
   phase: string,
   projectCode: unknown,
 ): Record<string, unknown> | null {
-  const cwd = ctx.projectRoot;
-  let roadmapPhase = getRoadmapPhaseInternal(cwd, phase) as unknown as Record<string, unknown> | null;
+  let roadmapPhase = getRoadmapPhaseInternal(ctx, phase) as unknown as Record<string, unknown> | null;
   if (isForeignPrefixedPhaseQuery(phase, projectCode) && !roadmapPhaseMatchesExactPrefix(roadmapPhase, phase)) {
     roadmapPhase = null;
   }
@@ -1033,15 +1031,14 @@ function buildSectionManifestField(
 }
 
 /**
- * #3216 review Finding 1: `getMilestoneInfo(cwd).value` unwrap-and-cast was
+ * #3216 review Finding 1: `getMilestoneInfo(ctx).value` unwrap-and-cast was
  * repeated identically (comment included) at five init call sites — factored
  * out once so the cast and its `?? {}` "no milestone resolved" fallback live
  * in exactly one place. Behavior-preserving: same call, same fallback, same
  * cast, for every caller.
  */
 function milestoneRecord(ctx: ProjectContext): Record<string, unknown> {
-  const cwd = ctx.projectRoot;
-  return (getMilestoneInfo(cwd).value ?? {}) as unknown as Record<string, unknown>;
+  return (getMilestoneInfo(ctx).value ?? {}) as unknown as Record<string, unknown>;
 }
 
 /**
@@ -1743,7 +1740,7 @@ function cmdInitNewMilestone(ctx: ProjectContext, raw: boolean, options: Record<
   // CURRENT milestone" is exactly the scoped question listMilestonePhaseDirs
   // owns — routed through it instead of a local readdirSync + hand-rolled
   // window filter (which also never excluded sentinels, unlike the owner).
-  const phaseDirCount = listMilestonePhaseDirs(phasesDir, { cwd }).value.length;
+  const phaseDirCount = listMilestonePhaseDirs(phasesDir, { ctx }).value.length;
 
   const result: Record<string, unknown> = {
     researcher_model: resolveModelInternal(cwd, 'gsd-project-researcher'),
@@ -3002,7 +2999,7 @@ function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
       // owner "which phase directories belong to the current milestone"
       // directly, instead of a hand-rolled readdirSync over every directory
       // on disk (which also never excluded sentinels, unlike the owner).
-      const dirs = listMilestonePhaseDirs(phasesDir, { cwd }).value;
+      const dirs = listMilestonePhaseDirs(phasesDir, { ctx }).value;
       phaseCount = dirs.length;
       for (const dir of dirs) {
         try {
@@ -3132,7 +3129,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   }
   const rawContent = fs.readFileSync(paths.roadmap, 'utf-8');
   const content = extractCurrentMilestone(rawContent, cwd);
-  const directoryContext = phaseDirectoryOptions(cwd, config, rawContent);
+  const directoryContext = phaseDirectoryOptions(ctx, config, rawContent);
 
   // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
   // CURRENT milestone" is the scoped question listMilestonePhaseDirs owns —
@@ -3226,7 +3223,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
       // of reporting no_directory/phase_complete:false. Five other init
       // commands already route through this same primitive; this was the
       // holdout private copy (#4793-family declared-owner drift).
-      const located = findPhaseInternal(cwd, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
+      const located = findPhaseInternal(ctx, phaseNum, phaseIdConvention, directoryContext) as unknown as Record<string, unknown> | null;
       const dirMatch = located && located['found']
         ? path.posix.basename(String(located['directory']))
         : null;
@@ -4077,7 +4074,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   }
 
   const phasesDir = path.join(planningDir(ctx), 'phases');
-  const directoryContext = phaseDirectoryOptions(cwd, config);
+  const directoryContext = phaseDirectoryOptions(ctx, config);
   const phases: Record<string, unknown>[] = [];
   let currentPhase: Record<string, unknown> | null = null;
   let nextPhase: Record<string, unknown> | null = null;
@@ -4150,7 +4147,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
     // also never excluded sentinels, unlike the owner; the final `phases`
     // array is re-sorted below anyway, so dropping the local sort here is
     // behavior-preserving).
-    const dirs = listMilestonePhaseDirs(phasesDir, { cwd }).value;
+    const dirs = listMilestonePhaseDirs(phasesDir, { ctx }).value;
 
     for (const dir of dirs) {
       const dirMatch = dir.match(new RegExp(`^(${phaseScanTokenSource(directoryContext, progressConvention)})-?(.*)`, 'i'));
