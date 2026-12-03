@@ -19,7 +19,7 @@ function unscopedCommitsInMarkdown(md) {
   const segments = scanFencedBlocks(lines).map((b) =>
     [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false]);
   for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true]);
-  return segments.flatMap(([seg, inline]) => unscopedGitCommits(seg, inline).map((cmd) => cmd.split('\n')[0]));
+  return segments.flatMap(([seg, inline]) => unscopedGitCommits(seg, inline).map((cmd) => splitLines(cmd)[0]));
 }
 
 function run({ root }) {
