@@ -33,7 +33,7 @@ const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-pl
 const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
 const { conditionLineProblems } = require('../scripts/static-checks/commit-condition-line.cjs');
-const { wipRootNoteProblems } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
+const { wipRootNoteProblems, KIND } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3506,6 +3506,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   // The repo scan is the static check scripts/static-checks/unscoped-git-commit.cjs; this holds its verdicts.
   test('a fenced block and an inline code span are each scanned for unscoped commits', () => {
     assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x\n```\n'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x\n'), ['git commit -m x']);
     assert.deepStrictEqual(unscopedCommitsInMarkdown('run `git commit -m x` now'), ['git commit -m x']);
     assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x -- a.md\n```\n'), []);
     assert.deepStrictEqual(unscopedCommitsInMarkdown('prose that names git commit only'), []);
@@ -3602,7 +3603,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
   test('the WIP example windows hold at limit-1, limit and limit+1', () => {
     const problems = (n, m) => wipRootNoteProblems(`git add -A -- .${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .`);
-    for (const [n, m] of [[199, 0], [200, 0], [0, 199], [0, 200]]) assert.match(problems(n, m)[0], /lacks the worktree-root note/, `${n}/${m} filler chars are matched`);
-    for (const [n, m] of [[201, 0], [0, 201]]) assert.match(problems(n, m)[0], /^no `git add -A/, `${n}/${m} filler chars escape the window`);
+    for (const [n, m] of [[199, 0], [200, 0], [0, 199], [0, 200]]) assert.equal(problems(n, m)[0].kind, KIND.NO_ROOT_NOTE, `${n}/${m} filler chars are matched`);
+    for (const [n, m] of [[201, 0], [0, 201]]) assert.equal(problems(n, m)[0].kind, KIND.NO_EXAMPLE, `${n}/${m} filler chars escape the window`);
   });
 });
