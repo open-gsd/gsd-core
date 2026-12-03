@@ -352,7 +352,7 @@ const shellDashCPayloads = (str) => {
     // line the search-anywhere version got wrong.
     const gi = group.findIndex((t) => !skippable(t));
     if (gi !== -1 && SHELL_INVOKER_RE.test(bareCommandName(group[gi]).replace(/^`/, ''))) {
-      const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]*c$/.test(t.value));
+      const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]{0,20}c$/.test(t.value));
       const payload = ci !== -1 ? group.slice(ci + 1).find((t) => !t.redir) : undefined;
       if (payload) payloads.push(payload.value);
       for (const t of group) if (t.here !== undefined) payloads.push(t.here);

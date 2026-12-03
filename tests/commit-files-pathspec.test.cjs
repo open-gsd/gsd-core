@@ -30,7 +30,7 @@ const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
-const { SCAN_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
+const { PROMPT_ROOTS, listScanFiles } = require('../scripts/lib/scan-files.cjs');
 const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
@@ -3081,16 +3081,7 @@ describe('workflow call sites declare --files (#2269)', () => {
     // an existing root are picked up automatically by the recursive walk, so
     // the gap was only ever at the ROOT level — which is why it needed a root
     // rather than a rule.
-    const scanRoots = [
-      'gsd-core/workflows',
-      'gsd-core/references',
-      'agents',
-      'commands',
-      'skills',
-      'pi/package-skills',
-      'pi/package-agents',
-      'docs',
-    ];
+    const scanRoots = [...PROMPT_ROOTS, 'docs'];
     const offenders = [];
     const scanned = [];
     const untracked = [];
@@ -3433,7 +3424,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   // tokenize() stops at the first unquoted `#`, so comments are stripped per
   // line first or a later commit in the same block would be hidden.
   const root = path.join(__dirname, '..');
-  const promptFiles = () => listScanFiles(root, [...SCAN_ROOTS, 'pi/package-skills', 'pi/package-agents']).sort();
+  const promptFiles = () => listScanFiles(root, PROMPT_ROOTS).sort();
   test('scanner flags unscoped commits and passes scoped ones', () => {
     assert.equal(unscopedGitCommits('git commit -m "x"').length, 1);
     assert.equal(unscopedGitCommits('# note\ngit commit -m "x"').length, 1);
@@ -3590,6 +3581,23 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(badPlaceholderLines('git commit -m x -- ":(literal){path}"').length, 1);
     assert.equal(badPlaceholderLines('" -- <path>').length, 1);
     assert.equal(badPlaceholderLines('" -- x', 'docs/git-integration.md').length, 1);
+    assert.deepStrictEqual(badPlaceholderLines('ok\ngit commit -m x -- <path>').map((b) => b.line), [2]);
+  });
+  test('the placeholder length caps hold at limit-1, limit and limit+1', () => {
+    const at = (n) => `git commit -m x -- <${'p'.repeat(n)}>`;
+    for (const n of [79, 80]) assert.equal(badPlaceholderLines(at(n)).length, 1, `${n} inner chars are flagged`);
+    assert.equal(badPlaceholderLines(at(81)).length, 0, '81 inner chars escape the cap');
+    const quoted = (n) => `git commit -m x -- ':(literal)${'p'.repeat(n - 11)}'`;
+    for (const n of [198, 199, 200]) assert.deepStrictEqual(badPlaceholderLines(quoted(n)), [], `${n}-char quoted span is stripped`);
+    assert.equal(badPlaceholderLines(quoted(201) + ' <x>').length, 1, 'a 201-char span is not stripped: its tail leaves a placeholder');
+  });
+  test('property: a single-quoted :(literal) word is never flagged and a bare {w} or <w> always is', () => {
+    const word = fc.stringMatching(/^[a-z][a-z0-9_]{0,20}$/);
+    fc.assert(fc.property(word, (w) => {
+      assert.deepStrictEqual(badPlaceholderLines(`git commit -m x -- ':(literal)<${w}>'`), []);
+      assert.equal(badPlaceholderLines(`git commit -m x -- <${w}>`).length, 1);
+      assert.equal(badPlaceholderLines(`git commit -m x -- {${w}}`).length, 1);
+    }));
   });
   test('WIP and recovery examples that use -- . say they run from the worktree root', () => {
     for (const f of ['gsd-core/workflows/execute-phase.md', 'agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md']) {
