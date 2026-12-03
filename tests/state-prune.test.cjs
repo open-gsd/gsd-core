@@ -1528,9 +1528,18 @@ describe('#6542: state prune --keep-recent validation', () => {
   });
 
   test('--keep-recent 0 on a real run archives up to the current phase', () => {
-    const out = JSON.parse(runGsdTools(['state', 'prune', '--keep-recent', '0'], tmpDir).output);
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '0'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
     assert.strictEqual(out.cutoff_phase, 10);
     assert.strictEqual(out.total_archived, 3);
+    // The persisted artifacts, not only the JSON echo: STATE.md keeps its Decisions heading but none of the
+    // three entries, and STATE-ARCHIVE.md holds all three.
+    const state = fs.readFileSync(statePath, 'utf8');
+    assert.match(state, /^## Decisions$/m, 'STATE.md keeps the Decisions heading');
+    for (const entry of [D1, D8, D10]) assert.ok(!state.includes(entry), `STATE.md no longer holds ${entry}`);
+    const archive = fs.readFileSync(archivePath, 'utf8');
+    for (const entry of [D1, D8, D10]) assert.ok(archive.includes(entry), `STATE-ARCHIVE.md holds ${entry}`);
   });
 
   test('--keep-recent 0 at phase 0 returns the early "nothing to prune" result', () => {
@@ -1548,6 +1557,7 @@ describe('#6542: state prune --keep-recent validation', () => {
   const INVALID = [
     ['a negative value (regression: the cutoff went past the current phase)', ['--keep-recent', '-2']],
     ['-1', ['--keep-recent', '-1']],
+    ['negative zero', ['--keep-recent', '-0'], true],
     ['a missing value', ['--keep-recent']],
     ['a flag-shaped value', ['--keep-recent', '--dry-run']],
     ['an empty value', ['--keep-recent', '']],
@@ -1569,6 +1579,7 @@ describe('#6542: state prune --keep-recent validation', () => {
     ['Unicode digits', ['--keep-recent', '\u0663']],
     ['fullwidth digits', ['--keep-recent', '\uff13']],
     ['an unsafe integer', ['--keep-recent', '99999999999999999999']],
+    ['9007199254740992, the smallest unsafe integer (limit + 1)', ['--keep-recent', '9007199254740992'], true],
     ['a very long value', ['--keep-recent', '9'.repeat(5000)]],
     ['a repeated flag', ['--keep-recent', '3', '--keep-recent', '4']],
     ['a repeated flag with the same value', ['--keep-recent', '3', '--keep-recent', '3']],
@@ -1579,8 +1590,8 @@ describe('#6542: state prune --keep-recent validation', () => {
     ['an and-list', ['--keep-recent', '1 && touch pwned']],
     ['quotes', ['--keep-recent', '"1"']],
   ];
-  for (const [label, args] of INVALID) {
-    test(`--keep-recent with ${label} is refused before anything is read or written`, () => {
+  for (const [label, args, control] of INVALID) {
+    test(`--keep-recent with ${label} is refused before anything is read or written${control ? ' (control)' : ''}`, () => {
       const before = fs.readFileSync(statePath);
       const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
       assert.strictEqual(result.exitCode, 1);
@@ -1632,6 +1643,48 @@ describe('#6542: state prune --keep-recent validation', () => {
     assert.strictEqual(out.keep_recent, 9007199254740991);
     assert.strictEqual(out.cutoff_phase, 1);
     assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 1 }]);
+  });
+
+  test('--keep-recent 9007199254740990 (limit - 1) is kept exact: two phases above it, the cutoff is phase 2 (control)', () => {
+    fs.writeFileSync(statePath, ['# Session State', '', '**Current Phase:** 9007199254740992', '', '## Decisions', '', D1, D8, ''].join('\n'));
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '9007199254740990', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 9007199254740990);
+    assert.strictEqual(out.cutoff_phase, 2);
+    assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 1 }]);
+  });
+
+  // The cutoff boundary at current phase 10: K = 9 leaves cutoff 1 (prunes phase 1), K = 10 leaves cutoff 0 and
+  // K = 11 a negative cutoff (both return early). A `cutoff <= 0` guard relaxed to `cutoff < 0` fails the K = 10 row.
+  test('--keep-recent 9 at phase 10 prunes up to phase 1 (control)', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '9', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 9);
+    assert.strictEqual(out.cutoff_phase, 1);
+    assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 1 }]);
+  });
+  for (const k of ['10', '11']) {
+    test(`--keep-recent ${k} at phase 10 returns the early "nothing to prune" result and writes nothing (control)`, () => {
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['state', 'prune', '--keep-recent', k], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const out = JSON.parse(result.output);
+      assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'the early-return shape, not a prune result');
+      assert.strictEqual(out.pruned, false);
+      assert.ok(out.reason.endsWith(`--keep-recent ${k}`), out.reason);
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
+    });
+  }
+
+  test('--keep-recent with 5000 leading zeros before 3 is accepted as 3: leading zeros do not count (control)', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '0'.repeat(5000) + '3', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 3);
+    assert.strictEqual(out.cutoff_phase, 7);
   });
 
   test('without --keep-recent the default is still 3', () => {
