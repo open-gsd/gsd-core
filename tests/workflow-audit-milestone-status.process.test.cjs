@@ -223,7 +223,7 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
       assert.equal(r.outcome, OUTCOME.EXITED);
       assert.notEqual(r.exitCode, 0);
       assert.equal(field(r, 'RECORDED'), undefined);
-      assert.match(r.stderr, /matches several directories/);
+      assert.match(r.stderr, /matches several directories.*give each its own number/);
     });
   }
 
@@ -304,7 +304,7 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     });
   }
 
-  test("[real bash: the block's exit status under a stub CLI] property: an answer is recorded as given for the directory step 2 resolved; a failed, refused or unreadable read, an ambiguous number, or an older archive when the milestone has its own, stops the block before its answer is used, with or without set -e", (t) => {
+  test("[real bash: the block's exit status under a stub CLI] property: an answer is recorded as given for the directory step 2 resolved; a failed, refused or unreadable read, an ambiguous number, or another milestone's archive when the milestone has its own, stops the block before its answer is used, with or without set -e", (t) => {
     const home = createTempDir('gsd-audit-owner-home-');
     t.after(() => cleanup(home));
     const root = path.join(home, '.planning');

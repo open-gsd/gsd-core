@@ -65,7 +65,7 @@ PHASE_DIR=$(_gsd_field "$FOUND" directory) || { echo "find-phase gave an unreada
 AMBIGUOUS=$(_gsd_field "$FOUND" ambiguous_matches) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 [ -z "$AMBIGUOUS" ] || { echo "Phase number ${PHASE} matches several directories (${AMBIGUOUS}), which may belong to another milestone; find-phase cannot scope by version. Audit this phase by hand. If they are this milestone's, give each its own number." >&2; exit 1; }
 # Only this milestone's archive holds its phases. After --reset-phase-numbers another archive can hold the same number
-# and find-phase answers the oldest, so when this milestone has an archive of its own, its phase may be there: stop.
+# and find-phase answers the oldest. The block cannot order versions: when another archive answers, it stops if this milestone has an archive of its own, else the phase has no directory.
 case "$PHASE_DIR" in
   */milestones/v"${VERSION#v}"-phases/*) ;;
   */milestones/v*-phases/*) [ ! -d "${PLANNING_ROOT}/milestones/v${VERSION#v}-phases" ] || { echo "Phase ${PHASE} of v${VERSION#v} resolved to another milestone's archive (${PHASE_DIR}); find-phase cannot scope by version. Audit this phase by hand." >&2; exit 1; }
