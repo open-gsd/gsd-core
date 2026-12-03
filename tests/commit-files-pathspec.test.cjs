@@ -3452,7 +3452,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   test('every shell -<cluster>c spelling and an unquoted $-word pathspec are unscoped', () => {
-    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', '`git commit -m x`', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
     for (const c of ['bash -lc "git commit -m x -- a"', 'git commit -m x -- "$FILES"', "git commit -m x -- '$FILES'", 'git commit -m x -- $A b', 'git commit -m x -- a$B', 'git commit -m x -- "$A" "$B"', 'bash <<< "git commit -m x -- a"', 'cat <<< "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 0, c);
   });
 
@@ -3555,18 +3555,15 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     }), { seed: 5211, numRuns: 100 });
   });
 
-  test('stop-tracking recipe in planning-config.md carries its four fragments in order', () => {
+  test('every copy of the stop-tracking recipe carries the same guarded commands in order', () => {
     const norm = (s) => s.replace(/;/g, ' ').replace(/\s+/g, ' ');
-    const recipe = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; fi';
-    const frags = ["git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'", 'git rm -r --cached .planning/',
-      'git commit -m "chore: stop tracking planning docs"', 'unrelated staged paths; unstage them first'];
-    const f = 'gsd-core/references/planning-config.md';
-    const md = fs.readFileSync(path.join(root, f), 'utf8');
-    // allow-test-rule: source-text-is-the-product (#5211)
-    for (const frag of frags) assert.ok(md.includes(frag), `${f}: ${frag}`);
-    // allow-test-rule: source-text-is-the-product (#5211)
-    // The scan declaration sits on the commit line only; it is not part of the recipe.
-    assert.ok(norm(splitLines(md).map((l) => (l.includes('# gsd-scan-ignore:') ? l.slice(0, l.indexOf('# gsd-scan-ignore:')) : l)).join('\n')).includes(norm(recipe)), `${f}: recipe order`);
+    const recipe = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; exit 1; fi';
+    for (const f of ['gsd-core/references/planning-config.md', 'docs/how-to/keep-planning-docs-private.md', 'docs/zh-CN/references/planning-config.md', 'docs/ja-JP/CONFIGURATION.md', 'docs/ko-KR/CONFIGURATION.md']) {
+      const md = fs.readFileSync(path.join(root, f), 'utf8');
+      // The scan declaration sits on the commit line only; it is not part of the recipe.
+      // allow-test-rule: source-text-is-the-product (#5211)
+      assert.ok(norm(splitLines(md).map((l) => (l.includes('# gsd-scan-ignore:') ? l.slice(0, l.indexOf('# gsd-scan-ignore:')) : l)).join('\n')).includes(norm(recipe)), `${f}: recipe order`);
+    }
   });
   test('add-tests.md and validate-phase.md guard the test-file commit with a condition line', () => {
     for (const f of ['gsd-core/workflows/add-tests.md', 'gsd-core/workflows/validate-phase.md']) {
@@ -3582,18 +3579,6 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       assert.ok(!fence.some((l) => l.includes('gsd_run query commit')), `${f}: the test-file fence holds no other commit`);
     }
   });
-  test('git-integration.md commit examples quote every path as :(literal)', () => {
-    const f = 'gsd-core/references/git-integration.md';
-    // The example commands are what an agent copies, so their quoting is the shipped contract.
-    const md = fs.readFileSync(path.join(root, f), 'utf8');
-    const tails = [...md.matchAll(/^" -- (.+)$/gm)].map((m) => m[1]);
-    // allow-test-rule: source-text-is-the-product (#5211)
-    assert.equal(tails.length, 3, f);
-    for (const t of tails) {
-      // allow-test-rule: source-text-is-the-product (#5211)
-      assert.match(t, /^(':\(literal\)[^' ]+' ?)+$/, `${f}: ${t}`);
-    }
-  });
 
   test('a pasted-path placeholder after a commit -- is a single-quoted :(literal) word in every shipped prompt: never unquoted, never double-quoted', () => {
     const bad = [];
@@ -3601,11 +3586,13 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       // allow-test-rule: source-text-is-the-product (#5211)
       // The prompt text is what the model pastes a path into, so its quoting is the shipped contract.
       for (const l of splitLines(fs.readFileSync(path.join(root, f), 'utf8'))) {
-        const at = l.includes('git commit') ? l.indexOf(' -- ', l.indexOf('git commit')) : -1;
+        // A multi-line message ends on a line that holds only the closing quote and the pathspec.
+        const tail = l.startsWith('" -- ');
+        const at = l.includes('git commit') || tail ? l.indexOf(' -- ', l.indexOf('git commit')) : -1;
         // Single-quoted spans and shell `${...}` expansions are fine; a `{...}` or `<...>` placeholder left over is an unquoted pasted path.
         const rest = at === -1 ? '' : l.slice(at + 4).split('`')[0].replace(/'[^']{0,200}'/g, '').replace(/\$\{[^}]{0,80}\}/g, '');
         // allow-test-rule: source-text-is-the-product (#5211)
-        if (/[{<][^}>]{1,80}[}>]/.test(rest) || /":\(literal\)[^"]{1,80}[}>]"/.test(l)) bad.push(`${f}: ${l.trim()}`);
+        if (/[{<][^}>]{1,80}[}>]/.test(rest) || /":\(literal\)[^"]{1,80}[}>]"/.test(l) || (tail && f.endsWith('git-integration.md') && rest.trim() !== '')) bad.push(`${f}: ${l.trim()}`);
       }
     }
     // allow-test-rule: source-text-is-the-product (#5211)
@@ -3614,7 +3601,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   test('WIP and recovery examples that use -- . say they run from the worktree root', () => {
     for (const f of ['gsd-core/workflows/execute-phase.md', 'agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md']) {
       // The example lines are what the agent runs, so the root note beside `-- .` is the shipped contract.
-      const hits = splitLines(fs.readFileSync(path.join(root, f), 'utf8')).filter((l) => /git add -A( --)? \.?.*git commit .* -- \./.test(l));
+      const hits = splitLines(fs.readFileSync(path.join(root, f), 'utf8')).filter((l) => /git add -A( --)? \.?.{0,200}git commit .{0,200} -- \./.test(l));
       // allow-test-rule: source-text-is-the-product (#5211)
       assert.ok(hits.length > 0, f);
       for (const l of hits) {

@@ -1,5 +1,7 @@
 'use strict';
 
+const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
+
 /**
  * Extracted from tests/commit-files-pathspec.test.cjs (#2269) so the #3585
  * commit_docs guard consumes ONE shell tokenizer rather than hand-rolling a
@@ -368,7 +370,7 @@ const shellDashCPayloads = (str) => {
 const commentWalk = (raw) => {
   const declared = new Set();
   let q = null;
-  const text = raw.split('\n').map((line, n) => {
+  const text = splitLines(raw).map((line, n) => {
     if (isDeclared(line, q)) declared.add(n);
     const r = scanLine(line, q);
     q = r.quote;
@@ -396,18 +398,20 @@ const ONLY_EXPANSIONS_RE = /^(?:\s{0,8}(?:\$\{[^}]{0,64}\}|\$[A-Za-z_]\w{0,64}|\
 // A trailing `)` with no opener in the word, or an odd backtick, closes the enclosing substitution, not the word.
 const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/\(/g) || []).length) || (/`$/.test(a) && a.match(/`/g).length % 2 === 1) ? a.slice(0, -1) : a);
 // Exclude magic in either spelling: the short run `:!`, `:^`, `:/!` and the long list `:(top,exclude)`, `:(exclude,glob)`.
-const isExcludeMagic = (a) => /^:(?:\([^)]*\bexclude\b[^)]*\)|\/*[!^])/.test(a);
+const isExcludeMagic = (a) => /^:(?:\([^)]{0,64}\bexclude\b[^)]{0,64}\)|\/{0,64}[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
 // An `echo`/`printf` word that holds `git ... commit` (recovery advice), or an `eval` word, is scanned as a script; other quoted prose is not.
 const unscopedGitCommits = (raw, inline = false) => {
   const out = [];
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
-  const { text, declared } = commentWalk(raw.replace(/\r\n/g, '\n'));
+  const { text, declared } = commentWalk(raw);
   const toks = tokenize(text);
   // Names assigned the git binary (`G=git`): `$G commit` runs git.
-  const gitVars = new Set(toks.map((t) => /^([A-Za-z_]\w*)=(?:.*\/)?git$/.exec(t.value)?.[1]).filter(Boolean));
-  const isGitWord = (t) => isGit(t) || gitVars.has(/^\$\{?(\w+)\}?$/.exec(t.value)?.[1]);
-  const lineOf = (pos) => text.slice(0, pos).split('\n').length - 1;
+  const gitVars = new Set(toks.map((t) => /^([A-Za-z_]\w{0,64})=(?:.{0,200}\/)?git$/.exec(t.value)?.[1]).filter(Boolean));
+  // An unquoted leading backtick opens a command substitution: `` `git commit` `` runs git (bareCommandName leaves it, the gsd_run scan shares that helper).
+  const unTick = (t) => (t.value[0] === '`' && (t.qmask || '0')[0] === '0' ? { ...t, value: t.value.slice(1), qmask: t.qmask?.slice(1) } : t);
+  const isGitWord = (t) => isGit(unTick(t)) || gitVars.has(/^\$\{?(\w{1,64})\}?$/.exec(t.value)?.[1]);
+  const lineOf = (pos) => splitLines(text.slice(0, pos)).length - 1;
   const isDeclaredSpan = (a, b) => { for (let n = lineOf(a); n <= lineOf(b); n += 1) if (declared.has(n)) return true; return false; };
   let skipTo = -1;
   for (let i = 0; i < toks.length; i += 1) {
@@ -442,7 +446,7 @@ const unscopedGitCommits = (raw, inline = false) => {
     const wholeTree = dd !== -1 && dd < argv.length - 1 && (spec.length === 0 || spec.some(isWholeTree) || onlyExpansions);
     // -i/--include, also bundled as in -qi, commits the whole index plus the named paths.
     // A word after -m, -F, -C, -c or -t is that option's value (a message may start with `- `), not an option.
-    const include = argv.slice(0, dd === -1 ? argv.length : dd).some((a, n, all) => !/^-[mFCct]$/.test(all[n - 1] ?? '') && ((a.length > 4 && '--include'.startsWith(a)) || /^-[^-mFcCtuS]*i/.test(a)));
+    const include = argv.slice(0, dd === -1 ? argv.length : dd).some((a, n, all) => !/^-[mFCct]$/.test(all[n - 1] ?? '') && ((a.length > 4 && '--include'.startsWith(a)) || /^-[^-mFcCtuS]{0,16}i/.test(a)));
     const fromFile = argv.some((a) => a === '--pathspec-from-file' || a.startsWith('--pathspec-from-file='));
     if (((dd === -1 && !fromFile && (argv.length > 0 || !inline)) || (dd !== -1 && dd === argv.length - 1) || wholeTree || include) && !isDeclaredSpan(toks[i].start, prev.end)) out.push(text.slice(toks[i].start, prev.end));
   }
