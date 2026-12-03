@@ -10,7 +10,7 @@
  * and the --json / human output modes.
  */
 
-const { describe, test, afterEach } = require('node:test');
+const { describe, test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -21,6 +21,7 @@ const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const smartEntry = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { classify, classifyProject, detectSignals, SITUATIONS } = smartEntry;
 const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
@@ -101,14 +102,29 @@ describe('smart-entry: the STATE.md body starts after the frontmatter block', ()
   ]) {
     test(`${label}: paused is ${paused}`, () => {
       const dir = track(makeProject({ state: stateMd }));
-      assert.equal(detectSignals(dir).paused, paused);
+      assert.equal(detectSignals(stubProjectContext(dir)).paused, paused);
     });
   }
 });
 
 // #6431: `/gsd-pause-work` writes `.planning/HANDOFF.json` and never `paused_at`; `/gsd-resume-work` deletes the file once
 // resumed. The file is the recorded pause, so the front door must route to resume while it exists and forward after.
+// #6797 (ADR-4962): the pause is per session — the front door routes to resume only for a handoff the CALLING session
+// owns, and a session's identity comes from a runtime key (never a terminal), so these rows run under one.
+const SESSION_KEYS = ['GSD_SESSION_KEY', 'CODEX_THREAD_ID', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'OPENCODE_SESSION_ID', 'GEMINI_SESSION_ID', 'CURSOR_SESSION_ID', 'WINDSURF_SESSION_ID'];
+function withSessionEnv(env) {
+  const saved = Object.fromEntries(SESSION_KEYS.map((k) => [k, process.env[k]]));
+  for (const k of SESSION_KEYS) delete process.env[k];
+  Object.assign(process.env, env);
+  return () => {
+    for (const k of SESSION_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  };
+}
+
 describe('smart-entry: a recorded pause is the pause-work handoff, not only paused_at (#6431)', () => {
+  let restoreEnv;
+  before(() => { restoreEnv = withSessionEnv({ GSD_SESSION_KEY: 'sess-6431' }); });
+  after(() => restoreEnv());
   afterEach(removeAll);
 
   const FORWARD = state({ status: 'executing', total_phases: 5, current_phase: 2, progress: 60 });
@@ -116,10 +132,10 @@ describe('smart-entry: a recorded pause is the pause-work handoff, not only paus
 
   test('after a pause (HANDOFF.json present, no paused_at) the situation is paused and the first action is resume-work', () => {
     const dir = track(makeProject({ state: FORWARD, roadmap: true }));
-    assert.equal(classifyProject(dir).situation, 'executing', 'precondition: never paused routes forward');
+    assert.equal(classifyProject(stubProjectContext(dir)).situation, 'executing', 'precondition: never paused routes forward');
     fs.writeFileSync(handoffPath(dir), JSON.stringify({ status: 'paused', phase: '2' }));
 
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
 
     assert.equal(result.signals.paused, true);
     assert.equal(result.situation, 'paused');
@@ -129,12 +145,12 @@ describe('smart-entry: a recorded pause is the pause-work handoff, not only paus
   test('after resume deletes HANDOFF.json the situation routes forward again', () => {
     const dir = track(makeProject({ state: FORWARD, roadmap: true }));
     fs.writeFileSync(handoffPath(dir), '{}');
-    assert.equal(classifyProject(dir).situation, 'paused');
+    assert.equal(classifyProject(stubProjectContext(dir)).situation, 'paused');
 
     fs.unlinkSync(handoffPath(dir));
 
-    assert.equal(classifyProject(dir).situation, 'executing');
-    assert.equal(detectSignals(dir).paused, false);
+    assert.equal(classifyProject(stubProjectContext(dir)).situation, 'executing');
+    assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
   });
 
   test('the root handoff is the pause record even when the active scope is a workstream', (t) => {
@@ -146,38 +162,131 @@ describe('smart-entry: a recorded pause is the pause-work handoff, not only paus
     const saved = process.env.GSD_WORKSTREAM;
     process.env.GSD_WORKSTREAM = 'alpha';
     t.after(() => { if (saved === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = saved; });
-    assert.equal(detectSignals(dir).paused, false, 'precondition: no handoff yet');
+    assert.equal(detectSignals(stubProjectContext(dir)).paused, false, 'precondition: no handoff yet');
 
     fs.writeFileSync(handoffPath(dir), '{}');
 
-    assert.equal(detectSignals(dir).paused, true, 'pause-work writes only the root file, whatever the active scope');
+    assert.equal(detectSignals(stubProjectContext(dir)).paused, true, 'pause-work writes only the root file, whatever the active scope');
   });
 
   test('a project that never paused is not routed to resume, with or without a phase-scoped .continue-here.md', () => {
     const dir = track(makeProject({ state: FORWARD, roadmap: true }));
-    assert.equal(detectSignals(dir).paused, false);
+    assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
     const phaseDir = path.join(dir, '.planning', 'phases', '02-two');
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, '.continue-here.md'), '# checkpoint\n');
-    assert.equal(detectSignals(dir).paused, false, 'a bare .continue-here.md is a checkpoint (next.md Gate 1), not the pause record: HANDOFF.json is');
+    assert.equal(detectSignals(stubProjectContext(dir)).paused, false, 'a bare .continue-here.md is a checkpoint (next.md Gate 1), not the pause record: HANDOFF.json is');
   });
 
   test('a handoff is a pause even before STATE.md exists, and beats blockers like paused_at does', () => {
     const noState = track(makeProject({ roadmap: true }));
     fs.writeFileSync(handoffPath(noState), '{}');
-    assert.equal(detectSignals(noState).paused, true);
+    assert.equal(detectSignals(stubProjectContext(noState)).paused, true);
 
     const blocked = track(makeProject({ state: state({ status: 'executing', total_phases: 5, current_phase: 2 }) + '\n## Blockers\n\n- b\n', roadmap: true }));
-    assert.equal(classifyProject(blocked).situation, 'blocked');
+    assert.equal(classifyProject(stubProjectContext(blocked)).situation, 'blocked');
     fs.writeFileSync(handoffPath(blocked), '{}');
-    assert.equal(classifyProject(blocked).situation, 'paused');
+    assert.equal(classifyProject(stubProjectContext(blocked)).situation, 'paused');
   });
 
   test('no .planning at all is not a pause', () => {
     const none = track(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-se-nohandoff-')));
-    assert.equal(detectSignals(none).paused, false, 'no .planning at all');
+    assert.equal(detectSignals(stubProjectContext(none)).paused, false, 'no .planning at all');
     const dir = track(makeProject({ state: FORWARD, roadmap: true }));
-    assert.equal(detectSignals(dir).paused, false);
+    assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
+  });
+});
+
+// #6797 (ADR-4962 Decisions 1, 2, 4): "paused" is the calling session's own handoff.
+describe('smart-entry: the pause is per session (#6797)', () => {
+  afterEach(removeAll);
+
+  const FORWARD = state({ status: 'executing', total_phases: 5, current_phase: 2, progress: 60 });
+  const put = (dir, name, body = {}) => fs.writeFileSync(path.join(dir, '.planning', name), JSON.stringify(body));
+  const project = () => track(makeProject({ state: FORWARD, roadmap: true }));
+  const sessionRecord = (dir, sid, roleId) => {
+    fs.mkdirSync(path.join(dir, '.planning', 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'sessions', `${sid}.json`), JSON.stringify({ session_id: sid, role_id: roleId }));
+  };
+
+  for (const [label, key, files] of [
+    ['its own session-keyed handoff', 'me', ['HANDOFF.me.json']],
+    ['a role-less legacy HANDOFF.json', 'me', ['HANDOFF.json']],
+    ['the role slot of its recorded role', 'me', ['HANDOFF.latest.coordinator.json']],
+  ]) {
+    test(`smartEntryPausedForOwnHandoff: ${label} routes to resume`, () => {
+      const restore = withSessionEnv({ GSD_SESSION_KEY: key });
+      try {
+        const dir = project();
+        sessionRecord(dir, 'me', 'coordinator');
+        for (const f of files) put(dir, f);
+        const result = classifyProject(stubProjectContext(dir));
+        assert.equal(result.signals.paused, true);
+        assert.equal(result.situation, 'paused');
+        assert.equal(result.recommended, 'resume-work');
+      } finally { restore(); }
+    });
+  }
+
+  test('smartEntryNotPausedForOthersHandoff: another session\'s or another role\'s handoff does not pause this session', () => {
+    const restore = withSessionEnv({ GSD_SESSION_KEY: 'me' });
+    try {
+      const dir = project();
+      sessionRecord(dir, 'me', 'coordinator');
+      put(dir, 'HANDOFF.someone-else.json');
+      put(dir, 'HANDOFF.latest.implementer.json');
+      put(dir, 'HANDOFF.json', { role_id: 'reviewer' });
+      const result = classifyProject(stubProjectContext(dir));
+      assert.equal(result.signals.paused, false);
+      assert.equal(result.situation, 'executing');
+    } finally { restore(); }
+  });
+
+  test('smartEntryNoIdentityHandoffDoesNotPause: with no session key a handoff owns nobody, so it does not mark paused', () => {
+    const restore = withSessionEnv({});
+    try {
+      const dir = project();
+      put(dir, 'HANDOFF.json');
+      put(dir, 'HANDOFF.me.json');
+      assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
+    } finally { restore(); }
+  });
+
+  test('smartEntryNoIdentityIgnoresTerminalKeys: a terminal-multiplexer variable is not a session', () => {
+    const restore = withSessionEnv({ TMUX_PANE: '%3', TERM_SESSION_ID: 'w0t0p0' });
+    try {
+      const dir = project();
+      put(dir, 'HANDOFF.json');
+      assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
+    } finally { restore(); }
+  });
+
+  test('smartEntryPausedAtStillPauses: the legacy STATE.md paused_at pauses every session, key or no key', () => {
+    for (const env of [{}, { GSD_SESSION_KEY: 'me' }]) {
+      const restore = withSessionEnv(env);
+      try {
+        const dir = track(makeProject({ state: state({ status: 'executing', total_phases: 5, current_phase: 2, paused_at: '2026-06-01T00:00:00Z' }), roadmap: true }));
+        assert.equal(detectSignals(stubProjectContext(dir)).paused, true);
+      } finally { restore(); }
+    }
+  });
+
+  test('smartEntryWithoutHandoffUnchanged: no handoff file means the same signals as a project that never paused', () => {
+    const restore = withSessionEnv({ GSD_SESSION_KEY: 'me' });
+    try {
+      const dir = project();
+      assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
+      assert.equal(classifyProject(stubProjectContext(dir)).situation, 'executing');
+    } finally { restore(); }
+  });
+
+  test('smartEntryUnreadableHandoffNeverPauses: an oversized or invalid handoff is skipped, not read as a pause', () => {
+    const restore = withSessionEnv({ GSD_SESSION_KEY: 'me' });
+    try {
+      const dir = project();
+      fs.writeFileSync(path.join(dir, '.planning', 'HANDOFF.me.json'), '{not json');
+      assert.equal(detectSignals(stubProjectContext(dir)).paused, false);
+    } finally { restore(); }
   });
 });
 
@@ -204,7 +313,7 @@ describe('smart-entry: situation coverage', () => {
   for (const [expected, factory] of CASES) {
     test(`classifies "${expected}"`, () => {
       const dir = factory();
-      const result = classifyProject(dir);
+      const result = classifyProject(stubProjectContext(dir));
       assert.equal(result.situation, expected);
     });
   }
@@ -216,19 +325,19 @@ describe('smart-entry: situation coverage', () => {
   // unpushed commits, to idle-stranded — differently wrong).
   test('#3864: status "verified" classifies as verify-pending', () => {
     const dir = track(makeProject({ state: state({ status: 'verified', total_phases: 5, current_phase: 2 }), roadmap: true }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'verify-pending');
   });
 
   test('#3864: status "verification" classifies as verify-pending', () => {
     const dir = track(makeProject({ state: state({ status: 'verification', total_phases: 5, current_phase: 2 }), roadmap: true }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'verify-pending');
   });
 
   test('#3864: the stem does not over-match — "completed" still reaches complete', () => {
     const dir = track(makeProject({ state: state({ status: 'completed', total_phases: 5, current_phase: 5 }), roadmap: true }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'complete');
   });
 
@@ -237,7 +346,7 @@ describe('smart-entry: situation coverage', () => {
     // the verif stem but names COMPLETION — isComplete must win over the
     // verify-pending branch when the project is actually done.
     const dir = track(makeProject({ state: state({ status: 'Phase complete — ready for verification', total_phases: 5, current_phase: 5 }), roadmap: true }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'complete');
   });
 
@@ -245,13 +354,13 @@ describe('smart-entry: situation coverage', () => {
     // Same real status word, phases remaining: pre-fix this fell through to
     // unknown/idle-stranded (no "verify" substring); the stem now routes it.
     const dir = track(makeProject({ state: state({ status: 'Phase complete — ready for verification', total_phases: 5, current_phase: 2 }), roadmap: true }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'verify-pending');
   });
 
   test('#3864: verify-failed still wins over the verify-pending stem (ordering pinned)', () => {
     const dir = track(makeProject({ state: state({ status: 'verify-failed', total_phases: 5, current_phase: 2 }), roadmap: true, verifyFail: true }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'verify-failed');
   });
 
@@ -278,7 +387,7 @@ describe('smart-entry: idle-stranded (git-dependent)', () => {
     // would make git_dirty true and mask the stranded signal).
     gitOrThrow(['add', '-A'], { cwd: dir });
     gitOrThrow(['commit', '-m', 'init'], { cwd: dir });
-    const base = detectSignals(dir);
+    const base = detectSignals(stubProjectContext(dir));
     assert.equal(base.git_dirty, false);
     assert.equal(base.git_unpushed, false);
 
@@ -292,7 +401,7 @@ describe('smart-entry: idle-stranded (git-dependent)', () => {
       state: state({ status: '', total_phases: 5, current_phase: 2 }),
       roadmap: true,
     }));
-    const base = detectSignals(dir);
+    const base = detectSignals(stubProjectContext(dir));
     const forced = { ...base, git_unpushed: true };
     const situation = classify(forced);
     assert.equal(situation, 'idle-stranded');
@@ -318,7 +427,7 @@ describe('smart-entry: priority ordering', () => {
     fs.writeFileSync(path.join(phaseNinetyNine, '99-VERIFICATION.md'), 'STATUS: passed\n');
     fs.writeFileSync(path.join(phaseOneHundred, '100-VERIFICATION.md'), 'STATUS: failed\n');
 
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
 
     assert.equal(result.situation, 'verify-failed');
     assert.equal(result.signals.verify_failed, true);
@@ -332,7 +441,7 @@ describe('smart-entry: priority ordering', () => {
     }));
     fs.writeFileSync(path.join(dir, '.planning/config.json'), JSON.stringify({phase_naming: 'sequential'}));
     fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.planning/phases/00-dangling'), 'dir');
-    assert.equal(classifyProject(dir).signals.verify_failed, true);
+    assert.equal(classifyProject(stubProjectContext(dir)).signals.verify_failed, true);
   });
 
   test('verify-failed ignores failure in a higher phase when state is on an earlier phase', () => {
@@ -347,7 +456,7 @@ describe('smart-entry: priority ordering', () => {
     fs.writeFileSync(path.join(phaseTwo, '02-VERIFICATION.md'), 'STATUS: passed\n');
     fs.writeFileSync(path.join(phaseOneHundred, '100-VERIFICATION.md'), 'STATUS: failed\n');
 
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
 
     assert.equal(result.situation, 'executing');
     assert.equal(result.signals.verify_failed, false);
@@ -365,7 +474,7 @@ describe('smart-entry: priority ordering', () => {
     fs.writeFileSync(path.join(phaseSeven, '07-VERIFICATION.md'), 'STATUS: passed\n');
     fs.writeFileSync(path.join(phaseSevenOne, '07.1-VERIFICATION.md'), 'STATUS: failed\n');
 
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
 
     assert.equal(result.situation, 'verify-failed');
     assert.equal(result.signals.verify_failed, true);
@@ -378,7 +487,7 @@ describe('smart-entry: priority ordering', () => {
         + '\n## Blockers\n\n- blocker one\n',
       roadmap: true,
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'paused');
   });
 
@@ -388,14 +497,14 @@ describe('smart-entry: priority ordering', () => {
         + '\n## Blockers\n\n- blocker one\n',
       roadmap: true,
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'blocked');
   });
 
   test('no-project beats everything (no .planning)', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-se-empty-'));
     track(tmpDir);
-    const result = classifyProject(tmpDir);
+    const result = classifyProject(stubProjectContext(tmpDir));
     assert.equal(result.situation, 'no-project');
   });
 });
@@ -432,7 +541,7 @@ describe('smart-entry: real STATE.md schema (nested progress YAML + body Phase f
       state: realState({ status: 'verifying', phase: 3, totalPhases: 5, percent: 40 }),
       roadmap: true,
     }));
-    const signals = detectSignals(dir);
+    const signals = detectSignals(stubProjectContext(dir));
     assert.equal(signals.current_phase, '3', 'current_phase from body Phase: field');
     assert.equal(signals.total_phases, 5, 'total_phases from nested progress.total_phases');
     assert.equal(signals.progress, 40, 'percent from nested progress.percent');
@@ -444,7 +553,7 @@ describe('smart-entry: real STATE.md schema (nested progress YAML + body Phase f
       state: realState({ status: 'verifying', phase: 3, totalPhases: 5, percent: 40 }),
       roadmap: true,
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'verify-pending');
     // Forward motion delegates to the gated engine; verify-work stays available.
     assert.equal(result.recommended, 'progress-next');
@@ -456,7 +565,7 @@ describe('smart-entry: real STATE.md schema (nested progress YAML + body Phase f
       state: realState({ status: 'executing', phase: 2, totalPhases: 5, percent: 60 }),
       roadmap: true,
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'executing');
     // Forward motion delegates to /gsd:progress --next, not a raw execute-phase.
     assert.equal(result.recommended, 'progress-next');
@@ -547,7 +656,7 @@ describe('smart-entry: JSON shape invariants', () => {
       track(makeProject({ state: state({ status: '', total_phases: 5, current_phase: 2 }), roadmap: true })),         // unknown
     ];
     for (const dir of dirs) {
-      const result = classifyProject(dir);
+      const result = classifyProject(stubProjectContext(dir));
       const recommended = result.actions.filter((a) => a.recommended);
       assert.equal(recommended.length, 1, `${result.situation}: exactly one recommended`);
       assert.equal(recommended[0].id, result.recommended, `${result.situation}: recommended id matches`);
@@ -648,7 +757,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
         state: state({ status, current_phase: 13, total_phases: 5, progress: 40 }),
         roadmap: roadmapWithProgress(5, 2, 11),
       }));
-      const result = classifyProject(dir);
+      const result = classifyProject(stubProjectContext(dir));
       assert.equal(result.situation, situation);
       assert.match(result.summary, /^Phase 13 \(2 of 5 roadmap phases complete\)/);
       assert.match(result.summary, new RegExp(`${tail}$`));
@@ -669,7 +778,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
         state: state({ status: 'planning', current_phase: phase, total_phases: total }),
         roadmap: roadmapWithProgress(total, completed),
       }));
-      const result = classifyProject(dir);
+      const result = classifyProject(stubProjectContext(dir));
       assert.equal(result.situation, 'planning');
       assert.equal(result.summary, `Phase ${phase} of ${total} — needs a plan`);
     });
@@ -680,7 +789,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'planning', current_phase: '13.1', total_phases: 5 }),
       roadmap: roadmapWithProgress(5, 2, 11),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'planning');
     assert.equal(result.summary, 'Phase 13.1 (2 of 5 roadmap phases complete) — needs a plan');
   });
@@ -690,7 +799,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'planning', current_phase: 13, total_phases: 5 }),
       roadmap: roadmapWithProgress(5, 0, 11),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.signals.roadmap_completed_phases, null);
     assert.equal(result.summary, 'Phase 13 (5 roadmap phases) — needs a plan');
   });
@@ -704,7 +813,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
         state: state({ status: 'planning', current_phase: phase, total_phases: 5 }),
         roadmap: true,
       }));
-      const result = classifyProject(dir);
+      const result = classifyProject(stubProjectContext(dir));
       assert.equal(result.situation, 'planning');
       assert.equal(result.summary, `${expected} — needs a plan`);
     }
@@ -715,7 +824,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'planning', current_phase: 4, total_phases: 5 }),
       roadmap: roadmapWithProgress(0, 0),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.signals.roadmap_total_phases, null);
     assert.equal(result.situation, 'planning');
     assert.equal(result.summary, 'Phase 4 of 5 — needs a plan');
@@ -730,7 +839,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'Phase 7 shipped — PR #42', total_phases: 4, current_phase: 7 }),
       roadmap: roadmapWithProgress(7, 4),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.notEqual(result.situation, 'complete',
       `mid-milestone (7 phases, 4 done) must NOT be "complete" even with stale total_phases=4 + current_phase=7. Got: ${result.situation}`);
   });
@@ -744,7 +853,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'v1.0 milestone complete', total_phases: 3, current_phase: 5 }),
       roadmap: roadmapWithProgress(5, 5),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'complete',
       `all roadmap phases complete must classify as "complete" regardless of stale cached total_phases. Got: ${result.situation}`);
   });
@@ -757,7 +866,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'shipped', total_phases: 5, current_phase: 5 }),
       roadmap: roadmapWithProgress(5, 3),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.notEqual(result.situation, 'complete',
       `status "shipped" alone (per-phase language) must NOT satisfy completion when roadmap has unchecked phases. Got: ${result.situation}`);
   });
@@ -769,7 +878,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'done', total_phases: 5, current_phase: 5 }),
       roadmap: roadmapWithProgress(5, 3),
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.notEqual(result.situation, 'complete',
       `status "done" alone must NOT satisfy completion when roadmap has unchecked phases. Got: ${result.situation}`);
   });
@@ -783,7 +892,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'complete', total_phases: 5, current_phase: 5 }),
       roadmap: true, // empty roadmap — no Progress table
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.situation, 'complete',
       `legacy fallback (no roadmap Progress table) must still classify complete via STATE.md. Got: ${result.situation}`);
   });
@@ -793,7 +902,7 @@ describe('#2427 — roadmap-grounded completion + tightened status regex', () =>
       state: state({ status: 'complete', total_phases: 5, current_phase: 3 }),
       roadmap: true,
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.notEqual(result.situation, 'complete',
       `legacy fallback must still reject completion when current_phase < total_phases. Got: ${result.situation}`);
   });
@@ -833,7 +942,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(
       signals.stale_activity,
       true,
@@ -853,7 +962,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(signals.stale_activity, true, 'body-field fallback must also parse the leading date');
   });
 
@@ -870,7 +979,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(signals.stale_activity, true, 'bare-date parsing must be unchanged');
   });
 
@@ -887,7 +996,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(
       signals.stale_activity,
       false,
@@ -920,7 +1029,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       const dir = track(makeProject({ state: stateMd, roadmap: true }));
       let signals;
       assert.doesNotThrow(() => {
-        signals = detectSignals(dir, FIXED_NOW);
+        signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
       }, `${label} must not throw`);
       // Unparseable reads as not-stale because staleActivity treats null as
       // "not stale". That fail-open is pre-existing and out of scope for #2570
@@ -969,7 +1078,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
         '',
       ].join('\n');
       const dir = track(makeProject({ state: stateMd, roadmap: true }));
-      const signals = detectSignals(dir, FIXED_NOW);
+      const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
       assert.equal(
         signals.stale_activity,
         false,
@@ -991,7 +1100,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(
       signals.stale_activity,
       true,
@@ -1024,7 +1133,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
         '',
       ].join('\n');
       const dir = track(makeProject({ state: stateMd, roadmap: true }));
-      const signals = detectSignals(dir, FIXED_NOW);
+      const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
       assert.equal(
         signals.stale_activity,
         expected,
@@ -1051,7 +1160,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     // 2026-07-28T23:30:00Z is 72.5h before FIXED_NOW -> stale.
     assert.equal(
       signals.stale_activity,
@@ -1085,7 +1194,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(
       signals.stale_activity,
       false,
@@ -1121,7 +1230,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
         '\n',
       );
       const dir = track(makeProject({ state: stateMd, roadmap: true }));
-      const signals = detectSignals(dir, FIXED_NOW);
+      const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
       assert.equal(
         signals.stale_activity,
         true,
@@ -1147,7 +1256,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\r\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(
       signals.stale_activity,
       true,
@@ -1178,7 +1287,7 @@ describe('smart-entry: stale_activity honors the template\'s "date — descripti
       '',
     ].join('\n');
     const dir = track(makeProject({ state: stateMd, roadmap: true }));
-    const signals = detectSignals(dir, FIXED_NOW);
+    const signals = detectSignals(stubProjectContext(dir), FIXED_NOW);
     assert.equal(signals.stale_activity, true,
       'a suffixed value whose leading date parses must read stale');
     assert.equal(_unusableInputEmissionCountForTests(), 0,
@@ -1234,7 +1343,7 @@ describe('detectSignals — state_head commit-age freshness (#2573)', () => {
 
   test('state_head at HEAD → commits_behind 0, commit_stale false (known fresh)', () => {
     const { dir } = gitProject('BASE');
-    const s = detectSignals(dir);
+    const s = detectSignals(stubProjectContext(dir));
     assert.strictEqual(s.state_commits_behind, 0);
     assert.strictEqual(s.state_commit_stale, false);
   });
@@ -1242,7 +1351,7 @@ describe('detectSignals — state_head commit-age freshness (#2573)', () => {
   test('state_head N commits back → commits_behind N', () => {
     const { dir } = gitProject('BASE');
     advance(dir, 3);
-    const s = detectSignals(dir);
+    const s = detectSignals(stubProjectContext(dir));
     assert.strictEqual(s.state_commits_behind, 3,
       'commits_behind must count commits between state_head and HEAD');
     assert.strictEqual(s.state_commit_stale, true);
@@ -1253,7 +1362,7 @@ describe('detectSignals — state_head commit-age freshness (#2573)', () => {
     // null = unknown, distinct from false = known fresh. Collapsing unknown to
     // false would assert freshness the engine cannot actually vouch for.
     const { dir } = gitProject(null);
-    const s = detectSignals(dir);
+    const s = detectSignals(stubProjectContext(dir));
     assert.strictEqual(s.state_commits_behind, null);
     assert.strictEqual(s.state_commit_stale, null);
   });
@@ -1262,7 +1371,7 @@ describe('detectSignals — state_head commit-age freshness (#2573)', () => {
     for (const bad of ['not-a-sha', 'zzzz', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef']) {
       const { dir } = gitProject(bad);
       let s;
-      assert.doesNotThrow(() => { s = detectSignals(dir); }, `${bad} must not throw`);
+      assert.doesNotThrow(() => { s = detectSignals(stubProjectContext(dir)); }, `${bad} must not throw`);
       assert.strictEqual(s.state_commits_behind, null, `${bad} → null`);
       assert.strictEqual(s.state_commit_stale, null, `${bad} → null`);
     }
@@ -1276,7 +1385,7 @@ describe('detectSignals — state_head commit-age freshness (#2573)', () => {
       ['---', 'status: executing', 'state_head: abc1234', '---', '', '# Project State', ''].join('\n'),
     );
     let s;
-    assert.doesNotThrow(() => { s = detectSignals(dir); });
+    assert.doesNotThrow(() => { s = detectSignals(stubProjectContext(dir)); });
     assert.strictEqual(s.state_commit_stale, null);
   });
 
@@ -1318,7 +1427,7 @@ describe('detectSignals — state_head commit-age freshness (#2573)', () => {
         '',
       ].join('\n'),
     );
-    const s = detectSignals(dir);
+    const s = detectSignals(stubProjectContext(dir));
     // last_activity is unusable → its diagnostic fires (its own field), exactly once.
     assert.strictEqual(_unusableInputEmissionCountForTests(), 1,
       'unparseable last_activity must emit exactly one LAST_ACTIVITY_UNPARSEABLE — the freshness path adds none');
@@ -1359,7 +1468,7 @@ describe('#3099: unusable last_activity emits a diagnostic', () => {
     const dir = track(makeProject({
       state: makeStateWithActivity('yesterday - did some work'),
     }));
-    const signals = detectSignals(dir);
+    const signals = detectSignals(stubProjectContext(dir));
     assert.equal(signals.stale_activity, false,
       'unusable last_activity must still resolve stale_activity: false (continuity is correct)');
   });
@@ -1369,7 +1478,7 @@ describe('#3099: unusable last_activity emits a diagnostic', () => {
     const dir = track(makeProject({
       state: makeStateWithActivity('not-a-date-at-all'),
     }));
-    detectSignals(dir);
+    detectSignals(stubProjectContext(dir));
     assert.equal(_unusableInputEmissionCountForTests(), 1,
       'unusable last_activity must emit exactly one diagnostic');
   });
@@ -1388,7 +1497,7 @@ describe('#3099: unusable last_activity emits a diagnostic', () => {
         '',
       ].join('\n'),
     }));
-    detectSignals(dir);
+    detectSignals(stubProjectContext(dir));
     assert.equal(_unusableInputEmissionCountForTests(), 0,
       'absent last_activity must NOT emit a diagnostic (it is genuinely absent, not corrupt)');
   });
@@ -1398,7 +1507,7 @@ describe('#3099: unusable last_activity emits a diagnostic', () => {
     const dir = track(makeProject({
       state: makeStateWithActivity('2026-06-13T12:00:00Z'),
     }));
-    detectSignals(dir);
+    detectSignals(stubProjectContext(dir));
     assert.equal(_unusableInputEmissionCountForTests(), 0,
       'well-formed last_activity must NOT emit a diagnostic');
   });
@@ -1408,8 +1517,8 @@ describe('#3099: unusable last_activity emits a diagnostic', () => {
     const dir = track(makeProject({
       state: makeStateWithActivity('gibberish'),
     }));
-    detectSignals(dir);
-    detectSignals(dir);
+    detectSignals(stubProjectContext(dir));
+    detectSignals(stubProjectContext(dir));
     assert.equal(_unusableInputEmissionCountForTests(), 1,
       'dedup: second call on the same source must not re-emit');
   });
@@ -1430,7 +1539,7 @@ describe('smart-entry: continued milestone numbering (#5228)', () => {
 
   test('planning at the first of phases 9-17 reads "Phase 1 of 9"', () => {
     const dir = project(range(9, 17), { status: 'planning', current_phase: 9, total_phases: 9 });
-    const out = classifyProject(dir);
+    const out = classifyProject(stubProjectContext(dir));
     assert.equal(out.situation, 'planning');
     assert.equal(out.summary, 'Phase 1 of 9 — needs a plan');
   });
@@ -1440,53 +1549,53 @@ describe('smart-entry: continued milestone numbering (#5228)', () => {
       state: state({ status: 'planning', current_phase: 11, total_phases: 9 }),
       roadmap: `${roadmapFor(range(9, 17))}\n## Progress\n\n| Phase | Plans Complete | Status | Completed |\n|---|---|---|---|\n| 9 | 1/1 | Complete | 2026-01-01 |\n| 10 | 1/1 | Complete | 2026-01-01 |\n| 11 | 0/1 | In Progress | |\n`,
     }));
-    const result = classifyProject(dir);
+    const result = classifyProject(stubProjectContext(dir));
     assert.equal(result.signals.roadmap_completed_phases, 2);
     assert.equal(result.situation, 'planning');
     assert.equal(result.summary, 'Phase 3 of 9 — needs a plan');
   });
 
   test('executing and ready-to-verify lines use the same ordinal', () => {
-    const exec = classifyProject(project(range(9, 17), { status: 'executing', current_phase: 11, total_phases: 9, progress: 40 }));
+    const exec = classifyProject(stubProjectContext(project(range(9, 17), { status: 'executing', current_phase: 11, total_phases: 9, progress: 40 })));
     assert.equal(exec.summary, 'Phase 3 of 9 · 40% · executing');
-    const verify = classifyProject(project(range(9, 17), { status: 'needs-review', current_phase: 17, total_phases: 9 }));
+    const verify = classifyProject(stubProjectContext(project(range(9, 17), { status: 'needs-review', current_phase: 17, total_phases: 9 })));
     assert.equal(verify.summary, 'Phase 9 of 9 · ready to verify');
   });
 
   test('phase 9 complete with 1 of 9 done is not classified complete', () => {
     const dir = project(range(9, 17), { status: 'phase complete', current_phase: 9, total_phases: 9, completed_phases: 1 });
-    assert.notEqual(classifyProject(dir).situation, 'complete');
+    assert.notEqual(classifyProject(stubProjectContext(dir)).situation, 'complete');
   });
 
   test('boundary: phase 16 complete is not complete, phase 17 complete is', () => {
     const at16 = project(range(9, 17), { status: 'complete', current_phase: 16, total_phases: 9 });
-    assert.notEqual(classifyProject(at16).situation, 'complete');
+    assert.notEqual(classifyProject(stubProjectContext(at16)).situation, 'complete');
     const at17 = project(range(9, 17), { status: 'complete', current_phase: 17, total_phases: 9 });
-    assert.equal(classifyProject(at17).situation, 'complete');
+    assert.equal(classifyProject(stubProjectContext(at17)).situation, 'complete');
   });
 
   test('a plain milestone numbered from 1 is unchanged', () => {
     const dir = project(range(1, 5), { status: 'planning', current_phase: 2, total_phases: 5 });
-    assert.equal(classifyProject(dir).summary, 'Phase 2 of 5 — needs a plan');
+    assert.equal(classifyProject(stubProjectContext(dir)).summary, 'Phase 2 of 5 — needs a plan');
   });
 
   test('zero-based numbering keeps its ordinal position', () => {
     const dir = project([0, 1, 2], { status: 'planning', current_phase: 1, total_phases: 3 });
-    assert.equal(classifyProject(dir).summary, 'Phase 2 of 3 — needs a plan');
+    assert.equal(classifyProject(stubProjectContext(dir)).summary, 'Phase 2 of 3 — needs a plan');
   });
 
   test('dotted decimal phase ids sort into their position', () => {
     const dir = project(['9', '9.1', '10'], { status: 'planning', current_phase: '9.1', total_phases: 3 });
-    assert.equal(classifyProject(dir).summary, 'Phase 2 of 3 — needs a plan');
+    assert.equal(classifyProject(stubProjectContext(dir)).summary, 'Phase 2 of 3 — needs a plan');
   });
 
   test('a current phase missing from the roadmap retains the legacy ratio', () => {
     const dir = project(range(9, 17), { status: 'planning', current_phase: 40, total_phases: 9 });
-    assert.equal(classifyProject(dir).summary, 'Phase 40 of 9 — needs a plan');
+    assert.equal(classifyProject(stubProjectContext(dir)).summary, 'Phase 40 of 9 — needs a plan');
   });
 
   test('a roadmap that lists no phases keeps the raw STATE.md figures', () => {
     const dir = track(makeProject({ state: state({ status: 'planning', current_phase: 2, total_phases: 5 }), roadmap: true }));
-    assert.equal(classifyProject(dir).summary, 'Phase 2 of 5 — needs a plan');
+    assert.equal(classifyProject(stubProjectContext(dir)).summary, 'Phase 2 of 5 — needs a plan');
   });
 });
