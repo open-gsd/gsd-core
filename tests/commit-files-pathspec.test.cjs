@@ -3544,6 +3544,13 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
   });
+  test('property: any whitespace spelling of the recipe is accepted and a swapped command order is refused', () => {
+    const swapped = RECIPE.replace('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"', 'git commit -m "chore: stop tracking planning docs" && git rm -r --cached .planning/');
+    fc.assert(fc.property(fc.stringMatching(/^[ \t\n]{1,4}$/), (ws) => {
+      assert.equal(holdsRecipe(RECIPE.replace(/ /g, ws)), true);
+      assert.equal(holdsRecipe(swapped.replace(/ /g, ws)), false);
+    }), { seed: 5211, numRuns: 100 });
+  });
   // The repo scan is the static check scripts/static-checks/commit-condition-line.cjs; this holds its verdicts.
   test('a test-file commit needs its own condition line and shares its fence with no other commit', () => {
     const ok = 'If there are test files, commit them:\n\n```bash\ngit add {test_files}\n```\n';
@@ -3592,5 +3599,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(wipRootNoteProblems(ok.replace("  # from THIS worktree's root", '')).length, 1);
     assert.equal(wipRootNoteProblems(ok.replace('git add -A -- .', 'git add -A .')).length, 1);
     assert.equal(wipRootNoteProblems('nothing here').length, 1);
+  });
+  test('the WIP example windows hold at limit-1, limit and limit+1', () => {
+    const problems = (n, m) => wipRootNoteProblems(`git add -A -- .${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .`);
+    for (const [n, m] of [[199, 0], [200, 0], [0, 199], [0, 200]]) assert.match(problems(n, m)[0], /lacks the worktree-root note/, `${n}/${m} filler chars are matched`);
+    for (const [n, m] of [[201, 0], [0, 201]]) assert.match(problems(n, m)[0], /^no `git add -A/, `${n}/${m} filler chars escape the window`);
   });
 });
