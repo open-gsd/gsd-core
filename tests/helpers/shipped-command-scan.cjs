@@ -390,9 +390,9 @@ const gitSubcommandIdx = (toks, gi) => {
   return -1;
 };
 // `:(literal)*` names a file called `*`, not the tree.
-const isWholeTree = (a) => !/^:\([^)]*\bliteral\b[^)]*\)\*/.test(a) && /^(?::\((?:top|literal|glob|icase)[^)]*\)|:\/)?(?:\.\.?(?:\/+\.\.?)*\/*|\/?)(?:\*+(?:\/+\*+)*)?$/.test(a);
+const isWholeTree = (a) => !/^:\([^)]{0,64}\bliteral\b[^)]{0,64}\)\*/.test(a) && /^(?::\((?:top|literal|glob|icase)[^)]{0,64}\)|:\/)?(?:\.\.?(?:\/{1,64}\.\.?){0,32}\/{0,64}|\/?)(?:\*{1,64}(?:\/{1,64}\*{1,64}){0,32})?$/.test(a);
 // A pathspec made only of expansion words (`$A`, `$1`, `$@`, `${A}`, `$(cmd)`, a backtick command), none quoted and none carrying a literal part: each may expand to nothing, so the commit can take the whole index.
-const ONLY_EXPANSIONS_RE = /^(?:\s*(?:\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[0-9@*#?!-]|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`))+\s*$/;
+const ONLY_EXPANSIONS_RE = /^(?:\s{0,8}(?:\$\{[^}]{0,64}\}|\$[A-Za-z_]\w{0,64}|\$[0-9@*#?!-]|\$\((?:[^()]|\([^()]{0,200}\)){0,400}\)|`[^`]{0,400}`)){1,16}\s{0,8}$/;
 // A trailing `)` with no opener in the word, or an odd backtick, closes the enclosing substitution, not the word.
 const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/\(/g) || []).length) || (/`$/.test(a) && a.match(/`/g).length % 2 === 1) ? a.slice(0, -1) : a);
 // Exclude magic in either spelling: the short run `:!`, `:^`, `:/!` and the long list `:(top,exclude)`, `:(exclude,glob)`.
@@ -436,7 +436,9 @@ const unscopedGitCommits = (raw, inline = false) => {
     if (argv.length) argv[argv.length - 1] = stripCloser(argv[argv.length - 1]);
     const dd = argv.indexOf('--');
     const spec = dd === -1 ? [] : argv.slice(dd + 1).filter((a) => !isExcludeMagic(a));
-    const onlyExpansions = dd !== -1 && dd < argv.length - 1 && ONLY_EXPANSIONS_RE.test(text.slice(argvTok[dd].end, argvTok[argvTok.length - 1].end));
+    // The source text after `--`; a glued closer of the enclosing substitution is retried without its last character.
+    const pathText = dd !== -1 && dd < argv.length - 1 ? text.slice(argvTok[dd].end, argvTok[argvTok.length - 1].end) : '';
+    const onlyExpansions = ONLY_EXPANSIONS_RE.test(pathText) || (/[)`]$/.test(pathText) && ONLY_EXPANSIONS_RE.test(pathText.slice(0, -1)));
     const wholeTree = dd !== -1 && dd < argv.length - 1 && (spec.length === 0 || spec.some(isWholeTree) || onlyExpansions);
     // -i/--include, also bundled as in -qi, commits the whole index plus the named paths.
     // A word after -m, -F, -C, -c or -t is that option's value (a message may start with `- `), not an option.
