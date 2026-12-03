@@ -85,7 +85,7 @@ describe('#5583 insert-phase --sibling', () => {
           const r = runFence(args, shell);
           assert.equal(r.status, 1, 'the refusal exits 1, not a shell syntax error');
           assert.equal(r.stdout, '', 'phase.insert never runs');
-          assert.match(r.stderr, /^ERROR: Both phase number and description required/, 'the refusal names its reason');
+          assert.equal(r.stderr.split('. ')[0], 'ERROR: Both phase number and description required', 'the refusal names its reason');
         });
       }
     }
