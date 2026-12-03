@@ -2968,19 +2968,17 @@ describe('#5231: git.commit_timeout_ms config key', () => {
     assert.strictEqual(runGsdTools(['config-get', 'git.commit_timeout_ms'], tmpDir, env).output.trim(), '30000');
   });
 
-  test('config-get prints the stored value raw and emits no diagnostics for an invalid hand-edited value (own or root-inherited)', (t) => {
+  test('config-get prints the stored value raw for an invalid hand-edited value (own or root-inherited)', (t) => {
     const tmpDir = createTempProject('gsd-5231-handedit-');
     t.after(() => cleanup(tmpDir));
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ git: { commit_timeout_ms: 0 } }));
     const own = runGsdToolsCaptured(['config-get', 'git.commit_timeout_ms'], tmpDir, homeSandboxEnv(tmpDir));
     assert.strictEqual(own.exitCode, 0, own.stderr);
     assert.strictEqual(own.stdout.trim(), '0');
-    assert.strictEqual(own.stderr, '');
     fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'ws'), { recursive: true });
     const inh = runGsdToolsCaptured(['config-get', 'git.commit_timeout_ms'], tmpDir, { ...homeSandboxEnv(tmpDir), GSD_WORKSTREAM: 'ws' });
     assert.strictEqual(inh.exitCode, 0, inh.stderr);
     assert.strictEqual(inh.stdout.trim(), '0');
-    assert.strictEqual(inh.stderr, '');
   });
 });
 

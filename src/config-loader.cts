@@ -46,6 +46,7 @@ import { CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS, normalizeLegacyKeys, isCo
 import configSchema = require('./config-schema.cjs');
 const { VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isCentralConfigKey: _isCentralConfigKeyFn } = configSchema;
 import { KNOWN_RUNTIMES, KNOWN_PROVIDERS, ADAPTIVE_TIER_VALUES } from './model-catalog.cjs';
+import { isValidCommitTimeoutMs, COMMIT_TIMEOUT_DEFAULT_MS, COMMIT_TIMEOUT_MAX_MS } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic seam. loadConfig returns `.config`
 // alone, so an in-band `skipped` record would be unreachable to nearly every
 // caller — "a reason no caller reads is an unreachable field" (ADR-1411).
@@ -422,6 +423,24 @@ function isGitIgnored(cwd: string, targetPath: string, env?: Record<string, stri
 // concrete tier, never the adaptive sentinel.
 const RUNTIME_OVERRIDE_TIERS = ADAPTIVE_TIER_VALUES;
 const _warnedConfigKeys = new Set<string>();
+
+/**
+ * #5231 (ADR-1411): an invalid `git.commit_timeout_ms` falls back to the default at the commit sites,
+ * so the loader says so once per value. Returns true when it wrote; the stored value is never changed.
+ */
+function _warnInvalidCommitTimeout(value: unknown, configLabel: string): boolean {
+  if (value === undefined || isValidCommitTimeoutMs(value)) return false;
+  const key = `${configLabel}::git.commit_timeout_ms::${JSON.stringify(value)}`;
+  if (_warnedConfigKeys.has(key)) return false;
+  _warnedConfigKeys.add(key);
+  try {
+    process.stderr.write(
+      `gsd: warning — config key "git.commit_timeout_ms" has invalid value ${JSON.stringify(value)} ` +
+      `(expected an integer from 1 to ${COMMIT_TIMEOUT_MAX_MS}). Commits use the default ${COMMIT_TIMEOUT_DEFAULT_MS} ms. (#5231)\n`
+    );
+  } catch { /* stderr might be closed in some test harnesses */ }
+  return true;
+}
 
 function _warnUnknownProfileOverrides(parsed: Record<string, unknown>, configLabel: string): void {
   if (!parsed || typeof parsed !== 'object') return;
@@ -1236,7 +1255,11 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
       base_branch: getAliased('base_branch'),
       protected_branches: getNested('git', 'protected_branches'),
       allow_default_branch_commits: getNested('git', 'allow_default_branch_commits'),
-      commit_timeout_ms: getNested('git', 'commit_timeout_ms'),
+      commit_timeout_ms: (() => {
+        const configured = getNested('git', 'commit_timeout_ms');
+        _warnInvalidCommitTimeout(configured, '.planning/config.json');
+        return configured;
+      })(),
       repo_tagging: resolveRepoTagging(getNested('git', 'repo_tagging')),
       phase_branch_template: getAliased('phase_branch_template') ?? defaults.phase_branch_template,
       milestone_branch_template: getAliased('milestone_branch_template') ?? defaults.milestone_branch_template,
@@ -1535,6 +1558,7 @@ export = {
   _warnedUnknownConfigKeys,
   GLOBAL_DEFAULTS_RESOLUTION_KEYS,
   _warnUnknownProfileOverrides,
+  _warnInvalidCommitTimeout,
   _resetRuntimeWarningCacheForTests,
   _warnedConfigKeys,
   _gitIgnoredCache,
