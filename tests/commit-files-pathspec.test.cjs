@@ -32,7 +32,7 @@ const { PROMPT_ROOTS } = require('../scripts/lib/scan-files.cjs');
 const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
-const { conditionLineProblems } = require('../scripts/static-checks/test-commit-condition-line.cjs');
+const { conditionLineProblems } = require('../scripts/static-checks/commit-condition-line.cjs');
 const { wipRootNoteProblems } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
@@ -3544,7 +3544,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
   });
-  // The repo scan is the static check scripts/static-checks/test-commit-condition-line.cjs; this holds its verdicts.
+  // The repo scan is the static check scripts/static-checks/commit-condition-line.cjs; this holds its verdicts.
   test('a test-file commit needs its own condition line and shares its fence with no other commit', () => {
     const ok = 'If there are test files, commit them:\n\n```bash\ngit add {test_files}\n```\n';
     assert.deepStrictEqual(conditionLineProblems(ok), []);

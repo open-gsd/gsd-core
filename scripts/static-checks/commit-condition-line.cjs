@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * test-commit-condition-line: add-tests.md and validate-phase.md guard the test-file commit with a
+ * commit-condition-line: add-tests.md and validate-phase.md guard the test-file commit with a
  * condition line (#5211). With no test files the pathspec is empty and the commit would take the whole
  * index; the condition covers its own fence only. Was a test in tests/commit-files-pathspec.test.cjs
  * that only read markdown; it is a static check (ADR-6315 item 19).
@@ -30,4 +30,4 @@ function run({ root }) {
   return FILES.flatMap((f) => conditionLineProblems(fs.readFileSync(path.join(root, f), 'utf8')).map((message) => ({ file: f, line: 0, message })));
 }
 
-module.exports = { name: 'test-commit-condition-line', run, conditionLineProblems };
+module.exports = { name: 'commit-condition-line', run, conditionLineProblems };
