@@ -6035,7 +6035,7 @@ describe('#6602: scanQuantitativeCriteria — R4 on a gate piped into tail, head
     ['a longer word starting with a listed name', 'npm test | tail-recent'],
   ];
   for (const [label, automated] of QUIET) {
-    test(`stays quiet on ${label}`, () => {
+    test(`stays quiet on ${label} (control)`, () => {
       const result = scanAutomated(automated);
       assert.deepStrictEqual(result.warnings, [],
         `${JSON.stringify(automated)} must not warn, got: ${JSON.stringify(result.warnings)}`);
@@ -6059,14 +6059,14 @@ describe('#6602: scanQuantitativeCriteria — R4 on a gate piped into tail, head
       `task 2 never set pipefail, got: ${JSON.stringify(result.warnings)}`);
   });
 
-  test('a `git` gate piped into head reports one R4 warning, the existing one', () => {
+  test('a `git` gate piped into head reports one R4 warning, the existing one (control)', () => {
     const result = scanAutomated('git log --oneline | head -5');
     assert.strictEqual(result.warnings.filter((w) => w.includes('[plan-criteria R4]')).length, 1,
       JSON.stringify(result.warnings));
     assert.deepStrictEqual(pipedWarnings(result), []);
   });
 
-  test('an <acceptance_criteria> line is read, not run: the same text there does not warn', () => {
+  test('an <acceptance_criteria> line is read, not run: the same text there does not warn (control)', () => {
     // No inline-code backticks: a backtick span is skipped wherever it sits, so a
     // backticked criterion would not show which block the rule judges.
     const result = scanQuantitativeCriteria(
@@ -6075,7 +6075,7 @@ describe('#6602: scanQuantitativeCriteria — R4 on a gate piped into tail, head
     assert.deepStrictEqual(result.warnings, [], JSON.stringify(result.warnings));
   });
 
-  test('<verify> text outside <automated> is not judged', () => {
+  test('<verify> text outside <automated> is not judged (control)', () => {
     const plan = makeCriteriaPlan('  - see the task verify.', 'npm test').replace(
       '</automated></verify>',
       '</automated><human-check>Confirm a line like example | head -1 appears.</human-check></verify>',
@@ -6155,7 +6155,7 @@ describe('#6602: verify plan-structure — a piped gate warns and the plan stays
       JSON.stringify(out.warnings));
   });
 
-  test('`set -o pipefail; pytest -x | tail -n 20` → valid plan, no R4 warning', () => {
+  test('`set -o pipefail; pytest -x | tail -n 20` → valid plan, no R4 warning (control)', () => {
     const result = verifyPlan('set -o pipefail; pytest -x | tail -n 20');
     assert.ok(result.success, `Command failed: ${result.error}`);
     const out = JSON.parse(result.output);
@@ -6199,7 +6199,7 @@ describe('#6602: the planner documents and the rule agree', () => {
     assert.deepStrictEqual(r4Warnings('set -o pipefail; npm test | head -5'), []);
   });
 
-  test("the planner's own grep-count recipe draws no R4 warning", () => {
+  test("the planner's own grep-count recipe draws no R4 warning (control)", () => {
     const recipe = "grep -v '^#' | grep -c token";
     const content = fs.readFileSync(PLANNER_MD, 'utf8');
     assert.ok(content.includes(`Use \`${recipe}\`.`),
@@ -6211,7 +6211,7 @@ describe('#6602: the planner documents and the rule agree', () => {
     "! awk '/^def make_page/,/^def /' app/page.py | grep -Eq 'await .*refresh'",
     "! sed -n '12,40p' app/page.py | grep -Eq 'await .*refresh'",
   ]) {
-    test(`planner-antipatterns.md's region-scoped gate draws no R4 warning: ${gate}`, () => {
+    test(`planner-antipatterns.md's region-scoped gate draws no R4 warning: ${gate} (control)`, () => {
       const content = fs.readFileSync(ANTIPATTERNS_MD, 'utf8');
       assert.ok(content.includes(`<verify><automated>${gate}</automated></verify>`),
         'planner-antipatterns.md must still give this region-scoped form');
