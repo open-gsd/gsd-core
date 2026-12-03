@@ -33,7 +33,7 @@ const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-pl
 const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
 const { conditionLineProblems } = require('../scripts/static-checks/commit-condition-line.cjs');
-const { wipRootNoteProblems, KIND } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
+const { wipRootNoteProblems, KIND, run: runWipRootNote } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3605,5 +3605,22 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const problems = (n, m) => wipRootNoteProblems(`git add -A -- .${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .`);
     for (const [n, m] of [[199, 0], [200, 0], [0, 199], [0, 200]]) assert.equal(problems(n, m)[0].kind, KIND.NO_ROOT_NOTE, `${n}/${m} filler chars are matched`);
     for (const [n, m] of [[201, 0], [0, 201]]) assert.equal(problems(n, m)[0].kind, KIND.NO_EXAMPLE, `${n}/${m} filler chars escape the window`);
+  });
+  test('the repo scan reaches a prompt outside the required files and reports the example line', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wip-root-note-'));
+    try {
+      const rel = (f) => path.join(root, f);
+      for (const f of ['gsd-core/workflows/execute-phase.md', 'agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md']) {
+        fs.mkdirSync(path.dirname(rel(f)), { recursive: true });
+        fs.writeFileSync(rel(f), "git add -A -- . && git commit -m wip -- .  # from THIS worktree's root\n");
+      }
+      fs.mkdirSync(rel('commands'));
+      fs.writeFileSync(rel('commands/other.md'), 'x\n');
+      assert.deepStrictEqual(runWipRootNote({ root }), []);
+      fs.writeFileSync(rel('commands/other.md'), 'x\ngit add -A -- . && git commit -m wip -- .\n');
+      assert.deepStrictEqual(runWipRootNote({ root }).map(({ file, line }) => [file, line]), [['commands/other.md', 2]]);
+    } finally {
+      cleanup(root);
+    }
   });
 });
