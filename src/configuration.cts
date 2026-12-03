@@ -11,7 +11,8 @@
 
 import { writeFileSync, existsSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
 import { join } from 'node:path';
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+// Type-only: erased at compile time, so the compiled module still requires no sibling (see the rule below).
+import type { ProjectContext } from './project-context.cjs';
 
 // ⚠️ DO NOT add a sibling `.cjs` import to this module. `configuration.cjs` must load
 // from an install layout containing ONLY itself plus `bin/shared/*.manifest.json` —
@@ -355,7 +356,10 @@ function readConfigBounded(filePath: string): string {
 }
 
 function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskResult {
-  requireProjectContext(ctx, 'migrateOnDisk');
+  // The runtime guard of requireProjectContext, inlined: this module may not require project-context.cjs.
+  if (ctx === null || typeof ctx !== 'object' || typeof (ctx as Partial<ProjectContext>).projectRoot !== 'string') {
+    throw new TypeError(`migrateOnDisk: a ProjectContext is required (resolveProjectContext); got ${typeof ctx}`);
+  }
   // #3749: the caller (cmdMigrateConfig in config.cts) supplies the config
   // path resolved through the owner's PROJECT-aware `projectConfigPath`.
   // This module cannot import that sibling (#3571 install-layout contract),

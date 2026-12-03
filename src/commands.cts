@@ -2139,7 +2139,7 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   return resolveCommitDocsPolicy(
     config,
     detectPhaseNumberFromFiles(files),
-    () => isGitIgnored(contextForRoot(ctx.projectRoot), '.planning'),
+    () => isGitIgnored(ctx, '.planning'),
   );
 }
 
@@ -2162,7 +2162,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     sanitizedMessage = sanitizeForPrompt(sanitizedMessage);
   }
 
-  const config = loadConfig(contextForRoot(planningCwd));
+  const config = loadConfig(ctx);
 
   // Check commit_docs config — #3587: resolved through the tier 1
   // (phase_commit_docs.<phase-id>) → tier 2 (commit_docs) → tier 3 (.gitignore)
@@ -4322,7 +4322,7 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdCheckCommit');
   // ADR-4908 §3: the staged-files probe runs git in worktreeRoot; config and the ignore check read the project.
   const cwd = ctx.worktreeRoot;
-  const config = loadConfig(contextForRoot(ctx.projectRoot));
+  const config = loadConfig(ctx);
 
   // #5548: execGit scrubs the repo-location vars, but inside the pre-commit hook git sets them
   // (GIT_DIR/GIT_WORK_TREE of an explicit --git-dir commit, GIT_INDEX_FILE of a `-a` / `<path>`
@@ -4338,7 +4338,7 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
       const policy = resolveCommitDocsPolicy(
         config,
         detectPhaseNumberFromFiles(planningFiles),
-        () => isGitIgnored(contextForRoot(ctx.projectRoot), '.planning', hookEnv),
+        () => isGitIgnored(ctx, '.planning', hookEnv),
       );
       if (!policy.resolved) {
         error(

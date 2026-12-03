@@ -1931,8 +1931,9 @@ function collectSiblingWorktreePhaseNums(
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no
         // resolvable milestone simply contributes nothing.
-        const siblingProject = loadConfig(contextForRoot(wt))['project_code'];
-        const siblingVersion = (getMilestoneInfo(contextForRoot(wt)) as { value?: { version?: string } | null }).value?.version ?? '';
+        const siblingCtx = contextForRoot(wt);
+        const siblingProject = loadConfig(siblingCtx)['project_code'];
+        const siblingVersion = (getMilestoneInfo(siblingCtx) as { value?: { version?: string } | null }).value?.version ?? '';
         if (
           typeof siblingProject === 'string'
           && siblingProject.trim() === bracketContext.project

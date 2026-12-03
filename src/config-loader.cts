@@ -778,8 +778,8 @@ function _applyFederatedValues(
 // LAZILY (never at module load, so a bare require never scans the filesystem and
 // the result is never cached for the wrong cwd) — falling back to the frozen
 // first-party schema when there is no cwd or the loader is unavailable.
-function _federatedConfigSchema(ctx?: ProjectContext): Record<string, unknown> | undefined {
-  const cwd = ctx?.projectRoot;
+function _federatedConfigSchema(ctx: ProjectContext): Record<string, unknown> | undefined {
+  const cwd = ctx.projectRoot;
   if (_capabilityRegistry !== _capabilityRegistryReal) {
     return _capabilityRegistry.configSchema; // explicit test override
   }
@@ -799,7 +799,7 @@ function _federatedConfigSchema(ctx?: ProjectContext): Record<string, unknown> |
 function _applyFederatedOverlay(
   baseConfig: Record<string, unknown>,
   userConfig: Record<string, unknown>,
-  ctx?: ProjectContext,
+  ctx: ProjectContext,
 ): Record<string, unknown> {
   const _fedRegistrySchema = _federatedConfigSchema(ctx);
   if (!_fedRegistrySchema || typeof _fedRegistrySchema !== 'object') return baseConfig;
