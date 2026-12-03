@@ -300,7 +300,7 @@ function argumentSpliceViolations(text) {
         violations.push(`${where}: $ARGUMENTS in a shell position: ${line.trim().slice(0, 80)}`);
       }
       if (VAR_RE.test(line) && !inCapture && (cap === -1 || i < cap)) {
-        violations.push(`${where}: $GSD_ARGS used before the capture block`);
+        violations.push(`${where}: $GSD_ARGS used before the capture block (the four canonical capture lines must stay consecutive and unchanged)`);
       }
     });
   }
