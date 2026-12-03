@@ -140,7 +140,7 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
         const expected = words.includes('--sibling') ? ['15.2', '--sibling', rest] : ['15.2', rest];
         assert.deepEqual(runInsert(`--insert 15.2 ${words.join(' ')}`).argv, expected);
       },
-    ), { numRuns: 15 });
+    ), { seed: 5583, numRuns: 15, verbose: 1 });
   });
 
   test('a description with shell metacharacters, quotes or Unicode reaches phase.insert as one argument and runs nothing', () => {

@@ -147,6 +147,6 @@ describe('#5583: the roadmap-evolution note leaves --sibling out', () => {
         const { calls } = runStateFences(`--insert 15.2 ${words.join(' ')}`);
         assert.equal(noteOf(calls), words.filter((w) => w !== '--sibling').join(' '));
       },
-    ), { numRuns: 15 });
+    ), { seed: 5583, numRuns: 15, verbose: 1 });
   });
 });
