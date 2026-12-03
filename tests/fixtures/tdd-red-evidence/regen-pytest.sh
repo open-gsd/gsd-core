@@ -16,10 +16,13 @@
 #   - every time="..." duration      -> time="0.000"
 #   - "object at 0x<address>"        -> "object at 0x0"
 # so a rerun with the same pytest and CPython reproduces the files byte for byte.
+# That needs the same CPython patch release (the default pins the one the first
+# five fixtures were captured with), and pytest's own dependencies are not
+# pinned under `uv run --with`, so a transitive bump can still change the output.
 set -euo pipefail
 
 PYTEST_VERSION="${PYTEST_VERSION:-9.2.0}"
-PYTHON_VERSION="${PYTHON_VERSION:-3.14}"
+PYTHON_VERSION="${PYTHON_VERSION:-3.14.9}"
 out="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
