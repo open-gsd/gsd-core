@@ -277,6 +277,8 @@ function assertQuickResumeArgs(resumeCount: number, description: string): void {
 
 export = {
   assertQuickResumeArgs,
+  // Exported for its direct rows and its Directory-cell property (tests/quick-resume.test.cjs).
+  hasLegacyQuickTaskRow,
   RESUME_FAILURE,
   resolveQuickResume,
   resolveQuickResumeOrExit,

@@ -16,7 +16,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup, toPosixPath } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { resolveQuickResume, splitQuickResumeArgs } = require('../gsd-core/bin/lib/quick-resume.cjs');
+const { hasLegacyQuickTaskRow, resolveQuickResume, splitQuickResumeArgs } = require('../gsd-core/bin/lib/quick-resume.cjs');
+const { hasQuickTaskRow } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -473,6 +474,91 @@ describe('#6530 quick-resume properties', () => {
         }
       }),
       { numRuns: 40 },
+    );
+  });
+});
+
+/** A STATE.md "Quick Tasks Completed" section: `rows` are `[#, Directory cell]` pairs. */
+function quickTasksTable(rows, { heading = '## Quick Tasks Completed' } = {}) {
+  return [
+    heading,
+    '',
+    '| # | Description | Date | Commit | Directory |',
+    '|---|-------------|------|--------|-----------|',
+    ...rows.map(([id, dir]) => `| ${id} | Task ${id} | 2025-01-01 | abc1234 | ${dir} |`),
+    '',
+  ].join('\n');
+}
+
+/** The three shapes a STATE.md `Directory` cell takes: a link, a plain path, a bare name. */
+function directoryCell(form, dir) {
+  if (form === 'link') return `[${dir}](./quick/${dir}/)`;
+  if (form === 'path') return `./quick/${dir}/`;
+  return dir;
+}
+
+// hasLegacyQuickTaskRow's direct rows (a legacy dated directory's STATE.md row). The function body
+// is unchanged since the reviewed head, so each row passes there too (control); they pin branches
+// the review found untested, and a mutation of each branch fails its row.
+describe('#6530 hasLegacyQuickTaskRow', () => {
+  const DIR = '20250101-fix-login';
+  const doc = (rows, opts) => `# STATE\n\n${quickTasksTable(rows, opts)}`;
+
+  test('(control) a — or empty Directory cell is no answer', () => {
+    assert.equal(hasLegacyQuickTaskRow(doc([['20250101', '—']]), '20250101', DIR), false);
+    assert.equal(hasLegacyQuickTaskRow(doc([['20250101', '']]), '20250101', DIR), false);
+    // The same rows do carry the date, so the cell is what decides.
+    assert.equal(hasQuickTaskRow(doc([['20250101', '—']]), '20250101'), true);
+  });
+
+  test('(control) a CRLF STATE.md finds the row', () => {
+    const crlf = doc([['20250101', directoryCell('link', DIR)]]).replace(/\n/g, '\r\n');
+    assert.ok(!/[^\r]\n/.test(crlf), 'every line ends in CRLF');
+    assert.equal(hasLegacyQuickTaskRow(crlf, '20250101', DIR), true);
+  });
+
+  test('(control) a row naming the directory under another # does not match', () => {
+    assert.equal(hasLegacyQuickTaskRow(doc([['20250102', directoryCell('link', DIR)]]), '20250101', DIR), false);
+  });
+
+  test('(control) the row may sit in a second Quick Tasks Completed section', () => {
+    const state = [
+      '# STATE',
+      '',
+      quickTasksTable([['20240101', directoryCell('link', '20240101-old')]]),
+      '## Notes',
+      '',
+      'Prose between the two tables.',
+      '',
+      quickTasksTable([['20250101', directoryCell('link', DIR)]], { heading: '### Quick Tasks Completed (archive)' }),
+    ].join('\n');
+    assert.equal(hasLegacyQuickTaskRow(state, '20250101', DIR), true);
+    assert.equal(hasLegacyQuickTaskRow(state, '20250101', '20250101-other'), false);
+  });
+
+  test('(control) a plain-path or bare Directory cell names the directory too', () => {
+    assert.equal(hasLegacyQuickTaskRow(doc([['20250101', directoryCell('path', DIR)]]), '20250101', DIR), true);
+    assert.equal(hasLegacyQuickTaskRow(doc([['20250101', directoryCell('bare', DIR)]]), '20250101', DIR), true);
+    assert.equal(hasLegacyQuickTaskRow(doc([['20250101', directoryCell('path', DIR)]]), '20250101', '20250101-fix'), false);
+  });
+
+  test('(control) property: a link, path or bare Directory cell for d matches exactly when the directory name is d', () => {
+    const dateArb = fc.stringMatching(/^\d{8}$/);
+    const slugArb = fc.stringMatching(/^[a-z0-9-]{1,12}$/);
+    fc.assert(
+      fc.property(
+        dateArb,
+        slugArb,
+        fc.option(slugArb, { nil: null }),
+        fc.constantFrom('link', 'path', 'bare'),
+        (date, slug, otherSlug, form) => {
+          const d = `${date}-${slug}`;
+          const dirName = otherSlug === null ? d : `${date}-${otherSlug}`;
+          const state = doc([[date, directoryCell(form, d)]]);
+          assert.equal(hasLegacyQuickTaskRow(state, date, dirName), dirName === d, `${form} cell ${d} vs ${dirName}`);
+        },
+      ),
+      { numRuns: 300 },
     );
   });
 });
