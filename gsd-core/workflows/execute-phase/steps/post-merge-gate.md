@@ -6,12 +6,12 @@ cross-plan integration failures that individual worktree self-checks cannot
 detect.
 
 **Cadence — `workflow.post_merge_gate` (#5822):** `always` (the default) runs
-both gates after every wave. `on_merge` skips both in serial mode: with
-`workflow.use_worktrees` set to `false`, `ISOLATION` is `none`, executors run
-on the main working tree, and step 5.5 merges no worktree branch. A `HEAD`
-whose second parent resolves (`HEAD^2`) runs both gates whatever the
-configuration says. Both keys are read when the gate runs, so change
-`workflow.use_worktrees` between phases, not during one. The decision never
+both gates after every wave. `on_merge` skips both when `workflow.use_worktrees`
+reads `false` (serial mode, where executors run on the main working tree and
+step 5.5 merges no worktree branch) and `HEAD^2` does not resolve. The check
+reads `workflow.use_worktrees`, not `ISOLATION`, so with that key on, both
+gates run even where `ISOLATION` is `none`. Both keys are read when the gate
+runs, so change `workflow.use_worktrees` between phases, not during one. The decision never
 reads an executor's SUMMARY. Each block below makes it for itself and prints a
 skip line naming the reason, so run both blocks as written.
 
