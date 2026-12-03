@@ -169,7 +169,7 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
     assert.deepEqual(runInsert('--insert 15.2 Fix it').argv, ['15.2', 'Fix it']);
   });
 
-  test('property: --sibling at any positions leaves the other words as the description', () => {
+  test('property: --sibling at any position leaves the other words as the description', () => {
     fc.assert(fc.property(
       fc.array(fc.constantFrom('--sibling', 'alpha', 'Beta', 'x1'), { minLength: 1, maxLength: 6 }).filter((w) => w.some((x) => x !== '--sibling')),
       (words) => {
