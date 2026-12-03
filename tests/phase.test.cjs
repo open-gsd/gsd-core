@@ -23,6 +23,7 @@ const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require
 const { splitTableRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const fc = require('fast-check');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function normalizePhaseToken(token) {
   return String(token).replace(/\d+/g, (digits) => String(Number(digits)));
@@ -8314,7 +8315,7 @@ describe('bug-3287 — init plan-phase exposes expected_phase_dir with project_c
       });
 
       assert.throws(
-        () => phaseModule.cmdPhaseComplete(tmpDir, '5', false),
+        () => phaseModule.cmdPhaseComplete(stubProjectContext(tmpDir), '5', false),
         /injected ROADMAP\.md write failure/,
       );
 
@@ -9259,7 +9260,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 /**
  * Set up a minimal project with a phase directory and ROADMAP so that
- * findPhaseInternal(cwd, phaseNum) can resolve it.
+ * findPhaseInternal(ctx, phaseNum) can resolve it.
  * Returns { tmpDir, phaseDir }.
  */
 function setupProject(phaseSlug = '01-feature') {
@@ -10986,7 +10987,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // function directly does not touch fd 1 and does not reinstate the
     // fs.writeSync interception this file removed.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected STATE\.md write failure/,
     );
 
@@ -11025,7 +11026,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // above: this must call cmdPhaseComplete directly, not via
     // capturePhaseComplete's subprocess helper.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected REQUIREMENTS\.md write failure/,
     );
 
@@ -11064,7 +11065,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // above: this must call cmdPhaseComplete directly, not via
     // capturePhaseComplete's subprocess helper.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected REQUIREMENTS\.md write failure[\s\S]*WARNING: rollback failed while restoring[\s\S]*injected ROADMAP\.md rollback failure/,
     );
   });
@@ -12077,7 +12078,7 @@ describe('#4906 Phase 2: cmdPhaseComplete Plans-line seam migration (site 1)', (
       if (fd === 2) return Buffer.isBuffer(args[0]) ? args[0].length : Buffer.byteLength(String(args[0]));
       return origWriteSync.call(fs, fd, ...args);
     });
-    roadmapMod.cmdRoadmapUpdatePlanProgress(rmTmp, '10', false);
+    roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(rmTmp), '10', false);
     void captured;
     const [roadmapSiteLine] = fs.readFileSync(path.join(planningDir, 'ROADMAP.md'), 'utf-8')
       .split(/\r?\n/)
@@ -17093,7 +17094,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
         fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n');
         const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
         // Exercise the production context: no injected identity hints.
-        const locate = id => locator.findPhaseInternal(cwd, id);
+        const locate = id => locator.findPhaseInternal(stubProjectContext(cwd), id);
         assert.equal(locate('SETUP').directory, short);
         assert.equal(locate('SETUP-2').directory, long);
         cleanup(path.join(cwd, short));
@@ -17122,7 +17123,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
       }
       const bracketDir = path.join(cwd, '.planning', 'phases', 'GSD.02-05-setup');
       fs.mkdirSync(bracketDir, { recursive: true });
-      const located = require('../gsd-core/bin/lib/phase-locator.cjs').findPhaseInternal(cwd, 'GSD.02-05', 'bracket');
+      const located = require('../gsd-core/bin/lib/phase-locator.cjs').findPhaseInternal(stubProjectContext(cwd), 'GSD.02-05', 'bracket');
       assert.equal(located.directory, '.planning/phases/GSD.02-05-setup');
       // An explicit bracket lookup shapes the result with the bracket grammar
       // (#4304), even when the project's naming is custom.
