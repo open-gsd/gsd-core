@@ -60,7 +60,7 @@ const { buildPlanningSnapshot } = planningSnapshotMod;
 import onboardProjectionMod = require('./onboard-projection.cjs');
 const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
@@ -1529,7 +1529,8 @@ function cmdVerifyPhaseCompleteness(cwd: string, phase: string, raw: boolean): v
   if (!phase) {
     error('phase required');
   }
-  const phaseInfoRaw = findPhaseInternal(cwd, phase, undefined, phaseDirectoryOptions(cwd));
+  const rootCtx = contextForRoot(cwd);
+  const phaseInfoRaw = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   if (!phaseInfoRaw || !(phaseInfoRaw as unknown as Record<string, unknown>)['found']) {
     // An unresolvable phase is "could not look" (#5170): there is no phase to evaluate.
     emitVerbVerdict(gateUnreadable(false, { error: 'Phase not found', phase }), 'status', raw);
