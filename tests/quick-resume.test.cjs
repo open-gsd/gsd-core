@@ -20,6 +20,8 @@ const { resolveQuickResume, splitQuickResumeArgs } = require('../gsd-core/bin/li
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
+const NO_FILES = Object.freeze({ has_plan: false, has_summary: false, plan_file: null, summary_file: null, state_row: false });
 const PINNED_MS = 1_700_000_000_000; // 2023-11-14T22:13:20Z
 
 function quickRoot(dir, ...ws) {
@@ -95,7 +97,13 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(out.task_dir, toPosixPath(taskDir));
     assert.equal(out.legacy, false);
     assert.equal(out.description, null);
-    assert.deepEqual(out.resume, { has_plan: true, has_summary: false, state_row: false });
+    assert.deepEqual(out.resume, {
+      has_plan: true,
+      has_summary: false,
+      plan_file: toPosixPath(path.join(taskDir, '260101-abc-PLAN.md')),
+      summary_file: null,
+      state_row: false,
+    });
     assert.deepEqual(snapshot(tmpDir), before, 'init.quick --resume must not write anything');
   });
 
@@ -154,7 +162,29 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(out.legacy, true);
     assert.equal(out.slug, 'fix-login');
     assert.equal(out.task_dir, toPosixPath(taskDir));
-    assert.deepEqual(out.resume, { has_plan: true, has_summary: true, state_row: false });
+    assert.deepEqual(out.resume, {
+      has_plan: true,
+      has_summary: true,
+      plan_file: toPosixPath(path.join(taskDir, 'PLAN.md')),
+      summary_file: toPosixPath(path.join(taskDir, 'SUMMARY.md')),
+      state_row: false,
+    });
+  });
+
+  // A resumed legacy run writes `<id prefix>-PLAN.md` / `-SUMMARY.md` (the workflow sets quick_id
+  // to the id prefix) beside the bare files a legacy directory may hold; the prefixed file wins,
+  // and resume names the winner, so the next resume reads the same file the run continued.
+  test('a legacy directory holding both a bare and a prefixed plan and summary reports the prefixed files', () => {
+    const taskDir = makeTask(tmpDir, '20250101-fix-login', {
+      'PLAN.md': '# old plan\n',
+      'SUMMARY.md': '---\nstatus: in-progress\n---\n',
+      '20250101-PLAN.md': '# plan\n',
+      '20250101-SUMMARY.md': '---\nstatus: complete\n---\n',
+    });
+    const out = okJson(initQuick(tmpDir, ['--resume', 'fix-login']));
+    assert.equal(out.quick_id, null);
+    assert.equal(out.resume.plan_file, toPosixPath(path.join(taskDir, '20250101-PLAN.md')));
+    assert.equal(out.resume.summary_file, toPosixPath(path.join(taskDir, '20250101-SUMMARY.md')));
   });
 
   // The first quick workflow numbered tasks `NNN-<slug>` (three digits, `printf "%03d"`), with
@@ -183,9 +213,13 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(out.slug, 'fix-login');
     assert.equal(out.task_dir, toPosixPath(taskDir));
     assert.equal(out.branch_name, 'gsd/quick-001-fix-login');
-    assert.equal(out.resume.has_plan, true);
-    assert.equal(out.resume.has_summary, true);
-    assert.equal(out.resume.state_row, true);
+    assert.deepEqual(out.resume, {
+      has_plan: true,
+      has_summary: true,
+      plan_file: toPosixPath(path.join(taskDir, '001-PLAN.md')),
+      summary_file: toPosixPath(path.join(taskDir, '001-SUMMARY.md')),
+      state_row: true,
+    });
     assert.equal(okJson(initQuick(tmpDir, ['--resume', 'other'])).resume.state_row, false);
   });
 
@@ -203,7 +237,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
   });
 
   test('has_summary and state_row report the task\'s summary file and STATE.md row', () => {
-    makeTask(tmpDir, '260101-abc-fix-login', {
+    const doneDir = makeTask(tmpDir, '260101-abc-fix-login', {
       '260101-abc-PLAN.md': '# plan\n',
       '260101-abc-SUMMARY.md': '---\nstatus: complete\n---\n',
     });
@@ -220,12 +254,18 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     ].join('\n'));
     const done = okJson(initQuick(tmpDir, ['--resume', 'fix-login']));
     const open = okJson(initQuick(tmpDir, ['--resume', 'other']));
-    assert.deepEqual(done.resume, { has_plan: true, has_summary: true, state_row: true });
-    assert.deepEqual(open.resume, { has_plan: false, has_summary: false, state_row: false });
+    assert.deepEqual(done.resume, {
+      has_plan: true,
+      has_summary: true,
+      plan_file: toPosixPath(path.join(doneDir, '260101-abc-PLAN.md')),
+      summary_file: toPosixPath(path.join(doneDir, '260101-abc-SUMMARY.md')),
+      state_row: true,
+    });
+    assert.deepEqual(open.resume, NO_FILES);
   });
 
   test('a legacy directory\'s state_row looks up the STATE.md row keyed by its date prefix and naming its directory', () => {
-    makeTask(tmpDir, '20250101-fix-login', { 'PLAN.md': '# plan\n' });
+    const doneDir = makeTask(tmpDir, '20250101-fix-login', { 'PLAN.md': '# plan\n' });
     // Same day, so the same date prefix: only the Directory cell tells the two rows apart.
     makeTask(tmpDir, '20250101-other');
     // A directory whose name is only a prefix of the row's directory is not named by it.
@@ -245,9 +285,15 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     const shorter = okJson(initQuick(tmpDir, ['--resume', 'fix']));
     assert.equal(done.legacy, true);
     assert.equal(done.quick_id, null);
-    assert.deepEqual(done.resume, { has_plan: true, has_summary: false, state_row: true });
-    assert.deepEqual(open.resume, { has_plan: false, has_summary: false, state_row: false });
-    assert.deepEqual(shorter.resume, { has_plan: false, has_summary: false, state_row: false });
+    assert.deepEqual(done.resume, {
+      has_plan: true,
+      has_summary: false,
+      plan_file: toPosixPath(path.join(doneDir, 'PLAN.md')),
+      summary_file: null,
+      state_row: true,
+    });
+    assert.deepEqual(open.resume, NO_FILES);
+    assert.deepEqual(shorter.resume, NO_FILES);
   });
 
   test('mode flags still decide the section manifest, as on a first run', () => {

@@ -138,7 +138,7 @@ AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_
 
 Parse JSON for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `reviewer_model`, `researcher_model`, `commit_docs`, `branch_name`, `quick_id`, `slug`, `date`, `timestamp`, `quick_dir`, `task_dir`, `roadmap_exists`, `planning_exists`, `response_language`.
 
-**Resume (#6530):** with `RESUME_SLUG` set, `quick_id`, `slug`, `task_dir` and `branch_name` are the existing task's own; every later step uses them and no step allocates another id. A legacy directory (`legacy: true`) has `quick_id: null`; name its artifacts and its STATE.md row with the directory's date prefix: `quick_id="${task_dir##*/}"; quick_id="${quick_id%-"$slug"}"`.
+**Resume (#6530):** with `RESUME_SLUG` set, `quick_id`, `slug`, `task_dir` and `branch_name` are the existing task's own; every later step uses them and no step allocates another id. A legacy directory (`legacy: true`) has `quick_id: null`; set `quick_id` to the directory's id prefix (its date or three-digit number), which keys its artifacts and its STATE.md row: `quick_id="${task_dir##*/}"; quick_id="${quick_id%-"$slug"}"`. The run writes `${quick_id}-PLAN.md` and `${quick_id}-SUMMARY.md`; a bare `PLAN.md` or `SUMMARY.md` an older run left in the directory stays in place. A prefixed file wins over a bare one, so `resume.plan_file` and `resume.summary_file` name the files this run wrote when the task is resumed again.
 
 `init.quick` does not emit dedicated `state_path`/`project_path` fields, so derive them from the already-absolute `quick_dir` (#2376 — files handed to a spawned subagent must resolve regardless of that subagent's own cwd):
 ```bash

@@ -30,7 +30,7 @@ import auditMod = require('./audit.cjs');
 import io = require('./io.cjs');
 
 const { planningDir, quickDirFrom } = planningWorkspace;
-const { resolveQuickTaskSummaryFile } = auditMod;
+const { resolveQuickTaskPlanFile, resolveQuickTaskSummaryFile } = auditMod;
 const { error, ERROR_REASON } = io;
 const { toPosixPath } = coreUtils;
 const { hasQuickTaskRow } = quickBatch;
@@ -72,6 +72,13 @@ interface QuickResumeMatch {
   resume: {
     has_plan: boolean;
     has_summary: boolean;
+    /**
+     * The plan and summary the run reads and continues (absolute, POSIX), or
+     * null: `resolveQuickTaskPlanFile` / `resolveQuickTaskSummaryFile`, where
+     * a prefixed `*-PLAN.md` / `*-SUMMARY.md` wins over a bare one.
+     */
+    plan_file: string | null;
+    summary_file: string | null;
     state_row: boolean;
   };
 }
@@ -98,17 +105,6 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
   if (LEGACY_DATE_RE.test(prefix)) return { prefix, form: 'legacy_date' };
   if (LEGACY_NUMBER_RE.test(prefix)) return { prefix, form: 'legacy_number' };
   return null;
-}
-
-// A plan file under the same rule `resolveQuickTaskSummaryFile` (src/audit.cts)
-// applies to summaries: `PLAN.md`, or any `*-PLAN.md`.
-function hasPlanFile(taskDir: string): boolean {
-  try {
-    return fs.readdirSync(taskDir, { withFileTypes: true })
-      .some((e) => e.isFile() && (e.name === 'PLAN.md' || e.name.endsWith('-PLAN.md')));
-  } catch {
-    return false;
-  }
 }
 
 const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
@@ -179,6 +175,8 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
   const taskDir = path.join(quickDir, match.name);
   const legacy = match.form !== 'quick_id';
   const quickId = legacy ? null : match.prefix;
+  const planFile = resolveQuickTaskPlanFile(taskDir, match.name);
+  const summaryFile = resolveQuickTaskSummaryFile(taskDir, match.name);
   return {
     ok: true,
     quick_id: quickId,
@@ -188,8 +186,10 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
     task_dir: toPosixPath(taskDir),
     legacy,
     resume: {
-      has_plan: hasPlanFile(taskDir),
-      has_summary: resolveQuickTaskSummaryFile(taskDir, match.name) !== null,
+      has_plan: planFile !== null,
+      has_summary: summaryFile !== null,
+      plan_file: planFile === null ? null : toPosixPath(planFile),
+      summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
       // The STATE.md row is keyed by the id prefix: the quick id, a legacy
       // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
       // Step 2). Two legacy tasks of one day share that date, so a dated row

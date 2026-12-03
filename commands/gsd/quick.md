@@ -155,8 +155,9 @@ When SUBCMD=resume and SLUG is set (already sanitized):
    (the message lists them); it never picks one.
 
 3. If `resume.has_plan` is false, print `Quick task {SLUG} has no plan yet; start it again with /gsd:quick` and stop.
-   Otherwise read the plan in `task_dir` (`PLAN.md`, or its one `*-PLAN.md` file) to extract the description,
-   and the summary (if `resume.has_summary`) to extract the status.
+   Otherwise read the plan at `resume.plan_file` to extract the description, and the summary at
+   `resume.summary_file` (if `resume.has_summary`) to extract the status. Each names one file: a prefixed
+   `*-PLAN.md` / `*-SUMMARY.md` wins over a bare `PLAN.md` / `SUMMARY.md`.
 
 4. Print before spawning:
    ```
