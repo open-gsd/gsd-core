@@ -256,7 +256,7 @@ conflict runs no CI at all until the conflict is resolved** (#3833).
 The bootstrap row is a consequence of the checkout being pinned to the base sha: the script is absent on the pull request that introduces it, and absent is one more thing the gate cannot determine, so it fails open. The verdict polls `GET /repos/{owner}/{repo}/pulls/{number}` until `mergeable` is non-null; only `mergeable === true` / `=== false` decides it, and `mergeable_state` never does. The reasoning is in [Why the test suites are guarded the way they are](explanation/testing-suites-design.md#why-the-mergeability-preflight-is-shaped-the-way-it-is).
 
 Gated: `test.yml` (`lint-tests`, `test`, `test-inert`,
-`test-insert-shell`, `test-conformance`, `coverage-gate`, `qa-loop-walk`, `required-tests`), `install-smoke.yml`,
+`test-conformance`, `coverage-gate`, `qa-loop-walk`, `required-tests`), `install-smoke.yml`,
 `mutation.yml`, `security-scan.yml`, `docs-required.yml`,
 `changeset-required.yml`, `default-flip-documentation.yml`, `branch-naming.yml`.
 
@@ -288,8 +288,8 @@ sha, which invalidates any prior remote-runner verification. Rebase *last*.
 ## CI matrix
 
 The `Tests` workflow (`.github/workflows/test.yml`) runs every PR through a scope
-computed by `scripts/ci-test-scope.cjs`'s `classify()`, which sets three flags —
-`product_changed`, `full_matrix` and `zsh_changed` — from the changed-file list.
+computed by `scripts/ci-test-scope.cjs`'s `classify()`, which sets two flags —
+`product_changed` and `full_matrix` — from the changed-file list.
 
 All lanes run on **Node 24** — the `engines.node` floor (`>=24.0.0`) and the
 only supported runtime.
@@ -298,7 +298,6 @@ only supported runtime.
 |---|---|---|---|
 | `test` | `ubuntu-latest` (1 targeted + 3-shard full) | `product_changed == 'true'` | The default, always-scoped PR signal — the full `unit`/`integration`/`security` suites run once, sharded, on Linux. **Linux only**: its three `scope: windows` shards were deleted in #4641 (ADR-4641), which found them a second, redundant Windows selector alongside `test-conformance` |
 | `test-inert` | `ubuntu-latest` | `code_changed == 'true' && product_changed != 'true'` | A lightweight lane for PRs that touch only CI YAML (every `.github/**/*.yml\|*.yaml` file: workflows, composite actions, dependabot and issue-form config; code changed, but nothing that needs the real matrix). Since #6075 `classify()` reports `code_changed=true`, `product_changed=false`, `full_matrix=false` for these and targets only the workflow-lint tests; the full matrix never runs for a CI-YAML-only PR |
-| `test-insert-shell` | `ubuntu-latest`, zsh installed | `zsh_changed == 'true'` (`classify()` sets it when `tests/insert-phase-sibling-docs.test.cjs`, `gsd-core/workflows/insert-phase.md` or one of its inputs (the files of `ZSH_JOB_FILES` in `scripts/ci-test-scope.cjs`) changes; never on a push or merge-group run) | Installs zsh, then runs the insert-phase test through `scripts/run-tests.cjs`, so its zsh rows run instead of skipping (a failed zsh install fails the job, and `GSD_REQUIRE_ZSH=1` makes a zsh row fail, never skip, when zsh is unusable). The timeout of 10 minutes is a margin of about 7x over the observed run (`docs/research/data/2026-12-03-test-insert-shell-job-runtime.txt`). `required-tests` accepts it as skipped |
 | `test-conformance` | `windows-latest` + `macos-latest`, both sharded | `code_changed == 'true' && full_matrix == 'true'`, and — only while the repo variable `GSD_PR_LINUX_ONLY` is `true` — on a `pull_request` also the `full-matrix` label (#5604; a label added after a run started does not re-run it — push a commit or dispatch the branch) | Runs only the **platform-conformance-tier** file list (`scripts/lib/platform-conformance-tier.generated.cjs`, epic #4589 Phase 2/#4591) on real Windows/macOS — since #4641 the **sole** Windows and macOS selector in CI, not merely the sole gating one. Retired the parallel legacy full-suite matrix in #4603; #4641 removed the second Windows selector in `test` and narrowed the tier from 548 to 266 of 932 eligible unit-suite files (58.8% → 28.5%, measured 2026-09-11; the absolute counts track `next`'s test count, the percentages are what the ceiling test binds on). |
 | `coverage-gate` | `ubuntu-latest` | `product_changed == 'true' && test.result == 'success'` | Merges every `test` shard's coverage dumps and evaluates the threshold once (sharding moved this out of the `test` job itself — #2952) |
 | `qa-loop-walk` | `ubuntu-latest` | `product_changed == 'true'` | The QA smell-ratchet scenario walk (see "The QA smell ratchet" below) |

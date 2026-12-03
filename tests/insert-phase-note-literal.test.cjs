@@ -132,3 +132,11 @@ describe('#6195: the roadmap-evolution note carries the typed description as lit
     ), { numRuns: 15 });
   });
 });
+
+describe('#5583: the roadmap-evolution note leaves --sibling out', () => {
+  test('--sibling before or after the description is not part of --note', () => {
+    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling']) {
+      assert.equal(noteOf(runStateFences(args).calls), 'Fix it', args);
+    }
+  });
+});

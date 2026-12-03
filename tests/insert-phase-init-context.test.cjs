@@ -102,3 +102,46 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
     ), { numRuns: 25 });
   });
 });
+
+/** Run the insert_phase fence; `fail` makes `gsd_run query phase.insert` print its error and exit 1. */
+function runInsert(args, fail = false) {
+  const dir = createTempDir('gsd-5583-');
+  try {
+    const log = path.join(dir, 'argv.log');
+    const fence = stepFence('insert_phase').replace('$ARGUMENTS', () => args);
+    const script = [
+      'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo "phase.insert failed"; return 1; }; }',
+      fence,
+      'echo reached-next-step',
+    ].join('\n');
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...process.env, ARGV: log, FAIL: fail ? '1' : '' } });
+    const argv = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : undefined;
+    return { res, argv };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+describe('#5583: insert-phase forwards --sibling and refuses empty input', () => {
+  test('--sibling reaches phase.insert in any position and is not part of the description', () => {
+    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert --ws foo 15.2 --sibling Fix it']) {
+      assert.deepEqual(runInsert(args).argv, ['15.2', '--sibling', 'Fix it'], args);
+    }
+    assert.deepEqual(runInsert('--insert 15.2 Fix it').argv, ['15.2', 'Fix it']);
+  });
+
+  test('an empty after-phase or description is refused before phase.insert runs', () => {
+    for (const args of ['--insert', '--insert 15.2', '--insert --sibling']) {
+      const { res, argv } = runInsert(args);
+      assert.notEqual(res.exitCode, 0, args);
+      assert.equal(argv, undefined, args);
+    }
+  });
+
+  test('a failed phase.insert stops the step and prints its result', () => {
+    const { res } = runInsert('--insert 15.2 Fix it', true);
+    assert.notEqual(res.exitCode, 0);
+    assert.match(res.stderr, /phase\.insert failed/);
+    assert.doesNotMatch(res.stdout, /reached-next-step/);
+  });
+});

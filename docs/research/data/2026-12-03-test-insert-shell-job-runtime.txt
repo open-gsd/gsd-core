@@ -1,3 +1,0 @@
-test-insert-shell job runtime (#5583)
-run 44612023259: about 85 s with the zsh install.
-timeout-minutes: 10, a margin of about 7x.
