@@ -1819,7 +1819,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
     assert.strictEqual(archiveWrites.length, 1, 'one archive write');
     assertLastArchiveWrite({ cutoff: 5, keepRecent: 3, keepRecentQuick: 1 }, [ds([D1, D4]), qs(rows(1, 4))]);
-    assert.ok(stateWrites.length <= 1, 'at most one STATE.md write through the seam');
+    assert.strictEqual(stateWrites.length, 1, 'exactly one STATE.md write through the seam');
     assert.strictEqual(body(), stateDoc({ decisions: [D7], table: rows(5, 5) }));
   });
 
@@ -2545,9 +2545,9 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.ok(thrown instanceof AggregateError);
     assert.deepStrictEqual(thrown.errors.map((e) => e.code), ['ENOSPC', 'EROFS']);
     const extended = archiveWrites[archiveWrites.length - 1];
-    assert.strictEqual(fs.readFileSync(archivePath, 'utf-8').length > 0, true);
-    assert.strictEqual(Buffer.byteLength(fs.readFileSync(archivePath, 'utf-8')) >= Buffer.byteLength(extended.prior), true,
-      'the archive keeps the extension (it may hold the only copy of row 11)');
+    assert.notStrictEqual(extended.content, extended.prior, 'the last archive write was the extension');
+    assert.deepStrictEqual(fs.readFileSync(archivePath), Buffer.from(extended.content),
+      'the archive keeps the extension byte for byte (it may hold the only copy of row 11)');
     const writes = captureArchiveWrites();
     run({ keepRecentQuick: 20 }); // the retry finds row 11 in the pending block
     assert.strictEqual(writes.length, 0);
