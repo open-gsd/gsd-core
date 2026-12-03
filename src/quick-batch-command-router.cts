@@ -51,11 +51,11 @@ const { routeHubCommandFamily } = cjsCommandRouterAdapter;
 interface QuickBatchModule {
   parseTaskList(text: string): unknown;
   parseTaskListFromFile(cwd: string, filePath: string): unknown;
-  createBatch(cwd: string, items: unknown[], options?: Record<string, unknown>): unknown;
+  createBatch(ctx: unknown, items: unknown[], options?: Record<string, unknown>): unknown;
   loadBatch(cwd: string, batchId: string): unknown;
-  resumeBatch(cwd: string, batchId: string, options?: Record<string, unknown>): unknown;
-  completeQuickItem(cwd: string, batchId: string, quickId: string, fields: Record<string, unknown>): unknown;
-  updateBatchItems(cwd: string, batchId: string, updates: unknown[], options?: Record<string, unknown>): unknown;
+  resumeBatch(ctx: unknown, batchId: string, options?: Record<string, unknown>): unknown;
+  completeQuickItem(ctx: unknown, batchId: string, quickId: string, fields: Record<string, unknown>): unknown;
+  updateBatchItems(ctx: unknown, batchId: string, updates: unknown[], options?: Record<string, unknown>): unknown;
 }
 
 interface QuickBatchDispatchModule {
@@ -78,6 +78,8 @@ interface RouteQuickBatchCommandOptions {
   _quickBatchDispatch?: QuickBatchDispatchModule;
   /** Test seam: replaces the default read of the process's standard input. */
   _readStdin?: () => string;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
 }
 
 /** Default stdin reader for `parse-args --stdin` (fd 0, UTF-8, whole stream). */
@@ -107,7 +109,7 @@ function parseJsonArg<T>(raw: string | undefined, label: string): { ok: true; va
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin }: RouteQuickBatchCommandOptions): void {
+function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, ctx }: RouteQuickBatchCommandOptions): void {
   const qb: QuickBatchModule = _quickBatch ?? (quickBatch as unknown as QuickBatchModule);
   const dispatch: QuickBatchDispatchModule = _quickBatchDispatch ?? (quickBatchDispatch as unknown as QuickBatchDispatchModule);
 
@@ -170,7 +172,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           batchOptions = optResult.value;
         }
         const items = (parsed.value ?? []).map((it) => ({ description: it.description }));
-        emit(qb.createBatch(cwd, items, { baseRevision, batchOptions }));
+        emit(qb.createBatch(ctx, items, { baseRevision, batchOptions }));
       },
       // `quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]`
       // `--head-revision` records the HEAD the batch itself left behind (#6203);
@@ -190,8 +192,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           updates = updatesResult.value;
         }
         emit(headRevision !== undefined
-          ? qb.updateBatchItems(cwd, batchId, updates, { headRevision })
-          : qb.updateBatchItems(cwd, batchId, updates));
+          ? qb.updateBatchItems(ctx, batchId, updates, { headRevision })
+          : qb.updateBatchItems(ctx, batchId, updates));
       },
       // `quick-batch resume --batch <id> [--current-base-revision <sha>]`
       resume: () => {
@@ -200,7 +202,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch resume --batch <id> [--current-base-revision <sha>]', ERROR_REASON.USAGE);
         }
         const currentBaseRevision = argValue(args, '--current-base-revision');
-        emit(qb.resumeBatch(cwd, batchId, currentBaseRevision !== undefined ? { currentBaseRevision } : {}));
+        emit(qb.resumeBatch(ctx, batchId, currentBaseRevision !== undefined ? { currentBaseRevision } : {}));
       },
       // `quick-batch complete --batch <id> --quick-id <id> --description <t> --date <d> --commit <sha> [--directory <dir>]`
       complete: () => {
@@ -217,7 +219,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           );
         }
         const directory = argValue(args, '--directory');
-        emit(qb.completeQuickItem(cwd, batchId, quickId, { description, date, commit, directory }));
+        emit(qb.completeQuickItem(ctx, batchId, quickId, { description, date, commit, directory }));
       },
       // `quick-batch effective-concurrency --jobs <auto|N> --task-count <N> --capacity <N> --isolation <str> [--mutating]`
       'effective-concurrency': () => {
