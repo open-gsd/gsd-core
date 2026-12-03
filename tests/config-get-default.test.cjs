@@ -47,6 +47,7 @@ const io = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'io.cjs'
 // process.exit with a throwable sentinel — mocking process.exit no longer
 // observes anything, since error() never calls it.
 const { ExitError } = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'cli-exit.cjs'));
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 /**
  * cmdConfigGet's error() path (gsd-core/bin/lib/io.cjs) now throws ExitError
@@ -113,7 +114,7 @@ describe('config-get --default flag (#1893)', () => {
   function run(...args) {
     const { keyPath, raw, defaultValue } = parseConfigGetArgs(args);
     const out = captureFdWrite(1, () => {
-      config.cmdConfigGet(tmpDir, keyPath, raw, defaultValue);
+      config.cmdConfigGet(stubProjectContext(tmpDir), keyPath, raw, defaultValue);
     });
     return out.trim();
   }
@@ -147,7 +148,7 @@ describe('config-get --default flag (#1893)', () => {
     // instead of via a process.exit mock.
     let exitCode;
     try {
-      config.cmdConfigGet(tmpDir, keyPath, raw, defaultValue);
+      config.cmdConfigGet(stubProjectContext(tmpDir), keyPath, raw, defaultValue);
       assert.fail('expected cmdConfigGet to throw ExitError');
     } catch (e) {
       if (!(e instanceof ExitError)) throw e;
@@ -258,7 +259,7 @@ describe('config-get --default flag (#1893)', () => {
     function run(...args) {
       const { keyPath, raw, defaultValue } = parseConfigGetArgs(args);
       const out = captureFdWrite(1, () => {
-        config.cmdConfigGet(tmpDir, keyPath, raw, defaultValue);
+        config.cmdConfigGet(stubProjectContext(tmpDir), keyPath, raw, defaultValue);
       });
       return out.trim();
     }
@@ -275,7 +276,7 @@ describe('config-get --default flag (#1893)', () => {
       try {
         stderr = captureFdSync(2, () => {
           try {
-            config.cmdConfigGet(tmpDir, keyPath, raw, defaultValue);
+            config.cmdConfigGet(stubProjectContext(tmpDir), keyPath, raw, defaultValue);
             assert.fail('expected cmdConfigGet to throw ExitError');
           } catch (e) {
             if (!(e instanceof ExitError)) throw e;
@@ -488,7 +489,7 @@ describe('config-get --default flag (#1893)', () => {
       // ADR-3889: error() throws ExitError directly; catch it here rather
       // than mocking process.exit.
       try {
-        config.cmdConfigGet(dir, keyPath, true, undefined);
+        config.cmdConfigGet(stubProjectContext(dir), keyPath, true, undefined);
       } catch (e) {
         if (!(e instanceof ExitError)) throw e;
         exited = true;
@@ -1381,7 +1382,7 @@ describe('#2702: workstream config-get inherits from root config', () => {
     let out;
     try {
       out = captureFdWrite(1, () => {
-        config.cmdConfigGet(tmpDir, keyPath, raw, defaultValue);
+        config.cmdConfigGet(stubProjectContext(tmpDir), keyPath, raw, defaultValue);
       });
     } finally {
       if (saved === undefined) delete process.env.GSD_WORKSTREAM;
@@ -1406,7 +1407,7 @@ describe('#2702: workstream config-get inherits from root config', () => {
     // than mocking process.exit.
     let exitCode;
     try {
-      config.cmdConfigGet(tmpDir, keyPath, raw, defaultValue);
+      config.cmdConfigGet(stubProjectContext(tmpDir), keyPath, raw, defaultValue);
       assert.fail('expected cmdConfigGet to throw ExitError');
     } catch (e) {
       if (!(e instanceof ExitError)) throw e;
@@ -1484,7 +1485,7 @@ describe('#2702: workstream config-get inherits from root config', () => {
     const scoped = runScoped('config-get', 'workflow.use_worktrees', '--raw');
     // Unscoped read: no GSD_WORKSTREAM — reads root directly.
     const unscoped = captureFdWrite(1, () => {
-      config.cmdConfigGet(tmpDir, 'workflow.use_worktrees', true, undefined);
+      config.cmdConfigGet(stubProjectContext(tmpDir), 'workflow.use_worktrees', true, undefined);
     }).trim();
     assert.equal(scoped, unscoped, 'scoped (inherited) and unscoped reads must agree');
     assert.equal(scoped, 'true');
@@ -1493,7 +1494,7 @@ describe('#2702: workstream config-get inherits from root config', () => {
   test('unscoped config-get still reads root value (no regression when not scoped)', () => {
     writeRoot({ workflow: { use_worktrees: true } });
     const out = captureFdWrite(1, () => {
-      config.cmdConfigGet(tmpDir, 'workflow.use_worktrees', true, undefined);
+      config.cmdConfigGet(stubProjectContext(tmpDir), 'workflow.use_worktrees', true, undefined);
     }).trim();
     assert.equal(out, 'true');
   });
@@ -1518,7 +1519,7 @@ describe('#2702: workstream config-get inherits from root config', () => {
     process.env.GSD_PROJECT = 'myproj';
     try {
       const out = captureFdWrite(1, () => {
-        config.cmdConfigGet(tmpDir, 'workflow.use_worktrees', true, 'not-inherited');
+        config.cmdConfigGet(stubProjectContext(tmpDir), 'workflow.use_worktrees', true, 'not-inherited');
       }).trim();
       // No workstream → no root inheritance → returns the --default sentinel, NOT root 'true'.
       assert.equal(out, 'not-inherited', 'GSD_PROJECT-only must not inherit root (matches loadConfigResolved)');
@@ -1567,7 +1568,7 @@ const { getCapabilityConfigSchema } = require(path.join(LIB, 'config-schema.cjs'
 
 /** Run cmdConfigGet in-process and return what it wrote to fd 1, minus one trailing newline. */
 function runConfigGet(cwd, key, { raw = false, def } = {}) {
-  return captureFdSync(1, () => config.cmdConfigGet(cwd, key, raw, def)).replace(/\n$/, '');
+  return captureFdSync(1, () => config.cmdConfigGet(stubProjectContext(cwd), key, raw, def)).replace(/\n$/, '');
 }
 
 /** The strings the parser leaves as strings: a string default must be one of these to stay a string. */
@@ -1737,7 +1738,7 @@ describe('#6029: config-get emits --default as the JSON value it spells', () => 
     for (const [key, texts] of cases) {
       for (const text of texts) {
         writeConfig(tmp, '{}');
-        captureFdSync(1, () => config.cmdConfigSet(tmp, key, text, false));
+        captureFdSync(1, () => config.cmdConfigSet(stubProjectContext(tmp), key, text, false));
         const stored = readStored(tmp, key);
         assert.deepEqual(stored, config.parseConfigArgValue(text), `${key} ${JSON.stringify(text)}`);
         assert.deepEqual(JSON.parse(runConfigGet(tmp, 'missing.key', { def: text })), stored, `--default ${JSON.stringify(text)}`);
@@ -1748,7 +1749,7 @@ describe('#6029: config-get emits --default as the JSON value it spells', () => 
   test("config-set and --default keep ' 5' and '0x10' strings on a free-text key", () => {
     for (const text of [' 5', '0x10']) {
       writeConfig(tmp, '{}');
-      captureFdSync(1, () => config.cmdConfigSet(tmp, 'workflow.code_review_command', text, false));
+      captureFdSync(1, () => config.cmdConfigSet(stubProjectContext(tmp), 'workflow.code_review_command', text, false));
       assert.equal(readStored(tmp, 'workflow.code_review_command'), text);
       assert.equal(JSON.parse(runConfigGet(tmp, 'missing.key', { def: text })), text);
     }
@@ -1757,7 +1758,7 @@ describe('#6029: config-get emits --default as the JSON value it spells', () => 
   test('config-set refuses an overflowing literal that the parser keeps as a string (#1581)', () => {
     assert.equal(config.parseConfigArgValue('1e400'), '1e400');
     writeConfig(tmp, '{}');
-    assert.throws(() => captureFdSync(1, () => config.cmdConfigSet(tmp, 'context_window', '1e400', false)));
+    assert.throws(() => captureFdSync(1, () => config.cmdConfigSet(stubProjectContext(tmp), 'context_window', '1e400', false)));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, '.planning', 'config.json'), 'utf8')), {});
   });
 
@@ -1971,7 +1972,7 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
     }
 
     function configGet(keyPath, defaultValue) {
-      return captureFdSync(1, () => configCli.cmdConfigGet(tmpDir, keyPath, true, defaultValue)).trim();
+      return captureFdSync(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), keyPath, true, defaultValue)).trim();
     }
 
     function runtimeValue(alias) {

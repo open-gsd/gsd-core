@@ -15,6 +15,7 @@ const { runGsdTools, createTempDir, cleanup } = require('./helpers.cjs');
 // Seeded fast-check convention: the shared setup helper (seed 42, numRuns 200,
 // GSD_FC_SEED to explore), never 'fast-check' directly.
 const fc = require('./helpers/fast-check-setup.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const {
   HOST_INTEGRATION_AXES,
@@ -700,7 +701,7 @@ describe('#4561: dispatch-isolation vocabulary — single owner, every site cons
     const expectedList = BASE_CHECK_ISOLATION_MODES.join(' or ');
     for (const rejected of ['none', 'bogus-mode']) {
       assert.throws(
-        () => cmdWorktreeBaseCheck('/repo', ['--mode', rejected], { readFile: () => null, execGit: () => { throw new Error('unreachable'); }, write: () => {}, userClaudeDir: '/nonexistent-hermetic-user-dir' }),
+        () => cmdWorktreeBaseCheck(stubProjectContext('/repo'), ['--mode', rejected], { readFile: () => null, execGit: () => { throw new Error('unreachable'); }, write: () => {}, userClaudeDir: '/nonexistent-hermetic-user-dir' }),
         (err) => err instanceof Error && err.message.includes(`--mode must be ${expectedList}`),
         `--mode ${rejected} must be refused with the owner-derived list`,
       );
