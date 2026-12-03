@@ -4014,7 +4014,7 @@ describe('roadmap upgrade --convention bracket', () => {
 // should tighten, not loosen, for a module that has no other need of an
 // exemption.
 //
-// What this drives: the REAL planner (`computeMigrationPlan(cwd, { convention:
+// What this drives: the REAL planner (`computeMigrationPlan(ctx, { convention:
 // 'bracket' })`) against a generated `.planning/` tree, and the REAL roadmap
 // writer (`rewriteRoadmapLines` — the same function `applyMigration` writes
 // through), never a hand-rolled line-replacer. `applyMigration` itself is not

@@ -1440,7 +1440,7 @@ test('classification is newline-invariant', (t) => {
 // Matrix: .gsd/phase/refactor-3216-milestone-identity-single-owner/50-test-matrix.md
 // ═════════════════════════════════════════════════════════════════════════
 //
-// `getMilestoneInfo(cwd)` moves from a bare `{version, name}` return (with a
+// `getMilestoneInfo(ctx)` moves from a bare `{version, name}` return (with a
 // `{v1.0,'milestone'}` failure default output-identical to a genuine v1.0
 // project) to `ScopedResult<MilestoneInfo | null>` -- `{value, scope}`, scope
 // drawn from the same frozen SCOPE enum Section A uses. `listMilestoneHeadings`

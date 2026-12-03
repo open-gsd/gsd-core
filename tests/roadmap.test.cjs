@@ -5813,7 +5813,7 @@ describe('#3885 (ADR-3473 §8.5): countPhasePlansAndSummaries distinguishes unre
     cleanup(tmpDir);
   });
 
-  // Runs `roadmapLib.cmdRoadmapAnalyze(cwd, false)` while capturing the raw
+  // Runs `roadmapLib.cmdRoadmapAnalyze(ctx, false)` while capturing the raw
   // fd-1 bytes `output()` writes via `fs.writeSync`, and returns the parsed
   // JSON result. Restores `fs.writeSync` in `finally` even if analyze throws.
   function runAnalyzeCapturingStdout(cwd) {

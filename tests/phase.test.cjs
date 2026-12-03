@@ -9260,7 +9260,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 /**
  * Set up a minimal project with a phase directory and ROADMAP so that
- * findPhaseInternal(cwd, phaseNum) can resolve it.
+ * findPhaseInternal(ctx, phaseNum) can resolve it.
  * Returns { tmpDir, phaseDir }.
  */
 function setupProject(phaseSlug = '01-feature') {
