@@ -916,6 +916,22 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
 }
 
 /**
+ * #6932 (2c-3 program of #6898): the ProjectContext whose `projectRoot` is `path.resolve(root)`, with no walk up to
+ * an ancestor `.planning` and no main-checkout fallback. A caller in a subsystem that has not converted yet still
+ * holds a string root that the old code used as that directory; this hands it to a converted function without
+ * changing which directory is read. The root must be a string. An empty string names the working directory, as it
+ * did when it was joined onto paths (`path.join('', '.planning')` is `.planning`), so it is passed as `.` rather
+ * than falling through to the ancestor walk, which `resolveProjectContext` does for a falsy `explicit`.
+ * Transitional: each later tranche passes its own `ctx` instead, and #6898 deletes this.
+ */
+export function contextForRoot(root: string): ProjectContext {
+  if (typeof root !== 'string') {
+    throw new TypeError(`contextForRoot: a project root string is required; got ${root === null ? 'null' : typeof root}`);
+  }
+  return resolveProjectContext(root, { explicit: root === '' ? '.' : root });
+}
+
+/**
  * Transitional cwd for SKIP_ROOT_RESOLUTION commands and the workstream
  * resolution input (Phase 2 deletes this as it migrates skip commands to named
  * fields). Equivalent to the retired `resolveMainWorktreeCwd` remap for
@@ -982,4 +998,21 @@ export function requirePlanningArtifactPath(
   }
   const resolved = requireSafePath(filePath, ctx.projectRoot, label, policy);
   return { resolved, display: path.relative(ctx.projectRoot, resolved) };
+}
+
+/**
+ * #6821 (ADR-4908 §3): a verb that runs git takes the resolved ProjectContext, not a
+ * directory string. A caller still holding only a path fails here with a TypeError
+ * naming the verb, rather than running git in whatever root the string happened to name.
+ * The single owner of that check for every migrated verb.
+ */
+export function requireProjectContext(ctx: unknown, verb: string): asserts ctx is ProjectContext {
+  const candidate = ctx as Partial<ProjectContext> | null | undefined;
+  if (
+    candidate === null || typeof candidate !== 'object' ||
+    typeof candidate.worktreeRoot !== 'string' || typeof candidate.projectRoot !== 'string' ||
+    candidate.provenance === null || typeof candidate.provenance !== 'object'
+  ) {
+    throw new TypeError(`${verb}: a ProjectContext is required (resolveProjectContext); got ${typeof ctx}`);
+  }
 }
