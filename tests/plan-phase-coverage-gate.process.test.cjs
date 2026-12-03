@@ -16,7 +16,8 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
+// Seeded fast-check convention (seed 42, overridable via GSD_FC_SEED).
+const fc = require('./helpers/fast-check-setup.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -116,7 +117,7 @@ describe('plan-phase step 13: PLAN_REQS holds the IDs each live plan claims, one
     ]);
   });
 
-  test('the documented line, run in bash against the real CLI: a phase with no plans leaves PLAN_REQS empty', (t) => {
+  test('the documented line, run in bash against the real CLI: a phase with no plans leaves PLAN_REQS empty (control)', (t) => {
     const root = project(t);
     const phaseDir = path.join(root, '.planning', 'phases', '01-auth');
     fs.mkdirSync(phaseDir);
@@ -277,6 +278,13 @@ const LIST_PLANS_ANSWER = fc.oneof(
 const printed = (value) => fc.boolean().map((indent) => JSON.stringify(value, null, indent ? 2 : 0));
 
 describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with jq', () => {
+  test('the filters pinned here are the ones the documented PLAN_REQS line passes to jq', () => {
+    const [line] = span(PLAN_PHASE, 'PLAN_REQS=$(', 'PLAN_REQS=$(');
+    for (const filter of [LIST_PLANS, NORMALIZE]) {
+      assert.ok(line.includes(`jq ${JQ_FLAGS} ${sq(filter)}`), `${PLAN_PHASE} step 13 must run jq ${JQ_FLAGS} ${sq(filter)}`);
+    }
+  });
+
   for (const [filter, doc, out, exit] of STREAM_PINS) {
     test(`a spawned stub (the stand-in a bash block calls): ${filter} over ${JSON.stringify(doc)} prints ${JSON.stringify(out)} and exits ${exit}`, () => {
       const r = runStub(filter, doc);
@@ -295,7 +303,7 @@ describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with 
     });
   }
 
-  test('a spawned stub refuses -e with a stream filter (exit 3) rather than guess its status', () => {
+  test('a spawned stub refuses -e with a stream filter (exit 3) rather than guess its status (control)', () => {
     for (const filter of [LIST_PLANS, NORMALIZE]) {
       const r = processSeam.runNode([STUB, '-re', filter], { input: '{"plans":["a"]}', timeoutMs: PROBE_TIMEOUT_MS });
       assert.equal(r.exitCode, 3, filter);
@@ -303,7 +311,7 @@ describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with 
     }
   });
 
-  test('real jq, spawned (the tool the stub stands in for), gives the pinned answer for every row', { skip: JQ_SKIP }, () => {
+  test('real jq, spawned (the tool the stub stands in for), gives the pinned answer for every row (control)', { skip: JQ_SKIP }, () => {
     for (const [filter, doc, out, exit] of STREAM_PINS) {
       const r = runJq(filter, doc);
       assert.equal(r.exitCode, exit, `${filter} over ${JSON.stringify(doc)}`);
@@ -311,7 +319,7 @@ describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with 
     }
   });
 
-  for (const [filter, answer, seed] of [[NORMALIZE, REQUIREMENTS_ANSWER, 6814], [LIST_PLANS, LIST_PLANS_ANSWER, 6815]]) {
+  for (const [filter, answer] of [[NORMALIZE, REQUIREMENTS_ANSWER], [LIST_PLANS, LIST_PLANS_ANSWER]]) {
     test(`property: over generated documents, the stub and real jq print the same lines and exit alike for ${filter}`, { skip: JQ_SKIP }, () => {
       fc.assert(
         fc.property(answer.chain(printed), (doc) => {
@@ -320,7 +328,9 @@ describe('jq-subset-stub: the stream filters plan-phase step 13 uses agree with 
           assert.equal(stub.exitCode, jq.exitCode, doc);
           assert.equal(stub.stdout, jq.stdout, doc);
         }),
-        { numRuns: 60, seed },
+        // Every run spawns two processes (node and jq), so the shared 200 runs would cost 800 spawns over both
+        // filters; 60 keeps this row within a spawn-bound test's budget. The seed stays the shared one.
+        { numRuns: 60 },
       );
     });
   }
