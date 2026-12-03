@@ -215,7 +215,7 @@ If `--acme` is missing from `gsd-tools review-lane flags`, the lane did not load
 - `/gsd-review` (plan review) selects only the reviewer lanes that ship with GSD. It does not select a lane installed from a capability, and neither does `/gsd-plan-review-convergence`, which runs `/gsd-review` each round.
 - `/gsd-code-review <phase> --<your-flag>` can run an eligible installed lane as a source reviewer. It sends a source-review request that names the repository root, the phase's file paths, the review depth and the base SHA, not plan text.
 
-Through GSD 1.22.0 the lane's output does not reach `gsd-code-reviewer`, so its findings do not appear in `REVIEW.md`.
+Until [#6488](https://github.com/open-gsd/gsd-core/issues/6488) is fixed, the lane's output does not reach `gsd-code-reviewer`, so its findings do not appear in `REVIEW.md`.
 
 Seeing your lane in `review-lane sections` and `flags` shows it loaded, not that either workflow will run it.
 

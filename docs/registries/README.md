@@ -189,7 +189,7 @@ Example:
 | Field | Required | Meaning |
 |---|---|---|
 | `slug` | yes | Lane identity, matching the manifest's `reviewer.slug`. Must match the runtime lane grammar `^[a-z0-9][a-z0-9_-]*$` — underscores and a leading digit are permitted (`lm_studio`, `4o-mini`), unlike the kebab-only `id` field. |
-| `flags` | yes, non-empty | The CLI flags that select the lane, e.g. `["--gemini"]`. Each must match `^--[a-z0-9][a-z0-9-]*$` — flags are kebab even when the slug is snake (`lm_studio` → `--lm-studio`). |
+| `flags` | yes, non-empty | The CLI flags that select the lane, e.g. `["--acme"]`. Each must match `^--[a-z0-9][a-z0-9-]*$` — flags are kebab even when the slug is snake (`lm_studio` → `--lm-studio`). |
 | `transport` | yes | `spawn` or `openai-http`. |
 | `evidenceClass` | yes | `source-grounded` or `diff-only`. |
 | `reviewsSection` | yes | The section title declared by the lane (max 200 characters). See [Where an installed lane runs](../how-to/ship-a-reviewer-lane.md#where-an-installed-lane-runs) for what GSD does with the lane's output. |

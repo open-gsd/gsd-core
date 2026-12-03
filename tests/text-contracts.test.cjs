@@ -583,9 +583,9 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'capabilities/advisor-prefilter/fragments/advisor-prefilter.md', 'gsd-core/workflows/verify-work.md', 'gsd-core/workflows/ship.md',
     // the spawn-prompt files whose project-skills lines must state the same scoped read (#5248).
     ...PROJECT_SKILLS.SPAWN_PROMPT_FILES,
-    'docs/CONFIGURATION.md', 'docs/how-to/fix-a-refused-reviewer-lane.md', 'docs/how-to/list-your-reviewer-lane.md',
-    'docs/how-to/set-up-cross-ai-review.md', 'docs/how-to/ship-a-reviewer-lane.md', 'docs/reference/capability-manifest.md',
-    'docs/registries/README.md',
+    'docs/CONFIGURATION.md', 'docs/explanation/capability-trust-model.md', 'docs/how-to/fix-a-refused-reviewer-lane.md',
+    'docs/how-to/list-your-reviewer-lane.md', 'docs/how-to/set-up-cross-ai-review.md', 'docs/how-to/ship-a-reviewer-lane.md',
+    'docs/reference/capability-manifest.md', 'docs/reference/capability-matrix.md', 'docs/registries/README.md',
   ];
 
   function copyOfRepoFiles(t) {
@@ -830,6 +830,20 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       append('declare a `reviewer` body so `/gsd-review` discovers, invokes, and renders your lane'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
     ['the cross-AI guide says /gsd-review can run your external review CLI', 'docs/how-to/set-up-cross-ai-review.md',
       append('That list is open, so `/gsd-review` can run your external review CLI.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['only is not a negation when /gsd-review runs an installed lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('/gsd-review only runs your installed lane when the flag is set.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['only is not a negation when /gsd-review discovers a lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('Only /gsd-review discovers your lane.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['/gsd-review is said to dispatch an installed lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('/gsd-review dispatches your installed lane.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['an invalid complete reviewer manifest is rejected', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('"gsd": ">=1.14.0"', '"gsd": ">=1.14.0",,'), 'reviewer-lane-docs', /reviewer manifest example must be valid JSON/],
+    ['a reviewer manifest without engines is rejected', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('"engines": { "gsd": ">=1.14.0" },', '"engines": null,'), 'reviewer-lane-docs', /reviewer manifest example must declare engines/],
+    ['the trust model says /gsd-review hands a plan to an installed lane', 'docs/explanation/capability-trust-model.md',
+      append('Your installed lane receives the plan because `/gsd-review` hands it the plan.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['the capability matrix says /gsd-review runs your installed lane', 'docs/reference/capability-matrix.md',
+      append('`/gsd-review` runs your installed lane.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
     ['gemini is called a shipped reviewer lane', 'docs/how-to/ship-a-reviewer-lane.md',
       append('Gemini is a shipped reviewer lane.'), 'reviewer-lane-docs', /gemini is not a shipped reviewer lane/],
     ['the lane how-to loses its where-it-runs section', 'docs/how-to/ship-a-reviewer-lane.md',
@@ -1671,6 +1685,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ['docs/how-to/set-up-cross-ai-review.md', '/gsd-review renders each shipped lane under its section heading.'],
     ['docs/CONFIGURATION.md', '/gsd-review offers `--all` to run every detected reviewer.'],
     ['docs/how-to/ship-a-reviewer-lane.md', '/gsd-review selects shipped lanes and never an installed one.'],
+    ['docs/how-to/ship-a-reviewer-lane.md', '/gsd-review only runs shipped lanes, not your installed lane.'],
   ]) {
     test(`accurate shipped-lane wording stays GREEN: ${sentence}`, (t) => {
       const root = copyOfRepoFiles(t);
@@ -1687,6 +1702,22 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
   });
 
+  test('a strict bound below the floor still admits a pre-floor release and fails', (t) => {
+    // `>1.13.9` admits 1.13.10, which is older than the installed-lane floor.
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'registries', 'README.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">1.13.9"'));
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /reviewer example's GSD floor is below 1\.14\.0/.test(f.message)), JSON.stringify(findings));
+  });
+
+  test('a strict bound at the installed-lane floor stays GREEN', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'registries', 'README.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">1.14.0"'));
+    assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
+  });
+
   test('a line-wrapped source-review request stays GREEN', (t) => {
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'docs', 'how-to', 'ship-a-reviewer-lane.md');
@@ -1697,7 +1728,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
   test('a newly declared capability role must be represented in the role counts', (t) => {
     const root = copyOfRepoFiles(t);
     const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
-    const key = '__p1b_future_role_test__';
+    const key = '__future_role_test__';
     assert.equal(Object.prototype.hasOwnProperty.call(registry.capabilities, key), false);
     registry.capabilities[key] = { id: key, role: 'future-role' };
     t.after(() => { delete registry.capabilities[key]; });
@@ -1705,7 +1736,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     assert.ok(findings.some((f) => /role counts do not cover every capability/.test(f.message)), JSON.stringify(findings));
   });
 
-  test('restoring the old setup paragraph and claiming installed lanes are probed fails I1', (t) => {
+  test('restoring the old setup paragraph and claiming installed lanes are probed fails the shipped-versus-installed and selection checks', (t) => {
     const root = copyOfRepoFiles(t);
     const rel = 'docs/how-to/set-up-cross-ai-review.md';
     const abs = path.join(root, ...rel.split('/'));
@@ -1727,7 +1758,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
   });
 
-  test('a Codex runtime example and Gemini in the shipped roster fail M4', (t) => {
+  test('a Codex runtime example and Gemini in the shipped roster fail the role-example and roster checks', (t) => {
     const root = copyOfRepoFiles(t);
     const shipAbs = path.join(root, 'docs', 'how-to', 'ship-a-reviewer-lane.md');
     const setupAbs = path.join(root, 'docs', 'how-to', 'set-up-cross-ai-review.md');
@@ -1751,7 +1782,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     assert.ok(findings.some((f) => /a reviewer body is optional on role runtime/.test(f.message)), JSON.stringify(findings));
   });
 
-  test('a reviewer-example OR arm below the floor fails M2', (t) => {
+  test('an engines range with an OR arm below the floor fails the floor check', (t) => {
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'docs', 'registries', 'README.md');
     fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">=1.14.0 || >=1.8.0"'));

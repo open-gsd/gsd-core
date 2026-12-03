@@ -13,12 +13,14 @@ const { splitTableRow, isDelimiterRow } = require('../../../gsd-core/bin/lib/mar
 const PAGES = [
   'docs/CONFIGURATION.md',
   'docs/README.md',
+  'docs/explanation/capability-trust-model.md',
   'docs/how-to/develop-a-capability.md',
   'docs/how-to/fix-a-refused-reviewer-lane.md',
   'docs/how-to/list-your-reviewer-lane.md',
   'docs/how-to/set-up-cross-ai-review.md',
   'docs/how-to/ship-a-reviewer-lane.md',
   'docs/reference/capability-manifest.md',
+  'docs/reference/capability-matrix.md',
   'docs/registries/README.md',
 ];
 const CONFIG = 'docs/CONFIGURATION.md';
@@ -53,6 +55,9 @@ const floorStatus = (range) => {
 const jsonBlocks = (text) => [...text.matchAll(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/g)].flatMap(([, body]) => {
   try { return [JSON.parse(body)]; } catch { return []; }
 });
+// The guide's complete `role: "reviewer"` manifest example must parse; its other json fences are
+// intentional fragments or a runtime-role migration example.
+const manifestFence = (text) => [...text.matchAll(/\x60\x60\x60json\n(\{\n {2}"id": "[^"]*",\n {2}"role": "reviewer"[\s\S]*?)\n\x60\x60\x60/g)].map((m) => m[1]);
 // The GFM tables of a text, each as its data rows (header and delimiter dropped), cells split.
 const tables = (text) => {
   const found = [];
@@ -67,15 +72,18 @@ const tables = (text) => {
 const setDiff = (want, got) => ({ missing: want.filter((k) => !got.includes(k)), extra: got.filter((k) => !want.includes(k)) });
 const describeDiff = ({ missing, extra }) => '(missing: ' + (missing.join(', ') || 'none') + '; extra: ' + (extra.join(', ') || 'none') + ')';
 
-// Selection claims are sentence-scoped, tied to an installed lane, and exempt only a nearby negation.
+// Selection claims are sentence-scoped, tied to an installed lane, and exempt only a nearby negation (`only` is not one).
 const staleSelectionSentence = (sentence) => {
   if (!/\/gsd-review\b/i.test(sentence)) return false;
   const subject = /\b(?:installed|third[- ]party|add-on)\b[^.;\n]{0,80}\b(?:reviewer\s+)?(?:lanes?|tools?|endpoints?|capabilities|cli)\b|\b(?:reviewer\s+)?lanes?\s+(?:installed|from (?:a )?third[- ]party)\b|\byour\b[^.;\n]{0,80}\b(?:lanes?|tools?|endpoints?|capabilities|review cli)\b/i;
-  if (!subject.test(sentence)) return false;
-  const verbs = /\b(?:discover|offer|render|hand|select|run|invoke|probe)(?:s|ed|ing)?\b/gi;
+  const at = subject.exec(sentence);
+  if (!at) return false;
+  // A negated subject ("runs shipped lanes, not your installed lane") is the accurate wording.
+  if (/\b(?:not|never|no)\s+(?:\S+\s+){0,2}$/i.test(sentence.slice(0, at.index))) return false;
+  const verbs = /\b(?:discover|offer|render|hand|select|run|invoke|probe|dispatch|execute|detect|list|pick)(?:s|es|ed|ing)?\b/gi;
   for (const match of sentence.matchAll(verbs)) {
     const before = sentence.slice(0, match.index).trim().split(/\s+/).slice(-4).join(' ');
-    if (!/\b(?:not|never|only|no longer)(?:\s+\S+){0,3}$/i.test(before)) return true;
+    if (!/\b(?:not|never|no longer)(?:\s+\S+){0,3}$/i.test(before)) return true;
   }
   return false;
 };
@@ -151,7 +159,12 @@ module.exports = {
     }
     const prereq = /GSD (\d+\.\d+\.\d+) or later/.exec(ship.text);
     checkFloor(SHIP, prereq && '>=' + prereq[1]);
-    for (const m of jsonBlocks(ship.text).filter((j) => j && j.reviewer && j.engines)) checkFloor(SHIP, m.engines.gsd);
+    const manifests = manifestFence(ship.text).map((body) => { try { return JSON.parse(body); } catch { return null; } });
+    if (manifests.length !== 1 || manifests.some((m) => !m)) ctx.fail(SHIP, 'the reviewer manifest example must be valid JSON');
+    for (const m of manifests.filter(Boolean)) {
+      if (!m.reviewer || !m.engines || typeof m.engines.gsd !== 'string') ctx.fail(SHIP, 'the reviewer manifest example must declare engines.gsd');
+      else checkFloor(SHIP, m.engines.gsd);
+    }
     const develop = ctx.doc('docs/how-to/develop-a-capability.md');
     const developClaim = /Ship a reviewer lane in your capability[^\n]*\(GSD (\d+\.\d+\.\d+)\+\)/.exec(develop.text);
     checkFloor('docs/how-to/develop-a-capability.md', developClaim && '>=' + developClaim[1]);
