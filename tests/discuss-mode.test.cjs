@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { createTempProject, cleanup, captureFdSync } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 describe('workflow.discuss_mode config', () => {
   test('config template includes discuss_mode default', () => {
@@ -155,7 +156,7 @@ describe('workflow.discuss_mode config', () => {
       // io.cjs's writeAllSync (bypasses console.log — captureConsole()
       // cannot observe it). Delegates to the shared, safe fd-capture helper
       // (#4306) — see tests/helpers.cjs's captureFdSync.
-      const captured = captureFdSync(1, () => cmdInitPlanPhase(cwd, 'does-not-exist', false, {}));
+      const captured = captureFdSync(1, () => cmdInitPlanPhase(stubProjectContext(cwd), 'does-not-exist', false, {}));
       const result = JSON.parse(captured);
       assert.strictEqual(
         result.text_mode, true,

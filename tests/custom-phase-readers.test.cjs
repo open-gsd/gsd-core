@@ -7,6 +7,7 @@ const fc = require('fast-check');
 const ROUND_TRIP_TIMEOUT_MS = 120000;
 const { createCustomPhaseProject: fixture, runCustomPhaseCommand: run, addCustomPhase: add, seedCustomPhaseDirectory: existingCustomDirectory, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, toPosixPath } = require('./helpers.cjs');
 const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function options(code, naming = 'custom') { return {phaseNaming: naming, projectCode: code}; }
 
@@ -57,7 +58,7 @@ test('custom reader context: smart-entry chooses the latest declared phase witho
       fs.writeFileSync(path.join(cwd, dir, `${id}-01-SUMMARY.md`), `# Summary\nSTATUS: ${status}\n`);
     }
     fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '# State\n');
-    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd).signals.verify_failed, true);
+    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd)).signals.verify_failed, true);
   } finally { cleanup(cwd); }
 });
 test('custom reader context: health does not group distinct recorded ids sharing a token prefix', () => {
@@ -179,7 +180,7 @@ test('custom lifecycle identity: a checked longer id does not compare equal to i
   try {
     for (const id of ['A', 'A-b', 'B']) add(cwd, id);
     const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
-    const context = locator.phaseDirectoryOptions(cwd);
+    const context = locator.phaseDirectoryOptions(stubProjectContext(cwd));
     fs.appendFileSync(path.join(cwd, '.planning/ROADMAP.md'), '\n- [x] Phase A-b: Complete\n');
     const completed = run(cwd, ['query', 'roadmap.analyze']).phases.filter(p => p.roadmap_complete).map(p => p.number);
     assert.deepEqual(completed, ['A-b']);
@@ -529,9 +530,9 @@ for (const code of [null, 'CCM']) {
     try {
       add(cwd, 'PRODUCT-BOUNDARY', 'Boundary', code);
       assert.equal(run(cwd, ['query', 'find-phase', 'BOUNDARY']).found, false);
-      assert.equal(locator.findPhaseInternal(cwd, 'BOUNDARY', undefined, options(code)), null);
+      assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), 'BOUNDARY', undefined, options(code)), null);
       // Legacy callers receive the configured policy without an override.
-      assert.equal(locator.findPhaseInternal(cwd, 'BOUNDARY'), null);
+      assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), 'BOUNDARY'), null);
     } finally { cleanup(cwd); }
   });
   for (const id of ['PRODUCT-BOUNDARY', 'SETUP-2']) for (const verb of ['roadmap.annotate-dependencies', 'verify-command-paths', 'verify-failure-directions', 'context-drift']) {
@@ -573,7 +574,7 @@ test('custom controls: numeric projects keep custom matching disabled (#5509)', 
   try {
     fs.mkdirSync(path.join(cwd, '.planning/phases/PRODUCT-BOUNDARY-boundary'));
     assert.equal(run(cwd, ['query', 'find-phase', 'BOUNDARY']).found, false);
-    assert.equal(locator.findPhaseInternal(cwd, 'BOUNDARY'), null);
+    assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), 'BOUNDARY'), null);
     fs.mkdirSync(path.join(cwd, '.planning/phases/03-numeric'));
     assert.equal(run(cwd, ['query', 'find-phase', '3']).directory, '.planning/phases/03-numeric');
     fs.writeFileSync(path.join(cwd, '.planning/config.json'), JSON.stringify({phase_naming: 'custom', project_code: 'CCM'}));
@@ -629,7 +630,7 @@ test('custom readers: smart-entry sees the current failed custom phase (#5509)',
     const dir = add(cwd, 'PRODUCT-BOUNDARY', 'Boundary', 'CCM');
     fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '---\ncurrent_phase: PRODUCT-BOUNDARY\nstatus: executing\n---\n# State\n');
     fs.writeFileSync(path.join(cwd, dir, 'PRODUCT-BOUNDARY-VERIFICATION.md'), 'STATUS: failed\n');
-    const result = require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd);
+    const result = require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd));
     assert.equal(result.signals.verify_failed, true);
   } finally { cleanup(cwd); }
 });
@@ -662,7 +663,7 @@ for (const id of ['2FA', '7B', '12AB', '2fa', '7b', '12ab']) for (const code of 
     try {
       const dir = add(cwd, id, `T ${id}`, code);
       assert.equal(run(cwd, ['query', 'find-phase', id]).directory, dir);
-      assert.equal(locator.findPhaseInternal(cwd, id).directory, dir);
+      assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), id).directory, dir);
     } finally { cleanup(cwd); }
   });
 }
@@ -675,7 +676,7 @@ for (const value of ['Phase 3', '3', '3 of 5 (Foo)']) {
       fs.mkdirSync(dir);
       fs.writeFileSync(path.join(dir, '03-VERIFICATION.md'), 'STATUS: failed\n');
       fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), `---\ncurrent_phase: "${value}"\nstatus: executing\n---\n# State\n`);
-      assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd).signals.verify_failed, true);
+      assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd)).signals.verify_failed, true);
     } finally { cleanup(cwd); }
   });
 }
@@ -688,7 +689,7 @@ test('smart-entry: non-phase directories cannot hide the latest failed numeric p
       fs.writeFileSync(path.join(dir, 'VERIFICATION.md'), `STATUS: ${name === '03-foo' ? 'failed' : 'passed'}\n`);
     }
     fs.writeFileSync(path.join(cwd, '.planning/STATE.md'), '---\nstatus: executing\n---\n# State\n');
-    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(cwd).signals.verify_failed, true);
+    assert.equal(require('../gsd-core/bin/lib/smart-entry.cjs').classifyProject(stubProjectContext(cwd)).signals.verify_failed, true);
   } finally { cleanup(cwd); }
 });
 
@@ -736,7 +737,7 @@ test('custom context: projected roadmap is complete or bounded by its read limit
     const roadmap = path.join(cwd, '.planning/ROADMAP.md');
     for (const text of ['', '# Roadmap\n### Phase AUTH: Sign in\n', 'x'.repeat(2 * 1024 * 1024)]) {
       fs.writeFileSync(roadmap, text);
-      const context = locator.phaseDirectoryOptions(cwd, {phase_naming: 'custom'});
+      const context = locator.phaseDirectoryOptions(stubProjectContext(cwd), {phase_naming: 'custom'});
       assert.equal(context.roadmap, text.slice(0, 1024 * 1024));
     }
   } finally { cleanup(cwd); }
@@ -802,11 +803,11 @@ test('custom controls: legacy numeric, suffix, decimal and bracket results stay 
     }
     const queries = ['3', 'CCM-03', '4A', 'CCM-04A', '5.2', 'CCM-05.2'];
     const before = queries.map(id => run(cwd, ['query', 'find-phase', id]));
-    const bracketBefore = locator.findPhaseInternal(cwd, 'GSD.02-06', 'bracket');
+    const bracketBefore = locator.findPhaseInternal(stubProjectContext(cwd), 'GSD.02-06', 'bracket');
     fs.writeFileSync(path.join(cwd, '.planning/config.json'), JSON.stringify({phase_naming: 'custom', project_code: 'CCM'}));
     assert.deepEqual(queries.map(id => run(cwd, ['query', 'find-phase', id])), before);
-    assert.deepEqual(locator.findPhaseInternal(cwd, 'GSD.02-06', 'bracket'), bracketBefore);
-    const context = locator.phaseDirectoryOptions(cwd);
+    assert.deepEqual(locator.findPhaseInternal(stubProjectContext(cwd), 'GSD.02-06', 'bracket'), bracketBefore);
+    const context = locator.phaseDirectoryOptions(stubProjectContext(cwd));
     for (const id of queries) assert.equal(phaseId.phaseMarkdownRegexSource(id, context), phaseId.phaseMarkdownRegexSource(id));
   } finally { cleanup(cwd); }
 });
@@ -837,7 +838,7 @@ test('custom naming policy: explicit project naming and project code agree at ev
     fs.writeFileSync(path.join(cwd, '.gsd/defaults.json'), JSON.stringify({phase_naming: 'sequential', project_code: 'GLOBAL'}));
     const added = add(cwd, 'PRODUCT-BOUNDARY', 'Boundary', 'LOCAL');
     assert.equal(run(cwd, ['query', 'find-phase', 'PRODUCT-BOUNDARY']).directory, added);
-    assert.equal(locator.findPhaseInternal(cwd, 'PRODUCT-BOUNDARY').directory, added);
+    assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), 'PRODUCT-BOUNDARY').directory, added);
     run(cwd, ['scaffold', 'phase-dir', '--phase', 'SCAFFOLD', '--name', 'Other']);
     assert.equal(run(cwd, ['query', 'find-phase', 'SCAFFOLD']).directory, '.planning/phases/LOCAL-SCAFFOLD-other');
     run(cwd, ['phase', 'add-batch', 'Batch Boundary']);
@@ -928,7 +929,7 @@ test('custom ownership scope: active and archived directories with the same base
     fs.writeFileSync(path.join(cwd, '.planning/ROADMAP.md'), '# Roadmap\n');
     for (const [id, expected] of [['CCM-setup', active], ['setup-extra', toPosixPath(path.relative(cwd, archived))]]) {
       assert.equal(run(cwd, ['query', 'find-phase', id]).directory, expected);
-      assert.equal(locator.findPhaseInternal(cwd, id).directory, expected);
+      assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), id).directory, expected);
     }
   } finally { cleanup(cwd); }
 });
@@ -942,10 +943,10 @@ test('custom ownership scope: root active identities stay separate from the ambi
     fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({phase_naming: 'custom'}));
     fs.writeFileSync(path.join(archived, '.phase-id'), 'ARCHIVE');
     process.env.GSD_WORKSTREAM = 'alpha';
-    const root = locator.phaseDirectoryOptions(cwd, undefined, '', null);
+    const root = locator.phaseDirectoryOptions(stubProjectContext(cwd), undefined, '', null);
     assert.equal(root.directoryIds['ARCHIVE-boundary'], undefined);
     assert.equal(root.directoryIdsByRoot[path.dirname(archived)]['ARCHIVE-boundary'], 'ARCHIVE');
-    assert.equal(locator.findPhaseInternal(cwd, 'ARCHIVE').directory, toPosixPath(path.relative(cwd, archived)));
+    assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), 'ARCHIVE').directory, toPosixPath(path.relative(cwd, archived)));
   } finally {
     if (previous === undefined) delete process.env.GSD_WORKSTREAM;
     else process.env.GSD_WORKSTREAM = previous;
@@ -1116,7 +1117,7 @@ test('archive scope compatibility: null workstream retains the environment fallb
     assert.equal(result.success, true, result.error || result.output);
     assert.equal(JSON.parse(result.output).directory, toPosixPath(path.relative(cwd, archived)));
     // The exported archive reader forwards null to the private enumeration seam.
-    const phases = locator.getArchivedPhaseDirs(cwd, null);
+    const phases = locator.getArchivedPhaseDirs(stubProjectContext(cwd), null);
     assert.ok(phases.some(entry => toPosixPath(entry.fullPath) === toPosixPath(archived)), JSON.stringify(phases));
   } finally {
     if (previous === undefined) delete process.env.GSD_WORKSTREAM;
@@ -1168,7 +1169,7 @@ test('read-only naming: two-key projection agrees with loadConfig across resolut
           }
         }
         const expected = loader.loadConfig(cwd, {persist: false, ...(scenario.override !== undefined ? {workstream: scenario.override} : {})});
-        const context = locator.phaseDirectoryOptions(cwd, undefined, '', scenario.override);
+        const context = locator.phaseDirectoryOptions(stubProjectContext(cwd), undefined, '', scenario.override);
         assert.deepEqual([context.phaseNaming, context.projectCode], [expected.phase_naming, expected.project_code], scenario.name);
       } finally { cleanup(cwd); }
     }
