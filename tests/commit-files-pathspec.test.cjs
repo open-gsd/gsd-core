@@ -3587,13 +3587,19 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const at = (n) => `git commit -m x -- <${'p'.repeat(n)}>`;
     for (const n of [79, 80]) assert.equal(badPlaceholderLines(at(n)).length, 1, `${n} inner chars are flagged`);
     assert.equal(badPlaceholderLines(at(81)).length, 0, '81 inner chars escape the cap');
-    const quoted = (n) => `git commit -m x -- ':(literal)${'p'.repeat(n - 11)}'`;
-    for (const n of [198, 199, 200]) assert.deepStrictEqual(badPlaceholderLines(quoted(n)), [], `${n}-char quoted span is stripped`);
-    assert.equal(badPlaceholderLines(quoted(201) + ' <x>').length, 1, 'a 201-char span is not stripped: its tail leaves a placeholder');
+    // The span holds n characters between its quotes and ends in a placeholder that only an unstripped span leaves behind.
+    const quoted = (n) => `git commit -m x -- '${':(literal)'.padEnd(n - 3, 'p')}<x>'`;
+    for (const n of [199, 200]) assert.deepStrictEqual(badPlaceholderLines(quoted(n)), [], `${n}-char quoted span is stripped`);
+    assert.equal(badPlaceholderLines(quoted(201)).length, 1, 'a 201-char span is not stripped: its placeholder is flagged');
+  });
+  test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
+    const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
+    for (const n of [19, 20]) assert.equal(unscopedGitCommits(at(n)).length, 1, `${n} cluster letters before c are read`);
+    assert.equal(unscopedGitCommits(at(21)).length, 0, '21 cluster letters are not a -c cluster');
   });
   test('property: a single-quoted :(literal) word is never flagged and a bare {w} or <w> always is', () => {
-    const word = fc.stringMatching(/^[a-z][a-z0-9_]{0,20}$/);
-    fc.assert(fc.property(word, (w) => {
+    const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,20}$/);
+    fc.assert(fc.property(ident, (w) => {
       assert.deepStrictEqual(badPlaceholderLines(`git commit -m x -- ':(literal)<${w}>'`), []);
       assert.equal(badPlaceholderLines(`git commit -m x -- <${w}>`).length, 1);
       assert.equal(badPlaceholderLines(`git commit -m x -- {${w}}`).length, 1);
