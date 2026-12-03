@@ -213,8 +213,8 @@ negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-A
 with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
 is an unknown flag: pass the value as a separate argument. The exception is `-h` or `--help` in the value's place:
 those are the global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value
-up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0 or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports
-what would move and writes nothing.
+up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0
+or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports what would move and writes nothing.
 
 ### State Snapshot
 
