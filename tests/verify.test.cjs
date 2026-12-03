@@ -6198,14 +6198,15 @@ describe('#6602: the planner documents and the rule agree', () => {
     }
   });
 
-  test('the R4 line and message say R4 stays quiet once pipefail is on, and it does with head', () => {
+  test('the R4 line and the message say the shape is not flagged once pipefail is on, and it is not with head', () => {
     const content = fs.readFileSync(GUIDANCE_MD, 'utf8');
     const line = /^- \*\*R4\*\*.*$/m.exec(content);
     assert.ok(line, 'planner-guidance.md must carry the R4 line');
-    const sentence = 'R4 does not warn once `pipefail` is on';
-    assert.ok(line[0].includes(sentence), `the R4 line must say ${sentence}: ${line[0]}`);
+    const onLine = 'This shape is not flagged once `pipefail` is on';
+    assert.ok(line[0].includes(onLine), `the R4 line must say ${onLine}: ${line[0]}`);
+    const inMessage = 'This warning is not raised once `pipefail` is on';
     const [message] = r4Warnings('pytest -x | tail -n 20');
-    assert.ok(message && message.includes(sentence), `the R4 message must say ${sentence}: ${message}`);
+    assert.ok(message && message.includes(inMessage), `the R4 message must say ${inMessage}: ${message}`);
     assert.deepStrictEqual(r4Warnings('set -o pipefail; npm test | head -5'), []);
   });
 

@@ -538,8 +538,10 @@ function hasPipedGate(automated: string): boolean {
   //     (`npm test | sudo tail -5` is quiet);
   //   - `echo "$x" | grep -q y` and `printf … | grep -q y` warn (the allow
   //     marker exits them);
-  //   - a pipeline inside `$( … )`, backticks or a quoted `sh -c '…'` body
-  //     is not judged (`out=$(pytest -x | tail -5)` is quiet).
+  //   - on one line, a pipeline inside `$( … )`, backticks or a quoted
+  //     `sh -c '…'` body is not judged (`out=$(pytest -x | tail -5)` is quiet);
+  //   - a `;` inside a last-stage `( … )` group ends the pipeline there
+  //     (`npm test | (cat; tail -5)` is quiet).
   const commands: { text: string; nest: ShellNest; low: number }[] = [];
   let pending = '';
   let group = 0; // a `( … )` group can span lines
@@ -1278,10 +1280,10 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
         '[plan-criteria R4] A gating command piped into `tail`, `head` or `grep` reports that program\'s ' +
           'status, so a failing command reads as clean. Capture the output first and filter the capture ' +
           '(`out=$(cmd) && tail -n 20 <<<"$out"`; bash or zsh), or, where the filter only trims output, run ' +
-          'the command unpiped and have it print less. `set -o pipefail` before the pipeline also keeps the ' +
-          'command\'s status when the last stage reads all of its input (`tail`, `grep -c`). R4 does not warn ' +
-          'once `pipefail` is on, but with `head`, `grep -q` or `grep -m`, which stop reading early, a passing ' +
-          'command can exit 141, and under `!` a failing one can pass.',
+          'the command unpiped and have it print less. `set -o pipefail` before the pipeline also makes a failing ' +
+          'command fail the check when the last stage reads all of its input (`tail`, `grep -c`). This warning ' +
+          'is not raised once `pipefail` is on, but with `head`, `grep -q` or `grep -m`, which stop reading ' +
+          'early, a passing command can exit 141, and under `!` a failing one can pass.',
         seenWarn,
       );
     }
