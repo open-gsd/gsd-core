@@ -31,6 +31,7 @@ const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot
 const { cmdValidateHealth } = require('../gsd-core/bin/lib/verify.cjs');
 const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
 const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const {
   SEVERITY,
@@ -408,7 +409,7 @@ describe('W028 (install surface shadowing)', () => {
 
     let result;
     captureConsole(() => {
-      result = cmdValidateHealth(cwd, {}, true);
+      result = cmdValidateHealth(stubProjectContext(cwd), {}, true);
     });
     // Typed structured assertions on the RETURNED payload (the same object
     // `output(result, raw)` would JSON.stringify for `--json` mode) — never
@@ -459,7 +460,7 @@ describe('W028 (install surface shadowing)', () => {
 
     let result;
     assert.doesNotThrow(() => {
-      result = cmdValidateHealth(cwd, {}, true);
+      result = cmdValidateHealth(stubProjectContext(cwd), {}, true);
     });
     assert.strictEqual(result, undefined, 'the E001 no-.planning/ pre-check returns before the rule table (and W028) ever runs');
 
