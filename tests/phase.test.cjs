@@ -17,11 +17,13 @@ const fs = require('fs');
 const path = require('path');
 const os = require('node:os');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
 const { splitTableRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const fc = require('fast-check');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function normalizePhaseToken(token) {
   return String(token).replace(/\d+/g, (digits) => String(Number(digits)));
@@ -2340,7 +2342,7 @@ describe('phase add — orphan directory collision prevention (#2026)', () => {
       ].join('\n')
     );
 
-    const result = runGsdTools('phase add new-feature', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('phase add new-feature', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2379,7 +2381,7 @@ describe('phase add with project_code', () => {
       '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n'
     );
 
-    const result = runGsdTools('phase add User Dashboard', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('phase add User Dashboard', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2400,7 +2402,7 @@ describe('phase add with project_code', () => {
       '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n'
     );
 
-    const result = runGsdTools('phase add User Dashboard', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('phase add User Dashboard', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     assert.ok(
@@ -7326,7 +7328,7 @@ describe('bug-3287 — phase.add emits project_code prefix (sanity)', () => {
   test('phase.add creates XR-02-<slug> when project_code is XR', () => {
     makeXRProject(tmpDir);
 
-    const result = runGsdTools('phase add auth service', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('phase add auth service', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `phase.add failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -7355,7 +7357,7 @@ describe('bug-3287 — init phase-op exposes expected_phase_dir with project_cod
   test('returns expected_phase_dir with XR- prefix when phase directory does not exist', () => {
     makeXRProject(tmpDir);
 
-    const result = runGsdTools('init phase-op 1', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init phase-op 1', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `init phase-op failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -7386,7 +7388,7 @@ describe('bug-3287 — init phase-op exposes expected_phase_dir with project_cod
       '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n',
     );
 
-    const result = runGsdTools('init phase-op 1', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init phase-op 1', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `init phase-op failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -7411,7 +7413,7 @@ describe('bug-3287 — init plan-phase exposes expected_phase_dir with project_c
   test('returns expected_phase_dir with XR- prefix when phase directory does not exist', () => {
     makeXRProject(tmpDir);
 
-    const result = runGsdTools('init plan-phase 1', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init plan-phase 1', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `init plan-phase failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -7442,7 +7444,7 @@ describe('bug-3287 — init plan-phase exposes expected_phase_dir with project_c
       '# Roadmap v1.0\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n---\n',
     );
 
-    const result = runGsdTools('init plan-phase 1', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init plan-phase 1', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `init plan-phase failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -8313,7 +8315,7 @@ describe('bug-3287 — init plan-phase exposes expected_phase_dir with project_c
       });
 
       assert.throws(
-        () => phaseModule.cmdPhaseComplete(tmpDir, '5', false),
+        () => phaseModule.cmdPhaseComplete(stubProjectContext(tmpDir), '5', false),
         /injected ROADMAP\.md write failure/,
       );
 
@@ -9258,7 +9260,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 /**
  * Set up a minimal project with a phase directory and ROADMAP so that
- * findPhaseInternal(cwd, phaseNum) can resolve it.
+ * findPhaseInternal(ctx, phaseNum) can resolve it.
  * Returns { tmpDir, phaseDir }.
  */
 function setupProject(phaseSlug = '01-feature') {
@@ -10985,7 +10987,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // function directly does not touch fd 1 and does not reinstate the
     // fs.writeSync interception this file removed.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected STATE\.md write failure/,
     );
 
@@ -11024,7 +11026,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // above: this must call cmdPhaseComplete directly, not via
     // capturePhaseComplete's subprocess helper.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected REQUIREMENTS\.md write failure/,
     );
 
@@ -11063,7 +11065,7 @@ describe('issue #4 (CJS): cmdPhaseComplete — idempotency (blind-increment bug)
     // above: this must call cmdPhaseComplete directly, not via
     // capturePhaseComplete's subprocess helper.
     assert.throws(
-      () => cmdPhaseComplete(tmpDir, '1', false),
+      () => cmdPhaseComplete(stubProjectContext(tmpDir), '1', false),
       /injected REQUIREMENTS\.md write failure[\s\S]*WARNING: rollback failed while restoring[\s\S]*injected ROADMAP\.md rollback failure/,
     );
   });
@@ -12076,7 +12078,7 @@ describe('#4906 Phase 2: cmdPhaseComplete Plans-line seam migration (site 1)', (
       if (fd === 2) return Buffer.isBuffer(args[0]) ? args[0].length : Buffer.byteLength(String(args[0]));
       return origWriteSync.call(fs, fd, ...args);
     });
-    roadmapMod.cmdRoadmapUpdatePlanProgress(rmTmp, '10', false);
+    roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(rmTmp), '10', false);
     void captured;
     const [roadmapSiteLine] = fs.readFileSync(path.join(planningDir, 'ROADMAP.md'), 'utf-8')
       .split(/\r?\n/)
@@ -17092,7 +17094,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
         fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n');
         const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
         // Exercise the production context: no injected identity hints.
-        const locate = id => locator.findPhaseInternal(cwd, id);
+        const locate = id => locator.findPhaseInternal(stubProjectContext(cwd), id);
         assert.equal(locate('SETUP').directory, short);
         assert.equal(locate('SETUP-2').directory, long);
         cleanup(path.join(cwd, short));
@@ -17121,7 +17123,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
       }
       const bracketDir = path.join(cwd, '.planning', 'phases', 'GSD.02-05-setup');
       fs.mkdirSync(bracketDir, { recursive: true });
-      const located = require('../gsd-core/bin/lib/phase-locator.cjs').findPhaseInternal(cwd, 'GSD.02-05', 'bracket');
+      const located = require('../gsd-core/bin/lib/phase-locator.cjs').findPhaseInternal(stubProjectContext(cwd), 'GSD.02-05', 'bracket');
       assert.equal(located.directory, '.planning/phases/GSD.02-05-setup');
       // An explicit bracket lookup shapes the result with the bracket grammar
       // (#4304), even when the project's naming is custom.
@@ -17257,7 +17259,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
   }
 
   function gsd(cwd, ...args) {
-    const r = runGsdToolsCaptured(['query', ...args], cwd, { HOME: cwd });
+    const r = runGsdToolsCaptured(['query', ...args], cwd, isolatedEnv({ home: cwd }));
     assert.equal(r.exitCode, 0, `gsd ${args.join(' ')} failed: ${r.stderr}`);
     return r.stdout;
   }
@@ -18113,7 +18115,7 @@ describe('#5676: phase.complete under milestone-prefixed', () => {
   test('#5676: first-time completion of 3-01 advances STATE to 3-02', () => {
     const tmp = buildFixture(true);
     try {
-      const result = runGsdTools(['query', 'phase.complete', '3-01'], tmp, { HOME: tmp });
+      const result = runGsdTools(['query', 'phase.complete', '3-01'], tmp, isolatedEnv({ home: tmp }));
       assert.ok(result.success, `phase.complete should succeed: ${result.error}`);
 
       const state = fs.readFileSync(path.join(tmp, '.planning', 'STATE.md'), 'utf8');
@@ -18129,7 +18131,7 @@ describe('#5676: phase.complete under milestone-prefixed', () => {
   test('#5676: re-completing 3-01 does not rewind STATE from 3-02', () => {
     const tmp = buildFixture(false);
     try {
-      const result = runGsdTools(['query', 'phase.complete', '3-01'], tmp, { HOME: tmp });
+      const result = runGsdTools(['query', 'phase.complete', '3-01'], tmp, isolatedEnv({ home: tmp }));
       assert.ok(result.success, `phase.complete should succeed: ${result.error}`);
 
       const state = fs.readFileSync(path.join(tmp, '.planning', 'STATE.md'), 'utf8');

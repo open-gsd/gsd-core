@@ -8,9 +8,11 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, runGsdToolsCaptured, cleanup, absPlanningPath, parseFrontmatter, captureFdSync, homeSandboxEnv } = require('./helpers.cjs');
 const { createFixture, seedPhase } = require('./fixtures/index.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { createTempProject, createTempDir } = require('./helpers.cjs');
 const { executionContextRefs } = require('../scripts/command-contract-helpers.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 /**
  * #3188: write the canonical flat planning docs so an init-query "present" test
@@ -72,7 +74,7 @@ describe('init commands', () => {
       model_overrides: { 'gsd-executor': 'openai/o4-mini' },
     }));
 
-    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -89,7 +91,7 @@ describe('init commands', () => {
       model_overrides: { 'gsd-executor': 'openai/o4-mini' },
     }));
 
-    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init execute-phase 1 --raw', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2120,7 +2122,7 @@ describe('cmdInitQuick', () => {
       model_overrides: { 'gsd-phase-researcher': 'openai/o4-mini' },
     }));
 
-    const result = runGsdTools('init quick "Fix login bug" --raw', tmpDir, { HOME: tmpDir });
+    const result = runGsdTools('init quick "Fix login bug" --raw', tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2758,7 +2760,7 @@ describe('withProjectRoot project identity', () => {
       JSON.stringify({ project_code: 'CK' })
     );
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2775,7 +2777,7 @@ describe('withProjectRoot project identity', () => {
       '# CareKit\n\nA care management platform.\n'
     );
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2788,7 +2790,7 @@ describe('withProjectRoot project identity', () => {
       JSON.stringify({})
     );
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -2807,7 +2809,7 @@ describe('withProjectRoot project identity', () => {
     const projectMdPath = path.join(tmpDir, '.planning', 'PROJECT.md');
     if (fs.existsSync(projectMdPath)) fs.unlinkSync(projectMdPath);
 
-    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, { HOME: tmpDir });
+    const result = runGsdTools(['init', 'quick', 'test task'], tmpDir, isolatedEnv({ home: tmpDir }));
     assert.ok(result.success, `Command failed: ${result.error}`);
 
     const output = JSON.parse(result.output);
@@ -3437,7 +3439,7 @@ describe('#3057 B3: cmdInitVerifyWork — verification staleness-check indetermi
    * it were stdout.
    */
   function captureInitVerifyWork(t, cwd, phase) {
-    const captured = captureFdSync(1, () => initMod.cmdInitVerifyWork(cwd, phase, false));
+    const captured = captureFdSync(1, () => initMod.cmdInitVerifyWork(stubProjectContext(cwd), phase, false));
     assert.ok(captured.length > 0, 'cmdInitVerifyWork produced no stdout output');
     return captured;
   }
@@ -3563,7 +3565,7 @@ describe('#3885 (ADR-3473 §8.5): init callers distinguish unreadable from absen
     // context-less phase dir reports context_scope 'complete' — the
     // additive scope signal adjacent to has_context.
     test('readablePhaseDirReportsNoReadError (MUST STAY GREEN)', (t) => {
-      const output = captureFd1(t, () => initMod.cmdInitPlanPhase(projectDir, '03', false));
+      const output = captureFd1(t, () => initMod.cmdInitPlanPhase(stubProjectContext(projectDir), '03', false));
       assert.strictEqual(output.context_read_error ?? null, null);
       assert.strictEqual(output.context_scope, 'complete');
     });
@@ -3572,7 +3574,7 @@ describe('#3885 (ADR-3473 §8.5): init callers distinguish unreadable from absen
     // distinguishes this from genuine absence.
     test('unreadablePhaseDirIsNotReportedAsAbsent', (t) => {
       injectReaddirFailure(t, phaseDirAbs(), 'EACCES');
-      const output = captureFd1(t, () => initMod.cmdInitPlanPhase(projectDir, '03', false));
+      const output = captureFd1(t, () => initMod.cmdInitPlanPhase(stubProjectContext(projectDir), '03', false));
       assert.strictEqual(typeof output.context_read_error, 'string',
         `an unreadable phase directory must be reported, not silently absent; got: ${JSON.stringify(output.context_read_error)}`);
       assert.ok(output.context_read_error.includes('03-api'),
@@ -3584,7 +3586,7 @@ describe('#3885 (ADR-3473 §8.5): init callers distinguish unreadable from absen
 
     test('raceConditionEnoentStaysAGenuineSilentDegrade (MUST STAY GREEN)', (t) => {
       injectReaddirFailure(t, phaseDirAbs(), 'ENOENT');
-      const output = captureFd1(t, () => initMod.cmdInitPlanPhase(projectDir, '03', false));
+      const output = captureFd1(t, () => initMod.cmdInitPlanPhase(stubProjectContext(projectDir), '03', false));
       assert.strictEqual(output.context_read_error ?? null, null,
         `ENOENT must stay a silent degrade (genuine race), not reported as an error; got: ${output.context_read_error}`);
     });
@@ -3593,7 +3595,7 @@ describe('#3885 (ADR-3473 §8.5): init callers distinguish unreadable from absen
   describe('cmdInitPhaseOp', () => {
     // #4014 matrix row 14 (second surface).
     test('readablePhaseDirReportsNoReadError (MUST STAY GREEN)', (t) => {
-      const output = captureFd1(t, () => initMod.cmdInitPhaseOp(projectDir, '03', false));
+      const output = captureFd1(t, () => initMod.cmdInitPhaseOp(stubProjectContext(projectDir), '03', false));
       assert.strictEqual(output.context_read_error ?? null, null);
       assert.strictEqual(output.context_scope, 'complete');
     });
@@ -3601,7 +3603,7 @@ describe('#3885 (ADR-3473 §8.5): init callers distinguish unreadable from absen
     // #4014 matrix row 13 (second surface).
     test('unreadablePhaseDirIsNotReportedAsAbsent', (t) => {
       injectReaddirFailure(t, phaseDirAbs(), 'EACCES');
-      const output = captureFd1(t, () => initMod.cmdInitPhaseOp(projectDir, '03', false));
+      const output = captureFd1(t, () => initMod.cmdInitPhaseOp(stubProjectContext(projectDir), '03', false));
       assert.strictEqual(typeof output.context_read_error, 'string',
         `an unreadable phase directory must be reported, not silently absent; got: ${JSON.stringify(output.context_read_error)}`);
       assert.ok(output.context_read_error.includes('03-api'),
@@ -3613,7 +3615,7 @@ describe('#3885 (ADR-3473 §8.5): init callers distinguish unreadable from absen
 
     test('raceConditionEnoentStaysAGenuineSilentDegrade (MUST STAY GREEN)', (t) => {
       injectReaddirFailure(t, phaseDirAbs(), 'ENOENT');
-      const output = captureFd1(t, () => initMod.cmdInitPhaseOp(projectDir, '03', false));
+      const output = captureFd1(t, () => initMod.cmdInitPhaseOp(stubProjectContext(projectDir), '03', false));
       assert.strictEqual(output.context_read_error ?? null, null,
         `ENOENT must stay a silent degrade (genuine race), not reported as an error; got: ${output.context_read_error}`);
     });

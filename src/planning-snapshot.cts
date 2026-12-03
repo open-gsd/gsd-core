@@ -22,6 +22,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveProjectContext, contextForRoot } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
@@ -333,7 +334,7 @@ function buildPhaseSnapshot(phasesDir: string, dir: string, convention: string |
   // #612: the snapshot's single federated convention resolution rides into
   // completion, so a bracket phase dir resolves and scopes its verification
   // report exactly like its legacy twin.
-  const completionResult = isPhaseComplete(fullPhaseDir, { convention });
+  const completionResult = isPhaseComplete(fullPhaseDir, { ctx: resolveProjectContext(fullPhaseDir), convention });
   const scanResult = scanPhasePlans(fullPhaseDir);
   const statusError = completionResult.value.statusError;
   return {
@@ -526,7 +527,7 @@ function buildStateFields(statePath: string): StateFields {
  * rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
 function buildConfigField(cwd: string): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
-  const configPath = path.join(planningRoot(cwd), 'config.json');
+  const configPath = planningWorkspace.rootConfigPath(cwd);
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
     // reported as present-but-unreadable below.
@@ -1314,19 +1315,20 @@ function buildPerPhasePlanScanFields(
  * their respective owners already compute. See the design doc for the
  * behavior table and rejected alternatives.
  */
-function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
+function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): PlanningSnapshot {
+  const rootCtx = contextForRoot(cwd);
   const paths = planningPaths(cwd);
   // #612: ONE federated (workstream -> root) resolution for the whole snapshot.
   // See the `phaseIdConvention` field's comment for why one resolution point is
   // load-bearing rather than a micro-optimisation.
   const phaseIdConvention = resolvePhaseIdConvention(cwd) ?? null;
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const directoryContext = phaseDirectoryOptions(rootCtx);
   // #4257: the workstream `planningPaths(cwd)` just scoped every read to
   // (its `planningDir` call applies this exact discriminator when handed no
   // `ws`), resolved through the same owner so W002's scope clause names the
   // scope the valid set was ACTUALLY built from.
   const workstream = resolveEnvWorkstream();
-  const milestone = getMilestoneInfo(cwd);
+  const milestone = getMilestoneInfo(rootCtx);
   // #612: deliberately LEFT to `listMilestonePhaseDirs`'s own lazy resolve —
   // this call is byte-identical to upstream's.
   //
@@ -1345,7 +1347,7 @@ function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
   // publishes), while `phaseDirs` keeps `listMilestonePhaseDirs`'s lazy
   // PROJECT-only resolve — the divergence documented above is unchanged by
   // this thread. No behavior change.
-  const phaseDirs = listMilestonePhaseDirs(paths.phases, { cwd });
+  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx: rootCtx });
 
   const phasesValue = phaseDirs.value.map((dir) => buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
   const stateFields = buildStateFields(paths.state);
@@ -1368,7 +1370,9 @@ function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
     currentPhaseLabel: stateFields.currentPhaseLabel,
     config: buildConfigField(cwd),
     agentInstall: buildAgentInstallField(cwd),
-    worktreeHealth: buildWorktreeHealthField(cwd),
+    // #6879 (ADR-4908 §3): the worktree list is shared history, which belongs to `repoRoot`; `cwd` stays the
+    // project root that `.planning` is read from. Callers holding a context pass `ctx.repoRoot`.
+    worktreeHealth: buildWorktreeHealthField(opts.repoRoot ?? cwd),
     planningTracked: buildPlanningTrackedField(cwd),
     projectSections: buildProjectSectionsField(cwd),
     statePhaseTokens: stateFields.statePhaseTokens,

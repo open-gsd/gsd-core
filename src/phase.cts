@@ -19,6 +19,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveProjectContext, requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 import { execFileSync } from 'node:child_process';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
@@ -30,6 +31,8 @@ const { publishStateContract } = stateContract;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoaderMod = require('./config-loader.cjs');
 const { loadConfig } = configLoaderMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6030 config-value-resolver.cjs is an export= CommonJS module
+import configValueResolver = require('./config-value-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
 // #2528: `extractCanonicalPlanId` used to exist here as a byte-identical second
@@ -246,6 +249,7 @@ interface PhaseListOptions {
 }
 
 function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): void {
+  const rootCtx = contextForRoot(cwd);
   const phasesDir = path.join(planningDir(cwd), 'phases');
   const { type, phase, includeArchived } = options;
 
@@ -278,7 +282,7 @@ function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): vo
     // set"): a LOOKUP wants the physical set; only "which phases belong to
     // this milestone" wants the scoped set.
     const archivedLabels: string[] = includeArchived
-      ? getArchivedPhaseDirs(cwd).map((a) => `${a.name} [${a.milestone}]`)
+      ? getArchivedPhaseDirs(rootCtx).map((a) => `${a.name} [${a.milestone}]`)
       : [];
 
     let dirs: string[];
@@ -290,8 +294,8 @@ function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): vo
     if (phase) {
       // LOOKUP (b): search the physical set, plus archived when asked.
       const lookupPool = [...readSubdirectories(phasesDir, true), ...archivedLabels];
-      const directoryContext = phaseDirectoryOptions(cwd);
-      const lookup = resolvePhaseDirectoryLookup(cwd, phase, undefined, directoryContext);
+      const directoryContext = phaseDirectoryOptions(rootCtx);
+      const lookup = resolvePhaseDirectoryLookup(rootCtx, phase, undefined, directoryContext);
       // The pool is #3185's (physical set + archived); the matcher is this
       // PR's. `dirs` is deliberately not read here: on this base it is not
       // assigned until the branch below picks a match. Under bracket, the
@@ -307,10 +311,10 @@ function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): vo
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
       // archived when asked (c).
-      const enumerated = listMilestonePhaseDirs(phasesDir, { cwd });
+      const enumerated = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx });
       phaseScope = enumerated.scope;
       dirs = [...enumerated.value, ...archivedLabels];
-      const directoryContext = phaseDirectoryOptions(cwd);
+      const directoryContext = phaseDirectoryOptions(rootCtx);
       dirs.sort((a, b) => comparePhaseNum(a, b, directoryContext));
     }
 
@@ -375,9 +379,11 @@ function cmdPhasesList(cwd: string, options: PhaseListOptions, raw: boolean): vo
   }
 }
 
-function cmdPhaseNextDecimal(cwd: string, basePhase: string, raw: boolean): void {
+function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseNextDecimal');
+  const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningDir(cwd), 'phases');
-  const lookup = resolvePhaseDirectoryLookup(cwd, basePhase);
+  const lookup = resolvePhaseDirectoryLookup(ctx, basePhase);
   const normalized = lookup.normalized;
   // #4304: base existence and decimal-child inventory must resolve through
   // the same convention. The former was bracket-aware while
@@ -409,7 +415,7 @@ function cmdPhaseNextDecimal(cwd: string, basePhase: string, raw: boolean): void
     if (fs.existsSync(phasesDir)) {
       const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
       const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-      baseExists = matchPhaseDirs(dirs, normalized, convention, lookup.bracketContext, phaseDirectoryOptions(cwd)).matches.length > 0;
+      baseExists = matchPhaseDirs(dirs, normalized, convention, lookup.bracketContext, phaseDirectoryOptions(ctx)).matches.length > 0;
     }
 
     const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
@@ -513,7 +519,9 @@ function getRoadmapModeForPhase(cwd: string, phaseNum: string): string | null {
   return null;
 }
 
-function cmdPhaseMvpMode(cwd: string, args: string[], raw: boolean): void {
+function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseMvpMode');
+  const cwd = ctx.projectRoot;
   const phaseNum = args[0];
   if (!phaseNum) {
     error('Usage: phase.mvp-mode <phase-number> [--cli-flag]', ERROR_REASON.USAGE);
@@ -558,7 +566,9 @@ function cmdPhaseMvpMode(cwd: string, args: string[], raw: boolean): void {
  * the project-wide `workflow.tdd_mode` config default. Mirrors
  * `cmdPhaseMvpMode`'s precedence-cascade shape immediately above.
  */
-function cmdPhaseTddApplicable(cwd: string, args: string[], raw: boolean): void {
+function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseTddApplicable');
+  const cwd = ctx.projectRoot;
   const planPath = args[0];
   if (!planPath) {
     error('Usage: phase.tdd-applicable <plan-file> [--cli-flag]', ERROR_REASON.USAGE);
@@ -609,10 +619,11 @@ function cmdFindPhase(cwd: string, phase: string, raw: boolean): void {
   if (!phase) {
     error('phase identifier required');
   }
+  const rootCtx = contextForRoot(cwd);
 
   const planBase = planningDir(cwd);
-  const directoryContext = phaseDirectoryOptions(cwd);
-  const lookup = resolvePhaseDirectoryLookup(cwd, phase, undefined, directoryContext);
+  const directoryContext = phaseDirectoryOptions(rootCtx);
+  const lookup = resolvePhaseDirectoryLookup(rootCtx, phase, undefined, directoryContext);
   const { normalized, convention } = lookup;
   // #5676: `lookup.convention` is only ever 'bracket'; the directory token grammar
   // (`03-02-beta` -> `03-02` + `beta`) needs the repo's own convention.
@@ -822,12 +833,12 @@ function normalizeDependencyToken(token: unknown): string {
 
 function resolveDependencyId(
   dep: string,
-  planMap: Map<string, RawPlan>,
+  planMap: Map<string, { id: string }>,
   canonicalToId: Map<string, string>,
   shortFormToId?: Map<string, string>,
 ): string | null {
   const lower = normalizeDependencyToken(dep);
-  if (planMap.has(lower)) return (planMap.get(lower) as RawPlan).id;
+  if (planMap.has(lower)) return (planMap.get(lower) as { id: string }).id;
   if (canonicalToId.has(lower)) return canonicalToId.get(lower) as string;
   return shortFormToId?.get(lower) ?? null;
 }
@@ -860,7 +871,7 @@ function resolveDependencyId(
 // this REAL implementation rather than a hand-rolled copy that could
 // silently disagree with it after a future change here (CLAUDE.md's
 // generative-fix-divergence rule).
-function buildShortFormToId(rawPlans: RawPlan[]): Map<string, string> {
+function buildShortFormToId(rawPlans: ReadonlyArray<{ id: string }>): Map<string, string> {
   const shortFormToId = new Map<string, string>();
   for (const p of rawPlans) {
     const canonical = extractCanonicalPlanId(p.id);
@@ -956,9 +967,10 @@ function locatePlanIndexPhaseDir(
   cwd: string,
   phase: string,
 ): { phaseDir: string | null; normalized: string; ambiguousMatches: string[] | null } {
+  const rootCtx = contextForRoot(cwd);
   const phasesDir = path.join(planningDir(cwd), 'phases');
-  const directoryContext = phaseDirectoryOptions(cwd);
-  const lookup = resolvePhaseDirectoryLookup(cwd, phase, undefined, directoryContext);
+  const directoryContext = phaseDirectoryOptions(rootCtx);
+  const lookup = resolvePhaseDirectoryLookup(rootCtx, phase, undefined, directoryContext);
   const { normalized } = lookup;
 
   let phaseDir: string | null = null;
@@ -1047,7 +1059,7 @@ function listAllPhaseAgentHints(cwd: string): string[] {
   try {
     const phasesDir = path.join(planningDir(cwd), 'phases');
     const hints: string[] = [];
-    for (const dirName of listMilestonePhaseDirs(phasesDir, { cwd }).value) {
+    for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd) }).value) {
       hints.push(...readPhaseDirAgentHints(path.join(phasesDir, dirName)));
     }
     return hints;
@@ -1066,7 +1078,7 @@ function resolvePlanAgentHintAcrossPhases(cwd: string, planId: string): { matche
     if (!planId) return { matches: 0, hint: null };
     const phasesDir = path.join(planningDir(cwd), 'phases');
     const found: string[] = [];
-    for (const dirName of listMilestonePhaseDirs(phasesDir, { cwd }).value) {
+    for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd) }).value) {
       const phaseDir = path.join(phasesDir, dirName);
       for (const planFile of scanPhasePlans(phaseDir).planFiles.filter(isCanonicalPlanFile)) {
         if (planIdFromFile(planFile) === planId) found.push(path.join(phaseDir, planFile));
@@ -1101,7 +1113,7 @@ function resolvePlanExecutorRuntime(cwd: string, phase: string | null, planId: s
     } else {
       const phasesDir = path.join(planningDir(cwd), 'phases');
       const found: string[] = [];
-      for (const dirName of listMilestonePhaseDirs(phasesDir, { cwd }).value) {
+      for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx: contextForRoot(cwd) }).value) {
         const phaseDir = path.join(phasesDir, dirName);
         for (const planFile of scanPhasePlans(phaseDir).planFiles.filter(isCanonicalPlanFile)) {
           if (planIdFromFile(planFile) === planId) found.push(path.join(phaseDir, planFile));
@@ -1713,7 +1725,7 @@ function bracketWriteContext(cwd: string, config: Record<string, unknown>): Brac
     error('phase_id_convention is "bracket" but project_code is missing in .planning/config.json');
   }
 
-  const milestoneInfo = getMilestoneInfo(cwd) as {
+  const milestoneInfo = getMilestoneInfo(contextForRoot(cwd)) as {
     value?: { version?: string } | null;
   };
   const version = milestoneInfo.value?.version ?? '';
@@ -1920,7 +1932,7 @@ function collectSiblingWorktreePhaseNums(
         // stderr before throwing: a sibling with no project code or no
         // resolvable milestone simply contributes nothing.
         const siblingProject = loadConfig(wt)['project_code'];
-        const siblingVersion = (getMilestoneInfo(wt) as { value?: { version?: string } | null }).value?.version ?? '';
+        const siblingVersion = (getMilestoneInfo(contextForRoot(wt)) as { value?: { version?: string } | null }).value?.version ?? '';
         if (
           typeof siblingProject === 'string'
           && siblingProject.trim() === bracketContext.project
@@ -2115,7 +2127,7 @@ function assertBracketAddWindowLocated(
   const windowHeading = lineAt(ranges.primary.start);
   if (qualifierRe.test(windowHeading.replace(/^#+[ \t]*/, ''))) return;
 
-  const version = String((getMilestoneInfo(cwd) as { value?: { version?: string } | null }).value?.version ?? '');
+  const version = String((getMilestoneInfo(contextForRoot(cwd)) as { value?: { version?: string } | null }).value?.version ?? '');
   if (!version) return;
   const versionRe = new RegExp(`(?<![\\w.])v?${escapeRegex(version.replace(/^v/i, ''))}(?![\\w.-])`, 'i');
   const historicalLineStarts = archivedOrClosedMilestoneLineStarts(rawContent);
@@ -2140,7 +2152,9 @@ function assertBracketAddWindowLocated(
   );
 }
 
-function cmdPhaseAdd(cwd: string, description: string, raw: boolean, customId?: string): void {
+function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, customId?: string): void {
+  requireProjectContext(ctx, 'cmdPhaseAdd');
+  const cwd = ctx.projectRoot;
   if (!description) {
     error('description required for phase add');
   }
@@ -2149,9 +2163,9 @@ function cmdPhaseAdd(cwd: string, description: string, raw: boolean, customId?: 
   const convention = resolvePhaseIdConvention(cwd);
   // The naming projection reads config silently, so a corrupt project config is
   // reported as `config_parse_failed` before the loader's own diagnostics run.
-  const naming = phaseDirectoryOptions(cwd, undefined, '');
+  const naming = phaseDirectoryOptions(ctx, undefined, '');
   if (customId != null && convention !== 'bracket') {
-    const usage = phaseLocatorMod.customPhaseNamingUsage(cwd, naming);
+    const usage = phaseLocatorMod.customPhaseNamingUsage(ctx, naming);
     if (usage) error(usage, naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
   }
   const config = loadConfig(cwd);
@@ -2197,7 +2211,7 @@ function cmdPhaseAdd(cwd: string, description: string, raw: boolean, customId?: 
       platformEnsureDir(dirPath);
       platformWriteSync(path.join(dirPath, '.gitkeep'), '');
     } else {
-      [{dirName: _dirName}] = phaseLocatorMod.createPhaseDirectories(cwd, [{
+      [{dirName: _dirName}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
         id: String(_newPhaseId), slug,
         directoryId: typeof _newPhaseId === 'number' ? String(_newPhaseId).padStart(2, '0') : _newPhaseId,
       }], {...naming, roadmap: content});
@@ -2259,7 +2273,9 @@ function cmdPhaseAdd(cwd: string, description: string, raw: boolean, customId?: 
   publishStateContract(cwd);
 }
 
-function cmdPhaseAddBatch(cwd: string, descriptions: string[], raw: boolean): void {
+function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseAddBatch');
+  const cwd = ctx.projectRoot;
   if (!Array.isArray(descriptions) || descriptions.length === 0) {
     error('descriptions array required for phase add-batch');
   }
@@ -2271,9 +2287,9 @@ function cmdPhaseAddBatch(cwd: string, descriptions: string[], raw: boolean): vo
   }
   const config = loadConfig(cwd);
   const convention = resolvePhaseIdConvention(cwd);
-  const naming = phaseDirectoryOptions(cwd, undefined, '');
+  const naming = phaseDirectoryOptions(ctx, undefined, '');
   if (descriptions.includes('--id') && convention !== 'bracket') {
-    error(phaseLocatorMod.customPhaseNamingUsage(cwd, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
+    error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
   }
   const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
@@ -2343,7 +2359,7 @@ function cmdPhaseAddBatch(cwd: string, descriptions: string[], raw: boolean): vo
     if (!bracketContext) {
       // One preflight over the whole batch (identity collisions, occupied
       // targets, containment) before the first directory is created.
-      const prepared = phaseLocatorMod.createPhaseDirectories(cwd, validated.map(item => ({
+      const prepared = phaseLocatorMod.createPhaseDirectories(ctx, validated.map(item => ({
         id: String(item.newPhaseId), slug: item.slug,
         directoryId: typeof item.newPhaseId === 'number' ? String(item.newPhaseId).padStart(2, '0') : item.newPhaseId,
       })), {...naming, roadmap: content});
@@ -2700,7 +2716,7 @@ function otherMilestonePhaseMessage(rawContent: string, foundAt: number, cwd: st
     const scalar = stateRaw === null ? null : readStateMilestoneScalar(stateRaw);
     if (scalar !== null) stateVersion = classifyMilestoneScalar(scalar).version;
   } catch { /* unreadable STATE.md: getMilestoneInfo's own fallback below decides */ }
-  const derivedVersion = (getMilestoneInfo(cwd) as { value?: { version?: string } | null }).value?.version ?? null;
+  const derivedVersion = (getMilestoneInfo(contextForRoot(cwd)) as { value?: { version?: string } | null }).value?.version ?? null;
   const current = stateVersion ?? derivedVersion;
   const owner = milestoneVersionAtOffset(rawContent, foundAt);
   const ownerClause = owner && owner.toLowerCase() !== current?.toLowerCase()
@@ -2713,12 +2729,14 @@ function otherMilestonePhaseMessage(rawContent: string, foundAt: number, cwd: st
 }
 
 function cmdPhaseInsert(
-  cwd: string,
+  ctx: ProjectContext,
   afterPhase: string,
   description: string,
   raw: boolean,
   allocation: 'nested' | 'sibling' = 'nested',
 ): void {
+  requireProjectContext(ctx, 'cmdPhaseInsert');
+  const cwd = ctx.projectRoot;
   if (!afterPhase || !description) {
     error('after-phase and description required for phase insert');
   }
@@ -2878,7 +2896,7 @@ function cmdPhaseInsert(
       allocation === 'sibling' && lastDotIndex !== -1
         ? normalizedBase.slice(0, lastDotIndex)
         : normalizedBase;
-    const insertNaming = phaseDirectoryOptions(cwd, undefined, rawContent);
+    const insertNaming = phaseDirectoryOptions(ctx, undefined, rawContent);
     // #4304: route the bracket directory-name allocation
     // through the SAME bracketDirNameOrRefuse wrapper `phase add`/`phase
     // add-batch` already use, instead of a raw `toDir` call —
@@ -2891,7 +2909,7 @@ function cmdPhaseInsert(
     } else {
       // An inserted child inherits its parent's identity policy: legacy numeric
       // families must still renumber together when their parent moves.
-      [{dirName: _dirName}] = phaseLocatorMod.createPhaseDirectories(cwd, [{
+      [{dirName: _dirName}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
         id: _decimalPhase, slug,
         recordIdentity: phaseIdMod.customPhaseQuery(afterPhase, insertNaming) !== null,
       }], insertNaming);
@@ -5314,11 +5332,13 @@ function stateCurrentPhaseAffectedByBracketRemoval(
 }
 
 function cmdPhaseRemove(
-  cwd: string,
+  ctx: ProjectContext,
   targetPhase: string,
   options: PhaseRemoveOptions,
   raw: boolean,
 ): void {
+  requireProjectContext(ctx, 'cmdPhaseRemove');
+  const cwd = ctx.projectRoot;
   if (!targetPhase) error('phase number required for phase remove');
 
   const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
@@ -5370,7 +5390,7 @@ function cmdPhaseRemove(
   const candidateDirs = removeContext
     ? bracketIdsInContext(phasesDir, removeContext).map(({ dir }) => dir)
     : subdirs;
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const directoryContext = phaseDirectoryOptions(ctx);
   let { matches: phaseDirMatches } = matchPhaseDirs(
     candidateDirs,
     removeConvention === 'bracket' ? normalized : phaseLookupQuery(targetPhase, directoryContext),
@@ -6731,8 +6751,10 @@ function auditArtifactWarnings(cwd: string, phaseFullDir: string): string[] {
   return out;
 }
 
-function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
-  const directoryContext = phaseDirectoryOptions(cwd);
+function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseComplete');
+  const cwd = ctx.projectRoot;
+  const directoryContext = phaseDirectoryOptions(ctx);
   if (!phaseNum) {
     error('phase number required for phase complete');
   }
@@ -6779,7 +6801,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
   const phasesDir = path.join(planningDir(cwd), 'phases');
   const today = realClock.localToday();
 
-  const phaseInfoRaw = findPhaseInternal(cwd, phaseNum, undefined, directoryContext);
+  const phaseInfoRaw = findPhaseInternal(ctx, phaseNum, undefined, directoryContext);
   if (!phaseInfoRaw) {
     error(`Phase ${phaseNum} not found`);
   }
@@ -7035,6 +7057,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
     // of here; withPlanningLock releases the lock on the way out and the CLI
     // seam reports `verification_status_invalid`.
     const verificationStatus = readVerificationStatus(phaseFullDir, {
+      ctx: resolveProjectContext(cwd),
       runtime: resolveRuntime(cwd),
       convention: resolvePhaseIdConvention(cwd),
     });
@@ -7154,7 +7177,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
           const progressTable = locateRoadmapProgress(originalMilestoneScope).table;
           if (progressTable !== null) {
             const wantMilestone = progressTable.columns.includes('Milestone')
-              ? normalizeMilestoneToken(roadmapParserMod.getMilestoneInfo(cwd).value?.version)
+              ? normalizeMilestoneToken(roadmapParserMod.getMilestoneInfo(ctx).value?.version)
               : null;
             phaseWasAlreadyComplete = progressTable.rows.some((row) =>
               rowMatch(row)
@@ -7786,7 +7809,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
         // owner; the per-directory isSentinelPhaseId check below stays as a
         // defensive second check against the REGEX-EXTRACTED token, which
         // is not necessarily identical to the raw directory name).
-        const dirs = listMilestonePhaseDirs(phasesDir, { cwd }).value;
+        const dirs = listMilestonePhaseDirs(phasesDir, { ctx }).value;
 
         for (const dir of dirs) {
           const custom = phaseIdMod.customPhaseQuery(dir, directoryContext);
@@ -7998,7 +8021,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
         // else STATE's own frontmatter) scopes the post-completion progress
         // derivation to that milestone's Progress-table rows.
         const stateFm = frontmatterMod.extractFrontmatter(originalStateContent, statePath) as Record<string, unknown>;
-        const storedMilestone = roadmapParserMod.getMilestoneInfo(cwd).value?.version
+        const storedMilestone = roadmapParserMod.getMilestoneInfo(ctx).value?.version
           ?? milestoneVersionOf(stateFm['milestone']);
         // #5165: re-completing a phase that is already complete in ROADMAP.md
         // while STATE has moved past it is a no-op for STATE's position —
@@ -8034,7 +8057,7 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
         let nextPhaseDisk: { status: ReturnType<typeof phaseStatus>['value']['status']; planCount: number; summaryCount: number } | null = null;
         if (nextPhaseNum && !isLastPhase) {
           try {
-            const nextInfo = findPhaseInternal(cwd, nextPhaseNum, undefined, directoryContext) as unknown as { found?: boolean; directory?: string } | null;
+            const nextInfo = findPhaseInternal(ctx, nextPhaseNum, undefined, directoryContext) as unknown as { found?: boolean; directory?: string } | null;
             if (nextInfo && nextInfo.found && nextInfo.directory) {
               const { value } = phaseStatus(path.join(cwd, nextInfo.directory), {
                 convention: phaseConvention,
@@ -8238,27 +8261,24 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
   // when it cannot write the archive, and that must reach the user.
   let autoPruneError: string | null = null;
   try {
-    const configPath = path.join(planningDir(cwd), 'config.json');
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws to the
-    // best-effort catch below.
-    const rawConfigText = configLoaderMod.readConfigFileBounded(configPath);
-    if (rawConfigText !== null) {
-      const rawConfig = JSON.parse(rawConfigText) as Record<string, unknown>;
-      const workflow = rawConfig['workflow'] as Record<string, unknown> | undefined;
-      const autoPruneEnabled = workflow && workflow['auto_prune_state'] === true;
-      if (autoPruneEnabled && fs.existsSync(statePath)) {
-        // Non-hoisted: load-order matters (stateMod must be fully resolved first).
-        const { cmdStatePrune } = stateMod;
-        try {
-          const pruneResult = cmdStatePrune(cwd, { keepRecent: '3', dryRun: false, silent: true }, true);
-          // Only a prune that moved entries counts: a no-op prune leaves auto_pruned false.
-          autoPruned = pruneResult.pruned === true;
-        } catch (err) {
-          // Best-effort: completion proceeds; STATE.md and STATE-ARCHIVE.md are as
-          // the failed prune left them (it never loses entries).
-          autoPruneError = err instanceof Error ? err.message : String(err);
-          warnings.push(`auto-prune of STATE.md failed (phase completion is unaffected; run \`state prune\` to retry): ${autoPruneError}`);
-        }
+    // #6030: the resolver owns the layers, so the switch is honored from the workstream and the
+    // root config (the global file supplies only the loader's own key set). An unusable layer
+    // reads as "not enabled", quietly, as before.
+    const autoPruneEnabled = configValueResolver.resolveConfigValue(
+      'workflow.auto_prune_state', { cwd, family: 'A', quiet: true, honorGlobal: configLoaderMod.honorsGlobalDefaults },
+    ).value === true;
+    if (autoPruneEnabled && fs.existsSync(statePath)) {
+      // Non-hoisted: load-order matters (stateMod must be fully resolved first).
+      const { cmdStatePrune } = stateMod;
+      try {
+        const pruneResult = cmdStatePrune(ctx, { keepRecent: '3', dryRun: false, silent: true }, true);
+        // Only a prune that moved entries counts: a no-op prune leaves auto_pruned false.
+        autoPruned = pruneResult.pruned === true;
+      } catch (err) {
+        // Best-effort: completion proceeds; STATE.md and STATE-ARCHIVE.md are as
+        // the failed prune left them (it never loses entries).
+        autoPruneError = err instanceof Error ? err.message : String(err);
+        warnings.push(`auto-prune of STATE.md failed (phase completion is unaffected; run \`state prune\` to retry): ${autoPruneError}`);
       }
     }
   } catch {
@@ -8300,16 +8320,18 @@ function cmdPhaseComplete(cwd: string, phaseNum: string, raw: boolean): void {
 }
 
 function cmdPhaseUatPassed(
-  cwd: string,
+  ctx: ProjectContext,
   phaseNum: string | undefined,
   raw: boolean,
   opts: { policy?: { requireVerification?: boolean; uatOnly?: boolean } } = {},
 ): void {
+  requireProjectContext(ctx, 'cmdPhaseUatPassed');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) {
     error('phase number required for phase uat-passed');
   }
 
-  const phaseInfoRaw = findPhaseInternal(cwd, phaseNum!, undefined, phaseDirectoryOptions(cwd));
+  const phaseInfoRaw = findPhaseInternal(ctx, phaseNum!, undefined, phaseDirectoryOptions(ctx));
   if (!phaseInfoRaw) {
     error(`Phase ${phaseNum} not found`);
   }
@@ -8331,12 +8353,14 @@ function cmdPhaseUatPassed(
 import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans, isCanonicalPlanFile } = planScanMod;
 
-function cmdPhaseListPlans(cwd: string, phaseNum: string | undefined, raw: boolean): void {
+function cmdPhaseListPlans(ctx: ProjectContext, phaseNum: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPhaseListPlans');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) {
     error('phase number required for phase list-plans');
   }
 
-  const phaseInfo = findPhaseInternal(cwd, phaseNum!, undefined, phaseDirectoryOptions(cwd));
+  const phaseInfo = findPhaseInternal(ctx, phaseNum!, undefined, phaseDirectoryOptions(ctx));
   if (!phaseInfo) {
     output({ phase: phaseNum, plan_count: 0, has_plans: false, plans: [], phase_dir: null }, raw);
     return;
@@ -8383,6 +8407,10 @@ export = {
   computeDependencyLevels,
   buildShortFormToId,
   normalizeDependencyToken,
+  // #5823: `planning inspect` resolves depends_on edges for its additive
+  // halted/blocked_by fields through this same resolver, so the two readers
+  // cannot disagree about which token names which plan.
+  resolveDependencyId,
   // Test seam (#4304): the bracket renumber mapping is a disk and ROADMAP
   // bijection whose order must keep every rename destination free; exposed
   // so a property test can drive it over generated identity sets.

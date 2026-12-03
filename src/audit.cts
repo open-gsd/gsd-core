@@ -48,6 +48,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 import verificationMod = require('./verification.cjs');
 const { reportStatusOf, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -877,7 +878,11 @@ function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
     const content = normalizeLineEndings(rawContent);
 
     const fm = extractFrontmatter(content, safeFilePath);
-    const status = ((fm.status as string) || 'dormant').toLowerCase();
+    // #4647: a bare `status:` line parses to `{}`, not a string. Reading it as one threw, and the throw
+    // degraded the WHOLE seeds category to a single scan_error, hiding every other open seed. A
+    // non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
+    const rawStatus = typeof fm.status === 'string' ? fm.status.trim() : '';
+    const status = (rawStatus || 'dormant').toLowerCase();
 
     if (!unimplementedStatuses.has(status)) continue;
 
@@ -899,7 +904,8 @@ function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
     const seed_id = seedIdMatchRawName(entry.name) ? derived.seed_id : stem;
     const slug = sanitizeLabel(derived.slug);
 
-    let title = sanitizeForDisplay(fm.title || '');
+    // #4647: a bare `title:` parses to `{}`; coerce like `status` above so no raw object reaches the JSON.
+    let title = sanitizeForDisplay(typeof fm.title === 'string' ? fm.title : '');
     if (!title) {
       const headingMatch = content.match(/^#\s*(.+)$/m);
       if (headingMatch) title = sanitizeForDisplay(headingMatch[1].trim().slice(0, 100));
@@ -1000,7 +1006,7 @@ function listAuditPhaseTargets(planDir: string, cwd: string): { targets: AuditPh
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
-    for (const archived of getAllArchivedPhaseDirs(cwd)) {
+    for (const archived of getAllArchivedPhaseDirs(contextForRoot(cwd))) {
       targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone });
     }
   } catch {
@@ -1340,7 +1346,9 @@ function scanDeferredItems(planDir: string, cwd: string): ScanOutcome<DeferredIt
  * @param cwd - Project root directory
  * @returns Structured audit result
  */
-function auditOpenArtifacts(cwd: string): AuditResult {
+function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
+  requireProjectContext(ctx, 'auditOpenArtifacts');
+  const cwd = ctx.projectRoot;
   const planDir = planningDir(cwd);
 
   const debugSessions = (() => {
@@ -1678,7 +1686,9 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
   }
 }
 
-function cmdAuditAcknowledge(cwd: string, args: string[], raw: boolean): void {
+function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdAuditAcknowledge');
+  const cwd = ctx.projectRoot;
   // args already has the family + subcommand tokens stripped by the caller
   // (audit-command-router.cts:147 passes `hubArgs.slice(2)`), so validation
   // begins at index 0 — there is no positional this handler owns itself.

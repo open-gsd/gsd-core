@@ -141,7 +141,7 @@ Usage: `/gsd:progress --next --auto`
 
 Usage: `/gsd:resume-work`
 
-**`/gsd:pause-work [--report]`** — Creates a `.continue-here` handoff, updates STATE.md's session-continuity section. `--report` also writes a post-session summary to `.planning/reports/`.
+**`/gsd:pause-work [--report] [--role <text>]`** — Creates a per-session handoff and a `.continue-here` file, updates STATE.md's session-continuity section. `--role` pauses under a named role another session can resume. `--report` also writes a post-session summary to `.planning/reports/`.
 
 Usage: `/gsd:pause-work`
 
@@ -217,6 +217,10 @@ Usage: `/gsd:pr-branch` or `/gsd:pr-branch main`
 **`/gsd:capture --seed [idea]`** — Captures a forward-looking idea with WHY/WHEN-to-surface trigger conditions; auto-surfaces during `/gsd:new-milestone` when triggers match.
 
 Usage: `/gsd:capture --seed "add real-time notifications when we build the events system"`
+
+**`/gsd:capture --seed --close SEED-ID (--promoted REQ-ID | --built PHASE | --dropped "why")`** — Closes a seed whose idea was acted on (sets `status: closed`, records `outcome_kind`, `outcome_ref`, `outcome`); it stops surfacing in `/gsd:new-milestone` and the milestone-close audit.
+
+Usage: `/gsd:capture --seed --close SEED-260315-k3x --promoted PLAT-17`
 
 **`/gsd:capture --backlog [description]`** — Adds an idea to the 999.x backlog without committing to the current milestone; promote later via `/gsd:review-backlog`.
 

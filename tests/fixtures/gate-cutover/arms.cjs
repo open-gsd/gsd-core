@@ -25,7 +25,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { TEST_ENV_BASE } = require('../../helpers.cjs');
+const { isolatedEnv } = require('../../helpers/isolated-env.cjs');
 const { runNode } = require('../../helpers/process-seam.cjs');
 const { gitOrThrow } = require('../../helpers/git-fixture.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('../../helpers/timeouts.cjs');
@@ -634,7 +634,7 @@ arm('E9', 'gap-analysis-plan-post-path-escape', 'gap', 'gap-analysis-plan-post',
 const PRED_DIR = '.planning/phases/01-pred';
 arm('E10', 'predicate-command-passes', 'pred', 'predicate', ['--predicate', '{"kind":"command-exit-zero","command":"true"}']);
 arm('E10', 'predicate-command-blocks', 'pred', 'predicate', ['--predicate', '{"kind":"command-exit-zero","command":"echo boom >&2; exit 3"}']);
-arm('E10', 'predicate-command-interpolates-phase-number', 'pred', 'predicate', ['--predicate', '{"kind":"command-exit-zero","command":"test \\"${PHASE_NUMBER}\\" = \\"07\\""}', '--phase-number', '07']);
+arm('E10', 'predicate-command-phase-number-env', 'pred', 'predicate', ['--predicate', '{"kind":"command-exit-zero","command":"test \\"$GSD_GATE_PHASE_NUMBER\\" = \\"07\\""}', '--phase-number', '07']);
 arm('E10', 'predicate-frontmatter-match', 'pred', 'predicate', ['--predicate', '{"kind":"artifact-frontmatter-equals","artifact":"STATUS.md","field":"status","equals":"done"}', '--phase-dir', PRED_DIR]);
 arm('E10', 'predicate-frontmatter-mismatch', 'pred', 'predicate', ['--predicate', '{"kind":"artifact-frontmatter-equals","artifact":"STATUS.md","field":"status","equals":"open"}', '--phase-dir', PRED_DIR]);
 arm('E10', 'predicate-frontmatter-artifact-not-found', 'pred', 'predicate', ['--predicate', '{"kind":"artifact-frontmatter-equals","artifact":"NOPE.md","field":"status","equals":"done"}', '--phase-dir', PRED_DIR]);
@@ -771,14 +771,10 @@ function normalize(text, root) {
 }
 
 function runArm(spec, root) {
-  const env = {
-    ...process.env,
-    ...TEST_ENV_BASE,
-    HOME: root,
-    USERPROFILE: root,
-    GSD_CUTOVER_FAIL_READ_SUFFIX: spec.failRead || '',
-    ...(spec.env || {}),
-  };
+  const env = isolatedEnv({
+    home: root,
+    override: { GSD_CUTOVER_FAIL_READ_SUFFIX: spec.failRead || '', ...(spec.env || {}) },
+  });
   const nodeArgs = spec.failRead ? ['--require', PRELOAD_PATH] : [];
   const r = runNode([...nodeArgs, TOOLS_PATH, ...spec.argv], {
     cwd: root,
