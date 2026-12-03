@@ -1,6 +1,6 @@
 ---
 type: Fixed
-pr: 5620
+pr: 6970
 ---
 **`/gsd-phase --insert` now documents and forwards `--sibling`, and accepts a decimal after-phase** — inserting after a decimal phase nests by default (`15.2` -> `15.2.1`) and `--sibling` joins the parent level (`15.3`), except under bracket phase ids, which refuse the nested form. (#5583)
 
