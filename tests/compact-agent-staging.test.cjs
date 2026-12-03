@@ -207,7 +207,7 @@ describe('#4782 compact agent staging', () => {
     assert.deepStrictEqual(after.filter(isCanonicalAgent).sort(), sourceCanonical(), 'every canonical agent stays staged');
   });
 
-  test('#6887: a surface apply for a runtime that keeps compact variants still stages them (opencode)', (t) => {
+  test('#6887: a surface apply for a runtime that keeps compact variants still stages them (opencode) (control)', (t) => {
     const root = createTempDir('gsd-6887-opencode-');
     t.after(() => cleanup(root));
 

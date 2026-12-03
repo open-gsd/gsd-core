@@ -483,16 +483,28 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
     return { kind: 'agents', destSubpath: 'agents', prefix: 'gsd-', nesting: 'flat', recursive: false, converter: null, ...overrides };
   }
 
-  /** Stage the agents kind of `runtime` from an injected one-runtime registry. */
-  function stageAgents(t, runtime, entry, hostBehaviors) {
+  /**
+   * Stage the agents kind of `runtime` from an injected one-runtime registry.
+   * Local scope resolves the package's own agents/ source, so no install is
+   * needed; `plant` instead copies that source into a temp tree, adds the named
+   * files, and points the config dir's `.gsd-source` marker at it.
+   */
+  function stageAgents(t, runtime, entry, hostBehaviors, plant) {
     const root = createTempDir('gsd-6887-stage-');
     t.after(() => cleanup(root));
     sandboxHome(t, root);
     const registry = {
       runtimes: { [runtime]: { runtime: { hostBehaviors, artifactLayout: { global: [], local: [entry] } } } },
     };
-    // Local scope resolves the package's own agents/ source, so no install is needed.
-    const layout = resolveRuntimeArtifactLayoutFromRegistry(registry, runtime, path.join(root, '.cfg'), 'local');
+    const configDir = path.join(root, '.cfg');
+    if (plant) {
+      const srcAgents = path.join(root, 'src', 'agents');
+      fs.cpSync(path.join(ROOT, 'agents'), srcAgents, { recursive: true });
+      for (const [name, from] of Object.entries(plant)) fs.copyFileSync(path.join(srcAgents, from), path.join(srcAgents, name));
+      fs.mkdirSync(configDir, { recursive: true });
+      fs.writeFileSync(path.join(configDir, '.gsd-source'), path.join(root, 'src', 'commands', 'gsd'));
+    }
+    const layout = resolveRuntimeArtifactLayoutFromRegistry(registry, runtime, configDir, 'local');
     const kind = layout.kinds.find((k) => k.kind === 'agents');
     const staged = kind.stage(fullProfile);
     t.after(() => cleanup(staged));
@@ -520,8 +532,26 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
     assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
   });
 
-  test('the host flag is read from the injected registry, not the global one (claude without the flag stages compact)', (t) => {
+  test('the host flag is read from the injected registry, not the global one (claude without the flag stages compact) (control)', (t) => {
     const staged = stageAgents(t, 'claude', agentsEntry(), {});
     assert.deepStrictEqual(staged.filter(isCompact).sort(), sourceCompact);
   });
+
+  // The two sources are a union: an entry's own suffix and the host flag's
+  // `.compact.md` both apply. Dropping either source stages its files.
+  for (const converter of [null, 'convertClaudeAgentToCursorAgent']) {
+    test(`entry excludeSuffixes and the host flag both apply (converter: ${converter})`, (t) => {
+      const planted = 'gsd-planner.extra.md';
+      const staged = stageAgents(
+        t,
+        'futurecli',
+        agentsEntry({ converter, excludeSuffixes: ['.extra.md'] }),
+        { skipCompactAgents: true },
+        { [planted]: 'gsd-planner.md' },
+      );
+      assert.ok(!staged.includes(planted), `the entry's own suffix must exclude ${planted}`);
+      assert.deepStrictEqual(staged.filter(isCompact), [], 'the host flag must exclude every compact variant');
+      assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
+    });
+  }
 });
