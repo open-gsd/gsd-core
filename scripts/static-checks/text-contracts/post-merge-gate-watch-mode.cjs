@@ -2,7 +2,8 @@
 
 // A GSD test gate must not hang on a watch-mode runner (#1857, #2350, #4784, #5346): the regression-run, post-merge and
 // audit-fix gates normalize the command, bound it with the configured budget, and surface exit 124 with a watch/dev
-// hint; the regression gate aborts; execute-phase includes the shared verification step that reads the regression-gate
+// hint; the regression gate aborts, and halts when its discovery block fails rather than reading the failure as no prior
+// phases (#6813); execute-phase includes the shared verification step that reads the regression-gate
 // step; every build/test command config-get passes `--raw`; the Xcode arms pass -project and derive the destination from
 // the available simulators, and the skip arms assign their command variable; the package-manager fallbacks resolve through
 // one verb and keep a literal fallback. The simulator-extraction pipeline, run for real, stays in
