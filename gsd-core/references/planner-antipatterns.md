@@ -191,8 +191,8 @@ my-project@1.0.0
 Lines begin with `└──`, not `vite`. The `^` anchor matches line start, which is a tree character — the grep finds nothing.
 
 **Bad:** `pnpm ls vite | grep -E '^vite@7\.'`
-**Good:** `set -o pipefail; pnpm ls vite | grep -E 'vite@7\.'`
-**Good (strict):** `set -o pipefail; pnpm ls vite | grep -E '(└|├)── vite@7\.'`
+**Good:** `out=$(pnpm ls vite) && grep -E 'vite@7\.' <<<"$out"`
+**Good (strict):** `out=$(pnpm ls vite) && grep -E '(└|├)── vite@7\.' <<<"$out"`
 
 Same trap: `npm ls`, `yarn list`, `docker ps` column output, `kubectl get` table output.
 

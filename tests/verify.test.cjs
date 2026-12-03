@@ -6227,8 +6227,8 @@ describe('#6602: the planner documents and the rule agree', () => {
   });
 
   for (const [label, good] of [
-    ['Good', "set -o pipefail; pnpm ls vite | grep -E 'vite@7\\.'"],
-    ['Good (strict)', "set -o pipefail; pnpm ls vite | grep -E '(└|├)── vite@7\\.'"],
+    ['Good', "out=$(pnpm ls vite) && grep -E 'vite@7\\.' <<<\"$out\""],
+    ['Good (strict)', "out=$(pnpm ls vite) && grep -E '(└|├)── vite@7\\.' <<<\"$out\""],
   ]) {
     test(`planner-antipatterns.md's ${label} dependency-listing form draws no R4 warning`, () => {
       const content = fs.readFileSync(ANTIPATTERNS_MD, 'utf8');
