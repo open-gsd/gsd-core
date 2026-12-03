@@ -153,7 +153,8 @@ function runInsert(args, fail = false, stamp = false) {
   const dir = createTempDir('gsd-5583-');
   try {
     const log = path.join(dir, 'argv.log');
-    const marker = path.join(dir, 'pwned');
+    // forward slashes: bash eats the backslashes of a Windows path typed into the control's `touch`
+    const marker = path.join(dir, 'pwned').replaceAll('\\', '/');
     const raw = stepFence('insert_phase');
     const fence = (stamp ? stampArgsTerminator(raw, NONCE) : raw).replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
     const script = [
