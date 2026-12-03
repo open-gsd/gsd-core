@@ -453,7 +453,7 @@ function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {
     error('UAT session is already complete; no pending checkpoint to render');
   }
 
-  const config = loadConfig(ctx.projectRoot);
+  const config = loadConfig(contextForRoot(ctx.projectRoot));
   const responseLanguage = typeof config.response_language === 'string' ? config.response_language : undefined;
   const checkpoint = buildCheckpoint(currentTest as Required<Omit<CurrentTest, 'complete'>> & { complete: false }, responseLanguage);
   output({
@@ -830,7 +830,7 @@ function cmdUatCompleteSession(
   // "did the session complete", and `committed:false` + `reason` answers the commit. cmdCommit's own order
   // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
   // commit; otherwise cmdCommit below reports the skip itself.
-  const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx.projectRoot), [relPath]).resolved;
+  const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(contextForRoot(ctx.projectRoot)), [relPath]).resolved;
   const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, ctx.projectRoot, [relPath], undefined) : null;
   if (refusal) {
     process.stderr.write(`${refusal.message}\n`);

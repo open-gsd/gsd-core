@@ -11,6 +11,7 @@
 
 import { writeFileSync, existsSync, readdirSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs';
 import { join } from 'node:path';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 
 // ⚠️ DO NOT add a sibling `.cjs` import to this module. `configuration.cjs` must load
 // from an install layout containing ONLY itself plus `bin/shared/*.manifest.json` —
@@ -82,7 +83,8 @@ const DEPTH_TO_GRANULARITY: Record<string, string> = {
 };
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
-function detectSubRepos(cwd: string): string[] {
+function detectSubRepos(ctx: ProjectContext): string[] {
+  const cwd = ctx.projectRoot;
   const results: string[] = [];
   try {
     const entries = readdirSync(cwd, { withFileTypes: true });
@@ -352,7 +354,8 @@ function readConfigBounded(filePath: string): string {
   }
 }
 
-function migrateOnDisk(cwd: string, configPath: string): MigrateOnDiskResult {
+function migrateOnDisk(ctx: ProjectContext, configPath: string): MigrateOnDiskResult {
+  requireProjectContext(ctx, 'migrateOnDisk');
   // #3749: the caller (cmdMigrateConfig in config.cts) supplies the config
   // path resolved through the owner's PROJECT-aware `projectConfigPath`.
   // This module cannot import that sibling (#3571 install-layout contract),
@@ -385,7 +388,7 @@ function migrateOnDisk(cwd: string, configPath: string): MigrateOnDiskResult {
   const result: Record<string, unknown> = { ...normalized };
   for (const norm of normalizations) {
     if (norm.requiresFilesystem) {
-      const detected = detectSubRepos(cwd);
+      const detected = detectSubRepos(ctx);
       if (detected.length > 0) {
         // #3760: `requiresFilesystem` is pushed by block 3 only when `planning` was
         // absent or an object, and nothing between there and here changes it — so

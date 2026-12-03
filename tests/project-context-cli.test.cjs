@@ -1357,3 +1357,56 @@ describe('project-context CLI: workspace and verb', () => {
     });
   });
 }
+
+// ─── #6934 (Phase 2c-3e of #6898): the config family takes the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const config = require(path.join(libDir, 'config.cjs'));
+  const configLoader = require(path.join(libDir, 'config-loader.cjs'));
+  const configuration = require(path.join(libDir, 'configuration.cjs'));
+  const modelResolver = require(path.join(libDir, 'model-resolver.cjs'));
+
+  const CONFIG_FAMILY = [
+    ...['setConfigValue', 'setConfigValues'].map((v) => [v, config]),
+    ...['isGitIgnored', 'readConfigFilesQuiet', 'claudeSettingsLayers', 'loadConfigResolved', 'loadConfig'].map((v) => [v, configLoader]),
+    ['migrateOnDisk', configuration],
+    ...[
+      'resolveTierInternal', 'resolveModelInternal', 'resolveGranularityInternal', 'resolveModelForTier',
+      'resolveProviderEscalation', 'resolveEffortInternal', 'resolveFastModeInternal', 'resolveEffortForTier',
+    ].map((v) => [v, modelResolver]),
+  ];
+
+  describe('#6934 the config family takes a ProjectContext, not a string root', () => {
+    for (const [fn, mod] of CONFIG_FAMILY) {
+      test(`${fn} rejects a string root with a TypeError naming the function`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[fn](dir),
+          (err) => err instanceof TypeError && err.message.includes(fn),
+        );
+      });
+
+      test(`${fn} rejects an absent context with a TypeError naming the function`, () => {
+        assert.throws(
+          () => mod[fn](undefined),
+          (err) => err instanceof TypeError && err.message.includes(fn),
+        );
+      });
+    }
+
+    test('loadConfig with a resolved context returns the project config (positive control)', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ model_profile: 'quality' }));
+      assert.equal(configLoader.loadConfig(stubProjectContext(dir)).model_profile, 'quality');
+    });
+
+    test('loadConfig with a resolved context on a project without a config returns the defaults', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      const cfg = configLoader.loadConfig(stubProjectContext(dir));
+      assert.equal(typeof cfg.model_profile, 'string');
+    });
+  });
+}

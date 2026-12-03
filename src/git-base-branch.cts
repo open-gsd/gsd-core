@@ -35,7 +35,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -166,7 +166,7 @@ function readEffectiveGitConfig(
     }
   } else {
     try {
-      config = (deps?.loadConfig ?? loadConfigSeam)(cwd, { persist: false });
+      config = (deps?.loadConfig ?? loadConfigSeam)(contextForRoot(cwd), { persist: false });
     } catch { /* configuration loading is fail-soft for branch resolution */ }
   }
 

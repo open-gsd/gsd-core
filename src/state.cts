@@ -86,14 +86,15 @@ function isUnparseableFrontmatter(existingFm: Record<string, unknown>): boolean 
  */
 function phaseDisplayFor(cwd: string, phaseNumber: string | number): string {
   if (resolvePhaseIdConvention(cwd) !== 'bracket') return `Phase ${phaseNumber}`;
+  const rootCtx = contextForRoot(cwd);
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(rootCtx);
   const project = typeof config['project_code'] === 'string' ? config['project_code'].trim() : '';
   if (!project) {
     error('phase_id_convention is "bracket" but project_code is missing in .planning/config.json');
   }
 
-  const info = getMilestoneInfo(contextForRoot(cwd));
+  const info = getMilestoneInfo(rootCtx);
   const version = info.value?.version ?? '';
   const display = renderBracketPhaseDisplay(version, phaseNumber, project);
   if (display === null) {
@@ -679,7 +680,7 @@ const STOP_H2_ONLY = (lv: number): boolean => lv === 2;
 function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateLoad');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const paths = planningPaths(cwd);
   const planDir = paths.planning;
 
@@ -4064,7 +4065,7 @@ function readGitHeadSha(cwd: string | undefined): string | null {
   // for nested `.git` entries: the declaration is what the workspace asserts
   // about itself, and a probe would spuriously fire on a vendored dependency.
   try {
-    const subRepos = (loadConfig(projectRoot) as { sub_repos?: unknown }).sub_repos;
+    const subRepos = (loadConfig(contextForRoot(projectRoot)) as { sub_repos?: unknown }).sub_repos;
     if (Array.isArray(subRepos) && subRepos.length > 0) return null;
   } catch {
     return null; // cannot read the layout → cannot claim provenance → unknown

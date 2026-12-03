@@ -1576,7 +1576,7 @@ describe('#3648 property: config-set validation and resolver filtering must agre
 
     const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
     assert.deepStrictEqual(
-      configLoader.loadConfig(dir, { persist: false })['protected_branches'], ['develop'],
+      configLoader.loadConfig(stubProjectContext(dir), { persist: false })['protected_branches'], ['develop'],
       'the canonical nested key must win outright');
 
     // Control: `base_branch` DOES keep flat-then-nested, because it has a legacy
@@ -1689,7 +1689,7 @@ describe('#3648 Blocker 1: --is-protected is a QUERY and must not rewrite config
     const before = fs.readFileSync(cfgPath);
 
     const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
-    const persisted = configLoader.loadConfig(dir);
+    const persisted = configLoader.loadConfig(stubProjectContext(dir));
 
     assert.notDeepStrictEqual(
       fs.readFileSync(cfgPath), before,
@@ -1721,11 +1721,11 @@ describe('#3648 Blocker 1: --is-protected is a QUERY and must not rewrite config
     const before = fs.readFileSync(cfgPath);
 
     const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
-    const quiet = configLoader.loadConfig(dir, { persist: false });
+    const quiet = configLoader.loadConfig(stubProjectContext(dir), { persist: false });
     assert.deepStrictEqual(fs.readFileSync(cfgPath), before,
       'persist:false must not write');
 
-    const loud = configLoader.loadConfig(dir);
+    const loud = configLoader.loadConfig(stubProjectContext(dir));
     assert.notDeepStrictEqual(fs.readFileSync(cfgPath), before,
       'the same directory, without the option, must write — proving the two differ');
     assert.deepStrictEqual(quiet, loud,
@@ -1750,14 +1750,14 @@ describe('#3648 Blocker 1: --is-protected is a QUERY and must not rewrite config
     const before = fs.readFileSync(cfgPath);
 
     const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
-    const quiet = configLoader.loadConfig(dir, { persist: false, workstream: 'alpha' });
+    const quiet = configLoader.loadConfig(stubProjectContext(dir), { persist: false, workstream: 'alpha' });
 
     assert.strictEqual(quiet['base_branch'], 'develop',
       'positive control: the fallback really did resolve the root config');
     assert.deepStrictEqual(fs.readFileSync(cfgPath), before,
       'the recursive fallback pass must inherit persist:false');
 
-    const loud = configLoader.loadConfig(dir, { workstream: 'alpha' });
+    const loud = configLoader.loadConfig(stubProjectContext(dir), { workstream: 'alpha' });
     assert.notDeepStrictEqual(fs.readFileSync(cfgPath), before,
       'negative control: the same fallback without the option must still write');
     assert.deepStrictEqual(quiet, loud,

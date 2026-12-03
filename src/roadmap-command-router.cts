@@ -202,7 +202,7 @@ function routeRoadmapCommand({ roadmap, args, cwd, ctx, raw, error }: RouteRoadm
         // the field there directly).
         let convention: string | undefined | null;
         try {
-          const cfg = loadConfig(cwd);
+          const cfg = loadConfig(ctx);
           convention = cfg['phase_id_convention'] as string | undefined | null;
         } catch {
           convention = undefined;

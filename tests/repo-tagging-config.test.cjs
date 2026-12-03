@@ -14,6 +14,7 @@ const path = require('node:path');
 
 const { createTempProject, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -46,7 +47,7 @@ describe('git.repo_tagging config key', () => {
 
   test('defaults to single (row 1)', () => {
     writeConfig(tmpDir, {});
-    assert.equal(loadConfig(tmpDir).repo_tagging, 'single');
+    assert.equal(loadConfig(stubProjectContext(tmpDir)).repo_tagging, 'single');
     const got = run(tmpDir, ['config-get', 'git.repo_tagging']);
     assert.ok(got.success, got.error);
     assert.equal(JSON.parse(got.output), 'single');
@@ -70,7 +71,7 @@ describe('git.repo_tagging config key', () => {
     const set = run(tmpDir, ['config-set', 'git.repo_tagging', 'per_repo']);
     assert.ok(set.success, set.error);
     assert.equal(readConfig(tmpDir).git.repo_tagging, 'per_repo');
-    assert.equal(loadConfig(tmpDir).repo_tagging, 'per_repo');
+    assert.equal(loadConfig(stubProjectContext(tmpDir)).repo_tagging, 'per_repo');
     assert.equal(initCompleteMilestone(tmpDir).repo_tagging, 'per_repo');
     const back = run(tmpDir, ['config-set', 'git.repo_tagging', 'single']);
     assert.ok(back.success, back.error);
@@ -101,7 +102,7 @@ describe('git.repo_tagging config key', () => {
     ];
     for (const [config, expected] of cases) {
       writeConfig(tmpDir, config);
-      assert.equal(loadConfig(tmpDir).repo_tagging, expected, JSON.stringify(config));
+      assert.equal(loadConfig(stubProjectContext(tmpDir)).repo_tagging, expected, JSON.stringify(config));
       assert.equal(initCompleteMilestone(tmpDir).repo_tagging, expected, JSON.stringify(config));
     }
   });
