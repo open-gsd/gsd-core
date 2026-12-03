@@ -153,9 +153,10 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
 
   test('an empty or whitespace-only after-phase or description is refused before phase.insert runs', () => {
     for (const args of ['--insert', '--insert 15.2', '--insert --sibling', '--insert 15.2    ', '--insert 15.2 --sibling   ']) {
-      const { res, argv } = runInsert(args);
-      assert.notEqual(res.exitCode, 0, args);
+      const { res, argv, reached } = runInsert(args);
+      assert.equal(res.exitCode, 1, args);
       assert.equal(argv, undefined, args);
+      assert.equal(reached, false, args);
     }
   });
 
@@ -168,7 +169,7 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
 
   test('a failed phase.insert stops the step and prints its result', () => {
     const { res, reached } = runInsert('--insert 15.2 Fix it', true);
-    assert.notEqual(res.exitCode, 0);
+    assert.equal(res.exitCode, 1);
     assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
     assert.equal(reached, false);
   });
