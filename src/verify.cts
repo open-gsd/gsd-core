@@ -387,15 +387,16 @@ interface ShellNest {
  * `<( … )`, `>( … )`) or a backtick span belongs to a nested command and is
  * not a boundary. A bare `( … )` group is not nested — its pipeline's status
  * is the group's own — but open groups are counted for the caller. Each piece
- * carries the nesting it starts in, and `nest` is advanced to the end of the
- * text: splitShellSegments cuts at a `&&` inside a substitution, so the caller
+ * carries the nesting it starts in and the lowest group depth it reaches, and
+ * `nest` is advanced to the end of the text: splitShellSegments cuts at a `&&` inside a substitution, so the caller
  * carries `nest` into the next segment of the same line. An unquoted `||`
  * never reaches here.
  */
-function splitTopLevel(text: string, sep: '|' | ';', nest: ShellNest): { text: string; nest: ShellNest }[] {
-  const pieces: { text: string; nest: ShellNest }[] = [];
+function splitTopLevel(text: string, sep: '|' | ';', nest: ShellNest): { text: string; nest: ShellNest; low: number }[] {
+  const pieces: { text: string; nest: ShellNest; low: number }[] = [];
   let current = '';
   let start: ShellNest = { ...nest };
+  let low = nest.group;
   let quote: string | null = null;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -428,17 +429,21 @@ function splitTopLevel(text: string, sep: '|' | ';', nest: ShellNest): { text: s
     else if (ch === '(' && (nest.depth > 0 || /[$<>]/.test(text[i - 1] ?? ''))) nest.depth++;
     else if (ch === '(') nest.group++;
     else if (ch === ')' && nest.depth > 0) nest.depth--;
-    else if (ch === ')' && nest.group > 0) nest.group--;
+    else if (ch === ')' && nest.group > 0) {
+      nest.group--;
+      low = Math.min(low, nest.group);
+    }
     else if (ch === sep && nest.depth === 0 && !nest.backtick) {
-      pieces.push({ text: current.trim(), nest: start });
+      pieces.push({ text: current.trim(), nest: start, low });
       current = '';
       if (sep === '|' && text[i + 1] === '&') i++;
       start = { depth: 0, backtick: false, group: nest.group };
+      low = nest.group;
       continue;
     }
     current += ch;
   }
-  pieces.push({ text: current.trim(), nest: start });
+  pieces.push({ text: current.trim(), nest: start, low });
   return pieces;
 }
 
@@ -518,7 +523,7 @@ const GIT_PIPELINE_RE = /\bgit\s+[a-z][^\n|]*\|(?!\|)/;
  * unless
  *   - an earlier command of the same body is a `pipefail` switch, and the
  *     latest one turns it on (inside a `( … )` group, until it closes), or
- *   - the command written next has bash's `$PIPESTATUS` in it, or
+ *   - the next command, in the same group, has bash's `$PIPESTATUS` in it, or
  *   - the last stage is `grep` and every stage feeding it is a text filter
  *     (a leading `!` on the pipeline aside).
  * Nothing is executed and control flow is not followed: a switch written
@@ -535,8 +540,9 @@ function hasPipedGate(automated: string): boolean {
   //     marker exits them);
   //   - a pipeline inside `$( … )`, backticks or a quoted `sh -c '…'` body
   //     is not judged (`out=$(pytest -x | tail -5)` is quiet).
-  const commands: { text: string; nest: ShellNest }[] = [];
+  const commands: { text: string; nest: ShellNest; low: number }[] = [];
   let pending = '';
+  let group = 0; // a `( … )` group can span lines
   for (const raw of automated.split('\n')) {
     const line = pending + stripShellComment(raw);
     const trimmed = line.trimEnd();
@@ -545,33 +551,40 @@ function hasPipedGate(automated: string): boolean {
       continue;
     }
     pending = '';
-    const nest: ShellNest = { depth: 0, backtick: false, group: 0 };
+    const nest: ShellNest = { depth: 0, backtick: false, group };
     for (const seg of splitShellSegments(line)) {
       for (const piece of splitTopLevel(seg, ';', nest)) {
         if (piece.text !== '') commands.push(piece);
       }
     }
+    group = nest.group;
   }
 
   // `pipefail` at each depth of open `( … )` groups: a group starts with the
   // setting of the group around it, and loses its own when it closes.
   const pipefail: boolean[] = [false];
   for (let i = 0; i < commands.length; i++) {
-    const { text, nest } = commands[i];
+    const { text, nest, low } = commands[i];
     pipefail.length = Math.min(pipefail.length, nest.group + 1);
     const pieces = splitTopLevel(text, '|', { ...nest });
     const stages = pieces.map((piece) => piece.text);
+    const last = pieces[pieces.length - 1];
     const filter = pipelineStageCommand(stages[stages.length - 1]);
     if (stages.length >= 2 && PIPED_GATE_FILTERS.has(filter) && !GIT_PIPELINE_RE.test(text)) {
       const feeding = stages.slice(0, -1);
       feeding[0] = feeding[0].replace(/^([\s({]*)!\s+/, '$1');
       const textOnly = filter === 'grep' &&
         feeding.every((stage) => TEXT_FILTER_PRODUCERS.has(pipelineStageCommand(stage)));
-      const statusRead = i + 1 < commands.length && PIPESTATUS_READ_RE.test(commands[i + 1].text);
-      // The pipeline's status is set at the depth where its last stage starts.
-      const pipefailOn = pipefail[Math.min(pieces[pieces.length - 1].nest.group, pipefail.length - 1)];
+      // `$PIPESTATUS` is this pipeline's only while the group it ran in is open.
+      const statusRead = i + 1 < commands.length && last.low >= last.nest.group &&
+        PIPESTATUS_READ_RE.test(commands[i + 1].text);
+      // The setting where the last stage starts, from a group that stayed open
+      // since the command began (a group closed in between drops its own).
+      const reach = Math.min(last.nest.group, ...pieces.slice(0, -1).map((piece) => piece.low));
+      const pipefailOn = pipefail[Math.min(reach, pipefail.length - 1)];
       if (!textOnly && !pipefailOn && !statusRead) return true;
     }
+    pipefail.length = Math.min(pipefail.length, low + 1);
     // Only a command on its own is read as a switch. It holds at its depth: the
     // groups open where it starts, plus each `(` it opens before its program.
     const turned = stages.length === 1 ? pipefailSwitch(text) : null;
