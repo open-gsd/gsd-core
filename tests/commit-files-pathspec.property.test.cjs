@@ -34,7 +34,7 @@ test('shipped #5211 declarations: each marked file keeps its markers and no mark
 const word = fc.stringMatching(/^[a-z][a-z0-9_]{0,7}$/);
 const varName = fc.stringMatching(/^[A-Z][A-Z0-9_]{0,7}$/);
 const cluster = fc.stringMatching(/^[a-z]{0,3}$/).map((s) => `-${s}c`);
-const shell = fc.constantFrom('bash', 'sh', 'zsh');
+const shell = fc.constantFrom('bash', 'sh', 'dash');
 
 test('property: a bash -<cluster>c payload is scanned like the bare command', () => {
   fc.assert(fc.property(shell, cluster, word, fc.array(word, { minLength: 0, maxLength: 3 }), (sh, flag, m, paths) => {
