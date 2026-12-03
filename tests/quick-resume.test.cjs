@@ -339,6 +339,19 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
       assert.equal(failure(tmpDir, ['--resume', 'fix-login']).reason, 'quick_resume_not_found');
     });
 
+    test('(control) a symlink to a task directory, named like a task, is not a task', (t) => {
+      const real = makeTask(tmpDir, '260101-abc-fix-login', { '260101-abc-PLAN.md': '# plan\n' }, path.join(tmpDir, 'elsewhere'));
+      fs.mkdirSync(quickRoot(tmpDir), { recursive: true });
+      try {
+        fs.symlinkSync(real, path.join(quickRoot(tmpDir), '260101-abc-fix-login'), 'dir');
+      } catch (e) {
+        if (e.code === 'EPERM') return t.skip('creating a symlink needs privileges on this platform');
+        throw e;
+      }
+      assert.ok(fs.statSync(path.join(quickRoot(tmpDir), '260101-abc-fix-login')).isDirectory(), 'the link resolves to a directory');
+      assert.equal(failure(tmpDir, ['--resume', 'fix-login']).reason, 'quick_resume_not_found');
+    });
+
     test('a directory whose prefix is not a quick id, a legacy date or a legacy number does not match', () => {
       makeTask(tmpDir, '2601-abc-fix-login');
       makeTask(tmpDir, '260101-ABC-fix-login');
