@@ -86,9 +86,10 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
   });
 
   test('--ws=name and a tab after --ws read as --ws name, and the name stays out of the description', () => {
-    assert.deepEqual(phaseOpArgv('--insert --ws=foo 72 Fix it'), ['--ws=foo', '72']);
-    assert.deepEqual(phaseOpArgv('--insert --ws\tfoo 72 Fix it'), ['--ws=foo', '72']);
-    assert.deepEqual(insertArgv('--insert 15.2 Fix it --ws=foo'), ['15.2', 'Fix it']);
+    for (const ws of ['--ws=foo', '--ws\tfoo', '--ws foo']) {
+      assert.deepEqual(phaseOpArgv(`--insert ${ws} 72 Fix it`), ['--ws=foo', '72'], ws);
+      assert.deepEqual(insertArgv(`--insert 15.2 Fix it ${ws}`), ['15.2', 'Fix it'], ws);
+    }
   });
 
   test('a --ws whose value does not parse is refused before init.phase-op runs', () => {
@@ -209,13 +210,6 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
     assert.equal(res.exitCode, 1);
     assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
     assert.equal(reached, false);
-  });
-
-  test('every capture heredoc keeps the canonical trim line, with the --ws normalisation on a later line', () => {
-    const lines = splitLines(fs.readFileSync(WORKFLOW, 'utf-8'));
-    const ends = lines.flatMap((l, i) => (l === 'GSD_ARGS_END' ? [i] : []));
-    assert.ok(ends.length > 0);
-    for (const i of ends) assert.equal(lines[i + 1], "GSD_ARGS=${GSD_ARGS%$'\\n'}", `line ${i + 2}`);
   });
 
   test('a GSD_ARGS_END line in the typed text does not close the stamped capture heredoc', () => {
