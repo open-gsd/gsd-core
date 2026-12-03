@@ -1686,7 +1686,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * Lanes run SEQUENTIALLY (the workflow loops and calls `invoke` once per lane) because the
    * original legs did — parallel invocation trips provider rate limits.
    */
-  async function routeReviewLane({ args, cwd, raw, error }) {
+  async function routeReviewLane({ args, cwd, raw, error, ctx }) {
     const cp = require('node:child_process');
     const fsx = require('node:fs');
     const os = require('node:os');
@@ -1739,7 +1739,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // not the config — using the wrapper directly silently resolves every key to undefined, which
     // reads exactly like "nothing configured" and drops every model override without an error.
     let resolved = {};
-    try { resolved = (cfgLoader.loadConfigResolved(cwd) || {}).config || {}; } catch { resolved = {}; }
+    try { resolved = (cfgLoader.loadConfigResolved(ctx) || {}).config || {}; } catch { resolved = {}; }
     const configGet = (key) => {
       let cur = resolved;
       for (const part of String(key).split('.')) {
@@ -2036,10 +2036,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Reuse the exact effort-aware, per-lane plan `plan` builds above (DISP-03: "planned
       // through the existing `review-lane plan` interface") rather than the interpreter's
       // simpler default plan callback, which does not resolve per-host effort.
-      const planFn = (lane, ctx) => {
+      const planFn = (lane, laneCtx) => {
         const effort = effortFor(lane.slug);
         return resolveLanePlan({
-          lane, configGet: ctx.configGet, runDir: ctx.runDir, repoRoot: ctx.repoRoot,
+          lane, configGet: laneCtx.configGet, runDir: laneCtx.runDir, repoRoot: laneCtx.repoRoot,
           effortArgs: effort.argv, effortValue: effort.value,
         });
       };

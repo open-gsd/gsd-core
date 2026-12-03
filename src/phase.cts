@@ -392,7 +392,7 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
   // output spelling byte-for-byte.
   const convention = resolvePhaseIdConvention(cwd) === 'bracket' ? 'bracket' : undefined;
   const bracketContext = convention === 'bracket'
-    ? bracketWriteContext(cwd, loadConfig(cwd))
+    ? bracketWriteContext(cwd, loadConfig(ctx))
     : null;
 
   try {
@@ -529,7 +529,7 @@ function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): voi
 
   const cliFlagPresent = args.includes('--cli-flag');
   const roadmapMode = getRoadmapModeForPhase(cwd, phaseNum);
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const configMvpMode = Boolean(config.mvp_mode);
 
   let active = false;
@@ -584,7 +584,7 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean
   const doc = parsePlanDocument(content, resolvedPath);
   const planType = doc.type;
   const taskTddAttribute = doc.tasks.some((t) => t.tdd === 'true');
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const configTddMode = Boolean(config.tdd_mode);
 
   let applicable = false;
@@ -1600,7 +1600,7 @@ function recordNewPhase(raw: string, cwd: string, id: string | number, descripti
   const end = currentMilestoneRawRanges(raw, cwd)?.primary.end;
   const scope = raw.slice(start, end !== undefined && end > start ? end : undefined);
   let custom = false;
-  try { custom = loadConfig(cwd).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
+  try { custom = loadConfig(contextForRoot(cwd)).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
   const entrySrc = checklistEntrySrc(resolvePhaseIdConvention(cwd), false, custom);
   const entryRe = new RegExp(`^[ \\t]*${entrySrc}[^\\r\\n]*`, 'gim');
   const bullets = [...scope.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
@@ -1931,8 +1931,9 @@ function collectSiblingWorktreePhaseNums(
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no
         // resolvable milestone simply contributes nothing.
-        const siblingProject = loadConfig(wt)['project_code'];
-        const siblingVersion = (getMilestoneInfo(contextForRoot(wt)) as { value?: { version?: string } | null }).value?.version ?? '';
+        const siblingCtx = contextForRoot(wt);
+        const siblingProject = loadConfig(siblingCtx)['project_code'];
+        const siblingVersion = (getMilestoneInfo(siblingCtx) as { value?: { version?: string } | null }).value?.version ?? '';
         if (
           typeof siblingProject === 'string'
           && siblingProject.trim() === bracketContext.project
@@ -2168,7 +2169,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
     const usage = phaseLocatorMod.customPhaseNamingUsage(ctx, naming);
     if (usage) error(usage, naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
   }
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
@@ -2285,7 +2286,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   for (const description of descriptions) {
     assertDescriptionPreservesMilestoneScope(cwd, description, 'phase add-batch');
   }
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const convention = resolvePhaseIdConvention(cwd);
   const naming = phaseDirectoryOptions(ctx, undefined, '');
   if (descriptions.includes('--id') && convention !== 'bracket') {
@@ -2748,7 +2749,7 @@ function cmdPhaseInsert(
   }
 
   const slug = generateSlugInternal(description) || '';
-  const insertConfig = loadConfig(cwd);
+  const insertConfig = loadConfig(ctx);
   const convention = resolvePhaseIdConvention(cwd);
   const bracketContext = convention === 'bracket' ? bracketWriteContext(cwd, insertConfig) : null;
 
@@ -5349,7 +5350,7 @@ function cmdPhaseRemove(
   const force = options.force || false;
   const removeConvention = resolvePhaseIdConvention(cwd);
   const removeContext = removeConvention === 'bracket'
-    ? bracketWriteContext(cwd, loadConfig(cwd))
+    ? bracketWriteContext(cwd, loadConfig(ctx))
     : null;
 
   // #4304: canonicalize every bracket argument before
