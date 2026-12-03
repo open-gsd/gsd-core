@@ -33,23 +33,25 @@ import roadmapParserMod = require('./roadmap-parser.cjs');
 const { extractCurrentMilestoneScoped, hasPhaseEntries } = roadmapParserMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
+import type { ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface RoadmapModule {
-  cmdRoadmapGetPhase(cwd: string, phase: string | undefined, raw: boolean): void;
-  cmdRoadmapAnalyze(cwd: string, raw: boolean): void;
-  cmdRoadmapMilestoneScope(cwd: string, raw: boolean): void;
-  cmdRoadmapUpdatePlanProgress(cwd: string, phase: string | undefined, raw: boolean): void;
-  cmdRoadmapAnnotateDependencies(cwd: string, phase: string | undefined, raw: boolean): void;
-  checkPlanRowsAgainstDisk(cwd: string, roadmapContent: string): Array<{ code: string; message: string }>;
+  cmdRoadmapGetPhase(ctx: ProjectContext, phase: string | undefined, raw: boolean): void;
+  cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void;
+  cmdRoadmapMilestoneScope(ctx: ProjectContext, raw: boolean): void;
+  cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phase: string | undefined, raw: boolean): void;
+  cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phase: string | undefined, raw: boolean): void;
+  checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): Array<{ code: string; message: string }>;
 }
 
 interface RouteRoadmapCommandOptions {
   roadmap: RoadmapModule;
   args: string[];
   cwd: string;
+  ctx: ProjectContext;
   raw: boolean;
   error: (message: string) => void;
 }
@@ -144,7 +146,7 @@ function checkW021(content: string): W021Warning[] {
 
 // ─── Router ───────────────────────────────────────────────────────────────────
 
-function routeRoadmapCommand({ roadmap, args, cwd, raw, error }: RouteRoadmapCommandOptions): void {
+function routeRoadmapCommand({ roadmap, args, cwd, ctx, raw, error }: RouteRoadmapCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: ROADMAP_SUBCOMMANDS,
@@ -152,15 +154,15 @@ function routeRoadmapCommand({ roadmap, args, cwd, raw, error }: RouteRoadmapCom
     error,
     unknownMessage: (_subcommand: string, available: string[]) => `Unknown roadmap subcommand. Available: ${available.join(', ')}`,
     handlers: {
-      'get-phase': () => roadmap.cmdRoadmapGetPhase(cwd, args[2], raw),
-      analyze: () => roadmap.cmdRoadmapAnalyze(cwd, raw),
+      'get-phase': () => roadmap.cmdRoadmapGetPhase(ctx, args[2], raw),
+      analyze: () => roadmap.cmdRoadmapAnalyze(ctx, raw),
       // #3262: read-only milestone-window identity probe — the capture/compare
       // signal for the edit-phase workflow's write-time milestone-scope guard.
-      'milestone-scope': () => roadmap.cmdRoadmapMilestoneScope(cwd, raw),
-      'update-plan-progress': () => roadmap.cmdRoadmapUpdatePlanProgress(cwd, args[2], raw),
-      'annotate-dependencies': () => roadmap.cmdRoadmapAnnotateDependencies(cwd, args[2], raw),
+      'milestone-scope': () => roadmap.cmdRoadmapMilestoneScope(ctx, raw),
+      'update-plan-progress': () => roadmap.cmdRoadmapUpdatePlanProgress(ctx, args[2], raw),
+      'annotate-dependencies': () => roadmap.cmdRoadmapAnnotateDependencies(ctx, args[2], raw),
       'validate': () => {
-        const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+        const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
         const warnings: Array<{ code: string; message: string }> = [];
 
         // #2978: structural validation. A verb named "validate" that cannot
@@ -267,7 +269,7 @@ function routeRoadmapCommand({ roadmap, args, cwd, raw, error }: RouteRoadmapCom
 
         // #6270: a plan row with no PLAN file, or a live PLAN file with no row, in a phase that lists its plans.
         try {
-          warnings.push(...roadmap.checkPlanRowsAgainstDisk(cwd, roadmapContent));
+          warnings.push(...roadmap.checkPlanRowsAgainstDisk(ctx, roadmapContent));
         } catch {
           // Best-effort like the scope probe above: a disk read failure must not mask the structural warnings.
         }
@@ -307,8 +309,8 @@ function routeRoadmapCommand({ roadmap, args, cwd, raw, error }: RouteRoadmapCom
           // human guidance emitted at command start for both dry-run and apply.
           process.stderr.write(`${phaseIdCard({ title: 'Bracket phase-ID convention' })}\n`);
         }
-        const plan = roadmapUpgrade.computeMigrationPlan(cwd, { convention });
-        roadmapUpgrade.applyMigration(cwd, plan, { dryRun });
+        const plan = roadmapUpgrade.computeMigrationPlan(ctx, { convention });
+        roadmapUpgrade.applyMigration(ctx, plan, { dryRun });
       },
     },
   });
