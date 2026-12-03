@@ -166,7 +166,7 @@ describe('plan-checker discovers research and summary artifacts (#5178)', {
         });
       }
 
-      test(`${shell}: Step 2 prints the ${label} structure verdict intact (#5178) (control)`, { skip }, (t) => {
+      test(`${shell}: Step 2 prints the ${label} structure verdict intact (#5178)${shell === 'zsh' && label === 'escaped JSON' ? '' : ' (control)'}`, { skip }, (t) => {
         const stdout = runStructureStep(t, shell, 'Step 2: Load All Plans', content, [
           'gsd_run() { "$NODE" "$TOOLS" "$@"; }',
         ]);
