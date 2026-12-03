@@ -1425,6 +1425,9 @@ describe('project-context CLI: workspace and verb', () => {
         ['no worktreeRoot', { projectRoot: '/tmp/x', provenance: {} }],
         ['no projectRoot', { worktreeRoot: '/tmp/x', provenance: {} }],
         ['null provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x', provenance: null }],
+        ['absent provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x' }],
+        ['string provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x', provenance: 'x' }],
+        ['numeric roots', { projectRoot: 1, worktreeRoot: 2, provenance: {} }],
         ['a resolved context', good],
       ];
       const rejects = (fn) => {

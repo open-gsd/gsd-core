@@ -144,10 +144,12 @@ export function _readGitKey(config: Record<string, unknown>, field: string): unk
  * and shape validation, which is all it reproduces (#3648 review Major 3).
  */
 function readEffectiveGitConfig(
-  cwd: string,
+  cwdArg: string,
   deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>,
   ctx?: ProjectContext,
 ): EffectiveGitConfig {
+  // A caller holding the resolved context passes it; its root is then the one root used below.
+  const cwd = ctx ? ctx.projectRoot : cwdArg;
   let config: Record<string, unknown> = {};
 
   if (deps?.readFile && !deps.loadConfig) {

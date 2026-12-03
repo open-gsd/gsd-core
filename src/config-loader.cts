@@ -774,11 +774,11 @@ function _applyFederatedValues(
  * mutating shared CONFIG_DEFAULTS/module constants.
  */
 // Resolve the federated capability config-schema for a project (ADR-1244 D2).
-// A test override (via _setFederatedRegistryForTests) wins; otherwise, when a
-// project cwd is available, compose the installed overlay for THAT project —
+// A test override (via _setFederatedRegistryForTests) wins; otherwise
+// compose the installed overlay for THAT project —
 // LAZILY (never at module load, so a bare require never scans the filesystem and
 // the result is never cached for the wrong cwd) — falling back to the frozen
-// first-party schema when there is no cwd or the loader is unavailable.
+// first-party schema when the loader is unavailable.
 function _federatedConfigSchema(ctx: ProjectContext): Record<string, unknown> | undefined {
   const cwd = ctx.projectRoot;
   if (_capabilityRegistry !== _capabilityRegistryReal) {
