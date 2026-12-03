@@ -2,8 +2,8 @@
  * #5583 — `/gsd-phase --insert` must document and forward `--sibling`
  * (#4569), accept a decimal <after> phase, and say that inserting after a
  * decimal phase nests by default, except under bracket phase ids, which
- * refuse the nested insert and need `--sibling`. The shipped fences run under bash and zsh; one parity table holds the
- * nest rule on every surface (the four docs pages the docs-guard registry maps to this test included).
+ * refuse the nested insert and need `--sibling`. The shipped fences run under bash and zsh. The nest rule on every
+ * surface is held by scripts/lint-insert-nest-rule.cjs.
  */
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
@@ -36,27 +36,7 @@ const FLAG_DESCRIPTIONS = [
 const CLI_FLAG_DESCRIPTIONS = [...FLAG_DESCRIPTIONS, '--ws=1 y'];
 const WF = 'gsd-core/workflows/insert-phase.md';
 
-// Every surface that documents `/gsd-phase --insert` carries the nest rule through this one pattern: after a decimal
-// phase the insert nests, `--sibling` joins the parent level, and bracket phase ids refuse the nested form.
-const NEST_RULE = /bracket[^\n]*decimal phase[^\n]*--sibling/i;
-const SURFACES = [
-  WF,
-  'commands/gsd/phase.md',
-  'skills/gsd-phase/SKILL.md',
-  'pi/package-skills/gsd-phase/SKILL.md',
-  'gsd-core/workflows/help/modes/full.md',
-  'gsd-core/workflows/help/modes/full.compact.md',
-  'docs/COMMANDS.md',
-  'docs/USER-GUIDE.md',
-  'docs/FEATURES.md',
-  'docs/features/phase-management.md',
-];
-
 describe('#5583 insert-phase --sibling', () => {
-  for (const surface of SURFACES) {
-    test(`${surface} states the nest rule`, () => assert.match(read(surface), NEST_RULE));
-  }
-
   // Run the shipped insert fence, capture included, over the typed arguments.
   describe('insert fence argument split', { skip: SKIP }, () => {
     const runFence = (args, shell = 'bash', stub = "gsd_run() { printf '[%s]\\n' \"$@\"; }") => {

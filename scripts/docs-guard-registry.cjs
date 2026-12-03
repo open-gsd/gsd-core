@@ -324,7 +324,6 @@ const DOCS_GUARD_TESTS = {
     'docs/reference/host-integration-capability-matrix.md',
   ],
   'tests/inline-plan-threshold-default.test.cjs': ['docs/CONFIGURATION.md', 'docs/zh-CN/CONFIGURATION.md', 'docs/pt-BR/CONFIGURATION.md'],
-  'tests/insert-phase-sibling-docs.test.cjs': ['docs/COMMANDS.md', 'docs/USER-GUIDE.md', 'docs/FEATURES.md', 'docs/features/phase-management.md'],
   'tests/install.test.cjs': ['docs/reference/agents.md', 'docs/INVENTORY.md', 'docs/INVENTORY-MANIFEST.json'],
   // SOURCE_DIRS includes 'docs' and walks it recursively for every .md file
   // (intel.test.cjs:1223-1228) — a generic tree walk.
@@ -334,6 +333,7 @@ const DOCS_GUARD_TESTS = {
   'tests/kilo-upgrades.test.cjs': ['docs/how-to/connect-gsd-mcp-server.md'],
   'tests/live-config-guard.test.cjs': ['docs/TESTING-SUITES.md'],
   // #5601: localized INVENTORY coverage notes must state no agent counts.
+  'tests/lint-insert-nest-rule.test.cjs': ['docs/COMMANDS.md', 'docs/USER-GUIDE.md', 'docs/FEATURES.md', 'docs/features/phase-management.md'],
   'tests/localized-inventory-agent-counts.test.cjs': [
     'docs/ja-JP/',
     'docs/ko-KR/',
