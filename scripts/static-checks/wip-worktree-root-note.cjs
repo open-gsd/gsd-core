@@ -20,11 +20,11 @@ const KIND = Object.freeze({ NO_EXAMPLE: 'no-example', NO_ROOT_NOTE: 'no-root-no
 
 /** @returns {{kind: string, line: number, message: string}[]} the problems of the `-- .` example lines of `md` (1-based `line`; 0 when no example exists) */
 function wipRootNoteProblems(md) {
-  const hits = splitLines(md).flatMap((l, i) => (/git add -A( --)? \.?.{0,200}git commit .{0,200} -- \./.test(l) ? [{ l, line: i + 1 }] : []));
+  const hits = splitLines(md).flatMap((l, i) => (/git add -A( --)? \.?.{0,200}git commit .{0,200} -- \.(?=\s|$)/.test(l) ? [{ l, line: i + 1 }] : []));
   if (hits.length === 0) return [{ kind: KIND.NO_EXAMPLE, line: 0, message: 'no `git add -A ... git commit ... -- .` example line' }];
   return hits.flatMap(({ l, line }) => [
     ...(l.includes("# from THIS worktree's root") ? [] : [{ kind: KIND.NO_ROOT_NOTE, line, message: `example lacks the worktree-root note: ${l}` }]),
-    ...(l.includes('git add -A -- .') ? [] : [{ kind: KIND.NO_STAGE_ALL, line, message: `example does not stage with \`git add -A -- .\`: ${l}` }]),
+    ...(/git add -A -- \.(?=\s|$)/.test(l) ? [] : [{ kind: KIND.NO_STAGE_ALL, line, message: `example does not stage with \`git add -A -- .\`: ${l}` }]),
   ]);
 }
 

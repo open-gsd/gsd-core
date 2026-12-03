@@ -3600,16 +3600,19 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(wipRootNoteProblems(ok.replace("  # from THIS worktree's root", '')).length, 1);
     assert.equal(wipRootNoteProblems(ok.replace('git add -A -- .', 'git add -A .')).length, 1);
     assert.equal(wipRootNoteProblems('nothing here').length, 1);
+    // A scoped `.planning` pathspec is no `-- .` example.
+    assert.equal(wipRootNoteProblems('git add -A -- .planning && git commit -m x -- .planning/STATE.md')[0].kind, KIND.NO_EXAMPLE);
   });
   test('the WIP example windows hold at limit-1, limit and limit+1', () => {
-    const problems = (n, m) => wipRootNoteProblems(`git add -A -- .${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .`);
-    for (const [n, m] of [[199, 0], [200, 0], [0, 199], [0, 200]]) assert.equal(problems(n, m)[0].kind, KIND.NO_ROOT_NOTE, `${n}/${m} filler chars are matched`);
-    for (const [n, m] of [[201, 0], [0, 201]]) assert.equal(problems(n, m)[0].kind, KIND.NO_EXAMPLE, `${n}/${m} filler chars escape the window`);
+    // The space after `.` is part of the first window, so it holds n + 1 characters.
+    const problems = (n, m) => wipRootNoteProblems(`git add -A -- . ${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .`);
+    for (const [n, m] of [[198, 0], [199, 0], [0, 199], [0, 200]]) assert.equal(problems(n, m)[0].kind, KIND.NO_ROOT_NOTE, `${n}/${m} filler chars are matched`);
+    for (const [n, m] of [[200, 0], [0, 201]]) assert.equal(problems(n, m)[0].kind, KIND.NO_EXAMPLE, `${n}/${m} filler chars escape the window`);
   });
   test('property: any filler inside both windows keeps the example matched, and only the root note decides the verdict', () => {
-    const filler = fc.integer({ min: 0, max: 200 });
+    const filler = fc.integer({ min: 0, max: 199 });
     fc.assert(fc.property(filler, filler, fc.boolean(), (n, m, note) => {
-      const line = `git add -A -- .${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .${note ? " # from THIS worktree's root" : ''}`;
+      const line = `git add -A -- . ${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .${note ? " # from THIS worktree's root" : ''}`;
       assert.deepStrictEqual(wipRootNoteProblems(line).map((p) => p.kind), note ? [] : [KIND.NO_ROOT_NOTE]);
     }), { seed: 5211, numRuns: 100 });
   });
