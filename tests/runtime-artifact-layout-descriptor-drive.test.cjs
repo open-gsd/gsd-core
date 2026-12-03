@@ -542,16 +542,23 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
   for (const converter of [null, 'convertClaudeAgentToCursorAgent']) {
     test(`entry excludeSuffixes and the host flag both apply (converter: ${converter})`, (t) => {
       const planted = 'gsd-planner.extra.md';
+      // The probe proves the planted source is the one staged, so the
+      // exclusion assertion below cannot pass vacuously.
+      const probe = 'gsd-probe.md';
       const staged = stageAgents(
         t,
         'futurecli',
         agentsEntry({ converter, excludeSuffixes: ['.extra.md'] }),
         { skipCompactAgents: true },
-        { [planted]: 'gsd-planner.md' },
+        { [planted]: 'gsd-planner.md', [probe]: 'gsd-planner.md' },
       );
       assert.ok(!staged.includes(planted), `the entry's own suffix must exclude ${planted}`);
       assert.deepStrictEqual(staged.filter(isCompact), [], 'the host flag must exclude every compact variant');
-      assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
+      assert.deepStrictEqual(
+        staged.filter(isCanonical).sort(),
+        [...sourceCanonical, probe].sort(),
+        'every canonical agent, and the planted probe, still stages',
+      );
     });
   }
 });
