@@ -2331,6 +2331,18 @@ describe('#6641 — pytest JUnit harness errors are never a RED target', () => {
     assert.equal(result.evidence.matched_test, 'test_red_teardown#test_target');
   });
 
+  test('a pytest before 6.0 setup or teardown <error> ("test setup failure" / "test teardown failure") is fixture_or_load_failure', () => {
+    // Hand-written from pytest 5.4.3's junitxml.py `append_error`; no real capture (fixtures README).
+    for (const message of ['test setup failure', 'test teardown failure']) {
+      const output = '<testsuite tests="1"><testcase classname="test_old" name="test_target">'
+        + `<error message="${message}">fixture traceback</error></testcase></testsuite>`;
+      const result = classifyRedEvidence({ command: 'python -m pytest --junitxml=r.xml', exitCode: 1, output, targetTest: 'test_target' });
+      assert.equal(result.verdict, 'INVALID_RED', message);
+      assert.equal(result.reason, 'fixture_or_load_failure', message);
+      assert.equal(result.evidence.matched_test, null, message);
+    }
+  });
+
   test('parser: only pytest harness <error> entries become load failures; other <error> entries stay failed tests', () => {
     const setup = parseTestReport(fs.readFileSync(path.join(FIXTURES, 'pytest-setup-error.xml'), 'utf8'));
     assert.equal(setup.valid, true);

@@ -105,10 +105,13 @@ properties are captured data, not matching criteria.
   so pytest writes two `<testcase>` entries for it); `tests/test_widget.py`
   (`TestWidget.test_x` and the parametrized `test_param[a-1]` both assert
   `1 == 2`; classnames `tests.test_widget.TestWidget` and `tests.test_widget`).
-  Minimum pytest: 6.0.0. The `<error>` messages the parser keys on come from
-  `_pytest/junitxml.py`: `collection failure` (`append_collect_error`,
-  unchanged since 2010) and `failed on setup|teardown with "<cause>"`
-  (`append_error`, since pytest 6.0.0, pytest-dev/pytest#7385). Before 6.0.0
-  those two read `test setup failure` and `test teardown failure`; such a
-  report's harness `<error>` stays a plain failed test, so record RED with
-  pytest 6.0 or later.
+  Both message shapes are recognised. The `<error>` messages the parser keys on
+  come from `_pytest/junitxml.py`: `collection failure` (`append_collect_error`,
+  unchanged since 2010) and, from `append_error`, `failed on setup|teardown with
+  "<cause>"` (pytest 6.0.0 and later, pytest-dev/pytest#7385) or `test setup
+  failure` / `test teardown failure` (before 6.0.0). Only the 9.2.0 shapes have
+  a captured fixture; the pre-6.0 XML in the tests is hand-written from pytest
+  5.4.3's `junitxml.py`, not captured. pytest's third harness shape,
+  `<error message="internal error">` on `classname="pytest" name="internal"`, is
+  left a plain failed test: it can only be a RED target if the executor names
+  the target `internal`, so nothing real is exposed.

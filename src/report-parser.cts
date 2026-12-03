@@ -38,9 +38,10 @@ const TEST_FILE_NAME = /\.[cm]?[jt]sx?$/;
 /**
  * pytest's JUnit writer (`_pytest/junitxml.py`) reports a test-body failure as <failure>, but a
  * collection crash (`append_collect_error`) and a fixture that failed in setup or teardown
- * (`append_error`) as <error> with these fixed messages. Such an entry asserted nothing (#6641).
+ * (`append_error`) as <error> with these fixed messages: `failed on setup|teardown with "…"` since pytest
+ * 6.0, `test setup|teardown failure` before it. Such an entry asserted nothing (#6641).
  */
-const PYTEST_HARNESS_ERROR = /^(?:collection failure$|failed on (?:setup|teardown) with ")/;
+const PYTEST_HARNESS_ERROR = /^(?:collection failure$|test (?:setup|teardown) failure$|failed on (?:setup|teardown) with ")/;
 /** jest-junit's classNameTemplate for a suite that produced no results (utils/buildJsonResults.js). */
 const JEST_SUITE_FAILED_TO_RUN = 'Test suite failed to run';
 

@@ -363,6 +363,8 @@ const unquotedFreeText = fc.string({ unit: fc.constantFrom('a', 'Z', '7', ' ', '
 const pytestPhase = fc.constantFrom('setup', 'teardown');
 const pytestHarnessMessage = fc.oneof(
   fc.constant('collection failure'),
+  // pytest before 6.0 wrote these two (hand-written shapes, see the fixtures README)
+  fc.constantFrom('test setup failure', 'test teardown failure'),
   fc.tuple(pytestPhase, pytestFreeText).map(([phase, text]) => `failed on ${phase} with "${text}"`),
 );
 // Any other <error> message (or none at all) is the Surefire/Failsafe shape: a plain failed test.
@@ -370,7 +372,9 @@ const otherErrorMessage = fc.oneof(
   pytestFreeText,
   fc.constantFrom('collection failure.', ' collection failure', 'Collection failure', 'collection failures',
     'collection failure\n', 'collection failure ', 'failed on call with "x"', 'failed on setup', 'failed on teardown',
-    'failed on setup with x', 'failed on teardown with', 'failed on teardown with ', ' failed on setup with "x"', 'boom', ''),
+    'failed on setup with x', 'failed on teardown with', 'failed on teardown with ', ' failed on setup with "x"', 'boom', '',
+    'test setup failures', 'test teardown failures', 'test setup failure\n', 'test teardown failure ', 'test setup',
+    'test teardown', ' test setup failure', 'Test setup failure', 'test call failure'),
   // the phase without ' with "', or with an unquoted cause
   fc.tuple(pytestPhase, unquotedFreeText).map(([phase, text]) => `failed on ${phase} with ${text}`),
   pytestPhase.map(phase => `failed on ${phase}`),
