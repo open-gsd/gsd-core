@@ -59,6 +59,8 @@ const bareCommandName = (t) => {
     if (t.value[i] === '$' && t.value[i + 1] === '(' && mask[i] === '0' && mask[i + 1] === '0') {
       return t.value.slice(i + 2);
     }
+    // A backtick opens a command substitution the same way `$(` does.
+    if (t.value[i + 1] === '`' && mask[i + 1] === '0') return t.value.slice(i + 2);
   }
   let j = 0;
   while (j < t.value.length && t.value[j] === '(' && mask[j] === '0') j += 1;
@@ -158,11 +160,29 @@ const tokenize = (str) => {
       const bareDigitRun = /^[0-9]+$/.test(cur) && /^0+$/.test(curMask);
       if (started && bareDigitRun) { cur = ''; curMask = ''; started = false; } else { flush(i); }
       let j = i + 1;
-      if (str[j] === ch) j += 1;                                   // >> / <<
-      if (str[j] === '&') j += 1;                                  // >& (2>&1)
-      while (j < str.length && /[ \t]/.test(str[j])) j += 1;       // gap before target
-      while (j < str.length && !/[\s;|&<>]/.test(str[j])) j += 1;  // the target word
-      tokens.push({ value: str.slice(i, j), start: i, end: j, redir: true });
+      let here;
+      if (str.startsWith('<<<', i)) {
+        // A here-string feeds its word, quotes removed, to the command's stdin: `bash <<< "git commit"` runs it.
+        j = i + 3;
+        while (j < str.length && /[ \t]/.test(str[j])) j += 1;
+        here = '';
+        let q = null;
+        for (; j < str.length; j += 1) {
+          const c = str[j];
+          if (q) {
+            if (c === q) q = null; else if (c === '\\' && q === '"' && j + 1 < str.length) { j += 1; here += str[j]; } else here += c;
+          } else if (c === '"' || c === "'") q = c;
+          else if (c === '\\' && j + 1 < str.length) { j += 1; here += str[j]; }
+          else if (/[\s;|&<>]/.test(c)) break;
+          else here += c;
+        }
+      } else {
+        if (str[j] === ch) j += 1;                                   // >> / <<
+        if (str[j] === '&') j += 1;                                  // >& (2>&1)
+        while (j < str.length && /[ \t]/.test(str[j])) j += 1;       // gap before target
+        while (j < str.length && !/[\s;|&<>]/.test(str[j])) j += 1;  // the target word
+      }
+      tokens.push({ value: str.slice(i, j), start: i, end: j, redir: true, here });
       i = j - 1;
       continue;
     }
@@ -333,6 +353,7 @@ const shellDashCPayloads = (str) => {
       const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]*c$/.test(t.value));
       const payload = ci !== -1 ? group.slice(ci + 1).find((t) => !t.redir) : undefined;
       if (payload) payloads.push(payload.value);
+      for (const t of group) if (t.here !== undefined) payloads.push(t.here);
     }
     group = [];
   };
@@ -368,7 +389,10 @@ const gitSubcommandIdx = (toks, gi) => {
   }
   return -1;
 };
-const isWholeTree = (a) => /^(?::\((?:top|literal|glob|icase)[^)]*\)|:\/)?(?:\.\.?(?:\/+\.\.?)*\/*|\/?)(?:\*+(?:\/+\*+)*)?$/.test(a);
+// `:(literal)*` names a file called `*`, not the tree.
+const isWholeTree = (a) => !/^:\([^)]*\bliteral\b[^)]*\)\*/.test(a) && /^(?::\((?:top|literal|glob|icase)[^)]*\)|:\/)?(?:\.\.?(?:\/+\.\.?)*\/*|\/?)(?:\*+(?:\/+\*+)*)?$/.test(a);
+// A pathspec made only of expansion words (`$A`, `${A}`, `$(cmd)`, a backtick command), none quoted and none carrying a literal part: each may expand to nothing, so the commit can take the whole index.
+const ONLY_EXPANSIONS_RE = /^(?:\s*(?:\$\{[^}]*\}|\$[A-Za-z_]\w*|\$\([^)]*\)|`[^`]*`))+\s*$/;
 // Exclude magic in either spelling: the short run `:!`, `:^`, `:/!` and the long list `:(top,exclude)`, `:(exclude,glob)`.
 const isExcludeMagic = (a) => /^:(?:\([^)]*\bexclude\b[^)]*\)|\/*[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
@@ -376,14 +400,17 @@ const isExcludeMagic = (a) => /^:(?:\([^)]*\bexclude\b[^)]*\)|\/*[!^])/.test(a);
 const unscopedGitCommits = (raw, inline = false) => {
   const out = [];
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
-  const { text, declared } = commentWalk(raw);
+  const { text, declared } = commentWalk(raw.replace(/\r\n/g, '\n'));
   const toks = tokenize(text);
+  // Names assigned the git binary (`G=git`): `$G commit` runs git.
+  const gitVars = new Set(toks.map((t) => /^([A-Za-z_]\w*)=(?:.*\/)?git$/.exec(t.value)?.[1]).filter(Boolean));
+  const isGitWord = (t) => isGit(t) || gitVars.has(/^\$\{?(\w+)\}?$/.exec(t.value)?.[1]);
   const lineOf = (pos) => text.slice(0, pos).split('\n').length - 1;
   const isDeclaredSpan = (a, b) => { for (let n = lineOf(a); n <= lineOf(b); n += 1) if (declared.has(n)) return true; return false; };
   let skipTo = -1;
   for (let i = 0; i < toks.length; i += 1) {
     if (i <= skipTo || toks[i].op || toks[i].redir) continue;
-    if (!isGit(toks[i])) {
+    if (!isGitWord(toks[i])) {
       // The command word: after the last operator or newline before token i, past the prefixes `shellDashCPayloads` skips (`then`, `do`, `FOO=1`, redirections) and `{`.
       let k = i - 1;
       while (k >= 0 && !toks[k].op && !newlineBetween(text, toks[k].end, toks[k + 1].start)) k -= 1;
@@ -405,10 +432,8 @@ const unscopedGitCommits = (raw, inline = false) => {
     }
     const dd = argv.indexOf('--');
     const spec = dd === -1 ? [] : argv.slice(dd + 1).filter((a) => !isExcludeMagic(a));
-    // An unquoted `$`-word may split to nothing, so a pathspec made only of those can commit the whole index.
-    const unquotedVar = (t) => t.value[0] === '$' && t.qmask[0] === '0';
-    const onlyUnquotedVars = dd !== -1 && dd < argv.length - 1 && argvTok.slice(dd + 1).every(unquotedVar);
-    const wholeTree = dd !== -1 && dd < argv.length - 1 && (spec.length === 0 || spec.some(isWholeTree) || onlyUnquotedVars);
+    const onlyExpansions = dd !== -1 && dd < argv.length - 1 && ONLY_EXPANSIONS_RE.test(text.slice(argvTok[dd].end, prev.end));
+    const wholeTree = dd !== -1 && dd < argv.length - 1 && (spec.length === 0 || spec.some(isWholeTree) || onlyExpansions);
     // -i/--include, also bundled as in -qi, commits the whole index plus the named paths.
     // A word after -m, -F, -C, -c or -t is that option's value (a message may start with `- `), not an option.
     const include = argv.slice(0, dd === -1 ? argv.length : dd).some((a, n, all) => !/^-[mFCct]$/.test(all[n - 1] ?? '') && ((a.length > 4 && '--include'.startsWith(a)) || /^-[^-mFcCtuS]*i/.test(a)));
