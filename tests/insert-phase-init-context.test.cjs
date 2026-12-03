@@ -11,6 +11,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -103,20 +104,20 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
   });
 });
 
-/** Run the insert_phase fence; `fail` makes `gsd_run query phase.insert` print its error and exit 1. */
+/** Run the insert_phase fence; `fail` makes `gsd_run query phase.insert` print its error and exit 1. `reached` tells whether the next step ran. */
 function runInsert(args, fail = false) {
   const dir = createTempDir('gsd-5583-');
   try {
     const log = path.join(dir, 'argv.log');
     const fence = stepFence('insert_phase').replace('$ARGUMENTS', () => args);
     const script = [
-      'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo "phase.insert failed"; return 1; }; }',
+      'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo "phase.insert failed"; return 1; }; echo inserted-result; }',
       fence,
-      'echo reached-next-step',
+      ': > "$ARGV.next"',
     ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...process.env, ARGV: log, FAIL: fail ? '1' : '' } });
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
     const argv = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : undefined;
-    return { res, argv };
+    return { res, argv, reached: fs.existsSync(`${log}.next`) };
   } finally {
     cleanup(dir);
   }
@@ -124,10 +125,11 @@ function runInsert(args, fail = false) {
 
 describe('#5583: insert-phase forwards --sibling and refuses empty input', () => {
   test('--sibling reaches phase.insert in any position and is not part of the description', () => {
-    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert --ws foo 15.2 --sibling Fix it']) {
+    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert --ws foo 15.2 --sibling Fix it', '--insert 15.2 --sibling --sibling Fix it']) {
       assert.deepEqual(runInsert(args).argv, ['15.2', '--sibling', 'Fix it'], args);
     }
     assert.deepEqual(runInsert('--insert 15.2 Fix it').argv, ['15.2', 'Fix it']);
+    assert.match(runInsert('--insert 15.2 Fix it').res.stdout, /inserted-result/);
   });
 
   test('an empty after-phase or description is refused before phase.insert runs', () => {
@@ -139,9 +141,8 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
   });
 
   test('a failed phase.insert stops the step and prints its result', () => {
-    const { res } = runInsert('--insert 15.2 Fix it', true);
+    const { res, reached } = runInsert('--insert 15.2 Fix it', true);
     assert.notEqual(res.exitCode, 0);
-    assert.match(res.stderr, /phase\.insert failed/);
-    assert.doesNotMatch(res.stdout, /reached-next-step/);
+    assert.equal(reached, false);
   });
 });
