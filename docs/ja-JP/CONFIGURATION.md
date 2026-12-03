@@ -141,7 +141,7 @@ GSD はプロジェクト設定を `.planning/config.json` に保存します。
 2. `.planning/` を `.gitignore` に追加
 3. 既にトラッキング済みの場合（他のパスがステージされていると中止します）:
    ```bash
-   if git diff --cached --quiet --ignore-submodules=none --no-relative -- ':!.planning'; then
+   if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then
      git rm -r --cached .planning/ &&
      git commit -m "chore: stop tracking planning docs"
    else

@@ -36,7 +36,7 @@ Because GSD's default is `commit_docs: true`, most existing projects already hav
 in history, which makes this the common case rather than an edge case.
 
 ```bash
-if git diff --cached --quiet --ignore-submodules=none --no-relative -- ':!.planning'; then
+if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then
   git rm -r --cached .planning/ &&
   git commit -m "chore: stop tracking planning docs"
 else
