@@ -187,9 +187,10 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
    * environment by a caller: the fence must assign it, not read it from the caller. `links` maps a
    * path under `.planning/` to the directory it is a symlink to, also relative to `.planning/`. `rewrite`
    * ({ pick, as }) passes the real CLI's answer for one `--pick` field through a REWRITES entry.
+   * `failingSearch` makes every per-directory `find ... -name` report its hits and then exit 1.
    * Every run seeds a regression-files list first; the result's `stale` says whether it survived.
    */
-  function runGate({ dirs, phase, args = phase, inScope = phase, project = '', subdir = '', strict = false, substitute = true, links = {}, rewrite = null }) {
+  function runGate({ dirs, phase, args = phase, inScope = phase, project = '', subdir = '', strict = false, substitute = true, links = {}, rewrite = null, failingSearch = false }) {
     const proj = createTempGitProject('gsd-6813-');
     try {
       for (const rel of dirs) {
@@ -218,6 +219,7 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
       const script = [
         strict ? 'set -eu' : '',
         run,
+        failingSearch ? 'find() { command find "$@" || return; case " $* " in *" -name "*) return 1;; esac; }' : '',
         discoveryFence(phase, args, substitute),
         `printf '%s\\n' ${MARK} "$PRIOR_VERIFICATIONS"`,
       ].join('\n');
@@ -311,6 +313,8 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
   });
 
   // `exit` null: the planning-root guard is a `${PLANNING_ROOT:?}` expansion, whose status is the shell's own.
+  // That guard predates #6813, but on next it ran before the regression-files reset, so the `stale` check is
+  // what the blank-planning-root row adds.
   for (const [label, rewrite, exit] of [
     ['a blank planning root', { pick: 'generated_from.planning_root', as: 'blank' }, null],
     ['a blank phase directory', { pick: 'directory', as: 'blank' }, 1],
@@ -318,13 +322,33 @@ describe('#6813: the regression gate excludes exactly the current phase\'s direc
     ['a project root that does not exist', { pick: 'generated_from.cwd', as: 'missing' }, 1],
   ]) {
     test(`${label} from gsd-tools stops the fence before any file list is reported`, () => {
-      const { res, kept } = runGate({ dirs: PADDED, phase: '10', rewrite });
+      const { res, kept, stale } = runGate({ dirs: PADDED, phase: '10', rewrite });
       const why = 'a lookup that cannot place the current phase must fail the fence';
       if (exit === null) assert.ok(res.outcome === OUTCOME.EXITED && res.exitCode !== 0, `${why}; got ${formatSeamResult(res)}`);
       else assertSeamExit(assert, res, exit, why);
       assert.equal(kept, null, 'no file list may be reported when the current phase cannot be placed');
+      assert.equal(stale, false, 'a regression-files list from an earlier run must not survive a failed lookup');
     });
   }
+
+  test('under set -eu, a failed search of the last listed phase does not decide the fence\'s status', () => {
+    // The current phase is archived, so every active entry is searched and the last iteration is always a
+    // failing search: without the guard its status would become the fence's.
+    const dirs = ['milestones/v1.0-phases/03-old', 'phases/04-next', 'phases/05-ui'];
+    const { res, kept } = runGate({ dirs, phase: '3', strict: true, failingSearch: true });
+    assertSeamExit(assert, res, 0, 'only the lookups may fail the discovery fence');
+    assert.deepEqual(kept, ['04-next/04-VERIFICATION.md', '05-ui/05-VERIFICATION.md']);
+  });
+
+  // next's single recursive find never split names, so this row holds there; it pins the NUL-separated walk.
+  test('a newline in a prior phase\'s directory name does not drop that phase (control)', {
+    skip: process.platform === 'win32' ? 'Windows file names cannot hold a newline' : false,
+  }, () => {
+    const { res } = runGate({ dirs: ['phases/06-prior', 'phases/07-current', 'phases/08-a\nb'], phase: '07' });
+    assertSeamExit(assert, res, 0, 'the discovery fence must succeed');
+    assert.ok(res.stdout.includes('/phases/08-a\nb/08-VERIFICATION.md'), `the newline-named phase must be searched; got ${formatSeamResult(res)}`);
+    assert.ok(!res.stdout.includes('07-current/'), 'the current phase must still be excluded');
+  });
 
   test('property: every phase but the current one is kept, whatever digits the numbers and slugs share', () => {
     // Padded integer tokens from a small range share digits (03, 13, 30), and decimal children (03.1,
