@@ -207,10 +207,13 @@ Move phase-tagged entries older than the last K phases out of `.planning/STATE.m
 node gsd-tools.cjs state prune [--keep-recent K] [--dry-run]
 ```
 
-`K` is a whole number written in digits, default 3. `0` keeps no recent phase: everything tagged up to the current
-phase is archived. A missing, empty, repeated, negative, fractional or non-numeric value is refused with a usage
-error (reason `usage`) before anything is read or written. A cutoff of 0 or less returns
-`{ "pruned": false, "reason": ... }`; `--dry-run` reports what would move and writes nothing.
+`K` is a whole number written in ASCII digits, default 3, at most 9007199254740991; leading zeros are allowed (`007`
+is 7). `0` keeps no recent phase: everything tagged up to the current phase is archived. A missing, empty, repeated,
+negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-ASCII-digit or larger value is refused
+with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
+is an unknown flag: pass the value as a separate argument. The error echoes the refused value up to 64 characters,
+then `…` and its length. A cutoff of 0 or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports
+what would move and writes nothing.
 
 ### State Snapshot
 
