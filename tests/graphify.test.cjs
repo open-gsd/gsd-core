@@ -42,6 +42,7 @@ const {
   writeGraphJson,
   SAMPLE_GRAPH,
 } = require('./helpers/graphify.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Shared fixture: surfaced-config-dir ─────────────────────────────────────
 //
@@ -152,7 +153,7 @@ describe('status', () => {
     test('graphifyStatus gate outcome matches isCapabilityActive (regression — Phase 3)', () => {
       // No graphify.enabled in config: isCapabilityActive resolves from install+surface.
       const capabilityActive = isCapabilityActive('graphify', tmpDir);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       if (capabilityActive) {
         // Surface+install active → command must proceed (not disabled).
         assert.ok(
@@ -176,7 +177,7 @@ describe('status', () => {
         JSON.stringify({ graphify: { enabled: false } }),
         'utf8'
       );
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.disabled, true,
         'graphifyStatus must return disabled when graphify.enabled=false');
     });
@@ -189,7 +190,7 @@ describe('status', () => {
       // On a machine without graphify surfaced, isCapabilityActive=false even with
       // config-enabled — this is the correct new behavior.
       if (capabilityActive) {
-        const result = graphifyStatus(tmpDir);
+        const result = graphifyStatus(stubProjectContext(tmpDir));
         assert.ok(!result.disabled,
           'graphifyStatus must not return disabled when graphify is fully active');
       }
@@ -302,7 +303,7 @@ describe('status', () => {
       test('graphifyStatus returns disabled when installed + NOT surfaced + config-enabled=true (TEST-03-HERMETIC)', () => {
         // Old isGraphifyEnabled(planningDir) → true (graphify.enabled=true in config) → NOT disabled (BUG).
         // New isCapabilityActive('graphify', cwd) → false (not surfaced) → disabled (CORRECT).
-        const result = graphifyStatus(tmpProjectDir);
+        const result = graphifyStatus(stubProjectContext(tmpProjectDir));
         assert.strictEqual(
           result.disabled,
           true,
@@ -339,7 +340,7 @@ describe('status', () => {
           'isCapabilityActive must return true when graphify is installed, surfaced, and config-enabled=true',
         );
 
-        const result = graphifyStatus(tmpProjectDir);
+        const result = graphifyStatus(stubProjectContext(tmpProjectDir));
         assert.strictEqual(
           result.disabled,
           undefined,
@@ -389,14 +390,14 @@ describe('status', () => {
 
     // STAT-01: returns disabled response when not enabled
     test('returns disabled response when not enabled', () => {
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.disabled, true);
     });
 
     // STAT-02: returns exists:false when no graph.json
     test('returns exists:false when no graph.json (STAT-02)', () => {
       enableGraphify(planningDir);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, false);
       assert.ok(result.message.includes('No graph built yet'));
     });
@@ -405,7 +406,7 @@ describe('status', () => {
     test('returns status with counts when graph exists (STAT-01)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.strictEqual(result.node_count, 5);
       assert.strictEqual(result.edge_count, 5);
@@ -422,7 +423,7 @@ describe('status', () => {
         hyperedges: [{ id: 'h1', nodes: ['n1', 'n2', 'n3'], label: 'auth_flow' }],
       };
       writeGraphJson(planningDir, graphWithHyperedges);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.hyperedge_count, 1);
     });
 
@@ -435,7 +436,7 @@ describe('status', () => {
         hyperedges: [],
       };
       writeGraphJson(planningDir, graphWithLinks);
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.edge_count, 5, 'edge_count must equal links array length');
     });
   });
