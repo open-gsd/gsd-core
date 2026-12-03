@@ -525,6 +525,16 @@ const GIT_PIPELINE_RE = /\bgit\s+[a-z][^\n|]*\|(?!\|)/;
  * after `&&` or `||` counts like any other.
  */
 function hasPipedGate(automated: string): boolean {
+  // Shapes the split reads as text include:
+  //   - a leading `if`, `then`, `while` or `do` stays in the first stage
+  //     (`if grep -v '^#' f | grep -q x; then :; fi` warns);
+  //   - a `time`, `sudo`, `nice` or `timeout N` before the last stage's
+  //     program is read as the program, and so is the `-i` of `env -i`
+  //     (`npm test | sudo tail -5` is quiet);
+  //   - `echo "$x" | grep -q y` and `printf … | grep -q y` warn (the allow
+  //     marker exits them);
+  //   - a pipeline inside `$( … )`, backticks or a quoted `sh -c '…'` body
+  //     is not judged (`out=$(pytest -x | tail -5)` is quiet).
   const commands: { text: string; nest: ShellNest }[] = [];
   let pending = '';
   for (const raw of automated.split('\n')) {
