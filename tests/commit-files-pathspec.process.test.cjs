@@ -236,10 +236,23 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       git('add', '-A'); git('commit', '-q', '-m', 'seed');
       if (foreign) { fs.writeFileSync(path.join(dir, 'stray'), 'x'); git('add', 'stray'); }
       const r = runFence(dir, fence);
-      assert.equal(r.exitCode, 0, r.stderr);
+      assert.equal(r.exitCode, foreign ? 1 : 0, r.stderr);
       assert.equal(Number(git('rev-list', '--count', 'HEAD')), foreign ? 2 : 3);
       assert.equal(git('ls-files', '.planning').trim() === '', !foreign);
     }
+  });
+  test('stop-tracking recipe (scratch repo): from a subdirectory under diff.relative a staged file outside it refuses it', (t) => {
+    const fence = bashFenceAfter('gsd-core/references/planning-config.md', '**Existing tracked files:**').join('\n');
+    const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489r-');
+    for (const d of ['app/.planning', 'other']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+    for (const f of ['app/.planning/STATE.md', 'other/o']) fs.writeFileSync(path.join(dir, f), 's');
+    git('add', '-A'); git('commit', '-q', '-m', 'seed');
+    git('config', 'diff.relative', 'true');
+    fs.writeFileSync(path.join(dir, 'other', 'o'), 'o2'); git('add', 'other/o');
+    const r = runFence(dir, fence, path.join(dir, 'app'));
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.equal(Number(git('rev-list', '--count', 'HEAD')), 2);
+    assert.equal(git('diff', '--cached', '--name-only').trim(), 'other/o');
   });
 
   test('executor step-4 single-repo commit (scratch repo): foreign staged file stays staged', (t) => {
