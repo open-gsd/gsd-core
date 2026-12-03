@@ -23,7 +23,6 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const yaml = require('js-yaml');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const CONFIG_PATH = path.join(REPO_ROOT, 'stryker.config.mjs');
@@ -73,40 +72,40 @@ async function loadConfig(env) {
 
 describe('stryker.config.mjs: tap runner contract (#3915)', () => {
   test("testRunner === 'tap'", async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.strictEqual(config.testRunner, 'tap');
   });
 
   test("coverageAnalysis === 'perTest'", async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.strictEqual(config.coverageAnalysis, 'perTest');
   });
 
   test("coverageAnalysis !== 'off' (the literal condition #3915 requires to stop being true)", async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.notStrictEqual(config.coverageAnalysis, 'off');
   });
 
   test('no own-property commandRunner (the command runner is gone)', async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.ok(!Object.prototype.hasOwnProperty.call(config, 'commandRunner'));
   });
 
   test('tap.forceBail === false', async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.strictEqual(config.tap.forceBail, false);
   });
 
   test('no own-property buildCommand, and tap has no own-property nodeArgs (no rebuild step reintroduced, ADR-457)', async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.ok(!Object.prototype.hasOwnProperty.call(config, 'buildCommand'));
     assert.ok(!Object.prototype.hasOwnProperty.call(config.tap, 'nodeArgs'));
   });
 
   test('MUTATION_TEST_FILES set → tap.testFiles deep-equals the parsed entries', async () => {
-    const config = await loadConfig(stubProjectContext({
+    const config = await loadConfig({
       MUTATION_TEST_FILES: 'tests/frontmatter.unit.test.cjs tests/unusable-input.test.cjs',
-    }));
+    });
     assert.deepStrictEqual(config.tap.testFiles, [
       'tests/frontmatter.unit.test.cjs',
       'tests/unusable-input.test.cjs',
@@ -114,16 +113,16 @@ describe('stryker.config.mjs: tap runner contract (#3915)', () => {
   });
 
   test('MUTATION_BREAK set → thresholds.break reflects it unchanged (re-proved after the runner swap)', async () => {
-    const config = await loadConfig(stubProjectContext({ MUTATION_BREAK: '72' }));
+    const config = await loadConfig({ MUTATION_BREAK: '72' });
     assert.strictEqual(config.thresholds.break, 72);
   });
 
   test('MUTATION_TEST_FILES set but empty → fail-closed survives all the way to config load', async () => {
-    await assert.rejects(() => loadConfig(stubProjectContext({ MUTATION_TEST_FILES: '' })));
+    await assert.rejects(() => loadConfig({ MUTATION_TEST_FILES: '' }));
   });
 
   test('mutate scope unchanged by the runner swap', async () => {
-    const config = await loadConfig(stubProjectContext({}));
+    const config = await loadConfig({});
     assert.ok(Array.isArray(config.mutate));
     assert.ok(config.mutate.includes('gsd-core/bin/lib/**/*.cjs'));
     assert.ok(
@@ -184,7 +183,7 @@ describe('mutation.yml <-> stryker.config.mjs: injected env parity (#3915)', () 
     const discoveredKey = Object.keys(runStrykerStep.env).find((k) => k.startsWith('MUTATION_TEST_'));
     assert.ok(discoveredKey, 'no MUTATION_TEST_* key found in the Run Stryker step env');
 
-    const config = await loadConfig(stubProjectContext({ [discoveredKey]: 'tests/frontmatter.unit.test.cjs' }));
+    const config = await loadConfig({ [discoveredKey]: 'tests/frontmatter.unit.test.cjs' });
     assert.deepStrictEqual(config.tap.testFiles, ['tests/frontmatter.unit.test.cjs']);
   });
 });

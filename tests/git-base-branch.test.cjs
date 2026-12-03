@@ -616,8 +616,8 @@ function writeProtectedBranchWarningScript(prefix, bash) {
 }
 
 describe('#3552: configured protected branches', () => {
-  const configuredLoad = (requestedCwd) => {
-    assert.strictEqual(requestedCwd, '/repo');
+  const configuredLoad = (requestedCtx) => {
+    assert.strictEqual(requestedCtx.projectRoot, require('node:path').resolve('/repo'));
     return {
       base_branch: 'main',
       protected_branches: ['develop', 'next', 'develop'],
