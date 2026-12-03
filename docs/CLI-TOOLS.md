@@ -211,8 +211,9 @@ node gsd-tools.cjs state prune [--keep-recent K] [--dry-run]
 is 7). `0` keeps no recent phase: everything tagged up to the current phase is archived. A missing, empty, repeated,
 negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-ASCII-digit or larger value is refused
 with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
-is an unknown flag: pass the value as a separate argument. The error echoes the refused value up to 64 characters,
-then `…` and its length. A cutoff of 0 or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports
+is an unknown flag: pass the value as a separate argument. The exception is `-h` or `--help` in the value's place:
+those are the global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value
+up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0 or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports
 what would move and writes nothing.
 
 ### State Snapshot
