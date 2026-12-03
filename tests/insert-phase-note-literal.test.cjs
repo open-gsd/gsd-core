@@ -139,4 +139,14 @@ describe('#5583: the roadmap-evolution note leaves --sibling out', () => {
       assert.equal(noteOf(runStateFences(args).calls), 'Fix it', args);
     }
   });
+
+  test('property: --sibling at any positions leaves the other words as the note (the oracle of the insert fence test)', () => {
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom('--sibling', 'alpha', 'Beta', 'x1'), { minLength: 1, maxLength: 6 }).filter((w) => w.some((x) => x !== '--sibling')),
+      (words) => {
+        const { calls } = runStateFences(`--insert 15.2 ${words.join(' ')}`);
+        assert.equal(noteOf(calls), words.filter((w) => w !== '--sibling').join(' '));
+      },
+    ), { numRuns: 15 });
+  });
 });

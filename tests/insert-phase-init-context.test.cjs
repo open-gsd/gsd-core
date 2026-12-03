@@ -109,15 +109,16 @@ function runInsert(args, fail = false) {
   const dir = createTempDir('gsd-5583-');
   try {
     const log = path.join(dir, 'argv.log');
-    const fence = stepFence('insert_phase').replace('$ARGUMENTS', () => args);
+    const marker = path.join(dir, 'pwned');
+    const fence = stepFence('insert_phase').replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
     const script = [
-      'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo "phase.insert failed"; return 1; }; echo inserted-result; }',
+      'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo \'{"error":"phase.insert failed"}\'; return 1; }; echo \'{"phase_number":"15.2.1"}\'; }',
       fence,
       ': > "$ARGV.next"',
     ].join('\n');
     const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
     const argv = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : undefined;
-    return { res, argv, reached: fs.existsSync(`${log}.next`) };
+    return { res, argv, reached: fs.existsSync(`${log}.next`), marker, pwned: fs.existsSync(marker) };
   } finally {
     cleanup(dir);
   }
@@ -129,20 +130,46 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
       assert.deepEqual(runInsert(args).argv, ['15.2', '--sibling', 'Fix it'], args);
     }
     assert.deepEqual(runInsert('--insert 15.2 Fix it').argv, ['15.2', 'Fix it']);
-    assert.match(runInsert('--insert 15.2 Fix it').res.stdout, /inserted-result/);
   });
 
-  test('an empty after-phase or description is refused before phase.insert runs', () => {
-    for (const args of ['--insert', '--insert 15.2', '--insert --sibling']) {
+  test('property: --sibling at any positions leaves the other words as the description', () => {
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom('--sibling', 'alpha', 'Beta', 'x1'), { minLength: 1, maxLength: 6 }).filter((w) => w.some((x) => x !== '--sibling')),
+      (words) => {
+        const rest = words.filter((w) => w !== '--sibling').join(' ');
+        const expected = words.includes('--sibling') ? ['15.2', '--sibling', rest] : ['15.2', rest];
+        assert.deepEqual(runInsert(`--insert 15.2 ${words.join(' ')}`).argv, expected);
+      },
+    ), { numRuns: 15 });
+  });
+
+  test('a description with shell metacharacters, quotes or Unicode reaches phase.insert as one argument and runs nothing', () => {
+    for (const desc of ['$(touch MARKER)', '`touch MARKER`', 'a; touch MARKER', 'say "hi" and \'there\'', 'Größe ✓ 日本語']) {
+      const { argv, marker, pwned } = runInsert(`--insert 15.2 ${desc}`);
+      assert.deepEqual(argv, ['15.2', desc.replaceAll('MARKER', marker)], desc);
+      assert.equal(pwned, false, desc);
+    }
+  });
+
+  test('an empty or whitespace-only after-phase or description is refused before phase.insert runs', () => {
+    for (const args of ['--insert', '--insert 15.2', '--insert --sibling', '--insert 15.2    ', '--insert 15.2 --sibling   ']) {
       const { res, argv } = runInsert(args);
       assert.notEqual(res.exitCode, 0, args);
       assert.equal(argv, undefined, args);
     }
   });
 
+  test('a successful phase.insert prints its result and the step continues', () => {
+    const { res, reached } = runInsert('--insert 15.2 Fix it');
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(JSON.parse(res.stdout), { phase_number: '15.2.1' });
+    assert.equal(reached, true);
+  });
+
   test('a failed phase.insert stops the step and prints its result', () => {
     const { res, reached } = runInsert('--insert 15.2 Fix it', true);
     assert.notEqual(res.exitCode, 0);
+    assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
     assert.equal(reached, false);
   });
 });
