@@ -20,14 +20,19 @@ test('a surface without the rule, and a missing surface, are flagged', (t) => {
   t.after(() => cleanup(dir));
   const [good, bad, gone] = lint().SURFACES;
   for (const rel of [good, bad]) fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-  fs.writeFileSync(path.join(dir, good), 'Bracket ids refuse; after a decimal phase use --sibling.\n');
-  fs.writeFileSync(path.join(dir, bad), 'Insert a phase.\n');
+  // Fixtures are line 32 of commands/gsd/phase.md: the table row at this head (good) and on origin/next before #5583 (bad).
+  fs.writeFileSync(path.join(dir, good), '| --insert | Insert decimal phase (e.g., 72.1) after specified phase; after a decimal phase it nests by default (15.2 -> 15.2.1), `--sibling` joins the parent level (15.3); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`) | insert-phase |\n');
+  fs.writeFileSync(path.join(dir, bad), '| --insert | Insert decimal phase (e.g., 72.1) after specified phase | insert-phase |\n');
   assert.deepEqual(lint().scan(dir, [good, bad, gone]), [bad, gone]);
 });
 
-test('the rule allows a 200-character gap and refuses 201', () => {
+test('each 200-character gap allows 199 and 200 and refuses 201', () => {
   const { NEST_RULE } = lint();
-  const text = (n) => `bracket${'x'.repeat(n)}decimal phase${'x'.repeat(n)}--sibling`;
-  assert.ok(NEST_RULE.test(text(200)));
-  assert.ok(!NEST_RULE.test(text(201)));
+  const text = (a, b) => `bracket${'x'.repeat(a)}decimal phase${'x'.repeat(b)}--sibling`;
+  for (const n of [199, 200]) {
+    assert.ok(NEST_RULE.test(text(n, 0)));
+    assert.ok(NEST_RULE.test(text(0, n)));
+  }
+  assert.ok(!NEST_RULE.test(text(201, 0)));
+  assert.ok(!NEST_RULE.test(text(0, 201)));
 });
