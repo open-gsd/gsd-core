@@ -21,7 +21,7 @@ const TABLE = 'gsd-core/bin/lib/markdown-table.cjs';
 // failure.
 const OWNER_READ = /^VERIFICATION=\$\(gsd_run query verification\.status "[^"\n]+"\) \|\| \{ [^\n]*exit 1; \}$/m;
 const OWNER_CALL = /gsd_run query verification\.status\b/g;
-const fieldRead = (name, field) => new RegExp(`^${name}=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\) \\|\\| exit 1$`, 'm');
+const fieldRead = (name, field) => new RegExp(`^${name}=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\) \\|\\| \\{ [^\\n]*exit 1; \\}$`, 'm');
 const STATUS_READ = fieldRead('VERIFICATION_STATUS', 'status');
 const NEXT_READS = [fieldRead('NEXT_ACTION', 'next_action'), fieldRead('NEXT_COMMAND', 'next_command')];
 // Reads of the report's own status: a status bullet (bold or not) naming a status (quoted or not), or a frontmatter read

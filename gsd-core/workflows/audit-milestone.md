@@ -58,14 +58,19 @@ For each phase of the milestone in ROADMAP.md (`PHASE` is its number, whether or
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root) || { echo "planning.inspect failed — see the error above." >&2; exit 1; }
 : "${PLANNING_ROOT:?}" "${VERSION:?}"
 _gsd_field() { node -e 'const v=JSON.parse(process.argv[1])[process.argv[2]];process.stdout.write(v==null?"":String(v))' "$1" "$2"; }
-# Per phase. find-phase resolves the directory, archived phases included. It answers none when the phase has none,
-# and none with ambiguous_matches when the number matches several directories.
+# Per phase. find-phase searches the active phases, then each milestone archive, oldest first. It answers none when
+# the phase has none, and none with ambiguous_matches when the number matches several directories in one place.
 FOUND=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "find-phase failed for phase ${PHASE} — see the error above." >&2; exit 1; }
-PHASE_DIR=$(_gsd_field "$FOUND" directory) || exit 1
-AMBIGUOUS=$(_gsd_field "$FOUND" ambiguous_matches) || exit 1
-[ -z "$AMBIGUOUS" ] || { echo "Phase ${PHASE} matches several directories (${AMBIGUOUS}); give each its own number before auditing." >&2; exit 1; }
-# Only this milestone's archive holds its phases: after --reset-phase-numbers an older archive can hold the same number.
-case "$PHASE_DIR" in */milestones/v"${VERSION#v}"-phases/*) ;; */milestones/*) PHASE_DIR= ;; esac
+PHASE_DIR=$(_gsd_field "$FOUND" directory) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+AMBIGUOUS=$(_gsd_field "$FOUND" ambiguous_matches) || { echo "find-phase gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+[ -z "$AMBIGUOUS" ] || { echo "Phase number ${PHASE} matches several directories (${AMBIGUOUS}), which may belong to another milestone; find-phase cannot scope by version. Audit this phase by hand." >&2; exit 1; }
+# Only this milestone's archive holds its phases. After --reset-phase-numbers an older archive can hold the same number
+# and find-phase answers the oldest, so when this milestone has an archive of its own, its phase may be there: stop.
+case "$PHASE_DIR" in
+  */milestones/v"${VERSION#v}"-phases/*) ;;
+  */milestones/*) [ ! -d "${PLANNING_ROOT}/milestones/v${VERSION#v}-phases" ] || { echo "Phase ${PHASE} of v${VERSION#v} resolved to an older milestone's archive (${PHASE_DIR}); find-phase cannot scope by version. Audit this phase by hand." >&2; exit 1; }
+    PHASE_DIR= ;;
+esac
 # #6812: the status is the owner's, never the report's own. A phase with no directory is asked about under phases/,
 # where find-phase found none, so the owner answers phase_dir_not_found; an empty argument is a usage error.
 VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/phases/${PHASE}}"
@@ -73,9 +78,9 @@ VERIFY_DIR="${PHASE_DIR:-${PLANNING_ROOT}/phases/${PHASE}}"
 # outside passed | gaps_found | human_needed) stops the audit; it is never "no status". planning.inspect reads every
 # active phase's report through the same owner, so it can refuse such a report first.
 VERIFICATION=$(gsd_run query verification.status "${VERIFY_DIR}") || { echo "verification.status refused phase ${PHASE}'s report — see the error above. Fix it before auditing." >&2; exit 1; }
-VERIFICATION_STATUS=$(_gsd_field "$VERIFICATION" status) || exit 1
-NEXT_ACTION=$(_gsd_field "$VERIFICATION" next_action) || exit 1
-NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || exit 1
+VERIFICATION_STATUS=$(_gsd_field "$VERIFICATION" status) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+NEXT_ACTION=$(_gsd_field "$VERIFICATION" next_action) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
+NEXT_COMMAND=$(_gsd_field "$VERIFICATION" next_command) || { echo "verification.status gave an unreadable answer for phase ${PHASE}." >&2; exit 1; }
 ```
 
 `VERIFICATION_STATUS` is one of `passed`, `gaps_found`, `human_needed`, `stale`, `missing`, `unparseable`, `phase_dir_not_found`. Record it per phase, with `PHASE_DIR` (step 5c reads it); step 5d keys on the status. Do not read or reinterpret the report's own status.

@@ -148,7 +148,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
   };
   const replaceLine = (pattern, to) => (text) => text.replace(pattern, to);
   const OWNER_LINE = /^(VERIFICATION=\$\(gsd_run query verification\.status "[^"]+"\)) \|\| \{.*\}$/m;
-  const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| exit 1$`, 'm');
+  const fieldLine = (field) => new RegExp(`^([A-Z_]+=\\$\\(_gsd_field "\\$VERIFICATION" ${field}\\)) \\|\\| \\{.*\\}$`, 'm');
   const afterOwnerRead = (line) => replaceLine(/^(VERIFICATION_STATUS=\$\(_gsd_field "\$VERIFICATION" status\).*\n)/m, `$1${line}\n`);
   const matrixRow = (status) => new RegExp(`^\\| ${status} +\\|.*\\n`, 'gm');
   const reportRow = (row) => new RegExp(`^(\\| passed +\\| \`${row.replace(/[?]/g, '\\?')}\` *\\|.*)\\*\\*[a-z]+\\*\\*(.*)$`, 'm');
@@ -172,7 +172,7 @@ describe('audit-milestone-verification-owner (#6812)', () => {
     ['the hard stop on the next_action read is removed', replaceLine(fieldLine('next_action'), '$1'), STEP2],
     ['the hard stop on the next_command read is removed', replaceLine(fieldLine('next_command'), '$1'), STEP2],
     ['the status read is removed', replaceLine(/^VERIFICATION_STATUS=\$\(_gsd_field.*\n/m, ''), STEP2],
-    ['the status is read from the report instead of the owner', replaceLine(fieldLine('status'), 'VERIFICATION_STATUS=$$(_gsd_field "$$REPORT" status) || exit 1'), STEP2],
+    ['the status is read from the report instead of the owner', replaceLine(fieldLine('status'), 'VERIFICATION_STATUS=$$(_gsd_field "$$REPORT" status) || { echo unreadable >&2; exit 1; }'), STEP2],
     ['the next_action read is removed', replaceLine(/^NEXT_ACTION=.*\n/m, ''), STEP2],
     ['the next_command read is removed', replaceLine(/^NEXT_COMMAND=.*\n/m, ''), STEP2],
     ...MEMBERS.map((m) => [`${m} is dropped from the step 2 list`, dropFromList(m), STEP2]),

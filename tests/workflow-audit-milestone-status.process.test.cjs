@@ -5,9 +5,11 @@
  * never from the report's own `status:`, and step 5c reads the SUMMARY files of the directory step 2 resolved. The
  * blocks are run here as written, under a real bash: with the real CLI on fixtures (a passed report whose covered file
  * changed reads `stale`; an archived, decimal or workstream phase is read where it lies; an ambiguous number stops the
- * audit; an older milestone's archive is not this milestone's), and with a stub CLI for the exit-status property (a
- * failed or refused read stops the block before anything reads its answer; an answer is recorded as given). The
- * `(control)` rows record the report's own status from the active phase directory, so they pass without #6812 too.
+ * audit; an older milestone's archive is not this milestone's, and stops the audit when this milestone has an archive
+ * of its own), and with a stub CLI for the exit-status property (a failed, refused or unreadable read stops the block
+ * before anything reads its answer; an answer is recorded as given). The `(control)` row is the stale row's baseline:
+ * the same fixture without the edit. It does not discriminate the fix by its value; on base it fails only because
+ * there is no step-2 block to extract.
  */
 
 const { describe, test } = require('node:test');
@@ -45,13 +47,14 @@ const summaryBlock = () => {
   return lines;
 };
 
-// Step 2's block for one phase of milestone `version`, then the probe and, with `summaries`, step 5c's block.
+// Step 2's block for one phase of milestone `version` (null: VERSION unset), then the probe and, with `summaries`, step
+// 5c's block.
 function runBlock(cwd, home, { gsdRun, phase, version = '1.0', preamble = [], setE = false, summaries = false, extraEnv = {} }) {
   const script = [
     ...(setE ? ['set -e'] : []),
     gsdRun,
     `PHASE=${phase}`,
-    `VERSION=${version}`,
+    version === null ? 'unset VERSION' : `VERSION=${version}`,
     ...preamble,
     ...block(),
     PROBE,
@@ -109,13 +112,15 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
   for (const [title, make, options, expected, expectedDir] of [
     ['a passed report whose covered file changed records stale', (t) => fingerprinted(t, { editAfter: true }), {}, S.STALE, PHASE_DIR],
     ['the same report before the change records passed (control)', (t) => fingerprinted(t, { editAfter: false }), {}, S.PASSED, PHASE_DIR],
-    ['a human_needed report records human_needed (control)', (t) => project(t, { [at(PHASE_DIR)]: report('status: human_needed') }), {}, S.HUMAN_NEEDED, PHASE_DIR],
+    ['a human_needed report records human_needed', (t) => project(t, { [at(PHASE_DIR)]: report('status: human_needed') }), {}, S.HUMAN_NEEDED, PHASE_DIR],
     ['a gaps_found report records gaps_found', (t) => project(t, { [at(PHASE_DIR)]: report('status: gaps_found') }), {}, S.GAPS_FOUND, PHASE_DIR],
     ['a report with broken frontmatter records unparseable', (t) => project(t, { [at(PHASE_DIR)]: report('status: [unclosed') }), {}, S.UNPARSEABLE, PHASE_DIR],
     ['a phase with no report records missing', (t) => project(t, { [`${PHASE_DIR}/`]: '' }), {}, S.MISSING, PHASE_DIR],
     ['a report without a status records missing', (t) => project(t, { [at(PHASE_DIR)]: report('phase: 01') }), {}, S.MISSING, PHASE_DIR],
     ['a phase with no directory records phase_dir_not_found, not a refusal', (t) => project(t, { [at(PHASE_DIR)]: report('status: passed') }), { phase: '07' }, S.PHASE_DIR_NOT_FOUND, undefined],
     ["an archived phase of the audited milestone is read in its archive directory", (t) => project(t, { [at(ARCHIVED_DIR)]: report('status: passed') }), { version: '1.0' }, S.PASSED, ARCHIVED_DIR],
+    // The roadmap parser gives a milestone's version with its v (src/roadmap-parser.cts).
+    ["an archived phase of the audited milestone is read in its archive directory, the version written v1.0", (t) => project(t, { [at(ARCHIVED_DIR)]: report('status: passed') }), { version: 'v1.0' }, S.PASSED, ARCHIVED_DIR],
     [
       "an older milestone's archived phase of the same number is not this milestone's (--reset-phase-numbers): phase_dir_not_found",
       (t) => project(t, { [at('.planning/milestones/v1.0-phases/01-old')]: report('status: passed') }),
@@ -145,10 +150,28 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
       S.PASSED,
       '.planning/workstreams/alpha/phases/01-setup',
     ],
+    [
+      // The root scope's planning.inspect refuses the root's report (checked below), so the block must ask the workstream's.
+      "a workstream phase's planning root is the workstream's (GSD_WS): a root report the root scope refuses does not stop it",
+      (t) => project(t, {
+        '.planning/workstreams/alpha/ROADMAP.md': ROADMAP,
+        [at('.planning/workstreams/alpha/phases/01-setup')]: report('status: passed'),
+        [at('.planning/phases/01-other')]: report('status: verified'),
+      }),
+      { preamble: ["GSD_WS='--ws alpha'"], inspect: true },
+      S.PASSED,
+      '.planning/workstreams/alpha/phases/01-setup',
+    ],
   ]) {
     test(`[real bash + real CLI: the block's exit status and variables] ${title}`, (t) => {
       const { dir, home } = make(t);
-      const r = runBlock(dir, home, { gsdRun: REAL, phase: '01', ...options });
+      const { inspect, ...rest } = options;
+      if (inspect) {
+        // The fixture discriminates the scope: the root's planning.inspect refuses, the workstream's answers.
+        assert.equal(runGsdTools(['query', 'planning.inspect', '--pick', 'generated_from.planning_root'], dir).success, false);
+        assert.ok(runGsdTools(['query', 'planning.inspect', '--ws=alpha', '--pick', 'generated_from.planning_root'], dir).success);
+      }
+      const r = runBlock(dir, home, { gsdRun: REAL, phase: '01', ...rest });
       assertSeamExit(assert, r, 0, title);
       assert.equal(field(r, 'RECORDED'), expected);
       assert.equal(dirOf(r), expectedDir === undefined ? undefined : path.normalize(expectedDir));
@@ -174,21 +197,47 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     });
   }
 
-  test("[real bash + real CLI: the block's exit status] a phase number that matches several directories stops the block before a status is recorded", (t) => {
-    const { dir, home } = project(t, {
-      '.planning/ROADMAP.md': '# Roadmap\n\n### Phase 3: A\n\n**Goal**: g\n',
-      [at('.planning/phases/03-a', '03-VERIFICATION.md')]: report('status: passed'),
-      '.planning/phases/03-b/': '',
+  // The clash can lie in this milestone's active phases or in an older milestone's archive; the block cannot tell which.
+  for (const [where, files, version] of [
+    ['in the active phases', { [at('.planning/phases/03-a', '03-VERIFICATION.md')]: report('status: passed'), '.planning/phases/03-b/': '' }, '1.0'],
+    ["in an older milestone's archive", { [at('.planning/milestones/v1.0-phases/03-old', '03-VERIFICATION.md')]: report('status: passed'), '.planning/milestones/v1.0-phases/03-dup/': '' }, '2.0'],
+  ]) {
+    test(`[real bash + real CLI: the block's exit status] a phase number that matches several directories ${where} stops the block before a status is recorded`, (t) => {
+      const { dir, home } = project(t, { '.planning/ROADMAP.md': '# Roadmap\n\n### Phase 3: A\n\n**Goal**: g\n', ...files });
+      // find-phase itself succeeds and answers no directory, so the stop is the block's.
+      const found = runGsdTools(['query', 'find-phase', '3', '--pick', 'directory'], dir);
+      assert.ok(found.success, found.error);
+      assert.equal(found.output.trim(), '');
+      const r = runBlock(dir, home, { gsdRun: REAL, phase: '3', version });
+      assert.equal(r.outcome, OUTCOME.EXITED);
+      assert.notEqual(r.exitCode, 0);
+      assert.equal(field(r, 'RECORDED'), undefined);
+      assert.match(r.stderr, /matches several directories/);
     });
-    // find-phase itself succeeds and answers no directory, so the stop is the block's.
-    const found = runGsdTools(['query', 'find-phase', '3', '--pick', 'directory'], dir);
+  }
+
+  test("[real bash + real CLI: the block's exit status] a phase that resolves to an older milestone's archive while the audited milestone has an archive of its own stops the block before a status is recorded", (t) => {
+    const { dir, home } = project(t, {
+      [at('.planning/milestones/v1.0-phases/01-old')]: report('status: gaps_found'),
+      [at('.planning/milestones/v2.0-phases/01-new')]: report('status: passed'),
+    });
+    // find-phase answers the oldest archive, so v2.0's phase 01 may be the one it did not answer: the stop is the block's.
+    const found = runGsdTools(['query', 'find-phase', '01', '--pick', 'directory'], dir);
     assert.ok(found.success, found.error);
-    assert.equal(found.output.trim(), '');
-    const r = runBlock(dir, home, { gsdRun: REAL, phase: '3' });
+    assert.equal(path.normalize(found.output.trim()), path.normalize('.planning/milestones/v1.0-phases/01-old'));
+    const r = runBlock(dir, home, { gsdRun: REAL, phase: '01', version: '2.0' });
     assert.equal(r.outcome, OUTCOME.EXITED);
     assert.notEqual(r.exitCode, 0);
     assert.equal(field(r, 'RECORDED'), undefined);
-    assert.match(r.stderr, /matches several directories/);
+    assert.match(r.stderr, /older milestone's archive/);
+  });
+
+  test("[real bash + real CLI: the block's exit status] an unset VERSION stops the block before a status is recorded", (t) => {
+    const { dir, home } = project(t, { [at(PHASE_DIR)]: report('status: passed') });
+    const r = runBlock(dir, home, { gsdRun: REAL, phase: '01', version: null });
+    assert.equal(r.outcome, OUTCOME.EXITED);
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(field(r, 'RECORDED'), undefined);
   });
 
   test("[real bash + real CLI: the blocks' output] step 5c reads the SUMMARY of an archived phase step 2 resolved", (t) => {
@@ -222,54 +271,61 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     });
   }
 
-  test("[real bash: the block's exit status under a stub CLI] property: an answer is recorded as given for the directory step 2 resolved; a failed or refused read, or an ambiguous number, stops the block before its answer is used, with or without set -e", (t) => {
+  test("[real bash: the block's exit status under a stub CLI] property: an answer is recorded as given for the directory step 2 resolved; a failed, refused or unreadable read, an ambiguous number, or an older archive when the milestone has its own, stops the block before its answer is used, with or without set -e", (t) => {
     const home = createTempDir('gsd-audit-owner-home-');
     t.after(() => cleanup(home));
     const root = path.join(home, '.planning');
-    // Each read fails as the real CLI does: nothing on stdout and a non-zero exit. The owner refuses an empty phase
-    // directory (98), as the real one does, and names the directory it was asked about in its next_action, so the
-    // property sees which directory the block handed it.
+    // Each read fails as the real CLI does: nothing on stdout and a non-zero exit. A junk stage answers text that is not
+    // JSON, with exit 0. The owner refuses an empty phase directory (98), as the real one does, and names the directory
+    // it was asked about in its next_action, so the property sees which directory the block handed it. The audited
+    // milestone (1.0) has an archive of its own only under the second planning root.
+    const ownRoot = path.join(home, 'archived', '.planning');
+    fs.mkdirSync(path.join(ownRoot, 'milestones', 'v1.0-phases'), { recursive: true });
     const STUB = [
       'gsd_run() {',
       '  case "$2" in',
       '    planning.inspect) [ "$STUB_FAIL" = inspect ] && return "$STUB_RC"; printf %s "$STUB_ROOT" ;;',
-      '    find-phase) [ "$STUB_FAIL" = find ] && return "$STUB_RC"; printf %s "$STUB_FOUND" ;;',
+      '    find-phase) [ "$STUB_FAIL" = find ] && return "$STUB_RC"; [ "$STUB_FAIL" = findJunk ] && { printf "not json"; return 0; }; printf %s "$STUB_FOUND" ;;',
       '    verification.status) [ -n "$3" ] || return 98',
       '      [ "$STUB_FAIL" = owner ] && return "$STUB_RC"',
+      '      [ "$STUB_FAIL" = ownerJunk ] && { printf "not json"; return 0; }',
       '      printf \'{"status":"%s","next_action":"read %s","next_command":"/gsd-next-%s"}\' "$STUB_STATUS" "$3" "$STUB_STATUS" ;;',
       '    *) return 97 ;;',
       '  esac',
       '}',
     ].join('\n');
-    // find-phase's answers: [JSON, the PHASE_DIR the block keeps (undefined: none), whether the block stops].
+    // find-phase's answers: [JSON, the PHASE_DIR the block keeps (undefined: none), whether the block stops (a function of
+    // whether the audited milestone has an archive of its own)].
     const FOUND = {
-      none: ['{"directory":null}', undefined, false],
-      active: [`{"directory":"${PHASE_DIR}"}`, PHASE_DIR, false],
-      thisArchive: [`{"directory":"${ARCHIVED_DIR}"}`, ARCHIVED_DIR, false],
-      olderArchive: ['{"directory":".planning/milestones/v0.9-phases/01-setup"}', undefined, false],
-      ambiguous: ['{"directory":null,"ambiguous_matches":["01-a","01-b"]}', undefined, true],
+      none: ['{"directory":null}', undefined, () => false],
+      active: [`{"directory":"${PHASE_DIR}"}`, PHASE_DIR, () => false],
+      thisArchive: [`{"directory":"${ARCHIVED_DIR}"}`, ARCHIVED_DIR, () => false],
+      olderArchive: ['{"directory":".planning/milestones/v0.9-phases/01-setup"}', undefined, (ownArchive) => ownArchive],
+      ambiguous: ['{"directory":null,"ambiguous_matches":["01-a","01-b"]}', undefined, () => true],
     };
     fc.assert(fc.property(
       fc.constantFrom(...Object.values(VERIFICATION_STATUS)),
-      fc.constantFrom('none', 'inspect', 'find', 'owner'),
+      fc.constantFrom('none', 'inspect', 'find', 'findJunk', 'owner', 'ownerJunk'),
       fc.integer({ min: 1, max: 125 }),
       fc.constantFrom(...Object.keys(FOUND)),
       fc.boolean(),
-      (status, fail, rc, found, setE) => {
-        const [json, kept, stops] = FOUND[found];
+      fc.boolean(),
+      (status, fail, rc, found, ownArchive, setE) => {
+        const [json, kept, stopsFor] = FOUND[found];
+        const planningRoot = ownArchive ? ownRoot : root;
         const r = runBlock(home, home, {
           gsdRun: STUB,
           phase: '01',
           setE,
-          extraEnv: { STUB_ROOT: root, STUB_FOUND: json, STUB_STATUS: status, STUB_FAIL: fail, STUB_RC: String(rc) },
+          extraEnv: { STUB_ROOT: planningRoot, STUB_FOUND: json, STUB_STATUS: status, STUB_FAIL: fail, STUB_RC: String(rc) },
         });
         assert.equal(r.outcome, OUTCOME.EXITED);
         // A failure at or before find-phase stops the block whatever find-phase would answer.
-        if (fail === 'none' && !stops) {
+        if (fail === 'none' && !stopsFor(ownArchive)) {
           assert.equal(r.exitCode, 0, r.stderr);
           assert.equal(field(r, 'RECORDED'), status);
           assert.equal(field(r, 'PHASE_DIR') || undefined, kept);
-          assert.equal(field(r, 'NEXT_ACTION'), `read ${kept || `${root}/phases/01`}`);
+          assert.equal(field(r, 'NEXT_ACTION'), `read ${kept || `${planningRoot}/phases/01`}`);
           assert.equal(field(r, 'NEXT_COMMAND'), `/gsd-next-${status}`);
         } else {
           assert.notEqual(r.exitCode, 0);
