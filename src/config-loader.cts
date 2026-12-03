@@ -151,7 +151,7 @@ const BLOCKED_SECTION_PROJECTIONS: Readonly<Record<string, readonly string[]>> =
   ],
   git: [
     'git', 'branching_strategy', 'base_branch', 'protected_branches',
-    'allow_default_branch_commits', 'repo_tagging', 'phase_branch_template',
+    'allow_default_branch_commits', 'commit_timeout_ms', 'repo_tagging', 'phase_branch_template',
     'milestone_branch_template', 'quick_branch_template',
   ],
   planning: ['planning', 'commit_docs', 'search_gitignored', 'sub_repos', 'pr_strict'],
