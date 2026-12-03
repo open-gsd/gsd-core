@@ -35,4 +35,4 @@ function run({ root }) {
     .map(({ line, message }) => ({ file: f, line, message })));
 }
 
-module.exports = { name: 'wip-worktree-root-note', run, wipRootNoteProblems, KIND };
+module.exports = { name: 'wip-worktree-root-note', run, wipRootNoteProblems, KIND, REQUIRED_FILES };
