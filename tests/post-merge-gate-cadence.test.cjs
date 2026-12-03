@@ -134,6 +134,8 @@ describe('#5822: post-merge gate cadence, run from the shipped step file', () =>
     ['on_merge with use_worktrees true', { post_merge_gate: 'on_merge', use_worktrees: true }],
     ['on_merge with use_worktrees unset', { post_merge_gate: 'on_merge' }],
     ['a hand-edited value other than on_merge with use_worktrees false', { post_merge_gate: 'ON_MERGE', use_worktrees: false }],
+    ['a hand-edited array holding on_merge with use_worktrees false', { post_merge_gate: ['on_merge'], use_worktrees: false }],
+    ['a hand-edited on_merge with a trailing newline with use_worktrees false', { post_merge_gate: 'on_merge\n', use_worktrees: false }],
   ]) {
     test(`${label} runs both gates (control)`, () => {
       writeWorkflowConfig(tmpDir, workflow);
