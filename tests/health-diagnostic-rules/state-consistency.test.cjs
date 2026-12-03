@@ -795,8 +795,60 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
       },
     });
     assert.ok(Object.isFrozen(W031_REMEDY) && Object.isFrozen(W031_REMEDY.prune) && Object.isFrozen(W031_REMEDY.archiveQuick));
-    // The writer check from CONTRIBUTING: the emitted remedy is the rendering of that IR (size, content not compared).
-    assert.equal(Buffer.byteLength(diagnostics[0].remedy.args.command), Buffer.byteLength(renderW031Remedy(W031_REMEDY)));
+    // The facts that matter, as literals typed here rather than read from the IR or the renderer.
+    const remedyText = diagnostics[0].remedy.args.command.replace(/`/g, '');
+    for (const fact of [
+      'gsd-tools state prune to archive old Decisions and Recently Completed entries',
+      '--keep-recent-quick N',
+      'STATE-ARCHIVE.md',
+      'rows without a task directory included',
+      'gsd-tools milestone archive-quick <version> instead moves every directory under .planning/quick/',
+      'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a table row links to it',
+      'it deletes every row',
+      'run gsd-tools state prune --keep-recent-quick 0 (or copy the rows out) before running archive-quick',
+      'When .planning/quick/ holds no directory, archive-quick leaves the table alone',
+    ]) {
+      assert.ok(remedyText.includes(fact), `W031 remedy must state: ${fact}\n--- remedy:\n${remedyText}`);
+    }
+    assert.equal(typeof renderW031Remedy, 'function');
+  });
+
+  // #6389 review: the renderer reads every field of its IR, so a field cannot change while the emitted text stays
+  // the same. Each leaf is replaced in turn by a value no table knows; the render must then throw or differ.
+  test('W031 remedy: every IR field reaches the rendered text', () => {
+    const { W031_REMEDY, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const base = renderW031Remedy(W031_REMEDY);
+    const leaves = [];
+    for (const [group, fields] of Object.entries(W031_REMEDY)) {
+      for (const field of Object.keys(fields)) leaves.push([group, field]);
+    }
+    assert.equal(leaves.length, 11, 'every IR leaf is listed');
+    for (const [group, field] of leaves) {
+      const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+      clone[group][field] = Array.isArray(clone[group][field]) ? ['Sentinel Section'] : 'sentinel_value';
+      let changed;
+      try {
+        changed = renderW031Remedy(clone) !== base;
+      } catch {
+        changed = true;
+      }
+      assert.ok(changed, `${group}.${field} does not reach the rendered W031 remedy`);
+    }
+  });
+
+  // #6389 review: the docs/COMMANDS.md W031 paragraph states the same facts as the remedy the rule emits.
+  test('W031 parity: docs/COMMANDS.md states every fact of the emitted remedy', () => {
+    const { W031_REMEDY, w031RemedyFacts } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const docs = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'COMMANDS.md'), 'utf8');
+    const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
+    const paragraphs = splitLines(docs).filter((line) => line.startsWith('**STATE.md far over its line target (`W031`).**'));
+    assert.equal(paragraphs.length, 1, 'docs/COMMANDS.md has exactly one W031 paragraph');
+    const docText = paragraphs[0].replace(/`/g, '');
+    const facts = Object.entries(w031RemedyFacts(W031_REMEDY));
+    assert.equal(facts.length, 11, 'one fact per IR leaf');
+    for (const [key, fact] of facts) {
+      assert.ok(docText.includes(fact), `docs/COMMANDS.md W031 paragraph lacks the ${key} fact: ${fact}`);
+    }
   });
 
   test('W031 counts CRLF lines the same as LF lines', (t) => {

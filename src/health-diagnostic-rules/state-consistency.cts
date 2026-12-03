@@ -426,8 +426,8 @@ const RULE_W026: Rule = {
 const STATE_MD_OVERSIZE_FACTOR = 3;
 
 /**
- * #6389: what W031's remedy says each tool does, as typed facts; `renderW031Remedy` turns them into the advisory
- * text, so the claims are asserted on these fields rather than on prose. `state prune` archives old phase-tagged
+ * #6389: what W031's remedy says each tool does, as typed facts; `w031RemedyFacts` maps every field to the phrase
+ * the advisory text carries and `renderW031Remedy` builds the text from those phrases only. `state prune` archives old phase-tagged
  * entries and, given `--keep-recent-quick N`, moves all but the newest N Quick Tasks rows (directory-less ones
  * included) into STATE-ARCHIVE.md unchanged. `milestone archive-quick` resets the table whenever any directory exists
  * under .planning/quick/ (the trigger is directories on disk, not rows) and deletes every row; running
@@ -451,18 +451,60 @@ const W031_REMEDY = Object.freeze({
   }),
 });
 
-/** #6389: the W031 remedy text, rendered from its IR. */
-function renderW031Remedy(ir: typeof W031_REMEDY): string {
+// #6389: the phrase each enumerated IR value stands for. A value with no entry is a TypeError, never a silent default.
+const W031_ROWS_WITHOUT_DIRECTORY = Object.freeze({ archived: 'rows without a task directory included' });
+const W031_RESET_TRIGGER = Object.freeze({
+  any_quick_directory: (quickDir: string) =>
+    `The reset runs whenever at least one directory exists under ${quickDir}, whether or not a table row links to it`,
+});
+const W031_RESET_SCOPE = Object.freeze({ all_rows: 'it deletes every row' });
+const W031_WITHOUT_DIRECTORIES = Object.freeze({
+  table_untouched: (quickDir: string) => `When ${quickDir} holds no directory, archive-quick leaves the table alone`,
+});
+
+function w031Phrase<T>(table: Readonly<Record<string, T>>, value: unknown, field: string): T {
+  if (typeof value !== 'string' || !Object.prototype.hasOwnProperty.call(table, value)) {
+    throw new TypeError(`W031 remedy: no phrase for ${field} = ${JSON.stringify(value)}`);
+  }
+  return table[value];
+}
+
+/**
+ * #6389: the facts the W031 remedy states, one per IR field, each as the exact phrase the remedy carries (commands
+ * without their backticks). The renderer is built from these and nothing else, and the docs parity test holds the
+ * docs/COMMANDS.md W031 paragraph to the same phrases.
+ */
+function w031RemedyFacts(ir: typeof W031_REMEDY): Record<string, string> {
   const { prune, archiveQuick } = ir;
+  if (!archiveQuick.moves.endsWith('/*')) {
+    throw new TypeError(`W031 remedy: archiveQuick.moves must name a directory's children (got ${JSON.stringify(archiveQuick.moves)})`);
+  }
+  const quickDir = archiveQuick.moves.slice(0, -1);
+  return {
+    pruneCommand: prune.command,
+    phaseSections: `archive old ${prune.phaseSections.join(' and ')} entries`,
+    quickOption: prune.quickOption,
+    quickArchive: prune.quickArchive,
+    quickRowsWithoutDirectory: w031Phrase(W031_ROWS_WITHOUT_DIRECTORY, prune.quickRowsWithoutDirectory, 'prune.quickRowsWithoutDirectory'),
+    archiveQuickCommand: archiveQuick.command,
+    moves: `every directory under ${quickDir}`,
+    resetTrigger: w031Phrase(W031_RESET_TRIGGER, archiveQuick.resetTrigger, 'archiveQuick.resetTrigger')(quickDir),
+    resetScope: w031Phrase(W031_RESET_SCOPE, archiveQuick.resetScope, 'archiveQuick.resetScope'),
+    runFirst: archiveQuick.runFirst,
+    withoutDirectories: w031Phrase(W031_WITHOUT_DIRECTORIES, archiveQuick.withoutDirectories, 'archiveQuick.withoutDirectories')(quickDir),
+  };
+}
+
+/** #6389: the W031 remedy text, rendered from the facts of its IR (every field is read). */
+function renderW031Remedy(ir: typeof W031_REMEDY): string {
+  const f = w031RemedyFacts(ir);
   return (
-    `Run \`${prune.command}\` to archive old ${prune.phaseSections.join('/')} entries, and add \`${prune.quickOption}\` ` +
-    `to move all but the newest N Quick Tasks rows into ${prune.quickArchive}, unchanged (rows without a task directory included). ` +
-    `\`${archiveQuick.command}\` instead moves every directory under ${archiveQuick.moves.replace(/\*$/, '')} into milestones/<version>-quick/ ` +
-    'and then resets the table. ' +
-    'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a row links to it, ' +
-    'and it deletes every row, including rows without a task directory (logged by /gsd-fast), ' +
-    `so run \`${archiveQuick.runFirst}\` (or copy the rows out) before running archive-quick. ` +
-    'When .planning/quick/ holds no directory, archive-quick leaves the table alone'
+    `Run \`${f.pruneCommand}\` to ${f.phaseSections}, and add \`${f.quickOption}\` ` +
+    `to move all but the newest N Quick Tasks rows into ${f.quickArchive}, unchanged (${f.quickRowsWithoutDirectory}). ` +
+    `\`${f.archiveQuickCommand}\` instead moves ${f.moves} into milestones/<version>-quick/ and then resets the table. ` +
+    `${f.resetTrigger}, and ${f.resetScope}, including rows without a task directory (logged by /gsd-fast), ` +
+    `so run \`${f.runFirst}\` (or copy the rows out) before running archive-quick. ` +
+    f.withoutDirectories
   );
 }
 
@@ -491,4 +533,4 @@ const RULE_W031: Rule = {
 
 const RULES: Rule[] = [RULE_W024, RULE_W002, RULE_W011, RULE_W021, RULE_W026, RULE_W031];
 
-export = { RULES, W031_REMEDY, renderW031Remedy };
+export = { RULES, W031_REMEDY, renderW031Remedy, w031RemedyFacts };
