@@ -31,6 +31,7 @@ const {
   createOk,
 } = require('./helpers/quick-batch-modes.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── helpers ──────────────────────────────────────────────────────────────
 
@@ -167,7 +168,7 @@ describe('create refuses an options value that is not a JSON object and writes n
     const before = planningSnapshot(dir);
     // A programmatic caller can also pass a class instance, which does not serialize to the object it holds.
     for (const value of [...NON_OBJECT_OPTIONS.map(([, , v]) => v), new Date(0), new Map([['modes', []]])]) {
-      const r = quickBatch.createBatch(dir, [{ description: 'a' }], { batchOptions: value });
+      const r = quickBatch.createBatch(stubProjectContext(dir), [{ description: 'a' }], { batchOptions: value });
       assert.equal(r.ok, false, String(value));
       assert.equal(r.field, 'options');
     }
@@ -183,14 +184,14 @@ describe('create refuses an options value that is not a JSON object and writes n
       [{ note: 1n }, 'options'],
       [{ modes: Object.assign(['validate'], { toJSON: () => 'x' }) }, 'options.modes'],
     ]) {
-      const r = quickBatch.createBatch(dir, [{ description: 'a' }], { batchOptions: value });
+      const r = quickBatch.createBatch(stubProjectContext(dir), [{ description: 'a' }], { batchOptions: value });
       assert.equal(r.ok, false);
       assert.equal(r.field, field);
     }
     assert.deepEqual(planningSnapshot(dir), before);
 
     // What is written is what was judged: a value JSON drops (undefined) is not kept, and the batch loads.
-    const r = quickBatch.createBatch(dir, [{ description: 'a' }], { batchOptions: { note: 'x', gone: undefined } });
+    const r = quickBatch.createBatch(stubProjectContext(dir), [{ description: 'a' }], { batchOptions: { note: 'x', gone: undefined } });
     assert.equal(r.ok, true, r.reason);
     assert.deepEqual(r.value.manifest.options, { note: 'x' });
     assert.equal(quickBatch.loadBatch(dir, r.value.batchId).ok, true);
@@ -200,12 +201,12 @@ describe('create refuses an options value that is not a JSON object and writes n
     const dir = createTempProject('gsd-6532-options-null-');
     t.after(() => cleanup(dir));
     for (const value of [undefined, null]) {
-      const r = quickBatch.createBatch(dir, [{ description: 'a' }], { batchOptions: value });
+      const r = quickBatch.createBatch(stubProjectContext(dir), [{ description: 'a' }], { batchOptions: value });
       assert.equal(r.ok, true, r.reason);
       assert.deepEqual(readManifest(dir, r.value.batchId).options, {});
     }
     const bare = Object.assign(Object.create(null), { note: 'x' });
-    const r = quickBatch.createBatch(dir, [{ description: 'a' }], { batchOptions: bare });
+    const r = quickBatch.createBatch(stubProjectContext(dir), [{ description: 'a' }], { batchOptions: bare });
     assert.equal(r.ok, true, r.reason);
     assert.deepEqual(readManifest(dir, r.value.batchId).options, { note: 'x' });
   });
