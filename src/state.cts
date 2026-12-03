@@ -7937,17 +7937,9 @@ function restoreArchiveAfterFailedWrite(
 }
 
 /**
- * #6542: the one owner of the `--keep-recent` rule. The state router calls it for the CLI flag and reports its
- * TypeError as a usage error; `cmdStatePrune` calls it for every programmatic caller (the auto-prune after
- * `phase complete` passes `'3'`). `undefined` is the default 3; otherwise a whole number >= 0, as a safe integer
- * or a string of ASCII digits (`0` keeps no recent phase: the cutoff is the current phase). Leading zeros are
- * allowed (`'007'` is 7) and the number `-0` is 0; a sign, a fraction, an exponent, whitespace and non-ASCII digits
- * are not. Anything else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which
- * turned `0` into 3 and let a negative value move the cutoff past the current phase.
- */
-/**
- * #6542 review: at most this many characters of a refused `--keep-recent` string are echoed in the error, then
- * `…` and the value's length. The value is whatever the caller passed, of any length.
+ * #6542 review: at most this many UTF-16 code units of a refused `--keep-recent` string are echoed in the error,
+ * then `…` and the value's length in code units (the message calls them characters). The value is whatever the
+ * caller passed, of any length.
  */
 const KEEP_RECENT_ECHO_MAX_CHARS = 64;
 
@@ -7960,6 +7952,15 @@ function describeRefusedKeepRecent(value: unknown): string {
   return `${formatDiagnosticToken(value.slice(0, end))}… (${value.length} characters)`;
 }
 
+/**
+ * #6542: the one owner of the `--keep-recent` rule. The state router calls it for the CLI flag and reports its
+ * TypeError as a usage error; `cmdStatePrune` calls it for every programmatic caller (the auto-prune after
+ * `phase complete` passes `'3'`). `undefined` is the default 3; otherwise a whole number >= 0, as a safe integer
+ * or a string of ASCII digits (`0` keeps no recent phase: the cutoff is the current phase). Leading zeros are
+ * allowed (`'007'` is 7) and the number `-0` is 0; a sign, a fraction, an exponent, whitespace and non-ASCII digits
+ * are not. Anything else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which
+ * turned `0` into 3 and let a negative value move the cutoff past the current phase.
+ */
 function parseKeepRecent(value: unknown): number {
   if (value === undefined) return 3;
   const n = typeof value === 'number' ? value : typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : NaN;
