@@ -162,7 +162,7 @@ To use uncommitted mode:
 
 3. **Existing tracked files:** If `.planning/` was previously tracked:
    ```bash
-   if git diff --cached --quiet --ignore-submodules=none --no-relative -- ':!.planning'; then
+   if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then
      git rm -r --cached .planning/ &&
      git commit -m "chore: stop tracking planning docs"  # gsd-scan-ignore: #5211 commits the index removals: a -- .planning/ pathspec fails after git rm --cached; a staged-paths guard precedes it
    else

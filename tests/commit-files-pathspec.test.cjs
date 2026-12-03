@@ -3452,7 +3452,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   test('every shell -<cluster>c spelling and an unquoted $-word pathspec are unscoped', () => {
-    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
     for (const c of ['bash -lc "git commit -m x -- a"', 'git commit -m x -- "$FILES"', "git commit -m x -- '$FILES'", 'git commit -m x -- $A b', 'git commit -m x -- a$B', 'git commit -m x -- "$A" "$B"', 'bash <<< "git commit -m x -- a"', 'cat <<< "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 0, c);
   });
 
@@ -3557,8 +3557,8 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
 
   test('stop-tracking recipe in planning-config.md carries its four fragments in order', () => {
     const norm = (s) => s.replace(/;/g, ' ').replace(/\s+/g, ' ');
-    const recipe = 'if git diff --cached --quiet --ignore-submodules=none --no-relative -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; fi';
-    const frags = ["git diff --cached --quiet --ignore-submodules=none --no-relative -- ':!.planning'", 'git rm -r --cached .planning/',
+    const recipe = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; fi';
+    const frags = ["git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'", 'git rm -r --cached .planning/',
       'git commit -m "chore: stop tracking planning docs"', 'unrelated staged paths; unstage them first'];
     const f = 'gsd-core/references/planning-config.md';
     const md = fs.readFileSync(path.join(root, f), 'utf8');
