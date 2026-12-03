@@ -16,7 +16,6 @@ const MARKED = [
   'gsd-core/workflows/execute-phase.md',
   'gsd-core/workflows/fast.md',
   'gsd-core/workflows/pr-branch.md',
-  'gsd-core/workflows/ship.md',
   'gsd-core/workflows/undo.md',
   'pi/package-agents/gsd-executor.md',
 ];
