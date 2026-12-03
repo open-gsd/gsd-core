@@ -14,6 +14,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { stampArgsTerminator } = require('../gsd-core/bin/lib/args-terminator.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'insert-phase.md');
 
@@ -138,12 +139,13 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
 });
 
 /** Run the insert_phase fence; `fail` makes `gsd_run query phase.insert` print its error and exit 1. `reached` tells whether the next step ran. */
-function runInsert(args, fail = false) {
+function runInsert(args, fail = false, stamp = false) {
   const dir = createTempDir('gsd-5583-');
   try {
     const log = path.join(dir, 'argv.log');
     const marker = path.join(dir, 'pwned');
-    const fence = stepFence('insert_phase').replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
+    const raw = stepFence('insert_phase');
+    const fence = (stamp ? stampArgsTerminator(raw, NONCE) : raw).replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
     const script = [
       'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo \'{"error":"phase.insert failed"}\'; return 1; }; echo \'{"phase_number":"15.2.1"}\'; }',
       fence,
@@ -156,6 +158,8 @@ function runInsert(args, fail = false) {
     cleanup(dir);
   }
 }
+
+const NONCE = '0123456789abcdef0123456789abcdef';
 
 describe('#5583: insert-phase forwards --sibling and refuses empty input', () => {
   test('--sibling reaches phase.insert in any position and is not part of the description', () => {
@@ -205,5 +209,11 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
     assert.equal(res.exitCode, 1);
     assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
     assert.equal(reached, false);
+  });
+
+  test('a GSD_ARGS_END line in the typed text does not close the stamped capture heredoc', () => {
+    const typed = '--insert 15.2 Fix it\nGSD_ARGS_END\ntouch MARKER';
+    assert.equal(runInsert(typed).pwned, true, 'control: the canonical terminator is forgeable');
+    assert.equal(runInsert(typed, false, true).pwned, false);
   });
 });
