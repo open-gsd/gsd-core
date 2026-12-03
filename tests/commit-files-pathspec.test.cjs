@@ -3603,7 +3603,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       assert.deepStrictEqual(badPlaceholderLines(`git commit -m x -- ':(literal)<${w}>'`), []);
       assert.equal(badPlaceholderLines(`git commit -m x -- <${w}>`).length, 1);
       assert.equal(badPlaceholderLines(`git commit -m x -- {${w}}`).length, 1);
-    }));
+    }), { seed: 5211, numRuns: 100 });
   });
   test('WIP and recovery examples that use -- . say they run from the worktree root', () => {
     for (const f of ['gsd-core/workflows/execute-phase.md', 'agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md']) {
