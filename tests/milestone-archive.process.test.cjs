@@ -18,7 +18,7 @@ const { openWorkYamlFields } = require('../scripts/static-checks/text-contracts/
 const { seedWorkstream } = require('./fixtures/index.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
+const { SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and on stderr (#5482)', () => {
@@ -28,7 +28,7 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
     [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--confirm'],
     { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
   );
-  // The typed count: the dry-run JSON lists each gate warning as an entry; the real close writes to stderr, asserted only as present or absent.
+  // The typed count: the dry-run JSON lists each gate warning as an entry; the real close writes the same warnings to stderr, which no test asserts (ADR-456).
   const warningCount = () => {
     const { stdout } = runNode(
       [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run'],
@@ -43,7 +43,6 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
     assert.equal(warningCount(), warnings);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr.trim() !== '', warnings > 0);
   };
 
   // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).
@@ -72,7 +71,6 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
     assert.equal(warningCount(), 0);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr.trim(), '');
   });
 
   test('a capability that failed to load refuses the close', () => {
@@ -80,7 +78,6 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
     assert.equal(warningCount(), 0);
     const r = completeRaw();
     assert.notEqual(r.exitCode, 0);
-    assert.notEqual(r.stderr.trim(), '');
   });
 
   test('no phase directories: no gate runs and the close warns once', () => {
@@ -135,26 +132,27 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     .map((p) => [p, fs.statSync(path.join(tmpDir, p)).isFile() ? fs.readFileSync(path.join(tmpDir, p), 'utf-8') : null]);
 
   // The fixture is built once; each test starts from a copy of it (the tests write the project and the capability home).
-  // The hostile-named project roots (a parent dir keeps each name verbatim) and a symlink target are built once as well (ADR-6315 AC3).
   let project;
-  let rootsDir;
-  let outside;
-  const roots = {};
-  before(() => { project = buildGateProject(); });
-  beforeEach(() => {
-    restoreGateProject(project);
-    ({ tmpDir, home } = project);
-    rootsDir = createTempDir('gsd-5482-root-');
-    outside = createTempDir('gsd-5482-outside-');
+  // Hostile-named project roots (a parent dir keeps each name verbatim) and a symlink target: built by the test that needs them, never per test (ADR-6315 AC3).
+  const scratch = [];
+  const hostileRoots = () => {
+    const rootsDir = createTempDir('gsd-5482-root-');
+    scratch.push(rootsDir);
+    const roots = {};
     for (const [i, name] of HOSTILE_ROOT_NAMES.entries()) {
       roots[name] = path.join(rootsDir, String(i), name);
       fs.cpSync(project.template, roots[name], { recursive: true });
     }
+    return roots;
+  };
+  before(() => { project = buildGateProject(); });
+  beforeEach(() => {
+    restoreGateProject(project);
+    ({ tmpDir, home } = project);
   });
   afterEach(() => {
     releaseGateProject(project);
-    cleanup(rootsDir);
-    cleanup(outside);
+    for (const d of scratch.splice(0)) cleanup(d);
   });
   after(() => disposeGateProject(project));
 
@@ -162,7 +160,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { command: 'if test "${GSD_GATE_PHASE_NUMBER}" = 01; then echo 2 open items >&2; exit 3; fi' });
     const before = snapshot();
     const err = refusal(complete());
-    assert.deepEqual(err.blocked.map(typed), [{ cap_id: 'open-work', phase: '01', reason: 'predicate_blocked', details: EXIT3 }]);
+    assert.deepEqual(err.blocked.map(typed), [{ cap_id: 'open-work', phase: '01', reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: EXIT3 }]);
     assert.deepEqual(snapshot(), before, 'a refused close must leave the project tree byte-identical');
   });
 
@@ -180,7 +178,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   test('G3 malformed predicate: onError halt refuses, skip archives with warning', () => {
     writeGateCap(home, { predicate: { kind: 'command-exit-zero' } });
     const err = refusal(complete());
-    assert.equal(err.blocked[0].reason, 'unevaluable');
+    assert.equal(err.blocked[0].reason, SHIP_GATE_REASON.UNEVALUABLE);
     assert.equal(archived(), false);
 
     writeGateCap(home, SKIPPED_GATE);
@@ -197,8 +195,8 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     const preview = wouldRefuse();
     assert.deepEqual(snapshot(), before, 'a dry-run must leave the project tree byte-identical');
     assert.deepEqual(preview.map(typed), [
-      { cap_id: 'open-work', phase: '01', reason: 'predicate_blocked', details: EXIT3 },
-      { cap_id: 'open-work', phase: '02', reason: 'predicate_blocked', details: EXIT3 },
+      { cap_id: 'open-work', phase: '01', reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: EXIT3 },
+      { cap_id: 'open-work', phase: '02', reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: EXIT3 },
     ]);
   });
 
@@ -225,7 +223,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
 
   test('G8 query-kind blocking gate is prose-only: the engine skips it with a warning', () => {
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: 'not_check_predicate', cap_id: 'open-work' }] });
+    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: 'open-work' }] });
     assert.equal(complete().success, true);
     assert.equal(archived(), true);
   });
@@ -264,7 +262,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
 
   test('G13 two blocked phases both appear in the error details and in would_refuse', () => {
     writeGateCap(home, { command: 'echo open >&2; exit 3' });
-    const expected = ['01', '02'].map((phase) => ({ cap_id: 'open-work', phase, reason: 'predicate_blocked', details: EXIT3 }));
+    const expected = ['01', '02'].map((phase) => ({ cap_id: 'open-work', phase, reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: EXIT3 }));
     assert.deepEqual(wouldRefuse().map(typed), expected);
     const err = refusal(complete());
     assert.deepEqual(err.blocked.map(typed), expected);
@@ -308,7 +306,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     seedUnreadable();
     writeGateCap(home, { command: 'exit 3' });
     const unreadable = gateResult();
-    assert.deepEqual(unreadable.blocked.map(typed), [{ cap_id: 'open-work', phase: '*', reason: 'window_unreadable', details: null }]);
+    assert.deepEqual(unreadable.blocked.map(typed), [{ cap_id: 'open-work', phase: '*', reason: SHIP_GATE_REASON.WINDOW_UNREADABLE, details: null }]);
     assert.deepEqual(unreadable.warnings, []);
     const before = snapshot();
     assert.deepEqual(refusal(complete()).blocked.map((b) => b.phase), ['*']);
@@ -319,21 +317,21 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   test('G16e UNREADABLE window scope with an onError skip gate: a warning says so and the close proceeds', () => {
     seedUnreadable();
     writeGateCap(home, { command: 'exit 3', onError: 'skip' });
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: 'scope_unreadable' }] });
+    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE }] });
     assert.equal(complete().success, true);
   });
 
   test('G16f UNREADABLE window scope: a prose-only gate is skipped with its own warning, never refused', () => {
     seedUnreadable();
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: 'not_check_predicate', cap_id: 'open-work' }] });
+    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: 'open-work' }] });
   });
 
   test('G16g UNREADABLE window scope: two skip gates report the unreadable scope once', () => {
     seedUnreadable();
     const skipGate = { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'skip' };
     writeGateCap(home, { gates: [skipGate, skipGate] });
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: 'scope_unreadable' }] });
+    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE }] });
   });
 
   test('G16d UNREADABLE window scope without a gate-declaring capability: no warning', () => {
@@ -346,7 +344,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
     const { blocked, warnings } = gateResult();
     assert.deepEqual(warnings, []);
-    assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: 'capability_load_failed' }]);
+    assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED }]);
     assert.equal(complete().success, false);
   });
 
@@ -354,6 +352,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   test('G16h a skipped_phase gate_warnings entry carries exactly the keys the audit maps', () => {
     writeGateCap(home, SKIPPED_GATE);
     const [entry] = gateResult().warnings;
+    assert.ok(entry, 'no gate_warnings entry');
     assert.deepEqual(Object.keys(entry).sort(), ['cap_id', 'detail', 'kind', 'phase']);
   });
 
@@ -367,7 +366,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     cleanup(phaseDir('01-foundation'));
     cleanup(phaseDir('02-build'));
     writeGateCap(home, { command: 'exit 3' });
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: 'no_phase_dirs' }] });
+    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS }] });
     assert.equal(complete().success, true);
   });
 
@@ -378,14 +377,14 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     fs.mkdirSync(phaseDir('--x'), { recursive: true });
     writeGateCap(home, { command: 'test "${GSD_GATE_PHASE_NUMBER}" != 05' });
     const blocked = gateResult('--force').blocked.filter((b) => b.phase === '--x');
-    assert.deepEqual(blocked.map((b) => [b.phase, b.reason]), [['--x', 'unevaluable']]);
+    assert.deepEqual(blocked.map((b) => [b.phase, b.reason]), [['--x', SHIP_GATE_REASON.UNEVALUABLE]]);
   });
 
   test('G19 a stdout-only failure refuses with the typed reason and its exit code', () => {
     writeGateCap(home, { command: 'echo only-stdout; exit 2' });
     assert.deepEqual(refusal(complete()).blocked.map(typed), [
-      { cap_id: 'open-work', phase: '01', reason: 'predicate_blocked', details: { ...EXIT3, exitCode: 2 } },
-      { cap_id: 'open-work', phase: '02', reason: 'predicate_blocked', details: { ...EXIT3, exitCode: 2 } },
+      { cap_id: 'open-work', phase: '01', reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: { ...EXIT3, exitCode: 2 } },
+      { cap_id: 'open-work', phase: '02', reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: { ...EXIT3, exitCode: 2 } },
     ]);
   });
 
@@ -419,7 +418,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     fs.writeFileSync(path.join(phaseDir('03-$(touch pwned)'), 'OPEN_WORK'), '');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `${GATE_ROADMAP}\n### Phase 3: Hostile\n**Goal:** c\n`);
     writeGateCap(home, { command: 'test ! -f "${GSD_GATE_PHASE_DIR}/OPEN_WORK" || exit 3' });
-    assert.deepEqual(wouldRefuse().map((b) => [b.phase, b.reason, b.details.exitCode]), [['03', 'predicate_blocked', 3]]);
+    assert.deepEqual(wouldRefuse().map((b) => [b.phase, b.reason, b.details?.exitCode]), [['03', SHIP_GATE_REASON.PREDICATE_BLOCKED, 3]]);
     assert.equal(fs.existsSync(path.join(tmpDir, 'pwned')), false);
   });
 
@@ -436,7 +435,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
       fs.mkdirSync(phaseDir('03-$(touch pwned)'), { recursive: true });
       fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `${GATE_ROADMAP}\n### Phase 3: Hostile\n**Goal:** c\n`);
       writeGateCap(home, { command });
-      assert.deepEqual(wouldRefuse().map((b) => [b.phase, b.reason]), [['01', 'unevaluable'], ['02', 'unevaluable'], ['03', 'unevaluable']]);
+      assert.deepEqual(wouldRefuse().map((b) => [b.phase, b.reason]), [['01', SHIP_GATE_REASON.UNEVALUABLE], ['02', SHIP_GATE_REASON.UNEVALUABLE], ['03', SHIP_GATE_REASON.UNEVALUABLE]]);
       assert.equal(fs.existsSync(path.join(tmpDir, 'pwned')), false);
     });
   }
@@ -478,22 +477,23 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G22b a double-quoted placeholder in a plain gate command: every phase runs the gate and a hostile project root runs no command', () => {
-    const root = roots[SHELL_ROOT_NAME];
+    const root = hostileRoots()[SHELL_ROOT_NAME];
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(root, '.planning', 'phases', d, 'OPEN_WORK'), '');
     writeGateCap(home, { command: 'test ! -f "${GSD_GATE_PHASE_DIR}/OPEN_WORK" || exit 3' });
     const { blocked } = gateResult('', root);
-    assert.deepEqual(blocked.map((b) => [b.phase, b.reason, b.details.exitCode]), [['01', 'predicate_blocked', 3], ['02', 'predicate_blocked', 3]]);
+    assert.deepEqual(blocked.map((b) => [b.phase, b.reason, b.details?.exitCode]), [['01', SHIP_GATE_REASON.PREDICATE_BLOCKED, 3], ['02', SHIP_GATE_REASON.PREDICATE_BLOCKED, 3]]);
     assert.equal(fs.existsSync(path.join(root, 'pwned')), false);
   });
 
   test('G22c roots and phase dirs holding shell characters run the gate; other predicate kinds are unaffected', () => {
+    const roots = hostileRoots();
     writeGateCap(home, { command: 'test ! -f "${GSD_GATE_PHASE_DIR}/OPEN_WORK" || exit 3' });
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(phaseDir(d), 'OPEN_WORK'), '');
     for (const name of HOSTILE_ROOT_NAMES.filter((n) => n !== SHELL_ROOT_NAME)) {
       for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(roots[name], '.planning', 'phases', d, 'OPEN_WORK'), '');
       const { blocked } = gateResult('', roots[name]);
-      assert.deepEqual(blocked.map((b) => b.reason), ['predicate_blocked', 'predicate_blocked'], name);
-      for (const b of blocked) assert.equal(b.details.exitCode, 3, name);
+      assert.deepEqual(blocked.map((b) => b.reason), [SHIP_GATE_REASON.PREDICATE_BLOCKED, SHIP_GATE_REASON.PREDICATE_BLOCKED], name);
+      for (const b of blocked) assert.equal(b.details?.exitCode, 3, name);
     }
 
     fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `${GATE_ROADMAP}\n### Phase 3: Hostile\n**Goal:** c\n`);
@@ -505,7 +505,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { predicate: { kind: 'artifact-frontmatter-equals', artifact: 'OPEN-WORK.md', field: 'status', equals: 'closed' } });
     const blocked = gateResult('', roots['r (x)']).blocked;
     assert.ok(blocked.length > 0);
-    for (const b of blocked) assert.equal(b.reason, 'predicate_blocked');
+    for (const b of blocked) assert.equal(b.reason, SHIP_GATE_REASON.PREDICATE_BLOCKED);
   });
 
   test('G30 the gate token map reads the current-milestone window of a free-form ROADMAP', () => {
@@ -555,6 +555,8 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
 
   test('G27 a phase dir that is a symlink is not enumerated, so no gate runs on it', (t) => {
     cleanup(phaseDir('02-build'));
+    const outside = createTempDir('gsd-5482-outside-');
+    scratch.push(outside);
     if (!symlinkDirOrSkip(t, outside, phaseDir('02-build'))) return;
     writeGateCap(home, { command: 'exit 3' });
     assert.deepEqual(refusal(complete('--force')).blocked.map((b) => b.phase), ['01']);

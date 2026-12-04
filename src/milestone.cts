@@ -567,6 +567,8 @@ function renderShipGateWarning(w: ShipGateWarning): string {
 const SHIP_MD_OWNED_GATE_CAPS: ReadonlySet<string> = new Set(['security', 'broken-windows']);
 
 // Aggregate wall-clock budget for every gate and phase of one close; a gate still waiting after it is unevaluable.
+// Evidence: the worst close in tests/milestone-archive.process.test.cjs (2 gates, 2 phases) took 0.27 s on linux, so 300 s is over 1000x that
+// and holds 10 gates that each use the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS. No win32 or darwin timing exists: the process seam logged no spawn of 2 s or more there.
 const SHIP_GATE_RUN_BUDGET_MS = 300_000;
 
 // One window per version, shared by the unstarted-phase guard and the gate token map (ADR-3180 Decision 4(c)).
