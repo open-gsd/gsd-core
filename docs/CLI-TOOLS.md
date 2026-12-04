@@ -774,7 +774,7 @@ choice (the built-in or user default). That is the creation-time counterpart of 
 <key> null`, which removes the key from an existing config.
 
 Unless the choices set `commit_docs` to `false` or `.planning/` is already git-ignored, it also writes `.planning/.gitignore` with a
-`/state.json` line (the derived state contract file is never project content), so a new project
+`/state.json` line and a `/workstreams/*/state.json` line (the derived state contract file is never project content), so a new project
 ignores that file from its first commit. Commit the two files together.
 
 An object is read as a section whenever settings live under its key, and its entries are
