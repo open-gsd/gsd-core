@@ -77,6 +77,11 @@ describe('PR template links (#5427)', () => {
     }
   });
 
+  test('lint:ci runs the lint, so a relative template link fails CI', () => {
+    const { scripts } = require('../package.json');
+    assert.match(scripts['lint:ci'], /node scripts\/lint-pr-template-links\.cjs/);
+  });
+
   test('boundary: a scheme is up to 65 characters; a longer prefix is a relative path', () => {
     for (const n of [64, 65]) {
       assert.deepEqual(kinds(`[t](${'a'.repeat(n)}:x)`), []);
