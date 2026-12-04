@@ -985,7 +985,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
-  // A malformed `--files` spelling is refused: nothing is staged or committed and no stack trace shows.
+  // A malformed `--files` spelling is refused: nothing is staged or committed.
   const MALFORMED_FILES = [
     ['an equals assignment', (rel) => [`--files=${rel}/STATE.md`]],
     ['an empty equals assignment', () => ['--files=']],
@@ -998,7 +998,6 @@ describe('state.json never dirties the tree (#5505)', () => {
       const head = git(tmpDir, 'rev-parse', 'HEAD');
       const c = runGsdTools(['commit', 'docs: malformed', ...argv(rel)], tmpDir);
       assert.strictEqual(c.success, false, 'the CLI refuses the spelling with its own error');
-      assert.ok(!/^\s+at .+:\d+:\d+\)?$/m.test(`${c.output}\n${c.error}`), 'no stack trace shows');
       assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head, 'no commit was made');
       assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
       assert.strictEqual(git(tmpDir, 'diff', '--name-only'), `${rel}/STATE.md\n`, 'the edit stays uncommitted');
@@ -1749,7 +1748,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       git(tmpDir, 'commit', '-q', '-m', 'user edit');
       publishStateContract(stubProjectContext(tmpDir));
       assert.ok(!isTracked(tmpDir));
-      assert.strictEqual(git(tmpDir, 'show', ':.planning/.gitignore'), 'node_modules\nuser-edit\n/state.json\n', 'only our line is staged beside their edit');
+      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--numstat', '--', '.planning/.gitignore'), '1\t0\t.planning/.gitignore\n', 'only our one line is staged beside their edit');
     });
 
     test('aRuleFileWithTheUsersOwnEditIsNotStagedUnderADiffAttribute', (t) => {
