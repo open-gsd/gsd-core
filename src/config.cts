@@ -487,6 +487,10 @@ function planNewProjectConfig(userChoices: Record<string, unknown>, newProjectRo
   // Projects detect the runtime from the install path / .gsd-runtime marker.
   const safeDefaults = { ...userDefaults };
   delete safeDefaults['runtime'];
+  // An unset inherited convention leaves the new-project default in place.
+  if (newProjectRoot && safeDefaults['phase_id_convention'] === null) {
+    delete safeDefaults['phase_id_convention'];
+  }
   const activeRuntime = resolveActiveRuntime(choices);
   if (safeDefaults['resolve_model_ids'] === 'omit' && hasNativeModelAliases(activeRuntime)) {
     delete safeDefaults['resolve_model_ids'];

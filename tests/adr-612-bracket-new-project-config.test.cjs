@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { deriveProjectCode } = require('../gsd-core/bin/lib/config.cjs');
+const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -100,7 +101,7 @@ describe('#5067 initialization and alias contracts', () => {
     fs.writeFileSync(file, JSON.stringify({ phase_naming: 'sequential' }));
     const before = fs.readFileSync(file, 'utf8');
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
-    assert.equal(loadConfig(dir).phase_naming, 'generated');
+    assert.equal(loadConfig(contextForRoot(dir)).phase_naming, 'generated');
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   });
 });
@@ -125,7 +126,7 @@ describe('#5067 initialization boundaries', () => {
     const file = path.join(dir, '.planning', 'config.json');
     assert.equal(JSON.parse(fs.readFileSync(file)).phase_id_convention, undefined);
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
-    assert.equal(loadConfig(dir).phase_id_convention, null);
+    assert.equal(loadConfig(contextForRoot(dir)).phase_id_convention, null);
   });
   test('defaults and choices layer before derivation', () => {
     const dir = project();
@@ -136,6 +137,32 @@ describe('#5067 initialization boundaries', () => {
     assert.equal(JSON.parse(preview.output).config.phase_naming, 'generated');
     const override = runGsdTools(['config-new-project', '{"project_code":"WIN"}', '--dry-run'], dir, isolatedEnv({ home: dir }));
     assert.equal(JSON.parse(override.output).config.project_code, 'WIN');
+  });
+  test('a null convention in global defaults leaves the new project on bracket', () => {
+    const dir = project();
+    const defaultsPath = path.join(dir, '.gsd', 'defaults.json');
+    const defaults = JSON.stringify({ phase_id_convention: null, mode: 'yolo' });
+    fs.mkdirSync(path.dirname(defaultsPath));
+    fs.writeFileSync(defaultsPath, defaults);
+    fs.writeFileSync(path.join(dir, '.planning', 'PROJECT.md'), '# Northwind Trading Company\n');
+    const env = isolatedEnv({ home: dir });
+    const configPath = path.join(dir, '.planning', 'config.json');
+
+    const preview = runGsdTools(['config-new-project', '{}', '--dry-run'], dir, env);
+    assert.equal(preview.success, true, preview.error);
+    const expected = JSON.parse(preview.output).config;
+    assert.equal(expected.phase_id_convention, 'bracket');
+    assert.equal(expected.project_code, 'NTC');
+    assert.equal(expected.mode, 'yolo');
+    assert.equal(fs.existsSync(configPath), false);
+
+    const written = runGsdTools(['config-new-project', '{}'], dir, env);
+    assert.equal(written.success, true, written.error);
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    assert.equal(config.phase_id_convention, expected.phase_id_convention);
+    assert.equal(config.project_code, expected.project_code);
+    assert.equal(config.mode, expected.mode);
+    assert.equal(fs.readFileSync(defaultsPath, 'utf8'), defaults);
   });
   test('project title is scoped to project, independent of workstream', () => {
     const dir = project();
@@ -237,9 +264,10 @@ describe('bracket project codes and phase naming', () => {
       const read = runGsdToolsCaptured(['config-get', 'phase_naming'], dir, isolatedEnv({ home: dir }));
       assert.equal(JSON.parse(read.stdout), 'generated');
       assert.equal(read.stderr, '');
-      assert.equal(loadConfig(dir).phase_naming, 'generated');
-      assert.equal(phaseDirectoryOptions(dir).phaseNaming, 'generated');
-      assert.equal(phaseDirectoryOptions(dir, { phase_naming: alias }).phaseNaming, 'generated');
+      const ctx = contextForRoot(dir);
+      assert.equal(loadConfig(ctx).phase_naming, 'generated');
+      assert.equal(phaseDirectoryOptions(ctx).phaseNaming, 'generated');
+      assert.equal(phaseDirectoryOptions(ctx, { phase_naming: alias }).phaseNaming, 'generated');
       assert.equal(fs.readFileSync(file, 'utf8'), before);
     }
   });
