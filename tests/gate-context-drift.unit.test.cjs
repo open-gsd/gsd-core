@@ -25,6 +25,7 @@ const { put } = require('./helpers/gate-positive-control.cjs');
 
 const gate = require('../gsd-core/bin/lib/gate-context-drift.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const PHASE = '.planning/phases/01-x';
 const CONTEXT_EPOCH = 2000;
@@ -40,7 +41,7 @@ function evaluate(setup, args) {
     restore = setup ? setup(dir) : undefined;
     process.stdout.write = (chunk) => { writes.push(String(chunk)); return true; };
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
-    const result = gate.evaluateContextDriftGate({ projectDir: dir, args });
+    const result = gate.evaluateContextDriftGate({ ctx: resolveProjectContext(dir), args });
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
     assert.deepStrictEqual(writes, [], 'a gate module must not write to stdout/stderr');
