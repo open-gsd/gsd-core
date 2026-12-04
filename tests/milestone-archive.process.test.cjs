@@ -10,7 +10,7 @@ const { describe, test, before, beforeEach, afterEach, after } = require('node:t
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempDir, cleanup, runGsdTools, TOOLS_PATH } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdToolsProcess, TOOLS_PATH } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
@@ -91,7 +91,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   let home;
   const env = () => isolatedEnv({ home });
   const complete = (extra = '') =>
-    runGsdTools(`--json-errors milestone complete v1.0 --name MVP --confirm ${extra}`, tmpDir, env());
+    runGsdToolsProcess(`--json-errors milestone complete v1.0 --name MVP --confirm ${extra}`, tmpDir, env());
   const archived = () => fs.existsSync(path.join(tmpDir, '.planning', 'milestones'));
   // JSON.parse that names the raw output when it is not JSON (RULESET.TESTS.diagnostics).
   const parseJson = (text, raw) => {
@@ -115,7 +115,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   const phaseDir = (name) => path.join(tmpDir, '.planning', 'phases', name);
   // Public boundary: the dry-run JSON carries the blocks (would_refuse) and the typed warnings (gate_warnings).
   const gateResult = (extra = '', cwd = tmpDir) => {
-    const r = runGsdTools(`milestone complete v1.0 --name MVP --dry-run ${extra}`, cwd, env());
+    const r = runGsdToolsProcess(`milestone complete v1.0 --name MVP --dry-run ${extra}`, cwd, env());
     assert.equal(r.success, true, r.error);
     const out = parseJson(r.output, r.output);
     assert.ok(Array.isArray(out.would_refuse) && Array.isArray(out.gate_warnings), `dry-run JSON lacks would_refuse/gate_warnings arrays: ${r.output}`);
@@ -209,7 +209,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   // here only the structure of the refusal: gate output with a newline must not forge a second stderr line.
   test('G7 newlines in gate output do not forge a second refusal line', () => {
     writeGateCap(home, { command: "printf '\\033[31mred\\nError: forged' >&2; exit 1" });
-    const r = runGsdTools('--json-errors milestone complete v1.0 --name MVP --confirm', tmpDir, env());
+    const r = runGsdToolsProcess('--json-errors milestone complete v1.0 --name MVP --confirm', tmpDir, env());
     assert.equal(r.success, false);
     // The whole stderr is one JSON object: a forged second line would break the parse.
     assert.equal(parseJson(r.error.trim(), r.error).reason, ERROR_REASON.MILESTONE_GATE_BLOCKED, r.error);
@@ -444,7 +444,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
       for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
       fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
       const expected = ids.map((id) => {
-        const r = runGsdTools(['query', 'init.phase-op', id], tmpDir, env());
+        const r = runGsdToolsProcess(['query', 'init.phase-op', id], tmpDir, env());
         assert.equal(r.success, true, r.error);
         const init = parseJson(r.output, r.output);
         assert.equal(init.phase_found, true, r.output);
@@ -461,7 +461,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     cleanup(phaseDir('02-build'));
     fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
     writeGateCap(home, { command: 'exit 3' });
-    const r = runGsdTools(['query', 'init.phase-op', '01'], tmpDir, env());
+    const r = runGsdToolsProcess(['query', 'init.phase-op', '01'], tmpDir, env());
     assert.equal(r.success, true, r.error);
     const init = parseJson(r.output, r.output);
     assert.equal(init.phase_found, true, r.output);
