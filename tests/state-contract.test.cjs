@@ -1659,6 +1659,23 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(stillStaged.includes('D\t.planning/workstreams/w1/.gitignore'), 'the user\'s staged deletion is still staged');
     });
 
+    // The carry compares index listings (the pre-staged list, the migration's, the two counts): all four read the unpaired index, or a
+    // staged add and delete of the same bytes would show as one rename and the listings would disagree.
+    test('everyIndexListingOfTheCommitCarryReadsTheUnpairedIndex', (t) => {
+      const tmpDir = trackedProject(t);
+      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
+      git(tmpDir, 'add', '--', '.planning/STATE.md');
+      git(tmpDir, 'commit', '-q', '-m', 'state');
+      publishStateContract(stubProjectContext(tmpDir));
+      fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
+      const listings = [];
+      interceptGit(t, (args) => { if (args.includes('--cached') && args.includes('diff')) listings.push(args); });
+      commitStateMd(tmpDir);
+      const carry = listings.filter((args) => args.includes('--name-only') || args.includes('--name-status'));
+      assert.ok(carry.length >= 4, 'the pre-staged list, the migration list and both counts ran');
+      assert.deepStrictEqual(carry.filter((args) => !args.includes('--no-renames')), []);
+    });
+
     // Every named file skipped: the call has nothing of its own to commit, so the staged migration is no commit of it.
     test('aCallWhoseNamedFilesAreAllSkippedDoesNotCommitTheStagedMigration', (t) => {
       const tmpDir = trackedProject(t);
