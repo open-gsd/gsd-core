@@ -1013,8 +1013,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     smartEntryMod.runSmartEntry(ctx, args, raw);
   }
 
-  function routeCheck({ args, cwd, raw, error, ctx }) {
-    routeCheckCommand({ args, cwd, raw, ctx });
+  function routeCheck({ args, raw, error, ctx }) {
+    routeCheckCommand({ args, raw, ctx });
   }
 
   function routeFindPhase({ args, cwd, raw, error, ctx }) {
@@ -3959,10 +3959,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routeGapAnalysis({ args, cwd, raw, error }) {
+  function routeGapAnalysis({ args, raw, error, ctx }) {
     // Post-planning gap checker (#2493) — unified REQUIREMENTS.md +
           // CONTEXT.md <decisions> coverage report against PLAN.md files.
-          gapChecker.cmdGapAnalysis(cwd, args.slice(1), raw);
+          gapChecker.cmdGapAnalysis(ctx, args.slice(1), raw);
   }
 
   function routeMilestone({ args, cwd, raw, error, ctx }) {
