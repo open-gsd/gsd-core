@@ -76,8 +76,8 @@ const CUT = '\u0001';
 const ALLOWED_TEXT = /^[\u0001\w \t\n./:=,+@%~![\]&;|<>-]{0,4096}$/;
 /** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
 const REFUSED_OPERATOR = /<<|(?<!\|)\|(?!\|)/;
-/** A double-quoted word of path bytes and `${NAME}` references (`"${X}/checks/a.js"`); the bytes beside a placeholder are those of a path. */
-const QUOTED_PLACEHOLDERS = /"(?:[\w./:=,+@%~-]{0,200}\$\{\w{1,128}\}){1,200}[\w./:=,+@%~-]{0,200}"/g;
+/** A double-quoted word of path bytes and `$NAME` or `${NAME}` references (`"$X/checks/a.js"`); the bytes beside a placeholder are those of a path. */
+const QUOTED_PLACEHOLDERS = /"(?:[\w./:=,+@%~-]{0,200}\$(?:\{\w{1,128}\}|\w{1,128})){1,200}[\w./:=,+@%~-]{0,200}"/g;
 /** Where a command ends: `;`, a newline, `&&`, `||` and a lone `&` (the `&` of `2>&1`, `>&2` and `&>` is part of a redirection). */
 const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
 
@@ -98,7 +98,7 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
   // The quoted words as written, without their quotes (`-v${X}` for `"-v${X}"`): the option test reads them, not the mark.
   const quoted: string[] = [];
   const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => {
-    const held = [...word.matchAll(/\$\{(\w{1,128})\}/g)].map((found) => found[1]);
+    const held = [...word.matchAll(/\$(?:\{(\w{1,128})\}|(\w{1,128}))/g)].map((found) => found[1] ?? found[2]);
     if (!held.every((name) => names.includes(name))) return word;
     cuts.push(held[0]);
     quoted.push(word.slice(1, -1));

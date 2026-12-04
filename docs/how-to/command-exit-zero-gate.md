@@ -33,16 +33,31 @@ the project root as its cwd and the inherited process environment.
 node "${GSD_CAP_DIR}/checks/pre-ship.js"
 ```
 
-The command can read three loop-context environment variables. Write each one in plain double quotes (`"${GSD_PHASE_DIR}"`). A use that is not provably in plain double quotes reports `unevaluable`: the check accepts the variable only in an allowed position, for example an argument after the script of a script runner (`node checks/pre-ship.js "${GSD_PHASE_DIR}"`). Move any other command into a script and pass the variable as its argument (`sh check.sh "${GSD_PHASE_DIR}"`). [gate-predicates](../reference/gate-predicates.md) ("Allowed positions") names every allowed position and refused byte once. The old names `PHASE_NUMBER`, `PHASE_DIR` and `PHASE_REQ_IDS` are no longer set. A command that writes one in the braced form (`${PHASE_DIR}`) is refused, and the message names the replacement. A bare `$PHASE_DIR` is the gate's own shell variable and runs. Migration: `'${PHASE_NUMBER}'` becomes `"${GSD_PHASE_NUMBER}"`.
+Read loop context from the namespaced environment variables provided to the
+child. Quote their shell expansion so each value is passed as literal data:
 
-| Variable | Meaning |
+| Environment variable | Meaning |
 |---|---|
-| `GSD_PHASE_NUMBER` | the active phase number (e.g. `03`) |
-| `GSD_PHASE_DIR` | the active phase directory |
-| `GSD_PHASE_REQ_IDS` | the phase's requirement ids |
+| `GSD_GATE_PHASE_NUMBER` | the active phase number (e.g. `03`) |
+| `GSD_GATE_PHASE_DIR` | the resolved absolute phase directory |
+| `GSD_GATE_PHASE_REQ_IDS` | the phase's requirement ids |
 
-Anything else (`${HOME}`, `$VAR`, etc.) is left for `sh` to interpret against
-the inherited env.
+For example, `node checks/pre-ship.js "$GSD_GATE_PHASE_DIR"` passes the directory
+as one argument even if its name contains spaces, quotes, backticks or `$(...)`.
+GSD never rewrites the command text. Missing phase values are empty strings and
+override any inherited variables with these names. Other variables (`${HOME}`,
+`$VAR`, etc.) remain available through the inherited environment.
+
+Existing manifests using `${PHASE_NUMBER}`, `${PHASE_DIR}` or `${PHASE_REQ_IDS}`
+or bare `$PHASE_*` expansions must migrate. Parameter expansions such as
+`${PHASE_DIR:-x}`, `${PHASE_DIR%/*}`, `${#PHASE_DIR}` and `${!PHASE_DIR}` are
+also rejected, even for a manifest's own variables with those reserved names. They
+must migrate to the corresponding quoted shell expansions above. The old
+spellings are rejected before the command runs, with the replacement named in
+the diagnostic. See the [ADR-2008 amendment](../adr/2008-command-exit-zero-gate.md#amendment--2026-10-14-phase-context-is-environment-data).
+Migrate manifests before upgrading: a blocking gate that keeps a retired spelling
+and declares `onError: "skip"` degrades to a warning, so it temporarily stops
+enforcing its block until the command uses `GSD_GATE_PHASE_*`.
 
 ## Step 2 — declare the gate
 
@@ -58,7 +73,7 @@ config key with `when`:
       "check": {
         "predicate": {
           "kind": "command-exit-zero",
-          "command": "node \"${GSD_CAP_DIR}/checks/pre-ship.js\" \"${GSD_PHASE_DIR}\"",
+          "command": "node \"${GSD_CAP_DIR}/checks/pre-ship.js\" \"$GSD_GATE_PHASE_DIR\"",
           "timeout": 30
         }
       },
@@ -96,7 +111,7 @@ into a loop point:
 
 ```bash
 gsd_run check predicate \
-  --predicate '{"kind":"command-exit-zero","command":"node checks/pre-ship.js \"${GSD_PHASE_DIR}\"","timeout":30}' \
+  --predicate '{"kind":"command-exit-zero","command":"node checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"","timeout":30}' \
   --phase-dir ".planning/phases/03-my-phase" \
   --phase-number "03" \
   --raw
@@ -149,7 +164,8 @@ runs again at close, once per phase, so keep it read-only and idempotent.
   last chars are kept. A timeout with empty or whitespace-only stderr shows the head of the
   command instead. Emit a concise diagnostic; don't rely on grepping long output
   downstream.
-- **Env is inherited.** The command sees the full GSD process environment. Do
+- **Env is inherited with phase context overridden.** The three `GSD_GATE_PHASE_*`
+  variables always reflect this invocation, including empty values. Do
   not put secrets in the command string; read them from env or a file like any
   shell script.
 

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Unit tests for the gate-predicate evaluator (pure core) — issue #2008.
+ * Pure-core tests for the gate-predicate evaluator — #2008 / #5318.
  *
  * The evaluator is a pure, deps-injected function:
  *   evaluatePredicate(predicate, context, deps) -> { block, message, details? }
@@ -13,7 +13,7 @@
  *
  * Per RULESET.TESTS.boundary-coverage: exit code boundary (0/1/2), timedOut
  * true/false, message-trim boundary (MAX / MAX+1), timeout pass-through.
- * Per RULESET.TESTS.property-based: interpolation bijection property (fast-check).
+ * Per RULESET.TESTS.property-based-testing: command identity and environment round-trip properties (fast-check).
  */
 
 const { describe, test } = require('node:test');
@@ -22,12 +22,14 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { spell, ALLOWED, PAIRS } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
+  LEGACY_CONTEXT_PLACEHOLDER_RE,
+  LegacyContextPlaceholderError,
   evaluatePredicate,
   COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS,
   COMMAND_MAX_OUTPUT_CHARS,
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
-  INTERPOLATION_VAR_NAMES,
+  PHASE_ENV_NAMES,
 } = require('../gsd-core/bin/lib/gate-predicate-evaluator.cjs');
 
 /**
@@ -56,7 +58,7 @@ function fakeShell(preset) {
   const run = (opts) => {
     calls.push(opts);
     return {
-      exitCode: preset.exitCode ?? 0,
+      exitCode: preset.exitCode === undefined ? 0 : preset.exitCode,
       stdout: preset.stdout ?? '',
       stderr: preset.stderr ?? '',
       signal: preset.signal ?? null,
@@ -67,6 +69,18 @@ function fakeShell(preset) {
 }
 
 const baseCtx = { cwd: '/proj', phaseNumber: '03', phaseDir: '/proj/.planning/phases/03-x', phaseReqIds: 'R-1' };
+
+/** Discover the context namespace from the actual shell seam, rather than a second name roster. */
+function phaseContextVariableNames() {
+  const shell = fakeShell({ exitCode: 0 });
+  evaluatePredicate({ kind: 'command-exit-zero', command: 'true' }, baseCtx, { runBoundedShell: shell.run });
+  assert.deepEqual(shell.calls[0].env, {
+    GSD_GATE_PHASE_NUMBER: baseCtx.phaseNumber,
+    GSD_GATE_PHASE_DIR: baseCtx.phaseDir,
+    GSD_GATE_PHASE_REQ_IDS: baseCtx.phaseReqIds,
+  });
+  return Object.keys(shell.calls[0].env).map((name) => name.slice('GSD_GATE_'.length));
+}
 
 // ─── command-exit-zero: exit-code boundary (0 / 1 / 2) ─────────────────────────
 
@@ -102,6 +116,14 @@ describe('evaluatePredicate — command-exit-zero exit mapping', () => {
       { runBoundedShell: shell.run },
     );
     assert.equal(res.block, true);
+  });
+
+  test('a signal-only result with a null exit code blocks', () => {
+    const shell = fakeShell({ exitCode: null, signal: 'SIGKILL' });
+    const result = evaluatePredicate({ kind: 'command-exit-zero', command: 'x' }, baseCtx, { runBoundedShell: shell.run });
+    assert.equal(result.block, true);
+    assert.equal(result.details.exitCode, null);
+    assert.equal(result.details.signal, 'SIGKILL');
   });
 
   test('exit 127 (ENOENT) => block:true, surfaces not-found', () => {
@@ -162,48 +184,40 @@ describe('evaluatePredicate — command-exit-zero timeout', () => {
   });
 });
 
-// ─── interpolation ────────────────────────────────────────────────────────────
+// ─── phase context transport ──────────────────────────────────────────────────
 
-describe('evaluatePredicate — interpolation', () => {
-  test('${GSD_PHASE_DIR}, ${GSD_PHASE_NUMBER}, ${GSD_PHASE_REQ_IDS} reach the shell as environment values and the text is not rewritten', () => {
+describe('evaluatePredicate — phase context environment', () => {
+  test('phase values are environment data and command text is unchanged', () => {
+    for (const accepted of ['echo "$PHASE_DIRECTORY"', 'echo "$PHASE_DIR_OLD"', 'echo "$GSD_GATE_PHASE_DIR"']) {
+      const acceptedShell = fakeShell({ exitCode: 0 });
+      evaluatePredicate({ kind: 'command-exit-zero', command: accepted }, baseCtx, { runBoundedShell: acceptedShell.run });
+      assert.equal(acceptedShell.calls[0].command, accepted);
+    }
     const shell = fakeShell({ exitCode: 0 });
+    const command = 'echo "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
     evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_REQ_IDS}"' },
+      { kind: 'command-exit-zero', command },
       baseCtx,
       { runBoundedShell: shell.run },
     );
-    assert.equal(shell.calls[0].command, 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}" "${GSD_PHASE_REQ_IDS}"');
+    assert.equal(shell.calls[0].command, command);
     assert.deepEqual(shell.calls[0].env, {
-      GSD_PHASE_DIR: '/proj/.planning/phases/03-x',
-      GSD_PHASE_NUMBER: '03',
-      GSD_PHASE_REQ_IDS: 'R-1',
+      GSD_GATE_PHASE_NUMBER: baseCtx.phaseNumber,
+      GSD_GATE_PHASE_DIR: baseCtx.phaseDir,
+      GSD_GATE_PHASE_REQ_IDS: baseCtx.phaseReqIds,
     });
   });
 
-  test('a value with a shell-significant character is never pasted: the shell expands it from the environment', () => {
+  test('missing phase values are explicit empty environment values', () => {
     const shell = fakeShell({ exitCode: 0 });
-    const phaseDir = '/proj/.planning/phases/01-$(touch pwned) x';
     evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}"' },
-      { ...baseCtx, phaseDir },
+      { kind: 'command-exit-zero', command: 'echo "$GSD_GATE_PHASE_REQ_IDS"' },
+      { cwd: '/proj' },
       { runBoundedShell: shell.run },
     );
-    assert.equal(shell.calls[0].command, 'echo "${GSD_PHASE_DIR}" "${GSD_PHASE_NUMBER}"');
-    assert.equal(shell.calls[0].env.GSD_PHASE_DIR, phaseDir);
-  });
-
-  test('the pre-#5482 spelling is refused in every quoting form, and the error names the placeholder', () => {
-    const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a', phaseReqIds: 'R-1' };
-    const run = (command) => evaluatePredicate({ kind: 'command-exit-zero', command }, ctx, { runBoundedShell: fakeShell({ exitCode: 0 }).run });
-    for (const name of ['PHASE_NUMBER', 'PHASE_DIR', 'PHASE_REQ_IDS']) {
-      const named = { reason: 'legacy-placeholder', placeholder: name };
-      for (const form of [`'\${${name}}'`, `"\${${name}}"`, `\${${name}}`]) {
-        assert.throws(() => run(`test -n ${form}`), named, form);
-      }
-    }
-    assert.doesNotThrow(() => run('test -n "${PHASE_DIR_OTHER}"'));
-    assert.doesNotThrow(() => run('PHASE_DIR=build; test -d "$PHASE_DIR"'));
-  });
+    assert.deepEqual(shell.calls[0].env, {
+      GSD_GATE_PHASE_NUMBER: '', GSD_GATE_PHASE_DIR: '', GSD_GATE_PHASE_REQ_IDS: '',
+    });
 
   describe('every placeholder must be provably in plain double quotes (a conservative refusal)', () => {
     const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a b', phaseReqIds: 'R-1' };
@@ -326,25 +340,25 @@ describe('evaluatePredicate — interpolation', () => {
     const unprovable = (name) => ({ reason: 'unprovable-placeholder', placeholder: name });
 
     test('a placeholder outside plain double quotes, or after a construct the check does not read, throws and names it', () => {
-      for (const name of INTERPOLATION_VAR_NAMES) {
+      for (const name of PHASE_ENV_NAMES) {
         for (const template of REFUSED) {
           assert.throws(() => run(spell(template, name)), unprovable(name), JSON.stringify(template));
         }
       }
     });
     test('an indirect ${!NAME} and a length ${#NAME} are refused: no expansion form is read', () => {
-      for (const name of INTERPOLATION_VAR_NAMES) {
+      for (const name of PHASE_ENV_NAMES) {
         for (const form of ['!', '#']) assert.throws(() => run(`echo "${'$'}{${form}${name}}"`), unprovable(name));
         assert.throws(() => run(`echo ${'$'}{!${name}}`), unprovable(name));
       }
     });
     test('a similar name, a construct without a placeholder and a non-GSD variable throw nothing', () => {
       for (const command of [
-        "echo '${GSD_PHASE_DIR_X}' '$GSD_PHASE_DIRX' '${HOME}'",
+        "echo '${GSD_GATE_PHASE_DIR_X}' '$GSD_GATE_PHASE_DIRX' '${HOME}'",
         'echo "$(date)" `date` $HOME ${HOME}',
         "cat <<'EOF'\nx\nEOF",
         '# a comment\necho ok',
-        "echo \"${GSD_PHASE_DIR_X}\" $'x'",
+        "echo \"${GSD_GATE_PHASE_DIR_X}\" $'x'",
       ]) {
         assert.doesNotThrow(() => run(command), JSON.stringify(command));
       }
@@ -356,14 +370,14 @@ describe('evaluatePredicate — interpolation', () => {
       }
     });
     test('every ALLOWED row passes the check', () => {
-      for (const name of INTERPOLATION_VAR_NAMES) {
+      for (const name of PHASE_ENV_NAMES) {
         for (const template of ALLOWED) {
           assert.doesNotThrow(() => run(spell(template, name)), JSON.stringify(template));
         }
       }
     });
     test('a backslash-newline pair refuses the text, whatever run of backslashes holds it', () => {
-      for (const name of INTERPOLATION_VAR_NAMES) {
+      for (const name of PHASE_ENV_NAMES) {
         for (const backslashes of [1, 2, 3]) {
           const command = spell(`echo a${'\\'.repeat(backslashes)}\n#b "@"`, name);
           assert.throws(() => run(command), unprovable(name), JSON.stringify(command));
@@ -371,26 +385,36 @@ describe('evaluatePredicate — interpolation', () => {
       }
     });
   });
-
-  test('undefined context var => empty string, in the text and in the environment', () => {
-    const shell = fakeShell({ exitCode: 0 });
-    evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'echo "${GSD_PHASE_REQ_IDS}"' },
-      { cwd: '/proj' },
-      { runBoundedShell: shell.run },
-    );
-    assert.equal(shell.calls[0].command, 'echo "${GSD_PHASE_REQ_IDS}"');
-    assert.deepEqual(shell.calls[0].env, { GSD_PHASE_DIR: '', GSD_PHASE_NUMBER: '', GSD_PHASE_REQ_IDS: '' });
   });
 
-  test('foreign ${HOME} placeholder left untouched (shell interprets)', () => {
-    const shell = fakeShell({ exitCode: 0 });
-    evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'echo ${HOME}' },
-      baseCtx,
-      { runBoundedShell: shell.run },
-    );
-    assert.equal(shell.calls[0].command, 'echo ${HOME}');
+  test('each retired context spelling is rejected before execution, including quoted forms', () => {
+    for (const name of phaseContextVariableNames()) {
+      for (const spelling of [
+        `\${${name}}`,
+        `$${name}`,
+        `\${${name}:-fallback}`,
+        `\${${name}%/*}`,
+        `\${#${name}}`,
+        `\${!${name}}`,
+      ]) {
+        for (const quote of ['', "'", '"']) {
+          const shell = fakeShell({ exitCode: 0 });
+          assert.throws(
+            () => evaluatePredicate(
+              { kind: 'command-exit-zero', command: 'check ' + quote + spelling + quote },
+              baseCtx,
+              { runBoundedShell: shell.run },
+            ),
+            (err) => {
+              assert.ok(err instanceof LegacyContextPlaceholderError);
+              assert.deepEqual({ retired: err.retired, replacement: err.replacement }, { retired: name, replacement: 'GSD_GATE_' + name });
+              return true;
+            },
+          );
+          assert.deepEqual(shell.calls, []);
+        }
+      }
+    }
   });
 });
 
@@ -636,6 +660,15 @@ describe('evaluatePredicate — malformed predicate throws (maps to check-cmd fa
     );
   });
 
+  test('command-length boundary accepts max-1 and max without rewriting', () => {
+    for (const length of [COMMAND_MAX_LENGTH - 1, COMMAND_MAX_LENGTH]) {
+      const shell = fakeShell({ exitCode: 0 });
+      const command = 'x'.repeat(length);
+      evaluatePredicate({ kind: 'command-exit-zero', command }, baseCtx, { runBoundedShell: shell.run });
+      assert.equal(shell.calls[0].command, command);
+    }
+  });
+
   test('oversized command throws (ARGV-overflow guard)', () => {
     const huge = 'a'.repeat(COMMAND_MAX_LENGTH + 1);
     assert.throws(
@@ -701,31 +734,36 @@ describe('evaluatePredicate — exported contract surface', () => {
   });
 });
 
-// ─── property-based: interpolation bijection on non-placeholder strings ───────
+// ─── properties: command identity and context round-trip ───────────────────────
 
-describe('evaluatePredicate — interpolation property (fast-check)', () => {
-  test('strings without the 3 placeholders pass through unchanged', () => {
-    fc.assert(
-      fc.property(
-        fc.string({ maxLength: 40 }).filter((s) => s.trim().length > 0 && !/\$\{(GSD_PHASE_NUMBER|GSD_PHASE_DIR|GSD_PHASE_REQ_IDS)\}/.test(s)),
-        (cmd) => {
+describe('evaluatePredicate — phase transport properties (fast-check)', () => {
+  test('accepted commands are byte-for-byte identical regardless of context', () => {
+    fc.assert(fc.property(
+      fc.string({ minLength: 1, maxLength: 80 }).filter((s) => s.trim().length > 0 && !LEGACY_CONTEXT_PLACEHOLDER_RE.test(s)),
+      fc.option(fc.string({ maxLength: 80 }), { nil: undefined }),
+      fc.option(fc.string({ maxLength: 80 }), { nil: undefined }),
+      fc.option(fc.string({ maxLength: 80 }), { nil: undefined }),
+      (command, phaseNumber, phaseDir, phaseReqIds) => {
         const shell = fakeShell({ exitCode: 0 });
         evaluatePredicate(
-          { kind: 'command-exit-zero', command: cmd },
-          baseCtx,
+          { kind: 'command-exit-zero', command },
+          { cwd: '/proj', phaseNumber, phaseDir, phaseReqIds },
           { runBoundedShell: shell.run },
         );
-        // sh -c receives exactly the input; only the 3 known placeholders would have been rewritten.
-        assert.equal(shell.calls[0].command, cmd);
-      }),
-      { numRuns: 100 },
-    );
+        assert.equal(shell.calls[0].command, command);
+        assert.deepEqual(shell.calls[0].env, {
+          GSD_GATE_PHASE_NUMBER: phaseNumber ?? '',
+          GSD_GATE_PHASE_DIR: phaseDir ?? '',
+          GSD_GATE_PHASE_REQ_IDS: phaseReqIds ?? '',
+        });
+      },
+    ), { numRuns: 100 });
   });
 
   // The ctx field behind each placeholder: one loop covers every name, so a new placeholder cannot skip the property.
-  const CTX_FIELD = { GSD_PHASE_NUMBER: 'phaseNumber', GSD_PHASE_DIR: 'phaseDir', GSD_PHASE_REQ_IDS: 'phaseReqIds' };
+  const CTX_FIELD = { GSD_GATE_PHASE_NUMBER: 'phaseNumber', GSD_GATE_PHASE_DIR: 'phaseDir', GSD_GATE_PHASE_REQ_IDS: 'phaseReqIds' };
 
-  for (const name of INTERPOLATION_VAR_NAMES) {
+  for (const name of PHASE_ENV_NAMES) {
     test(`${name}: any value reaches the environment and never the command text`, () => {
       fc.assert(
         fc.property(fc.string({ maxLength: 40 }), (value) => {

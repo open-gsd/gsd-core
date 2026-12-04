@@ -42,8 +42,8 @@ contract documented in ADR-0894 (capability declaration format) and the
    ```bash
    gsd_run check predicate --predicate '<predicate JSON>' [--phase-dir …] [--phase-number …] [--phase-req-ids …] --raw
    ```
-3. `check-command-router.cts:cmdCheckPredicate` parses the predicate, builds the
-   production subprocess binding, and calls
+3. `gate-predicate.cts:evaluateCheckPredicate`, dispatched by the check command
+   router, parses the predicate, builds the production subprocess binding, and calls
    `gate-predicate-evaluator.cjs:evaluatePredicate`, which dispatches by
    `predicate.kind`.
 4. The evaluator returns the standard gate envelope:
@@ -70,33 +70,52 @@ contract.
 | `command` | string | yes | — | The shell command. Non-empty, ≤ 4096 chars |
 | `timeout` | number | no | `30` | Positive finite number, seconds |
 
-**Phase environment values.** Three environment variables come from the gate
-context; all other variables stay for `sh` to interpret. GSD pastes no value into
-the command text: `sh` expands `"${GSD_PHASE_DIR}"` to the exact value, even when
-it holds shell syntax. The evaluator throws (`unevaluable`) unless every use is
-in plain double quotes and in an allowed position (next section).
+**Phase context environment (ADR-2008 amendment, 2026-10-14).** GSD passes
+phase context as environment data and never substitutes text into `command`.
+Use quoted shell expansion to pass each value as one literal argument:
+
+| Environment variable | Source | Workflow flag |
+|---|---|---|
+| `GSD_GATE_PHASE_NUMBER` | the active phase number | `--phase-number` |
+| `GSD_GATE_PHASE_DIR` | the resolved absolute phase directory | `--phase-dir` |
+| `GSD_GATE_PHASE_REQ_IDS` | the phase's requirement ids | `--phase-req-ids` |
+
+For example, `test -d "$GSD_GATE_PHASE_DIR"` receives a directory containing
+quotes, backticks or `$(...)` as data. These three variables override inherited
+values; missing context is set to the empty string, so ambient variables cannot
+supply stale phase context. Other environment variables remain inherited and
+available to the shell as usual.
+
+**Breaking migration.** For each reserved name (`PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`), the guard rejects bare `$NAME`, braced `${NAME}`, other braced parameter expansions, length `${#NAME}` and indirect `${!NAME}` spellings, including quoted and manifest-owned references. Every rejection names the corresponding `"$GSD_GATE_PHASE_NUMBER"`, `"$GSD_GATE_PHASE_DIR"` or `"$GSD_GATE_PHASE_REQ_IDS"` replacement.
+
+The guard checks literal spellings; it does not parse arithmetic expansions such as `$((PHASE_NUMBER + 1))` or join shell backslash-newline continuations. Migrate those references to the corresponding `GSD_GATE_PHASE_*` variables too: otherwise they can read inherited or manifest-defined reserved values instead of the injected phase context.
+
+The replacement is ordinary shell expansion of environment data, not a GSD
+placeholder syntax. GSD does not provide a command-text substitution language.
+The evaluator throws (`unevaluable`) unless every use of a phase variable is in plain
+double quotes and in an allowed position (next section).
 
 **Allowed positions.** The check accepts a double-quoted variable only here; every other
 position is refused, so a command that the list does not name is refused. A text of more than 4096
 characters after the variables are cut out, a path run of more than 200 bytes beside a variable, more than 200 variables in one
 quoted word and a variable name of more than 128 characters are refused too:
 
-- Assignment value or redirection target: `d="${GSD_PHASE_DIR}"`. The assignment stands
-  alone (`d="${GSD_PHASE_DIR}" cmd` is refused: Windows reads `path=` as `PATH`) and its name is
+- Assignment value or redirection target: `d="${GSD_GATE_PHASE_DIR}"`. The assignment stands
+  alone (`d="${GSD_GATE_PHASE_DIR}" cmd` is refused: Windows reads `path=` as `PATH`) and its name is
   lowercase letters and digits (`d`, `data`): bash and its children read the value of `PS4`, `BASH_ENV`,
-  `PROMPT_COMMAND`, `IFS`, `PATH` and the like, so `PS4="${GSD_PHASE_DIR}"` is refused. Redirection
-  target: `cat < "${GSD_PHASE_DIR}"`, `echo x > "${GSD_PHASE_DIR}"`. A copy (`$d`) is refused
+  `PROMPT_COMMAND`, `IFS`, `PATH` and the like, so `PS4="${GSD_GATE_PHASE_DIR}"` is refused. Redirection
+  target: `cat < "${GSD_GATE_PHASE_DIR}"`, `echo x > "${GSD_GATE_PHASE_DIR}"`. A copy (`$d`) is refused
   wherever it stands, so every later use of the value is the double-quoted placeholder itself.
 - Data commands: `test`, `[`, `echo`, `printf`, `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`.
   The variable is any argument. `test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`, as a
-  word of its own or glued to the variable (`printf -v"${GSD_PHASE_DIR}"`,
-  `printf "-v${GSD_PHASE_DIR}"`): bash reads that word as a name with a subscript.
-- Path operand of `find`: `find "${GSD_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
+  word of its own or glued to the variable (`printf -v"${GSD_GATE_PHASE_DIR}"`,
+  `printf "-v${GSD_GATE_PHASE_DIR}"`): bash reads that word as a name with a subscript.
+- Path operand of `find`: `find "${GSD_GATE_PHASE_DIR}" -maxdepth 0`. Only `-H`, `-L` or `-P` may stand before it (`-exec` runs a command).
 - Script runners: `sh`, `bash`, `dash`, `ksh`, `zsh`, `node`, `python`, `python3`, `perl`, `ruby`, `php`, `Rscript`. The variable is an argument after the script
-  word: `node checks/pre-ship.js "${GSD_PHASE_DIR}"`, `sh check.sh "${GSD_PHASE_DIR}"`.
+  word: `node checks/pre-ship.js "${GSD_GATE_PHASE_DIR}"`, `sh check.sh "${GSD_GATE_PHASE_DIR}"`.
   The runner takes no option before its script word (`sh -c`, `node -e` and the like are refused). Python has one exception, the next item.
 - Python flags: `-I`, `-E`, `-s`, `-B`, `-u`, `-S`, `-O`. They take no argument and run no code, so
-  `python3 -I check.py "${GSD_PHASE_DIR}"` is allowed.
+  `python3 -I check.py "${GSD_GATE_PHASE_DIR}"` is allowed.
 
 A command may stand behind `if`, `then`, `elif`, `else`, `while`, `until`, `do`, `!`, `exec` and `NAME=value` words.
 A wrapper (`env`, `timeout`, `command`, `sudo`, `nice`) is no allowed command. `eval`, `trap`, `awk`, `ssh`, `watch`,
@@ -105,61 +124,47 @@ its path operand, above), an interpreter option (`node -e`, `node -r m -e`, `rub
 -e`, `php -r`) and the
 command word itself take no variable.
 
-The check cuts each `"${GSD_PHASE_DIR}"` out of the command (a path may stand beside the variable
-inside its quotes: `"${GSD_PHASE_DIR}/ok"`) and judges what remains by one list of bytes: letters,
+The check cuts each `"${GSD_GATE_PHASE_DIR}"` out of the command (a path may stand beside the variable
+inside its quotes: `"${GSD_GATE_PHASE_DIR}/ok"`) and judges what remains by one list of bytes: letters,
 digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a
 quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole
 text, wherever it stands. The check reads no quote and no escape. So a variable that is unquoted,
-single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_PHASE_DIR}" | sh`), a
-group (`(echo "${GSD_PHASE_DIR}") | sh`), `source <(echo "${GSD_PHASE_DIR}")`, `$(`, a backtick,
+single-quoted, escaped, in a comment or inside `${...}`, a pipe (`echo "${GSD_GATE_PHASE_DIR}" | sh`), a
+group (`(echo "${GSD_GATE_PHASE_DIR}") | sh`), `source <(echo "${GSD_GATE_PHASE_DIR}")`, `$(`, a backtick,
 `<<` and `$'` are all refused, whatever reads the variable. `;`, `&&`, `||`, `&`, a newline and a
 redirection (`>`, `2>&1`) stay allowed: they hand no word to another command. A text without a
 variable is never refused.
 
 The check is conservative, so it also refuses some correct commands. Move the refused part into a
-script and pass the variable as its argument (`sh check.sh "${GSD_PHASE_DIR}"`). Each row below is
+script and pass the variable as its argument (`sh check.sh "${GSD_GATE_PHASE_DIR}"`). Each row below is
 tested:
 
 | Refused | Accepted |
 |---|---|
-| `for id in $GSD_PHASE_REQ_IDS; do ...; done` | `sh check.sh "${GSD_PHASE_REQ_IDS}"` |
-| `sh -c 'test -d $GSD_PHASE_DIR'` | `sh check.sh "${GSD_PHASE_DIR}"` |
-| `sh -c "test -d ${GSD_PHASE_DIR}"` | `sh check.sh "${GSD_PHASE_DIR}"` |
-| `eval "test -d \"${GSD_PHASE_DIR}\""` | `sh check.sh "${GSD_PHASE_DIR}"` |
-| `trap "rm ${GSD_PHASE_DIR}" EXIT` | `sh check.sh "${GSD_PHASE_DIR}"` |
-| `echo "${GSD_PHASE_DIR}" \| xargs ls` | `ls "${GSD_PHASE_DIR}"` |
-| `test -d "${GSD_PHASE_DIR}" # exists` (a comment) | `test -d "${GSD_PHASE_DIR}"` |
-| `test -z "$(ls -A "${GSD_PHASE_DIR}")"` (a command substitution) | `sh check.sh "${GSD_PHASE_DIR}"` |
-
-**Breaking change (#5482).** The names `PHASE_NUMBER`, `PHASE_DIR` and `PHASE_REQ_IDS`
-(written `${PHASE_DIR}`) are no longer set. The evaluator refuses a
-command that uses one, in any quoting form, and the message names the replacement.
-Migration: `test -n '${PHASE_NUMBER}'` becomes `test -n "${GSD_PHASE_NUMBER}"`.
-
-| Environment variable | Source | Workflow flag |
-|---|---|---|
-| `GSD_PHASE_NUMBER` | the active phase number | `--phase-number` |
-| `GSD_PHASE_DIR` | the active phase directory | `--phase-dir` |
-| `GSD_PHASE_REQ_IDS` | the phase's requirement ids | `--phase-req-ids` |
-
-An unset value is the empty string.
+| `for id in $GSD_GATE_PHASE_REQ_IDS; do ...; done` | `sh check.sh "${GSD_GATE_PHASE_REQ_IDS}"` |
+| `sh -c 'test -d $GSD_GATE_PHASE_DIR'` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `sh -c "test -d ${GSD_GATE_PHASE_DIR}"` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `eval "test -d \"${GSD_GATE_PHASE_DIR}\""` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `trap "rm ${GSD_GATE_PHASE_DIR}" EXIT` | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
+| `echo "${GSD_GATE_PHASE_DIR}" \| xargs ls` | `ls "${GSD_GATE_PHASE_DIR}"` |
+| `test -d "${GSD_GATE_PHASE_DIR}" # exists` (a comment) | `test -d "${GSD_GATE_PHASE_DIR}"` |
+| `test -z "$(ls -A "${GSD_GATE_PHASE_DIR}")"` (a command substitution) | `sh check.sh "${GSD_GATE_PHASE_DIR}"` |
 
 **`--phase-dir` is confined to the project.** The value is validated to resolve
-inside the project root before any predicate is evaluated; one that escapes is
-rejected as a usage error rather than evaluated. This applies to both kinds —
-`artifact-frontmatter-equals` resolves its artifact under that directory, and
-`command-exit-zero` passes it as `${GSD_PHASE_DIR}` — so an unconfined value
-would let a **blocking** gate return `block: false` on evidence from a directory
-the caller chose (#4354). An absolute path inside the project is still accepted;
-absolute is not a synonym for escaping. The `GSD_PHASE_DIR` value is always the
-**resolved absolute path**, even when `--phase-dir` was given as a relative
-value — a command relying on `${GSD_PHASE_DIR}` staying relative must not assume
-that.
+inside the project root before either predicate kind is evaluated; one that
+escapes is rejected as a usage error. `artifact-frontmatter-equals` resolves its
+artifact under that directory, and `command-exit-zero` receives it in
+`GSD_GATE_PHASE_DIR`, so an unconfined value could let a **blocking** gate return
+`block: false` on evidence from a directory the caller chose (#4354). An absolute
+path inside the project is accepted. `GSD_GATE_PHASE_DIR` always contains the
+**resolved absolute path**, even when `--phase-dir` was relative.
 
-**Sandbox.** cwd = project root; env = inherited from the GSD process plus `GSD_PHASE_NUMBER`, `GSD_PHASE_DIR` and `GSD_PHASE_REQ_IDS`; killed
-(SIGTERM) on timeout. The command runs as the user, on the user's machine —
-there is no sandbox boundary vs. the user's own shell. See ADR-2008 "Trust
-model".
+**Sandbox.** cwd = project root; env = inherited with the three phase context
+variables above overridden; the direct shell is killed (SIGTERM) on timeout.
+The capability-authored command remains trusted shell code running as the user,
+on the user's machine. Environment transport protects phase data, without adding
+a sandbox boundary or restricting capability-authored shell operations. See
+ADR-2008 "Trust model".
 
 **Result mapping.**
 
@@ -174,6 +179,7 @@ model".
 
 - Missing, non-string, empty, or whitespace-only `command`.
 - `command` longer than 4096 chars.
+- Literal retired `$PHASE_*`, `${PHASE_*}`, other braced parameter, length and indirect spellings listed under "Breaking migration", even when a manifest declares its own variable of that name. Arithmetic and backslash-newline spellings are outside this literal guard.
 - `timeout` present but not a positive finite number.
 - A phase variable that is not provably in plain double quotes (see "Phase environment values" above).
 - A pre-#5482 name (`PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`) in the braced form (`${PHASE_DIR}`), in any quoting. A bare `$PHASE_DIR` is the gate's own shell variable.

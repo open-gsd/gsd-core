@@ -29,6 +29,7 @@ const { cleanup } = require('./helpers.cjs');
 
 // Import loadConfig directly (sync, no CLI subprocess needed)
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
@@ -99,7 +100,7 @@ describe('perf-315 — loadConfig calls detectSubRepos at most once per invocati
 
     try {
       // Load config with workstream option so all three sites can be reached
-      const config = loadConfig(tmpDir, { workstream: wsName });
+      const config = loadConfig(stubProjectContext(tmpDir), { workstream: wsName });
 
       // Behavior lock: sub_repos is correctly resolved
       assert.ok(

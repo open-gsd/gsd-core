@@ -54,7 +54,7 @@ A capability declares a `command-exit-zero` gate under the existing
     "check": {
       "predicate": {
         "kind": "command-exit-zero",
-        "command": "node scripts/check.sh \"${GSD_PHASE_DIR}\"",
+        "command": "node scripts/check.sh \"${PHASE_DIR}\"",
         "timeout": 30
       }
     },
@@ -76,7 +76,7 @@ A capability declares a `command-exit-zero` gate under the existing
 | cwd | Project root (the runtime `cwd`) | Matches the user's working context; the same root existing `check.query` gates operate from |
 | Environment | Inherit process env | The command runs as the user, on the user's machine, in the project they are working on — no sandbox boundary is crossed vs. the user's own shell. Override via the command itself (`env VAR=x ...`) |
 | Timeout | Default 30s; overridable per-gate | Bounded execution is non-negotiable; an unbounded gate could hang the loop forever |
-| Interpolation | `GSD_PHASE_NUMBER`, `GSD_PHASE_DIR` and `GSD_PHASE_REQ_IDS` are set in the gate shell's environment from the gate context (undefined → `''`); no value is substituted into the command text, and every other `${X}` is left for `sh` to interpret. History: the first revision substituted `${PHASE_NUMBER}`, `${PHASE_DIR}` and `${PHASE_REQ_IDS}`; see "Amendment (2026-11-18)". | Parity with the context existing `check.query` gates already receive |
+| Interpolation | `${PHASE_NUMBER}`, `${PHASE_DIR}`, `${PHASE_REQ_IDS}` substituted from gate context; undefined → `''`; all other `${X}` left untouched for `sh` to interpret | Parity with the context existing `check.query` gates already receive |
 | Result mapping | exit 0 → `block:false`; non-zero → `block:true`; timeout (SIGTERM) → `block:true` (`timed_out`); `sh` missing (ENOENT, exit 127) → `block:true` | Fail-closed: every non-zero outcome blocks. A blocking gate with `block:true` halts per the existing two-step gate contract |
 | Output cap | stderr/stdout tail embedded in `message` trimmed to 2000 chars | Keeps the `GATE_RESULT` payload context-bounded |
 
@@ -154,25 +154,75 @@ hiding the mechanism.
 - `src/gate-predicate-evaluator.cts`, `src/check-command-router.cts`
 - Diátaxis docs: `docs/reference/gate-predicates.md`, `docs/how-to/command-exit-zero-gate.md`
 
+## Amendment — 2026-10-14: Phase context is environment data
+
+Issue [#5318](https://github.com/open-gsd/gsd-core/issues/5318) intentionally
+revisits the original **Interpolation** and **Environment** rows above. Textual
+substitution turned filesystem and CLI data into shell code: a phase directory
+containing `$(...)` or backticks executed substitutions even inside double
+quotes, while an apostrophe broke a single-quoted placeholder. The original
+Decision and examples remain the historical record; this amendment governs the
+current command contract.
+
+GSD performs **no textual substitution** in `command-exit-zero` command text.
+The evaluator passes three environment entries to `runBoundedShell`; the
+production binding forwards them to `shell-command-projection.execTool`, which
+merges them over the inherited process environment:
+
+| Environment variable | Gate context | Absent value |
+|---|---|---|
+| `GSD_GATE_PHASE_NUMBER` | `phaseNumber` / `--phase-number` | `''` |
+| `GSD_GATE_PHASE_DIR` | `phaseDir` / `--phase-dir`, resolved absolute path | `''` |
+| `GSD_GATE_PHASE_REQ_IDS` | `phaseReqIds` / `--phase-req-ids` | `''` |
+
+The `GSD_GATE_` namespace distinguishes supplied gate context from ordinary
+user shell variables. Every invocation overrides all three entries, including
+absent values, so inherited values cannot override context or supply a stale
+phase. Unrelated environment entries remain inherited. The names are
+**environment-variable names, not GSD command placeholders**; only the shell
+performs its ordinary expansion. Capability authors pass them as quoted data:
+
+```json
+{
+  "kind": "command-exit-zero",
+  "command": "node checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\" \"$GSD_GATE_PHASE_NUMBER\" \"$GSD_GATE_PHASE_REQ_IDS\"",
+  "timeout": 30
+}
+```
+
+For each reserved name (`PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`), the guard rejects bare `$NAME`, braced `${NAME}`, other braced parameter expansions, length `${#NAME}` and indirect `${!NAME}` spellings, including quoted and manifest-owned references.
+
+The guard checks literal spellings; it does not parse arithmetic expansions such as `$((PHASE_NUMBER + 1))` or join shell backslash-newline continuations. Migrate those references to the corresponding `GSD_GATE_PHASE_*` variables too: otherwise they can read inherited or manifest-defined reserved values instead of the injected phase context.
+
+The capability-authored command remains trusted `sh -c` code under the original
+opt-in install trust model. This amendment protects **phase context data**; it
+does not sandbox capabilities or restrict commands they deliberately author.
+Project-root cwd, command-length validation, bounded timeouts, output limits,
+result mapping, and the #4354 project confinement of `--phase-dir` are unchanged.
+`timedOut` is taken from the Shell Command Projection Module's `ETIMEDOUT`
+classification; a self-delivered SIGTERM blocks as a non-zero command result
+without claiming a timeout. `artifact-frontmatter-equals` is unchanged.
+
+The current authoring contract is documented in
+`docs/reference/gate-predicates.md` and
+`docs/how-to/command-exit-zero-gate.md`. The evaluator no longer exports its
+retired `interpolate` helper or `INTERPOLATION_VAR_NAMES` list.
+
 ## Amendment (2026-11-06): the evaluator keeps the output tail inside the cap (#5593)
 
 Recorded as a dated section because ADRs here are append-only. The Output cap row above reads as superseded on this one point.
 
 The 2000-character cap on the whole `message`, prefix included, is unchanged. What changed is the end that survives: the evaluator now keeps the tail of stderr or stdout. On a timeout with empty or whitespace-only stderr it keeps the head of the command, so the program name survives. Whitespace-only stderr counts as empty, so a non-zero exit then shows stdout.
 
-## Amendment (2026-11-18): placeholders are environment values (#5482)
+## Amendment (2026-11-18): the evaluator refuses an unprovable placeholder position (#5482)
 
-The first revision pasted the values into the command text. A directory name that held shell syntax then ran as a command. The gate shell now receives `GSD_PHASE_NUMBER`, `GSD_PHASE_DIR` and `GSD_PHASE_REQ_IDS` as environment values, in addition to the inherited process environment (the Environment row). The `GSD_` prefix keeps them apart from ordinary user shell variables. This follows the maintainer ruling on #5318.
+The amendment of 2026-10-14 passes the phase values as environment data, so a value never becomes command text. A value can still run as code where the shell reads it as code: `PS4="$GSD_GATE_PHASE_DIR"; set -x`, `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval` and `trap` all re-parse it.
 
-GSD pastes no value into the command text; the command reaches `sh` unchanged, so a gate double-quotes the variable (`"${GSD_PHASE_DIR}"`).
+The evaluator throws (`unevaluable`) unless every `GSD_GATE_PHASE_*` variable is provably in plain double quotes, in an allowed position. It reads no quote and no escape: it cuts each `"$GSD_GATE_PHASE_DIR"` (a path may stand beside the variable inside its quotes) out of the text and judges what remains by one list of bytes, letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole text. Four Major bypasses in one round (`'..'"| sh"`, `\>&`, `\||`, `$0`) came from reading quotes and escapes by hand, so none is read. It accepts a double-quoted variable only in an allowed position (an allow rule, not a list of refused commands: a refuse list missed `node -r mod -e` and `ruby -C dir -e`). [gate-predicates](../reference/gate-predicates.md) ("Allowed positions") names the allowed set once. This follows the maintainer reviews of 2026-11-08 ("Throw unless every non-inert placeholder is provably in the double-quote state") and 2026-11-18 (refuse "a gate that passes a placeholder inside the argument of a re-parsing consumer"), and it refuses some commands that are correct. The fix is to move the refused part into a script and pass the variable as its argument (`sh check.sh "$GSD_GATE_PHASE_DIR"`):
 
-The old names `PHASE_NUMBER`, `PHASE_DIR` and `PHASE_REQ_IDS` are no longer set. The evaluator throws for a command that uses one (`${PHASE_DIR}`), in single, double or no quotes, and the gate takes its `onError` path (`unevaluable`). The message names the replacement. Migration: `test -n '${PHASE_NUMBER}'` becomes `test -n "${GSD_PHASE_NUMBER}"`.
-
-The evaluator throws (`unevaluable`) unless every `GSD_PHASE_*` variable is provably in plain double quotes, in an allowed position. It reads no quote and no escape: it cuts each `"${GSD_PHASE_DIR}"` (a path may stand beside the variable inside its quotes) out of the text and judges what remains by one list of bytes, letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole text. Four Major bypasses in one round (`'..'"| sh"`, `\>&`, `\||`, `$0`) came from reading quotes and escapes by hand, so none is read. It accepts a double-quoted variable only in an allowed position (an allow rule, not a list of refused commands: a refuse list missed `node -r mod -e` and `ruby -C dir -e`), because a variable in text that a command runs as code would run: the outer shell has already pasted the value into that text, so a directory name such as `x$(touch PWNED)` would run as a command. [gate-predicates](../reference/gate-predicates.md) ("Allowed positions") names the allowed set once. This follows the maintainer reviews of 2026-11-08 ("Throw unless every non-inert placeholder is provably in the double-quote state") and 2026-11-18 (refuse "a gate that passes a placeholder inside the argument of a re-parsing consumer"), and it refuses some commands that are correct. The fix is to move the refused part into a script and pass the variable as its argument (`sh check.sh "${GSD_PHASE_DIR}"`):
-
-- `sh check.sh "${GSD_PHASE_REQ_IDS}"` replaces `for id in $GSD_PHASE_REQ_IDS; do ...; done`; the script splits the value as its author wants.
-- `sh check.sh "${GSD_PHASE_DIR}"` replaces `sh -c "test -d ${GSD_PHASE_DIR}"`, `eval "test -d \"${GSD_PHASE_DIR}\""` and `trap "rm ${GSD_PHASE_DIR}" EXIT`; the value is an argument, which the script reads as data.
-- `ls "${GSD_PHASE_DIR}"` replaces `echo "${GSD_PHASE_DIR}" | xargs ls`.
+- `sh check.sh "$GSD_GATE_PHASE_REQ_IDS"` replaces `for id in $GSD_GATE_PHASE_REQ_IDS; do ...; done`; the script splits the value as its author wants.
+- `sh check.sh "$GSD_GATE_PHASE_DIR"` replaces `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval "test -d \"$GSD_GATE_PHASE_DIR\""` and `trap "rm $GSD_GATE_PHASE_DIR" EXIT`; the value is an argument, which the script reads as data.
+- `ls "$GSD_GATE_PHASE_DIR"` replaces `echo "$GSD_GATE_PHASE_DIR" | xargs ls`.
 
 ## Amendment (2026-11-18): the milestone engine backstop (#5482)
 
