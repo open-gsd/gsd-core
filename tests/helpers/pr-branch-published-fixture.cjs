@@ -100,7 +100,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     extractPickLoop(text),
     b('git checkout "$CURRENT_BRANCH"'),
     b('{ DIFF_PATHS=$('),
-    b('git update-ref "$PENDING_REF"'),
+    b('git update-ref --stdin'),
   ].join('\n');
   return runSh(script, cwd);
 }

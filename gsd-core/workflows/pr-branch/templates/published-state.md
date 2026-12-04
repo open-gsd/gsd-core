@@ -53,13 +53,19 @@ if [ -n "$PENDING_TIP" ]; then
 fi
 settle_pending() {
   case $PENDING_VERDICT in
-    promote) if git update-ref "$MARKER_REF" "$PENDING_TIP"; then drop_pending; else KEEP=1; echo "WARNING: could not record $MARKER_REF; next run will replay commits." >&2; fi ;;
+    promote)
+      # A pending build at or behind a marker that was re-anchored by hand must not move the marker back. One transaction writes the marker and drops both pending refs.
+      _a=1; [ -z "$MARKER_OLD" ] || { _to git merge-base --is-ancestor "$PENDING_TIP" "$MARKER_OLD"; _a=$?; }
+      if [ $_a = 0 ]; then drop_pending
+      elif [ $_a = 1 ] && printf 'update %s %s\ndelete %s\ndelete %s\n' "$MARKER_REF" "$PENDING_TIP" "$PENDING_REF" "$PR_TIP_REF" | git update-ref --stdin; then :
+      else KEEP=1; echo "WARNING: could not record $MARKER_REF; next run will replay commits." >&2; fi ;;
     drop)
       drop_pending
-      echo "WARNING: dropped the pending build $PENDING_TIP: its merge into $TARGET is not proven, so its commits will be replayed. If it was merged (squash, rebase, or on a remote $TARGET not yet pulled), update $TARGET, then re-anchor: git update-ref $(shq "$MARKER_REF") $PENDING_TIP" >&2 ;;
+      echo "WARNING: dropped the pending build $PENDING_TIP: its merge into $_T is not proven, so its commits will be replayed. If it was merged (squash, rebase, or on a remote $_T not yet pulled), update $_T, then re-anchor: git update-ref $(shq "$MARKER_REF") $PENDING_TIP" >&2 ;;
   esac
 }
 
+MARKER_OLD=$MARKER_TIP
 [ "$PENDING_VERDICT" = promote ] && MARKER_TIP=$PENDING_TIP
 if [ -n "$MARKER_TIP" ]; then
   _to git merge-base --is-ancestor "$MARKER_TIP" "$CUR"; _a=$?
@@ -104,10 +110,10 @@ RW_PATHS_EOF
     case $REWRITE in
       "OK -") ;;
       OK\ *) BASE=${REWRITE#OK } ;;
-      *) echo "WARNING: $MARKER_REF is not an ancestor of $CURRENT_BRANCH and its patches do not all match a commit here (history rewritten); using $TARGET as base. Re-anchor: git update-ref $(shq "$MARKER_REF") <rebased commit equivalent to last published tip>" >&2 ;;
+      *) echo "WARNING: $MARKER_REF is not an ancestor of $CURRENT_BRANCH and its patches do not all match a commit here (history rewritten); using $_T as base. Re-anchor: git update-ref $(shq "$MARKER_REF") <rebased commit equivalent to last published tip>" >&2 ;;
     esac
   fi
 elif [ -n "$PR_BRANCH_MERGED" ]; then
-  echo "WARNING: $PR_BRANCH is merged into $TARGET but nothing is recorded as published for $CURRENT_BRANCH in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $CURRENT_BRANCH>" >&2
+  echo "WARNING: $_P is merged into $_T but nothing is recorded as published for $CURRENT_BRANCH in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $CURRENT_BRANCH>" >&2
 fi
 ```
