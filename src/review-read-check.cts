@@ -634,7 +634,7 @@ export function runReadCheck(
       }
       budget -= Buffer.byteLength(content, 'utf8');
       expected.push(planFacts(rel, content));
-      for (const line of content.split(/\r?\n/)) if (line.startsWith('#### ')) quotedHeaders.add(line.replace(/\s+$/, ''));
+      for (const line of content.split(/\r?\n/)) if (line.startsWith('#### ')) quotedHeaders.add(line.trimEnd());
     } catch {
       unchecked.add(planIdOf(rel));
     }
