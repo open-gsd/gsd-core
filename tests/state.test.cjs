@@ -7884,7 +7884,7 @@ describe('#3187 chain-owner identity — every consumer agrees with stateFieldVa
     const ownerPhase = stateDocument.stateFieldValue(fm, body, 'current_phase', 'Current Phase').value;
     assert.strictEqual(ownerPhase, '4');
 
-    const inv = workstreamInventory.inspectWorkstream(tmpDir, 'ws-c5');
+    const inv = workstreamInventory.inspectWorkstream(stubProjectContext(tmpDir), 'ws-c5');
     assert.ok(inv, 'inspectWorkstream should find the seeded workstream');
     assert.strictEqual(inv.current_phase, ownerPhase);
   });

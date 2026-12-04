@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createCustomPhaseProject: fixture, runCustomPhaseCommand: run, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 test('custom lifecycle identity: a checked markerless A-b does not complete A', (t) => {
   const cwd = fixture(null);
@@ -66,7 +67,7 @@ for (const id of ['PRODUCT-BOUNDARY', 'SETUP-2']) {
       fs.mkdirSync(path.join(ws, 'phases', extra));
       fs.writeFileSync(path.join(ws, 'phases', extra, '02-01-PLAN.md'), '---\nphase: 2\nplan: 01\n---\n# Plan\n');
       if (id === 'SETUP-2') fs.appendFileSync(path.join(ws, 'ROADMAP.md'), '| 2. Numeric | v1.0 | 0/1 | Not started | - |\n\n### Phase 2: Numeric\n');
-      const inv = require('../gsd-core/bin/lib/workstream-inventory.cjs').inspectWorkstream(cwd, 'custom', {active: null});
+      const inv = require('../gsd-core/bin/lib/workstream-inventory.cjs').inspectWorkstream(stubProjectContext(cwd), 'custom', {active: null});
       assert.ok(inv);
       assert.equal(inv.total_plans, id === 'SETUP-2' ? 2 : 1, JSON.stringify(inv));
     } finally { cleanup(cwd); }

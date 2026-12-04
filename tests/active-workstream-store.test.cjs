@@ -14,6 +14,7 @@ const {
   getActiveWorkstream,
   setActiveWorkstream,
 } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 describe('active-workstream-store', () => {
   test('validateWorkstreamName accepts canonical names', () => {
@@ -50,7 +51,7 @@ describe('active-workstream-store', () => {
   });
 
   test('resolveActiveWorkstream precedence: cli > env > store', () => {
-    const cli = resolveActiveWorkstream('/repo', ['state', 'json', '--ws', 'cli-ws'], {
+    const cli = resolveActiveWorkstream(stubProjectContext('/repo'), ['state', 'json', '--ws', 'cli-ws'], {
       GSD_WORKSTREAM: 'env-ws',
     }, {
       getStored: () => 'store-ws',
@@ -58,7 +59,7 @@ describe('active-workstream-store', () => {
     assert.equal(cli.ws, 'cli-ws');
     assert.equal(cli.source, 'cli');
 
-    const env = resolveActiveWorkstream('/repo', ['state', 'json'], {
+    const env = resolveActiveWorkstream(stubProjectContext('/repo'), ['state', 'json'], {
       GSD_WORKSTREAM: 'env-ws',
     }, {
       getStored: () => 'store-ws',
@@ -66,7 +67,7 @@ describe('active-workstream-store', () => {
     assert.equal(env.ws, 'env-ws');
     assert.equal(env.source, 'env');
 
-    const store = resolveActiveWorkstream('/repo', ['state', 'json'], {
+    const store = resolveActiveWorkstream(stubProjectContext('/repo'), ['state', 'json'], {
       GSD_WORKSTREAM: '',
     }, {
       getStored: () => 'store-ws',
@@ -76,7 +77,7 @@ describe('active-workstream-store', () => {
   });
 
   test('resolveActiveWorkstream returns none when no source provides a workstream', () => {
-    const resolved = resolveActiveWorkstream('/repo', ['state', 'json'], {
+    const resolved = resolveActiveWorkstream(stubProjectContext('/repo'), ['state', 'json'], {
       GSD_WORKSTREAM: '',
     }, {
       getStored: () => null,
@@ -87,7 +88,7 @@ describe('active-workstream-store', () => {
 
   test('resolveActiveWorkstream rejects invalid selected name', () => {
     assert.throws(
-      () => resolveActiveWorkstream('/repo', ['state', 'json', '--ws', 'bad/name']),
+      () => resolveActiveWorkstream(stubProjectContext('/repo'), ['state', 'json', '--ws', 'bad/name']),
       /Invalid workstream name/
     );
   });
@@ -113,7 +114,7 @@ describe('active-workstream-store', () => {
       const session = createMemoryPointerAdapter('session-ws');
       const shared = createMemoryPointerAdapter('shared-ws');
 
-      const active = getActiveWorkstream(tmpDir, {
+      const active = getActiveWorkstream(stubProjectContext(tmpDir), {
         activeWorkstreamAdapters: { session, shared },
       });
       assert.equal(active, 'session-ws');
@@ -126,7 +127,7 @@ describe('active-workstream-store', () => {
 
   test('getActiveWorkstream self-heals invalid pointer names', () => {
     const adapter = createMemoryPointerAdapter('bad/name');
-    const active = getActiveWorkstream('/fake/repo', { activeWorkstreamAdapter: adapter });
+    const active = getActiveWorkstream(stubProjectContext('/fake/repo'), { activeWorkstreamAdapter: adapter });
     assert.equal(active, null);
     assert.equal(adapter.read(), null);
   });
@@ -136,7 +137,7 @@ describe('active-workstream-store', () => {
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams'), { recursive: true });
       const adapter = createMemoryPointerAdapter('ghost');
-      const active = getActiveWorkstream(tmpDir, { activeWorkstreamAdapter: adapter });
+      const active = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
       assert.equal(active, null);
       assert.equal(adapter.read(), null);
     } finally {
@@ -146,7 +147,7 @@ describe('active-workstream-store', () => {
 
   test('setActiveWorkstream clears pointer on null value', () => {
     const adapter = createMemoryPointerAdapter('alpha');
-    setActiveWorkstream('/fake/repo', null, { activeWorkstreamAdapter: adapter });
+    setActiveWorkstream(stubProjectContext('/fake/repo'), null, { activeWorkstreamAdapter: adapter });
     assert.equal(adapter.read(), null);
   });
 });
