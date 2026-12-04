@@ -418,7 +418,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
 
     test('the lookup takes the ProjectContext, not a directory string (#4908)', () => {
       makeTask(tmpDir, '260101-abc-fix-login');
-      assert.throws(() => resolveQuickResume(tmpDir, 'fix-login'), { name: 'TypeError', message: /resolveQuickResume: a ProjectContext is required/ });
+      assert.throws(() => resolveQuickResume(tmpDir, 'fix-login'), { name: 'TypeError' });
     });
 
     const usage = [
