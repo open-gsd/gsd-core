@@ -9,7 +9,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext } from './project-context.cjs';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryPrefixSrc, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
@@ -296,10 +296,12 @@ function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: s
  * computeUiPlanGate in gate-ui-plan.cts calls) so ui-plan-gate uses the SAME
  * phase resolution as `roadmap.get-phase` — not a milestone-only subset.
  */
-function getRoadmapPhaseWithFallback(cwd: string, phaseNum: string): string | null {
+function getRoadmapPhaseWithFallback(ctx: ProjectContext, phaseNum: string): string | null {
+  requireProjectContext(ctx, 'getRoadmapPhaseWithFallback');
+  const cwd = ctx.projectRoot;
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
   if (isSentinelPhaseId(stripProjectCodePrefix(phaseNum))) return null;
-  const roadmapPath = planningPaths(cwd).roadmap;
+  const roadmapPath = planningPaths(ctx).roadmap;
   // Read directly rather than gating on fs.existsSync: existsSync returns false
   // on EACCES/EIO too, which would mask an UNREADABLE roadmap as "missing" and
   // let a blocking gate certify empty scope (#2365 review). Honor the documented
@@ -317,7 +319,7 @@ function getRoadmapPhaseWithFallback(cwd: string, phaseNum: string): string | nu
   // #2121/#2114: iterate the shared lookup-source list (exact → numeric →
   // prefix-tolerant) so this resolver matches getRoadmapPhaseInternal and a
   // bare-number query resolves a drifted project-code-prefixed heading.
-  const convention = resolvePhaseIdConvention(cwd);
+  const convention = resolvePhaseIdConvention(ctx);
   for (const source of roadmapPhaseLookupSources(phaseNum)) {
     const milestoneResult = searchPhaseInContent(milestoneContent, source, phaseNum, convention);
     if (milestoneResult && !milestoneResult.error) return milestoneResult.section ?? null;
@@ -330,13 +332,15 @@ function getRoadmapPhaseWithFallback(cwd: string, phaseNum: string): string | nu
 
 // ─── cmdRoadmapGetPhase ───────────────────────────────────────────────────────
 
-function cmdRoadmapGetPhase(cwd: string, phaseNum: string, raw: boolean): void {
+function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapGetPhase');
+  const cwd = ctx.projectRoot;
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
   if (isSentinelPhaseId(stripProjectCodePrefix(phaseNum))) {
     output({ found: false, phase_number: phaseNum }, raw, '');
     return;
   }
-  const roadmapPath = planningPaths(cwd).roadmap;
+  const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
     output({ found: false, error: 'ROADMAP.md not found' }, raw, '');
@@ -348,7 +352,7 @@ function cmdRoadmapGetPhase(cwd: string, phaseNum: string, raw: boolean): void {
     const milestoneContent = extractCurrentMilestone(rawContent, cwd);
 
     const fullContent = stripShippedMilestones(rawContent);
-    const convention = resolvePhaseIdConvention(cwd);
+    const convention = resolvePhaseIdConvention(ctx);
 
     // #2121/#2114: iterate the shared lookup-source list (exact → numeric →
     // prefix-tolerant) so all three roadmap resolvers share one contract and a
@@ -487,7 +491,7 @@ const occurrenceKey = (num: string, bracketId?: string): string => {
  * same enrichment, not a second derivation.
  */
 function collectAnalyzePhases(
-  cwd: string,
+  ctx: ProjectContext,
   content: string,
   phasesDir: string,
   phaseDirNames: string[],
@@ -556,7 +560,7 @@ function collectAnalyzePhases(
     const depends_on = dependsMatch ? dependsMatch[1].trim() : null;
 
     // Check completion on disk
-    const lookup = resolvePhaseDirectoryLookup(cwd, phaseNum, undefined, directoryContext);
+    const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);
     let diskStatus: string = DISK_STATUS.NO_DIRECTORY;
     let planCount = 0;
     let summaryCount = 0;
@@ -675,7 +679,7 @@ function collectAnalyzePhases(
     // Preserve that behavior while heading occurrences gain bracket identity.
     detailKeys.add(occurrenceKey(tr.id));
     if (seen.has(stripPadA(tr.id))) continue;
-    const tableLookup = resolvePhaseDirectoryLookup(cwd, tr.id, undefined, directoryContext);
+    const tableLookup = resolvePhaseDirectoryLookup(ctx, tr.id, undefined, directoryContext);
     const dirMatchA = matchPhaseDirsForLookup(phaseDirNames, tableLookup, undefined, directoryContext).matches[0];
     let tPlanCount = 0;
     let tSummaryCount = 0;
@@ -723,8 +727,10 @@ function collectAnalyzePhases(
   return { phases, detailKeys, statusError };
 }
 
-function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
-  const roadmapPath = planningPaths(cwd).roadmap;
+function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapAnalyze');
+  const cwd = ctx.projectRoot;
+  const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
     output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
@@ -736,11 +742,11 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
   // distinguishable signal in the output instead of a silent `phase_count: 0`
   // indistinguishable from a genuinely empty milestone.
   const { value: content, scope } = extractCurrentMilestoneScoped(rawContent, cwd);
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   // #612: resolve once per command and thread the same reading through both
   // the scoped scan and any fallback scan.
-  const directoryContext = phaseDirectoryOptions(cwd, undefined, rawContent);
-  const convention = resolvePhaseIdConvention(cwd);
+  const directoryContext = phaseDirectoryOptions(ctx, undefined, rawContent);
+  const convention = resolvePhaseIdConvention(ctx);
   const G = convention === 'bracket' ? 1 : 0;
 
   // Build phase directory lookup once (O(1) readdir instead of O(N) per phase)
@@ -759,7 +765,7 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
   // Scan the scoped milestone window for phase-detail headings and enrich each
   // with its on-disk status. Extracted into `collectAnalyzePhases` (#3165) so
   // the SAME enrichment re-runs on the fallback below — not a second copy.
-  let collected = collectAnalyzePhases(cwd, content, phasesDir, _phaseDirNames, convention, directoryContext);
+  let collected = collectAnalyzePhases(ctx, content, phasesDir, _phaseDirNames, convention, directoryContext);
   let phases = collected.phases;
   let detailKeys = collected.detailKeys;
   // #5118: carried from every phaseStatus read this command makes.
@@ -786,7 +792,7 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
   // populated, flagged result.
   if (phases.length === 0 && scope !== SCOPE.COMPLETE && _phaseDirNames.length > 0) {
     const fallbackContent = stripShippedMilestones(rawContent);
-    const fallbackCollection = collectAnalyzePhases(cwd, fallbackContent, phasesDir, _phaseDirNames, convention, directoryContext);
+    const fallbackCollection = collectAnalyzePhases(ctx, fallbackContent, phasesDir, _phaseDirNames, convention, directoryContext);
     if (fallbackCollection.phases.length > 0) {
       collected = fallbackCollection;
       phases = collected.phases;
@@ -883,7 +889,7 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
   if (phases.length === 0 && checklistOccurrences.length > 0 && !hasPhaseListingTableHeader(effectiveContent)) {
     for (const occ of checklistOccurrences) {
       if (isSentinelPhase(occ.token, occ.bracketId)) continue;
-      const checklistLookup = resolvePhaseDirectoryLookup(cwd, occ.token, undefined, directoryContext);
+      const checklistLookup = resolvePhaseDirectoryLookup(ctx, occ.token, undefined, directoryContext);
       const dirMatch = matchPhaseDirsForLookup(_phaseDirNames, checklistLookup, undefined, directoryContext).matches[0];
       let diskStatus = 'no_directory';
       let planCount = 0;
@@ -956,7 +962,7 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
   let scopedTotalSummaries = 0;
   let progressScope: Scope = SCOPE.UNREADABLE;
   try {
-    const { value: progressDirs, scope: scopedResult } = listMilestonePhaseDirs(phasesDir, { cwd });
+    const { value: progressDirs, scope: scopedResult } = listMilestonePhaseDirs(phasesDir, { ctx });
     progressScope = scopedResult;
     for (const dir of progressDirs) {
       const scan = scanPhasePlans(path.join(phasesDir, dir));
@@ -1021,7 +1027,7 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
     if (!table.ok || !table.value.columns.includes('Phase') || !table.value.columns.includes('Status')) { tableUnreadable = true; return scoped; }
     const wantMilestone = table.value.columns.includes('Milestone')
-      ? normalizeMilestoneToken(roadmapParserModule.getMilestoneInfo(cwd).value?.version)
+      ? normalizeMilestoneToken(roadmapParserModule.getMilestoneInfo(ctx).value?.version)
       : null;
     for (const r of table.value.rows) {
       if (wantMilestone !== null && (wantMilestone === '' || normalizeMilestoneToken(r['Milestone']) !== wantMilestone)) continue;
@@ -1096,8 +1102,10 @@ function cmdRoadmapAnalyze(cwd: string, raw: boolean): void {
  * window (`extractCurrentMilestoneScoped` + `scanMilestonePhaseIds`), no
  * fallback, so a narrowed window is always visible as a changed phase set.
  */
-function cmdRoadmapMilestoneScope(cwd: string, raw: boolean): void {
-  const roadmapPath = planningPaths(cwd).roadmap;
+function cmdRoadmapMilestoneScope(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapMilestoneScope');
+  const cwd = ctx.projectRoot;
+  const roadmapPath = planningPaths(ctx).roadmap;
 
   if (!fs.existsSync(roadmapPath)) {
     output({ error: 'ROADMAP.md not found', scope: SCOPE.UNREADABLE, phases: [], phase_count: 0 }, raw, undefined);
@@ -1114,7 +1122,7 @@ function cmdRoadmapMilestoneScope(cwd: string, raw: boolean): void {
   // as fallback.
   let phaseIdConvention: string | undefined | null;
   try {
-    const cfg = loadConfigForScope(cwd);
+    const cfg = loadConfigForScope(ctx);
     phaseIdConvention = cfg['phase_id_convention'] as string | undefined | null;
   } catch {
     phaseIdConvention = undefined;
@@ -1272,10 +1280,12 @@ function planFileStems(phaseDir: string): Set<string> {
  * `status: superseded` plan is excluded, as from every count, and so is a file whose name has no canonical plan id, which
  * could never have a row). A phase that lists no plan rows has no list to disagree with and is skipped.
  */
-function checkPlanRowsAgainstDisk(cwd: string, roadmapContent: string): Array<{ code: string; message: string }> {
+function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): Array<{ code: string; message: string }> {
+  requireProjectContext(ctx, 'checkPlanRowsAgainstDisk');
+  const cwd = ctx.projectRoot;
   const warnings: Array<{ code: string; message: string }> = [];
   const visible = roadmapParserModule.maskArchivedDetails(roadmapContent, cwd).visible;
-  const directoryContext = phaseDirectoryOptions(cwd, undefined, roadmapContent);
+  const directoryContext = phaseDirectoryOptions(ctx, undefined, roadmapContent);
   const headings = tokenizeHeadings(visible);
   const phaseHeadingText = (text: string): string => text.replace(/^\[[^\]]*\]\s*/, '');
   headings.forEach((heading, i) => {
@@ -1285,7 +1295,7 @@ function checkPlanRowsAgainstDisk(cwd: string, roadmapContent: string): Array<{ 
     // and a trailing `## Notes` section does not.
     const next = headings.slice(i + 1).find((h) => h.level <= heading.level);
     const section = visible.slice(heading.offset, next ? next.offset : visible.length);
-    const phaseInfo = findPhaseInternal(cwd, m[1], undefined, directoryContext);
+    const phaseInfo = findPhaseInternal(ctx, m[1], undefined, directoryContext);
     if (!phaseInfo) return;
     const prefix = phasePlanPrefix(phaseInfo.directory);
     const listed = new Set(listedPlanRowStems(section, prefix));
@@ -1339,15 +1349,17 @@ function editProgressTableSlice(content: string, edit: (scoped: string) => strin
   return editRoadmapProgress(content, (scoped) => editFromPhaseTable(scoped, edit), { active });
 }
 
-function cmdRoadmapUpdatePlanProgress(cwd: string, phaseNum: string | null | undefined, raw: boolean): void {
+function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | null | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapUpdatePlanProgress');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) {
     error('phase number required for roadmap update-plan-progress');
   }
 
-  const roadmapPath = planningPaths(cwd).roadmap;
+  const roadmapPath = planningPaths(ctx).roadmap;
 
-  const directoryContext = phaseDirectoryOptions(cwd);
-  const phaseInfo = findPhaseInternal(cwd, phaseNum, undefined, directoryContext);
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const phaseInfo = findPhaseInternal(ctx, phaseNum, undefined, directoryContext);
   if (!phaseInfo) {
     error(`Phase ${phaseNum} not found`);
   }
@@ -1393,8 +1405,8 @@ function cmdRoadmapUpdatePlanProgress(cwd: string, phaseNum: string | null | und
   // ADR-3180 §7.4 read/write-path symmetry with the threaded site at ~583:
   // thread convention here too, so this write path's completion reading
   // agrees with the read path's under the bracket convention.
-  const convention = resolvePhaseIdConvention(cwd);
-  const completionResult = isPhaseComplete(phaseDir, { ctx: resolveProjectContext(cwd), convention });
+  const convention = resolvePhaseIdConvention(ctx);
+  const completionResult = isPhaseComplete(phaseDir, { ctx, convention });
   // #5118: no write before the error — a report whose `status` is outside the
   // closed set fails this writer before ROADMAP.md is touched.
   if (completionResult.value.statusError) failOnVerificationStatusError(completionResult.value.statusError);
@@ -1472,7 +1484,7 @@ function cmdRoadmapUpdatePlanProgress(cwd: string, phaseNum: string | null | und
   let archiveRestoreFailed = false;
   let archiveAmbiguous = false;
   const warnings: string[] = [];
-  withPlanningLock(cwd, () => {
+  withPlanningLock(ctx, () => {
     // #3957 (B9.4): captured BEFORE any transform runs, so the write/report
     // decision below reflects whether the transforms actually changed
     // anything — not just that they ran. Every transform below still runs
@@ -2125,19 +2137,21 @@ function findStrandedRow(rest: string[]): string | undefined {
  * Re-running regenerates the annotation from current PLAN frontmatter (replans
  * update waves/constraints, #5321); idempotent: an unchanged result writes nothing.
  */
-function cmdRoadmapAnnotateDependencies(cwd: string, phaseNum: string | null | undefined, raw: boolean): void {
+function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | null | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdRoadmapAnnotateDependencies');
+  const cwd = ctx.projectRoot;
   if (!phaseNum) {
     error('phase number required for roadmap annotate-dependencies');
   }
 
-  const roadmapPath = planningPaths(cwd).roadmap;
+  const roadmapPath = planningPaths(ctx).roadmap;
   if (!fs.existsSync(roadmapPath)) {
     declineNoOp(raw, 'updated', 'ROADMAP.md not found', 'roadmap annotate-dependencies skipped — ROADMAP.md not found.');
     return;
   }
 
-  const directoryContext = phaseDirectoryOptions(cwd);
-  const phaseInfo = findPhaseInternal(cwd, phaseNum, undefined, directoryContext);
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const phaseInfo = findPhaseInternal(ctx, phaseNum, undefined, directoryContext);
   // #3957 (B9.1): distinguish "phase does not resolve at all" from "phase
   // resolves but has zero plans" — previously both collapsed into the same
   // 'no plans found for phase' reason, which is simply false for the first
@@ -2227,7 +2241,7 @@ function cmdRoadmapAnnotateDependencies(cwd: string, phaseNum: string | null | u
   let skipped: string | undefined;
   let staleLegacy: string[] = [];
   let droppedGenerated: string[] = [];
-  withPlanningLock(cwd, () => {
+  withPlanningLock(ctx, () => {
     const content = fs.readFileSync(roadmapPath, 'utf-8');
     // #3413: preserve the file's own EOL style when the checklist block below
     // is rebuilt and spliced back in — splitLines() cleans each captured line

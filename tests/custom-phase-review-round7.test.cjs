@@ -11,6 +11,7 @@ const {
   cleanup, runGsdTools, homeSandboxEnv, createTempProject,
 } = require('./helpers.cjs');
 const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const MIB = 1024 * 1024;
 
@@ -193,10 +194,10 @@ test('phase locator: findPhaseInternal and searchPhaseInDir resolve numeric phas
   const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
   const cwd = numericProject();
   try {
-    assert.equal(locator.findPhaseInternal(cwd, '2').directory, '.planning/phases/02-b');
+    assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), '2').directory, '.planning/phases/02-b');
     const phasesDir = path.join(cwd, '.planning/phases');
     assert.equal(locator.searchPhaseInDir(phasesDir, '.planning/phases', '03').directory, '.planning/phases/03-c');
-    assert.equal(locator.findPhaseInternal(cwd, '9'), null);
+    assert.equal(locator.findPhaseInternal(stubProjectContext(cwd), '9'), null);
   } finally { cleanup(cwd); }
 });
 
