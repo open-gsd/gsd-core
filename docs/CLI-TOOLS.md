@@ -779,7 +779,8 @@ unset one prints `(unset)`.
 
 New projects default to bracket IDs and generated naming, deriving a project code
 from the scoped PROJECT.md title or directory basename. Explicit valid codes win;
-explicit convention `sequential` opts out (null does not). See
+explicit convention `sequential` selects legacy IDs. A null convention in choices
+or global defaults is treated as unset at that layer. See
 [identity defaults](CONFIGURATION.md#new-project-identity-defaults) for derivation
 and alias semantics. `--dry-run` previews without writing; config repair and
 existing projects retain legacy convention behavior.
