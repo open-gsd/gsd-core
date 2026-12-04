@@ -610,8 +610,11 @@ function resolveActiveHooksForPoint(
   }
   // Emit loudly to stderr in EVERY output mode (including --active-cap), so a
   // skipped gate is never silently invisible to the operator/agent.
-  for (const w of loadFailWarnings) {
-    process.stderr.write(`gsd: warning — ${w}\n`);
+  // `quiet`: a caller that reports each load failure itself (milestone complete refuses the close) keeps stderr free for its one JSON line.
+  if (options['quiet'] !== true) {
+    for (const w of loadFailWarnings) {
+      process.stderr.write(`gsd: warning — ${w}\n`);
+    }
   }
 
   // Surface capability-state warnings and the #2009 load-failure fail-open warnings together
