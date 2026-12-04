@@ -5292,6 +5292,8 @@ function precedingOp(s, bySeg, sepAfter) {
   let op;
   for (let q = p; q < s; q++) {
     const text = sepAfter.get(q);
+    // A newline after a pipe, on a line with no words (`a |` then `b`, or a comment), continues the pipeline (#6282).
+    if (text === '\n' && q > p && (op === '|' || op === '|&')) continue;
     if (text !== undefined && !GROUPING_SEPS.has(text)) op = text; // last non-grouping wins
   }
   return { op, prevSeg: p };
