@@ -31,6 +31,7 @@ const {
   _resetControllingTtyCacheForTests,
 } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 //
@@ -146,18 +147,18 @@ describe('createSharedPointerAdapter', () => {
   afterEach(() => cleanup(tmpDir));
 
   test('read returns null when file does not exist', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     assert.equal(adapter.read(), null);
   });
 
   test('write then read returns exact name', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     adapter.write('my-ws');
     assert.equal(adapter.read(), 'my-ws');
   });
 
   test('write appends newline but read strips it', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     adapter.write('trimmed');
     const filePath = path.join(tmpDir, '.planning', 'active-workstream');
     const raw = fs.readFileSync(filePath, 'utf8');
@@ -166,14 +167,14 @@ describe('createSharedPointerAdapter', () => {
   });
 
   test('read returns null for whitespace-only content', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     const filePath = path.join(tmpDir, '.planning', 'active-workstream');
     fs.writeFileSync(filePath, '   \n');
     assert.equal(adapter.read(), null);
   });
 
   test('clear removes the file', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     adapter.write('my-ws');
     adapter.clear();
     const filePath = path.join(tmpDir, '.planning', 'active-workstream');
@@ -181,12 +182,12 @@ describe('createSharedPointerAdapter', () => {
   });
 
   test('clear on non-existent file does not throw', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     assert.doesNotThrow(() => adapter.clear());
   });
 
   test('read returns null when file is empty', () => {
-    const adapter = createSharedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSharedPointerAdapter(resolveProjectContext(tmpDir));
     const filePath = path.join(tmpDir, '.planning', 'active-workstream');
     fs.writeFileSync(filePath, '');
     assert.equal(adapter.read(), null);
@@ -209,12 +210,12 @@ describe('createSessionScopedPointerAdapter', () => {
   });
 
   test('returns null when no session key available', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir));
     assert.equal(adapter, null);
   });
 
   test('returns adapter object when session key provided', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'test-session-key');
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'test-session-key');
     assert.notEqual(adapter, null);
     assert.equal(typeof adapter.read, 'function');
     assert.equal(typeof adapter.write, 'function');
@@ -222,25 +223,25 @@ describe('createSessionScopedPointerAdapter', () => {
   });
 
   test('read returns null before any write', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'test-session-key');
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'test-session-key');
     assert.equal(adapter.read(), null);
   });
 
   test('write then read returns exact name', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'test-session-key');
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'test-session-key');
     adapter.write('session-ws');
     assert.equal(adapter.read(), 'session-ws');
   });
 
   test('clear after write returns null', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'test-session-key');
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'test-session-key');
     adapter.write('session-ws');
     adapter.clear();
     assert.equal(adapter.read(), null);
   });
 
   test('clear on empty dir removes dir', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'test-session-key');
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'test-session-key');
     adapter.write('session-ws');
     adapter.clear();
     // after clear, the file and possibly the dir should be gone
@@ -249,7 +250,7 @@ describe('createSessionScopedPointerAdapter', () => {
   });
 
   test('read returns null for whitespace-only content', () => {
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'test-session-key');
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'test-session-key');
     adapter.write('   ');
     // write appends \n, so content is "   \n"; trim returns '', so read returns null
     assert.equal(adapter.read(), null);
@@ -257,7 +258,7 @@ describe('createSessionScopedPointerAdapter', () => {
 
   test('uses env session key when no fixed key provided', () => {
     process.env.GSD_SESSION_KEY = 'env-session';
-    const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir));
+    const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir));
     assert.notEqual(adapter, null);
     adapter.write('env-ws');
     assert.equal(adapter.read(), 'env-ws');
@@ -302,7 +303,7 @@ describe('pickActiveWorkstreamAdapter', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-pick-'));
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
-      const picked = pickActiveWorkstreamAdapter(stubProjectContext(tmpDir), {});
+      const picked = pickActiveWorkstreamAdapter(resolveProjectContext(tmpDir), {});
       assert.notEqual(picked, null);
       assert.equal(typeof picked.read, 'function');
     } finally {
@@ -314,7 +315,7 @@ describe('pickActiveWorkstreamAdapter', () => {
     process.env.GSD_SESSION_KEY = 'my-session';
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-pick-sess-'));
     try {
-      const picked = pickActiveWorkstreamAdapter(stubProjectContext(tmpDir), {});
+      const picked = pickActiveWorkstreamAdapter(resolveProjectContext(tmpDir), {});
       // session scoped adapter exists since session key is set
       assert.notEqual(picked, null);
       assert.equal(typeof picked.read, 'function');
@@ -596,13 +597,13 @@ describe('getActiveWorkstream', () => {
 
   test('returns null when adapter reads null', () => {
     const adapter = createMemoryPointerAdapter(null);
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, null);
   });
 
   test('returns null and clears for invalid name', () => {
     const adapter = createMemoryPointerAdapter('bad name!');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, null);
     assert.equal(adapter.read(), null);
   });
@@ -610,7 +611,7 @@ describe('getActiveWorkstream', () => {
   test('returns null and clears when workstream dir missing', () => {
     makePlanningDir(tmpDir);
     const adapter = createMemoryPointerAdapter('ghost-ws');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, null);
     assert.equal(adapter.read(), null);
   });
@@ -618,27 +619,27 @@ describe('getActiveWorkstream', () => {
   test('returns name when workstream dir exists', () => {
     makePlanningDir(tmpDir, 'real-ws');
     const adapter = createMemoryPointerAdapter('real-ws');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, 'real-ws');
   });
 
   test('adapter read is null after self-heal for stale pointer', () => {
     makePlanningDir(tmpDir);
     const adapter = createMemoryPointerAdapter('stale');
-    getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(adapter.read(), null);
   });
 
   test('returns null for empty string name', () => {
     const adapter = createMemoryPointerAdapter('');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, null);
   });
 
   test('returns correct ws name with dots', () => {
     makePlanningDir(tmpDir, 'v1.2');
     const adapter = createMemoryPointerAdapter('v1.2');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, 'v1.2');
   });
 });
@@ -673,7 +674,7 @@ describe('resolvesToExistingWorkstream — name-check short-circuit (#3579)', ()
     process.env.GSD_SESSION_KEY = 'resolves-empty-name';
     const session = createMemoryPointerAdapter(''); // owned: falls through
     const shared = createMemoryPointerAdapter('');  // fallback: also empty
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), {
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), {
       activeWorkstreamAdapters: { session, shared },
     });
     assert.equal(result, null);
@@ -687,7 +688,7 @@ describe('resolvesToExistingWorkstream — name-check short-circuit (#3579)', ()
     // reports true instead of the correct "invalid format" false.
     makePlanningDir(tmpDir, 'bad name!');
     const adapter = createMemoryPointerAdapter('bad name!');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, null);
     assert.equal(adapter.read(), null); // self-healed: cleared as unresolvable
   });
@@ -719,7 +720,7 @@ describe('resolveFromChain — owned/fallback/selfHeal discrimination (#3579)', 
     process.env.GSD_SESSION_KEY = 'owned-empty-1';
     const session = createMemoryPointerAdapter(null);
     const shared = createMemoryPointerAdapter('fallback-ws');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), {
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), {
       activeWorkstreamAdapters: { session, shared },
     });
     assert.equal(result, 'fallback-ws');
@@ -733,7 +734,7 @@ describe('resolveFromChain — owned/fallback/selfHeal discrimination (#3579)', 
     process.env.GSD_SESSION_KEY = 'owned-empty-2';
     const session = createMemoryPointerAdapter(null);
     const shared = createMemoryPointerAdapter('ghost-fallback');
-    const result = getActiveWorkstream(stubProjectContext(tmpDir), {
+    const result = getActiveWorkstream(resolveProjectContext(tmpDir), {
       activeWorkstreamAdapters: { session, shared },
     });
     assert.equal(result, null);
@@ -744,7 +745,7 @@ describe('resolveFromChain — owned/fallback/selfHeal discrimination (#3579)', 
     // adapter unconditionally, even for the read-only peek path.
     makePlanningDir(tmpDir); // 'stale-ws' has no matching dir
     const adapter = createMemoryPointerAdapter('stale-ws');
-    const result = peekActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = peekActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.equal(result, null);
     assert.equal(adapter.read(), 'stale-ws'); // untouched — proves no self-heal
   });
@@ -776,7 +777,7 @@ describe('diagnoseUnresolvedActiveWorkstream — full-object assertions (#3579)'
     // would fall through the `continue` and wrongly report presence for a
     // null/empty raw value.
     const adapter = createMemoryPointerAdapter(null);
-    const result = diagnoseUnresolvedActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = diagnoseUnresolvedActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.deepEqual(result, { present: false, value: null, reason: null });
   });
 
@@ -787,7 +788,7 @@ describe('diagnoseUnresolvedActiveWorkstream — full-object assertions (#3579)'
     // StringLiteral mutant on 'missing_workstream_dir'.
     makePlanningDir(tmpDir); // workstreams root exists, 'ghost-ws' does not
     const adapter = createMemoryPointerAdapter('ghost-ws');
-    const result = diagnoseUnresolvedActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = diagnoseUnresolvedActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.deepEqual(result, { present: true, value: 'ghost-ws', reason: 'missing_workstream_dir' });
   });
 
@@ -795,7 +796,7 @@ describe('diagnoseUnresolvedActiveWorkstream — full-object assertions (#3579)'
     // Kills the StringLiteral mutant on 'invalid_name' and the ternary's
     // false-branch selection (validateWorkstreamName(raw) ? ... : 'invalid_name').
     const adapter = createMemoryPointerAdapter('bad name!');
-    const result = diagnoseUnresolvedActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = diagnoseUnresolvedActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.deepEqual(result, { present: true, value: 'bad name!', reason: 'invalid_name' });
   });
 
@@ -805,7 +806,7 @@ describe('diagnoseUnresolvedActiveWorkstream — full-object assertions (#3579)'
     // wrongly report it as an unresolved marker.
     makePlanningDir(tmpDir, 'good-ws');
     const adapter = createMemoryPointerAdapter('good-ws');
-    const result = diagnoseUnresolvedActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+    const result = diagnoseUnresolvedActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
     assert.deepEqual(result, { present: false, value: null, reason: null });
   });
 });
@@ -827,39 +828,39 @@ describe('setActiveWorkstream', () => {
 
   test('writes name to adapter', () => {
     const adapter = createMemoryPointerAdapter(null);
-    setActiveWorkstream(stubProjectContext(tmpDir), 'my-ws', { activeWorkstreamAdapter: adapter });
+    setActiveWorkstream(resolveProjectContext(tmpDir), 'my-ws', { activeWorkstreamAdapter: adapter });
     assert.equal(adapter.read(), 'my-ws');
   });
 
   test('creates workstream dir on set', () => {
     const adapter = createMemoryPointerAdapter(null);
-    setActiveWorkstream(stubProjectContext(tmpDir), 'new-ws', { activeWorkstreamAdapter: adapter });
+    setActiveWorkstream(resolveProjectContext(tmpDir), 'new-ws', { activeWorkstreamAdapter: adapter });
     const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'new-ws');
     assert.equal(fs.existsSync(wsDir), true);
   });
 
   test('clears on null name', () => {
     const adapter = createMemoryPointerAdapter('existing');
-    setActiveWorkstream(stubProjectContext(tmpDir), null, { activeWorkstreamAdapter: adapter });
+    setActiveWorkstream(resolveProjectContext(tmpDir), null, { activeWorkstreamAdapter: adapter });
     assert.equal(adapter.read(), null);
   });
 
   test('clears on undefined name', () => {
     const adapter = createMemoryPointerAdapter('existing');
-    setActiveWorkstream(stubProjectContext(tmpDir), undefined, { activeWorkstreamAdapter: adapter });
+    setActiveWorkstream(resolveProjectContext(tmpDir), undefined, { activeWorkstreamAdapter: adapter });
     assert.equal(adapter.read(), null);
   });
 
   test('clears on empty string name', () => {
     const adapter = createMemoryPointerAdapter('existing');
-    setActiveWorkstream(stubProjectContext(tmpDir), '', { activeWorkstreamAdapter: adapter });
+    setActiveWorkstream(resolveProjectContext(tmpDir), '', { activeWorkstreamAdapter: adapter });
     assert.equal(adapter.read(), null);
   });
 
   test('throws on invalid name', () => {
     const adapter = createMemoryPointerAdapter(null);
     assert.throws(
-      () => setActiveWorkstream(stubProjectContext(tmpDir), 'bad/name', { activeWorkstreamAdapter: adapter }),
+      () => setActiveWorkstream(resolveProjectContext(tmpDir), 'bad/name', { activeWorkstreamAdapter: adapter }),
       /Invalid workstream name/
     );
   });
@@ -867,7 +868,7 @@ describe('setActiveWorkstream', () => {
   test('throws with exact error message for invalid name', () => {
     const adapter = createMemoryPointerAdapter(null);
     assert.throws(
-      () => setActiveWorkstream(stubProjectContext(tmpDir), 'bad name', { activeWorkstreamAdapter: adapter }),
+      () => setActiveWorkstream(resolveProjectContext(tmpDir), 'bad name', { activeWorkstreamAdapter: adapter }),
       /must be alphanumeric, hyphens, underscores, or dots/
     );
   });
@@ -875,7 +876,7 @@ describe('setActiveWorkstream', () => {
   test('does not write on invalid name', () => {
     const adapter = createMemoryPointerAdapter(null);
     try {
-      setActiveWorkstream(stubProjectContext(tmpDir), 'bad/name', { activeWorkstreamAdapter: adapter });
+      setActiveWorkstream(resolveProjectContext(tmpDir), 'bad/name', { activeWorkstreamAdapter: adapter });
     } catch {
       // expected
     }
@@ -1388,11 +1389,11 @@ describe('#3557 CLAUDE_CODE_SESSION_ID session key', () => {
 
     process.env.CLAUDE_CODE_SESSION_ID = 'sess-alpha-123';
     withNonTtyStdin(() => {
-      const adapter = createSessionScopedPointerAdapter(stubProjectContext(tmpDir));
+      const adapter = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir));
       assert.notEqual(adapter, null, 'a session key must select the session-scoped adapter');
       adapter.write('workstream-a');
 
-      const resolved = resolveActiveWorkstream(stubProjectContext(tmpDir), [], {});
+      const resolved = resolveActiveWorkstream(resolveProjectContext(tmpDir), [], {});
       assert.equal(resolved.ws, 'workstream-a',
         'the session-scoped pointer must win over the stale shared pointer');
       assert.equal(resolved.source, 'store',
@@ -1408,8 +1409,8 @@ describe('#3557 CLAUDE_CODE_SESSION_ID session key', () => {
   test('distinct CLAUDE_CODE_SESSION_ID values cannot observe each other', () => {
     makePlanningDir(tmpDir, 'workstream-a', 'workstream-b');
 
-    const alpha = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'claude-code-session-id-sess-alpha-123');
-    const beta = createSessionScopedPointerAdapter(stubProjectContext(tmpDir), 'claude-code-session-id-sess-beta-456');
+    const alpha = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'claude-code-session-id-sess-alpha-123');
+    const beta = createSessionScopedPointerAdapter(resolveProjectContext(tmpDir), 'claude-code-session-id-sess-beta-456');
     alpha.write('workstream-a');
     beta.write('workstream-b');
     assert.equal(alpha.read(), 'workstream-a');
@@ -1422,7 +1423,7 @@ describe('#3557 CLAUDE_CODE_SESSION_ID session key', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'active-workstream'), 'workstream-b');
     const key = withNonTtyStdin(() => getWorkstreamSessionKey());
     assert.equal(key, null);
-    const resolved = resolveActiveWorkstream(stubProjectContext(tmpDir), [], {});
+    const resolved = resolveActiveWorkstream(resolveProjectContext(tmpDir), [], {});
     assert.equal(resolved.ws, 'workstream-b');
     assert.equal(resolved.source, 'store');
   });
@@ -1477,53 +1478,53 @@ describe('regressions: resolveActiveWorkstream rejects the reserved name none (#
   afterEach(() => cleanup(base));
 
   test('--ws none and --ws=none throw when no workstreams/none directory exists', () => {
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), ['--ws', 'none'], {}), RESERVED);
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), ['--ws=none'], {}), RESERVED);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'none'], {}), RESERVED);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), ['--ws=none'], {}), RESERVED);
   });
 
   test('GSD_WORKSTREAM=none throws', () => {
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), [], { GSD_WORKSTREAM: 'none' }), RESERVED);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), [], { GSD_WORKSTREAM: 'none' }), RESERVED);
   });
 
   // Unit seam only: the real pointer chain drops a pointer whose directory is
   // missing before this check runs, so this state is reachable via injected deps.
   test('a stored pointer of none throws', () => {
     assert.throws(
-      () => resolveActiveWorkstream(stubProjectContext(base), [], {}, { getStored: () => 'none' }),
+      () => resolveActiveWorkstream(resolveProjectContext(base), [], {}, { getStored: () => 'none' }),
       RESERVED,
     );
   });
 
   test('the remedy in the error matches the source of the name', () => {
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), ['--ws', 'none'], {}), /omit --ws for flat mode/);
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), [], { GSD_WORKSTREAM: 'none' }), /unset GSD_WORKSTREAM/);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'none'], {}), /omit --ws for flat mode/);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), [], { GSD_WORKSTREAM: 'none' }), /unset GSD_WORKSTREAM/);
   });
 
   test('grandfathering is exact-case: workstreams/none does not admit NONE, even on a case-insensitive filesystem', () => {
     makePlanningDir(base, 'none');
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), ['--ws', 'NONE'], {}), /Workstream name 'NONE' is reserved/);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'NONE'], {}), /Workstream name 'NONE' is reserved/);
   });
 
   test('mixed-case variants throw, reporting the value as typed', () => {
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), ['--ws', 'nOnE'], {}), /Workstream name 'nOnE' is reserved/);
-    assert.throws(() => resolveActiveWorkstream(stubProjectContext(base), [], { GSD_WORKSTREAM: 'None' }), /Workstream name 'None' is reserved/);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'nOnE'], {}), /Workstream name 'nOnE' is reserved/);
+    assert.throws(() => resolveActiveWorkstream(resolveProjectContext(base), [], { GSD_WORKSTREAM: 'None' }), /Workstream name 'None' is reserved/);
   });
 
   test('an existing workstreams/none directory is grandfathered on every source', () => {
     makePlanningDir(base, 'none');
-    assert.equal(resolveActiveWorkstream(stubProjectContext(base), ['--ws', 'none'], {}).ws, 'none');
-    assert.equal(resolveActiveWorkstream(stubProjectContext(base), [], { GSD_WORKSTREAM: 'none' }).ws, 'none');
-    assert.equal(resolveActiveWorkstream(stubProjectContext(base), [], {}, { getStored: () => 'none' }).ws, 'none');
+    assert.equal(resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'none'], {}).ws, 'none');
+    assert.equal(resolveActiveWorkstream(resolveProjectContext(base), [], { GSD_WORKSTREAM: 'none' }).ws, 'none');
+    assert.equal(resolveActiveWorkstream(resolveProjectContext(base), [], {}, { getStored: () => 'none' }).ws, 'none');
   });
 
   test('near-misses resolve without any directory', () => {
     for (const name of ['none1', 'nonexistent', 'non']) {
-      assert.equal(resolveActiveWorkstream(stubProjectContext(base), ['--ws', name], {}).ws, name);
+      assert.equal(resolveActiveWorkstream(resolveProjectContext(base), ['--ws', name], {}).ws, name);
     }
   });
 
   test('a non-reserved name and an unset workstream are unaffected', () => {
-    assert.equal(resolveActiveWorkstream(stubProjectContext(base), ['--ws', 'alpha'], {}).ws, 'alpha');
-    assert.equal(resolveActiveWorkstream(stubProjectContext(base), [], {}).ws, null);
+    assert.equal(resolveActiveWorkstream(resolveProjectContext(base), ['--ws', 'alpha'], {}).ws, 'alpha');
+    assert.equal(resolveActiveWorkstream(resolveProjectContext(base), [], {}).ws, null);
   });
 });

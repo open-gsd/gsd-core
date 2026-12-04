@@ -49,8 +49,7 @@ let cachedControllingTtyToken: string | null = null;
 let didProbeControllingTtyToken = false;
 
 function planningRoot(ctx: ProjectContext): string {
-  const cwd = ctx.projectRoot;
-  return path.join(cwd, '.planning');
+  return path.join(ctx.projectRoot, '.planning');
 }
 
 function validateWorkstreamName(name: string | null | undefined): boolean {
@@ -482,7 +481,7 @@ function resolveActiveWorkstream(
 ): ResolvedWorkstream {
   requireProjectContext(ctx, 'resolveActiveWorkstream');
   const parsed = parseCliWorkstream(args);
-  const getStored = deps.getStored || ((root: ProjectContext) => getActiveWorkstream(root, deps));
+  const getStored = deps.getStored || ((resolved: ProjectContext) => getActiveWorkstream(resolved, deps));
 
   let ws: string | null = null;
   let source = 'none';

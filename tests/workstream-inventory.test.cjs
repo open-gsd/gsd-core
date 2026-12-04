@@ -16,7 +16,7 @@ const { inspectWorkstream } = require('../gsd-core/bin/lib/workstream-inventory.
 const { VERIFIER_STATUSES, VerificationStatusError } = require('../gsd-core/bin/lib/verification.cjs');
 const { phaseKeyFromDir, phaseKeyFromProse, phaseKeyFromToken, normalizePhaseName } = require('../gsd-core/bin/lib/phase-id.cjs');
 const fc = require('fast-check');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const STALE_STATE = 'status: executing\n';
 const IN_PROGRESS_ROADMAP =
@@ -71,7 +71,7 @@ describe('#1913 — workstream status derived from authoritative shipped signals
     fs.mkdirSync(path.join(wsDir, 'milestones'), { recursive: true });
     fs.writeFileSync(path.join(wsDir, 'milestones', 'v1.0-ROADMAP.md'), '# v1.0 archived\n');
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-archived', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-archived', { active: null });
     assert.ok(inv, 'inventory should be produced');
     assert.equal(inv.status, 'milestone complete');
     assert.equal(inv.status_source, 'derived');
@@ -86,7 +86,7 @@ describe('#1913 — workstream status derived from authoritative shipped signals
       '# Roadmap\n## Milestones\n<details><summary>✅ v1.0 MVP - SHIPPED 2026-06-01</summary>\n## Phases\n### Phase 1: Foo\n**Goal:** foo\n'
     );
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-shipped', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-shipped', { active: null });
     assert.ok(inv, 'inventory should be produced');
     assert.equal(inv.status, 'milestone complete');
     assert.equal(inv.status_source, 'derived');
@@ -98,7 +98,7 @@ describe('#1913 — workstream status derived from authoritative shipped signals
     fs.writeFileSync(path.join(wsDir, 'STATE.md'), STALE_STATE);
     fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), IN_PROGRESS_ROADMAP);
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-active', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-active', { active: null });
     assert.ok(inv, 'inventory should be produced');
     assert.equal(inv.status, 'executing');
     assert.equal(inv.status_source, 'field');
@@ -262,7 +262,7 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     writeWsPhase(wsDir, '3-new-a', { plans: 1, summaries: 1, verification: 'passed' });
     writeWsPhase(wsDir, '4-new-b', { plans: 1, summaries: 0 }); // in progress; phase 5 has NO dir
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-scope', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-scope', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 3, 'denominator = v2.0 phases {3,4,5}, incl. dirless 5');
     assert.equal(inv.completed_phases, 1, 'only phase 3; shipped v1.0 phases 1,2 excluded');
@@ -289,7 +289,7 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     ].join('\n'));
     writeWsPhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-flat', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-flat', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2, 'table-only phase 2 must not vanish from the denominator');
     assert.equal(inv.phases[0].status, 'in_progress', 'gaps_found verdict is not complete');
@@ -311,7 +311,7 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     writeWsPhase(wsDir, '4-new-b', { plans: 1, summaries: 1, verification: 'passed' });
     writeWsPhase(wsDir, '5-new-c', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-subphase', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-subphase', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 4, 'denominator = declared {3,4,5} + inherited 3.1');
     assert.equal(inv.completed_phases, 3);
@@ -327,7 +327,7 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     fs.writeFileSync(path.join(wsDir, 'milestones', 'v1.0-ROADMAP.md'), '# v1.0 archived\n');
     writeWsPhase(wsDir, '3-new-a', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-prior-snap', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-prior-snap', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'executing', 'v1.0 snapshot must not mark v2.0 complete');
     assert.equal(inv.status_source, 'field');
@@ -340,7 +340,7 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     fs.mkdirSync(path.join(wsDir, 'milestones'), { recursive: true });
     fs.writeFileSync(path.join(wsDir, 'milestones', 'v2.0-ROADMAP.md'), '# v2.0 archived\n');
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-cur-snap', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-cur-snap', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'milestone complete');
     assert.equal(inv.status_source, 'derived');
@@ -391,7 +391,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '01-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '02-beta', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-padded', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-padded', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2);
     assert.equal(inv.completed_phases, 2, 'padded dirs must match padded table rows');
@@ -412,7 +412,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '01-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '02-beta', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-mixed-pad', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-mixed-pad', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2, 'the two phases must not double-count as four');
     assert.equal(inv.completed_phases, 1);
@@ -437,7 +437,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, 'PROJ-05-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, 'PROJ-06-beta', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-projcode', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-projcode', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2, 'denominator = v2.0 phases only');
     assert.equal(inv.completed_phases, 1, 'prefixed dirs must scope, not be excluded outright');
@@ -514,7 +514,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '3-01-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '3-02-beta', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-milestone-prefixed', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-milestone-prefixed', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2, 'denominator = the two v2.0 phases, not one collapsed key');
     assert.equal(inv.completed_phases, 1);
@@ -534,7 +534,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ]));
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-blank-cell', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-blank-cell', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 3, 'unattributable rows degrade over-inclusively');
     assert.equal(inv.completed_phases, 1);
@@ -560,7 +560,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '2-beta', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-bullet-tick', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-bullet-tick', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'executing');
     assert.equal(inv.status_source, 'field');
@@ -580,7 +580,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ].join('\n'));
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-version-boundary', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-version-boundary', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'executing');
     assert.equal(inv.progress_percent, 0);
@@ -633,7 +633,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '3.1-inserted', { plans: 1, summaries: 0 });
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-adversarial', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-adversarial', { active: null }); });
     assert.ok(inv);
     assert.ok(inv.completed_phases <= inv.roadmap_phase_count,
       `numerator ${inv.completed_phases} must not exceed denominator ${inv.roadmap_phase_count}`);
@@ -664,7 +664,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '1-prior', { plans: 2, summaries: 2, verification: 'passed' });
     writePhase(wsDir, '2-alpha', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-two-tables', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-two-tables', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2, 'denominator = v2.0 phases {2,3}');
     assert.equal(inv.completed_phases, 1, 'the shipped v1.0 phase must stay out');
@@ -683,7 +683,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ].join('\n'));
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-active-wins', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-active-wins', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'executing');
     assert.equal(inv.status_source, 'field');
@@ -701,7 +701,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ].join('\n'));
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-own-heading', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-own-heading', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'milestone complete');
     assert.equal(inv.status_source, 'derived');
@@ -721,7 +721,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '01-alpha-old', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-dupe-dir', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-dupe-dir', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2);
     assert.equal(inv.completed_phases, 1, 'two dirs, one phase');
@@ -795,7 +795,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ]));
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-not-root', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-not-root', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'executing', 'the ROOT roadmap\'s shipped v2.0 must not leak in');
     assert.equal(inv.roadmap_phase_count, 1, 'root-only phase 9 must not join the denominator');
@@ -842,7 +842,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ].join('\n'));
     assert.ok(fs.existsSync(wsDir));
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-empty-section', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-empty-section', { active: null });
     assert.ok(inv);
     assert.equal(inv.completed_phases, 0, 'v1.0/v2.0 phases must not count toward v3.0');
     assert.equal(inv.roadmap_phase_count, 0, 'v3.0 declares no phases');
@@ -859,7 +859,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
       roadmapWithRows(PRIOR_ROWS),
     ].join('\n'));
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-absent-section', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-absent-section', { active: null });
     assert.ok(inv);
     assert.equal(inv.completed_phases, 0);
     assert.equal(inv.progress_percent, 0);
@@ -874,7 +874,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
       roadmapWithRows(PRIOR_ROWS),
     ].join('\n'));
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-rows-elsewhere', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-rows-elsewhere', { active: null });
     assert.ok(inv);
     assert.equal(inv.completed_phases, 0);
     assert.equal(inv.progress_percent, 0);
@@ -898,7 +898,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     writePhase(wsDir, '1-alpha', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '2-beta', { plans: 1, summaries: 1, verification: 'passed' });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-legacy-freeform', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-legacy-freeform', { active: null });
     assert.ok(inv);
     assert.equal(inv.completed_phases, 2, 'unattributed phases belong to the current milestone');
     assert.equal(inv.progress_percent, 100, 'legacy free-form projects must not regress to 0%');
@@ -918,7 +918,7 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     ].join('\n'));
     writePhase(wsDir, '3-gamma', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-scaffold-first', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-scaffold-first', { active: null });
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 1, 'the unclaimed phase 3 is v3.0\'s, and its only one');
     assert.equal(inv.completed_phases, 0, 'it is started, not finished');
@@ -934,8 +934,8 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
       '# Roadmap', '', '## v3.0 — Next', '', roadmapWithRows(PRIOR_ROWS),
     ].join('\n'));
 
-    assert.doesNotThrow(() => inspectWorkstream(stubProjectContext(tmpDir), 'ws-zero-denominator', { active: null }));
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-zero-denominator', { active: null });
+    assert.doesNotThrow(() => inspectWorkstream(resolveProjectContext(tmpDir), 'ws-zero-denominator', { active: null }));
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-zero-denominator', { active: null });
     assert.equal(inv.progress_percent, 0);
     assert.equal(inv.phases.length, 2, 'the phases themselves stay listed, they just do not count');
   });
@@ -990,7 +990,7 @@ describe('#2562 — a shipped marker its own artifacts contradict is not asserte
     writePhase(wsDir, '3-new-a', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '4-new-b', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-heading-lies', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-heading-lies', { active: null });
     assert.ok(inv);
     assert.notEqual(inv.status, 'milestone complete', 'phase 4 is unfinished — the heading is a claim, not a fact');
     assert.equal(inv.milestone_shipped_unverified, true);
@@ -1009,7 +1009,7 @@ describe('#2562 — a shipped marker its own artifacts contradict is not asserte
     fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), V2_ROADMAP(false));
     writeSnapshot(wsDir); // phases/ is empty — the dirs are under milestones/v2.0-phases/
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-archived-clean', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-archived-clean', { active: null });
     assert.ok(inv);
     assert.equal(inv.status, 'milestone complete');
     assert.equal(inv.status_source, 'derived');
@@ -1030,7 +1030,7 @@ describe('#2562 — a shipped marker its own artifacts contradict is not asserte
     writePhase(wsDir, '3-new-a', { plans: 1, summaries: 1, verification: 'passed' }); // complete, still live
     // phase 4 is declared in the Progress table with NO directory
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-archived-dirty', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-archived-dirty', { active: null });
     assert.ok(inv);
     assert.equal(inv.completed_phases, 1);
     assert.equal(inv.roadmap_phase_count, 2, 'the dirless phase 4 stays in the denominator');
@@ -1050,7 +1050,7 @@ describe('#2562 — a shipped marker its own artifacts contradict is not asserte
     writeSnapshot(wsDir);
     writePhase(wsDir, '4-new-b', { plans: 2, summaries: 1 }); // reopened after the archive
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-archived-reopened', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-archived-reopened', { active: null });
     assert.ok(inv);
     assert.notEqual(inv.status, 'milestone complete');
     assert.equal(inv.milestone_shipped_unverified, true);
@@ -1065,7 +1065,7 @@ describe('#2562 — a shipped marker its own artifacts contradict is not asserte
     writePhase(wsDir, '3-new-a', { plans: 1, summaries: 1, verification: 'passed' });
     writePhase(wsDir, '4-new-b', { plans: 1, summaries: 0 });
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-field-echo', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-field-echo', { active: null });
     assert.ok(inv);
     assert.equal(isCompletedInventory(inv.status), false, 'neither source may assert completion here');
     assert.equal(inv.status_conflict, true, 'the field disagrees with the artifacts');
@@ -1120,7 +1120,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     ]));
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
 
-    const before1 = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-gaps', { active: null });
+    const before1 = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-gaps', { active: null });
     assert.ok(before1);
     assert.equal(before1.phases[0].status, 'in_progress', 'gaps_found must not count as complete');
     assert.equal(before1.completed_phases, 0);
@@ -1128,7 +1128,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
 
     fs.unlinkSync(verificationFilePath(wsDir, '1-foo'));
 
-    const after1 = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-gaps', { active: null });
+    const after1 = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-gaps', { active: null });
     assert.ok(after1);
     assert.equal(after1.phases[0].status, 'in_progress',
       'deleting the failing report must not flip the phase to complete');
@@ -1145,10 +1145,10 @@ describe('#2645 — deleting a verification report must not raise completeness',
     ]));
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'human_needed' });
 
-    inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-human', { active: null }); // observe while present
+    inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-human', { active: null }); // observe while present
     fs.unlinkSync(verificationFilePath(wsDir, '1-foo'));
 
-    const after = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-human', { active: null });
+    const after = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-human', { active: null });
     assert.ok(after);
     assert.equal(after.phases[0].status, 'in_progress');
     assert.equal(after.completed_phases, 0);
@@ -1171,7 +1171,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     ]));
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1 }); // no verification file, ever
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-never', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-never', { active: null });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress');
     assert.equal(inv.completed_phases, 0);
@@ -1189,8 +1189,8 @@ describe('#2645 — deleting a verification report must not raise completeness',
     ]));
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1 });
 
-    const first = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-not-yet', { active: null });
-    const second = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-not-yet', { active: null });
+    const first = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-not-yet', { active: null });
+    const second = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-not-yet', { active: null });
     assert.equal(first.progress_percent, 0);
     assert.equal(second.progress_percent, 0, 'a second read must not change the outcome');
     assert.equal(second.phases[0].status, 'in_progress');
@@ -1212,11 +1212,11 @@ describe('#2645 — deleting a verification report must not raise completeness',
       '| 1. Foo | 1/1 | In Progress | - |',
     ]));
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
-    inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-recover', { active: null }); // observe gaps_found
+    inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-recover', { active: null }); // observe gaps_found
 
     // Re-verify: overwrite the report with a passing verdict.
     fs.writeFileSync(verificationFilePath(wsDir, '1-foo'), '---\nstatus: passed\n---\n');
-    const reverified = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-recover', { active: null });
+    const reverified = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-recover', { active: null });
     assert.equal(reverified.phases[0].status, 'complete', 'a genuine re-verify must count');
 
     // Delete the now-passing report — the owner reads fresh off disk every
@@ -1224,7 +1224,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     // 'missing' → not complete, exactly like every other disk-strict
     // consumer for the same disk state.
     fs.unlinkSync(verificationFilePath(wsDir, '1-foo'));
-    const afterDelete = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-recover', { active: null });
+    const afterDelete = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-recover', { active: null });
     assert.equal(afterDelete.phases[0].status, 'in_progress',
       'disk-strict: a deleted verification file is never complete, regardless of what was previously observed');
   });
@@ -1238,7 +1238,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
       '| 1. Foo | 1/1 | In Progress | - |',
     ]));
     const phaseDir = writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
-    inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-location', { active: null });
+    inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-location', { active: null });
 
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
     assert.ok(fs.existsSync(ledgerPath), 'the ledger must be persisted somewhere');
@@ -1278,7 +1278,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     const newTime = new Date('2026-01-01T00:00:00Z');
     fs.utimesSync(liveDir, newTime, newTime);
 
-    const before7 = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-dupe', { active: null });
+    const before7 = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-dupe', { active: null });
     assert.ok(before7);
     assert.equal(before7.completed_phases, 1, 'the winning (newest) directory is passed — the stale duplicate never won selection');
 
@@ -1288,7 +1288,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     // (that would be a DIFFERENT bug: the stale directory winning selection).
     fs.unlinkSync(path.join(liveDir, '01-VERIFICATION.md'));
 
-    const after7 = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-dupe', { active: null });
+    const after7 = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-dupe', { active: null });
     assert.ok(after7);
     assert.equal(after7.completed_phases, 0,
       'disk-strict: the winning directory\'s own deleted report is not complete — no ledger memory papers over it');
@@ -1315,8 +1315,8 @@ describe('#2645 — deleting a verification report must not raise completeness',
     const dirB = writePhase(wsDir, '01-foo-b', { plans: 1, summaries: 1, verification: 'gaps_found' });
     fs.utimesSync(dirB, tieTime, tieTime);
 
-    assert.doesNotThrow(() => inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-tie', { active: null }));
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-tie', { active: null });
+    assert.doesNotThrow(() => inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-tie', { active: null }));
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-tie', { active: null });
     assert.ok(inv);
     // Deterministic, not "either is fine": the builder's own rollup counts
     // exactly the sort-order incumbent (01-foo-a, passed) as complete.
@@ -1331,7 +1331,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     // sort-order-disagreement bug this test also guards).
     fs.unlinkSync(path.join(dirA, '01-VERIFICATION.md'));
     fs.utimesSync(dirA, tieTime, tieTime); // restore the tie the unlink disturbed
-    const afterDelete = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-tie', { active: null });
+    const afterDelete = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-tie', { active: null });
     assert.equal(afterDelete.completed_phases, 0,
       'disk-strict: the sort-order incumbent\'s own deleted report is not complete, and 01-foo-b never wins selection instead');
   });
@@ -1363,11 +1363,11 @@ describe('#2645 — deleting a verification report must not raise completeness',
 
         for (const status of sequence) {
           fs.writeFileSync(reportPath, `---\nstatus: ${status}\n---\n`);
-          inspectWorkstream(stubProjectContext(tmpDir), wsName, { active: null }); // observe
+          inspectWorkstream(resolveProjectContext(tmpDir), wsName, { active: null }); // observe
         }
         fs.unlinkSync(reportPath);
 
-        const inv = inspectWorkstream(stubProjectContext(tmpDir), wsName, { active: null });
+        const inv = inspectWorkstream(resolveProjectContext(tmpDir), wsName, { active: null });
         assert.equal(inv.phases[0].status, 'in_progress',
           `disk-strict: after observing ${JSON.stringify(sequence)} then deleting the report, the phase must never be complete`);
 
@@ -1392,12 +1392,12 @@ describe('#2645 — deleting a verification report must not raise completeness',
 
     // Not valid JSON at all.
     fs.writeFileSync(ledgerPath, 'not json{{{');
-    assert.doesNotThrow(() => inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-corrupt-ledger', { active: null }));
+    assert.doesNotThrow(() => inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-corrupt-ledger', { active: null }));
 
     // Valid JSON, wrong shape (array instead of object) — must also degrade,
     // not partially trust it.
     fs.writeFileSync(ledgerPath, '["gaps_found"]');
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-corrupt-ledger', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-corrupt-ledger', { active: null });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress', 'the live gaps_found read still governs regardless of ledger corruption');
   });
@@ -1422,14 +1422,14 @@ describe('#2645 — deleting a verification report must not raise completeness',
     // of an actually-used workstream, THEN corrupt it and remove the report —
     // this is the realistic "ledger existed, now can't be trusted, AND the
     // evidence that would let the live read cover for it is also gone" case.
-    const before = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-corrupt-no-report', { active: null });
+    const before = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-corrupt-no-report', { active: null });
     assert.equal(before.completed_phases, 0, 'guard: starts correctly gated by the live gaps_found verdict');
 
     fs.unlinkSync(path.join(wsDir, 'phases', '1-foo', '01-VERIFICATION.md'));
     fs.writeFileSync(ledgerPath, 'not json{{{');
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-corrupt-no-report', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-corrupt-no-report', { active: null }); });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress',
       'a corrupt ledger for an adopted workstream must fail closed, not silently permit completion');
@@ -1447,7 +1447,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
       fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), flatRoadmap(['| 1. Foo | 1/1 | In Progress | - |']));
       writePhase(wsDir, '1-foo', { plans: 1, summaries: 1 });
       if (adopt) fs.writeFileSync(path.join(wsDir, '.verification-ledger.json'), JSON.stringify({ '99': 'passed' }));
-      return inspectWorkstream(stubProjectContext(tmpDir), name, { active: null });
+      return inspectWorkstream(resolveProjectContext(tmpDir), name, { active: null });
     };
     const adopted = makeWs('ws-5118-adopted', true);
     const pristine = makeWs('ws-5118-pristine', false);
@@ -1468,7 +1468,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '2-bar', { plans: 1, summaries: 1, verification: 'verified' });
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
     assert.throws(
-      () => inspectWorkstream(stubProjectContext(tmpDir), 'ws-5118-out-of-set', { active: null }),
+      () => inspectWorkstream(resolveProjectContext(tmpDir), 'ws-5118-out-of-set', { active: null }),
       (err) => err instanceof VerificationStatusError && err.reason === 'verification_status_invalid' && /2-bar/.test(err.file),
       'the inspection fails with the owner\'s own error, naming the refused report',
     );
@@ -1476,7 +1476,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
 
     // CONTROL: the same workstream with the report fixed inspects and writes.
     fs.writeFileSync(path.join(wsDir, 'phases', '2-bar', '02-VERIFICATION.md'), '---\nstatus: passed\n---\n');
-    assert.doesNotThrow(() => inspectWorkstream(stubProjectContext(tmpDir), 'ws-5118-out-of-set', { active: null }));
+    assert.doesNotThrow(() => inspectWorkstream(resolveProjectContext(tmpDir), 'ws-5118-out-of-set', { active: null }));
     assert.equal(fs.existsSync(ledgerPath), true);
   });
 
@@ -1494,11 +1494,11 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
 
-    inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-delete-ledger-only', { active: null }); // adopt
+    inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-delete-ledger-only', { active: null }); // adopt
     assert.ok(fs.existsSync(ledgerPath), 'guard: the ledger must exist before deleting it is meaningful');
 
     fs.unlinkSync(ledgerPath);
-    const afterLedgerDelete = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-delete-ledger-only', { active: null });
+    const afterLedgerDelete = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-delete-ledger-only', { active: null });
     assert.equal(afterLedgerDelete.completed_phases, 0,
       'the still-present gaps_found report must keep this gated regardless of the ledger');
     assert.ok(fs.existsSync(ledgerPath), 'a read that observes a real verdict must recreate/self-heal the ledger');
@@ -1521,13 +1521,13 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
 
-    inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-delete-both', { active: null }); // adopt + observe gaps_found
+    inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-delete-both', { active: null }); // adopt + observe gaps_found
     assert.ok(fs.existsSync(ledgerPath));
 
     fs.unlinkSync(path.join(wsDir, 'phases', '1-foo', '01-VERIFICATION.md'));
     fs.unlinkSync(ledgerPath);
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-delete-both', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-delete-both', { active: null });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress',
       'disk-strict: removing both files still reads \'missing\' — never complete, regardless of ledger adoption state');
@@ -1568,7 +1568,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     t.after(() => { fs.writeFileSync = originalWriteFileSync; });
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-write-fail', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-write-fail', { active: null }); });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress', 'the inventory is still correct even though persistence failed');
     assert.ok(!fs.existsSync(ledgerPath), 'the failed write must not have left a partial/corrupt ledger file');
@@ -1588,7 +1588,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
     // Seed a ledger entry via a real (unmocked) observation first.
-    inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-read-fail', { active: null });
+    inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-read-fail', { active: null });
     assert.ok(fs.existsSync(ledgerPath), 'guard: the ledger must exist before the read-failure case is meaningful');
 
     const originalReadFileSync = fs.readFileSync;
@@ -1601,7 +1601,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     t.after(() => { fs.readFileSync = originalReadFileSync; });
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-read-fail', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-read-fail', { active: null }); });
     assert.ok(inv);
     // The ledger read failed (treated as 'corrupt', not 'absent', since the
     // file DOES exist) — this workstream has adopted the ledger, so this
@@ -1627,7 +1627,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
 
-    const before = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-broken-symlink', { active: null }); // adopt
+    const before = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-broken-symlink', { active: null }); // adopt
     assert.equal(before.completed_phases, 0, 'guard: gated by the live gaps_found verdict');
 
     fs.unlinkSync(path.join(wsDir, 'phases', '1-foo', '01-VERIFICATION.md'));
@@ -1635,7 +1635,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     fs.symlinkSync(path.join(wsDir, 'does-not-exist-target'), ledgerPath);
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-broken-symlink', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-broken-symlink', { active: null }); });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress',
       'a broken symlink is evidence something existed — it must fail closed, not fall open to pre-adoption behavior');
@@ -1669,7 +1669,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
     const ledgerPath = path.join(wsDir, '.verification-ledger.json');
 
-    const before = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-lstat-double-fault', { active: null }); // adopt
+    const before = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-lstat-double-fault', { active: null }); // adopt
     assert.equal(before.completed_phases, 0, 'guard: gated by the live gaps_found verdict');
     fs.unlinkSync(path.join(wsDir, 'phases', '1-foo', '01-VERIFICATION.md'));
 
@@ -1693,7 +1693,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     });
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-lstat-double-fault', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-lstat-double-fault', { active: null }); });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress',
       'a non-ENOENT lstat failure is not proof of absence — it must fail closed (corrupt), not fall open (absent)');
@@ -1723,7 +1723,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     t.after(() => { fs.mkdirSync = originalMkdirSync; });
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-no-parent-dir', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-no-parent-dir', { active: null }); });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress', 'the live report still governs even though persistence failed');
     assert.ok(!fs.existsSync(ledgerPath), 'a write that could not ensure its directory must not leave a ledger file');
@@ -1753,7 +1753,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     t.after(() => { fs.renameSync = originalRenameSync; });
 
     let inv;
-    assert.doesNotThrow(() => { inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-rename-fail', { active: null }); });
+    assert.doesNotThrow(() => { inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-rename-fail', { active: null }); });
     assert.ok(inv);
     assert.equal(inv.phases[0].status, 'in_progress', 'the live report still governs even though persistence failed');
     assert.ok(!fs.existsSync(ledgerPath), 'a failed rename must not leave a ledger file at the final path');
@@ -1855,7 +1855,7 @@ describe('#2645 — deleting a verification report must not raise completeness',
     writePhase(wsDir, '1-old', { plans: 1, summaries: 1, verification: 'gaps_found' }); // prior milestone
     writePhase(wsDir, '2-new', { plans: 1, summaries: 1, verification: 'gaps_found' }); // current milestone
 
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-2645-scoped-ledger', { active: null });
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-2645-scoped-ledger', { active: null });
     assert.ok(inv);
     // Guard: confirm scoping is actually active and phase 1 really is
     // excluded from the rollup — otherwise this test would not exercise
@@ -1937,7 +1937,7 @@ describe('#3057 B3: inspectWorkstream — verification staleness-check indetermi
     });
 
     const calls = [];
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-3057-b3-fault', {
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-3057-b3-fault', {
       active: null,
       writeDiagnostic: (message, meta) => { calls.push({ message, meta }); },
     });
@@ -1960,7 +1960,7 @@ describe('#3057 B3: inspectWorkstream — verification staleness-check indetermi
     writeVerifiedPhase(wsDir, '1-alpha');
 
     const calls = [];
-    const inv = inspectWorkstream(stubProjectContext(tmpDir), 'ws-3057-b3-ok', {
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-3057-b3-ok', {
       active: null,
       writeDiagnostic: (message, meta) => { calls.push({ message, meta }); },
     });

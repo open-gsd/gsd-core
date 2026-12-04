@@ -15,6 +15,7 @@ const {
   setActiveWorkstream,
 } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('active-workstream-store', () => {
   test('validateWorkstreamName accepts canonical names', () => {
@@ -114,7 +115,7 @@ describe('active-workstream-store', () => {
       const session = createMemoryPointerAdapter('session-ws');
       const shared = createMemoryPointerAdapter('shared-ws');
 
-      const active = getActiveWorkstream(stubProjectContext(tmpDir), {
+      const active = getActiveWorkstream(resolveProjectContext(tmpDir), {
         activeWorkstreamAdapters: { session, shared },
       });
       assert.equal(active, 'session-ws');
@@ -137,7 +138,7 @@ describe('active-workstream-store', () => {
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams'), { recursive: true });
       const adapter = createMemoryPointerAdapter('ghost');
-      const active = getActiveWorkstream(stubProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
+      const active = getActiveWorkstream(resolveProjectContext(tmpDir), { activeWorkstreamAdapter: adapter });
       assert.equal(active, null);
       assert.equal(adapter.read(), null);
     } finally {

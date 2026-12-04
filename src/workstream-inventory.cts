@@ -85,8 +85,7 @@ interface WorkstreamInventoryList {
 
 function workstreamsRoot(ctx: ProjectContext): string {
   requireProjectContext(ctx, 'workstreamsRoot');
-  const cwd = ctx.projectRoot;
-  return path.join(planningRoot(cwd), 'workstreams');
+  return path.join(planningRoot(ctx), 'workstreams');
 }
 
 /**
@@ -548,9 +547,9 @@ function inspectWorkstream(ctx: ProjectContext, name: string, options: InspectWo
   const wsDir = path.join(workstreamsRoot(ctx), name);
   if (!fs.existsSync(wsDir)) return null;
 
-  const activeWorkstreamName = options.active === undefined ? getActiveWorkstream(cwd) : options.active;
+  const activeWorkstreamName = options.active === undefined ? getActiveWorkstream(ctx) : options.active;
   const writeDiagnostic = options.writeDiagnostic ?? ((message: string) => process.stderr.write(message));
-  const p = planningPaths(cwd, name);
+  const p = planningPaths(ctx, name);
   const phaseDirNames = readSubdirectories(p.phases);
   let roadmap = '';
   try { roadmap = fs.readFileSync(p.roadmap, 'utf8'); } catch { /* no roadmap */ }
