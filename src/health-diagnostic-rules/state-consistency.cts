@@ -462,9 +462,23 @@ const W031_WITHOUT_DIRECTORIES = Object.freeze({
   table_untouched: (quickDir: string) => `When ${quickDir} holds no directory, archive-quick leaves the table alone`,
 });
 
+/** #6389: why the renderer refused a W031 IR. */
+const W031_REMEDY_ERROR = Object.freeze({ NO_PHRASE: 'no_phrase', MOVES_NOT_CHILDREN: 'moves_not_children' } as const);
+type W031RemedyErrorKind = (typeof W031_REMEDY_ERROR)[keyof typeof W031_REMEDY_ERROR];
+
+/** #6389: a W031 IR the renderer refuses. `kind` says why, `field` names the IR field and `value` is what it held. */
+class W031RemedyError extends TypeError {
+  constructor(public readonly kind: W031RemedyErrorKind, public readonly field: string, public readonly value: unknown) {
+    super(kind === W031_REMEDY_ERROR.NO_PHRASE
+      ? `W031 remedy: no phrase for ${field} = ${JSON.stringify(value)}`
+      : `W031 remedy: ${field} must name a directory's children (got ${JSON.stringify(value)})`);
+    this.name = 'W031RemedyError';
+  }
+}
+
 function w031Phrase<T>(table: Readonly<Record<string, T>>, value: unknown, field: string): T {
   if (typeof value !== 'string' || !Object.prototype.hasOwnProperty.call(table, value)) {
-    throw new TypeError(`W031 remedy: no phrase for ${field} = ${JSON.stringify(value)}`);
+    throw new W031RemedyError(W031_REMEDY_ERROR.NO_PHRASE, field, value);
   }
   return table[value];
 }
@@ -477,7 +491,7 @@ function w031Phrase<T>(table: Readonly<Record<string, T>>, value: unknown, field
 function w031RemedyFacts(ir: typeof W031_REMEDY): Record<string, string> {
   const { prune, archiveQuick } = ir;
   if (!archiveQuick.moves.endsWith('/*')) {
-    throw new TypeError(`W031 remedy: archiveQuick.moves must name a directory's children (got ${JSON.stringify(archiveQuick.moves)})`);
+    throw new W031RemedyError(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', archiveQuick.moves);
   }
   const quickDir = archiveQuick.moves.slice(0, -1);
   return {
@@ -533,4 +547,4 @@ const RULE_W031: Rule = {
 
 const RULES: Rule[] = [RULE_W024, RULE_W002, RULE_W011, RULE_W021, RULE_W026, RULE_W031];
 
-export = { RULES, W031_REMEDY, renderW031Remedy, w031RemedyFacts };
+export = { RULES, W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy, w031RemedyFacts };

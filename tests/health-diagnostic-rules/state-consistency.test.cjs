@@ -816,7 +816,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
   // #6389 review: the renderer reads every field of its IR, so a field cannot change while the emitted text stays
   // the same. Each leaf is replaced in turn by a value no table knows; the render must then throw or differ.
   test('W031 remedy: every IR field reaches the rendered text', () => {
-    const { W031_REMEDY, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const { W031_REMEDY, W031RemedyError, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
     const base = renderW031Remedy(W031_REMEDY);
     const leaves = [];
     for (const [group, fields] of Object.entries(W031_REMEDY)) {
@@ -830,19 +830,25 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
       try {
         changed = renderW031Remedy(clone) !== base;
       } catch (err) {
-        // Only the renderer's own refusal of an unknown value counts; any other error fails the test.
-        if (!(err instanceof TypeError) || !/^W031 remedy: /.test(err.message)) throw err;
+        // Only the renderer's own refusal of this leaf counts; any other error fails the test.
+        if (!(err instanceof W031RemedyError) || err.field !== `${group}.${field}`) throw err;
         changed = true;
       }
       assert.ok(changed, `${group}.${field} does not reach the rendered W031 remedy`);
     }
   });
 
-  // #6389 review: an enumerated IR value with no phrase is a TypeError, never a silent default: a non-string value,
+  // #6389 review: an enumerated IR value with no phrase is a typed error, never a silent default: a non-string value,
   // and a key every object inherits (`toString`), are both refused. So is a `moves` that does not name a directory's
-  // children.
-  test('W031 remedy: an enumerated field with no phrase, or a moves without /*, is refused with a TypeError', () => {
-    const { W031_REMEDY, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+  // children. The error is a TypeError subclass carrying the reason, the field and the value it held.
+  test('W031 remedy: an enumerated field with no phrase, or a moves without /*, is refused with a typed error', () => {
+    const { W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy } =
+      require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    assert.deepEqual(Object.keys(W031_REMEDY_ERROR).sort(), ['MOVES_NOT_CHILDREN', 'NO_PHRASE']);
+    assert.ok(Object.isFrozen(W031_REMEDY_ERROR));
+    const refusedAs = (kind, field, value) => (err) =>
+      err instanceof W031RemedyError && err instanceof TypeError
+      && err.kind === kind && err.field === field && Object.is(err.value, value);
     const enumerated = [
       ['prune', 'quickRowsWithoutDirectory'],
       ['archiveQuick', 'resetTrigger'],
@@ -854,16 +860,15 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
       for (const bad of [{ toString: () => valid }, 7, null, 'toString', 'hasOwnProperty', '__proto__']) {
         const clone = JSON.parse(JSON.stringify(W031_REMEDY));
         clone[group][field] = bad;
-        assert.throws(() => renderW031Remedy(clone),
-          (err) => err instanceof TypeError && err.message.startsWith(`W031 remedy: no phrase for ${group}.${field} = `),
+        assert.throws(() => renderW031Remedy(clone), refusedAs(W031_REMEDY_ERROR.NO_PHRASE, `${group}.${field}`, bad),
           `${group}.${field} = ${typeof bad === 'string' ? bad : typeof bad} must be refused`);
       }
     }
     for (const moves of ['.planning/quick/', '.planning/quick', '.planning/quick/**x']) {
       const clone = JSON.parse(JSON.stringify(W031_REMEDY));
       clone.archiveQuick.moves = moves;
-      assert.throws(() => renderW031Remedy(clone),
-        (err) => err instanceof TypeError && err.message.startsWith('W031 remedy: archiveQuick.moves must name a directory\'s children'));
+      assert.throws(() => renderW031Remedy(clone), refusedAs(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', moves),
+        `archiveQuick.moves = ${moves} must be refused`);
     }
   });
 
