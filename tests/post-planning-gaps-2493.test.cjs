@@ -31,6 +31,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const REPO_ROOT = path.join(__dirname, '..');
 const PLAN_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'plan-phase.md');
 const { parseDecisions } = require('../gsd-core/bin/lib/decisions.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Workflow file structure ──────────────────────────────────────────────────
 
@@ -445,7 +446,7 @@ describe('workflow.post_planning_gaps config (#2493)', () => {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
     delete raw.workflow.post_planning_gaps;
     fs.writeFileSync(cfgPath, JSON.stringify(raw, null, 2));
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(config.post_planning_gaps, true);
   });
 
@@ -453,7 +454,7 @@ describe('workflow.post_planning_gaps config (#2493)', () => {
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
     runGsdTools('config-ensure-section', tmpDir);
     runGsdTools(['config-set', 'workflow.post_planning_gaps', 'false'], tmpDir);
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(config.post_planning_gaps, false);
   });
 
@@ -461,7 +462,7 @@ describe('workflow.post_planning_gaps config (#2493)', () => {
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
     runGsdTools('config-ensure-section', tmpDir);
     runGsdTools(['config-set', 'workflow.post_planning_gaps', 'true'], tmpDir);
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(config.post_planning_gaps, true);
   });
 });
