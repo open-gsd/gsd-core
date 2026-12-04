@@ -955,20 +955,15 @@ function getRegistry(): RegistryLike {
 
 /**
  * Agent filename suffixes an agents kind skips at staging: the entry's own
- * `excludeSuffixes`. Claude and pi declare `[".compact.md"]` there (#4782,
- * #5569, #6973: claude never selects a compact variant, since init.cts's
- * persona fallback is gated `runtime !== 'claude'`, and each twin shares its
- * canonical's `name:`). #6887: the skip once lived only in the install copy
- * loop (`_copyStaged`), so applySurface, which copies every staged file, wrote
- * the twins back. Excluding here gives the install plan, the standalone agents
- * installer and applySurface one agent set. `undefined` when there is nothing
- * to exclude, so a runtime that declares none stages every agent.
+ * `excludeSuffixes`. Claude and pi declare `[".compact.md"]` (#4782, #5569,
+ * #6973: init.cts's persona fallback is gated `runtime !== 'claude'`, and each
+ * twin shares its canonical's `name:`). #6887: excluding here, not in the
+ * install copy loop, gives the install plan, the standalone agents installer
+ * and applySurface one agent set. `undefined` when there is nothing to exclude.
  *
  * DEPRECATED ALIAS (#6973): `hostBehaviors.skipCompactAgents === true` still
- * adds `.compact.md` for one release, so an out-of-tree descriptor that sets
- * the flag keeps its agent set; the key is then removed. No shipped descriptor
- * sets it. The list is a set, so an entry that declares `.compact.md` and also
- * sets the flag lists the suffix once.
+ * adds `.compact.md` for one release, then the key is removed; no shipped
+ * descriptor sets it. A set, so a suffix both sources name is listed once.
  */
 function agentExcludeSuffixes(entry: ArtifactKindDescriptor, runtime: string, registry: RegistryLike): string[] | undefined {
   const suffixes = new Set(entry.excludeSuffixes ?? []);
