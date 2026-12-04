@@ -581,8 +581,9 @@ function milestoneWindow(cwd: string, roadmap: string, version: string): string 
  * evaluateCheckPredicate (gate-predicate.cts, the one owner ship.md step 6's
  * generic arm uses, incl. project-root confinement). Returns every block; gate
  * output is untrusted, so callers render it via formatDiagnosticToken.
+ * `now` and `deps` are the test seams (clock, predicate shell).
  */
-function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string, now: () => number = Date.now): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
+function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string, now: () => number = Date.now, deps?: Parameters<typeof import('./gate-predicate.cjs').evaluateCheckPredicate>[1]): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
   const cwd = ctx.projectRoot;
   /* eslint-disable @typescript-eslint/no-require-imports -- #5482 lazy: loop-resolver pulls in the capability registry */
   const { resolveActiveHooksForPoint } = require('./loop-resolver.cjs') as typeof import('./loop-resolver.cjs');
@@ -646,7 +647,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
       const result = evaluateCheckPredicate({
         projectDir: cwd,
         args: ['--predicate', JSON.stringify(predicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
-      });
+      }, deps);
       if (isGateUsageFailure(result)) {
         failGate(result.failure.message);
       } else if (result.block) {
