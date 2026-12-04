@@ -2257,8 +2257,8 @@ describe('#4304 M-1 bracket dependencies use declared milestone phases', () => {
 });
 
 
-describe('#6657 supplied bracket identity regressions', () => {
-  test('M2 sentinel and safe-integer boundaries refuse with usage and zero writes', () => {
+describe('supplied bracket identity boundaries and reservations', () => {
+  test('rejects sentinel and unsafe phase numbers before writing', () => {
     for (const [token, accepted] of [['00', false], ['01', true], ['998', true], ['999', false], ['1000', true], ['9007199254740993', false], ['05.00', false], ['05.01', true], ['05.998', true], ['05.999', false], ['05.1000', true], ['05.9007199254740993', false]]) {
       const dir = project();
       writeEmptyBracketFixture(dir);
@@ -2278,7 +2278,7 @@ describe('#6657 supplied bracket identity regressions', () => {
     }
   });
 
-  test('m3 full identity collision scan covers subphase, heading-only and sibling reservations', () => {
+  test('refuses occupied subphase identities from headings, directories and sibling worktrees', () => {
     for (const scenario of ['heading-only', 'subphase-directory', 'subphase-alias-directory', 'sibling-heading', 'sibling-directory']) {
       const dir = gitProject('6657-collision-');
       writeEmptyBracketFixture(dir);

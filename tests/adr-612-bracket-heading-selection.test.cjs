@@ -55,7 +55,7 @@ const BASE_SITES = [
     baseline: B.ANY_BRACKET, src: '(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+' },
   { file: 'commands.cts', site: 'cmdStats headingPattern',
     baseline: B.ANY_BRACKET, src: '(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+' },
-  { file: 'phase.cts', site: 'scanExistingBracketDecimalPhaseNumbers entryPattern',
+  { file: 'phase.cts', site: 'scanBracketRoadmapEntryTokens entryPattern',
     baseline: B.ANY_BRACKET, src: '(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+' },
   // #2761 B2: BRACKET_PHASE_TAIL_RE (isBracketMilestoneBoundary's phase-tail
   // discriminator) always passes the literal 'bracket' convention — it is not
