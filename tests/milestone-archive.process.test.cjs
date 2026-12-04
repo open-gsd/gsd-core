@@ -407,6 +407,15 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(archived(), false);
   });
 
+  test('G19d a gate that starts after the aggregate budget is spent is unevaluable and refuses under onError halt', (t) => {
+    // The command runs in this process: Date.now jumps past the 300 s budget on every call inside findBlockingShipGates after its first (the deadline read).
+    const real = Date.now;
+    let n = 0;
+    t.mock.method(Date, 'now', () => real() + (new Error().stack.includes('findBlockingShipGates') && ++n > 1 ? 400000 : 0));
+    writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0' }, onError: 'halt' });
+    assert.deepEqual(refusal(complete()).blocked.map((b) => [b.cap_id, b.reason]), [['open-work', 'unevaluable'], ['open-work', 'unevaluable']]);
+  });
+
   test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks (in-process, injected seam)', () => {
     // In-process fault injection through the `deps` parameter (CONTRIBUTING.md): the stub is the bounded shell seam.
     const timedOut = { exitCode: null, stdout: '', stderr: '', signal: 'SIGTERM', timedOut: true };

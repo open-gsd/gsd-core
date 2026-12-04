@@ -643,9 +643,8 @@ describe('regressions', () => {
       // #5118 legitimately added a 27th code — VERIFICATION_STATUS_INVALID —
       // for a *-VERIFICATION.md status outside the closed VerificationStatus
       // set (ADR-5057 Phase 4), the same kind of documented growth.
-      // #5186 adds typed phase collision, ambiguous-owner and naming refusals; #5482 adds
-      // MILESTONE_GATE_BLOCKED (a blocking ship:pre predicate gate refusing `milestone complete`).
-      // Keep all previous members while checking the four intentional additions.
+      // #5186 adds typed phase collision, ambiguous-owner and naming refusals.
+      // Keep all previous members while checking the three intentional additions.
       // #6043 (ADR-4908 §3) adds COMMIT_NOT_GIT_REPO and COMMIT_OUTSIDE_WORKTREE
       // for the commit verb's typed refusals: 30 -> 32.
       // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 32 -> 33.
