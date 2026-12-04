@@ -25,12 +25,15 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
     assert.equal(zsh(script).stdout.trim(), 'rc=1 V=out \nrc=1 FAILED');
   });
 
-  test('pr_merged proves a squash-merged -pr by content, reading its NUL path list with read -r -d', { skip: missing ? 'zsh is not installed' : false }, () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    assert.equal(publish(dir).status, 0);
-    squashMerge(dir);
-    const script = `TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\n${prMergedFns()}\npr_merged feature-pr && echo MERGED || echo UNMERGED`;
-    assert.equal(zsh(script, { cwd: dir, env: gitChildEnv(dir) }).stdout.trim(), 'MERGED');
-  });
+  // The later edit makes one path differ on main, so only a loop that really reads the NUL path list answers UNMERGED.
+  for (const [later, verdict] of [[false, 'MERGED'], [true, 'UNMERGED']]) {
+    test(`pr_merged by content under zsh, reading its NUL path list with read -r -d: ${verdict}`, { skip: missing ? 'zsh is not installed' : false }, () => {
+      const dir = repo();
+      commitRound(dir, 1);
+      assert.equal(publish(dir).status, 0);
+      squashMerge(dir, { later });
+      const script = `TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${prMergedFns()}\npr_merged feature-pr && echo MERGED || echo UNMERGED`;
+      assert.equal(zsh(script, { cwd: dir, env: gitChildEnv(dir) }).stdout.trim(), verdict);
+    });
+  }
 });
