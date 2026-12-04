@@ -497,6 +497,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     ['flag-like phase', ['--record', '1'], { code: 'usage' }],
     ['flag-like value', ['--name', '--weird'], { code: 'usage' }],
     ['unknown flag', ['1', '--bogus'], { code: 'usage' }],
+    ['conflicting flags', ['1', '--record', '--record=1'], { code: 'usage' }],
     ['malformed assignment', ['1', '--record=1'], { code: 'usage' }],
     ['double-equals assignment', ['1', '--record==1'], { code: 'usage' }],
     ['(control) empty phase, refused on origin/next too', [''], { code: 'sdk_missing_arg' }],
@@ -852,6 +853,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.ok(JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01']);
   });
 
+  test('an unknown check subcommand next to tdd-review-checkpoint fails and seals nothing', () => {
+    const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
+    const r = runGsdTools(['check', 'tdd-review-checkpoints', '1', '--record'], dir);
+    assert.equal(r.success, false);
+    assert.match(r.error, /Unknown check subcommand/);
+    assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
+  });
+
   test('`check tdd.review-checkpoint 1 --record --pick tddPlans` seals and prints the picked count', () => {
     const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
     const r = runGsdTools(['check', 'tdd.review-checkpoint', '1', '--record', '--pick', 'tddPlans'], dir);
@@ -890,6 +899,15 @@ describe('#5354 tdd review checkpoint in a planning.sub_repos workspace', () => 
     assert.equal(after.payload.rows[0].status, 'Pass');
     assert.equal(after.payload.violations, 0);
     assert.equal(after.block, false);
+  });
+
+  test('--record seals the tip of the sub-repo that holds GREEN, not the HEAD of a git root above it', () => {
+    const root = createTempGitProject('gate-5354-ws-');
+    const { app } = workspace(root);
+    assert.notEqual(git(root, 'rev-parse', 'HEAD'), git(app, 'rev-parse', 'HEAD'), 'positive control: root and sub-repo differ');
+    run(root, '--record');
+    const { plans } = JSON.parse(fs.readFileSync(path.join(root, PHASE, SEAL_FILE), 'utf8'));
+    assert.equal(plans['01-01'].tip, git(app, 'rev-parse', 'HEAD'));
   });
 
   test('a sealed plan squashed away in a shallow sub-repo under a complete root is not evaluable, not a pass', () => {
