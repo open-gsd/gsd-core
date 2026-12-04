@@ -25,10 +25,11 @@ pr_merged() {
       rm -f "$_l"
     fi
   fi
-  # Last proof: gh, only as an executable (a function or alias cannot be bounded); no answer: not merged
+  # Last proof: gh, only as an executable (a function or alias cannot be bounded); no gh: not merged. A failed gh call is a failed lookup.
   _g=$(command -v gh) || return 1
   case $_g in /*) ;; *) return 1 ;; esac
-  _to gh pr list --state merged --head "$PR_BRANCH" --base "$PR_BASE" --json headRefOid --jq '.[].headRefOid' 2>/dev/null | grep -qx "$_sha"
+  _lkv _n gh pr list --state merged --head "$PR_BRANCH" --base "$PR_BASE" --json headRefOid --jq '.[].headRefOid' 2>/dev/null || return 1
+  grep -qx "$_sha" <<<"$_n"
 }
 
 # The last build counts as published once its -pr tip (PR_TIP_REF) is merged, even with the -pr deleted.

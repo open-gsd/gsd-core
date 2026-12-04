@@ -177,10 +177,10 @@ const onlyRound2 = (r, dir) => {
 };
 
 // Executable gh on PATH (a shell function cannot be bounded, so pr_merged never queries one).
-const ghPrelude = (repo, sha, base = 'main') => {
+const ghPrelude = (repo, sha, base = 'main', status = 0) => {
   const bin = createTempDir('gsd-prmarker-bin-');
   repo.keep(bin);
-  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n: > .git/gh-called\n[ "$*" = "pr list --state merged --head feature-pr --base ${base} --json headRefOid --jq .[].headRefOid" ] && echo ${sha}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n: > .git/gh-called\n[ "$*" = "pr list --state merged --head feature-pr --base ${base} --json headRefOid --jq .[].headRefOid" ] && echo ${sha}\nexit ${status}\n`, { mode: 0o755 });
   return `PATH="${bin.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`)}:$PATH"`;
 };
 

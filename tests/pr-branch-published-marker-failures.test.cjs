@@ -73,6 +73,20 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.notEqual(pendingOf(dir), pendingBefore, 'the old pending build was dropped');
   });
 
+  // The squash merge was edited later, so only gh could prove it; a gh that fails (timeout, auth, offline) proves nothing either way.
+  test('a failing gh executable is a failed lookup: the run stops and the pending refs survive', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    const before = refsOf(dir);
+    squashMerge(dir, { later: true, deletePr: true });
+    commitRound(dir, 2, 'two.txt');
+    const r = publish(dir, 'main', { prelude: ghPrelude(repo, builtOf(dir), 'main', 1) });
+    assert.equal(r.status, 1, r.stderr);
+    assert.ok(fs.existsSync(path.join(dir, '.git', 'gh-called')), 'gh was queried');
+    assert.deepEqual(refsOf(dir).slice(0, 3), before.slice(0, 3));
+  });
+
   // An unpublished commit whose committer date is older than the rebased published copy; only --topo-order keeps the order.
   test('rebased branch with a clock-skewed unpublished commit on top: the published copy is still the base', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
