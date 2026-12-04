@@ -561,6 +561,28 @@ export function commitIsKnown(projectDir: string, sha: string): boolean | null {
 }
 
 /**
+ * The full name of the `kind` object `rev` peels to, in the first repo `commitIsKnown` walks that holds it (#5354); `null` when
+ * no repo holds it or git could not answer (a timeout, no git, an unsafe argument).
+ */
+export function peeledObject(projectDir: string, rev: string, kind: 'commit' | 'tree'): string | null {
+  if (!isSafeRefArgument(rev)) return null;
+  try {
+    for (const git of commitGits(projectDir, execGitSeam)) {
+      try {
+        const name = gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${rev}^{${kind}}`]);
+        if (name !== null) return name.trim();
+      } catch (error) {
+        if (!(error instanceof ScopeUnreadable)) throw error;
+      }
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return null;
+    throw error;
+  }
+}
+
+/**
  * Whether the subject of each commit in `ids` still occurs on a commit reachable from HEAD but not from
  * `ids` (#5354): a rebase or amend rewrote them rather than a squash dropping them. `null` means git could
  * not answer (a timeout, no git, an unsafe or unknown id): not a "no".

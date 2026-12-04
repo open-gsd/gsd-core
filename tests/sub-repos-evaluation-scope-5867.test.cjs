@@ -23,6 +23,7 @@ const {
   commitIsAncestor,
   commitHistoryComplete,
   commitIsKnown,
+  peeledObject,
   subjectsOccurOnHead,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 
@@ -569,6 +570,18 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
     assert.equal(commitIsKnown(ws.root, inWeb), true);
     assert.equal(commitIsKnown(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), false);
+  });
+
+  test('[happy] peeledObject names the commit and tree of a commit only the second sub-repo holds; null when none holds it or the argument is unsafe', () => {
+    const ws = makeWorkspace(['api', 'web']);
+    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
+    const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
+    const tree = gitOrThrow(['rev-parse', `${inWeb}^{tree}`], { cwd: ws.repos.web.dir, env: { ...process.env, ...IDENTITY } }).trim();
+    assert.equal(peeledObject(ws.root, inWeb, 'commit'), inWeb);
+    assert.equal(peeledObject(ws.root, inWeb, 'tree'), tree);
+    assert.equal(peeledObject(ws.root, tree, 'commit'), null);
+    assert.equal(peeledObject(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'tree'), null);
+    assert.equal(peeledObject(ws.root, '--all', 'commit'), null);
   });
 
   test('[negative] commitIsKnown is null for an unsafe argument and for an unreadable sub_repos entry, never false', () => {
