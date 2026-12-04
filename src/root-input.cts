@@ -16,6 +16,23 @@ import type { ProjectContext } from './project-context.cjs';
 /** Transitional (#6930): removed by the closing PR of the 2c-3 program (#6898). */
 export type RootInput = ProjectContext | string;
 
+/**
+ * The `ProjectContext` a `RootInput` stands for (#6935): a context is itself; a string root, the transitional input, becomes
+ * the context whose `projectRoot` is exactly that string (`contextForRoot`, no walk up to an ancestor `.planning`), so the
+ * directory the active-workstream store reads does not change. `project-context.cjs` is required here, at call time, because
+ * this module is a leaf that `planning-workspace.cts` loads before it. Throws a TypeError for anything else. #6898 removes the
+ * string form of `RootInput`, and this reduces to the identity.
+ */
+export function contextOfRootInput(input: RootInput): ProjectContext {
+  if (typeof input === 'string') {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6935 lazy require: this leaf loads before project-context.cts
+    const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
+    return projectContextMod.contextForRoot(input);
+  }
+  projectRootOf(input);
+  return input;
+}
+
 /** The project root string a `RootInput` stands for. Throws a TypeError for anything else. */
 export function projectRootOf(input: RootInput): string {
   if (typeof input === 'string') return input;

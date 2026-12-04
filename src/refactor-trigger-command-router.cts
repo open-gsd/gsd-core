@@ -304,7 +304,7 @@ function writeTextAtomic(filePath: string, content: string): void {
 function readEvalConfig(cwd: string): { threshold: unknown; jumpDelta: unknown; strict: boolean; windowsEnforce: boolean } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const registry = require('./capability-registry.cjs') as Record<string, unknown>;
-  const config = loadConfig(cwd);
+  const config = loadConfig(contextForRoot(cwd));
   const threshold = resolveConfigKey('refactor.complexity_threshold', { config, cwd, registry }).value;
   const jumpDelta = resolveConfigKey('refactor.complexity_jump_delta', { config, cwd, registry }).value;
   const strict = resolveConfigKey('refactor.trigger_strict', { config, cwd, registry }).value;

@@ -26,7 +26,7 @@ test('passive model adapter: resolveModel delegates to model-resolver tier routi
   try {
     const out = adapter.resolveModel({ cwd: '/tmp/proj', agentType: 'planner', attempt: 2 });
     assert.strictEqual(out, 'sonnet', 'resolveModel must return the resolver result');
-    assert.deepStrictEqual(captured, ['/tmp/proj', 'planner', 2], 'must delegate (cwd, agentType, attempt) verbatim');
+    assert.deepStrictEqual([captured[0].projectRoot, captured[1], captured[2]], [require('node:path').resolve('/tmp/proj'), 'planner', 2], 'must delegate (ctx rooted at cwd, agentType, attempt) verbatim');
   } finally {
     modelResolver.resolveModelForTier = original;
   }
@@ -39,7 +39,7 @@ test('passive model adapter: attempt is optional (delegates undefined when omitt
   modelResolver.resolveModelForTier = function (...a) { captured = a; return 'haiku'; };
   try {
     adapter.resolveModel({ cwd: '/tmp/proj', agentType: 'executor' });
-    assert.deepStrictEqual(captured, ['/tmp/proj', 'executor', undefined], 'attempt defaults to undefined');
+    assert.deepStrictEqual([captured[0].projectRoot, captured[1], captured[2]], [require('node:path').resolve('/tmp/proj'), 'executor', undefined], 'attempt defaults to undefined');
   } finally {
     modelResolver.resolveModelForTier = original;
   }

@@ -1168,7 +1168,7 @@ test('read-only naming: two-key projection agrees with loadConfig across resolut
             if (scenario.ws !== undefined) writeConfig(path.join(cwd, '.planning', scenario.project ? 'project' : '', 'workstreams/alpha'), scenario.ws);
           }
         }
-        const expected = loader.loadConfig(cwd, {persist: false, ...(scenario.override !== undefined ? {workstream: scenario.override} : {})});
+        const expected = loader.loadConfig(stubProjectContext(cwd), {persist: false, ...(scenario.override !== undefined ? {workstream: scenario.override} : {})});
         const context = locator.phaseDirectoryOptions(stubProjectContext(cwd), undefined, '', scenario.override);
         assert.deepEqual([context.phaseNaming, context.projectCode], [expected.phase_naming, expected.project_code], scenario.name);
       } finally { cleanup(cwd); }
