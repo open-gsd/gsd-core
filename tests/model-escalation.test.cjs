@@ -1,5 +1,5 @@
 'use strict';
-const { test } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 const fs = require('node:fs');
@@ -56,18 +56,21 @@ test('property: writeEscalation leaves .gsd/.gitignore exactly as the one owner 
   }));
 });
 
-test('property: escalationRoot resolves a directory at any depth inside a project to the root resolveSentinelRoot gives the hook', (t) => {
+describe('escalationRoot', () => {
   const { escalationRoot } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const { resolveSentinelRoot } = require('../hooks/lib/isolation-sentinel.js');
   const { createFixture } = require('./fixtures/index.cjs');
-  const project = createFixture({ prefix: 'gsd-esc-root-', planning: true, git: true, projectDoc: false });
-  t.after(() => cleanup(project));
-  const root = escalationRoot(project);
-  fc.assert(fc.property(fc.array(fc.constantFrom('a', 'b', 'c.d'), { maxLength: 3 }), (segs) => {
-    const dir = path.join(project, ...segs);
-    fs.mkdirSync(dir, { recursive: true });
-    return escalationRoot(dir) === root && resolveSentinelRoot(dir) === root;
-  }));
+  let project;
+  before(() => { project = createFixture({ prefix: 'gsd-esc-root-', planning: true, git: true, projectDoc: false }); });
+  after(() => cleanup(project));
+  test('property: a directory at any depth inside a project resolves to the root resolveSentinelRoot gives the hook', () => {
+    const root = escalationRoot(project);
+    fc.assert(fc.property(fc.array(fc.constantFrom('a', 'b', 'c.d'), { maxLength: 3 }), (segs) => {
+      const dir = path.join(project, ...segs);
+      fs.mkdirSync(dir, { recursive: true });
+      return escalationRoot(dir) === root && resolveSentinelRoot(dir) === root;
+    }));
+  });
 });
 
 test('property: the CLI pin accept regex is exactly "alphanumeric first, then MODEL_ID_CHARSET_BODY" from the owner', () => {
@@ -103,11 +106,15 @@ test('readEscalation: an unusable record is one stderr diagnostic, an absent or 
   const file = escalationFile(root, 'gsd-executor');
   const expired = { model: 'opus', written_at: 0 };
   const text = (body) => () => fs.writeFileSync(file, body);
+  // a valid record padded to N bytes: only the size cap can reject the one past the limit
+  const padded = (bytes) => JSON.stringify(expired).padEnd(bytes);
   const bad = ['{not json', 'null', '{}', '{"model":1,"written_at":0}', '{"model":"opus","written_at":"0"}',
-    '{"model":"opus","written_at":0,"session":1}', ' '.repeat(MAX_READ_BYTES + 1)];
+    '{"model":"opus","written_at":0,"session":1}', padded(MAX_READ_BYTES + 1)];
   for (const [label, plant, want, warnings] of [
     ['absent is silent', () => fs.mkdirSync(path.dirname(file)), null, 0],
     ['expired is silent', text(JSON.stringify(expired)), expired, 0],
+    ['a record one byte under the cap reads', text(padded(MAX_READ_BYTES - 1)), expired, 0],
+    ['a record at the cap reads', text(padded(MAX_READ_BYTES)), expired, 0],
     ...bad.map((body) => [body.slice(0, 60), text(body), null, 1]),
     ['a directory at the record path', () => { cleanup(file); fs.mkdirSync(file); }, null, 1],
   ]) {
