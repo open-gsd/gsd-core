@@ -1,9 +1,17 @@
 # Published state of an earlier publish
 
 Read this from `pr-branch.md` (step `analyze_commits`) only when an earlier publish left a `refs/gsd/pr-built*` ref, a `refs/gsd/pr-published` ref or a `-pr` branch. A first publish has none and never loads it.
-Run the block in the same shell as the preconditions block: it uses their variables and helpers (`_to`, `_lk`, `_lkv`, `shq`, `picked`). It sets `PR_BRANCH_MERGED`, `PENDING_VERDICT`, `settle_pending` and `BASE`, or stops with exit 1 when a lookup fails.
+Run the block in the same shell as the preconditions block: it uses their variables and helpers (`_to`, `shq`, `picked`) and defines the lookup helpers `_lk` and `_lkv`. It sets `PR_BRANCH_MERGED`, `PENDING_VERDICT`, `settle_pending` and `BASE`, or stops with exit 1 when a lookup fails.
 
 ```bash
+# _lk CMD... — _to CMD...; a status outside 0 and $LK_OK (a timeout, a git error, a missing tool) sets LOOKUP_FAILED.
+# A failed lookup is no verdict: the caller stops instead of dropping the pending build. LK_OK names the answers (1 for is-ancestor).
+_lkset() { case " 0 $LK_OK " in *" $1 "*) ;; *) LOOKUP_FAILED=1 ;; esac; }
+_lk() { _to "$@"; _lkrc=$?; _lkset "$_lkrc"; return $_lkrc; }
+# _lkv VAR CMD... — _lk CMD..., its output (one trailing newline cut) in VAR; run in this shell so LOOKUP_FAILED survives.
+# The status rides in the captured text, so no temp file outlives a kill.
+_lkv() { local _v=$1 _o _r; shift; _o=$(_to "$@"; printf '\nrc=%s' "$?"); _r=${_o##*$'\n'rc=}; _o=${_o%$'\n'rc=*}; _lkset "$_r"; printf -v "$_v" %s "${_o%$'\n'}"; return "$_r"; }
+
 # pr_merged TIP — TIP is in $TARGET: an ancestor, or $TARGET holds TIP's content for each path TIP changed
 # since their fork (squash/rebase), or gh reports $PR_BRANCH merged into it with head TIP.
 pr_merged() {

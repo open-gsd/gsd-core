@@ -269,6 +269,14 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
   }
 
   // CURRENT_BRANCH is empty on a detached HEAD; the keyed refs and the -pr name would be built from nothing.
+  test('an unknown target stops the run before any ref is built', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    const before = refsOf(dir);
+    assert.equal(publish(dir, 'no-such-target').status, 1);
+    assert.deepEqual(refsOf(dir), before);
+  });
+
   test('a detached HEAD is refused before any ref is built', () => {
     const dir = repo();
     commitRound(dir, 1);

@@ -151,14 +151,6 @@ _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
 # picked SHA — rc 0 when the pick step would pick SHA, or its lookup fails.
 picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n') || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
 
-# _lk CMD... — _to CMD...; a status outside 0 and $LK_OK (a timeout, a git error, a missing tool) sets LOOKUP_FAILED.
-# A failed lookup is no verdict: the caller stops instead of dropping the pending build. LK_OK names the answers (1 for is-ancestor).
-_lkset() { case " 0 $LK_OK " in *" $1 "*) ;; *) LOOKUP_FAILED=1 ;; esac; }
-_lk() { _to "$@"; _lkrc=$?; _lkset "$_lkrc"; return $_lkrc; }
-# _lkv VAR CMD... — _lk CMD..., its output (one trailing newline cut) in VAR; run in this shell so LOOKUP_FAILED survives.
-# The status rides in the captured text, so no temp file outlives a kill.
-_lkv() { local _v=$1 _o _r; shift; _o=$(_to "$@"; printf '\nrc=%s' "$?"); _r=${_o##*$'\n'rc=}; _o=${_o%$'\n'rc=*}; _lkset "$_r"; printf -v "$_v" %s "${_o%$'\n'}"; return "$_r"; }
-
 # BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
 BASE="$TARGET_SHA"
 PENDING_TIP=$(git rev-parse -q --verify "$PENDING_REF")
