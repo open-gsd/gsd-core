@@ -405,7 +405,7 @@ function runRepairAction(
       }
       writeStateMd(statePath, stateContent, rebuildStateTransaction({
         snapshot: extractFrontmatter(priorState, statePath),
-      }), cwd);
+      }), contextForRoot(cwd));
       return { success: true, path: 'STATE.md', extraDetails };
     }
 
@@ -548,7 +548,7 @@ function applyRepairs(
   let abortMessage: string | null = null;
   if (regenerateRequested) {
     try {
-      assertVerificationReportsReadable('', cwd);
+      assertVerificationReportsReadable('', contextForRoot(cwd));
     } catch (err) {
       abortMessage = err instanceof Error ? err.message : String(err);
     }
