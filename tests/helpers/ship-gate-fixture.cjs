@@ -28,21 +28,28 @@ function writeGateCap(home, { command, predicate, blocking = true, onError = 'ha
 
 // The fixture project of the #5482 suites, built once (call from `before`): a template tree, the project a test runs in and
 // the capability home. `restoreGateProject` (from `beforeEach`) gives each test a fresh copy of the template and an empty home.
+// The template is read-only after `buildGateProject`, so `before`/`after` own it; the per-test dirs are removed in `afterEach`.
 function buildGateProject() {
   const template = createTempProject();
   fs.writeFileSync(path.join(template, '.planning', 'ROADMAP.md'), GATE_ROADMAP);
   fs.writeFileSync(path.join(template, '.planning', 'STATE.md'), '# State\n\n**Status:** In progress\n');
   for (const dir of ['01-foundation', '02-build']) fs.mkdirSync(path.join(template, '.planning', 'phases', dir), { recursive: true });
-  return { template, tmpDir: createTempDir('gsd-5482-run-'), home: createTempDir('gsd-5482-home-') };
+  return { template };
 }
 
-function restoreGateProject({ template, tmpDir, home }) {
-  for (const dir of [tmpDir, home]) for (const entry of fs.readdirSync(dir)) cleanup(path.join(dir, entry));
-  fs.cpSync(template, tmpDir, { recursive: true });
+// Sets `project.tmpDir` and `project.home` for one test; `releaseGateProject` (from `afterEach`) removes them.
+function restoreGateProject(project) {
+  project.tmpDir = createTempDir('gsd-5482-run-');
+  project.home = createTempDir('gsd-5482-home-');
+  fs.cpSync(project.template, project.tmpDir, { recursive: true });
 }
 
-function disposeGateProject({ template, tmpDir, home }) {
-  for (const dir of [template, tmpDir, home]) cleanup(dir);
+function releaseGateProject({ tmpDir, home }) {
+  for (const dir of [tmpDir, home]) cleanup(dir);
+}
+
+function disposeGateProject({ template }) {
+  cleanup(template);
 }
 
 // Workstream `alpha`: STATE.md declares milestone v1.0, but NO ROADMAP.md of its own — this is
@@ -75,4 +82,4 @@ function symlinkDirOrSkip(t, target, linkPath) {
   }
 }
 
-module.exports = { symlinkDirOrSkip, GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
+module.exports = { symlinkDirOrSkip, GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
