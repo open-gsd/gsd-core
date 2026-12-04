@@ -29,7 +29,7 @@ import agentInstallCheck = require('./agent-install-check.cjs');
 const { checkAgentsInstalled } = agentInstallCheck;
 import { resolveRuntime } from './runtime-slash.cjs';
 import { platformReadSync } from './shell-command-projection.cjs';
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -68,7 +68,8 @@ interface DocEntry {
  * Recursively scan the project root (immediate .md files) and docs/ directory
  * (up to 4 levels deep) for Markdown files, excluding dirs in SKIP_DIRS.
  */
-function scanExistingDocs(cwd: string): DocEntry[] {
+function scanExistingDocs(ctx: ProjectContext): DocEntry[] {
+  const cwd = ctx.projectRoot;
   const MAX_DEPTH = 4;
   const results: DocEntry[] = [];
 
@@ -139,9 +140,10 @@ interface ProjectTypeSignals {
  * Detect project type signals from the filesystem and package.json.
  * All checks are best-effort and never throw.
  */
-function detectProjectType(cwd: string): ProjectTypeSignals {
+function detectProjectType(ctx: ProjectContext): ProjectTypeSignals {
+  const cwd = ctx.projectRoot;
   const exists = (rel: string): boolean => {
-    try { return pathExistsInternal(cwd, rel); } catch { return false; }
+    try { return pathExistsInternal(ctx, rel); } catch { return false; }
   };
 
   // Read package.json once — used by has_cli_bin, is_monorepo, has_tests checks.
@@ -203,9 +205,9 @@ interface DocToolingSignals {
 /**
  * Detect known documentation tooling in the project.
  */
-function detectDocTooling(cwd: string): DocToolingSignals {
+function detectDocTooling(ctx: ProjectContext): DocToolingSignals {
   const exists = (rel: string): boolean => {
-    try { return pathExistsInternal(cwd, rel); } catch { return false; }
+    try { return pathExistsInternal(ctx, rel); } catch { return false; }
   };
 
   return {
@@ -224,7 +226,9 @@ function detectDocTooling(cwd: string): DocToolingSignals {
  * Extract monorepo workspace globs from pnpm-workspace.yaml, package.json
  * workspaces, or lerna.json.
  */
-function detectMonorepoWorkspaces(cwd: string): string[] {
+function detectMonorepoWorkspaces(ctx: ProjectContext): string[] {
+  requireProjectContext(ctx, 'detectMonorepoWorkspaces');
+  const cwd = ctx.projectRoot;
   // pnpm-workspace.yaml
   const pnpmRaw = platformReadSync(path.join(cwd, 'pnpm-workspace.yaml'));
   if (pnpmRaw) {
@@ -271,17 +275,19 @@ function detectMonorepoWorkspaces(cwd: string): string[] {
  * @example
  * node gsd-tools.cjs docs-init --raw
  */
-function cmdDocsInit(cwd: string, raw: boolean): void {
+function cmdDocsInit(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdDocsInit');
+  const cwd = ctx.projectRoot;
   const rootCtx = contextForRoot(cwd);
   const config = loadConfig(rootCtx);
   const result: Record<string, unknown> = {
     doc_writer_model: resolveModelInternal(rootCtx, 'gsd-doc-writer'),
     commit_docs: (config.commit_docs === undefined ? false : config.commit_docs),
-    existing_docs: scanExistingDocs(cwd),
-    project_type: detectProjectType(cwd),
-    doc_tooling: detectDocTooling(cwd),
-    monorepo_workspaces: detectMonorepoWorkspaces(cwd),
-    planning_exists: pathExistsInternal(cwd, '.planning'),
+    existing_docs: scanExistingDocs(ctx),
+    project_type: detectProjectType(ctx),
+    doc_tooling: detectDocTooling(ctx),
+    monorepo_workspaces: detectMonorepoWorkspaces(ctx),
+    planning_exists: pathExistsInternal(ctx, '.planning'),
   };
   // Inject project_root and agent installation status (mirrors withProjectRoot in init.cjs)
   result['project_root'] = cwd;

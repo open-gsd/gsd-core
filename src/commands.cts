@@ -15,7 +15,7 @@ import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, requireProjectContext, resolveProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -247,7 +247,9 @@ function cmdCurrentTimestamp(format: string | undefined, raw: boolean): void {
   output({ timestamp: result }, raw, result);
 }
 
-function cmdListTodos(cwd: string, area: string | undefined, raw: boolean): void {
+function cmdListTodos(ctx: ProjectContext, area: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdListTodos');
+  const cwd = ctx.projectRoot;
   // #4256: todos are root-scoped shared state — resolve via todosDir(cwd),
   // never planningDir(cwd) (workstream-scoped), or the listing goes empty
   // under a workstream.
@@ -341,7 +343,9 @@ function deriveSeedIdentity(stem: string, rawFmId: unknown): { seed_id: string; 
   return { seed_id: seedId, slug };
 }
 
-function cmdListSeeds(cwd: string, statusFilter: string | undefined, raw: boolean): void {
+function cmdListSeeds(ctx: ProjectContext, statusFilter: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdListSeeds');
+  const cwd = ctx.projectRoot;
   const planDir = planningDir(cwd);
   const seedsDir = path.join(planDir, 'seeds');
   const wantStatus = statusFilter ? statusFilter.trim().toLowerCase() : null;
@@ -434,7 +438,9 @@ function cmdListSeeds(cwd: string, statusFilter: string | undefined, raw: boolea
   output({ count: seeds.length, seeds, summary }, raw, seeds.length.toString());
 }
 
-function cmdVerifyPathExists(cwd: string, targetPath: string | undefined, raw: boolean): void {
+function cmdVerifyPathExists(ctx: ProjectContext, targetPath: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyPathExists');
+  const cwd = ctx.projectRoot;
   if (!targetPath) {
     error('path required for verification');
   }
@@ -457,7 +463,9 @@ function cmdVerifyPathExists(cwd: string, targetPath: string | undefined, raw: b
   }
 }
 
-function cmdHistoryDigest(cwd: string, raw: boolean): void {
+function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdHistoryDigest');
+  const cwd = ctx.projectRoot;
   const phasesDir = planningPaths(cwd).phases;
   const digest: {
     phases: Record<string, { name: string; provides: Set<string> | string[]; affects: Set<string> | string[]; patterns: Set<string> | string[] }>;
@@ -573,7 +581,9 @@ function cmdHistoryDigest(cwd: string, raw: boolean): void {
   }
 }
 
-function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolean, fallbackAgent?: string): void {
+function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw: boolean, fallbackAgent?: string): void {
+  requireProjectContext(ctx, 'cmdResolveModel');
+  const cwd = ctx.projectRoot;
   if (!agentType) {
     error('agent-type required');
   }
@@ -620,7 +630,9 @@ function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolea
   output(appliedFallback ? { ...result, fallback_agent: appliedFallback } : result, raw, model);
 }
 
-function cmdResolveGranularity(cwd: string, phaseType: string | undefined, raw: boolean, override?: string): void {
+function cmdResolveGranularity(ctx: ProjectContext, phaseType: string | undefined, raw: boolean, override?: string): void {
+  requireProjectContext(ctx, 'cmdResolveGranularity');
+  const cwd = ctx.projectRoot;
   if (!phaseType) {
     error('phase-type required');
   }
@@ -642,7 +654,9 @@ function cmdResolveGranularity(cwd: string, phaseType: string | undefined, raw: 
  * Flags: --effort <level>, --fast-mode <true|false>, --attempt <n>,
  *        --failure-class <class> (#2296), --host <runtime-id> (#2481)
  */
-function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: boolean, opts?: { effortOverride?: string; fastModeOverride?: boolean; attempt?: number; failureClass?: string; host?: string }): void {
+function cmdResolveExecution(ctx: ProjectContext, agentType: string | undefined, raw: boolean, opts?: { effortOverride?: string; fastModeOverride?: boolean; attempt?: number; failureClass?: string; host?: string }): void {
+  requireProjectContext(ctx, 'cmdResolveExecution');
+  const cwd = ctx.projectRoot;
   if (!agentType) {
     error('agent-type required');
   }
@@ -757,7 +771,7 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   // is emitted; the catalog knows the syntax. Absent --host the contract is
   // byte-identical to before, so every existing caller is unaffected.
   if (typeof opts.host === 'string' && opts.host.length > 0) {
-    const surface = effortSurfaceForHost(cwd, opts.host);
+    const surface = effortSurfaceForHost(ctx, opts.host);
     const argvRendered = renderEffortArgv(opts.host, effort, surface);
     result['host'] = opts.host;
     result['effort_surface'] = surface;
@@ -785,7 +799,9 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
  * whose negotiated surface does not accept one. One negotiation, both channels — a second copy in
  * the lane path is exactly how the two would drift.
  */
-function effortSurfaceForHost(cwd: string, host: string): string {
+function effortSurfaceForHost(ctx: ProjectContext, host: string): string {
+  requireProjectContext(ctx, 'effortSurfaceForHost');
+  const cwd = ctx.projectRoot;
   void cwd;
   try {
     // Mirrors the lazy-require pattern from runtime-slash.cts §runtimeSlash —
@@ -926,7 +942,9 @@ function removeEffortFrontmatter(content: string): string {
  * The runtime resolver (loadConfig) does not merge ~/.gsd/defaults.json when a project
  * .planning/config.json exists, so it would silently ignore home-level effort changes.
  */
-function cmdEffortSync(cwd: string, raw: boolean, opts?: { dryRun?: boolean; configDir?: string; runtime?: string }): void {
+function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: boolean; configDir?: string; runtime?: string }): void {
+  requireProjectContext(ctx, 'cmdEffortSync');
+  const cwd = ctx.projectRoot;
   opts = opts || {};
   const dryRun = opts.dryRun !== false;
 
@@ -947,7 +965,7 @@ function cmdEffortSync(cwd: string, raw: boolean, opts?: { dryRun?: boolean; con
   // its own sync path — mirroring the codex branch above — rather than
   // falling into the generic "does not use effort: frontmatter" skip.
   if (runtime === 'opencode') {
-    cmdEffortSyncOpencode(cwd, raw, dryRun, opts.configDir);
+    cmdEffortSyncOpencode(ctx, raw, dryRun, opts.configDir);
     return;
   }
 
@@ -1370,7 +1388,8 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
  * additive over the claude branch, matching the CODEX branch's
  * `{synced, skipped, changes, dry_run, agents_dir, write_failures}`.
  */
-function cmdEffortSyncOpencode(cwd: string, raw: boolean, dryRun: boolean, configDir?: string): void {
+function cmdEffortSyncOpencode(ctx: ProjectContext, raw: boolean, dryRun: boolean, configDir?: string): void {
+  const cwd = ctx.projectRoot;
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/unbound-method
   const { getGlobalConfigDir } = require('./runtime-homes.cjs') as { getGlobalConfigDir(runtime: string, explicitDir?: string | null): string };
   const agentsDir = path.join(configDir || getGlobalConfigDir('opencode'), 'agents');
@@ -2049,10 +2068,10 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
  */
 function commitRefusal(
   ctx: ProjectContext,
-  cwd: string,
   files: string[] | undefined,
   filesRemoved: string[] | undefined,
 ): { reason: 'not_git_repo' | 'outside_worktree'; message: string; skipped?: false } | null {
+  const cwd = ctx.projectRoot;
   if (ctx.provenance.reason === 'not_git_repo') {
     return { reason: 'not_git_repo', message: `commit refused: ${cwd} is not inside a git repository` };
   }
@@ -2148,7 +2167,6 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config
   // resolve against projectRoot.
   const cwd = ctx.worktreeRoot;
-  const planningCwd = ctx.projectRoot;
   if (!message && !amend) {
     error('commit message required');
   }
@@ -2184,7 +2202,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
 
   // #6043: refuse before branching or staging, and only AFTER the commit_docs
   // skip above, so a benign skip is never turned into an error.
-  const refusal = commitRefusal(ctx, planningCwd, files, filesRemoved);
+  const refusal = commitRefusal(ctx, files, filesRemoved);
   if (refusal) {
     error(refusal.message, refusal.reason === 'not_git_repo' ? ERROR_REASON.COMMIT_NOT_GIT_REPO : ERROR_REASON.COMMIT_OUTSIDE_WORKTREE, {
       committed: false,
@@ -2317,10 +2335,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
             // follow-up candidate).
             /* eslint-disable @typescript-eslint/no-require-imports */
             const gitBaseBranch = require('./git-base-branch.cjs') as {
-              resolveBaseBranch: (cwd: string) => string;
+              resolveBaseBranch: (ctx: ProjectContext) => string;
             };
             /* eslint-enable @typescript-eslint/no-require-imports */
-            const resolvedBase = gitBaseBranch.resolveBaseBranch(cwd);
+            const resolvedBase = gitBaseBranch.resolveBaseBranch(ctx);
             if (resolvedBase && resolvedBase !== currentBranch.stdout.trim()) {
               createBlockReason =
                 `the current branch "${currentBranch.stdout.trim()}" is not the ` +
@@ -3324,7 +3342,9 @@ function cmdPrSubrepo(
   output(result, raw, `${repo}@${commitHash ?? 'unknown'}`);
 }
 
-function cmdSummaryExtract(cwd: string, summaryPath: string | undefined, fields: string[] | undefined, raw: boolean): void {
+function cmdSummaryExtract(ctx: ProjectContext, summaryPath: string | undefined, fields: string[] | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdSummaryExtract');
+  const cwd = ctx.projectRoot;
   if (!summaryPath) {
     error('summary-path required for summary-extract');
   }
@@ -3550,7 +3570,9 @@ async function cmdWebsearch(query: string | undefined, options: WebsearchOptions
   }
 }
 
-function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean): void {
+function cmdProgressRender(ctx: ProjectContext, format: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdProgressRender');
+  const cwd = ctx.projectRoot;
   const rootCtx = contextForRoot(cwd);
   const phasesDir = planningPaths(cwd).phases;
   const milestone = getMilestoneInfo(rootCtx).value;
@@ -3680,7 +3702,9 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
  * Returns todos with relevance scores based on keyword, area, and file overlap.
  * Used by discuss-phase to surface relevant todos before scope-setting.
  */
-function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean): void {
+function cmdTodoMatchPhase(ctx: ProjectContext, phase: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTodoMatchPhase');
+  const cwd = ctx.projectRoot;
   const rootCtx = contextForRoot(cwd);
   if (!phase) { error('phase required for todo match-phase'); }
 
@@ -3852,7 +3876,9 @@ interface TodoCompleteOptions {
   dryRun?: boolean;
 }
 
-function cmdTodoComplete(cwd: string, filename: string | undefined, options: TodoCompleteOptions, raw: boolean): void {
+function cmdTodoComplete(ctx: ProjectContext, filename: string | undefined, options: TodoCompleteOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTodoComplete');
+  const cwd = ctx.projectRoot;
   if (!filename) {
     error('filename required for todo complete');
   }
@@ -3950,7 +3976,9 @@ function cmdTodoComplete(cwd: string, filename: string | undefined, options: Tod
   output({ completed: true, file: filename, date: today }, raw, 'completed');
 }
 
-function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: boolean): void {
+function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdScaffold');
+  const cwd = ctx.projectRoot;
   const { phase, name } = options;
   const padded = phase ? normalizePhaseName(phase) : '00';
   const today = realClock.localToday();
@@ -4055,7 +4083,7 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   try {
     const roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw === null) throw new Error('roadmap missing');
-    const roadmapContent = extractCurrentMilestone(roadmapRaw, cwd);
+    const roadmapContent = extractCurrentMilestone(roadmapRaw, ctx);
     // Matches both plain numeric (Phase 1:) and milestone-prefixed (Phase 2-01:) headings.
     // Also tolerates optional [bracket-token] scope prefix on phase headings.
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag (literal mirror of OPTIONAL_PHASE_TAG_SOURCE).

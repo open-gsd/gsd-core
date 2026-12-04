@@ -47,7 +47,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -145,7 +145,9 @@ function readNormalizedDocument(filePath: string): string {
   return normalizeLineEndings(fs.readFileSync(filePath, 'utf-8'));
 }
 
-function cmdAuditUat(cwd: string, raw: boolean): void {
+function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdAuditUat');
+  const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningDir(cwd), 'phases');
   const hasActivePhases = fs.existsSync(phasesDir);
 

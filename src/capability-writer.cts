@@ -56,7 +56,7 @@ import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
 import { runtimeCommand } from './runtime-slash.cjs';
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -138,16 +138,18 @@ interface SetCapabilityStateResult {
  *   7. Return { capabilities: after.capabilities, warnings, errors }.
  */
 function setCapabilityState(
-  cwd: string,
+  ctx: ProjectContext,
   runtimeConfigDir: string | undefined | null,
   desired: DesiredCapability[],
   opts?: SetCapabilityStateOptions,
 ): SetCapabilityStateResult {
+  requireProjectContext(ctx, 'setCapabilityState');
+  const cwd = ctx.projectRoot;
   const warnings: string[] = [];
   const errors: string[] = [];
 
   // ── Step 1: Resolve BEFORE state once ────────────────────────────────────
-  const before = resolveCapabilityRuntimeState(cwd, runtimeConfigDir);
+  const before = resolveCapabilityRuntimeState(ctx, runtimeConfigDir);
   const resolvedConfigDir = before.runtimeConfigDir;
 
   // ── Load registry ─────────────────────────────────────────────────────────
@@ -402,7 +404,7 @@ function setCapabilityState(
   }
 
   // ── Step 5: RE-RESOLVE ────────────────────────────────────────────────────
-  const after = resolveCapabilityRuntimeState(cwd, resolvedConfigDir);
+  const after = resolveCapabilityRuntimeState(ctx, resolvedConfigDir);
 
   // ── Step 6: POST CHECKS ───────────────────────────────────────────────────
 
@@ -464,12 +466,13 @@ function setCapabilityState(
  * Warnings are always printed to stderr.
  */
 function cmdCapabilitySet(
-  cwd: string,
+  ctx: ProjectContext,
   runtimeConfigDir: string | undefined | null,
   capId: string,
   options: { enabled?: boolean; gates?: Record<string, boolean>; runtime?: string; scope?: string },
   raw: boolean,
 ): void {
+  requireProjectContext(ctx, 'cmdCapabilitySet');
   const desired: DesiredCapability[] = [
     {
       id: capId,
@@ -483,7 +486,7 @@ function cmdCapabilitySet(
       ? { materialize: { runtime: options.runtime, scope: options.scope ?? 'global' } }
       : undefined;
 
-  const result = setCapabilityState(cwd, runtimeConfigDir, desired, opts);
+  const result = setCapabilityState(ctx, runtimeConfigDir, desired, opts);
 
   if (raw) {
     // Raw mode: emit JSON to stdout including errors; exit non-zero if errors present.

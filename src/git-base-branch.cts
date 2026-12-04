@@ -35,7 +35,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
-import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -144,12 +144,10 @@ export function _readGitKey(config: Record<string, unknown>, field: string): unk
  * and shape validation, which is all it reproduces (#3648 review Major 3).
  */
 function readEffectiveGitConfig(
-  root: string | ProjectContext,
+  ctx: ProjectContext,
   deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>,
 ): EffectiveGitConfig {
-  // One root: a caller holding the resolved context passes it; the exported string APIs pass their string, which is
-  // wrapped only where the loader needs a context.
-  const cwd = typeof root === 'string' ? root : root.projectRoot;
+  const cwd = ctx.projectRoot;
   let config: Record<string, unknown> = {};
 
   if (deps?.readFile && !deps.loadConfig) {
@@ -169,7 +167,7 @@ function readEffectiveGitConfig(
     }
   } else {
     try {
-      config = (deps?.loadConfig ?? loadConfigSeam)(typeof root === 'string' ? contextForRoot(cwd) : root, { persist: false });
+      config = (deps?.loadConfig ?? loadConfigSeam)(ctx, { persist: false });
     } catch { /* configuration loading is fail-soft for branch resolution */ }
   }
 
@@ -212,9 +210,11 @@ function readEffectiveGitConfig(
  * Returns null if unset or on error/timeout.
  */
 export function trySymbolicRef(
-  cwd: string,
+  ctx: ProjectContext,
   execGit: ExecGitFn
 ): string | null {
+  requireProjectContext(ctx, 'trySymbolicRef');
+  const cwd = ctx.projectRoot;
   try {
     const r = execGit(
       ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'],
@@ -239,9 +239,11 @@ export function trySymbolicRef(
  * Returns null on error, timeout, or if the output is malformed.
  */
 export function tryRemoteShow(
-  cwd: string,
+  ctx: ProjectContext,
   execGit: ExecGitFn
 ): string | null {
+  requireProjectContext(ctx, 'tryRemoteShow');
+  const cwd = ctx.projectRoot;
   try {
     const r = execGit(
       ['remote', 'show', 'origin'],
@@ -273,9 +275,11 @@ export function tryRemoteShow(
  * Returns null on error/timeout.
  */
 export function tryLocalBranch(
-  cwd: string,
+  ctx: ProjectContext,
   execGit: ExecGitFn
 ): string | null {
+  requireProjectContext(ctx, 'tryLocalBranch');
+  const cwd = ctx.projectRoot;
   try {
     const r = execGit(
       ['branch', '--list', 'main', 'master'],
@@ -321,7 +325,7 @@ export interface ResolvedBaseBranch {
  * Never throws.
  */
 function resolveBaseBranchDiagnosticsWithConfig(
-  cwd: string,
+  ctx: ProjectContext,
   configured: string | null,
   deps?: BaseBranchDeps,
 ): ResolvedBaseBranch {
@@ -344,15 +348,15 @@ function resolveBaseBranchDiagnosticsWithConfig(
   if (configured) return { branch: configured, verified: true };
 
   // 2. symbolic-ref (fast, no network)
-  const symref = trySymbolicRef(cwd, execGit);
+  const symref = trySymbolicRef(ctx, execGit);
   if (symref) return { branch: symref, verified: true };
 
   // 3. git remote show origin (authoritative when origin/HEAD unset)
-  const remoteShow = tryRemoteShow(cwd, execGit);
+  const remoteShow = tryRemoteShow(ctx, execGit);
   if (remoteShow) return { branch: remoteShow, verified: true };
 
   // 4. Local branch existence
-  const local = tryLocalBranch(cwd, execGit);
+  const local = tryLocalBranch(ctx, execGit);
   if (local) return { branch: local, verified: true };
 
   // 5. Last-resort default. `verified:false` when at least one tier-2/3/4
@@ -363,11 +367,12 @@ function resolveBaseBranchDiagnosticsWithConfig(
 }
 
 export function resolveBaseBranchDiagnostics(
-  cwd: string,
+  ctx: ProjectContext,
   deps?: BaseBranchDeps
 ): ResolvedBaseBranch {
-  const { baseBranch } = readEffectiveGitConfig(cwd, deps);
-  return resolveBaseBranchDiagnosticsWithConfig(cwd, baseBranch, deps);
+  requireProjectContext(ctx, 'resolveBaseBranchDiagnostics');
+  const { baseBranch } = readEffectiveGitConfig(ctx, deps);
+  return resolveBaseBranchDiagnosticsWithConfig(ctx, baseBranch, deps);
 }
 
 /**
@@ -378,10 +383,11 @@ export function resolveBaseBranchDiagnostics(
  * needs to distinguish a verified answer from an unverified fallback.
  */
 export function resolveBaseBranch(
-  cwd: string,
+  ctx: ProjectContext,
   deps?: BaseBranchDeps
 ): string {
-  return resolveBaseBranchDiagnostics(cwd, deps).branch;
+  requireProjectContext(ctx, 'resolveBaseBranch');
+  return resolveBaseBranchDiagnostics(ctx, deps).branch;
 }
 
 export interface ProtectedBranchStatus {
@@ -397,15 +403,16 @@ export interface ProtectedBranchStatus {
 
 /** Resolve the base branch plus configured protected-branch extensions. */
 export function resolveProtectedBranchStatus(
-  cwd: string,
+  ctx: ProjectContext,
   currentBranch: string,
   deps?: BaseBranchDeps,
-  /** Where `.planning/config.json` lives when it is not the directory git runs in (default: `cwd`). */
-  configCwd: string = cwd
+  /** Where `.planning/config.json` lives when it is not the project git runs in (default: `ctx`). */
+  configCtx: ProjectContext = ctx
 ): ProtectedBranchStatus {
-  const effectiveConfig = readEffectiveGitConfig(configCwd, deps);
+  requireProjectContext(ctx, 'resolveProtectedBranchStatus');
+  const effectiveConfig = readEffectiveGitConfig(configCtx, deps);
   const { branch: baseBranch, verified } = resolveBaseBranchDiagnosticsWithConfig(
-    cwd,
+    ctx,
     effectiveConfig.baseBranch,
     deps,
   );
@@ -435,9 +442,11 @@ export interface GitWorktreeInfo {
  * absolute path of the worktree root.
  */
 export function gitWorktreeInfoInternal(
-  cwd: string,
+  ctx: ProjectContext,
   deps?: Pick<BaseBranchDeps, 'execGit'>
 ): GitWorktreeInfo {
+  requireProjectContext(ctx, 'gitWorktreeInfoInternal');
+  const cwd = ctx.projectRoot;
   const execGit: ExecGitFn = deps?.execGit ?? execGitSeam;
   try {
     const insideResult = execGit(['rev-parse', '--is-inside-work-tree'], { cwd, timeout: 5000 });
@@ -474,10 +483,12 @@ export function gitWorktreeInfoInternal(
  * Never throws.
  */
 export function phaseStartCommit(
-  cwd: string,
+  ctx: ProjectContext,
   phaseDir: string,
   execGit?: ExecGitFn
 ): string | null {
+  requireProjectContext(ctx, 'phaseStartCommit');
+  const cwd = ctx.projectRoot;
   const git: ExecGitFn = execGit ?? execGitSeam;
   try {
     const normalizedPhaseDir = phaseDir.replace(/\\/g, '/');
@@ -547,10 +558,12 @@ function isSafeRevisionRef(ref: string): boolean {
  * between the two revisions) is a valid, non-null answer: `[]`.
  */
 export function changedFilesSince(
-  cwd: string,
+  ctx: ProjectContext,
   sinceRef: string,
   execGit?: ExecGitFn
 ): string[] | null {
+  requireProjectContext(ctx, 'changedFilesSince');
+  const cwd = ctx.projectRoot;
   if (!isSafeRevisionRef(sinceRef)) return null;
   const git: ExecGitFn = execGit ?? execGitSeam;
   try {
@@ -603,7 +616,7 @@ export function cmdGitBaseBranch(
       );
     }
     // git runs in the checkout; the effective config is read from the project root.
-    const status = resolveProtectedBranchStatus(ctx.worktreeRoot, args[1] ?? '', deps, ctx.projectRoot);
+    const status = resolveProtectedBranchStatus(contextForRoot(ctx.worktreeRoot), args[1] ?? '', deps, ctx);
     if (status.rejectedProtectedBranches.length > 0) {
       writeDiagnostic(
         `⚠ git-base-branch: ignoring ${status.rejectedProtectedBranches.length} unusable ` +
@@ -632,7 +645,7 @@ export function cmdGitBaseBranch(
   }
 
   const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx, deps);
-  const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(ctx.worktreeRoot, configuredBase, deps);
+  const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(contextForRoot(ctx.worktreeRoot), configuredBase, deps);
   if (!verified) {
     const writeDiagnostic = deps?.writeDiagnostic ?? ((s: string) => process.stderr.write(s));
     writeDiagnostic(
