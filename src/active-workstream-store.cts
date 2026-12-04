@@ -626,9 +626,16 @@ function pruneInitWorkstreams(root: string, now: number): void {
     const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.'));
     for (const f of names.slice(0, INIT_WORKSTREAM_SWEEP_MAX)) {
       const file = path.join(dirPath, f);
-      try {
-        if (!readCarry(file)?.some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
-      } catch { /* an entry that cannot be removed does not stop the sweep */ }
+      if (!readCarry(file)?.some((e) => retained(e.at, now))) {
+        // the writer's lock, and a re-read under it: a record that just landed is not swept (a busy lock skips the file)
+        const lock = lockMod.acquireLock(path.join(dirPath, `.lock-${f}`));
+        if (!lock) continue;
+        try {
+          if (!readCarry(file)?.some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
+        } catch { /* an entry that cannot be removed does not stop the sweep */ } finally {
+          lockMod.releaseLock(lock);
+        }
+      }
     }
   } catch { /* pruning is cleanup only */ }
 }

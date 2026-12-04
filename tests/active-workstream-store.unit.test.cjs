@@ -1825,6 +1825,18 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     assert.deepEqual(peekInitWorkstream(base, 's2', T + P), ['gamma']);
   });
 
+  test('the sweep skips a carry whose writer lock is held, and prunes it once the lock is free (#5328)', (t) => {
+    const lockMod = require('../gsd-core/bin/lib/capability-lock.cjs');
+    recordInitWorkstream(base, 's1', 'alpha', T);
+    const held = lockMod.acquireLock(path.join(carryDir(t, 's1'), `.lock-${PREFIX}s1`));
+    assert.ok(held, 'the test holds the writer lock');
+    recordInitWorkstream(base, 's2', 'gamma', T + P);
+    assert.equal(raw(`${PREFIX}s1`), `alpha ${T}`, 'a held lock keeps the expired carry');
+    lockMod.releaseLock(held);
+    recordInitWorkstream(base, 's2', 'gamma', T + P);
+    assert.equal(raw(`${PREFIX}s1`), null, 'positive control: the free lock lets the sweep prune it');
+  });
+
   test('a record prunes an empty, garbled or oversized carry, which holds no readable entry', (t) => {
     const file = carryFile(t, path.basename(base));
     for (const text of ['', 'garbage', `alpha ${T}`.padEnd(B + 1, ' ')]) {

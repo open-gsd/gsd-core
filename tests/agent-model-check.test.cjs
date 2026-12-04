@@ -787,7 +787,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   test('under deny, an allow for a missing session id writes one stderr note; under warn it writes none', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');
     const written = t.mock.method(process.stderr, 'write', () => true);
-    const noted = () => written.mock.calls.filter((c) => String(c.arguments[0]).startsWith('gsd: Agent model guard')).length;
+    const noted = () => written.mock.callCount();
     assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'allow');
     assert.equal(noted(), 0, 'warn: no note');
     writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
@@ -1049,7 +1049,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(require('../gsd-core/bin/lib/model-catalog.cjs').MODEL_ECHO_MAX_LEN, REASON_INTERPOLATION_MAX_LEN, 'the echo cap equals the hook reason cap');
     for (let c = 0x20; c < 0x7f; c++) {
       const ch = String.fromCharCode(c);
-      const keep = !cli.MODEL_ID_SANITIZE_STRIP_RE.test(ch) || ch === '[' || ch === ']';
+      const keep = /^[A-Za-z0-9._:/@[\]-]$/.test(ch); // the charset written out, so a wrong catalog regex fails here
       assert.equal(dispatchVerdict(`x${ch}`).passed, `x${keep ? ch : '?'}`, JSON.stringify(ch));
     }
   });
