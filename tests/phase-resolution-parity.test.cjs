@@ -33,6 +33,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 const { findPhaseInternal } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // Path 4 has no JSON resolution surface to read: `detectVerifyFailed` resolves a
 // directory and then reports a boolean about its contents. So selection is
@@ -58,7 +59,7 @@ function smartEntrySeesFailureIn(tmpDir, dirs, failingDirs) {
     const summary = path.join(tmpDir, '.planning', 'phases', d, 'SUMMARY.md');
     fs.writeFileSync(summary, failingDirs.includes(d) ? FAILED_SUMMARY : PASSED_SUMMARY);
   }
-  return detectSignals(tmpDir).verify_failed;
+  return detectSignals(stubProjectContext(tmpDir)).verify_failed;
 }
 
 // Each scenario: phase dirs on disk, the user's bare input, and the expected
@@ -169,7 +170,7 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
       }
 
       // ── Path 1: the shared locator (findPhaseInternal → searchPhaseInDir) ─
-      const located = findPhaseInternal(tmpDir, query);
+      const located = findPhaseInternal(stubProjectContext(tmpDir), query);
       const locatorDir =
         located && located.found ? path.basename(located.directory) : null;
       const locatorAmbiguous = Boolean(located && located.ambiguous_matches);
@@ -530,7 +531,7 @@ describe('#2528 consumer parity — the eight sites migrated to matchPhaseDirs',
 
     // One directory: the fallback reaches it, and the displayed number is the
     // leading digit run — NOT the mis-absorbed `05-01` token.
-    const lone = findPhaseInternal(project([first], '5'), '5');
+    const lone = findPhaseInternal(stubProjectContext(project([first], '5')), '5');
     assert.ok(lone && lone.found, 'a lone sub-phase-shaped directory did not resolve');
     assert.strictEqual(lone.phase_number, '05');
     assert.strictEqual(lone.phase_name, '01-auth');

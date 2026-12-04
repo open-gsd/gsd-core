@@ -3002,8 +3002,11 @@ ADR-443 first. See [Configuration](CONFIGURATION.md#tdd-gate-models-executortdd-
 
 `check tdd-red-evidence` selects a parser by the captured report format. Node's
 built-in runner and Vitest (`tap` and `tap-flat`) share the TAP adapter; Maven
-Surefire and Failsafe share the JUnit XML adapter; `swift test` (swift-testing),
-Python `unittest` and `go test` text output have their own adapters. The command name does not
+Surefire and Failsafe and pytest (`--junitxml`) share the JUnit XML adapter; `swift test`
+(swift-testing), Python `unittest` and `go test` text output have their own adapters. In a pytest
+report, an `<error>` that pytest writes for a collection crash or a fixture failing in setup or
+teardown (`collection failure`, `failed on setup|teardown with "…"` from pytest 6.0, `test setup|teardown failure` before it) is a load
+failure, refused as `fixture_or_load_failure` and never a RED target (#6641). The command name does not
 select or bypass validation. Reports from other producers can use these same
 formats. Unsupported or malformed reports return `INVALID_RED` with
 `evidence.report_errors`; configure a supported reporter before proceeding.
@@ -3282,7 +3285,7 @@ Under an explicit project `resolve_model_ids: "omit"` on Claude Code, routing st
 
 **Requirements:**
 - REQ-DYNROUTE-01: `dynamic_routing.enabled` acts as a master switch; when `false` or block is absent, zero behavior change.
-- REQ-DYNROUTE-02: New resolver `resolveModelForTier(cwd, agent, attempt)` in `core.cjs` is the single call-site for orchestrator integration.
+- REQ-DYNROUTE-02: New resolver `resolveModelForTier(ctx, agent, attempt)` in `core.cjs` is the single call-site for orchestrator integration.
 - REQ-DYNROUTE-03: `max_escalations` caps the escalation chain to prevent runaway cost.
 
 **Reference issue:** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)

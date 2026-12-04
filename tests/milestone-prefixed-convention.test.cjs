@@ -247,6 +247,7 @@ describe('W021 — milestone-prefixed phase ID convention', () => {
 const { buildStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { parsePhaseFromProse } = require('../gsd-core/bin/lib/phase-id.cjs');
 const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const MP = 'milestone-prefixed';
 
@@ -292,7 +293,7 @@ describe('#5626 milestone-prefixed M-NN phase ids', () => {
 
   test('state.json phases keep M-NN ids from the Progress table (#5626)', () => {
     writeProject({ roadmap: ROADMAP_TABLE });
-    assert.deepEqual(view(buildStateContract(projectDir).phases), [
+    assert.deepEqual(view(buildStateContract(stubProjectContext(projectDir)).phases), [
       { number: '3-01', name: 'Create layer' },
       { number: '3-02', name: 'Validator' },
     ]);
@@ -300,7 +301,7 @@ describe('#5626 milestone-prefixed M-NN phase ids', () => {
 
   test('state.json phases keep M-NN ids from the checklist and flag the current one (#5626)', () => {
     writeProject({ roadmap: ROADMAP_CHECKLIST });
-    const phases = buildStateContract(projectDir).phases;
+    const phases = buildStateContract(stubProjectContext(projectDir)).phases;
     assert.deepEqual(view(phases), [
       { number: '3-01', name: 'Create layer' },
       { number: '3-02', name: 'Validator' },
@@ -343,7 +344,7 @@ describe('#5626 milestone-prefixed M-NN phase ids', () => {
 
   test('state.json under no convention keeps the leading integer, as before (#5626)', () => {
     writeProject({ roadmap: ROADMAP_TABLE, convention: null });
-    assert.deepEqual(buildStateContract(projectDir).phases.map((p) => p.number), ['3', '3']);
+    assert.deepEqual(buildStateContract(stubProjectContext(projectDir)).phases.map((p) => p.number), ['3', '3']);
   });
 
   test('M-NN boundary shapes (#5626)', () => {

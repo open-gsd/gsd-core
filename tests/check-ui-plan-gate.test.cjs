@@ -27,6 +27,8 @@ const { cleanup, createTempDir } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { computeUiPlanGate } = require('../gsd-core/bin/lib/check-command-router.cjs');
 const { hasStaticFrontendEvidence } = require('../gsd-core/bin/lib/ui-frontend-evidence.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // Shared native fixture literals — kept in one place so the fixtures cannot
 // drift from NATIVE_UI_CONTENT_MARKERS when a marker is tightened (#4658).
@@ -128,7 +130,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
 
   describe('return shape', () => {
     test('result has required keys: frontend, hasUiSpec, block, uiSpecPath', () => {
-      const result = computeUiPlanGate(nonFrontend.tmpDir, '1');
+      const result = computeUiPlanGate(resolveProjectContext(nonFrontend.tmpDir), '1');
       assert.ok(typeof result === 'object' && result !== null, 'result must be an object');
       assert.ok(typeof result.frontend === 'boolean', 'frontend must be boolean');
       assert.ok(typeof result.hasUiSpec === 'boolean', 'hasUiSpec must be boolean');
@@ -145,7 +147,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         ['frontendWithSpec', frontendWithSpec],
         ['nonFrontend', nonFrontend],
       ]) {
-        const r = computeUiPlanGate(tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(tmpDir), '1');
         assert.strictEqual(
           r.block,
           r.frontend && r.hasFrontendEvidence && !r.hasUiSpec,
@@ -157,44 +159,44 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
 
   describe('branch (a) — frontend + no UI-SPEC → block:true', () => {
     test('detects frontend indicators in phase section', () => {
-      const r = computeUiPlanGate(frontendNoSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendNoSpec.tmpDir), '1');
       assert.strictEqual(r.frontend, true, 'should detect frontend indicators');
     });
 
     test('hasUiSpec is false when no *-UI-SPEC.md exists', () => {
-      const r = computeUiPlanGate(frontendNoSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendNoSpec.tmpDir), '1');
       assert.strictEqual(r.hasUiSpec, false, 'hasUiSpec must be false');
     });
 
     test('block is true when frontend + no UI-SPEC', () => {
-      const r = computeUiPlanGate(frontendNoSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendNoSpec.tmpDir), '1');
       assert.strictEqual(r.block, true, 'block must be true');
     });
 
     test('uiSpecPath is null when no UI-SPEC', () => {
-      const r = computeUiPlanGate(frontendNoSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendNoSpec.tmpDir), '1');
       assert.strictEqual(r.uiSpecPath, null, 'uiSpecPath must be null');
     });
   });
 
   describe('branch (b) — frontend + UI-SPEC exists → block:false', () => {
     test('detects frontend indicators in phase section', () => {
-      const r = computeUiPlanGate(frontendWithSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendWithSpec.tmpDir), '1');
       assert.strictEqual(r.frontend, true, 'should detect frontend indicators');
     });
 
     test('hasUiSpec is true when *-UI-SPEC.md exists', () => {
-      const r = computeUiPlanGate(frontendWithSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendWithSpec.tmpDir), '1');
       assert.strictEqual(r.hasUiSpec, true, 'hasUiSpec must be true');
     });
 
     test('block is false when UI-SPEC exists', () => {
-      const r = computeUiPlanGate(frontendWithSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendWithSpec.tmpDir), '1');
       assert.strictEqual(r.block, false, 'block must be false when spec exists');
     });
 
     test('uiSpecPath is a non-empty string ending in -UI-SPEC.md', () => {
-      const r = computeUiPlanGate(frontendWithSpec.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(frontendWithSpec.tmpDir), '1');
       assert.ok(typeof r.uiSpecPath === 'string' && r.uiSpecPath.length > 0,
         'uiSpecPath must be a non-empty string');
       assert.ok(r.uiSpecPath.endsWith('-UI-SPEC.md'), 'uiSpecPath must end with -UI-SPEC.md');
@@ -203,12 +205,12 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
 
   describe('branch (c) — non-frontend phase → block:false', () => {
     test('frontend is false for non-UI phase section', () => {
-      const r = computeUiPlanGate(nonFrontend.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(nonFrontend.tmpDir), '1');
       assert.strictEqual(r.frontend, false, 'should NOT detect frontend indicators');
     });
 
     test('block is false for non-frontend phases', () => {
-      const r = computeUiPlanGate(nonFrontend.tmpDir, '1');
+      const r = computeUiPlanGate(resolveProjectContext(nonFrontend.tmpDir), '1');
       assert.strictEqual(r.block, false, 'block must be false');
     });
   });
@@ -220,7 +222,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         hasUiSpec: false,
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, false,
           '"microfrontend" compound word must NOT trigger frontend (word-boundary rule from checkUiPresence)');
       } finally {
@@ -234,7 +236,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         hasUiSpec: false,
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, true,
           '"micro-frontend" must trigger frontend detection (word-boundary rule from checkUiPresence)');
       } finally {
@@ -245,7 +247,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
 
   describe('graceful degradation', () => {
     test('non-existent project dir returns frontend:false, block:false (no crash)', () => {
-      const r = computeUiPlanGate('/tmp/nonexistent-gsd-test-dir-xyz', '1');
+      const r = computeUiPlanGate(stubProjectContext('/tmp/nonexistent-gsd-test-dir-xyz'), '1');
       assert.strictEqual(typeof r.frontend, 'boolean', 'frontend must be boolean');
       assert.strictEqual(r.frontend, false, 'missing roadmap → no frontend indicators');
       assert.strictEqual(r.block, false, 'missing roadmap → block false');
@@ -255,7 +257,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-gate-nomap-'));
       try {
         fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-phase'), { recursive: true });
-        const r = computeUiPlanGate(tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(tmpDir), '1');
         assert.strictEqual(r.frontend, false, 'no ROADMAP → no frontend indicators');
         assert.strictEqual(r.block, false, 'no ROADMAP → no block');
         // phaseLookupFailed must NOT be set when ROADMAP.md is absent (no-roadmap project)
@@ -287,7 +289,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
           '',
         ].join('\n'), 'utf8');
         // Phase 99 is not in the roadmap
-        const r = computeUiPlanGate(tmpDir, '99');
+        const r = computeUiPlanGate(resolveProjectContext(tmpDir), '99');
         assert.strictEqual(r.phaseLookupFailed, true,
           'phaseLookupFailed must be true when ROADMAP.md exists but phase is not found');
         // frontend should be false because section is empty
@@ -342,7 +344,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         fs.writeFileSync(path.join(planningDir, 'ROADMAP.md'), roadmap, 'utf8');
 
         // Phase 1 is a frontend phase in a non-current milestone — must still be detected
-        const r = computeUiPlanGate(tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(tmpDir), '1');
         assert.strictEqual(r.frontend, true,
           'frontend:true must be detected for phase in non-current milestone (full-roadmap fallback)');
         assert.ok(
@@ -370,7 +372,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: false,
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, true,
           'the token match itself still registers (sniffer semantics unchanged)');
         assert.strictEqual(r.hasFrontendEvidence, false,
@@ -390,7 +392,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: 'component-file',
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, true);
         assert.strictEqual(r.hasFrontendEvidence, true, 'src/App.tsx is frontend evidence');
         assert.strictEqual(r.block, true, 'token match + evidence + no spec → block');
@@ -406,7 +408,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: 'package-json',
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.hasFrontendEvidence, true,
           'package.json with a react dependency is frontend evidence even with no component files yet');
         assert.strictEqual(r.block, true);
@@ -422,7 +424,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: false,
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, true);
         assert.strictEqual(r.hasFrontendEvidence, false);
         assert.strictEqual(r.block, false,
@@ -439,7 +441,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: false,
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.matchedToken, 'dashboard', 'first matched token is surfaced');
         assert.ok(
           typeof r.matchedLine === 'string' && r.matchedLine.includes('dashboard-financeiro'),
@@ -457,7 +459,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: 'component-file',
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, false);
         assert.strictEqual(r.matchedToken, null);
         assert.strictEqual(r.matchedLine, null);
@@ -473,7 +475,7 @@ describe('computeUiPlanGate — ui.plan-gate check logic (#1026)', () => {
         frontendEvidence: 'component-file',
       });
       try {
-        const r = computeUiPlanGate(proj.tmpDir, '1');
+        const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
         assert.strictEqual(r.frontend, true);
         assert.strictEqual(r.hasUiSpec, true);
         assert.strictEqual(r.block, false);
@@ -659,7 +661,7 @@ describe('computeUiPlanGate — native evidence fires the gate (#4658)', () => {
       frontendEvidence: 'swiftui',
     });
     t.after(() => cleanup(proj.tmpDir));
-    const r = computeUiPlanGate(proj.tmpDir, '1');
+    const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
     assert.strictEqual(r.frontend, true, 'the vocabulary match already succeeded (#3718 untouched)');
     assert.strictEqual(r.hasFrontendEvidence, true, 'a SwiftUI project IS structural frontend evidence');
     assert.strictEqual(r.block, true, 'the issue title criterion: the gate must actually FIRE for native projects');
@@ -672,7 +674,7 @@ describe('computeUiPlanGate — native evidence fires the gate (#4658)', () => {
       frontendEvidence: 'swiftui',
     });
     t.after(() => cleanup(proj.tmpDir));
-    const r = computeUiPlanGate(proj.tmpDir, '1');
+    const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
     assert.strictEqual(r.hasFrontendEvidence, true);
     assert.strictEqual(r.hasUiSpec, true);
     assert.strictEqual(r.block, false, 'branch (b) is unchanged for native evidence');
@@ -685,7 +687,7 @@ describe('computeUiPlanGate — native evidence fires the gate (#4658)', () => {
       frontendEvidence: 'swift-non-ui',
     });
     t.after(() => cleanup(proj.tmpDir));
-    const r = computeUiPlanGate(proj.tmpDir, '1');
+    const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
     assert.strictEqual(r.frontend, true, 'vocabulary match is unchanged');
     assert.strictEqual(r.hasFrontendEvidence, false, 'import Foundation is not UI evidence');
     assert.strictEqual(r.block, false, 'the control case: extension-alone would have blocked this');
@@ -702,7 +704,7 @@ describe('computeUiPlanGate — native evidence, additional ecosystems (#4658)',
       frontendEvidence: 'compose',
     });
     t.after(() => cleanup(proj.tmpDir));
-    const r = computeUiPlanGate(proj.tmpDir, '1');
+    const r = computeUiPlanGate(resolveProjectContext(proj.tmpDir), '1');
     assert.strictEqual(r.frontend, true);
     assert.strictEqual(r.hasFrontendEvidence, true, 'a Compose project IS structural frontend evidence');
     assert.strictEqual(r.block, true);
