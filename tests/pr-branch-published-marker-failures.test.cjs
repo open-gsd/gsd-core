@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
-const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop } = require('./helpers/pr-branch-filter.cjs');
+const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
 const { git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): failures', () => {
@@ -352,7 +352,7 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
 
   // The one lookup helper of the pending-build path: every non-answer status sets LOOKUP_FAILED, whichever git read ran.
   describe('_lk / _lkv lookup helper', () => {
-    const helpers = () => extractDeclarationLines(readWorkflowText(), 'pr_merged() {', ['_to() {', '_lk() {', '_lkv() {']).join('\n');
+    const helpers = () => extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_to() {', '_lk() {', '_lkv() {']).join('\n');
     const probe = (rc, call) => runSh(`${helpers()}\ngsd_run() { shift 3; return ${rc}; }\nLOOKUP_FAILED=\n${call}\necho "rc=$? \${LOOKUP_FAILED:+FAILED}"`, process.cwd()).stdout.trim();
     for (const [kind, rc] of [['a timeout', 124], ['a git error', 128], ['a missing tool', 127]]) {
       test(`${kind} (status ${rc}) sets LOOKUP_FAILED, even where 1 is an answer`, () => {

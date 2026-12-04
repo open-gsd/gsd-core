@@ -502,6 +502,7 @@
   "gsd-core/workflows/plan-review-convergence.md",
   "gsd-core/workflows/plant-seed.md",
   "gsd-core/workflows/pr-branch.md",
+  "gsd-core/workflows/pr-branch/templates/published-state.md",
   "gsd-core/workflows/pr-branch/templates/report.md",
   "gsd-core/workflows/pr-branch/templates/sub-repos.md",
   "gsd-core/workflows/profile-user.md",

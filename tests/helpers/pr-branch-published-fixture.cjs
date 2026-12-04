@@ -19,6 +19,7 @@ const { gitChildEnv, gitIn, refOf } = require('./isolated-env.cjs');
 
 const {
   readWorkflowText,
+  readPublishedStateText,
   extractPickLoop,
   extractBashBlockContaining,
   extractDeclarationLines,
@@ -90,6 +91,9 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     b(TRANSIENT_DIRS_MARKER),
     b(FILTER_PATHS_MARKER),
     b(PRECONDITIONS_MARKER),
+    // The workflow reads this template only when the precondition block printed its notice.
+    `if [ -n "$PENDING_TIP$MARKER_TIP$PR_BRANCH_TIP" ]; then\n${extractBashBlockContaining(readPublishedStateText(), 'pr_merged() {')}\nfi`,
+    b('# The filter below removes files from the index'),
     afterPre, // stands in for the outward steps (handle_sub_repos) that run between the preconditions and the build
     b('git log --oneline'),
     b('# Create PR branch from target'),
@@ -122,9 +126,8 @@ function mergePr(dir, target = 'main') {
 
 // The shipped pr_merged (and its _to helper), for calling it directly.
 const prMergedFns = () => {
-  const text = readWorkflowText();
-  const fns = extractDeclarationLines(text, 'pr_merged() {', ['_to() {', '_lk() {', '_lkv() {']);
-  return [...fns, extractFunction(text, 'pr_merged() {', 'pr_merged')].join('\n');
+  const fns = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_to() {', '_lk() {', '_lkv() {']);
+  return [...fns, extractFunction(readPublishedStateText(), 'pr_merged() {', 'pr_merged')].join('\n');
 };
 
 // Runs the shipped pr_merged on feature-pr in `cwd`: MERGED or UNMERGED. `pre` stubs gh and gsd_run (the default runs

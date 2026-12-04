@@ -20,13 +20,13 @@ const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, PRECONDITIONS_MARKER, runBashFile, classifyCommit, readWorkflow, LOCALE_STRICT_TR } = require('./helpers/pr-branch-filter.cjs');
+const { readWorkflowText, readPublishedStateText, extractBashBlockContaining, extractDeclarationLines, PRECONDITIONS_MARKER, runBashFile, classifyCommit, readWorkflow, LOCALE_STRICT_TR } = require('./helpers/pr-branch-filter.cjs');
 
 // Reads of the workflow are lazy, so a moved marker fails the named test that needs it, not the file load.
 const lazy = (f) => { let v; return () => (v === undefined ? (v = f()) : v); };
 const workflowText = lazy(readWorkflowText);
 const awkProgram = lazy(() => {
-  const block = extractBashBlockContaining(workflowText(), 'REWRITE=$(printf');
+  const block = extractBashBlockContaining(readPublishedStateText(), 'REWRITE=$(printf');
   const m = block.slice(block.indexOf('REWRITE=$(printf')).match(/awk '([^']*)'/);
   assert.ok(m, 'matcher awk program not found in pr-branch.md');
   return m[1];

@@ -92,6 +92,8 @@ const parseWorkflow = (text) => {
 
 const readWorkflowText = () => fs.readFileSync(WORKFLOW_PATH, 'utf-8');
 const readWorkflow = () => parseWorkflow(readWorkflowText());
+// The template the workflow reads when an earlier publish left a ref or a -pr branch; it holds pr_merged and the pending verdict.
+const readPublishedStateText = () => fs.readFileSync(path.join(path.dirname(WORKFLOW_PATH), 'pr-branch', 'templates', 'published-state.md'), 'utf-8');
 
 const BASH_FENCE_OPEN_RE = /^```bash\s*$/;
 const BASH_FENCE_CLOSE_RE = /^```\s*$/;
@@ -254,6 +256,7 @@ module.exports = {
   parseWorkflow,
   readWorkflow,
   readWorkflowText,
+  readPublishedStateText,
   extractPickLoop,
   extractBashBlockContaining,
   extractDeclarationLines,

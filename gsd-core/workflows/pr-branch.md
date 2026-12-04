@@ -152,119 +152,22 @@ _lk() { _to "$@"; _lkrc=$?; case " 0 $LK_OK " in *" $_lkrc "*) ;; *) LOOKUP_FAIL
 # _lkv VAR CMD... — _lk CMD..., its output (trailing newlines cut) in VAR; run in this shell so LOOKUP_FAILED survives.
 _lkv() { local _v=$1 _t _r; shift; _t=$(mktemp) || { LOOKUP_FAILED=1; return 1; }; _lk "$@" >"$_t"; _r=$?; printf -v "$_v" %s "$(<"$_t")"; rm -f "$_t"; return $_r; }
 
-# pr_merged TIP — TIP is in $TARGET: an ancestor, or $TARGET holds TIP's content for each path TIP changed
-# since their fork (squash/rebase), or gh reports $PR_BRANCH merged into it with head TIP.
-pr_merged() {
-  local _sha _fork _g _n _l _p _eq
-  LK_OK=1 _lkv _sha git rev-parse -q --verify "$1" 2>/dev/null || return 1
-  LK_OK=1 _lk git merge-base --is-ancestor "$_sha" "$TARGET_SHA" 2>/dev/null && return 0
-  LK_OK=1 _lkv _fork git merge-base "$_sha" "$TARGET_SHA" 2>/dev/null
-  if [ -n "$_fork" ]; then
-    _lkv _n git -c diff.relative=false diff --name-only "$_fork" "$_sha"
-    if [ -n "$_n" ]; then
-      # A path list cut short by a failure or timeout proves nothing, so it is read to a file and its status checked first.
-      _l=$(mktemp) || { LOOKUP_FAILED=1; return 1; }
-      if _lk git -c diff.relative=false diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
-        # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
-        _eq=1
-        while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
-        [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
-      fi
-      rm -f "$_l"
-    fi
-  fi
-  # Last proof: gh, only as an executable (a function or alias cannot be bounded); no answer: not merged
-  _g=$(command -v gh) || return 1
-  case $_g in /*) ;; *) return 1 ;; esac
-  _to gh pr list --state merged --head "$PR_BRANCH" --base "$PR_BASE" --json headRefOid --jq '.[].headRefOid' 2>/dev/null | grep -qx "$_sha"
-}
-
-# The last build counts as published once its -pr tip (PR_TIP_REF) is merged, even with the -pr deleted.
+# BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
+BASE="$TARGET_SHA"
 PENDING_TIP=$(git rev-parse -q --verify "$PENDING_REF")
-# One verdict for the leftover -pr branch; the refusal below reads it.
+MARKER_TIP=$(git rev-parse -q --verify "$MARKER_REF")
+# The published-state template settles these when an earlier publish left a ref or a -pr branch.
 PR_BRANCH_MERGED=
 PENDING_VERDICT=
 LOOKUP_FAILED=
 KEEP=
-[ -n "$PR_BRANCH_TIP" ] && pr_merged "$PR_BRANCH_TIP" && PR_BRANCH_MERGED=1
-# drop_pending runs the printed discard command.
-DISCARD_PENDING="git update-ref -d $(shq "$PENDING_REF") && git update-ref -d $(shq "$PR_TIP_REF")"
-drop_pending() { eval "$DISCARD_PENDING"; }
-if [ -n "$PENDING_TIP" ]; then
-  # The built tip must be merged; the -pr verdict counts only while the -pr holds it (amended).
-  PR_BUILT_TIP=$(git rev-parse -q --verify "$PR_TIP_REF")
-  BUILT_MERGED=
-  if pr_merged "$PR_TIP_REF"; then BUILT_MERGED=1
-  elif [ -n "$PR_BRANCH_TIP" ] && LK_OK=1 _lk git merge-base --is-ancestor "$PR_BUILT_TIP" "$PR_BRANCH_TIP" 2>/dev/null; then BUILT_MERGED=$PR_BRANCH_MERGED; fi
-  # settle_pending applies the verdict once no refusal can follow.
-  if [ -n "$BUILT_MERGED" ]; then PENDING_VERDICT=promote
-  elif [ -n "$PR_BRANCH_MERGED" ] && { _lkv _ahead git rev-list --count "$PR_BRANCH_TIP" --not "$PR_BUILT_TIP" 2>/dev/null; [ "$_ahead" != 0 ]; }; then PENDING_VERDICT=unproven
-  else PENDING_VERDICT=drop
-  fi
-  [ "$PENDING_VERDICT" != promote ] && [ -n "$LOOKUP_FAILED" ] && { echo "Cannot check whether the pending build is merged; re-run." >&2; exit 1; }
-fi
-settle_pending() {
-  case $PENDING_VERDICT in
-    promote) if git update-ref "$MARKER_REF" "$PENDING_TIP"; then drop_pending; else KEEP=1; echo "WARNING: could not record $MARKER_REF; next run will replay commits." >&2; fi ;;
-    drop)
-      drop_pending
-      echo "WARNING: dropped the pending build $PENDING_TIP: its merge into $TARGET is not proven, so its commits will be replayed. If it was merged (squash, rebase, or on a remote $TARGET not yet pulled), update $TARGET, then re-anchor: git update-ref $(shq "$MARKER_REF") $PENDING_TIP" >&2 ;;
-  esac
-}
+settle_pending() { :; }
+[ -z "$PENDING_TIP$MARKER_TIP$PR_BRANCH_TIP" ] || echo "Earlier publish found: read the published-state template, then run the next block."
+```
 
-# BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
-BASE="$TARGET_SHA"
-MARKER_TIP=$(git rev-parse -q --verify "$MARKER_REF")
-[ "$PENDING_VERDICT" = promote ] && MARKER_TIP=$PENDING_TIP
-if [ -n "$MARKER_TIP" ]; then
-  _to git merge-base --is-ancestor "$MARKER_TIP" "$CUR"; _a=$?
-  [ $_a -gt 1 ] && { echo "Cannot check $MARKER_REF; re-run." >&2; exit 1; }
-  if [ $_a = 0 ]; then
-    BASE="$MARKER_TIP"
-  else
-    # History rewritten: match patch-ids over kept paths, each published patch once. A published commit with no
-    # equal patch counts when its files are unchanged from the published tip to $TARGET (squash, then rebase).
-    # BASE ends the leading run of published or unpicked (N) commits. Warn on an unmatched published commit, a
-    # matched one above an unpublished one, a picked one with no patch-id, or a failed lookup.
-    # rw_git GIT-ARGS... — pinned, bounded git over the kept paths.
-    rw_git() {
-      set -- "$@" --no-color --no-ext-diff -- ':/'
-      while IFS= read -r _p; do [ -n "$_p" ] && set -- "$@" ":(exclude)$_p"; done <<RW_PATHS_EOF
-$FILTER_PATHS
-RW_PATHS_EOF
-      TO=60 _to git -c color.ui=never -c diff.relative=false "$@"
-    }
-    REWRITE=WARN
-    # Section and F commit lines start with a TAB; git quotes any path holding one, so none can match.
-    if RW_L=$(TO=60 _to git rev-list --no-merges --left-only "$MARKER_TIP...$CUR" 2>/dev/null) &&
-      RW_R=$(TO=60 _to git rev-list --no-merges --topo-order --right-only "$MARKER_TIP...$CUR" --not "$TARGET_SHA" 2>/dev/null) &&
-      RW_N=$(for H in $(printf '%s\n%s' "$RW_L" "$RW_R"); do picked "$H" || echo "$H"; done) &&
-      RW_D=$(rw_git diff --name-only --no-renames "$MARKER_TIP" "$TARGET_SHA" 2>/dev/null) &&
-      RW_F=$(rw_git log --full-history --name-only --no-renames --format='%x09%H' "$MARKER_TIP...$CUR" 2>/dev/null) &&
-      RW_P=$(set -o pipefail; rw_git log -p --full-history --format='commit %H' "$MARKER_TIP...$CUR" | TO=60 _to git patch-id --stable); then
-      REWRITE=$(printf '\tL\n%s\n\tR\n%s\n\tD\n%s\n\tF\n%s\n\tP\n%s\n\tN\n%s\n' "$RW_L" "$RW_R" "$RW_D" "$RW_F" "$RW_P" "$RW_N" |
-        awk '/^\t[LRDFPN]$/{s=index("LRDFPN",substr($0,2));next}
-          s==1&&NF{L[$1]=nl++} s==2&&NF{R[++n]=$1} s==3&&$0!=""{dif[$0]=1}
-          s==4&&/^\t/{cur=substr($0,2);next} s==4&&$0!=""{nf[cur]++; if($0 in dif)nd[cur]++}
-          s==5&&NF{pid[$2]=$1} s==6&&NF{np[$1]=1}
-          END{ if(!nl){print "WARN";exit}
-            for(c in pid){ if(c in L) lp[pid[c]]++; else here[pid[c]]=1 }
-            for(c in L) if(!(c in np)&&((c in pid)?(!(pid[c] in here)&&nd[c]>0):nf[c]>0)){print "WARN";exit}
-            for(i=n;i>=1;i--){ c=R[i]
-              if(!(c in np)&&!(c in pid)){print "WARN";exit}
-              if(!stop && (c in np || lp[pid[c]]>0)){if(!(c in np))lp[pid[c]]--;tip=c;continue}
-              stop=1; if(lp[pid[c]]>0){print "WARN";exit} }
-            print "OK", (tip==""?"-":tip) }')
-    fi
-    case $REWRITE in
-      "OK -") ;;
-      OK\ *) BASE=${REWRITE#OK } ;;
-      *) echo "WARNING: $MARKER_REF is not an ancestor of $CURRENT_BRANCH and its patches do not all match a commit here (history rewritten); using $TARGET as base. Re-anchor: git update-ref $(shq "$MARKER_REF") <rebased commit equivalent to last published tip>" >&2 ;;
-    esac
-  fi
-elif [ -n "$PR_BRANCH_MERGED" ]; then
-  echo "WARNING: $PR_BRANCH is merged into $TARGET but nothing is recorded as published for $CURRENT_BRANCH in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $CURRENT_BRANCH>" >&2
-fi
+When the block above prints `Earlier publish found`, read `gsd-core/workflows/pr-branch/templates/published-state.md` now and run its bash block. A first publish skips it.
+
+```bash
 # The filter below removes files from the index AND the working tree before each
 # commit lands, and this command switches branches underneath the user's own
 # checkout. An uncommitted edit to a tracked file would be destroyed by that, and
