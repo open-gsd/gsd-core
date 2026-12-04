@@ -3376,7 +3376,7 @@ function scanStatePhaseDirs(
     const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
     roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw !== null) {
-      roadmapScope = extractCurrentMilestone(roadmapRaw, cwd);
+      roadmapScope = extractCurrentMilestone(roadmapRaw, ctx);
       directoryContext = {...directoryContext, roadmap: roadmapRaw};
       retiredPhaseNums = extractRetiredPhaseNumbers(roadmapScope, phaseConvention, directoryContext);
     }
@@ -7354,7 +7354,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     if (roadmapRaw !== null) {
       syncRoadmapRaw = roadmapRaw;
       directoryContext = {...directoryContext, roadmap: roadmapRaw};
-      syncRoadmapScope = extractCurrentMilestone(roadmapRaw, cwd);
+      syncRoadmapScope = extractCurrentMilestone(roadmapRaw, ctx);
       syncRetiredPhaseNums = extractRetiredPhaseNumbers(syncRoadmapScope, syncConvention, directoryContext);
     }
   } catch { /* fall through: no roadmap scope → no retired exclusion */ }

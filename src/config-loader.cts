@@ -572,7 +572,7 @@ function _resetRuntimeWarningCacheForTests(): void {
 // re-reads a .gitignore that changed.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- invocation-scope.cjs is an export= CommonJS module
 import invocationScopeMod = require('./invocation-scope.cjs');
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 invocationScopeMod.registerInvocationReset('config-loader.warnings', _resetRuntimeWarningCacheForTests);
 invocationScopeMod.registerInvocationReset('config-loader.gitIgnoredCache', () => { _gitIgnoredCache.clear(); });
 
@@ -1021,7 +1021,6 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
  * state-contract publisher, REQ-SC-04).
  */
 function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string, unknown> = {}): ConfigResolution {
-  const cwd = ctx.projectRoot;
   // Opt-OUT, not opt-in: omitting the option must preserve the historical
   // write-back for every existing caller.
   const persist = options['persist'] !== false;
@@ -1045,7 +1044,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
 
   let cachedSubRepos: string[] | undefined;
   const getDetectedSubRepos = (): string[] => {
-    if (cachedSubRepos === undefined) cachedSubRepos = detectSubRepos(cwd);
+    if (cachedSubRepos === undefined) cachedSubRepos = detectSubRepos(ctx);
     return cachedSubRepos.slice();
   };
   // Faults are captured, not thrown: the existing control flow (one broad catch

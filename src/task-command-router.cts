@@ -38,9 +38,12 @@ interface BehaviorAddingResult {
   reason: string | null;
 }
 
+/** The resolved ProjectContext (ADR-4908), typed from the loader that consumes it: a router may not import project-context. */
+type TaskCtx = Parameters<typeof loadResolverCapabilities>[0];
+
 interface RouteTaskCommandOptions {
   args: string[];
-  cwd: string;
+  ctx: TaskCtx;
   raw: boolean;
 }
 
@@ -60,7 +63,7 @@ interface CapabilityLike {
  * Production callers omit both fields.
  */
 interface ResolveContentDeps {
-  loadCapabilities?: (cwd: string) => CapabilityLike[];
+  loadCapabilities?: (ctx: TaskCtx) => CapabilityLike[];
   resolveTaskContentFn?: typeof resolveTaskContent;
 }
 
@@ -131,7 +134,7 @@ function parseResolveContentArgs(args: string[]): { plan: string | null; taskId:
  * other thrown error is not a documented resolver-error class and is allowed to propagate uncaught.
  */
 function routeResolveContent(
-  { args, cwd, raw }: RouteTaskCommandOptions,
+  { args, ctx, raw }: RouteTaskCommandOptions,
   deps: ResolveContentDeps = {},
 ): void {
   const usage = 'Usage: task resolve-content --plan <path> --task-id <tracker-id> --raw';
@@ -141,7 +144,7 @@ function routeResolveContent(
     return;
   }
 
-  const projectRoot = path.resolve(cwd || process.cwd());
+  const projectRoot = path.resolve(ctx.projectRoot);
   // Lexical containment (ADR-4650): this path is validated before existence is
   // checked below, so realpath resolution is neither available nor required.
   const contained = tryWithinRootLexical(plan, projectRoot);
@@ -164,7 +167,7 @@ function routeResolveContent(
   }
 
   const loadCapabilities = deps.loadCapabilities ?? loadResolverCapabilities;
-  const capabilities = loadCapabilities(projectRoot);
+  const capabilities = loadCapabilities(ctx);
   const resolveFn = deps.resolveTaskContentFn ?? resolveTaskContent;
 
   let result;
@@ -194,10 +197,10 @@ function routeResolveContent(
   }
 }
 
-function routeTaskCommand({ args, cwd, raw }: RouteTaskCommandOptions): void {
+function routeTaskCommand({ args, ctx, raw }: RouteTaskCommandOptions): void {
   const subcommand = args[1];
   if (subcommand === 'resolve-content') {
-    routeResolveContent({ args, cwd, raw });
+    routeResolveContent({ args, ctx, raw });
     return;
   }
   if (subcommand !== 'is-behavior-adding') {
@@ -211,7 +214,7 @@ function routeTaskCommand({ args, cwd, raw }: RouteTaskCommandOptions): void {
   if (args[2] === '--task-content') {
     content = args[3] || null;
   } else if (args[2]) {
-    const projectRoot = path.resolve(cwd || process.cwd());
+    const projectRoot = path.resolve(ctx.projectRoot);
     const requestedPath = args[2];
     // Lexical containment (ADR-4650): validated before existence is checked below.
     // `error()` here does not return/throw (preserved from before this migration),
