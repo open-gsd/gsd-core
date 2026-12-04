@@ -27,7 +27,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('readStateHeadFreshness — property invariants (#2573)', () => {
   const { runGit } = require('./helpers/process-seam.cjs');
@@ -64,7 +64,7 @@ describe('readStateHeadFreshness — property invariants (#2573)', () => {
       return;
     }
 
-    const r = readStateHeadFreshness(stubProjectContext(linkDir), head);
+    const r = readStateHeadFreshness(resolveProjectContext(linkDir), head);
     assert.strictEqual(r.commit_stale, false,
       'a symlinked project path is the SAME repo — it must resolve, not degrade to unknown');
     assert.strictEqual(r.commits_behind, 0);

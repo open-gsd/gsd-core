@@ -312,7 +312,7 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
       // archived when asked (c).
-      const enumerated = listMilestonePhaseDirs(phasesDir, { ctx: ctx });
+      const enumerated = listMilestonePhaseDirs(phasesDir, { ctx });
       phaseScope = enumerated.scope;
       dirs = [...enumerated.value, ...archivedLabels];
       const directoryContext = phaseDirectoryOptions(ctx);
@@ -1065,7 +1065,7 @@ function listAllPhaseAgentHints(ctx: ProjectContext): string[] {
   try {
     const phasesDir = path.join(planningDir(cwd), 'phases');
     const hints: string[] = [];
-    for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx: ctx }).value) {
+    for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx }).value) {
       hints.push(...readPhaseDirAgentHints(path.join(phasesDir, dirName)));
     }
     return hints;
@@ -1086,7 +1086,7 @@ function resolvePlanAgentHintAcrossPhases(ctx: ProjectContext, planId: string): 
     if (!planId) return { matches: 0, hint: null };
     const phasesDir = path.join(planningDir(cwd), 'phases');
     const found: string[] = [];
-    for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx: ctx }).value) {
+    for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx }).value) {
       const phaseDir = path.join(phasesDir, dirName);
       for (const planFile of scanPhasePlans(phaseDir).planFiles.filter(isCanonicalPlanFile)) {
         if (planIdFromFile(planFile) === planId) found.push(path.join(phaseDir, planFile));
@@ -1123,7 +1123,7 @@ function resolvePlanExecutorRuntime(ctx: ProjectContext, phase: string | null, p
     } else {
       const phasesDir = path.join(planningDir(cwd), 'phases');
       const found: string[] = [];
-      for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx: ctx }).value) {
+      for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx }).value) {
         const phaseDir = path.join(phasesDir, dirName);
         for (const planFile of scanPhasePlans(phaseDir).planFiles.filter(isCanonicalPlanFile)) {
           if (planIdFromFile(planFile) === planId) found.push(path.join(phaseDir, planFile));

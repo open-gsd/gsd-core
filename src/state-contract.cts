@@ -398,8 +398,12 @@ export function buildStateContract(ctx: ProjectContext, deps?: StateContractDeps
 
 /**
  * Publish the state-contract snapshot to `<planning>/state.json`. NEVER
- * throws — for any input, ever (acceptance criterion 3: the parent boundary
- * command's exit code and stdout must be unchanged whatever happens here).
+ * throws for a `ProjectContext`, whatever the planning tree holds (acceptance
+ * criterion 3: the parent boundary command's exit code and stdout must be
+ * unchanged whatever happens here). A value that is not a `ProjectContext` is a
+ * programming error, not a state of the project: `requireProjectContext` rejects
+ * it before the best-effort region begins (ADR-4908 section 3), so no caller can
+ * mistake a string root for a project that failed to publish.
  *
  * No `.planning/` directory at all: writes nothing, creates nothing. This
  * guard is essential — `platformWriteSync` does `mkdirSync(dirname,

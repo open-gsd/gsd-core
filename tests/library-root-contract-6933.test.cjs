@@ -8,8 +8,6 @@
  * guards it with `requireProjectContext`, so a string fails with a TypeError naming the function. Four of them
  * (`writeStateMd`, `syncStateFrontmatter`, `syncAndPreserveStateMd`, `readStateHeadFreshness`) keep an optional
  * context: an absent one is still the "unreadable root" answer, a present non-context fails loud.
- *
- * Test matrix: .gsd/phase/chore-6933-state-phase-milestone-ctx/50-test-matrix.md
  */
 
 const { test, describe, before, after } = require('node:test');
