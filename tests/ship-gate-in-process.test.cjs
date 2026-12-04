@@ -197,7 +197,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const seen = [];
     const deps = stubDeps((opts) => { seen.push(opts.timeoutMs); return TIMED_OUT; });
     const result = evaluateCheckPredicate({
-      projectDir: tmpDir,
+      ctx: stubProjectContext(tmpDir),
       args: ['--predicate', JSON.stringify({ kind: 'command-exit-zero', command: 'exit 0', timeout: PREDICATE_TIMEOUT_FIXTURE_SECONDS }), '--phase-dir', phaseDir('01-foundation'), '--phase-number', '01'],
     }, deps);
     assert.deepEqual(seen, [PREDICATE_TIMEOUT_FIXTURE_SECONDS * 1000], 'the predicate timeout (seconds) reaches the shell seam in milliseconds');
