@@ -103,16 +103,13 @@ describe('commitIsGone', () => {
 });
 
 describe('planDigest', () => {
-  test('a plan checked out with CRLF line endings has the digest of its LF form (Windows autocrlf)', () => {
+  test('a plan checked out with CRLF line endings has the digest of its LF form (Windows autocrlf)', (t) => {
     const dir = createTempDir('gate-plan-digest-');
-    try {
-      const lf = path.join(dir, 'lf-PLAN.md');
-      const crlf = path.join(dir, 'crlf-PLAN.md');
-      fs.writeFileSync(lf, '---\ntype: tdd\n---\n# Plan\n');
-      fs.writeFileSync(crlf, '---\r\ntype: tdd\r\n---\r\n# Plan\r\n');
-      assert.equal(planDigest(crlf), planDigest(lf));
-    } finally {
-      cleanup(dir);
-    }
+    t.after(() => cleanup(dir));
+    const lf = path.join(dir, 'lf-PLAN.md');
+    const crlf = path.join(dir, 'crlf-PLAN.md');
+    fs.writeFileSync(lf, '---\ntype: tdd\n---\n# Plan\n');
+    fs.writeFileSync(crlf, '---\r\ntype: tdd\r\n---\r\n# Plan\r\n');
+    assert.equal(planDigest(crlf), planDigest(lf));
   });
 });
