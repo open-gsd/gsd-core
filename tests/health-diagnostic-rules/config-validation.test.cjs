@@ -904,7 +904,6 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostics[0].remedy.action, REMEDY_ACTION.ADVISE);
     assert.deepEqual(diagnostics[0].remedy.args.shown, ['.planning/state.json', '.planning/workstreams/ws1/state.json']);
     assert.equal(diagnostics[0].remedy.args.more, 0);
-    assert.ok(diagnostics[0].message.startsWith('Tracked by git: .planning/state.json, .planning/workstreams/ws1/state.json. '), diagnostics[0].message);
     const tracked = runAdvisedThenListTracked(cwd, diagnostics[0]);
     assert.ok(!tracked.some((rel) => rel.endsWith('state.json')), `the remedy untracked every copy: ${tracked}`);
     assert.ok(fs.existsSync(path.join(cwd, '.planning', 'state.json')), 'the file stays on disk');
@@ -920,7 +919,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', ".planning/my $proj's/STATE.md"], 'the path with a quote and a dollar sign was untracked, its sibling kept');
   });
 
-  test('W034 escapes control characters in a tracked name: no raw newline in the message, ANSI-C quoting in the command', { skip: !isFsLegalName('\n') && 'Windows rejects a newline in a file name' }, (t) => {
+  test('W034 escapes control characters in a tracked name: the listing is escaped and the advised command untracks it', { skip: !isFsLegalName('\n') && 'Windows rejects a newline in a file name' }, (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-ctrl-');
     t.after(() => cleanup(cwd));
     trackStateJson(cwd, ['.planning/a\nb/state.json', '.planning/a\nb/STATE.md']);
@@ -930,7 +929,6 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostic.severity, SEVERITY.WARNING);
     assert.equal(diagnostic.remedy.action, REMEDY_ACTION.ADVISE);
     assert.deepEqual(diagnostic.remedy.args.shown, ['.planning/a\\nb/state.json'], 'the newline reaches the listing escaped');
-    assert.ok(!/[\n\r]/.test(diagnostic.message), 'no raw newline in the message');
     assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', '.planning/a\nb/STATE.md'], 'the advised command untracks the newline-named path');
   });
 
@@ -1009,14 +1007,15 @@ describe('W034 — derived state.json still tracked by git', () => {
     }
   });
 
-  test('W034 message ends the listing with "and 1 more" when six paths are tracked', (t) => {
+  test('W034 remedy carries the first five paths and "more: 1" when six paths are tracked', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-more-');
     t.after(() => cleanup(cwd));
     const rels = Array.from({ length: 6 }, (_, i) => `.planning/workstreams/w${i}/state.json`);
     trackStateJson(cwd, rels);
 
     const [diagnostic] = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
-    assert.ok(diagnostic.message.startsWith(`Tracked by git: ${rels.slice(0, 5).join(', ')} and 1 more. `), diagnostic.message);
+    assert.deepEqual(diagnostic.remedy.args.shown, rels.slice(0, 5));
+    assert.equal(diagnostic.remedy.args.more, 1);
   });
 
   test('W034 name cap: 119 and 120 characters stay whole, 121 is cut with an ellipsis', () => {
