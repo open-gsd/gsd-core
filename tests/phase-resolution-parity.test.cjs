@@ -170,7 +170,7 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
       }
 
       // ── Path 1: the shared locator (findPhaseInternal → searchPhaseInDir) ─
-      const located = findPhaseInternal(tmpDir, query);
+      const located = findPhaseInternal(stubProjectContext(tmpDir), query);
       const locatorDir =
         located && located.found ? path.basename(located.directory) : null;
       const locatorAmbiguous = Boolean(located && located.ambiguous_matches);
@@ -531,7 +531,7 @@ describe('#2528 consumer parity — the eight sites migrated to matchPhaseDirs',
 
     // One directory: the fallback reaches it, and the displayed number is the
     // leading digit run — NOT the mis-absorbed `05-01` token.
-    const lone = findPhaseInternal(project([first], '5'), '5');
+    const lone = findPhaseInternal(stubProjectContext(project([first], '5')), '5');
     assert.ok(lone && lone.found, 'a lone sub-phase-shaped directory did not resolve');
     assert.strictEqual(lone.phase_number, '05');
     assert.strictEqual(lone.phase_name, '01-auth');

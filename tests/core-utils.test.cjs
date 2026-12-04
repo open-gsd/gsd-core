@@ -1253,7 +1253,7 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
         try {
           const phaseDir = path.join(tmpDir, '.planning', 'phases', `01-${text}`);
           fs.mkdirSync(phaseDir, { recursive: true });
-          const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+          const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
           return result ? result.phase_slug : undefined;
         } finally {
           cleanup(tmpDir);

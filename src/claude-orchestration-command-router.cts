@@ -56,6 +56,7 @@ import runtimeSlash = require('./runtime-slash.cjs');
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellProjection = require('./shell-command-projection.cjs');
+import { contextForRoot } from './project-context.cjs';
 
 const { output } = io;
 const { detectWorkflowBackend, emitWorkflowScript, resolveWaveDispatch } = core;
@@ -93,7 +94,7 @@ function argValue(args: string[], flag: string): string | undefined {
 function resolveFlatClaudeOrchestrationConfig(cwd: string): Record<string, unknown> {
   let claudeSlice: Record<string, unknown> = {};
   try {
-    const loaded = configLoader.loadConfig(cwd);
+    const loaded = configLoader.loadConfig(contextForRoot(cwd));
     const slice = loaded['claude_orchestration'];
     if (slice && typeof slice === 'object' && !Array.isArray(slice)) {
       claudeSlice = slice as Record<string, unknown>;
@@ -218,7 +219,7 @@ function readWorkflowSettingsSources(opts: {
     userDir = path.join(opts.homedir, '.claude');
   }
   // The loader names the layers and their order (#6032); this reads each one and reports its status.
-  const files = new Map(configLoader.claudeSettingsLayers(opts.cwd, userDir).map((layer) => [layer.scope, layer.file]));
+  const files = new Map(configLoader.claudeSettingsLayers(contextForRoot(opts.cwd), userDir).map((layer) => [layer.scope, layer.file]));
   const sourceFor = (scope: 'projectLocal' | 'project' | 'user'): SettingsSource => {
     const file = files.get(scope);
     return file === undefined ? { scope, status: 'unreadable' } : fileSource(scope, file);
@@ -273,7 +274,7 @@ function resolveExecutorModel(args: string[], cwd: string): string | undefined {
   const pinned = argValue(args, '--executor-model');
   if (pinned !== undefined) return pinned;
   try {
-    const resolved = modelResolver.resolveModelInternal(cwd, 'gsd-executor') as unknown;
+    const resolved = modelResolver.resolveModelInternal(contextForRoot(cwd), 'gsd-executor') as unknown;
     return typeof resolved === 'string' ? resolved : undefined;
   } catch {
     return undefined;
