@@ -60,6 +60,7 @@ describe('#5019 lane-evidence grammar (property)', () => {
   test('persist and read share one grammar', (t) => {
     const sb = sandbox(t);
     const suffix = fc.string({ unit: fc.constantFrom(...'aZ09bY'), minLength: 5, maxLength: 7 });
+    t.mock.method(process.stderr, 'write', () => true);
     fc.assert(fc.property(suffix, fc.constantFrom('auto', 'once'), (sfx, mode) => {
       const dir = path.join(sb.tmp, `gsd-review-lanes-${sfx}`);
       fs.mkdirSync(dir, { recursive: true });
@@ -67,9 +68,7 @@ describe('#5019 lane-evidence grammar (property)', () => {
       try { persistLaneEvidence(sb.review, sfx, mode, 'b', sb.tmp); } catch { persisted = false; }
       cleanup(sb.state); // the raw state is written below, whatever persist did
       fs.writeFileSync(sb.state, `${sfx}\n${mode}\nblock`);
-      const quiet = t.mock.method(process.stderr, 'write', () => true);
       const got = readLaneEvidence(sb.review, sb.tmp);
-      quiet.mock.restore();
       cleanup(dir);
       assert.strictEqual(got === 'block', persisted && mode === 'auto', JSON.stringify([sfx, mode]));
       return true;

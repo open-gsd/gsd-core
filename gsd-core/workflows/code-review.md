@@ -705,10 +705,10 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # generic rejection stand unexplained.
   echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
-  # #4209 R5: a dedicated run-scoped temp dir (same `${TMPDIR:-/tmp}/gsd-review-*` convention as review.md's
-  # gather_context), not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
-  # second dispatch must not overwrite them. The commit_review fence owns its removal (see the
-  # comment there).
+  # #4209 R5: a run-scoped temp dir (review.md's `${TMPDIR:-/tmp}/gsd-review-*` convention),
+  # not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
+  # second dispatch must not overwrite them. commit_review removes it; a reviewer failure does
+  # only via persisted state (none: it stays).
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
