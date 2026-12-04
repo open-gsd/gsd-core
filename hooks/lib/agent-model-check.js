@@ -43,22 +43,22 @@ function verdict(esc, mode, type, rawPassed, rawExpected) {
 // unresolved or `inherit` (cannot verify). The pointer is keyed by the dispatching session: the
 // payload's session_id, which the host also exports to `init` as CLAUDE_CODE_SESSION_ID; the
 // WORKSTREAM_SESSION_ENV_KEYS entries ranked above it are cleared for the lookup. The caller's
-// environment is restored in `finally`, so every candidate starts from it.
+// session variables are restored in `finally`, so every candidate starts from them; the workstream travels as an argument, never through GSD_WORKSTREAM.
 function baselineFor(store, root, type, session, args) {
   const keys = store.WORKSTREAM_SESSION_ENV_KEYS;
   const outranking = keys.slice(0, keys.indexOf('CLAUDE_CODE_SESSION_ID'));
-  const saved = Object.fromEntries(['GSD_WORKSTREAM', 'CLAUDE_CODE_SESSION_ID', ...outranking].map((k) => [k, process.env[k]]));
+  const saved = Object.fromEntries(['CLAUDE_CODE_SESSION_ID', ...outranking].map((k) => [k, process.env[k]]));
   try {
     if (session !== undefined) {
       for (const k of outranking) delete process.env[k];
       process.env.CLAUDE_CODE_SESSION_ID = session;
     }
     const ctx = require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root);
-    store.applyResolvedWorkstreamEnv(store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream }), process.env);
+    const { ws } = store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream });
     const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
     // Only where the guard applies under this candidate's workstream (model-escalation guardApplies, shared with `init --ws`).
-    if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root)) return undefined;
-    const expected = resolver.resolveModelInternal(ctx, type, { persist: false });
+    if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root, ws)) return undefined;
+    const expected = resolver.resolveModelInternal(ctx, type, { persist: false, workstream: ws });
     return expected && expected !== 'inherit' ? expected : null;
   } finally {
     for (const [k, v] of Object.entries(saved)) {

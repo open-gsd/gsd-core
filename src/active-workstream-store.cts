@@ -701,6 +701,7 @@ export = {
   INIT_WORKSTREAM_SWEEP_MAX,
   INIT_WORKSTREAM_NAME_MAX_BYTES,
   INIT_WORKSTREAM_MAX_BYTES,
+  getSessionScopedWorkstreamFile,
   createSharedPointerAdapter,
   createSessionScopedPointerAdapter,
   createMemoryPointerAdapter,

@@ -735,6 +735,17 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('sonnet', 'sess-ws')).action, 'block');
   });
 
+  test('the hook resolves each candidate workstream as an argument: GSD_WORKSTREAM is never rewritten (CONFIG.SEAM.loadConfig-context)', (t) => {
+    setupCarry(t, ISSUE_CONFIG, 'sess-ws');
+    succeeded(initQuick('sess-ws'));
+    const seen = [];
+    const probe = t.mock.method(esc, 'guardApplies', (root, ws) => { seen.push([process.env.GSD_WORKSTREAM, ws]); return true; });
+    assert.equal(evaluate(inSession('haiku', 'sess-ws')).action, 'allow');
+    assert.ok(seen.some(([, ws]) => ws === 'alpha'), 'the carried workstream travels as the argument');
+    assert.ok(seen.every(([env]) => env === process.env.GSD_WORKSTREAM), 'the process environment holds the caller value in every probe');
+    probe.mock.restore();
+  });
+
   test('a carried workstream and the session pointer: a model matching either baseline passes, the verdict names both', (t) => {
     isolateSessionEnv(t);
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');

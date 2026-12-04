@@ -92,14 +92,14 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
 }
 
 /**
- * Does the Agent model guard apply at `root` under the current GSD_WORKSTREAM: it is on (readGuardMode), and the runtime of the
+ * Does the Agent model guard apply at `root` under `workstream` (default: the current GSD_WORKSTREAM): it is on (readGuardMode), and the runtime of the
  * config the expected model resolves through (GSD_RUNTIME > config.runtime > marker) resolves native tier aliases. The hook
  * (per candidate workstream), `resolve-execution` and `init` ask it here.
  */
-export function guardApplies(root: string): boolean {
+export function guardApplies(root: string, workstream?: string | null): boolean {
   const { mode, skip } = readGuardMode(root);
   return !skip && mode !== false &&
-    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(contextForRoot(root), { persist: false })));
+    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(contextForRoot(root), workstream === undefined ? { persist: false } : { persist: false, workstream })));
 }
 
 function canonical(p: string): string {
