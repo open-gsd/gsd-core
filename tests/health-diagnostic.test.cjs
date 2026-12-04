@@ -7,7 +7,7 @@
  * Test matrix:  .gsd/phase/refactor-3309-health-diagnostic-rule-table/50-test-matrix.md
  *
  * Covers test-matrix section 2 (rows 9-16) against the FULLY WIRED rule
- * table (`RULES` now carries all 37 rules — see the "RULES" describe block
+ * table (`RULES` now carries all 38 rules — see the "RULES" describe block
  * below for the exact per-group count — 31 extracted from
  * `cmdValidateHealth`, `src/verify.cts:1616-2577`, which is one fewer than
  * the design doc's own prose figure of "32" (that doc flags its table and

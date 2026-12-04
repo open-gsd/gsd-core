@@ -14,7 +14,7 @@ const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
-const { stubEnv } = require('./helpers/env-guard.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { interceptGit, excludeFile } = require('./helpers/git-fixture.cjs');
 const { isGitIgnored, resolveCommitDocsTiers, loadConfig, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
 
@@ -51,7 +51,7 @@ describe('isGitIgnored (#5505)', () => {
       const other = createTempGitProject();
       t.after(() => { cleanup(tmpDir); cleanup(other); });
       fs.appendFileSync(excludeFile(cwdIgnores ? tmpDir : other), '.planning\n');
-      stubEnv(t, 'GIT_DIR', path.join(other, '.git'));
+      setEnvForTest(t, { GIT_DIR: path.join(other, '.git') });
       assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), expected);
     });
   }

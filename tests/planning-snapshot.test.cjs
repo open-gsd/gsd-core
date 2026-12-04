@@ -31,7 +31,7 @@ const fc = require('fast-check');
 
 const { createTempDir, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { stubEnv } = require('./helpers/env-guard.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 // `export =` shape TBD by the implementing phase — this module is "the sole
 // export consumers reach for" per the design doc, with `worstScope` also
@@ -1942,7 +1942,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     commitAll(other, 'other tracks .planning');
     gitOrThrow(['rm', '-rq', '--', '.planning'], { cwd });
     gitOrThrow(['commit', '-m', 'cwd tracks nothing'], { cwd });
-    stubEnv(t, 'GIT_DIR', path.join(other, '.git'));
+    setEnvForTest(t, { GIT_DIR: path.join(other, '.git') });
     const snap = buildPlanningSnapshot(cwd);
     assert.deepStrictEqual(snap.planningTracked.value, { tracked: false, ignored: false });
     assert.deepStrictEqual(snap.stateJsonTracked.value, []);

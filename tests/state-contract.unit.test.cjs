@@ -55,7 +55,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { stubEnv } = require('./helpers/env-guard.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { interceptGit, fakeGit } = require('./helpers/git-fixture.cjs');
 
 const {
@@ -1592,8 +1592,8 @@ describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
     test(`publisherOutputIsAPublishPath:${name}`, (t) => {
       const tmpDir = createTempProject();
       t.after(() => cleanup(tmpDir));
-      stubEnv(t, 'GSD_PROJECT', project);
-      stubEnv(t, 'GSD_WORKSTREAM', ws);
+      setEnvForTest(t, { GSD_PROJECT: project });
+      setEnvForTest(t, { GSD_WORKSTREAM: ws });
       const base = path.join(tmpDir, '.planning', ...(project ? [project] : []));
       fs.mkdirSync(path.join(base, ...(ws ? ['workstreams', ws] : [])), { recursive: true });
       if (projectDoc) fs.writeFileSync(path.join(base, 'STATE.md'), '# State\n');

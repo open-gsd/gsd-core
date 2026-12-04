@@ -4,7 +4,8 @@ const fc = require('fast-check');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { cleanup, toPosixPath } = require('./helpers.cjs');
+const { cleanup, createTempDir, toPosixPath } = require('./helpers.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 
@@ -1003,7 +1004,7 @@ describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () 
   for (const scope of SCOPES) {
     for (const nested of [false, true]) {
       test(`${nested ? 'planning.commit_docs' : 'commit_docs'} in ${scope.dir.join('/') || 'the root'}`, (t) => {
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5505-optout-'));
+        const tmp = createTempDir('gsd-5505-optout-');
         t.after(() => cleanup(tmp));
         const dir = path.join(tmp, '.planning', ...scope.dir);
         fs.mkdirSync(dir, { recursive: true });
@@ -1043,14 +1044,8 @@ describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () 
   for (const [name, layer] of Object.entries(LAYERS)) {
     for (const scope of SCOPES) {
       test(`${name} in ${scope.dir.join('/') || 'the root'} agrees with loadConfig`, (t) => {
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5505-ladder-'));
-        const saved = { ws: process.env.GSD_WORKSTREAM, project: process.env.GSD_PROJECT };
-        t.after(() => {
-          for (const [key, value] of [['GSD_WORKSTREAM', saved.ws], ['GSD_PROJECT', saved.project]]) {
-            if (value === undefined) delete process.env[key]; else process.env[key] = value;
-          }
-          cleanup(tmp);
-        });
+        const tmp = createTempDir('gsd-5505-ladder-');
+        t.after(() => cleanup(tmp));
         const put = (dir, body) => {
           if (body === null) return;
           fs.mkdirSync(dir, { recursive: true });
@@ -1060,8 +1055,7 @@ describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () 
         if (scope.project) put(path.join(tmp, '.planning', scope.project), layer.project ?? null);
         put(path.join(tmp, '.planning', ...scope.dir), layer.scoped);
         fs.mkdirSync(path.join(tmp, '.planning', ...scope.dir), { recursive: true });
-        if (scope.ws) process.env.GSD_WORKSTREAM = scope.ws; else delete process.env.GSD_WORKSTREAM;
-        if (scope.project) process.env.GSD_PROJECT = scope.project; else delete process.env.GSD_PROJECT;
+        setEnvForTest(t, { GSD_WORKSTREAM: scope.ws ?? undefined, GSD_PROJECT: scope.project ?? undefined });
         assert.equal(
           commitDocsOptedOut(tmp, scope.ws, scope.project),
           !loadConfig(stubProjectContext(tmp), { persist: false, quiet: true }).commit_docs,
@@ -1071,7 +1065,7 @@ describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () 
   }
 
   test('a traversal-shaped workstream name opts out of nothing', (t) => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5505-traversal-'));
+    const tmp = createTempDir('gsd-5505-traversal-');
     t.after(() => cleanup(tmp));
     fs.mkdirSync(path.join(tmp, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), OFF);
