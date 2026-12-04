@@ -398,7 +398,7 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
       evidence[row.planId] = sealEvidence;
       continue;
     }
-    const tip = peeledObject(projectDir, 'HEAD', 'commit');
+    const tip = peeledObject(projectDir, 'HEAD', 'commit', sealEvidence.green);
     const tree = tip === null ? null : peeledObject(projectDir, tip, 'tree');
     const plan = planDigest(planPath);
     if (tip === null || tree === null || plan === null) {

@@ -561,14 +561,16 @@ export function commitIsKnown(projectDir: string, sha: string): boolean | null {
 }
 
 /**
- * The full name of the `kind` object `rev` peels to, in the first repo `commitIsKnown` walks that holds it (#5354); `null` when
- * no repo holds it or git could not answer (a timeout, no git, an unsafe argument).
+ * The full name of the `kind` object `rev` peels to, in the first repo `commitIsKnown` walks that holds `holder` (default `rev`; a
+ * sub-repos plan seals the `HEAD` of the repo that holds its GREEN commit) (#5354); `null` when no repo holds it or git could not
+ * answer (a timeout, no git, an unsafe argument).
  */
-export function peeledObject(projectDir: string, rev: string, kind: 'commit' | 'tree'): string | null {
-  if (!isSafeRefArgument(rev)) return null;
+export function peeledObject(projectDir: string, rev: string, kind: 'commit' | 'tree', holder: string = rev): string | null {
+  if (!isSafeRefArgument(rev) || !isSafeRefArgument(holder)) return null;
   try {
     for (const git of commitGits(projectDir, execGitSeam)) {
       try {
+        if (holder !== rev && gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${holder}^{commit}`]) === null) continue;
         const name = gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${rev}^{${kind}}`]);
         if (name !== null) return name.trim();
       } catch (error) {
