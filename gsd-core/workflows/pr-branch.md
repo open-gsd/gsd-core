@@ -38,8 +38,11 @@ Check preconditions. Run the bash blocks of this step and of the later steps in 
 - Working tree must be clean
 
 ```bash
+# #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks ROOT.
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
 # Every path below is root-relative.
 cd "$(git rev-parse --show-toplevel)" || exit 1
+ROOT=$PWD
 # Resolve the filter mode from config. A non-zero exit or an unset key means the default
 # mode; only the literal string `true` selects strict.
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
@@ -236,9 +239,6 @@ jq dependency). Write dirty repo names to a temp file so the list survives acros
 subsequent command executions:
 
 ```bash
-# #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks ROOT.
-unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
-ROOT=$(git rev-parse --show-toplevel)
 DIRTY_FILE=$(mktemp)
 
 node -e "
