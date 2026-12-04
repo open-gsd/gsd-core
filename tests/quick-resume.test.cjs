@@ -80,7 +80,8 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
   let tmpDir;
 
   beforeEach(() => {
-    tmpDir = createTempProject('gsd-quick-resume-');
+    // Realpath'd because the CLI anchors on process.cwd(), which the OS reports resolved (macOS: /var -> /private/var).
+    tmpDir = fs.realpathSync(createTempProject('gsd-quick-resume-'));
   });
 
   afterEach(() => {
