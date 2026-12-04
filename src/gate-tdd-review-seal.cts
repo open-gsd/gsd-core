@@ -13,6 +13,7 @@ import path from 'node:path';
 import { evidenceFound, evidenceNone, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, readTextEvidence, type Evidence } from './gate-evidence.cjs';
 import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
+import { normalizeEol } from './text-lines.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
 import coreUtilsMod = require('./core-utils.cjs');
 const { summaryCandidates } = coreUtilsMod;
@@ -121,7 +122,7 @@ export function commitIsGone(reach: CommitReachability | null, historyComplete: 
 /** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. CRLF counts as LF: a Windows checkout with `core.autocrlf` rewrites a squashed-in plan, and the seal was recorded from the LF form. */
 export function planDigest(planPath: string): string | null {
   const text = readTextEvidence(planPath);
-  return text.kind === 'found' ? createHash('sha256').update(text.value.replace(/\r\n/g, '\n')).digest('hex') : null;
+  return text.kind === 'found' ? createHash('sha256').update(normalizeEol(text.value)).digest('hex') : null;
 }
 
 /**
