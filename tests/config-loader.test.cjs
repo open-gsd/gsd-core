@@ -271,6 +271,31 @@ describe('loadConfig — unknown-key warning dedup', () => {
       'the documented per-process warning-state reset must clear the unknown-key dedup set too',
     );
   });
+
+  // #5231 (ADR-1411): an invalid git.commit_timeout_ms falls back to the default at the commit
+  // sites, so the loader reports it once per value and leaves the stored value alone.
+  test('#5231: an invalid git.commit_timeout_ms warns once; a valid or absent one stays silent', () => {
+    for (const bad of [0, '60000', 3600001, 1.5, null]) {
+      assert.equal(configLoader._warnInvalidCommitTimeout(bad, 'label'), true, `${JSON.stringify(bad)} warns`);
+      assert.equal(configLoader._warnInvalidCommitTimeout(bad, 'label'), false, `${JSON.stringify(bad)} warns once`);
+    }
+    for (const fine of [30000, 1, 3600000, undefined]) {
+      assert.equal(configLoader._warnInvalidCommitTimeout(fine, 'label'), false, `${JSON.stringify(fine)} is silent`);
+    }
+    assert.equal(stderrLines.length, 5, 'one stderr write per distinct invalid value');
+  });
+
+  test('#5231: loadConfig reports an invalid git.commit_timeout_ms once across loads and keeps the stored value', () => {
+    writeConfig(tmpDir, { git: { commit_timeout_ms: 0 } });
+    assert.equal(loadConfig(stubProjectContext(tmpDir)).commit_timeout_ms, 0);
+    loadConfig(stubProjectContext(tmpDir));
+    assert.equal(
+      [...configLoader._warnedConfigKeys].filter((k) => k.includes('::git.commit_timeout_ms::')).length,
+      1,
+      'one dedup entry for the invalid value',
+    );
+    assert.equal(stderrLines.length, 1, 'one stderr write across both loads');
+  });
 });
 
 // ─── malformed JSON handling ──────────────────────────────────────────────────
