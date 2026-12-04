@@ -17,6 +17,7 @@ const {
   _resetInstallRuntimeMarkerCacheForTests,
 } = require('../gsd-core/bin/lib/model-resolver.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 describe('#2840 — runtime from defaults.json must not poison project config', () => {
   let tmpDir;
@@ -196,10 +197,10 @@ describe('#5329 — shared omit must not become explicit project model intent', 
       for (const command of ['config-new-project', 'config-ensure-section', 'config-set-model-profile']) {
         const cwd = path.join(root, `marker-${runtime}-${command}`);
         fs.mkdirSync(cwd);
-        const before = ['gsd-executor', 'my-custom-agent'].map((agent) => resolveModelInternal(cwd, agent));
+        const before = ['gsd-executor', 'my-custom-agent'].map((agent) => resolveModelInternal(stubProjectContext(cwd), agent));
         const config = createProject(command, cwd);
         assert.equal(Object.hasOwn(config, 'resolve_model_ids'), runtime !== 'claude', command);
-        assert.deepEqual(['gsd-executor', 'my-custom-agent'].map((agent) => resolveModelInternal(cwd, agent)), before, command);
+        assert.deepEqual(['gsd-executor', 'my-custom-agent'].map((agent) => resolveModelInternal(stubProjectContext(cwd), agent)), before, command);
       }
     }
   });
@@ -221,9 +222,9 @@ describe('#5329 — shared omit must not become explicit project model intent', 
           }
           fs.writeFileSync(path.join(store, '.gsd', 'defaults.json'), JSON.stringify(defaults));
           const agents = ['gsd-executor', 'my-custom-agent'];
-          const before = agents.map((agent) => resolveModelInternal(project, agent));
+          const before = agents.map((agent) => resolveModelInternal(stubProjectContext(project), agent));
           createProject('config-new-project', project, choices);
-          assert.deepEqual(agents.map((agent) => resolveModelInternal(project, agent)), before);
+          assert.deepEqual(agents.map((agent) => resolveModelInternal(stubProjectContext(project), agent)), before);
         });
       }
     }
@@ -236,12 +237,12 @@ describe('#5329 — shared omit must not become explicit project model intent', 
     test(`runtime choice ${JSON.stringify(choice)} and environment ${runtime} preserve resolution across seeding`, (t) => {
       useProcessEnv(t, runtime);
       fs.writeFileSync(path.join(store, '.gsd', 'defaults.json'), JSON.stringify({ resolve_model_ids: 'omit' }));
-      const before = resolveModelInternal(project, 'gsd-executor');
+      const before = resolveModelInternal(stubProjectContext(project), 'gsd-executor');
       assert.equal(before, expected);
       const config = createProject('config-new-project', project, { runtime: choice });
       if (choice === null) assert.equal(Object.hasOwn(config, 'runtime'), false);
       else assert.equal(config.runtime, choice);
-      assert.equal(resolveModelInternal(project, 'gsd-executor'), expected);
+      assert.equal(resolveModelInternal(stubProjectContext(project), 'gsd-executor'), expected);
     });
   }
 
@@ -260,14 +261,14 @@ describe('#5329 — shared omit must not become explicit project model intent', 
       fs.writeFileSync(path.join(store, '.gsd', 'defaults.json'), JSON.stringify({
         resolve_model_ids: 'omit', model_profile: 'balanced', ...extra,
       }));
-      assert.equal(resolveModelInternal(project, 'gsd-executor'), PINNED);
+      assert.equal(resolveModelInternal(stubProjectContext(project), 'gsd-executor'), PINNED);
       const config = createProject('config-new-project', project);
       const configPath = path.join(project, '.planning', 'config.json');
       assert.equal(Object.hasOwn(config, 'resolve_model_ids'), false);
-      assert.equal(resolveModelInternal(project, 'gsd-executor'), PINNED);
+      assert.equal(resolveModelInternal(stubProjectContext(project), 'gsd-executor'), PINNED);
       // Control: the omit the old seeding copied would discard the route.
       fs.writeFileSync(configPath, JSON.stringify({ ...config, resolve_model_ids: 'omit' }));
-      assert.equal(resolveModelInternal(project, 'gsd-executor'), 'sonnet');
+      assert.equal(resolveModelInternal(stubProjectContext(project), 'gsd-executor'), 'sonnet');
     });
   }
 

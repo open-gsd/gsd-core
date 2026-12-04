@@ -187,7 +187,6 @@ function resolvePhaseDirectoryLookup(
   directoryContext?: PhaseDirectoryContext,
 ): PhaseDirectoryLookup {
   requireProjectContext(ctx, 'resolvePhaseDirectoryLookup');
-  const cwd = ctx.projectRoot;
   const legacyNormalized = normalizePhaseName(phase);
   const resolvedConvention = conventionOverride ?? resolvePhaseIdConvention(ctx);
   // Custom ids have no padding form: the id is looked up as written.
@@ -217,7 +216,7 @@ function resolvePhaseDirectoryLookup(
 
   let bracketContext: BracketPhaseLookupContext | undefined;
   try {
-    const config = loadConfig(cwd);
+    const config = loadConfig(ctx);
     const project = typeof config['project_code'] === 'string' ? config['project_code'].trim() : '';
     const version = getMilestoneInfo(ctx).value?.version ?? '';
     const milestone = milestoneToken(version);
@@ -343,7 +342,6 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
 /** Effective naming is a silent projection; roadmap and marker reads are bounded. */
 function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unknown>, roadmap?: string, ws?: string | null) {
   requireProjectContext(ctx, 'phaseDirectoryOptions');
-  const cwd = ctx.projectRoot;
   // These two flat keys have no legacy aliases and are not inherited from
   // global defaults by loadConfig. Mirror only its file-selection branches,
   // reusing its merge, value and default owners without warnings or write-back.
@@ -353,7 +351,7 @@ function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unkn
   let configError: {path: string; message: string} | undefined;
   if (naming === undefined) {
     // The loader owns file selection (#6032); this asks it without warnings or write-back.
-    const read = configLoaderModule.readConfigFilesQuiet(cwd, ws);
+    const read = configLoaderModule.readConfigFilesQuiet(ctx, ws);
     configError = read.configError;
     naming = {
       phase_naming: _getConfigValue(read.config ?? {}, 'phase_naming') ?? CONFIG_DEFAULTS.phase_naming,

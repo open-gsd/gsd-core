@@ -35,7 +35,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -144,9 +144,12 @@ export function _readGitKey(config: Record<string, unknown>, field: string): unk
  * and shape validation, which is all it reproduces (#3648 review Major 3).
  */
 function readEffectiveGitConfig(
-  cwd: string,
-  deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>
+  root: string | ProjectContext,
+  deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>,
 ): EffectiveGitConfig {
+  // One root: a caller holding the resolved context passes it; the exported string APIs pass their string, which is
+  // wrapped only where the loader needs a context.
+  const cwd = typeof root === 'string' ? root : root.projectRoot;
   let config: Record<string, unknown> = {};
 
   if (deps?.readFile && !deps.loadConfig) {
@@ -166,7 +169,7 @@ function readEffectiveGitConfig(
     }
   } else {
     try {
-      config = (deps?.loadConfig ?? loadConfigSeam)(cwd, { persist: false });
+      config = (deps?.loadConfig ?? loadConfigSeam)(typeof root === 'string' ? contextForRoot(cwd) : root, { persist: false });
     } catch { /* configuration loading is fail-soft for branch resolution */ }
   }
 
@@ -628,7 +631,7 @@ export function cmdGitBaseBranch(
     error(`Unknown flag for git.base-branch: ${args[0]}`, ERROR_REASON.USAGE);
   }
 
-  const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx.projectRoot, deps);
+  const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx, deps);
   const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(ctx.worktreeRoot, configuredBase, deps);
   if (!verified) {
     const writeDiagnostic = deps?.writeDiagnostic ?? ((s: string) => process.stderr.write(s));

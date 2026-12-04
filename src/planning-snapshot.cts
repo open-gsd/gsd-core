@@ -688,7 +688,7 @@ function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ig
       return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     }
     if ((result.error as NodeJS.ErrnoException | null | undefined)?.code === 'ENOBUFS') {
-      const ignored = isGitIgnored(cwd, '.planning/');
+      const ignored = isGitIgnored(contextForRoot(cwd), '.planning/');
       return { value: { tracked: true, ignored }, scope: SCOPE.COMPLETE, reason: 'ok_truncated' };
     }
     if (result.exitCode !== 0) {
@@ -700,7 +700,7 @@ function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ig
       return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason };
     }
     const tracked = result.stdout.trim().length > 0;
-    const ignored = isGitIgnored(cwd, '.planning/');
+    const ignored = isGitIgnored(contextForRoot(cwd), '.planning/');
     return { value: { tracked, ignored }, scope: SCOPE.COMPLETE, reason: 'ok' };
   } catch {
     return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: 'exception' };
