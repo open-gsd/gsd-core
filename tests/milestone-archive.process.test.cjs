@@ -163,13 +163,12 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G5b plain --dry-run runs no gate command; --check-gates runs it', () => {
-    const ran = path.join(home, 'gate-ran');
-    writeGateCap(home, { command: `touch ${ran}` });
+    writeGateCap(home, { command: MARK + 'exit 0' });
     const r = runGsdToolsProcess('milestone complete v1.0 --name MVP --dry-run', tmpDir, env());
     assert.equal(r.success, true, r.error);
-    assert.equal(fs.existsSync(ran), false, 'a plain dry-run must not run a gate command');
+    assert.equal(ranIn(phaseDir('01-foundation')), false, 'a plain dry-run must not run a gate command');
     assert.equal(dryRunCheckGates().success, true);
-    assert.equal(fs.existsSync(ran), true, '--check-gates runs the gate command');
+    assert.equal(ranIn(phaseDir('01-foundation')), true, '--check-gates runs the gate command');
   });
 
   test('G6 --force never bypasses a blocking gate (#3726 AC4)', () => {
