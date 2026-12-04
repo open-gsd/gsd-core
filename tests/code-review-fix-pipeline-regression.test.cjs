@@ -37,8 +37,17 @@ const T6_GIT_OPTS = { timeoutMs: GIT_TIMEOUT_MS, env: T6_GIT_ENV };
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
 // zsh runs the same POSIX fence, so win32 skips first. The macOS lane provides zsh: a Linux host
-// without it announces a named skip instead of failing the file at load (empty `env`: no CI throw).
-const ZSH_SKIP = BASH_SKIP || createSkipUnless({ env: {} })('zsh');
+// without it announces a named skip; under CI or GSD_REQUIRE_BASH_TOOLS it fails the file at load.
+const ZSH_SKIP = BASH_SKIP || createSkipUnless()('zsh');
+
+// The cleanup fence's own outcome variables, printed after it runs: tests read these typed values
+// instead of matching the prose the fence echoes. Unset variables read as UNSET.
+const OUTCOME_PROBE = 'printf "\\n@@OUTCOME=%s|%s|%s|%s@@" "${BACKUP_ACTION-UNSET}" '
+  + '"${BACKUP_COMMIT-UNSET}" "${BACKUP_SKIP_HINT-UNSET}" "${BACKUP_HINT-UNSET}"';
+const readOutcome = (stdout) => {
+  const [action, commit, skipHint, hint] = /@@OUTCOME=(.*)@@/.exec(stdout)[1].split('|');
+  return { action, commit, skipHint, hint };
+};
 
 // Extract the bash fence out of a named <step>, so a test can RUN it rather than grep it.
 // Line-scanned rather than matched with a multiline regex: an ad-hoc fence regex trips
@@ -283,13 +292,14 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
           'REVIEW_PATH="' + path.join(dir, '01-REVIEW.md') + '"',
           'FIX_REPORT_PATH="' + path.join(dir, '01-REVIEW-FIX.md') + '"',
           fence,
+          OUTCOME_PROBE,
         ].join('\n');
         const res = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
         assert.strictEqual(res.exitCode, 0, 'the cleanup step must never abort: ' + res.stderr);
         return {
           review: fs.existsSync(path.join(dir, '01-REVIEW.iter2.md')),
           fix: fs.existsSync(path.join(dir, '01-REVIEW-FIX.iter2.md')),
-          stdout: res.stdout,
+          outcome: readOutcome(res.stdout),
         };
       } finally { cleanup(dir); }
     };
@@ -301,7 +311,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     const degraded = drive('issues_found');
     assert.strictEqual(degraded.review, true, 'a degraded run RETAINS the REVIEW backup');
     assert.strictEqual(degraded.fix, true, 'and the FIX-REPORT backup');
-    assert.match(degraded.stdout, /retained/i, 'and says so, so the trail is discoverable');
+    assert.strictEqual(degraded.outcome.action, 'retain', 'and takes the retain branch');
 
     // An unreadable or unparseable review is not evidence of convergence — retain.
     const unknown = drive('');
@@ -412,10 +422,12 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       const res = runFence(dir, {
         commitDocs,
         body: ARGV_LOG_BODY + (stubs[mode] || REAL_COMMIT_BODY),
+        post: OUTCOME_PROBE,
       });
       return {
         calls: readArgvCalls(dir),
-        stdout: res.stdout,
+        outcome: readOutcome(res.stdout),
+        head: git(dir, 'rev-parse', 'HEAD').stdout.trim(),
         status: git(dir, 'status', '--porcelain').stdout.trim(),
         subject: git(dir, 'log', '-1', '--format=%s').stdout.trim(),
         tracked: splitLines(git(dir, 'ls-files').stdout).filter(Boolean).sort(),
@@ -433,7 +445,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     assert.deepStrictEqual(on.tracked,
       ['01-REVIEW-FIX.iter2.md', '01-REVIEW-FIX.md', '01-REVIEW.iter2.md', '01-REVIEW.md'],
       'both backups are recoverable from git');
-    assert.doesNotMatch(on.stdout, /^(Warning|Note)/m, 'a hash prints no warning or note');
+    assert.ok(on.head.startsWith(on.outcome.commit), 'the CLI printed the new commit hash');
 
     // The guard boundary. With no backup, `query commit` must not run at all: given no path it
     // commits all of .planning/ (src/commands.cts cmdCommit), which the stub models.
@@ -464,28 +476,23 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       const quiet = drive('true', 'issues_found', mode);
       assert.strictEqual(quiet.calls.length, 1, mode + ': one call');
       assert.ok(quiet.review && quiet.fix, mode + ': backups are retained on disk');
-      assert.doesNotMatch(quiet.stdout, /^(Warning|Note)/m, mode + ': no warning or note');
+      assert.strictEqual(quiet.outcome.commit, mode, mode + ': a silent success');
     }
 
     // A commit_docs policy skip: cmdCommit exits 0 printing "skipped"; say so, not "failed".
     const phaseOff = drive('true', 'issues_found', 'skipped');
     assert.strictEqual(phaseOff.count, '1', 'a skipped commit commits nothing');
     assert.ok(phaseOff.review && phaseOff.fix, 'backups are retained on disk');
-    assert.match(phaseOff.stdout, /skipped by the commit_docs policy/);
-    assert.doesNotMatch(
-      phaseOff.stdout,
-      /staged/,
-      'a skip stages nothing, so it must not advise unstaging'
-    );
-    assert.doesNotMatch(phaseOff.stdout, /already deleted/, 'a retained backup is not deleted');
+    assert.strictEqual(phaseOff.outcome.commit, 'skipped', 'the policy skip is reported as skipped');
+    assert.strictEqual(phaseOff.outcome.skipHint, '', 'a retained backup adds no removal hint');
 
     // A failed commit (non-zero exit, or a rejecting hook) commits nothing and never aborts the
     // step.
     const failed = drive('true', 'issues_found', 'fail');
     assert.strictEqual(failed.count, '1', 'a failed commit commits nothing');
     assert.ok(failed.review && failed.fix, 'backups are retained on disk');
-    assert.match(failed.stdout, /commit failed/);
-    assert.match(failed.stdout, /git restore --staged/);
+    assert.strictEqual(failed.outcome.commit, 'failed', 'the failure is recorded as failed');
+    assert.strictEqual(failed.outcome.hint, 'a rejected commit can leave them staged (git restore --staged)');
   });
 
   test(
