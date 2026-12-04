@@ -733,14 +733,16 @@ function buildStateJsonTracked(cwd: string, timeout: number = PLANNING_TRACKED_G
 
 /**
  * Publish paths whose removal from the index is staged (#5505): what a migration that stopped after `git rm --cached`
- * leaves behind. Listed beside `buildStateJsonTracked` so both read the one pathspec list. A listing git cannot answer is empty.
+ * leaves behind. Listed beside `buildStateJsonTracked` so both read the one pathspec list; a listing git cannot answer is UNREADABLE, not empty.
  */
-function listStagedStateJsonRemovals(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): string[] {
+function listStagedStateJsonRemovals(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
   try {
     const r = execGit(['diff', '--cached', '--name-only', '-z', '--diff-filter=D', '--relative', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
-    return r.exitCode === 0 ? r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)) : [];
+    if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
+    if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_failed' };
+    return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
   } catch {
-    return [];
+    return { value: [], scope: SCOPE.UNREADABLE, reason: 'exception' };
   }
 }
 

@@ -65,7 +65,7 @@ function readIgnoreFile(file: string): string {
 function ignoreVerdict(dir: string, filename: string): 'ignored' | 'negated' | 'open' {
   const r = execGit(['check-ignore', '--no-index', '-v', '--', filename], { cwd: dir, timeout: GIT_PROBE_TIMEOUT_MS });
   // `-v` prints the deciding rule as `<source>:<line>:<pattern>\t<path>` and exits 0 for a `!` rule too.
-  const rule = /:\d+:([^\t]*)\t/.exec(String(r.stdout));
+  const rule = /:\d+:([^\t]{0,4096})\t/.exec(String(r.stdout));
   if (!rule) return 'open';
   return rule[1].startsWith('!') ? 'negated' : 'ignored';
 }
@@ -122,6 +122,7 @@ export function ignoreRuleLine(filename: string, subpath = ''): string {
 export function ruleFileChange(cwd: string, rel: string, filename: string, staged: boolean): 'none' | 'ours' | 'edited' {
   const diff = execGit(['--literal-pathspecs', 'diff', ...(staged ? ['--cached'] : []), '--no-color', '--no-ext-diff', '--no-textconv', '--text', '-U0', '--', rel], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
   if (diff.exitCode !== 0) return 'edited';
+  // split on LF only: `splitLines` would strip the `\r` of a CRLF-only edit of a rule line and hide the user's change
   const body = diff.stdout.split('\n');
   const hunk = body.findIndex((l) => l.startsWith('@@'));
   const changed = hunk < 0 ? [] : body.slice(hunk).filter((l) => /^[+-]/.test(l));

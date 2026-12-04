@@ -145,6 +145,7 @@ interface Owners {
   GIT_PROBE_TIMEOUT_MS: number;
   buildStateJsonTracked: typeof import('./planning-snapshot.cjs')['buildStateJsonTracked'];
   listStagedStateJsonRemovals: typeof import('./planning-snapshot.cjs')['listStagedStateJsonRemovals'];
+  SCOPE: typeof import('./planning-scope.cjs')['SCOPE'];
   contextForRoot: typeof import('./project-context.cjs')['contextForRoot'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
   isGitIgnored: typeof import('./config-loader.cjs')['isGitIgnored'];
@@ -189,6 +190,7 @@ function owners(): Owners {
   const smartEntryMod = require('./smart-entry.cjs') as typeof import('./smart-entry.cjs');
   const planningSnapshotMod = require('./planning-snapshot.cjs') as typeof import('./planning-snapshot.cjs');
   const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  const planningScopeMod = require('./planning-scope.cjs') as typeof import('./planning-scope.cjs');
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
     planningPaths: planningWorkspaceMod.planningPaths,
@@ -202,6 +204,7 @@ function owners(): Owners {
     GIT_PROBE_TIMEOUT_MS: gitInfoExcludeMod.GIT_PROBE_TIMEOUT_MS,
     buildStateJsonTracked: planningSnapshotMod.buildStateJsonTracked,
     listStagedStateJsonRemovals: planningSnapshotMod.listStagedStateJsonRemovals,
+    SCOPE: planningScopeMod.SCOPE,
     contextForRoot: projectContextMod.contextForRoot,
     loadConfig: configLoaderMod.loadConfig,
     isGitIgnored: configLoaderMod.isGitIgnored,
@@ -439,12 +442,15 @@ export function buildStateContract(cwd: string, deps?: StateContractDeps): State
  * next boundary finds that half-done state (a staged removal whose rule file holds our line and nothing
  * else new) and finishes it, whatever the tracked listing says. `--ignore-unmatch` and the rule writer
  * are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and rules into the
- * next scoped commit. A listing git cannot answer is empty here: nothing to do.
+ * next scoped commit. A staged-removal listing git cannot answer ends the call: nothing to do.
  */
 function untrackTrackedStateJson(cwd: string): void {
   const git = (args: string[]) => owners().execGit(['--literal-pathspecs', ...args], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS });
   const tracked = owners().buildStateJsonTracked(cwd, owners().GIT_PROBE_TIMEOUT_MS).value;
-  const halfDone = owners().listStagedStateJsonRemovals(cwd, owners().GIT_PROBE_TIMEOUT_MS);
+  const removals = owners().listStagedStateJsonRemovals(cwd, owners().GIT_PROBE_TIMEOUT_MS);
+  // Without the staged list there is no way to tell a half-done migration from the user's own `git rm --cached`.
+  if (removals.scope === owners().SCOPE.UNREADABLE) return;
+  const halfDone = removals.value;
   // Each copy answers for its own scope: a sibling workstream/project whose `commit_docs` is false, whose
   // `.gitignore` carries a `!` line for the file or is not a plain file, or holds edits of the user's own (staging
   // it would take them), keeps its copy tracked. A staged removal is ours only with the half-done signature: the

@@ -55,13 +55,13 @@ const fc = require('fast-check');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
-const { stubEnv } = require('./helpers/env-guard.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { loadConfig, isGitIgnored, loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
 const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
-const { buildStateJsonTracked, buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
+const { buildStateJsonTracked, listStagedStateJsonRemovals, buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 
 const { STATE_CONTRACT_VERSION, publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
@@ -1140,9 +1140,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     const other = createTempGitProject();
     t.after(() => { cleanup(tmpDir); cleanup(other); });
     const before = readExclude(other);
-    const restoreGitDir = stubEnv(t, 'GIT_DIR', path.join(other, '.git'));
+    setEnvForTest(t, { GIT_DIR: path.join(other, '.git') });
     publishStateContract(tmpDir);
-    restoreGitDir();
+    setEnvForTest(t, { GIT_DIR: undefined });
     assert.ok(isIgnored(tmpDir, '.planning/state.json'));
     assert.strictEqual(readExclude(other), before);
   });
@@ -1156,9 +1156,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), '{}'); // no config at all skips the ignore tier, as loadConfig does
       fs.appendFileSync(excludeFile(cwdIgnores ? tmpDir : other), '.planning\n');
       const before = readExclude(tmpDir);
-      const restoreGitDir = stubEnv(t, 'GIT_DIR', path.join(other, '.git'));
+      setEnvForTest(t, { GIT_DIR: path.join(other, '.git') });
       publishStateContract(tmpDir);
-      restoreGitDir();
+      setEnvForTest(t, { GIT_DIR: undefined });
       // .planning ignored in the cwd repo means commit_docs is off: its exclude stays untouched.
       if (cwdIgnores) assert.strictEqual(readExclude(tmpDir), before);
       else assert.ok(isIgnored(tmpDir, '.planning/state.json'));
@@ -1346,8 +1346,8 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     test(`commitDocsGateMatchesCommitPolicy:${name}`, (t) => {
       const tmpDir = createTempGitProject();
       t.after(() => cleanup(tmpDir));
-      stubEnv(t, 'GSD_PROJECT', shape.project);
-      stubEnv(t, 'GSD_WORKSTREAM', shape.ws);
+      setEnvForTest(t, { GSD_PROJECT: shape.project });
+      setEnvForTest(t, { GSD_WORKSTREAM: shape.ws });
       const planning = planningDirOf(tmpDir);
       if (shape.root || shape.rootRaw) put(path.join(planning, 'config.json'), shape.root, shape.rootRaw);
       if (shape.subRepo) {
@@ -1477,9 +1477,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         const tmpDir = createTempGitProject();
         const home = createTempDir('gsd-quiet-home-');
         t.after(() => { cleanup(tmpDir); cleanup(home); });
-        stubEnv(t, 'GSD_HOME', home);
-        stubEnv(t, 'GSD_PROJECT', undefined);
-        stubEnv(t, 'GSD_WORKSTREAM', shape.ws);
+        setEnvForTest(t, { GSD_HOME: home });
+        setEnvForTest(t, { GSD_PROJECT: undefined });
+        setEnvForTest(t, { GSD_WORKSTREAM: shape.ws });
         shape.build({ planning: planningDirOf(tmpDir), home, name });
         const written = [];
         t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
@@ -1563,6 +1563,13 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       }
       return tmpDir;
     }
+
+    test('aStagedRemovalListingGitCannotAnswerIsUnreadableNotEmpty', (t) => {
+      const outside = createTempDir('gsd-5505-nogit-');
+      t.after(() => cleanup(outside));
+      const listing = listStagedStateJsonRemovals(outside);
+      assert.deepStrictEqual([listing.value, listing.scope], [[], 'unreadable']);
+    });
 
     test('aSymlinkedRuleFileIsNeverWrittenThrough', (t) => {
       const tmpDir = trackedProject(t);
