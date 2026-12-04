@@ -14,7 +14,7 @@ const { writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, 
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
+const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -117,6 +117,23 @@ describe('ship:pre gate engine in-process (#5482)', () => {
       { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' },
     ] });
     assert.deepEqual(blockedAt(['01-foundation'], exitsWithNamedCode).map((b) => b.reason), [SHIP_GATE_REASON.PREDICATE_BLOCKED]);
+  });
+
+  const gateVerdict = () => {
+    const { blocked, warnings } = findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0');
+    return { blocked, warnings };
+  };
+
+  test('G8 query-kind blocking gate is prose-only: the engine skips it with a warning', (t) => {
+    withHome(t, home);
+    writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
+    assert.deepEqual(gateVerdict(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: 'open-work' }] });
+  });
+
+  test('G11 default security_enforcement + enabled broken-windows without artifacts do not block (ship.md step 6 owns them)', (t) => {
+    withHome(t, home);
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { windows_enforce: true } }));
+    assert.deepEqual(gateVerdict(), { blocked: [], warnings: [] });
   });
 
   test('G10 artifact-frontmatter-equals resolves against each phase dir', (t) => {

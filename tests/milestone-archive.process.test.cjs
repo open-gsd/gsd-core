@@ -240,15 +240,14 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(archived(), false);
   });
 
-  test('G8 query-kind blocking gate is prose-only: the engine skips it with a warning', () => {
+  // The engine verdict of G8 and G11 is asserted in tests/ship-gate-in-process.test.cjs; here only the exit code of the close.
+  test('G8 query-kind blocking gate is prose-only: the close is not refused', () => {
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: 'open-work' }] });
     assert.equal(complete().success, true);
   });
 
   test('G11 default security_enforcement + enabled broken-windows without artifacts do not refuse (ship.md step 6 owns them)', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { windows_enforce: true } }));
-    assert.deepEqual(gateResult(), { blocked: [], warnings: [] });
     assert.equal(complete().success, true);
   });
 
