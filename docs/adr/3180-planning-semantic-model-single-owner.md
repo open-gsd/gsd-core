@@ -298,7 +298,7 @@ There are **three** completion implementations, not the two the epic recorded: `
 
 **Tier-2 consequence (Decision 3).** A phase marked complete *solely* by a ticked checkbox — no passing `*-VERIFICATION.md`, plans outstanding — **stops reporting complete from `roadmap analyze`**. The break is deliberate and ships with its own breaking-change call-out, changeset fragment and docs update in Phase 4's PR.
 
-**A missing verdict is not a passing one (decided 2026-08-10, maintainer).** `isPhaseComplete` is `verification.status === 'passed'`, so an **absent** `*-VERIFICATION.md` means **not complete** — everywhere, including `workstream list` / `status` / `progress`.
+**A missing verdict is not a passing one (decided 2026-08-10, maintainer).** `isPhaseComplete` is `verification.status === 'passed'`, so an **absent** `*-VERIFICATION.md` means **not complete** — everywhere, including `workstream list` / `status` / `progress`. (Amendment 11, #6943: the one exception is `skipped`, read only under an explicit `workflow.verifier: false`.)
 
 This retires #2645's deliberate boundary, which kept `missing` / `unknown` / `stale` out of the failing set specifically so a verifier-disabled project would not report 0% forever. Recorded rather than absorbed silently, because the consequence is real: **a project that never runs the verifier now reports its phases incomplete.**
 
@@ -1375,3 +1375,52 @@ and this amendment records its limits so the reader is decided rather than impli
   Keying the check on disk status instead would repeat step 1 and let that failure through.
 
 The disk-strict rule of §7.4 is otherwise unchanged: the disk verdict stays the only completion authority.
+
+### Amendment 11 — 2026-12-04: a turned-off verifier reads `skipped`, which completes a phase (#6943)
+
+§7.4 decided that a missing verdict is not a passing one, and recorded the cost: a project that never runs
+the verifier reports its phases incomplete. #6943 found the other half of that cost. `workflow.verifier:
+false` was documented as turning the verifier off, but execute-phase dispatched it anyway, so the toggle did
+nothing; and honoring it would have left every phase of such a project incomplete forever. This amendment
+keeps §7.4's intent — an absent verdict never passes — and adds one reader-side status for the case the
+user chose explicitly.
+
+- **The status.** `VERIFICATION_STATUS.SKIPPED` (`skipped`) is reader-only, like `missing` and `stale`.
+  No report claims it and no agent writes it: it stays out of `VERIFIER_STATUSES`, so a report carrying
+  `status: skipped` is refused as out-of-set (#5118).
+- **When the owner reads it.** `readVerificationStatus` returns `skipped` only when all three hold: the
+  phase has no `*-VERIFICATION.md` at all, every plan has a summary (`scanPhasePlans().completed`), and
+  the resolved config's `verifier` is exactly `false`. A report file of any kind wins over the toggle — a
+  report without a `status` still reads `missing`, a stale one still reads `stale`. A null or non-object
+  `workflow` section is not an explicit `false` and does not disable the verifier.
+- **Why not reuse `missing` or `passed`.** `missing` is a verdict nobody produced; `skipped` is a verdict
+  the user chose not to produce. Folding it into `passed` would let every "verified" surface claim a check
+  that never ran. A distinct status lets each consumer decide, and lets the user see it.
+
+**Rulings — does `skipped` count as complete?** One predicate, `verificationCompletesPhase` (`passed` or
+`skipped`), is shared by the code consumers so they cannot drift.
+
+| Consumer | Ruling | Reason |
+|---|---|---|
+| `isPhaseComplete` (and through it `roadmap analyze`, `init.manager`, `phase_complete`, `completion_status`, STATE frontmatter, workstream progress) | complete | The user turned verification off; reporting the phase incomplete forever is the dead end §7.4 recorded. |
+| `phase.complete` | accepts | Same owner verdict as the read path (§7.4: read and write share the predicate). |
+| `verification all-summarized` (`decideAllSummarized`) | like `passed` | A re-run of execute-phase must not re-dispatch a verifier the user turned off. |
+| `uat-passed --require-verification` | no blocker | The requirement is that verification is not owed; with the verifier off it is not. |
+| init `verification_passed` | stays `false` | It names a verdict. Nothing passed; completion is carried by `phase_complete`. |
+| Workstream verification ledger | never records `skipped` | `skipped` reflects config, not a verdict; remembering it would outlive the toggle. |
+| execute-phase routing, `transition`, `autonomous` | proceeds, says so | The phase transitions like `passed`, with "Verification skipped (workflow.verifier: false)" displayed. |
+| `progress` | routes as complete | A `skipped` row precedes the non-passed Route V row and is reported as skipped. |
+| `ship` | may ship | Blocking would be a dead end with no remedy short of turning the verifier on. The PR body states that verification was skipped instead of "Verified". |
+| `complete-milestone` | verified closeout allowed | The skipped phases are listed in the MILESTONES.md entry, so the closeout never reads as fully verified. |
+| `audit-milestone` | not an "unverified phase" blocker | Listed under tech debt as "verification skipped"; a requirement its SUMMARY lists is satisfied, not orphaned. |
+| `audit` / `uat` report scanners | unaffected | They scan report files; a skipped phase has none. |
+
+**Goodhart check.** §7.4 inverted #2645's incentive: deleting a report lowers completion. That still holds
+by default. Deleting a report raises completion only with `workflow.verifier: false` set, which is itself a
+visible config choice, and every surface above says "skipped" rather than "verified".
+
+**Out of scope.** The quick and quick-batch verifier spawns, and the gates execute-phase runs before the
+verifier (security, code review, close-parent, regression), which still run with the verifier off.
+
+The disk-strict rule of §7.4 is otherwise unchanged: an absent verdict without the explicit toggle is
+`missing`, and `missing` is not complete.
