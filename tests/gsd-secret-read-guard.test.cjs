@@ -6969,6 +6969,49 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
       assertAllowed(runHook(bash(cmd)), cmd);
     });
   }
+
+  // #6408 Minor 2 of the fifth review: an echo, a printf or a group of two piped into xargs, each reading judged on its
+  // own. The generator knows which stages the guard renders (`%s`, plain echo words) and which it cannot (a conversion
+  // or escape it does not read, an expansion), and draws whole names holding no `,` or `ab`, so the names xargs reads
+  // at blanks are the operands themselves. A group reaches the join of its outputs (sequenceJoins). No sub-command is
+  // in NON_READING_COMMANDS, which the guard skips before it reads xargs's input at all.
+  test('property: a protected name an echo or printf piped into xargs names is blocked; a rendered stdin naming none is allowed', () => {
+    const fcs = require('./helpers/fast-check-setup.cjs');
+    const PROTECTED = ['.env', '.env.local', '.secrets', 'config/.env.production'];
+    const OPERANDS = fcs.array(fcs.constantFrom(...PROTECTED, 'notes', 'a.txt', 'README.md'), { minLength: 1, maxLength: 2 });
+    const PRINTF = fcs.tuple(fcs.constantFrom(["'%s\\n'", true], ["'%d\\n'", false], ["'%b\\n'", false], ["'\\x2e%s\\n'", false]), OPERANDS)
+      .map(([[format, rendered], words]) => ({ text: `printf ${format} ${words.join(' ')}`, words, rendered }));
+    const ECHO = fcs.tuple(fcs.constantFrom(['', true], ['-e ', true], ['$X ', false]), OPERANDS)
+      .map(([[lead, rendered], words]) => ({ text: `echo ${lead}${words.join(' ')}`, words, rendered }));
+    const STAGE = fcs.oneof(PRINTF, ECHO);
+    const UPSTREAM = fcs.oneof(
+      STAGE.map((stage) => ({ text: stage.text, stages: [stage] })),
+      fcs.tuple(STAGE, STAGE).map((stages) => ({ text: `{ ${stages.map((st) => st.text).join('; ')}; }`, stages })),
+    );
+    // [xargs's options and sub-command, whether it reads as files the words xargs splits at blanks, whether its
+    // delimiter is one xargs decodes].
+    const SUB = fcs.constantFrom(['cat', true, true], ["sh -c 'echo hi'", false, true], ['-I{} cat {}', false, true],
+      ['-0 cat', false, true], ['-d , cat', false, true], ['-d ab cat', false, false]);
+    const UNSEEN_CODES = ['xargs-input-unseen', 'xargs-stdin-unrendered', 'xargs-delimiter-undecodable'];
+    const named = (stage) => stage.words.some((w) => PROTECTED.includes(w));
+    fcs.assert(fcs.property(UPSTREAM, SUB, (upstream, [sub, readsBlankWords, decodable]) => {
+      const cmd = `${upstream.text} | xargs ${sub}`;
+      const r = runHook(bash(cmd));
+      const code = r.status === 2 ? JSON.parse(r.stdout).code : null;
+      // (a) A protected name among the operands of the stage written last before the pipe is blocked, whatever that
+      // stage prints and whatever the sub-command does; one any rendered stage prints is blocked where `cat` reads it.
+      if (named(upstream.stages[upstream.stages.length - 1]) || (readsBlankWords && upstream.stages.some((st) => st.rendered && named(st)))) {
+        assert.equal(r.status, 2, `${cmd}: expected block, got exit ${r.status}`);
+        return;
+      }
+      // A name only an earlier stage holds, unrendered, not split out or under a script that takes no word: either verdict.
+      if (upstream.stages.some(named)) return;
+      // (b) Every stage rendered, a delimiter xargs decodes, and no protected name: allowed.
+      if (decodable && upstream.stages.every((st) => st.rendered)) return assertAllowed(r, cmd);
+      // (c) Otherwise allowed, or blocked only as input the guard cannot see.
+      assert.ok(r.status === 0 || UNSEEN_CODES.includes(code), `${cmd}: exit ${r.status}, code ${code}`);
+    }), { seed: 6408, numRuns: 60 });
+  });
 });
 
 // ─── #6282: filling xargs's replace string is charged to the scan budget ──────────────────────────────────────────
