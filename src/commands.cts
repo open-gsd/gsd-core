@@ -577,8 +577,9 @@ function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolea
   if (!agentType) {
     error('agent-type required');
   }
+  const rootCtx = contextForRoot(cwd);
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(rootCtx);
   const profile = (config['model_profile'] as string) || 'balanced';
 
   // #6213: a hinted executor with no model_overrides entry and no catalog tier would otherwise
@@ -599,9 +600,9 @@ function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolea
     appliedFallback = fallbackAgent;
   }
 
-  const model = resolveModelInternal(cwd, resolveAs);
+  const model = resolveModelInternal(rootCtx, resolveAs);
   // The effort belongs to the hinted agent, not to the fallback role whose model it borrows.
-  const effort = resolveEffortInternal(cwd, agentType);
+  const effort = resolveEffortInternal(rootCtx, agentType);
 
   // Own-property guard: agentType is an unvalidated CLI positional, so a
   // prototype-chain value ("toString", "constructor") would otherwise return
@@ -612,7 +613,7 @@ function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolea
   // every `--pick model` / `--pick profile` / `--raw` consumer is unaffected. It
   // exists because the model id is deliberately blank under resolve_model_ids:"omit",
   // which leaves a tier-sensitive guard with nothing to read.
-  const tier = resolveTierInternal(cwd, resolveAs);
+  const tier = resolveTierInternal(rootCtx, resolveAs);
   const result = agentModels
     ? { model, profile, effort, tier }
     : { model, profile, effort, tier, unknown_agent: true };
@@ -624,7 +625,7 @@ function cmdResolveGranularity(cwd: string, phaseType: string | undefined, raw: 
     error('phase-type required');
   }
   assertValidGranularityOverride(override, error);
-  const granularity = resolveGranularityInternal(cwd, phaseType, override);
+  const granularity = resolveGranularityInternal(contextForRoot(cwd), phaseType, override);
   const result = (VALID_PHASE_TYPES).has(phaseType)
     ? { granularity, phase_type: phaseType }
     : { granularity, phase_type: phaseType, unknown_phase_type: true };
@@ -645,17 +646,18 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   if (!agentType) {
     error('agent-type required');
   }
+  const rootCtx = contextForRoot(cwd);
 
   opts = opts || {};
-  const config = loadConfig(cwd);
+  const config = loadConfig(rootCtx);
   const profile = (config['model_profile'] as string) || 'balanced';
   // #2068: resolve the model per-attempt so dynamic_routing ESCALATES the MODEL
   // (heavy tier) alongside effort. The FIRST-spawn tier now comes from
   // resolveModelInternal's own dynamic_routing step (#4505), so the absent-attempt
   // branch below reaches it too — this gate is only about escalation.
   let model = (opts.attempt !== undefined && opts.attempt !== null)
-    ? resolveModelForTier(cwd, agentType, opts.attempt)
-    : resolveModelInternal(cwd, agentType);
+    ? resolveModelForTier(rootCtx, agentType, opts.attempt)
+    : resolveModelInternal(rootCtx, agentType);
 
   // #2296: when the caller reports WHY the previous attempt failed, consult the
   // provider-escalation ladder. Only a quota/rate-limit class warrants it — a
@@ -665,7 +667,7 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   let escalation: Record<string, unknown> | undefined;
   if (opts.failureClass !== undefined) {
     const applicable = opts.failureClass === AGENT_FAILURE_CLASSES.QUOTA_EXCEEDED;
-    const resolved = resolveProviderEscalation(cwd, agentType, opts.attempt, applicable);
+    const resolved = resolveProviderEscalation(rootCtx, agentType, opts.attempt, applicable);
     if (resolved.escalated) model = resolved.to;
     escalation = { class: opts.failureClass, ...resolved };
   }
@@ -677,10 +679,10 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   if (typeof opts.fastModeOverride === 'boolean') fastModeOpts['override'] = opts.fastModeOverride;
 
   const effort = (opts.attempt !== undefined && opts.attempt !== null)
-    ? resolveEffortForTier(cwd, agentType, opts.attempt)
-    : resolveEffortInternal(cwd, agentType, effortOpts);
+    ? resolveEffortForTier(rootCtx, agentType, opts.attempt)
+    : resolveEffortInternal(rootCtx, agentType, effortOpts);
 
-  const fastMode = resolveFastModeInternal(cwd, agentType, fastModeOpts);
+  const fastMode = resolveFastModeInternal(rootCtx, agentType, fastModeOpts);
 
   const runtime = (config['runtime'] as string) || 'claude';
   // #3007: pass the resolved model so the per-model advertised-effort ceiling
@@ -928,7 +930,7 @@ function cmdEffortSync(cwd: string, raw: boolean, opts?: { dryRun?: boolean; con
   opts = opts || {};
   const dryRun = opts.dryRun !== false;
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(contextForRoot(cwd));
   const runtime = opts.runtime || (config['runtime'] as string) || 'claude';
 
   // ADR-2313 D7 (#3243) — Codex gets its own `.toml` sync path (strip a stale
@@ -2137,7 +2139,7 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   return resolveCommitDocsPolicy(
     config,
     detectPhaseNumberFromFiles(files),
-    () => isGitIgnored(ctx.projectRoot, '.planning'),
+    () => isGitIgnored(ctx, '.planning'),
   );
 }
 
@@ -2160,7 +2162,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     sanitizedMessage = sanitizeForPrompt(sanitizedMessage);
   }
 
-  const config = loadConfig(planningCwd);
+  const config = loadConfig(ctx);
 
   // Check commit_docs config — #3587: resolved through the tier 1
   // (phase_commit_docs.<phase-id>) → tier 2 (commit_docs) → tier 3 (.gitignore)
@@ -3014,7 +3016,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     error('commit message required');
   }
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const subRepos = config['sub_repos'] as string[] | undefined;
 
   if (!subRepos || subRepos.length === 0) {
@@ -3554,7 +3556,7 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
   const milestone = getMilestoneInfo(rootCtx).value;
   const phaseIdConvention = resolvePhaseIdConvention(cwd);
   const milestoneDisplay = phaseIdConvention === 'bracket'
-    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(cwd).project_code)
+    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(rootCtx).project_code)
     : null;
   const milestoneVersion = milestoneDisplay ?? milestone?.version ?? null;
 
@@ -4030,7 +4032,7 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   const milestone = getMilestoneInfo(ctx).value;
   const phaseIdConvention = resolvePhaseIdConvention(cwd);
   const milestoneDisplay = phaseIdConvention === 'bracket'
-    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(cwd).project_code)
+    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(ctx).project_code)
     : null;
   const milestoneVersion = milestoneDisplay ?? milestone?.version ?? null;
 
@@ -4320,7 +4322,7 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdCheckCommit');
   // ADR-4908 §3: the staged-files probe runs git in worktreeRoot; config and the ignore check read the project.
   const cwd = ctx.worktreeRoot;
-  const config = loadConfig(ctx.projectRoot);
+  const config = loadConfig(ctx);
 
   // #5548: execGit scrubs the repo-location vars, but inside the pre-commit hook git sets them
   // (GIT_DIR/GIT_WORK_TREE of an explicit --git-dir commit, GIT_INDEX_FILE of a `-a` / `<path>`
@@ -4336,7 +4338,7 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
       const policy = resolveCommitDocsPolicy(
         config,
         detectPhaseNumberFromFiles(planningFiles),
-        () => isGitIgnored(ctx.projectRoot, '.planning', hookEnv),
+        () => isGitIgnored(ctx, '.planning', hookEnv),
       );
       if (!policy.resolved) {
         error(
