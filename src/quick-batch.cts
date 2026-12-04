@@ -43,7 +43,7 @@ import {
 import type { Result } from './write-set.cjs';
 import { collectSections } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { posixNormalize, platformWriteSync } from './shell-command-projection.cjs';
+import { posixNormalize, platformWriteSync, platformReadBytesSync } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -703,27 +703,40 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
 }
 
 /**
+ * #6389: a failed read of a batch manifest. `code` is the errno the read failed with (`ENXIO` for a FIFO or device,
+ * `EISDIR` for a directory, `ENOENT` for an absent file) and `path` the manifest's path, so a caller can branch on the
+ * failure without parsing `reason`, which is for people.
+ */
+type BatchManifestReadFailure = { ok: false; reason: string; code: string; path: string };
+
+function batchManifestReadFailure(reason: string, err: unknown, manifestPath: string): BatchManifestReadFailure {
+  return { ok: false, reason, code: String((err as NodeJS.ErrnoException).code ?? 'EIO'), path: manifestPath };
+}
+
+/**
  * Load and schema-validate `BATCH.json` for `batchId`. Fails closed —
  * never guesses partial state — on: missing file, corrupt/truncated JSON,
  * a schema violation, an out-of-batch dependency reference, a dependency
  * cycle, or an item referencing a worktree path absent from disk.
  */
-function loadBatch(cwd: string, batchId: string): Result<QuickBatchManifest> {
+function loadBatch(cwd: string, batchId: string): Result<QuickBatchManifest> | BatchManifestReadFailure {
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
     return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
   }
   const manifestPath = batchManifestPath(cwd, batchId);
   let raw: string;
   try {
-    raw = fs.readFileSync(manifestPath, 'utf-8');
+    // Non-blocking (#6389): a FIFO or device here is refused instead of blocking the caller; absent reads as ENOENT.
+    const bytes = platformReadBytesSync(manifestPath);
+    if (bytes === null) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    raw = bytes.toString('utf-8');
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
-    return {
-      ok: false,
-      reason: e.code === 'ENOENT'
+    return batchManifestReadFailure(
+      e.code === 'ENOENT'
         ? `no BATCH.json found for batch ${batchId}`
         : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
-    };
+      e, manifestPath);
   }
   const parsed = safeJsonParse(raw, { maxLength: 1048576 });
   if (!parsed.ok) {
@@ -796,6 +809,13 @@ function completeQuickItem(
       const item = manifest.items.find((it) => it.quick_id === quickId);
       if (!item) return { ok: false, reason: `batch ${batchId} has no item ${quickId}` };
 
+      // #6389: an item already marked complete is a no-op, checked BEFORE looking for its row:
+      // `state prune --keep-recent-quick` can have moved that row to STATE-ARCHIVE.md, and
+      // re-appending it would put a pruned row back.
+      if (item.status === 'complete') {
+        return { ok: true, value: { appended: false, manifest, warnings: [] } };
+      }
+
       const statePath = planningPaths(cwd).state;
       const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
 
@@ -815,11 +835,9 @@ function completeQuickItem(
         warnings = appendResult.value.warnings;
       }
 
-      if (item.status !== 'complete') {
-        item.status = 'complete';
-        item.commit = fields.commit;
-        platformWriteSync(batchManifestPath(cwd, batchId), JSON.stringify(manifest, null, 2) + '\n');
-      }
+      item.status = 'complete';
+      item.commit = fields.commit;
+      platformWriteSync(batchManifestPath(cwd, batchId), JSON.stringify(manifest, null, 2) + '\n');
 
       return { ok: true, value: { appended, manifest, warnings } };
     }, clock);
@@ -1062,7 +1080,78 @@ function resumeBatch(
   }
 }
 
+// ─── Unfinished items (#6389) ─────────────────────────────────────────────────
+
+/** One batch item that is not `complete`. */
+interface UnfinishedBatchItem {
+  batchId: string;
+  quickId: string;
+  status: string;
+}
+
+/**
+ * Every item of every batch under `<planning dir>/quick-batches/` (the directory `createBatch` writes, workstream-
+ * and project-aware through `planningDir`) whose status is not `complete`, in directory-name order. Used by
+ * `state prune --keep-recent-quick` (#6389), which refuses while any is unfinished: `resumeBatch` reads "the item
+ * is not complete but its row exists" as a crash after the row write, so a pruned row would make it run again.
+ *
+ * Fails closed: a manifest that cannot be read (other than an absent `BATCH.json`, which is not a batch; a FIFO,
+ * device or directory there, or a link to one, counts as unreadable and is never opened for a blocking read), is not
+ * JSON, has no `items` array, or has an item without a string `status` makes the whole answer `{ok:false}`, since
+ * it cannot be shown to be finished. An absent `quick-batches` directory means no batch. Deliberately lighter than
+ * `loadBatch` (no worktree or DAG checks): only the statuses matter here.
+ */
+function findUnfinishedBatchItems(cwd: string): Result<UnfinishedBatchItem[]> | BatchManifestReadFailure {
+  const batchesDir = path.join(planningDir(cwd), 'quick-batches');
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(batchesDir).sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { ok: true, value: [] };
+    return { ok: false, reason: `unable to read ${batchesDir}: ${(err as Error).message}` };
+  }
+  const unfinished: UnfinishedBatchItem[] = [];
+  for (const name of entries) {
+    const entryPath = path.join(batchesDir, name);
+    let isDir: boolean;
+    try {
+      isDir = fs.statSync(entryPath).isDirectory();
+    } catch (err) {
+      return { ok: false, reason: `unable to read ${entryPath}: ${(err as Error).message}` };
+    }
+    if (!isDir) continue;
+    const manifestPath = path.join(entryPath, 'BATCH.json');
+    let raw: string;
+    try {
+      // Non-blocking: a FIFO or device (or a link to one) is refused as unreadable instead of blocking the prune. A
+      // link to a regular file is read through, as loadBatch reads it, so a batch resumeBatch would see is seen here.
+      const bytes = platformReadBytesSync(manifestPath);
+      if (bytes === null) continue;
+      raw = bytes.toString('utf-8');
+    } catch (err) {
+      return batchManifestReadFailure(`unable to read ${manifestPath}: ${(err as Error).message}`, err, manifestPath);
+    }
+    const parsed = safeJsonParse(raw, { maxLength: 1048576, label: 'BATCH.json' });
+    const obj = parsed.ok ? parsed.value : null;
+    if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray((obj as Record<string, unknown>).items)) {
+      return { ok: false, reason: `${manifestPath} is not a readable batch manifest` };
+    }
+    const batchId = typeof (obj as Record<string, unknown>).batch_id === 'string' ? (obj as Record<string, string>).batch_id : name;
+    for (const it of (obj as { items: unknown[] }).items) {
+      const item = it as Record<string, unknown> | null;
+      if (item === null || typeof item !== 'object' || typeof item.status !== 'string') {
+        return { ok: false, reason: `${manifestPath} has an item without a status` };
+      }
+      if (item.status !== 'complete') {
+        unfinished.push({ batchId, quickId: typeof item.quick_id === 'string' ? item.quick_id : '?', status: item.status });
+      }
+    }
+  }
+  return { ok: true, value: unfinished };
+}
+
 export = {
+  findUnfinishedBatchItems,
   parseTaskList,
   parseTaskListFromFile,
   allocateQuickIds,

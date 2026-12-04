@@ -765,32 +765,158 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     assert.match(diagnostics[0].message, new RegExp(`\\b${STATE_MD_LINE_TARGET}\\b`));
     assert.equal(diagnostics[0].remedy.action, REMEDY_ACTION.ADVISE);
     assert.equal(diagnostics[0].remedy.risk, REMEDY_RISK.NONE);
-    assert.match(diagnostics[0].remedy.args.command, /state prune/);
-    assert.match(diagnostics[0].remedy.args.command, /milestone archive-quick <version>/);
     // The remedy must not promise more than the tools do (#5830 review):
-    // state prune never touches Quick Tasks; archive-quick resets the table
-    // whenever ANY directory exists under .planning/quick/ (rows linking to it
-    // or not), and its reset drops EVERY data row (resetQuickTaskRows never
-    // reads the Directory cell), so directory-less /gsd-fast rows must be
-    // copied out before it runs (#5882 review). The behavior these sentences
-    // describe is pinned in tests/milestone-archive.test.cjs
-    // (quickArchiveResetDependsOnDirectoriesNotRows).
-    const remedy = diagnostics[0].remedy.args.command;
-    assert.match(remedy, /does not touch the Quick Tasks table/);
-    assert.ok(
-      remedy.includes(
-        'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a row links to it, ' +
-        'and it deletes every row, including rows without a task directory (logged by /gsd-fast), ' +
-        'so copy them out (or trim them) before running archive-quick.',
-      ),
-      'remedy states the directory-on-disk trigger and that directory-less rows are deleted',
-    );
-    assert.ok(
-      remedy.includes('When .planning/quick/ holds no directory, archive-quick leaves the table alone'),
-      'remedy states the no-op case in terms of directories on disk',
-    );
-    assert.doesNotMatch(remedy, /have no archive command/);
-    assert.doesNotMatch(remedy, /no row has a task directory/);
+    // state prune touches the Quick Tasks table only with --keep-recent-quick
+    // (#6389), which moves rows to STATE-ARCHIVE.md; archive-quick resets the
+    // table whenever ANY directory exists under .planning/quick/ (rows linking
+    // to it or not), and its reset drops EVERY data row (resetQuickTaskRows
+    // never reads the Directory cell), so directory-less /gsd-fast rows must
+    // be archived (state prune --keep-recent-quick 0) or copied out before it
+    // runs (#5882 review). The behavior these sentences describe is pinned in
+    // tests/milestone-archive.test.cjs (quickArchiveResetDependsOnDirectoriesNotRows)
+    // and tests/state-prune.test.cjs (#6389).
+    // #6389: the remedy is rendered from a typed IR; the claims are asserted
+    // on the emitted text below, as literals. The IR is exported, so its
+    // shape is pinned here too: changing it is a deliberate test edit.
+    const { W031_REMEDY } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    assert.deepEqual(W031_REMEDY, {
+      prune: {
+        command: 'gsd-tools state prune',
+        phaseSections: ['Decisions', 'Recently Completed'],
+        quickOption: '--keep-recent-quick N',
+        quickArchive: 'STATE-ARCHIVE.md',
+        quickRowsWithoutDirectory: 'archived',
+      },
+      archiveQuick: {
+        command: 'gsd-tools milestone archive-quick <version>',
+        moves: '.planning/quick/*',
+        resetTrigger: 'any_quick_directory',
+        resetScope: 'all_rows',
+        runFirst: 'gsd-tools state prune --keep-recent-quick 0',
+        withoutDirectories: 'table_untouched',
+      },
+    });
+    assert.ok(Object.isFrozen(W031_REMEDY) && Object.isFrozen(W031_REMEDY.prune) && Object.isFrozen(W031_REMEDY.archiveQuick));
+    // The facts that matter, as literals typed here rather than read from the IR or the renderer.
+    const remedyText = diagnostics[0].remedy.args.command.replace(/`/g, '');
+    for (const fact of [
+      'gsd-tools state prune to archive old Decisions and Recently Completed entries',
+      '--keep-recent-quick N',
+      'STATE-ARCHIVE.md',
+      'rows without a task directory included',
+      'gsd-tools milestone archive-quick <version> instead moves every directory under .planning/quick/',
+      'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a table row links to it',
+      'it deletes every row',
+      'run gsd-tools state prune --keep-recent-quick 0 (or copy the rows out) before running archive-quick',
+      'When .planning/quick/ holds no directory, archive-quick leaves the table alone',
+    ]) {
+      assert.ok(remedyText.includes(fact), `W031 remedy must state: ${fact}\n--- remedy:\n${remedyText}`);
+    }
+  });
+
+  // #6389 review: the renderer reads every field of its IR, so a field cannot change while the emitted text stays
+  // the same. Each leaf is replaced in turn by a value no table knows; the render must then throw or differ.
+  test('W031 remedy: every IR field reaches the rendered text', () => {
+    const { W031_REMEDY, W031RemedyError, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const base = renderW031Remedy(W031_REMEDY);
+    const leaves = [];
+    for (const [group, fields] of Object.entries(W031_REMEDY)) {
+      for (const field of Object.keys(fields)) leaves.push([group, field]);
+    }
+    assert.equal(leaves.length, 11, 'every IR leaf is listed');
+    for (const [group, field] of leaves) {
+      const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+      clone[group][field] = Array.isArray(clone[group][field]) ? ['Sentinel Section'] : 'sentinel_value';
+      let changed;
+      try {
+        changed = renderW031Remedy(clone) !== base;
+      } catch (err) {
+        // Only the renderer's own refusal of this leaf counts; any other error fails the test.
+        if (!(err instanceof W031RemedyError) || err.field !== `${group}.${field}`) throw err;
+        changed = true;
+      }
+      assert.ok(changed, `${group}.${field} does not reach the rendered W031 remedy`);
+    }
+  });
+
+  // #6389 review: an enumerated IR value with no phrase is a typed error, never a silent default: a non-string value,
+  // and a key every object inherits (`toString`), are both refused. So is a `moves` that does not name a directory's
+  // children. The error is a TypeError subclass carrying the reason, the field and the value it held.
+  test('W031 remedy: an enumerated field with no phrase, or a moves without /*, is refused with a typed error', () => {
+    const { W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy } =
+      require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    assert.deepEqual(Object.keys(W031_REMEDY_ERROR).sort(), ['MOVES_NOT_CHILDREN', 'NO_PHRASE', 'WRONG_TYPE']);
+    assert.ok(Object.isFrozen(W031_REMEDY_ERROR));
+    const refusedAs = (kind, field, value) => (err) =>
+      err instanceof W031RemedyError && err instanceof TypeError && err.name === 'W031RemedyError'
+      && err.kind === kind && err.field === field && Object.is(err.value, value);
+    const enumerated = [
+      ['prune', 'quickRowsWithoutDirectory'],
+      ['archiveQuick', 'resetTrigger'],
+      ['archiveQuick', 'resetScope'],
+      ['archiveQuick', 'withoutDirectories'],
+    ];
+    for (const [group, field] of enumerated) {
+      const valid = W031_REMEDY[group][field];
+      for (const bad of [{ toString: () => valid }, 7, 7n, null, 'toString', 'hasOwnProperty', '__proto__']) {
+        const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+        clone[group][field] = bad;
+        assert.throws(() => renderW031Remedy(clone), refusedAs(W031_REMEDY_ERROR.NO_PHRASE, `${group}.${field}`, bad),
+          `${group}.${field} = ${typeof bad === 'string' ? bad : typeof bad} must be refused`);
+      }
+    }
+    for (const moves of ['.planning/quick/', '.planning/quick', '.planning/quick/**x']) {
+      const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+      clone.archiveQuick.moves = moves;
+      assert.throws(() => renderW031Remedy(clone), refusedAs(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', moves),
+        `archiveQuick.moves = ${moves} must be refused`);
+    }
+  });
+
+  // #6389 review: a text field that is not a string, or a phaseSections that is not an array of strings, is the same
+  // typed error (wrong_type), never a TypeError from `endsWith` or `join`. A BigInt or a cycle, which JSON.stringify
+  // cannot show, still gives the typed error rather than a throw from inside its constructor.
+  test('W031 remedy: a text field that is not a string, or a phaseSections that is not an array of strings, is refused with a typed error', () => {
+    const { W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy } =
+      require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const refusedAs = (field, value) => (err) =>
+      err instanceof W031RemedyError && err instanceof TypeError && err.name === 'W031RemedyError'
+      && err.kind === W031_REMEDY_ERROR.WRONG_TYPE && err.field === field && Object.is(err.value, value);
+    const cycle = {};
+    cycle.self = cycle;
+    const texts = [
+      ['prune', 'command'], ['prune', 'quickOption'], ['prune', 'quickArchive'],
+      ['archiveQuick', 'command'], ['archiveQuick', 'moves'], ['archiveQuick', 'runFirst'],
+    ];
+    for (const [group, field] of texts) {
+      for (const bad of [7, 7n, null, cycle, ['.planning/quick/*']]) {
+        const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+        clone[group][field] = bad;
+        assert.throws(() => renderW031Remedy(clone), refusedAs(`${group}.${field}`, bad),
+          `${group}.${field} = ${typeof bad} must be refused`);
+      }
+    }
+    for (const bad of ['Decisions', 7, 7n, null, cycle, [7], ['Decisions', 7n]]) {
+      const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+      clone.prune.phaseSections = bad;
+      assert.throws(() => renderW031Remedy(clone), refusedAs('prune.phaseSections', bad),
+        `prune.phaseSections = ${typeof bad === 'string' ? bad : typeof bad} must be refused`);
+    }
+  });
+
+  // #6389 review: the docs/COMMANDS.md W031 paragraph states the same facts as the remedy the rule emits.
+  test('W031 parity: docs/COMMANDS.md states every fact of the emitted remedy', () => {
+    const { W031_REMEDY, w031RemedyFacts } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const docs = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'COMMANDS.md'), 'utf8');
+    const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
+    const paragraphs = splitLines(docs).filter((line) => line.startsWith('**STATE.md far over its line target (`W031`).**'));
+    assert.equal(paragraphs.length, 1, 'docs/COMMANDS.md has exactly one W031 paragraph');
+    const docText = paragraphs[0].replace(/`/g, '');
+    const facts = Object.entries(w031RemedyFacts(W031_REMEDY));
+    assert.equal(facts.length, 11, 'one fact per IR leaf');
+    for (const [key, fact] of facts) {
+      assert.ok(docText.includes(fact), `docs/COMMANDS.md W031 paragraph lacks the ${key} fact: ${fact}`);
+    }
   });
 
   test('W031 counts CRLF lines the same as LF lines', (t) => {
