@@ -295,7 +295,7 @@ ARCHIVE=$(gsd_run query milestone.complete "v[X.Y]" --name "[Milestone Name]" --
 `--confirm` is required (#3726): the archive is irreversible (ROADMAP/REQUIREMENTS archived, phase
 directories MOVED, STATE.md rewritten), so `milestone complete` refuses to mutate without it. This
 workflow has already gathered the user's explicit intent by this step, so passing the flag here is
-correct; `--dry-run` previews the exact move list without mutating if a preview is ever needed first.
+correct; `--dry-run` previews the exact move list and archives nothing (it runs the blocking `ship:pre` gates, see the preflight above) if a preview is ever needed first.
 
 The CLI handles:
 - Creating `.planning/milestones/` directory

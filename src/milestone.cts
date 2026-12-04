@@ -580,7 +580,7 @@ function milestoneWindow(cwd: string, roadmap: string, version: string): string 
  * generic arm uses, incl. project-root confinement). Returns every block; gate
  * output is untrusted, so callers render it via formatDiagnosticToken.
  */
-function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
+function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string, now: () => number = Date.now): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
   const cwd = ctx.projectRoot;
   /* eslint-disable @typescript-eslint/no-require-imports -- #5482 lazy: loop-resolver pulls in the capability registry */
   const { resolveActiveHooksForPoint } = require('./loop-resolver.cjs') as typeof import('./loop-resolver.cjs');
@@ -616,7 +616,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   }
   // No phase directory: the loop below never runs, so say so instead of reading as a clean preview.
   if (gates.length > 0 && phaseDirs.length === 0) warnings.push({ kind: 'no_phase_dirs' });
-  const deadline = Date.now() + SHIP_GATE_RUN_BUDGET_MS;
+  const deadline = now() + SHIP_GATE_RUN_BUDGET_MS;
   for (const hook of gates) {
     const predicate = (hook.check as { predicate?: unknown } | undefined)?.predicate;
     if (predicate === undefined) {
@@ -632,7 +632,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase, reason: 'unevaluable', gate_message: detail, details: null });
         else warnings.push({ kind: 'skipped_phase', cap_id: hook.capId, phase, detail });
       };
-      if (Date.now() > deadline) {
+      if (now() > deadline) {
         failGate(`the ${SHIP_GATE_RUN_BUDGET_MS / 1000} s budget for all gate runs of this close was used up before this phase`);
         continue;
       }
@@ -1059,7 +1059,6 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // #5482: re-check blocking ship:pre predicate gates before the first write;
   // --force never bypasses (#3726 AC4), --dry-run previews instead of refusing.
   const { blocked: gateBlocks, warnings: gateWarnings } = findBlockingShipGates(ctx, phasesDir, milestonePhaseDirs, milestonePhaseScope, version);
-  for (const w of gateWarnings) process.stderr.write(renderShipGateWarning(w));
   if (gateBlocks.length > 0 && !options.dryRun) {
     const list = gateBlocks
       .map((b) => `${formatDiagnosticToken(b.cap_id)} (phase ${formatDiagnosticToken(b.phase)}): ${formatDiagnosticToken(b.gate_message)}`)
@@ -1070,6 +1069,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       { blocked: gateBlocks },
     );
   }
+  // After the refusal: under --json-errors a refused close prints exactly one JSON line (ADR-2619).
+  for (const w of gateWarnings) process.stderr.write(renderShipGateWarning(w));
 
   // #2118: --dry-run preview — compute what WOULD happen without archiving. #5482: it still runs the blocking ship:pre gate commands above.
   // The stats above are read-only; all mutations start at the archive section below.
@@ -2105,6 +2106,8 @@ export = {
   cmdRequirementsReadyIds,
   cmdRequirementsRevertPhase,
   cmdMilestoneComplete,
+  findBlockingShipGates,
+  SHIP_GATE_RUN_BUDGET_MS,
   cmdPhasesClear,
   cmdQuickArchive,
   buildQuickArchiveIndex,
