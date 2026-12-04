@@ -7,7 +7,7 @@ Run the block in the same shell as the preconditions block: it uses their variab
 # pr_merged TIP — TIP is in $TARGET: an ancestor, or $TARGET holds TIP's content for each path TIP changed
 # since their fork (squash/rebase), or gh reports $PR_BRANCH merged into it with head TIP.
 pr_merged() {
-  local _sha _fork _g _n _l _p _eq
+  local _sha _fork _g _n _p _eq
   LK_OK=1 _lkv _sha git rev-parse -q --verify "$1" 2>/dev/null || return 1
   LK_OK=1 _lk git merge-base --is-ancestor "$_sha" "$TARGET_SHA" 2>/dev/null && return 0
   LK_OK=1 _lkv _fork git merge-base "$_sha" "$TARGET_SHA" 2>/dev/null
@@ -16,13 +16,14 @@ pr_merged() {
     if [ -n "$_n" ]; then
       # A path list cut short by a failure or timeout proves nothing, so it is read to a file and its status checked first.
       _l=$(mktemp) || { LOOKUP_FAILED=1; return 1; }
+      trap 'rm -f "$_l"' EXIT INT TERM # $_l is global so the trap still sees it
       if _lk git -c diff.relative=false diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
         # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
         _eq=1
         while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
-        [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
+        [ -z "$_eq" ] || { rm -f "$_l"; trap - EXIT INT TERM; return 0; }
       fi
-      rm -f "$_l"
+      rm -f "$_l"; trap - EXIT INT TERM
     fi
   fi
   # Last proof: gh, only as an executable (a function or alias cannot be bounded); no gh: not merged. A failed gh call is a failed lookup.

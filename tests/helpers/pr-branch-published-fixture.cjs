@@ -125,8 +125,9 @@ function mergePr(dir, target = 'main') {
 }
 
 // The shipped pr_merged (and its _to helper), for calling it directly.
+const lookupHelperLines = () => extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_to() {', '_lkset() {', '_lk() {', '_lkv() {']);
 const prMergedFns = () => {
-  const fns = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['_to() {', '_lk() {', '_lkv() {']);
+  const fns = lookupHelperLines();
   return [...fns, extractFunction(readPublishedStateText(), 'pr_merged() {', 'pr_merged')].join('\n');
 };
 
@@ -264,6 +265,7 @@ module.exports = {
   mergePr,
   probePrMerged,
   printedCmd,
+  lookupHelperLines,
   markerOf,
   pendingOf,
   builtOf,
