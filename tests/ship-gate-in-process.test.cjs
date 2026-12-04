@@ -52,6 +52,21 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     );
   });
 
+  test('G19h a running gate is bounded by the time left of the aggregate budget, whatever its own timeout', (t) => {
+    withHome(t, home);
+    const LEFT_MS = 1000;
+    const seenFor = (timeout) => {
+      writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0', ...(timeout === undefined ? {} : { timeout }) }, onError: 'halt' });
+      const seen = [];
+      let reads = 0;
+      const clock = () => (reads++ === 0 ? 0 : SHIP_GATE_RUN_BUDGET_MS - LEFT_MS);
+      const deps = stubDeps((opts) => { seen.push(opts.timeoutMs); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; });
+      findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', clock, deps);
+      return seen;
+    };
+    assert.deepEqual([600, undefined].map(seenFor), [[LEFT_MS], [LEFT_MS]]);
+  });
+
   test('G19g a gate that times out blocks the close whatever its onError (skip included)', (t) => {
     withHome(t, home);
     writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0' }, onError: 'skip' });

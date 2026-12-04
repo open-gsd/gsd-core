@@ -39,6 +39,8 @@ const { publishStateContract } = stateContract;
 import phaseIdMod = require('./phase-id.cjs');
 const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE_HEADING_BASELINE, extractPhaseToken } = phaseIdMod;
 import { escapeRegex } from './pattern.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- gate-predicate-evaluator.cjs is an export= CommonJS module
+import gatePredicateEvaluator = require('./gate-predicate-evaluator.cjs');
 import {
   loadReleaseMapFile,
   renderReleaseMapMarkdown,
@@ -566,10 +568,17 @@ function renderShipGateWarning(w: ShipGateWarning): string {
 // Matching by id is safe: both are first-party ids, and the loader refuses an overlay that reuses one (capability-lifecycle isFirstPartyCapabilityId).
 const SHIP_MD_OWNED_GATE_CAPS: ReadonlySet<string> = new Set(['security', 'broken-windows']);
 
-// Aggregate wall-clock budget for every gate and phase of one close; a gate still waiting after it is unevaluable.
-// Evidence: the worst close in tests/milestone-archive.process.test.cjs (2 gates, 2 phases) took 0.27 s on linux, so 300 s is over 1000x that
-// and holds 10 gates that each use the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS. No win32 or darwin timing exists: the process seam logged no spawn of 2 s or more there.
+// Aggregate wall-clock budget for all gate runs (one per gate and phase) of one close; a run that starts after it is unevaluable,
+// and a command that starts before it is cut to the time left. 300 s holds 10 runs at the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS.
 const SHIP_GATE_RUN_BUDGET_MS = 300_000;
+
+// Cut a command-exit-zero predicate's timeout (default or declared, seconds) to the time left; other kinds pass through.
+function commandTimeoutSeconds(predicate: unknown, leftMs: number): unknown {
+  const p = predicate as { kind?: unknown; timeout?: unknown } | null;
+  if (p === null || typeof p !== 'object' || p.kind !== 'command-exit-zero') return predicate;
+  const own = typeof p.timeout === 'number' ? p.timeout : gatePredicateEvaluator.COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS / 1000;
+  return { ...p, timeout: Math.min(own, Math.max(leftMs, 1) / 1000) };
+}
 
 // One window per version, shared by the unstarted-phase guard and the gate token map (ADR-3180 Decision 4(c)).
 function milestoneWindow(cwd: string, roadmap: string, version: string): string {
@@ -646,9 +655,11 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         failGate(`phase token "${phase}" starts with "--" and cannot be passed as a flag value`);
         continue;
       }
+      // A running command gets at most the time left, so one slow gate cannot overrun the budget.
+      const gatePredicate = commandTimeoutSeconds(predicate, deadline - now());
       const result = evaluateCheckPredicate({
         projectDir: cwd,
-        args: ['--predicate', JSON.stringify(predicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
+        args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
       }, deps);
       if (isGateUsageFailure(result)) {
         failGate(result.failure.message);
