@@ -27,6 +27,7 @@ import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { contextForRoot } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -746,7 +747,7 @@ function cmdWriteProfile(cwd: string, options: CmdWriteProfileOptions, raw: bool
     // dir and never found it. Mirrors cmdGenerateDevPreferences' runtime resolution.
     let effectiveRuntime = 'claude';
     try {
-      const config = loadConfig(cwd);
+      const config = loadConfig(contextForRoot(cwd));
       effectiveRuntime = resolveRuntimeNameFromCandidates(
         process.env['GSD_RUNTIME'],
         config['runtime'],
@@ -924,7 +925,7 @@ function cmdGenerateDevPreferences(cwd: string, options: CmdGenerateDevPreferenc
   if (!outputPath) {
     let effectiveRuntime = 'claude';
     try {
-      const config = loadConfig(cwd);
+      const config = loadConfig(contextForRoot(cwd));
       effectiveRuntime = resolveRuntimeNameFromCandidates(
         process.env['GSD_RUNTIME'],
         config['runtime'],
@@ -1048,7 +1049,7 @@ function cmdGenerateClaudeProfile(cwd: string, options: CmdGenerateClaudeProfile
   //   write to CLAUDE.md even if a prior Claude setup left claude_md_path).
   let config: Record<string, unknown> = {};
   try {
-    config = loadConfig(cwd);
+    config = loadConfig(contextForRoot(cwd));
   } catch { /* use defaults */ }
   const effectiveRuntime = resolveRuntimeNameFromCandidates(
     process.env['GSD_RUNTIME'],
@@ -1160,7 +1161,7 @@ function cmdGenerateClaudeMd(cwd: string, options: CmdGenerateClaudeMdOptions, r
   // config value or `--output` still wins.
   let configClaudeMdPath = '.claude/CLAUDE.md';
   try {
-    const config = loadConfig(cwd);
+    const config = loadConfig(contextForRoot(cwd));
     if (config['claude_md_path']) configClaudeMdPath = config['claude_md_path'] as string;
     if (config['claude_md_assembly']) assemblyConfig = config['claude_md_assembly'] as Record<string, unknown>;
     // #1529: When no explicit --output is provided, derive the instruction

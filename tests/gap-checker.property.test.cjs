@@ -1021,7 +1021,7 @@ describe('#4014 matrix row 15: unreadable-vs-empty identity is consistent across
         `gap-checker surface: got phase_dir_scope=${gapResult.phase_dir_scope}`);
 
       // Surface 2: roadmap analyze.
-      const analyzeOutput = captureFd1(() => roadmapLib.cmdRoadmapAnalyze(tmpDir, false));
+      const analyzeOutput = captureFd1(() => roadmapLib.cmdRoadmapAnalyze(stubProjectContext(tmpDir), false));
       const phase3 = analyzeOutput.phases.find((p) => p.number === '3');
       assert.ok(phase3, `phase 3 must appear in analyze output; got: ${JSON.stringify(analyzeOutput.phases)}`);
       assert.strictEqual(phase3.context_scope, 'unreadable',
