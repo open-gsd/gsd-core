@@ -61,6 +61,7 @@ import type { AnalyzedFile, Candidate, Evaluation, Proposal } from './complexity
 import type * as GitBaseBranchModule from './git-base-branch.cjs';
 import type * as BrokenWindowsModule from './broken-windows.cjs';
 import type { Ledger, WindowEntry } from './broken-windows.cjs';
+import { contextForRoot } from './project-context.cjs';
 
 const { output } = io;
 const { makeInvalidArgs } = commandRoutingHub;
@@ -214,7 +215,8 @@ interface ResolvedPhase {
  * REFACTOR_GIT_UNAVAILABLE, for this case.
  */
 function resolvePhaseDirForArg(cwd: string, phaseArg: string): ResolvedPhase | null {
-  const search = findPhaseInternal(cwd, phaseArg, undefined, phaseDirectoryOptions(cwd));
+  const rootCtx = contextForRoot(cwd);
+  const search = findPhaseInternal(rootCtx, phaseArg, undefined, phaseDirectoryOptions(rootCtx));
   if (!search || search.found !== true) return null;
   return { phaseDir: search.directory, padded: search.phase_number };
 }
@@ -302,7 +304,7 @@ function writeTextAtomic(filePath: string, content: string): void {
 function readEvalConfig(cwd: string): { threshold: unknown; jumpDelta: unknown; strict: boolean; windowsEnforce: boolean } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const registry = require('./capability-registry.cjs') as Record<string, unknown>;
-  const config = loadConfig(cwd);
+  const config = loadConfig(contextForRoot(cwd));
   const threshold = resolveConfigKey('refactor.complexity_threshold', { config, cwd, registry }).value;
   const jumpDelta = resolveConfigKey('refactor.complexity_jump_delta', { config, cwd, registry }).value;
   const strict = resolveConfigKey('refactor.trigger_strict', { config, cwd, registry }).value;

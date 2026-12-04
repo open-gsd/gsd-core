@@ -160,6 +160,7 @@ const { rebuildStateTransaction } = stateTransitionMod;
 import { realClock } from './clock.cjs';
 import { platformReadSync as safeReadFile, platformWriteSync } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
+import { contextForRoot } from './project-context.cjs';
 
 // ─── Evaluator ──────────────────────────────────────────────────────────────
 
@@ -369,7 +370,7 @@ function runRepairAction(
 
     case REMEDY_ACTION.REGENERATE_STATE: {
       const extraDetails: { action: string; success: boolean; path?: string }[] = [];
-      const milestone = getMilestoneInfo(cwd).value;
+      const milestone = getMilestoneInfo(contextForRoot(cwd)).value;
       const projectRef = path
         .relative(cwd, path.join(rootBase, 'PROJECT.md'))
         .split(path.sep)
@@ -404,7 +405,7 @@ function runRepairAction(
       }
       writeStateMd(statePath, stateContent, rebuildStateTransaction({
         snapshot: extractFrontmatter(priorState, statePath),
-      }), cwd);
+      }), contextForRoot(cwd));
       return { success: true, path: 'STATE.md', extraDetails };
     }
 
@@ -547,7 +548,7 @@ function applyRepairs(
   let abortMessage: string | null = null;
   if (regenerateRequested) {
     try {
-      assertVerificationReportsReadable('', cwd);
+      assertVerificationReportsReadable('', contextForRoot(cwd));
     } catch (err) {
       abortMessage = err instanceof Error ? err.message : String(err);
     }
