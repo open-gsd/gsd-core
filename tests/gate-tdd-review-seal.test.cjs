@@ -15,7 +15,7 @@ const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs'
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
-const { commitReachability, commitIsGone } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
+const { commitReachability, commitIsGone, planDigest } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { commitHistoryComplete } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 
 const git = (dir, ...args) => gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, env: isolatedEnv({ home: dir }) });
@@ -99,5 +99,20 @@ describe('commitIsGone', () => {
     assert.equal(commitIsGone('missing', () => true), false);
     assert.equal(commitIsGone('missing', () => false), false);
     assert.equal(commitIsGone(null, () => true), false);
+  });
+});
+
+describe('planDigest', () => {
+  test('a plan checked out with CRLF line endings has the digest of its LF form (Windows autocrlf)', () => {
+    const dir = createTempDir('gate-plan-digest-');
+    try {
+      const lf = path.join(dir, 'lf-PLAN.md');
+      const crlf = path.join(dir, 'crlf-PLAN.md');
+      fs.writeFileSync(lf, '---\ntype: tdd\n---\n# Plan\n');
+      fs.writeFileSync(crlf, '---\r\ntype: tdd\r\n---\r\n# Plan\r\n');
+      assert.equal(planDigest(crlf), planDigest(lf));
+    } finally {
+      cleanup(dir);
+    }
   });
 });
