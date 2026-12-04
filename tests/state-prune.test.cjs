@@ -1525,7 +1525,9 @@ describe('#6389: a phase-only state prune is unchanged (characterization)', () =
   let archiveWrites;
   const p = (f) => path.join(tmpDir, '.planning', f);
   beforeEach(() => {
-    tmpDir = createTempProject();
+    // Resolved: the CLI anchors on process.cwd(), which the OS reports resolved (macOS /var -> /private/var), and the
+    // write hook below compares the seam's target with paths built from tmpDir.
+    tmpDir = fs.realpathSync(createTempProject());
     mock.method(realClock, 'localToday', () => DAY);
     archiveWrites = [];
     const realPws = scp.platformWriteSync;
@@ -1686,7 +1688,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
   }
   beforeEach(() => {
-    tmpDir = createTempProject();
+    // Resolved, as above: the seam's targets come from the resolved process.cwd() and are compared with these paths.
+    tmpDir = fs.realpathSync(createTempProject());
     statePath = path.join(tmpDir, '.planning', 'STATE.md');
     archivePath = path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md');
     mock.method(realClock, 'localToday', () => DAY);
@@ -2177,12 +2180,9 @@ describe('#6389: state prune --keep-recent-quick', () => {
     const out = run({ keepRecent: '3', keepRecentQuick: 20 });
     assert.strictEqual(writes.length, 0, 'the block already holds this run: nothing is written again');
     assert.strictEqual(out.total_archived, 12);
-    const text = archiveText();
-    for (const line of [D1, D4, ...rows(1, 10)]) {
-      assert.strictEqual(text.split('\n').filter((l) => l === line).length, 1, `${line} once in the archive`);
-    }
-    assert.ok(text.endsWith(`\n${NOTES}`), 'the notes stay last');
-    assert.ok(text.indexOf(D1) < text.indexOf('## Notes'), 'the Decisions section is inside the block');
+    // One block holding each entry once, its Decisions section before the notes, which stay last.
+    assert.strictEqual(archiveText(), `${ARCHIVE_HEADER}## Pruned ${DAY} (phases 1-5, kept recent 3; quick: kept recent 20)\n\n`
+      + `### ${QUICK}\n\n${[HEADER, DELIM, ...rows(1, 10)].join('\n')}\n\n### Decisions\n\n${D1}\n${D4}\n\n${NOTES}`);
   });
 
   test('a retry on a later day that extends the pending block keeps the block\'s date and records the wider cutoff', () => {
