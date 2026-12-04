@@ -13,6 +13,16 @@ const GATE_ROADMAP = '# Roadmap v1.0 MVP\n\n### Phase 1: Foundation\n**Goal:** S
 // An engines range no build satisfies: the capability fails to load.
 const UNLOADABLE_ENGINES = '>=999.0.0';
 
+// One row per consumer that parses its argument as shell again: a gate command that re-parses the phase dir placeholder.
+const REPARSING_CONSUMERS = [
+  ['eval', 'eval "test -e \\"${GSD_GATE_PHASE_DIR}/BLOCKER\\""'],
+  ['sh -c', 'sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER"'],
+  ['bash -c', 'bash -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER"'],
+  ['trap', 'trap "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER" EXIT'],
+  ['xargs sh -c', 'echo x | xargs sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER"'],
+  ['find -exec sh -c', 'find . -prune -exec sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER" \\;'],
+];
+
 function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates, engines = '>=0.0.0' }) {
   const capDir = path.join(home, '.gsd', 'capabilities', 'open-work');
   fs.mkdirSync(capDir, { recursive: true });
@@ -82,4 +92,4 @@ function symlinkDirOrSkip(t, target, linkPath) {
   }
 }
 
-module.exports = { symlinkDirOrSkip, GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
+module.exports = { symlinkDirOrSkip, GATE_ROADMAP, UNLOADABLE_ENGINES, REPARSING_CONSUMERS, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
