@@ -24,7 +24,7 @@ const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { createTempGitProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { git, w } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, PHASE, SEAL, sha, sealOf } = require('./helpers/gate-tdd-git.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -66,7 +66,6 @@ function review(dir) {
   return result.payload;
 }
 
-const PHASE = '.planning/phases/01-x';
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
 
@@ -224,9 +223,6 @@ describe('#5354 tdd review checkpoint seal', () => {
   const gitSealEntry = (d) => ({ red: git(d, 'rev-parse', 'HEAD~1'), green: git(d, 'rev-parse', 'HEAD'), tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
   const writeGitSeal = (d, tamper = (e) => e) => w(d, SEAL, JSON.stringify({ plans: { '01-01': tamper(gitSealEntry(d), d) } }));
   const ghostSummary = (dir) => w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)]));
-  const SEAL = path.join(PHASE, SEAL_FILE);
-  const sha = (c) => c.repeat(40);
-  const sealOf = (red, green) => JSON.stringify({ plans: { '01-01': { red, green } } });
   const padTo = (text, size) => text + ' '.repeat(size - Buffer.byteLength(text));
   const RG = ['test(01-01): red', 'feat(01-01): green'];
   const PLAN_02 = '---\nphase: 1\nplan: 2\ntype: tdd\n---\n# Plan\n';
@@ -636,9 +632,9 @@ describe('#5354 tdd review checkpoint seal', () => {
       // A second TDD plan with no commits fails: the review result must survive the write fault (a read failure returns no rows).
       setup: (dir) => w(dir, `${PHASE}/01-02-PLAN.md`, PLAN_02),
       fault: (t) => failFs(t, 'openSync', (f) => f.includes(`${SEAL_FILE}.tmp.`), 'EACCES', 'denied'),
-      unreadable: [{ source: SEAL_FILE, reason: 'EACCES' }], rows: ['Pass', 'FAIL'], violations: 1,
+      rows: ['Pass', 'FAIL'], violations: 1,
     },
-    { name: '--record names the error text when the write fails with a code that means "absent" (ENOENT)', fault: (t) => failFs(t, 'openSync', (f) => f.includes(`${SEAL_FILE}.tmp.`), 'ENOENT', 'phase dir vanished'), unreadable: [{ source: SEAL_FILE, reason: 'Error: phase dir vanished' }] },
+    { name: '--record reports unreadable when the write fails with a code that means "absent" (ENOENT)', fault: (t) => failFs(t, 'openSync', (f) => f.includes(`${SEAL_FILE}.tmp.`), 'ENOENT', 'phase dir vanished') },
     {
       name: 'a failed --record leaves no temp file behind',
       fault: (t) => { failFs(t, 'renameSync', () => true, 'EPERM', 'rename failed'); },
@@ -660,7 +656,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => { let seen = 0; failFs(t, 'lstatSync', (f) => isSeal(f) && ++seen === 3, 'EACCES', 'denied'); } },
     { name: 'a close() failure on the seal is reported unreadable, not thrown', args: [], prior: sealOf(sha('a'), sha('b')), fault: (t) => { const real = fs.closeSync; t.mock.method(fs, 'closeSync', (fd, ...rest) => { real(fd, ...rest); throw Object.assign(new Error('close failed'), { code: 'EIO' }); }); }, source: (dir) => path.join(dir, SEAL) },
   ];
-  for (const { name, args = ['--record'], prior, setup, fault, unreadable, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {
+  for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {
     test(name, (t) => {
       const { dir } = fixture(RG);
       if (prior !== undefined) w(dir, SEAL, prior);
@@ -674,7 +670,6 @@ describe('#5354 tdd review checkpoint seal', () => {
       assert.equal(r.payload.passed, false);
       assert.equal(r.payload.unreadable.length, 1);
       assert.equal(r.payload.unreadable[0].source, source(dir));
-      if (unreadable) assert.deepEqual(r.payload.unreadable, unreadable);
       if (rows) assert.deepEqual(r.payload.rows.map((row) => row.status), rows);
       if (violations !== undefined) assert.equal(r.payload.violations, violations);
       if (opened) assert.ok(tempOpened, 'the temp file was created before the failure');

@@ -14,17 +14,13 @@ const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { git, w } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, PHASE, SEAL, sha, sealOf } = require('./helpers/gate-tdd-git.cjs');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
-const { SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { normalizeEol, splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const posixOnly = { skip: process.platform === 'win32' };
-const PHASE = '.planning/phases/01-x';
-const SEAL = path.join(PHASE, SEAL_FILE);
-const sha = (c) => c.repeat(40);
-const sealOf = (red, green) => JSON.stringify({ plans: { '01-01': { red, green } } });
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
 
@@ -66,8 +62,8 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
   // Execute ship.md's seal step against a stubbed `gsd_run`, so the branches (not their text) are what is tested.
   function runSealStep({ recordRc = 0, picked = '1', seal, ws = '', prepare, commitOut, commitRc = 0, subjects = [], real = false, checkIgnoreExit, statusExit }) {
     // allow-test-rule: runtime-contract-is-the-product ship.md seal step is executed as the product (#5354)
-    const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8').replace(/\r\n/g, '\n');
-    const script = extractBashBlockContaining(ship, 'LOSS="the squash will lose RED/GREEN credit"');
+    const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
+    const script = extractBashBlockContaining(normalizeEol(ship), 'LOSS="the squash will lose RED/GREEN credit"');
     const { dir } = fixture(subjects, { summary: false });
     const before = git(dir, 'log', '-1', '--format=%s');
     if (seal !== undefined) w(dir, SEAL, seal);
@@ -84,7 +80,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
       interpreter: 'bash', cwd: dir, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       env: isolatedEnv({ home, override: { ...(commitOut === undefined ? {} : { COMMIT_OUT: commitOut }), ...(checkIgnoreExit === undefined ? {} : { CHECK_IGNORE_EXIT: String(checkIgnoreExit) }), ...(statusExit === undefined ? {} : { STATUS_EXIT: String(statusExit) }), COMMIT_RC: String(commitRc), GSD_TOOLS_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), CALLS: calls, GSD_WS: ws, REC: String(recordRc), PICK: picked, PHASE_DIR: PHASE, PHASE_NUMBER: '1', padded_phase: '01', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }),
     });
-    return { r, dir, before, subject: git(dir, 'log', '-1', '--format=%s'), calls: fs.readFileSync(calls, 'utf8').split(/\r?\n/).filter(Boolean).map((c) => JSON.parse(c)).filter((argv) => argv[0] !== 'run-with-timeout') };
+    return { r, dir, before, subject: git(dir, 'log', '-1', '--format=%s'), calls: splitLines(fs.readFileSync(calls, 'utf8')).filter(Boolean).map((c) => JSON.parse(c)).filter((argv) => argv[0] !== 'run-with-timeout') };
   }
 
   // The exit status of each seal-step branch: only a failed seal commit stops the ship. A branch that reaches the commit owner calls
