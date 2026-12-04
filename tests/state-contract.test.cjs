@@ -1582,6 +1582,16 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.deepStrictEqual([listing.value, listing.scope], [[], SCOPE.UNREADABLE]);
     });
 
+    test('aStagedRemovalPairedWithAStagedAddOfTheSameBytesIsStillListed', (t) => {
+      const tmpDir = trackedProject(t);
+      const moved = path.join(planningDirOf(tmpDir), 'workstreams', 'ws1', 'state.json');
+      fs.mkdirSync(path.dirname(moved), { recursive: true });
+      fs.copyFileSync(path.join(planningDirOf(tmpDir), 'state.json'), moved);
+      git(tmpDir, 'rm', '--cached', '-q', '--', '.planning/state.json');
+      git(tmpDir, 'add', '-f', '--', '.planning/workstreams/ws1/state.json');
+      assert.deepStrictEqual(listStagedStateJsonRemovals(stubProjectContext(tmpDir)).value, ['.planning/state.json']);
+    });
+
     test('aRuleProbeGitCannotAnswerIsUnsafeNotAbsent', (t) => {
       const outside = createTempDir('gsd-5505-nogit-probe-');
       t.after(() => cleanup(outside));

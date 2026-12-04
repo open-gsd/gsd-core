@@ -743,7 +743,7 @@ function buildStateJsonTracked(ctx: ProjectContext, timeout: number = PLANNING_T
 function listStagedStateJsonRemovals(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
   const cwd = ctx.projectRoot;
   try {
-    const r = execGit(['diff', '--cached', '--name-only', '-z', '--diff-filter=D', '--relative', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
+    const r = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=D', '--relative', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_failed' };
     return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
