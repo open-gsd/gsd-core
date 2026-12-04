@@ -988,6 +988,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       const c = runGsdTools(['commit', 'docs: odd', '--files', value, `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
       const out = commitResult(c);
       assert.strictEqual(out.committed, true, c.output);
+      assert.ok(Array.isArray(out.skipped_files), c.output);
       assert.ok(out.skipped_files.includes(`${rel}/state.json`), c.output);
       assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
       assert.ok(!fs.existsSync(path.join(tmpDir, 'pwned')) && !fs.existsSync(path.join(tmpDir, 'pwned2')), 'no shell ran');
