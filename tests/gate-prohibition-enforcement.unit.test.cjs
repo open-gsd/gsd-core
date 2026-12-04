@@ -26,6 +26,7 @@ const gate = require('../gsd-core/bin/lib/gate-prohibition-enforcement.cjs');
 const producer = require('../gsd-core/bin/lib/prohibition-enforcement.cjs');
 const probeCore = require('../gsd-core/bin/lib/probe-core.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const USAGE = {
   failure: {
@@ -48,7 +49,7 @@ function evaluate(args, setup) {
     restore = setup ? setup(dir) : undefined;
     process.stdout.write = (chunk) => { writes.push(String(chunk)); return true; };
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
-    const result = gate.evaluateProhibitionEnforcementGate({ projectDir: dir, args: typeof args === 'function' ? args(dir) : args });
+    const result = gate.evaluateProhibitionEnforcementGate({ ctx: resolveProjectContext(dir), args: typeof args === 'function' ? args(dir) : args });
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
     assert.deepStrictEqual(writes, [], 'a gate module must not write to stdout/stderr');
@@ -183,7 +184,7 @@ describe('evaluateProhibitionEnforcementGate: the producer\'s disposition is del
   // `unreadable`, and none is anything but a usage failure or an advisory, non-blocking verdict.
   test('property: any inline argument is a usage failure or an advisory non-blocking verdict (a request can never reach the throw arm)', () => {
     fc.assert(fc.property(fc.oneof(fc.string(), fc.json()), (arg) => {
-      const result = gate.evaluateProhibitionEnforcementGate({ projectDir: process.cwd(), args: ['--json', arg] });
+      const result = gate.evaluateProhibitionEnforcementGate({ ctx: resolveProjectContext(process.cwd()), args: ['--json', arg] });
       if (isGateUsageFailure(result)) return JSON.stringify(result) === JSON.stringify(USAGE);
       return result.block === false && result.outcome === 'advisory';
     }), { seed: 5219, numRuns: 100 });

@@ -34,13 +34,17 @@ const { ERROR_REASON } = io;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+// ADR-4908: the context type comes through planning-inspect (lint forbids importing project-context here).
+type PlanningCtx = Parameters<typeof planningInspect.cmdPlanningInspect>[0];
+
 interface PlanningInspectModule {
-  cmdPlanningInspect(cwd: string, raw: boolean): void;
+  cmdPlanningInspect(ctx: PlanningCtx, raw: boolean): void;
 }
 
 interface RoutePlanningCommandOptions {
   args: string[];
-  cwd: string;
+  /** The resolved ProjectContext (ADR-4908). */
+  ctx: PlanningCtx;
   raw: boolean;
   error: (message: string, reason?: string) => void;
   /** Test seam: inject a mock planning-inspect module. Defaults to the real one. */
@@ -51,7 +55,7 @@ interface RoutePlanningCommandOptions {
 
 const PLANNING_SUBCOMMANDS = ['inspect'];
 
-function routePlanningCommand({ args, cwd, raw, error, _planningInspect }: RoutePlanningCommandOptions): void {
+function routePlanningCommand({ args, ctx, raw, error, _planningInspect }: RoutePlanningCommandOptions): void {
   const mod: PlanningInspectModule = _planningInspect ?? planningInspect;
 
   routeCjsCommandFamily({
@@ -74,7 +78,7 @@ function routePlanningCommand({ args, cwd, raw, error, _planningInspect }: Route
           );
           return;
         }
-        mod.cmdPlanningInspect(cwd, raw);
+        mod.cmdPlanningInspect(ctx, raw);
       },
     },
   });

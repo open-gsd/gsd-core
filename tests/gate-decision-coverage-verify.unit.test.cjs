@@ -28,6 +28,7 @@ const { tempRootAliases, canonicalizeTempPaths } = require('./helpers/path-compa
 
 const gate = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function w(dir, rel, content) {
   const p = path.join(dir, rel);
@@ -438,7 +439,7 @@ function run(c) {
       writes.push({ stream: 'stderr', chunk: String(chunk) });
       return true;
     };
-    result = gate.evaluateDecisionCoverageVerify({ projectDir: dir, args: c.args(dir) });
+    result = gate.evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: c.args(dir) });
   } finally {
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
@@ -484,7 +485,7 @@ describe('U3 tracker-resolved task content (#5317)', () => {
       w(dir, '.planning/phases/01-x/01-CONTEXT.md', CTX);
       w(dir, '.planning/phases/01-x/01-01-PLAN.md', plan);
       return gate.evaluateDecisionCoverageVerify({
-        projectDir: dir,
+        ctx: resolveProjectContext(dir),
         args: ['.planning/phases/01-x', '.planning/phases/01-x/01-CONTEXT.md'],
         deps,
       });
@@ -602,7 +603,7 @@ describe('U3 tracker-resolved task content (#5317)', () => {
     w(dir, '.planning/phases/01-x/01-01-PLAN.md', '<objective>Honor D-02</objective>\n');
     w(dir, '.planning/phases/01-x/01-02-PLAN.md', TRACKED);
     const r = gate.evaluateDecisionCoverageVerify({
-      projectDir: dir,
+      ctx: resolveProjectContext(dir),
       args: ['.planning/phases/01-x', '.planning/phases/01-x/01-CONTEXT.md'],
       deps: stub({ kind: 'resolved', content: content('D-01: use postgres') }),
     });

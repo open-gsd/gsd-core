@@ -32,6 +32,7 @@ const { cmdValidateHealth } = require('../gsd-core/bin/lib/verify.cjs');
 const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
 const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const {
   SEVERITY,
@@ -168,7 +169,7 @@ describe('applyRepairs — risk gating (hand-constructed diagnostics)', () => {
       fakeDiagnostic('E005', REMEDY_ACTION.RESET_CONFIG, REMEDY_RISK.DESTRUCTIVE),
       fakeDiagnostic('E004', REMEDY_ACTION.REGENERATE_STATE, REMEDY_RISK.DESTRUCTIVE),
     ];
-    const result = applyRepairs('/fake/cwd', diagnostics, true, false);
+    const result = applyRepairs(stubProjectContext('/fake/cwd'), diagnostics, true, false);
     assert.deepEqual(result.applied, []);
     assert.deepEqual(result.refused.sort(), ['E004', 'E005']);
   });
@@ -192,42 +193,42 @@ describe('applyRepairs — risk gating (hand-constructed diagnostics)', () => {
       fakeDiagnostic('W016', REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY, REMEDY_RISK.NONE),
       fakeDiagnostic('W018', REMEDY_ACTION.BACKFILL_MILESTONES, REMEDY_RISK.NONE),
     ];
-    const result = applyRepairs(tmpDir, diagnostics, true, false);
+    const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
     assert.deepEqual(result.applied.sort(), ['W003', 'W008', 'W016', 'W018']);
     assert.deepEqual(result.refused, []);
   });
 
   test('ADVISE-action diagnostics are never applied nor refused, regardless of --repair', () => {
     const diagnostics = [fakeDiagnostic('W001', REMEDY_ACTION.ADVISE, REMEDY_RISK.NONE)];
-    const result = applyRepairs('/fake/cwd', diagnostics, true, true);
+    const result = applyRepairs(stubProjectContext('/fake/cwd'), diagnostics, true, true);
     assert.deepEqual(result.applied, []);
     assert.deepEqual(result.refused, []);
   });
 
   test('non-backfillMilestones NONE-risk diagnostics are skipped (not applied) when --repair is not requested', () => {
     const diagnostics = [fakeDiagnostic('W003', REMEDY_ACTION.CREATE_CONFIG, REMEDY_RISK.NONE)];
-    const result = applyRepairs('/fake/cwd', diagnostics, false, false);
+    const result = applyRepairs(stubProjectContext('/fake/cwd'), diagnostics, false, false);
     assert.deepEqual(result.applied, []);
     assert.deepEqual(result.refused, []);
   });
 
   test('DESTRUCTIVE-risk diagnostics are skipped (not refused) when --repair is not requested — refusal only fires when actually requested', () => {
     const diagnostics = [fakeDiagnostic('E005', REMEDY_ACTION.RESET_CONFIG, REMEDY_RISK.DESTRUCTIVE)];
-    const result = applyRepairs('/fake/cwd', diagnostics, false, false);
+    const result = applyRepairs(stubProjectContext('/fake/cwd'), diagnostics, false, false);
     assert.deepEqual(result.applied, []);
     assert.deepEqual(result.refused, []);
   });
 
   test('backfillMilestones applies on --backfill alone, without --repair (mirrors verify.cts:2504 intent)', () => {
     const diagnostics = [fakeDiagnostic('W018', REMEDY_ACTION.BACKFILL_MILESTONES, REMEDY_RISK.NONE)];
-    const result = applyRepairs('/fake/cwd', diagnostics, false, true);
+    const result = applyRepairs(stubProjectContext('/fake/cwd'), diagnostics, false, true);
     assert.deepEqual(result.applied, ['W018']);
     assert.deepEqual(result.refused, []);
   });
 
   test('backfillMilestones is skipped when neither --repair nor --backfill is set', () => {
     const diagnostics = [fakeDiagnostic('W018', REMEDY_ACTION.BACKFILL_MILESTONES, REMEDY_RISK.NONE)];
-    const result = applyRepairs('/fake/cwd', diagnostics, false, false);
+    const result = applyRepairs(stubProjectContext('/fake/cwd'), diagnostics, false, false);
     assert.deepEqual(result.applied, []);
     assert.deepEqual(result.refused, []);
   });
@@ -361,7 +362,7 @@ describe('W028 (install surface shadowing)', () => {
     writeClaudeManifest(path.join(home, '.claude'), 'global', { 'skills/gsd-plan-phase/SKILL.md': 'a' });
     writeClaudeManifest(path.join(cwd, '.claude'), 'local', { 'commands/gsd-plan-phase.md': 'a' });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const rule = RULES.find((r) => r.code === 'W028');
     assert.ok(rule, 'RULES must contain a W028 entry');
     const diagnostics = rule.check(snapshot);
@@ -380,7 +381,7 @@ describe('W028 (install surface shadowing)', () => {
     withHomedir(t, home);
     // Neither scope has any GSD install at all — nothing to shadow.
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const rule = RULES.find((r) => r.code === 'W028');
     assert.deepStrictEqual(rule.check(snapshot), []);
   });
@@ -438,7 +439,7 @@ describe('W028 (install surface shadowing)', () => {
     // the real, full RULES table end to end (via evaluateRules) over a real
     // snapshot is what proves that guard passes with the real, wired W028
     // present, not merely that a hand-built fake array behaves.
-    assert.doesNotThrow(() => evaluateRules(buildPlanningSnapshot(tmpDir)));
+    assert.doesNotThrow(() => evaluateRules(buildPlanningSnapshot(resolveProjectContext(tmpDir))));
   });
 
   test('D5: health run outside a project (no .planning/) never throws; rule degrades with no config dir', (t) => {
@@ -472,7 +473,7 @@ describe('W028 (install surface shadowing)', () => {
     withHomedir(t, missingHome);
     const bareCwd = createTempDir('gsd-w028-d5-barecwd-');
     t.after(() => cleanup(bareCwd));
-    const snapshot = buildPlanningSnapshot(bareCwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(bareCwd));
     assert.doesNotThrow(() => {
       assert.deepStrictEqual(rule.check(snapshot), []);
     });
@@ -487,7 +488,7 @@ describe('evaluateRules (row 14)', () => {
     t.after(() => cleanup(tmpDir));
     setupHealthyProject(tmpDir);
 
-    const snapshot = buildPlanningSnapshot(tmpDir);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(tmpDir));
     const diagnostics = evaluateRules(snapshot);
     assert.deepEqual(diagnostics, [], `expected zero diagnostics for a healthy project, got: ${JSON.stringify(diagnostics)}`);
   });
@@ -502,14 +503,14 @@ describe('applyRepairs — REAL diagnostics (rows 15-16)', () => {
     setupHealthyProject(tmpDir);
     fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
 
-    const snapshot = buildPlanningSnapshot(tmpDir);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(tmpDir));
     const diagnostics = evaluateRules(snapshot);
     const e004 = diagnostics.find((d) => d.code === 'E004');
     assert.ok(e004, `expected E004 when STATE.md is missing, got: ${JSON.stringify(diagnostics)}`);
     assert.equal(e004.remedy.action, REMEDY_ACTION.REGENERATE_STATE);
     assert.equal(e004.remedy.risk, REMEDY_RISK.DESTRUCTIVE);
 
-    const result = applyRepairs(tmpDir, diagnostics, true, false);
+    const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
     assert.ok(!result.applied.includes('E004'), 'E004 must not be applied');
     assert.ok(result.refused.includes('E004'), 'E004 must be refused');
     assert.equal(
@@ -525,14 +526,14 @@ describe('applyRepairs — REAL diagnostics (rows 15-16)', () => {
     setupHealthyProject(tmpDir);
     fs.unlinkSync(path.join(tmpDir, '.planning', 'config.json'));
 
-    const snapshot = buildPlanningSnapshot(tmpDir);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(tmpDir));
     const diagnostics = evaluateRules(snapshot);
     const w003 = diagnostics.find((d) => d.code === 'W003');
     assert.ok(w003, `expected W003 when config.json is missing, got: ${JSON.stringify(diagnostics)}`);
     assert.equal(w003.remedy.action, REMEDY_ACTION.CREATE_CONFIG);
     assert.equal(w003.remedy.risk, REMEDY_RISK.NONE);
 
-    const result = applyRepairs(tmpDir, diagnostics, true, false);
+    const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
     assert.ok(result.applied.includes('W003'), 'W003 must be applied');
     assert.ok(!result.refused.includes('W003'), 'W003 must not be refused');
     const configPath = path.join(tmpDir, '.planning', 'config.json');
@@ -555,7 +556,7 @@ describe('applyRepairs — REAL diagnostics (rows 15-16)', () => {
     assert.equal(fs.existsSync(path.join(tmpDir, '.planning', 'config.json')), false);
 
     const diagnostics = [fakeDiagnostic('W008', REMEDY_ACTION.ADD_NYQUIST_KEY, REMEDY_RISK.NONE)];
-    const result = applyRepairs(tmpDir, diagnostics, true, false);
+    const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
 
     assert.ok(!result.applied.includes('W008'), 'W008 must not be applied — the handler threw');
     assert.ok(!result.refused.includes('W008'), 'a thrown handler is not a DESTRUCTIVE-risk refusal either');
@@ -583,7 +584,7 @@ describe('health repair — GSD_PROJECT scoping (#3749)', () => {
       if (prevProject === undefined) delete process.env['GSD_PROJECT'];
       else process.env['GSD_PROJECT'] = prevProject;
     });
-    const result = applyRepairs(tmpDir, diagnostics, true, false);
+    const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
     t.after(() => { delete process.env['GSD_PROJECT']; if (prevProject !== undefined) process.env['GSD_PROJECT'] = prevProject; });
 
     assert.deepEqual(result.applied, ['W003']);
@@ -603,7 +604,7 @@ describe('health repair — GSD_PROJECT scoping (#3749)', () => {
     ];
     const prev = process.env['GSD_WORKSTREAM'];
     process.env['GSD_WORKSTREAM'] = 'alpha';
-    const result = applyRepairs(tmpDir, diagnostics, true, false);
+    const result = applyRepairs(resolveProjectContext(tmpDir), diagnostics, true, false);
     if (prev === undefined) delete process.env['GSD_WORKSTREAM'];
     else process.env['GSD_WORKSTREAM'] = prev;
 
