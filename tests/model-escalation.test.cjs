@@ -175,6 +175,9 @@ test('modelFamily bounds its suffix and digit-run quantifiers (ADR-3212 section 
   assert.equal(modelFamily('claude-' + '1-'.repeat(7) + 'sonnet'), 'sonnet');
   assert.equal(modelFamily('claude-' + '1-'.repeat(8) + 'sonnet'), 'sonnet');
   assert.equal(modelFamily('claude-' + '1-'.repeat(9) + 'sonnet'), 'claude-' + '1-'.repeat(9) + 'sonnet');
+  assert.equal(modelFamily('claude-' + '1'.repeat(5) + '-sonnet'), 'sonnet');
+  assert.equal(modelFamily('claude-' + '1'.repeat(6) + '-sonnet'), 'sonnet');
+  assert.equal(modelFamily('claude-' + '1'.repeat(7) + '-sonnet'), 'claude-' + '1'.repeat(7) + '-sonnet');
   assert.equal(modelFamily('claude-opus-evil'), 'claude-opus-evil', 'a tier name followed by letters is no tier');
 });
 
