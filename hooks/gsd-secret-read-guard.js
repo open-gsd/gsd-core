@@ -3852,27 +3852,36 @@ function wrapperReadValues(words, start, end, spec) {
 // .env`, `sshpass -f .env env`), so prefixes with reads and no command give an
 // empty `base`. `timeAssigns` false reads `time` as it was read before #5492,
 // taking no assignments (commandReadings).
+// The empty `assigns`, `reads` and `wrappers` most commands get, shared: one per command would cost five arrays a
+// segment on every pass.
+const NO_WORDS = Object.freeze([]);
 function resolveCommand(words, timeAssigns = true) {
   const pending = words.slice().reverse();
   const prefix = [];
-  const reads = [];
-  const wrappers = [];
+  let reads = NO_WORDS;
+  let wrappers = NO_WORDS;
   while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) prefix.push(pending.pop());
   while (pending.length) {
     const name = lastSegment(pending[pending.length - 1].text).toLowerCase();
     const spec = name === 'time' && !timeAssigns ? TIME_WITHOUT_ASSIGNS : WRAPPERS.get(name);
     if (!spec) break;
+    if (wrappers === NO_WORDS) wrappers = [];
     wrappers.push(pending.pop());
     const taken = skipWrapperArgs(pending, spec);
     // Loops, not push(...): a spread of a command-sized array overflows the stack.
     for (const w of taken) prefix.push(w);
-    if (spec.reads) for (const value of wrapperReadValues(taken, 0, taken.length, spec)) reads.push(value);
+    if (spec.reads) {
+      for (const value of wrapperReadValues(taken, 0, taken.length, spec)) {
+        if (reads === NO_WORDS) reads = [];
+        reads.push(value);
+      }
+    }
   }
   if (!pending.length && reads.length === 0) return null;
   const head = pending.pop();
   return {
     base: head ? lastSegment(head.text).toLowerCase() : '', operands: pending.reverse(), word: head ? head.text : '', reads,
-    assigns: prefix.map((w) => w.text).filter((t) => ASSIGNMENT_RE.test(t)), wrappers,
+    assigns: prefix.length === 0 ? NO_WORDS : prefix.map((w) => w.text).filter((t) => ASSIGNMENT_RE.test(t)), wrappers,
   };
 }
 
@@ -3880,9 +3889,11 @@ function resolveCommand(words, timeAssigns = true) {
 // reading from before, first, which took the first of them for the command (`time X=1 ls .env` ran `X=1` with the
 // operands `ls .env`), so a command blocked before is still blocked, for the same reason. `keepNull` keeps a null
 // reading (nothing but prefixes) in the list.
+// A cheap test every word passing the lastSegment one passes (it drops trailing separators), so most skip the copies.
+const TIME_SUFFIX_RE = /time[/\\]*$/i;
 function commandReadings(words, keepNull = false) {
   const cmds = [resolveCommand(words)];
-  if (words.some((w) => lastSegment(w.text).toLowerCase() === 'time')) {
+  if (words.some((w) => TIME_SUFFIX_RE.test(w.text) && lastSegment(w.text).toLowerCase() === 'time')) {
     const before = resolveCommand(words, false);
     if (before !== null && (cmds[0] === null || before.operands.length !== cmds[0].operands.length)) cmds.unshift(before);
   }
@@ -4150,42 +4161,60 @@ function assignmentSegmentStart(words) {
 // `source /dev/stdin` runs its segment's heredocs, here-strings and piped
 // producer in the same shell too (#5492).
 function scriptAssignments(tokens, reading, ctx, depth) {
+  // The words of each segment whose first word can start one of the branches below; the others, most of a script,
+  // are passed without a copy. tokenize numbers segments in order, so a segment's words come together.
   const bySeg = new Map();
-  const stdinBySeg = new Map();
-  const sepAfter = new Map();
-  // Every word and redirect of each segment, and its heredocs, as scanScript groups them, for pipedScripts (#6182).
-  const fullBySeg = new Map();
-  const heredocsBySeg = new Map();
-  const push = (map, seg, t) => {
-    if (!map.has(seg)) map.set(seg, []);
-    map.get(seg).push(t);
-  };
-  heredocBodiesBySegMap.set(fullBySeg, heredocsBySeg);
-  const addStdin = (seg, text) => {
-    if (!stdinBySeg.has(seg)) stdinBySeg.set(seg, []);
-    stdinBySeg.get(seg).push(text);
-  };
+  let seg = -1;
+  let kept = null;
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k];
-    if (t.kind === 'op' || t.kind === 'word') push(fullBySeg, t.seg, t);
     // A redirect's target is a file name, not a word of the command.
     if (t.kind === 'op') {
-      if (!t.dup && tokens[k + 1] && tokens[k + 1].kind === 'word' && tokens[k + 1].seg === t.seg) {
-        k++;
-        push(fullBySeg, t.seg, tokens[k]);
-        if (t.text.endsWith('<<<')) addStdin(t.seg, tokens[k].text);
-      }
+      if (!t.dup && tokens[k + 1] && tokens[k + 1].kind === 'word' && tokens[k + 1].seg === t.seg) k++;
       continue;
     }
-    if (t.kind === 'heredoc') {
-      addStdin(t.seg, t.text);
-      push(heredocsBySeg, t.seg, t);
-    }
-    if (t.kind === 'sep') sepAfter.set(t.seg, t.text);
     if (t.kind !== 'word') continue;
-    if (!bySeg.has(t.seg)) bySeg.set(t.seg, []);
-    bySeg.get(t.seg).push(t);
+    if (t.seg !== seg) {
+      seg = t.seg;
+      kept = mayStartAssignments(t.text) ? [] : null;
+      if (kept !== null) bySeg.set(seg, kept);
+    }
+    if (kept !== null) kept.push(t);
   }
+  // The stdin of each segment, and every word and redirect of each segment with its heredocs, as scanScript groups
+  // them, for pipedScripts (#6182). Built at the first `source` of an fd path, which alone reads them.
+  let stdinModel = null;
+  const stdinOf = () => {
+    if (stdinModel !== null) return stdinModel;
+    const stdinBySeg = new Map();
+    const sepAfter = new Map();
+    const fullBySeg = new Map();
+    const heredocsBySeg = new Map();
+    const push = (map, seg, t) => {
+      if (!map.has(seg)) map.set(seg, []);
+      map.get(seg).push(t);
+    };
+    heredocBodiesBySegMap.set(fullBySeg, heredocsBySeg);
+    for (let k = 0; k < tokens.length; k++) {
+      const t = tokens[k];
+      if (t.kind === 'op' || t.kind === 'word') push(fullBySeg, t.seg, t);
+      if (t.kind === 'op') {
+        if (!t.dup && tokens[k + 1] && tokens[k + 1].kind === 'word' && tokens[k + 1].seg === t.seg) {
+          k++;
+          push(fullBySeg, t.seg, tokens[k]);
+          if (t.text.endsWith('<<<')) push(stdinBySeg, t.seg, tokens[k].text);
+        }
+        continue;
+      }
+      if (t.kind === 'heredoc') {
+        push(stdinBySeg, t.seg, t.text);
+        push(heredocsBySeg, t.seg, t);
+      }
+      if (t.kind === 'sep') sepAfter.set(t.seg, t.text);
+    }
+    stdinModel = { stdinBySeg, sepAfter, fullBySeg };
+    return stdinModel;
+  };
   const assignments = [];
   const runInShell = (script) => {
     charge(ctx, script.length);
@@ -4222,12 +4251,20 @@ function scriptAssignments(tokens, reading, ctx, depth) {
         if (t.procsub !== undefined) for (const src of reconstructedProcsubs(t.procsub, reading, ctx)) runInShell(src);
       }
       if (isFdPath(sourcedFile(words.slice(i + 1)))) {
+        const { stdinBySeg, sepAfter, fullBySeg } = stdinOf();
         for (const text of stdinBySeg.get(seg) || []) runInShell(text);
         for (const src of pipedScripts(seg, fullBySeg, sepAfter, ctx)) runInShell(src);
       }
     }
   }
   return assignments;
+}
+
+// Whether a segment starting with the word `first` can reach a branch of scriptAssignments: a word
+// assignmentSegmentStart passes, or one the branches test for.
+function mayStartAssignments(first) {
+  return ASSIGNMENT_RE.test(first) || LEADING_RESERVED.has(first) || BUILTIN_PREFIXES.has(first) || first === 'for'
+    || first === 'select' || DECLARATION_COMMANDS.has(first) || first === 'eval' || first === 'source' || first === '.';
 }
 
 // The file `source` / `.` runs: its first operand, past bash 5.3's `-p PATH` (attached or not) and an optional
@@ -6162,7 +6199,7 @@ function scanScript({ tokens, nested, unreadable }, depth, reading, ctx) {
       }
 
       // `gh api -F key=@.env` and httpie request items read the file named after `@` (#5825).
-      const requestCommand = skipShellKeywords({ base, operands });
+      const requestCommand = SHELL_KEYWORDS.has(base) ? skipShellKeywords({ base, operands }) : cmd;
       const requestItem = requestItemSecretRead(requestCommand.base, requestCommand.operands);
       if (requestItem !== null) return secretRead(requestItem);
 
@@ -6244,16 +6281,21 @@ function bareLauncherName(text) {
 const REENTERING_WORDS = new Set(['dd', 'dd.exe', ...WRAPPERS.keys()]);
 const XARGS_REENTERING_WORDS = new Set([...REENTERING_WORDS, 'xargs', 'find', 'find.exe', 'watch']);
 function scanLauncherOperands(operands, nameOnly, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading, ctx) {
-  const covered = new Set();
-  // A rescan has no pipe, so a segment piped into starts its re-entering words here too (#5492).
-  const { op } = precedingOp(s, bySeg, sepAfter);
-  const piped = op === '|' || op === '|&';
+  // Set up at the first launcher word: most commands have none.
+  let covered = null;
+  let piped = false;
   const cover = (cmd, words) => {
     if (cmd === null || !readsLauncherOperands(cmd.base)) return;
     for (const w of cmd.operands) if (words.has(bareLauncherName(w.text))) covered.add(w);
   };
   for (let j = 0; j < operands.length; j++) {
-    if (nameOnly.has(j) || covered.has(operands[j]) || !isLauncherWord(operands[j].text)) continue;
+    if (nameOnly.has(j) || (covered !== null && covered.has(operands[j])) || !isLauncherWord(operands[j].text)) continue;
+    if (covered === null) {
+      covered = new Set();
+      // A rescan has no pipe, so a segment piped into starts its re-entering words here too (#5492).
+      const { op } = precedingOp(s, bySeg, sepAfter);
+      piped = op === '|' || op === '|&';
+    }
     charge(ctx, TOKEN_WORK * (operands.length - j));
     covered.add(operands[j]);
     const tail = [];
@@ -6553,7 +6595,10 @@ function scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfte
 // (#6445): a value in scope among `names` naming a secret is a read. `fd` is set when a value is an fd path
 // (`BASH_ENV=/dev/stdin`), which sources the shell's stdin.
 const SOURCED_FILE_VARS = ['BASH_ENV', 'ENV'];
+const BASH_ENV_VAR = ['BASH_ENV'];
+const NOTHING_SOURCED = Object.freeze({ hit: null, fd: false });
 function sourcedFileVars(ctx, names = SOURCED_FILE_VARS) {
+  if (ctx.shellVars === null) return NOTHING_SOURCED; // no variable in scope: every segment of most scripts
   let fd = false;
   for (const name of names) {
     for (const value of shellVarValues(ctx.shellVars, name, ctx)) {
@@ -6570,7 +6615,7 @@ function sourcedFileVars(ctx, names = SOURCED_FILE_VARS) {
 // `base` is a shell or `source`, whose own stdin pass reads them. ENV is sourced only by an interactive shell, so
 // only scanShellInterpreter reads it.
 function sourcedFileRead(base, heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx) {
-  const { hit, fd } = sourcedFileVars(ctx, ['BASH_ENV']);
+  const { hit, fd } = sourcedFileVars(ctx, BASH_ENV_VAR);
   if (hit || !fd || SHELL_INTERPRETERS.has(base) || base === 'source' || base === '.') return hit;
   return scanShellStdin(heredocs, hereStrings, s, bySeg, sepAfter, depth, ctx);
 }
