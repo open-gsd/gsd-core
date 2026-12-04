@@ -239,13 +239,12 @@ interface RepairPaths {
  * W018 detection (`buildMilestoneArchiveStatusField`, `planning-snapshot.cts`) compares.
  */
 function repairPaths(ctx: ProjectContext): RepairPaths {
-  const cwd = ctx.projectRoot;
   // #3749: the config base is PROJECT-aware but deliberately NOT workstream-scoped — under
   // GSD_PROJECT, config.json belongs to `.planning/<project>/` (the same base
   // init.new-project's config_path names). planningDir(cwd, null) is exactly that base: project
   // env honored, ws env suppressed. MILESTONES.md and milestones/ follow the workstream (#5881).
-  const rootBase = planningDir(cwd, null);
-  const wsBase = planningDir(cwd);
+  const rootBase = planningDir(ctx, null);
+  const wsBase = planningDir(ctx);
   return {
     rootBase,
     configPath: path.join(rootBase, 'config.json'),

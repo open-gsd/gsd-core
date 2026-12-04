@@ -29,6 +29,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { runGsdTools, cleanup, createTempDir, createTempProject } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function writeConfig(tmpDir, config, { ws = null } = {}) {
   const dir = ws
@@ -450,19 +451,19 @@ describe('planningPaths exposes the debug directory (matrix §E)', () => {
   });
 
   test('planningPaths exposes debug (row E1)', () => {
-    assert.equal(planningPaths(tmpDir).debug, path.join(tmpDir, '.planning', 'debug'));
+    assert.equal(planningPaths(stubProjectContext(tmpDir)).debug, path.join(tmpDir, '.planning', 'debug'));
   });
 
   test('planningPaths.debug stays root-scoped under a workstream (row E2)', () => {
     assert.equal(
-      planningPaths(tmpDir, 'feature-x').debug,
+      planningPaths(stubProjectContext(tmpDir), 'feature-x').debug,
       path.join(tmpDir, '.planning', 'debug')
     );
   });
 
   test('planningPaths.debug does not weaken the traversal guard (row E4)', () => {
-    assert.throws(() => planningPaths(tmpDir, '../../etc'), /invalid path characters/);
-    assert.throws(() => planningPaths(tmpDir, 'foo/bar'), /invalid path characters/);
+    assert.throws(() => planningPaths(stubProjectContext(tmpDir), '../../etc'), /invalid path characters/);
+    assert.throws(() => planningPaths(stubProjectContext(tmpDir), 'foo/bar'), /invalid path characters/);
   });
 });
 

@@ -632,7 +632,6 @@ function readConfigFilesQuiet(
   ws?: string | null,
 ): { config: Record<string, unknown> | null; configError?: { path: string; message: string } } {
   requireProjectContext(ctx, 'readConfigFilesQuiet');
-  const cwd = ctx.projectRoot;
   let configError: { path: string; message: string } | undefined;
   const readConfig = (file: string): Record<string, unknown> | null => {
     try {
@@ -650,10 +649,10 @@ function readConfigFilesQuiet(
     }
   };
   const activeWs = ws === undefined ? planningWorkspace.resolveEnvWorkstream() : ws?.trim() || null;
-  const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(cwd)) : null;
-  const scoped = readConfig(planningWorkspace.projectConfigPath(cwd, activeWs));
+  const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(ctx)) : null;
+  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs));
   const config = scoped ? (root ? _deepMergeConfig(root, scoped) as Record<string, unknown> : scoped)
-    : root ? readConfig(planningWorkspace.projectConfigPath(cwd, null)) : null;
+    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null)) : null;
   return configError ? { config, configError } : { config };
 }
 

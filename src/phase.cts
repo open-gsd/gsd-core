@@ -19,7 +19,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { execFileSync } from 'node:child_process';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
@@ -250,8 +250,7 @@ interface PhaseListOptions {
 
 function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhasesList');
-  const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const { type, phase, includeArchived } = options;
 
   if (!fs.existsSync(phasesDir)) {
@@ -382,8 +381,7 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
 
 function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseNextDecimal');
-  const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const lookup = resolvePhaseDirectoryLookup(ctx, basePhase);
   const normalized = lookup.normalized;
   // #4304: base existence and decimal-child inventory must resolve through
@@ -391,7 +389,7 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
   // the latter still called the legacy-only scanner, proposing an occupied
   // bracket sub-phase. Legacy conventions retain their historical call and
   // output spelling byte-for-byte.
-  const convention = resolvePhaseIdConvention(cwd) === 'bracket' ? 'bracket' : undefined;
+  const convention = resolvePhaseIdConvention(ctx) === 'bracket' ? 'bracket' : undefined;
   const bracketContext = convention === 'bracket'
     ? bracketWriteContext(ctx, loadConfig(ctx))
     : null;
@@ -419,7 +417,7 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
       baseExists = matchPhaseDirs(dirs, normalized, convention, lookup.bracketContext, phaseDirectoryOptions(ctx)).matches.length > 0;
     }
 
-    const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+    const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     if (fs.existsSync(roadmapPath)) {
       try {
         const roadmapContent = fs.readFileSync(roadmapPath, 'utf-8');
@@ -474,14 +472,13 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
 }
 
 function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string | null {
-  const cwd = ctx.projectRoot;
-  const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) return null;
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
   const milestoneContent = extractCurrentMilestone(rawContent, ctx);
   const fullContent = stripShippedMilestones(rawContent);
-  const convention = resolvePhaseIdConvention(cwd);
+  const convention = resolvePhaseIdConvention(ctx);
   // LABEL_ONLY preserves the legacy `Phase N:` reader while adding the
   // opted-in bracket heading alternative for both the target and its boundary.
   const headingIntro = phaseHeadingPrefixSrcFor(
@@ -623,13 +620,13 @@ function cmdFindPhase(ctx: ProjectContext, phase: string, raw: boolean): void {
     error('phase identifier required');
   }
 
-  const planBase = planningDir(cwd);
+  const planBase = planningDir(ctx);
   const directoryContext = phaseDirectoryOptions(ctx);
   const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
   const { normalized, convention } = lookup;
   // #5676: `lookup.convention` is only ever 'bracket'; the directory token grammar
   // (`03-02-beta` -> `03-02` + `beta`) needs the repo's own convention.
-  const tokenConvention = resolvePhaseIdConvention(cwd);
+  const tokenConvention = resolvePhaseIdConvention(ctx);
   const notFound = {
     found: false,
     directory: null,
@@ -969,8 +966,7 @@ function locatePlanIndexPhaseDir(
   ctx: ProjectContext,
   phase: string,
 ): { phaseDir: string | null; normalized: string; ambiguousMatches: string[] | null } {
-  const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const directoryContext = phaseDirectoryOptions(ctx);
   const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
   const { normalized } = lookup;
@@ -1061,9 +1057,8 @@ function readPhaseDirAgentHints(phaseDir: string): string[] {
  */
 function listAllPhaseAgentHints(ctx: ProjectContext): string[] {
   requireProjectContext(ctx, 'listAllPhaseAgentHints');
-  const cwd = ctx.projectRoot;
   try {
-    const phasesDir = path.join(planningDir(cwd), 'phases');
+    const phasesDir = path.join(planningDir(ctx), 'phases');
     const hints: string[] = [];
     for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx }).value) {
       hints.push(...readPhaseDirAgentHints(path.join(phasesDir, dirName)));
@@ -1081,10 +1076,9 @@ function listAllPhaseAgentHints(ctx: ProjectContext): string[] {
  */
 function resolvePlanAgentHintAcrossPhases(ctx: ProjectContext, planId: string): { matches: number; hint: string | null } {
   requireProjectContext(ctx, 'resolvePlanAgentHintAcrossPhases');
-  const cwd = ctx.projectRoot;
   try {
     if (!planId) return { matches: 0, hint: null };
-    const phasesDir = path.join(planningDir(cwd), 'phases');
+    const phasesDir = path.join(planningDir(ctx), 'phases');
     const found: string[] = [];
     for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx }).value) {
       const phaseDir = path.join(phasesDir, dirName);
@@ -1107,7 +1101,6 @@ function resolvePlanAgentHintAcrossPhases(ctx: ProjectContext, planId: string): 
  */
 function resolvePlanExecutorRuntime(ctx: ProjectContext, phase: string | null, planId: string): string | null {
   requireProjectContext(ctx, 'resolvePlanExecutorRuntime');
-  const cwd = ctx.projectRoot;
   try {
     if (!planId) return null;
     let planPath: string | null = null;
@@ -1121,7 +1114,7 @@ function resolvePlanExecutorRuntime(ctx: ProjectContext, phase: string | null, p
       if (!planFile) return null;
       planPath = path.join(phaseDir, planFile);
     } else {
-      const phasesDir = path.join(planningDir(cwd), 'phases');
+      const phasesDir = path.join(planningDir(ctx), 'phases');
       const found: string[] = [];
       for (const dirName of listMilestonePhaseDirs(phasesDir, { ctx }).value) {
         const phaseDir = path.join(phasesDir, dirName);
@@ -1606,14 +1599,13 @@ const spliceAfter = (raw: string, at: number, eol: string, line: string): string
  * with neither, nothing. Entries inside an open <details> (shipped blocks) are not the checklist.
  */
 function recordNewPhase(raw: string, ctx: ProjectContext, id: string | number, description: string, after?: string, label?: string): { content: string; entry: 'checklist' | 'progress_table' | 'none' } {
-  const cwd = ctx.projectRoot;
   const start = activeScopeStart(raw, ctx);
   // End at the active milestone's section so a later planned milestone's checklist is never the target.
   const end = currentMilestoneRawRanges(raw, ctx)?.primary.end;
   const scope = raw.slice(start, end !== undefined && end > start ? end : undefined);
   let custom = false;
   try { custom = loadConfig(ctx).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
-  const entrySrc = checklistEntrySrc(resolvePhaseIdConvention(cwd), false, custom);
+  const entrySrc = checklistEntrySrc(resolvePhaseIdConvention(ctx), false, custom);
   const entryRe = new RegExp(`^[ \\t]*${entrySrc}[^\\r\\n]*`, 'gim');
   const bullets = [...scope.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
@@ -1703,10 +1695,9 @@ function phaseEntryInsertOffset(rawContent: string, ctx: ProjectContext, phaseId
  * into a crash).
  */
 function assertDescriptionPreservesMilestoneScope(ctx: ProjectContext, description: string, command: string): void {
-  const cwd = ctx.projectRoot;
   let convention: string | null = null;
   try {
-    convention = resolvePhaseIdConvention(cwd);
+    convention = resolvePhaseIdConvention(ctx);
   } catch { /* unresolvable convention → treat as not-configured (base behaviour) */ }
   const offending = findMilestoneScopeHeadingLines(description, convention);
   if (offending.length === 0) return;
@@ -1929,7 +1920,7 @@ function collectSiblingWorktreePhaseNums(
   // call every allocator makes before reaching this horizon; the per-sibling
   // try/catch below still keeps any resolution failure fail-open.
   const ws = process.env['GSD_WORKSTREAM'] ?? null;
-  const siblingPlanningDir = (wt: string): string => planningDir(wt, ws);
+  const siblingPlanningDir = (wt: string): string => planningWorkspace.planningDirFrom(wt, ws);
   for (const line of porcelain.split('\n')) {
     if (!line.startsWith('worktree ')) continue;
     const wt = line.slice('worktree '.length).trim();
@@ -1945,7 +1936,7 @@ function collectSiblingWorktreePhaseNums(
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no
         // resolvable milestone simply contributes nothing.
-        const siblingCtx = contextForRoot(wt);
+        const siblingCtx = resolveProjectContext(wt, { explicit: wt });
         const siblingProject = loadConfig(siblingCtx)['project_code'];
         const siblingVersion = (getMilestoneInfo(siblingCtx) as { value?: { version?: string } | null }).value?.version ?? '';
         if (
@@ -1953,7 +1944,7 @@ function collectSiblingWorktreePhaseNums(
           && siblingProject.trim() === bracketContext.project
           && milestoneToken(siblingVersion) === bracketContext.milestone
         ) {
-          addBracketRoadmapPhaseNumbers(extractCurrentMilestone(content, contextForRoot(wt)), used, bracketContext);
+          addBracketRoadmapPhaseNumbers(extractCurrentMilestone(content, resolveProjectContext(wt, { explicit: wt })), used, bracketContext);
         }
         continue;
       }
@@ -1981,9 +1972,8 @@ function nextPhaseNum(max: number): number {
 
 /** Phase numbers already taken: the current milestone's text, phase directories, sibling worktrees (#1229, #3849, #5528). */
 function collectUsedPhaseNums(ctx: ProjectContext, content: string): Set<number> {
-  const cwd = ctx.projectRoot;
   const used = new Set(roadmapDeclaredPhaseNums(content));
-  collectPhaseDirNums(path.join(planningDir(cwd), 'phases'), used);
+  collectPhaseDirNums(path.join(planningDir(ctx), 'phases'), used);
   collectSiblingWorktreePhaseNums(ctx, used);
   return used;
 }
@@ -2176,7 +2166,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   }
   assertDescriptionPreservesMilestoneScope(ctx, description, 'phase add');
 
-  const convention = resolvePhaseIdConvention(cwd);
+  const convention = resolvePhaseIdConvention(ctx);
   // The naming projection reads config silently, so a corrupt project config is
   // reported as `config_parse_failed` before the loader's own diagnostics run.
   const naming = phaseDirectoryOptions(ctx, undefined, '');
@@ -2185,7 +2175,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
     if (usage) error(usage, naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
   }
   const config = loadConfig(ctx);
-  const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
   }
@@ -2194,7 +2184,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   if (convention === 'bracket') assertBracketGeneratedIdentity('phase add', config, customId);
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, config) : null;
 
-  const { newPhaseId, dirName, roadmapEntry } = withPlanningLock(cwd, () => {
+  const { newPhaseId, dirName, roadmapEntry } = withPlanningLock(ctx, () => {
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add');
@@ -2203,7 +2193,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
 
     let _dirName = '';
     if (bracketContext) {
-      const phasesOnDisk = path.join(planningDir(cwd), 'phases');
+      const phasesOnDisk = path.join(planningDir(ctx), 'phases');
       const usedPhaseNums = collectBracketPhaseNumbers(content, phasesOnDisk, bracketContext);
       collectSiblingWorktreePhaseNums(ctx, usedPhaseNums, bracketContext);
       _newPhaseId = nextPhaseNum(maxPhaseNum(usedPhaseNums));
@@ -2222,7 +2212,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
     }
 
     if (bracketContext) {
-      const dirPath = path.join(planningDir(cwd), 'phases', _dirName);
+      const dirPath = path.join(planningDir(ctx), 'phases', _dirName);
       assertPhaseDirectoryDestinationSafe(path.dirname(dirPath), _dirName, 'create');
       platformEnsureDir(dirPath);
       platformWriteSync(path.join(dirPath, '.gitkeep'), '');
@@ -2267,7 +2257,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
     name: description,
     slug,
     directory: toPosixPath(
-      path.join(path.relative(cwd, planningDir(cwd)), 'phases', dirName),
+      path.join(path.relative(cwd, planningDir(ctx)), 'phases', dirName),
     ),
     naming_mode: naming.phaseNaming,
     roadmap_entry: roadmapEntry,
@@ -2302,19 +2292,19 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
     assertDescriptionPreservesMilestoneScope(ctx, description, 'phase add-batch');
   }
   const config = loadConfig(ctx);
-  const convention = resolvePhaseIdConvention(cwd);
+  const convention = resolvePhaseIdConvention(ctx);
   const naming = phaseDirectoryOptions(ctx, undefined, '');
   if (descriptions.includes('--id') && convention !== 'bracket') {
     error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
   }
-  const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
   }
   if (convention === 'bracket') assertBracketGeneratedIdentity('phase add-batch', config);
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, config) : null;
 
-  const results = withPlanningLock(cwd, () => {
+  const results = withPlanningLock(ctx, () => {
     let rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add-batch');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add-batch');
@@ -2322,7 +2312,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
     if (bracketContext) {
       const used = collectBracketPhaseNumbers(
         content,
-        path.join(planningDir(cwd), 'phases'),
+        path.join(planningDir(ctx), 'phases'),
         bracketContext,
       );
       collectSiblingWorktreePhaseNums(ctx, used, bracketContext);
@@ -2366,7 +2356,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
     // Batch creation is all-or-nothing: validate every bracket destination
     // before the first directory or ROADMAP byte is written.
     if (bracketContext) {
-      const phasesDir = path.join(planningDir(cwd), 'phases');
+      const phasesDir = path.join(planningDir(ctx), 'phases');
       for (const { dirName } of validated) {
         assertPhaseDirectoryDestinationSafe(phasesDir, dirName, 'create');
       }
@@ -2385,7 +2375,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
     const added: Record<string, unknown>[] = [];
     for (const { description, slug, newPhaseId, dirName } of validated) {
       if (bracketContext) {
-        const dirPath = path.join(planningDir(cwd), 'phases', dirName);
+        const dirPath = path.join(planningDir(ctx), 'phases', dirName);
         platformEnsureDir(dirPath);
         platformWriteSync(path.join(dirPath, '.gitkeep'), '');
       }
@@ -2417,7 +2407,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
         name: description,
         slug,
         directory: toPosixPath(
-          path.join(path.relative(cwd, planningDir(cwd)), 'phases', dirName),
+          path.join(path.relative(cwd, planningDir(ctx)), 'phases', dirName),
         ),
         naming_mode: naming.phaseNaming,
       });
@@ -2726,10 +2716,9 @@ function isPhaseTokenWithin(token: string, ancestor: string): boolean {
  * only when STATE.md's `milestone:` is where that version came from.
  */
 function otherMilestonePhaseMessage(rawContent: string, foundAt: number, ctx: ProjectContext, afterPhase: string): string {
-  const cwd = ctx.projectRoot;
   let stateVersion: string | null = null;
   try {
-    const stateRaw = platformReadSync(path.join(planningDir(cwd), 'STATE.md'));
+    const stateRaw = platformReadSync(path.join(planningDir(ctx), 'STATE.md'));
     const scalar = stateRaw === null ? null : readStateMilestoneScalar(stateRaw);
     if (scalar !== null) stateVersion = classifyMilestoneScalar(scalar).version;
   } catch { /* unreadable STATE.md: getMilestoneInfo's own fallback below decides */ }
@@ -2759,17 +2748,17 @@ function cmdPhaseInsert(
   }
   assertDescriptionPreservesMilestoneScope(ctx, description, 'phase insert');
 
-  const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
   }
 
   const slug = generateSlugInternal(description) || '';
   const insertConfig = loadConfig(ctx);
-  const convention = resolvePhaseIdConvention(cwd);
+  const convention = resolvePhaseIdConvention(ctx);
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, insertConfig) : null;
 
-  const { decimalPhase, dirName, roadmapEntry } = withPlanningLock(cwd, () => {
+  const { decimalPhase, dirName, roadmapEntry } = withPlanningLock(ctx, () => {
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase insert');
 
@@ -2800,7 +2789,7 @@ function cmdPhaseInsert(
       );
     }
     const afterPhaseEscaped = phaseMarkdownRegexSource(normalizedAfter);
-    const insertConvention = resolvePhaseIdConvention(cwd);
+    const insertConvention = resolvePhaseIdConvention(ctx);
     const headingIntro = phaseHeadingPrefixSrcFor(
       PHASE_HEADING_BASELINE.LABEL_ONLY,
       insertConvention,
@@ -2873,7 +2862,7 @@ function cmdPhaseInsert(
       error(`Phase ${afterPhase} not found in ROADMAP.md`);
     }
 
-    const phasesDir = path.join(planningDir(cwd), 'phases');
+    const phasesDir = path.join(planningDir(ctx), 'phases');
     // #4304: reuse the SAME canonicalization computed above
     // (phaseToken on bracket, normalizePhaseName otherwise) rather than a
     // second, independent normalizePhaseName(afterPhase) call that would
@@ -2931,7 +2920,7 @@ function cmdPhaseInsert(
         recordIdentity: phaseIdMod.customPhaseQuery(afterPhase, insertNaming) !== null,
       }], insertNaming);
     }
-    const dirPath = path.join(planningDir(cwd), 'phases', _dirName);
+    const dirPath = path.join(planningDir(ctx), 'phases', _dirName);
 
     let updatedContent: string;
     let roadmapEntry: 'checklist' | 'progress_table' | 'none';
@@ -3108,7 +3097,7 @@ function cmdPhaseInsert(
     name: description,
     slug,
     directory: toPosixPath(
-      path.join(path.relative(cwd, planningDir(cwd)), 'phases', dirName),
+      path.join(path.relative(cwd, planningDir(ctx)), 'phases', dirName),
     ),
     roadmap_entry: roadmapEntry,
   };
@@ -3415,8 +3404,7 @@ function updateRoadmapAfterPhaseRemoval(
   customTarget: boolean,
   stableIds: ReadonlySet<string>,
 ): boolean {
-  const cwd = ctx.projectRoot;
-  return withPlanningLock(cwd, () => {
+  return withPlanningLock(ctx, () => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
     let content = originalContent;
     const escaped = escapeRegex(targetPhase);
@@ -5211,8 +5199,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
   mapping: BracketRenumberMapping[],
   ctx: ProjectContext,
 ): BracketRoadmapRewriteResult {
-  const cwd = ctx.projectRoot;
-  return withPlanningLock(cwd, () => {
+  return withPlanningLock(ctx, () => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
     const targetId = bracketPhaseId(context, removedInt, removedSubphase);
     const { content, roadmapLinesRewritten, keptOriginalLines } = planBracketRoadmapRemoval(
@@ -5315,8 +5302,7 @@ function stateCurrentPhaseAffectedByBracketRemoval(
   targetId: BracketRoadmapPhaseId,
   mapping: BracketRenumberMapping[],
 ): string | null {
-  const cwd = ctx.projectRoot;
-  const statePath = path.join(planningDir(cwd), 'STATE.md');
+  const statePath = path.join(planningDir(ctx), 'STATE.md');
   if (!fs.existsSync(statePath)) return null;
   const rawState = fs.readFileSync(statePath, 'utf-8');
   const fm = frontmatterMod.extractFrontmatter(rawState, statePath) as Record<string, unknown>;
@@ -5358,16 +5344,15 @@ function cmdPhaseRemove(
   raw: boolean,
 ): void {
   requireProjectContext(ctx, 'cmdPhaseRemove');
-  const cwd = ctx.projectRoot;
   if (!targetPhase) error('phase number required for phase remove');
 
-  const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
 
   if (!fs.existsSync(roadmapPath)) error('ROADMAP.md not found');
 
   const force = options.force || false;
-  const removeConvention = resolvePhaseIdConvention(cwd);
+  const removeConvention = resolvePhaseIdConvention(ctx);
   const removeContext = removeConvention === 'bracket'
     ? bracketWriteContext(ctx, loadConfig(ctx))
     : null;
@@ -5684,10 +5669,10 @@ function cmdPhaseRemove(
   // rebuild scans (`statePhaseDirsToScan`: milestone-scoped, deduped), so a
   // survivor OUTSIDE that set — another milestone's phase directory — does not
   // block the remove.
-  if (fs.existsSync(path.join(planningDir(cwd), 'STATE.md'))) {
+  if (fs.existsSync(path.join(planningDir(ctx), 'STATE.md'))) {
     const survivorStatusError = findVerificationStatusError(
       stateMod.statePhaseDirsToScan(ctx).filter((d: string) => d !== targetDir).map((d: string) => path.join(phasesDir, d)),
-      { convention: resolvePhaseIdConvention(cwd) },
+      { convention: resolvePhaseIdConvention(ctx) },
     );
     if (survivorStatusError) throw survivorStatusError;
   }
@@ -5763,7 +5748,7 @@ function cmdPhaseRemove(
       stableIds,
     );
 
-  const statePath = path.join(planningDir(cwd), 'STATE.md');
+  const statePath = path.join(planningDir(ctx), 'STATE.md');
   let stateUpdated = false;
   if (fs.existsSync(statePath)) {
     // #2640: report whether STATE.md content actually changed, not just file
@@ -6785,12 +6770,12 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // into the shared root that other workstreams read. Mirror the #1912 guard that
   // init.progress got (resolution: GSD_WORKSTREAM env > stored active pointer; an
   // explicit --ws sets GSD_WORKSTREAM upstream and satisfies the check).
-  const availableWorkstreams = listAvailableWorkstreams(cwd);
+  const availableWorkstreams = listAvailableWorkstreams(ctx);
   // #3579 root-cause fix: this is a check, not a consuming read — use the
   // non-mutating peek so an unresolvable pointer isn't self-healed (cleared)
   // here and then found "absent" by diagnoseUnresolvedActiveWorkstream below,
   // which would misreport a present-but-bad marker as no marker at all.
-  const resolvedWorkstream = resolveEnvWorkstream() ?? peekActiveWorkstream(cwd);
+  const resolvedWorkstream = resolveEnvWorkstream() ?? peekActiveWorkstream(ctx);
   if (availableWorkstreams.length > 0 && !resolvedWorkstream) {
     // #3579: getActiveWorkstream now inherits a pointer-less session's read
     // from the shared .planning/active-workstream marker, so reaching this
@@ -6798,7 +6783,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // didn't resolve (invalid name, or its workstream dir is gone) — a
     // materially different situation from "nothing was ever set" and one
     // that deserves its own diagnostic instead of the generic message below.
-    const diagnosis = diagnoseUnresolvedActiveWorkstream(cwd);
+    const diagnosis = diagnoseUnresolvedActiveWorkstream(ctx);
     if (diagnosis.present) {
       error(
         `phase.complete requires a workstream in workstream mode — the active-workstream marker names '${diagnosis.value}', but it did not resolve: ${describeUnresolvedWorkstreamReason(diagnosis.reason)}. Root STATE.md/ROADMAP.md (likely stale) would be written otherwise. ` +
@@ -6816,9 +6801,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     );
   }
 
-  const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
-  const statePath = path.join(planningDir(cwd), 'STATE.md');
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
+  const statePath = path.join(planningDir(ctx), 'STATE.md');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const today = realClock.localToday();
 
   const phaseInfoRaw = findPhaseInternal(ctx, phaseNum, undefined, directoryContext);
@@ -7053,7 +7038,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // still refresh state.json's `updated_at` (design doc §40 row 26).
   let anyPlanningWrite = false;
 
-  const verificationBlocked = withPlanningLock(cwd, () => {
+  const verificationBlocked = withPlanningLock(ctx, () => {
     // #3311: completing a phase while a live milestone claim (phase + session)
     // holds a DIFFERENT phase means two sessions are working two phases against
     // the single Current Position slot. Warn via the established warnings[]
@@ -7079,7 +7064,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     const verificationStatus = readVerificationStatus(phaseFullDir, {
       ctx: resolveProjectContext(cwd),
       runtime: resolveRuntime(cwd),
-      convention: resolvePhaseIdConvention(cwd),
+      convention: resolvePhaseIdConvention(ctx),
     });
     // #3057 B3: the staleness check inside readVerificationStatus can itself
     // fail (fs / scanPhasePlans / clock error), in which case `status` above
@@ -7109,7 +7094,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // for the same phases), so a report whose `status` is outside the closed
     // set fails this command having written nothing (withPlanningLock
     // releases the lock).
-    const preflightStatePath = path.join(planningDir(cwd), 'STATE.md');
+    const preflightStatePath = path.join(planningDir(ctx), 'STATE.md');
     if (fs.existsSync(preflightStatePath)) {
       assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx);
     }
@@ -7396,7 +7381,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // equivalent raw shape than the already-normalized on-disk original.
         roadmapUpdated = contentChangedAfterNormalize(roadmapPath, originalRoadmapContent, roadmapContent);
 
-        const reqPath = path.join(planningDir(cwd), 'REQUIREMENTS.md');
+        const reqPath = path.join(planningDir(ctx), 'REQUIREMENTS.md');
         if (fs.existsSync(reqPath)) {
           const phaseEsc = phaseMarkdownRegexSource(phaseNum, directoryContext);
           const currentMilestoneRoadmap = extractCurrentMilestone(roadmapContent, ctx);
@@ -7781,7 +7766,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       //      every aligned project, which is the majority case.
       // #5676: the numeric phase-token grammar follows the convention, so a
       // milestone-prefixed `03-02-beta` is phase `3-02`, not phase `3`.
-      const phaseConvention = resolvePhaseIdConvention(cwd);
+      const phaseConvention = resolvePhaseIdConvention(ctx);
       let diskNextNum: string | null = null;
       let diskNextName: string | null = null;
       let roadmapNextNum: string | null = null;

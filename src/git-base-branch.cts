@@ -35,7 +35,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -147,11 +147,10 @@ function readEffectiveGitConfig(
   ctx: ProjectContext,
   deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>,
 ): EffectiveGitConfig {
-  const cwd = ctx.projectRoot;
   let config: Record<string, unknown> = {};
 
   if (deps?.readFile && !deps.loadConfig) {
-    const raw = deps.readFile(configLoader.rootConfigPath(cwd));
+    const raw = deps.readFile(configLoader.rootConfigPath(ctx));
     if (raw) {
       try {
         const parsed: unknown = JSON.parse(raw);
@@ -616,7 +615,7 @@ export function cmdGitBaseBranch(
       );
     }
     // git runs in the checkout; the effective config is read from the project root.
-    const status = resolveProtectedBranchStatus(contextForRoot(ctx.worktreeRoot), args[1] ?? '', deps, ctx);
+    const status = resolveProtectedBranchStatus(resolveProjectContext(ctx.worktreeRoot, { explicit: ctx.worktreeRoot }), args[1] ?? '', deps, ctx);
     if (status.rejectedProtectedBranches.length > 0) {
       writeDiagnostic(
         `⚠ git-base-branch: ignoring ${status.rejectedProtectedBranches.length} unusable ` +
@@ -645,7 +644,7 @@ export function cmdGitBaseBranch(
   }
 
   const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx, deps);
-  const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(contextForRoot(ctx.worktreeRoot), configuredBase, deps);
+  const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(resolveProjectContext(ctx.worktreeRoot, { explicit: ctx.worktreeRoot }), configuredBase, deps);
   if (!verified) {
     const writeDiagnostic = deps?.writeDiagnostic ?? ((s: string) => process.stderr.write(s));
     writeDiagnostic(

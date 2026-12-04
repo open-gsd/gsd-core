@@ -2,18 +2,19 @@
 
 /**
  * #6898 (ADR-4908 section 3, step "Contract"): the closing PR of the 2c-3 program removes the transitional string form of the
- * project root. `string` leaves `RootInput`, and `legacyDispatchCwd` and `contextForRoot` are deleted, so no caller can hand a
- * library function a hand-resolved root any more.
+ * project root. `RootInput` and its module `root-input.cts` are deleted, and `legacyDispatchCwd` and `contextForRoot` are deleted,
+ * so no caller can hand a library function a hand-resolved root any more.
  */
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
-const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+const repoRoot = path.join(__dirname, '..');
+const libDir = path.join(repoRoot, 'gsd-core', 'bin', 'lib');
 const projectContext = require(path.join(libDir, 'project-context.cjs'));
-const rootInput = require(path.join(libDir, 'root-input.cjs'));
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const planningWorkspace = require(path.join(libDir, 'planning-workspace.cjs'));
 
 describe('the transitional string-root exports are retired (#6898)', () => {
   for (const name of ['legacyDispatchCwd', 'contextForRoot']) {
@@ -27,13 +28,13 @@ describe('the transitional string-root exports are retired (#6898)', () => {
     assert.equal(typeof projectContext.requireProjectContext, 'function');
   });
 
-  test('projectRootOf returns the root a context carries', () => {
-    assert.equal(rootInput.projectRootOf(stubProjectContext('/repo')), '/repo');
+  test('the root-input source module is gone', () => {
+    assert.equal(fs.existsSync(path.join(repoRoot, 'src', 'root-input.cts')), false);
   });
 
-  for (const [label, value] of [['a string', '/repo'], ['an empty string', ''], ['null', null], ['a number', 7], ['an array', []]]) {
-    test(`projectRootOf rejects ${label} with a TypeError`, () => {
-      assert.throws(() => rootInput.projectRootOf(value), (err) => err instanceof TypeError && err.message.includes('projectRootOf'));
-    });
-  }
+  test('planning-workspace keeps the pure directory forms the directory-per-call callers use', () => {
+    for (const name of ['planningDirFrom', 'planningRootFrom', 'projectConfigPathFrom', 'rootConfigPathFrom', 'planningPathsFrom']) {
+      assert.equal(typeof planningWorkspace[name], 'function');
+    }
+  });
 });

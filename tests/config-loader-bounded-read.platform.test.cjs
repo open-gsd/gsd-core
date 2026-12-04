@@ -43,7 +43,7 @@ const PLANNING_WORKSPACE_PATH = path.join(LIB_DIR, 'planning-workspace.cjs');
 const RUNTIME_SLASH_PATH = path.join(LIB_DIR, 'runtime-slash.cjs');
 const SHELL_PROJECTION_PATH = path.join(LIB_DIR, 'shell-command-projection.cjs');
 const LOAD_RESOLVED_SCRIPT =
-  'const p = require("node:path"); process.stdout.write(JSON.stringify(require(process.argv[1]).loadConfigResolved(require(p.join(p.dirname(process.argv[1]), "project-context.cjs")).contextForRoot(process.argv[2]))))';
+  'const p = require("node:path"); process.stdout.write(JSON.stringify(require(process.argv[1]).loadConfigResolved(require(p.join(p.dirname(process.argv[1]), "project-context.cjs")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }))))';
 const SKIP_WIN32 = process.platform === 'win32' ? 'no FIFOs or control-character names on Windows' : false;
 
 function makeFifo(fifoPath) {
@@ -1219,7 +1219,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     ['capability-activation resolveConfigKey', 'capability-activation',
       'm.resolveConfigKey("security_enforcement", { config: {}, cwd, registry: {} })'],
     ['capability-writer setCapabilityState', 'capability-writer', 'm.setCapabilityState(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { id: "x", enabled: true })'],
-    ['configuration migrateOnDisk', 'configuration', 'm.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).contextForRoot(cwd), require("node:path").join(cwd, ".planning", "config.json"))'],
+    ['configuration migrateOnDisk', 'configuration', 'm.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd, { explicit: cwd }), require("node:path").join(cwd, ".planning", "config.json"))'],
     ['project-context resolveProjectContext', 'project-context', 'm.resolveProjectContext(require("node:path").join(cwd, "sub", "dir"))'],
     ['planning-snapshot buildConfigField', 'planning-snapshot', 'm.buildPlanningSnapshot(cwd)'],
     ['phase-locator phaseDirectoryOptions', 'phase-locator', 'm.phaseDirectoryOptions(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
@@ -1313,7 +1313,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     const script = [
       'const path = require("node:path");',
       'const m = require(path.join(process.argv[1], "configuration.cjs"));',
-      'process.stdout.write(JSON.stringify(m.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).contextForRoot(process.argv[2]), path.join(process.argv[2], ".planning", "config.json"))));',
+      'process.stdout.write(JSON.stringify(m.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }), path.join(process.argv[2], ".planning", "config.json"))));',
     ].join('\n');
 
     const r = runNode(['-e', script, LIB_DIR, tmpDir], {
