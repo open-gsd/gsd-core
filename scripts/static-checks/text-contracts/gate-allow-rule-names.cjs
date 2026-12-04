@@ -9,7 +9,7 @@ const path = require('node:path');
 const SCANNER = 'gsd-core/bin/lib/token-scanner.cjs';
 const DOCS = 'docs/reference/gate-predicates.md';
 
-const spans = (text) => text.split('`').filter((_, i) => i % 2 === 1);
+const { codeSpans: spans } = require('./lib/audit-milestone-open-work-step.cjs');
 const line = (text, start) => text.split('\n').find((l) => l.startsWith(start)) ?? '';
 // The names stand before the first full stop of the line.
 const documented = (text, start) => spans(line(text, start).split('. ')[0]);

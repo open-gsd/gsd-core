@@ -647,8 +647,8 @@ describe('regressions', () => {
       // MILESTONE_GATE_BLOCKED (a blocking ship:pre predicate gate refusing `milestone complete`).
       // Keep all previous members while checking the four intentional additions.
       // #6043 (ADR-4908 §3) adds COMMIT_NOT_GIT_REPO and COMMIT_OUTSIDE_WORKTREE
-      // for the commit verb's typed refusals: 31 -> 33.
-      // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 33 -> 34.
+      // for the commit verb's typed refusals: 30 -> 32.
+      // #6399 adds STATE_PLANS_NO_LINE for `state begin-phase --plans` with nowhere to record the count: 32 -> 33.
       assert.strictEqual(seen.reasonCount, 34);
       assert.deepEqual(seen.keys, [
         'CONFIG_KEY_NOT_FOUND', 'CONFIG_NO_FILE', 'CONFIG_PARSE_FAILED', 'CONFIG_INVALID_KEY',

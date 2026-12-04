@@ -181,7 +181,7 @@ ADR-2008 "Trust model".
 - `command` longer than 4096 chars.
 - Literal retired `$PHASE_*`, `${PHASE_*}`, other braced parameter, length and indirect spellings listed under "Breaking migration", even when a manifest declares its own variable of that name. Arithmetic and backslash-newline spellings are outside this literal guard.
 - `timeout` present but not a positive finite number.
-- A phase variable that is not provably in plain double quotes (see "Phase environment values" above).
+- A phase variable that is not provably in plain double quotes (see "Allowed positions" above).
 - A pre-#5482 name (`PHASE_NUMBER`, `PHASE_DIR`, `PHASE_REQ_IDS`) in the braced form (`${PHASE_DIR}`), in any quoting. A bare `$PHASE_DIR` is the gate's own shell variable.
 - Unknown `kind`.
 
