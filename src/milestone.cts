@@ -576,7 +576,9 @@ const SHIP_GATE_RUN_BUDGET_MS = 300_000;
 function commandTimeoutSeconds(predicate: unknown, leftMs: number): unknown {
   const p = predicate as { kind?: unknown; timeout?: unknown } | null;
   if (p === null || typeof p !== 'object' || p.kind !== 'command-exit-zero') return predicate;
-  const own = typeof p.timeout === 'number' ? p.timeout : gatePredicateEvaluator.COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS / 1000;
+  // A non-number timeout goes on to the evaluator, which refuses it.
+  if (p.timeout !== undefined && typeof p.timeout !== 'number') return predicate;
+  const own = p.timeout ?? gatePredicateEvaluator.COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS / 1000;
   return { ...p, timeout: Math.min(own, Math.max(leftMs, 1) / 1000) };
 }
 

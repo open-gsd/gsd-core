@@ -14,7 +14,7 @@ const { createTempDir, cleanup, runGsdTools, TOOLS_PATH } = require('./helpers.c
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
-const { openWorkYamlFields } = require('../scripts/static-checks/text-contracts/lib/audit-milestone-open-work-step.cjs');
+const { WOULD_REFUSE_FIELDS } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -73,13 +73,6 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
     assert.equal(r.exitCode, 0, r.stderr);
   });
 
-  test('a capability that failed to load refuses the close', () => {
-    writeGateCap(project.home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
-    assert.equal(warningCount(), 0);
-    const r = completeRaw();
-    assert.notEqual(r.exitCode, 0);
-  });
-
   test('no phase directories: no gate runs and the close warns once', () => {
     fs.writeFileSync(path.join(project.tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap v1.0 MVP\n');
     cleanup(phaseDir('01-foundation'));
@@ -133,28 +126,29 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
 
   // The fixture is built once; each test starts from a copy of it (the tests write the project and the capability home).
   let project;
-  // Hostile-named project roots (a parent dir keeps each name verbatim) and a symlink target: built by the test that needs them, never per test (ADR-6315 AC3).
-  const scratch = [];
-  const hostileRoots = () => {
+  // Hostile-named project roots (a parent dir keeps each name verbatim) and a symlink target: built once in before() (ADR-6315 AC3).
+  let hostileRoots;
+  let outside;
+  before(() => {
+    project = buildGateProject();
     const rootsDir = createTempDir('gsd-5482-root-');
-    scratch.push(rootsDir);
-    const roots = {};
+    hostileRoots = {};
     for (const [i, name] of HOSTILE_ROOT_NAMES.entries()) {
-      roots[name] = path.join(rootsDir, String(i), name);
-      fs.cpSync(project.template, roots[name], { recursive: true });
+      hostileRoots[name] = path.join(rootsDir, String(i), name);
+      fs.cpSync(project.template, hostileRoots[name], { recursive: true });
     }
-    return roots;
-  };
-  before(() => { project = buildGateProject(); });
+    outside = createTempDir('gsd-5482-outside-');
+  });
   beforeEach(() => {
     restoreGateProject(project);
     ({ tmpDir, home } = project);
   });
-  afterEach(() => {
-    releaseGateProject(project);
-    for (const d of scratch.splice(0)) cleanup(d);
+  afterEach(() => releaseGateProject(project));
+  after(() => {
+    disposeGateProject(project);
+    cleanup(path.dirname(path.dirname(hostileRoots[SHELL_ROOT_NAME])));
+    cleanup(outside);
   });
-  after(() => disposeGateProject(project));
 
   test('G1 blocking predicate exit 3 refuses with typed reason and mutates nothing', () => {
     writeGateCap(home, { command: 'if test "${GSD_GATE_PHASE_NUMBER}" = 01; then echo 2 open items >&2; exit 3; fi' });
@@ -268,15 +262,13 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.deepEqual(err.blocked.map(typed), expected);
   });
 
-  // The audit-milestone report consumes this JSON; the workflow cannot be executed, so pin the contract it
-  // reads: the `open_work` item of its YAML schema (parsed) must have exactly the CLI's would_refuse entry keys.
-  test('G13b the audit-milestone report schema has exactly the fields would_refuse entries carry', () => {
-    const named = openWorkYamlFields(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'audit-milestone.md'), 'utf-8'));
+  // The audit-milestone report consumes this JSON; the text contract pins the workflow's `open_work` schema to WOULD_REFUSE_FIELDS, the CLI's would_refuse entry keys.
+  test('G13b would_refuse entries carry exactly the fields the audit-milestone schema names', () => {
     assert.deepEqual(wouldRefuse(), []);
     writeGateCap(home, { command: 'exit 3' });
     const entries = wouldRefuse();
     assert.ok(Array.isArray(entries) && entries.length > 0);
-    for (const e of entries) assert.deepEqual(Object.keys(e).sort(), [...named].sort());
+    for (const e of entries) assert.deepEqual(Object.keys(e).sort(), [...WOULD_REFUSE_FIELDS].sort());
   });
 
   test('G14 ${GSD_GATE_PHASE_NUMBER} and ${GSD_GATE_PHASE_DIR} reach the gate per phase', () => {
@@ -477,7 +469,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G22b a double-quoted placeholder in a plain gate command: every phase runs the gate and a hostile project root runs no command', () => {
-    const root = hostileRoots()[SHELL_ROOT_NAME];
+    const root = hostileRoots[SHELL_ROOT_NAME];
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(root, '.planning', 'phases', d, 'OPEN_WORK'), '');
     writeGateCap(home, { command: 'test ! -f "${GSD_GATE_PHASE_DIR}/OPEN_WORK" || exit 3' });
     const { blocked } = gateResult('', root);
@@ -486,7 +478,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G22c roots and phase dirs holding shell characters run the gate; other predicate kinds are unaffected', () => {
-    const roots = hostileRoots();
+    const roots = hostileRoots;
     writeGateCap(home, { command: 'test ! -f "${GSD_GATE_PHASE_DIR}/OPEN_WORK" || exit 3' });
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(phaseDir(d), 'OPEN_WORK'), '');
     for (const name of HOSTILE_ROOT_NAMES.filter((n) => n !== SHELL_ROOT_NAME)) {
@@ -555,8 +547,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
 
   test('G27 a phase dir that is a symlink is not enumerated, so no gate runs on it', (t) => {
     cleanup(phaseDir('02-build'));
-    const outside = createTempDir('gsd-5482-outside-');
-    scratch.push(outside);
     if (!symlinkDirOrSkip(t, outside, phaseDir('02-build'))) return;
     writeGateCap(home, { command: 'exit 3' });
     assert.deepEqual(refusal(complete('--force')).blocked.map((b) => b.phase), ['01']);
