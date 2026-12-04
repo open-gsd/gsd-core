@@ -50,6 +50,7 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
@@ -997,6 +998,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       const head = git(tmpDir, 'rev-parse', 'HEAD');
       const c = runGsdTools(['commit', 'docs: malformed', ...argv(rel)], tmpDir);
       assert.strictEqual(c.success, false, 'the CLI refuses the spelling with its own error');
+      assert.ok(!/^\s+at .+:\d+:\d+\)?$/m.test(`${c.output}\n${c.error}`), 'no stack trace shows');
       assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head, 'no commit was made');
       assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
       assert.strictEqual(git(tmpDir, 'diff', '--name-only'), `${rel}/STATE.md\n`, 'the edit stays uncommitted');
@@ -1578,7 +1580,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const outside = createTempDir('gsd-5505-nogit-');
       t.after(() => cleanup(outside));
       const listing = listStagedStateJsonRemovals(outside);
-      assert.deepStrictEqual([listing.value, listing.scope], [[], 'unreadable']);
+      assert.deepStrictEqual([listing.value, listing.scope], [[], SCOPE.UNREADABLE]);
     });
 
     test('aRuleProbeGitCannotAnswerIsUnsafeNotAbsent', (t) => {
