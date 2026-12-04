@@ -824,7 +824,7 @@ function cmdUatCompleteSession(
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const commandsMod = require('./commands.cjs') as {
     cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean): void;
-    commitRefusal(ctx: ProjectContext, planningCwd: string, files: string[] | undefined, filesRemoved: string[] | undefined): { reason: string; message: string } | null;
+    commitRefusal(ctx: ProjectContext, files: string[] | undefined, filesRemoved: string[] | undefined): { reason: string; message: string } | null;
     commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown>, files: string[] | undefined): { resolved: boolean };
   };
   // The UAT file is already written, so a commit the context refuses (not a git repository, or a file
@@ -833,7 +833,7 @@ function cmdUatCompleteSession(
   // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
   // commit; otherwise cmdCommit below reports the skip itself.
   const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx), [relPath]).resolved;
-  const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, ctx.projectRoot, [relPath], undefined) : null;
+  const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, [relPath], undefined) : null;
   if (refusal) {
     process.stderr.write(`${refusal.message}\n`);
     output({ changed: true, status: result.status, committed: false, reason: refusal.reason }, raw);
