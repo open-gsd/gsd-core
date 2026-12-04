@@ -48,6 +48,7 @@ const { acquireStateLock, releaseStateLock, readModifyWriteStateMd } = stateMod;
 const { withPlanningLock } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Fake-clock proof: acquireStateLock accepts and uses the clock seam
@@ -819,7 +820,7 @@ describe('readModifyWriteStateMd lock cleanup on error', () => {
   test('lock file absent after transformFn throws', () => {
     const clock = makeFakeClock(0);
     assert.throws(
-      () => readModifyWriteStateMd(statePath, () => { throw new Error('intentional transform error'); }, tmpDir, undefined, clock),
+      () => readModifyWriteStateMd(statePath, () => { throw new Error('intentional transform error'); }, stubProjectContext(tmpDir), undefined, clock),
       /intentional transform error/,
       'error from transformFn must propagate'
     );
@@ -828,7 +829,7 @@ describe('readModifyWriteStateMd lock cleanup on error', () => {
 
   test('clock seam is passed through — no real sleep on immediate acquisition', () => {
     const clock = makeFakeClock(0);
-    readModifyWriteStateMd(statePath, (c) => c + '\n**Patched:** yes\n', tmpDir, undefined, clock);
+    readModifyWriteStateMd(statePath, (c) => c + '\n**Patched:** yes\n', stubProjectContext(tmpDir), undefined, clock);
     const content = fs.readFileSync(statePath, 'utf-8');
     assert.strictEqual(stateExtractField(content, 'Patched'), 'yes', 'transform must be applied');
     assert.strictEqual(clock.sleepCalls.length, 0, 'no sleep when lock is immediately available');

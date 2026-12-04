@@ -24,6 +24,7 @@ const {
   GIT_STATUS_TIMEOUT_MS,
 } = require('../hooks/gsd-statusline.js');
 const { cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // Found while implementing #5105: the statusline reads STATE.md's frontmatter from the block the
 // one fence owner finds. Its old regex missed a BOM block and closed on a `--- x` line, dropping
@@ -3900,7 +3901,7 @@ describe('evaluateUpdateCache lineage guard', () => {
         ];
         for (const candidate of candidates) {
           const hookAccepts = isValidStateHeadStamp(candidate);
-          const moduleAccepts = readStateHeadFreshness(dir, candidate).state_head !== null;
+          const moduleAccepts = readStateHeadFreshness(resolveProjectContext(dir), candidate).state_head !== null;
           assert.equal(hookAccepts, moduleAccepts, `fence mismatch for candidate ${JSON.stringify(candidate)}`);
         }
       });
@@ -3918,7 +3919,7 @@ describe('evaluateUpdateCache lineage guard', () => {
 
         function assertAgree(dir, stamp) {
           const hookIr = deriveStateFreshness(dir, stamp);
-          const moduleIr = readStateHeadFreshness(dir, stamp);
+          const moduleIr = readStateHeadFreshness(resolveProjectContext(dir), stamp);
           assert.equal(hookIr.state_head, moduleIr.state_head, 'state_head mismatch');
           assert.equal(hookIr.commits_behind, moduleIr.commits_behind, 'commits_behind mismatch');
           assert.equal(hookIr.commit_stale, moduleIr.commit_stale, 'commit_stale mismatch');

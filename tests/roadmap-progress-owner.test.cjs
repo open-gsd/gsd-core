@@ -24,6 +24,7 @@ const { buildStateContract } = require('../gsd-core/bin/lib/state-contract.cjs')
 const { inspectWorkstream } = require('../gsd-core/bin/lib/workstream-inventory.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { createFixture, seedWorkstream } = require('./fixtures/index.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const HEADER = '| Phase | Milestone | Plans Complete | Status | Completed |\n| --- | --- | --- | --- | --- |';
 const table = (rows) => `${HEADER}\n${rows.map(([p, ms, status]) => `| ${p} | ${ms} | 1/1 | ${status} | - |`).join('\n')}\n`;
@@ -216,7 +217,7 @@ describe('#5761 readers agree with the owner', () => {
     const viaContract = (content) => {
       fs.mkdirSync(path.join(tmp, '.planning'), { recursive: true });
       fs.writeFileSync(path.join(tmp, '.planning', 'ROADMAP.md'), content);
-      return buildStateContract(tmp, { now: () => 0, classify: () => ({ actions: [], recommended: null, summary: '' }) })
+      return buildStateContract(stubProjectContext(tmp), { now: () => 0, classify: () => ({ actions: [], recommended: null, summary: '' }) })
         .phases.map((p) => p.number);
     };
     assert.deepEqual(check(viaContract), []);
