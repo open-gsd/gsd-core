@@ -230,6 +230,18 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(parseJson(r.error.trim(), r.error).reason, ERROR_REASON.MILESTONE_GATE_BLOCKED, r.error);
   });
 
+  // --check-gates only widens --dry-run: next to --confirm it changes nothing, and alone it never closes or runs a gate.
+  test('G7b --check-gates without --dry-run: --confirm still refuses; with no --confirm nothing runs or closes', () => {
+    writeGateCap(home, { command: 'exit 1' });
+    const withConfirm = complete('--check-gates');
+    assert.equal(withConfirm.success, false);
+    assert.equal(parseJson(withConfirm.error.trim(), withConfirm.error).reason, ERROR_REASON.MILESTONE_GATE_BLOCKED, withConfirm.error);
+    const alone = runGsdToolsProcess('--json-errors milestone complete v1.0 --name MVP --check-gates', tmpDir, env());
+    assert.equal(alone.success, false, `expected refusal, got: ${alone.output}`);
+    assert.notEqual(parseJson(alone.error.trim(), alone.error).reason, ERROR_REASON.MILESTONE_GATE_BLOCKED, alone.error);
+    assert.equal(archived(), false);
+  });
+
   test('G8 query-kind blocking gate is prose-only: the engine skips it with a warning', () => {
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
     assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: 'open-work' }] });

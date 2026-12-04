@@ -662,7 +662,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
       // A running command gets at most the time left, so one slow gate cannot overrun the budget.
       const gatePredicate = commandTimeoutSeconds(predicate, deadline - now());
       const result = evaluateCheckPredicate({
-        projectDir: cwd,
+        ctx,
         args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
       }, deps);
       if (isGateUsageFailure(result)) {
