@@ -15,7 +15,7 @@
  *   (e) empty segments and edge separators change nothing; `''`, `/`, `//` and `\` are not test files
  */
 
-const { describe, test } = require('node:test');
+const { after, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 const fs = require('node:fs');
@@ -81,24 +81,27 @@ describe('#5181 tdd-test-files matcher properties', () => {
     }));
   });
 
-  test('(d) git and isTestFilePath agree on random nested, mixed-case paths', (t) => {
-    // The #5181 defect: git read the list differently from the router. One repo and one commit per run.
-    const dirs = [];
-    t.after(() => dirs.forEach(cleanup));
-    fc.assert(fc.property(seededPaths, (files) => {
-      const dir = createTempGitProject('gsd-5181-agree-');
-      dirs.push(dir);
-      for (const rel of files) {
-        const abs = path.join(dir, rel);
-        fs.mkdirSync(path.dirname(abs), { recursive: true });
-        fs.writeFileSync(abs, 'x\n');
-      }
-      gitOrThrow(['add', '-A'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-      gitOrThrow(['commit', '-m', 'test(1-01): seed'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-      const out = gitOrThrow(['log', '--format=', '--name-only', '--', ...TEST_FILE_GIT_PATHSPECS], { cwd: dir });
-      const hits = new Set(out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
-      for (const rel of files) assert.equal(hits.has(rel), isTestFilePath(rel), `${rel}: git ${hits.has(rel)} vs router`);
-    }), { numRuns: 25 });
+  describe('(d) git and isTestFilePath agree on random nested, mixed-case paths', () => {
+    // The #5181 defect: git read the list differently from the router. One repo, built once; each run replaces the tree and commits it.
+    let dir;
+    before(() => { dir = createTempGitProject('gsd-5181-agree-'); });
+    after(() => cleanup(dir));
+
+    test('every seeded path is a hit exactly when the router says it is a test file', () => {
+      fc.assert(fc.property(seededPaths, (files) => {
+        for (const entry of fs.readdirSync(dir)) if (entry !== '.git') fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+        for (const rel of files) {
+          const abs = path.join(dir, rel);
+          fs.mkdirSync(path.dirname(abs), { recursive: true });
+          fs.writeFileSync(abs, 'x\n');
+        }
+        gitOrThrow(['add', '-A'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+        gitOrThrow(['commit', '-m', 'test(1-01): seed', '--allow-empty'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+        const out = gitOrThrow(['log', '-1', '--format=', '--name-only', '--', ...TEST_FILE_GIT_PATHSPECS], { cwd: dir });
+        const hits = new Set(out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+        for (const rel of files) assert.equal(hits.has(rel), isTestFilePath(rel), `${rel}: git ${hits.has(rel)} vs router`);
+      }), { numRuns: 25 });
+    });
   });
 
   test('(e) empty segments and edge separators do not change the answer (control)', () => {

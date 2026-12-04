@@ -19,7 +19,7 @@
  * `03A`) are tolerated by the resolver's pattern, not by shell arithmetic.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -132,18 +132,18 @@ describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolve
 // These rows drive the REAL pathspec, extracted from the shipped workflow, against
 // a real git repo. Re-typing the pattern into the test would only assert that two
 // copies of a string agree; running it answers the question the gate actually asks.
-describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
-  // Pull the pathspec out of the workflow rather than restating it: the thing
-  // under test is what SHIPS, not a copy maintained alongside it.
-  function shippedRedPathspec() {
-    const w = fs.readFileSync(WORKFLOW, 'utf8');
-    const line = w.split(/\r?\n/).find((l) => l.includes('RED_COMMIT=$(gsd_run check evaluation-scope'));
-    assert.ok(line, 'the RED_COMMIT line must exist in execute-phase.md');
-    const specs = [...line.matchAll(/--pathspec "([^"]{1,200})"/g)].map((m) => m[1]);
-    assert.ok(specs.length > 0, `expected --pathspec arguments, parsed none from: ${line}`);
-    return specs;
-  }
+// Pull the pathspec out of the workflow rather than restating it: the thing
+// under test is what SHIPS, not a copy maintained alongside it.
+function shippedRedPathspec() {
+  const w = fs.readFileSync(WORKFLOW, 'utf8');
+  const line = w.split(/\r?\n/).find((l) => l.includes('RED_COMMIT=$(gsd_run check evaluation-scope'));
+  assert.ok(line, 'the RED_COMMIT line must exist in execute-phase.md');
+  const specs = [...line.matchAll(/--pathspec "([^"]{1,200})"/g)].map((m) => m[1]);
+  assert.ok(specs.length > 0, `expected --pathspec arguments, parsed none from: ${line}`);
+  return specs;
+}
 
+describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
   // One seeded repo, one commit, reused by every row below.
   function seedRepo(t) {
     const dir = createTempGitProject('gsd-4379-');
@@ -259,10 +259,14 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
     gitOrThrow(['commit', '-m', 'test(1-01): add the failing Go test'], { cwd: dir });
     assert.deepEqual(redCommits().map((c) => c.subject), ['test(1-01): add the failing Go test']);
   });
+});
 
-  test('through the resolver: a nested RED commit is found, a nested implementation-only commit is not (#5181; the implementation-only assertion is a control)', (t) => {
-    const dir = createTempGitProject('gsd-5181-resolver-');
-    t.after(() => cleanup(dir));
+describe('#5181 — nested RED commits through the resolver', () => {
+  let dir;
+  before(() => { dir = createTempGitProject('gsd-5181-resolver-'); });
+  after(() => cleanup(dir));
+
+  test('through the resolver: a nested RED commit is found, a nested implementation-only commit is not (#5181; the implementation-only assertion is a control)', () => {
     const specs = shippedRedPathspec();
     const redSubjects = () => resolveEvaluationScope(resolveProjectContext(dir), { kind: 'plan', planId: '1-01' }, { pathspecs: specs, commitsOnly: true, maxCommits: 1 })
       .commits.map((c) => c.subject);
