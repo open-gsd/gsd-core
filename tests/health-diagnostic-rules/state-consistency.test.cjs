@@ -774,9 +774,10 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     // runs (#5882 review). The behavior these sentences describe is pinned in
     // tests/milestone-archive.test.cjs (quickArchiveResetDependsOnDirectoriesNotRows)
     // and tests/state-prune.test.cjs (#6389).
-    // #6389: the remedy is rendered from a typed IR, so the claims are
-    // asserted on the IR's fields and the emitted string is its rendering.
-    const { W031_REMEDY, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    // #6389: the remedy is rendered from a typed IR; the claims are asserted
+    // on the emitted text below, as literals. The IR is exported, so its
+    // shape is pinned here too: changing it is a deliberate test edit.
+    const { W031_REMEDY } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
     assert.deepEqual(W031_REMEDY, {
       prune: {
         command: 'gsd-tools state prune',
@@ -810,7 +811,6 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     ]) {
       assert.ok(remedyText.includes(fact), `W031 remedy must state: ${fact}\n--- remedy:\n${remedyText}`);
     }
-    assert.equal(typeof renderW031Remedy, 'function');
   });
 
   // #6389 review: the renderer reads every field of its IR, so a field cannot change while the emitted text stays
@@ -829,10 +829,41 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
       let changed;
       try {
         changed = renderW031Remedy(clone) !== base;
-      } catch {
+      } catch (err) {
+        // Only the renderer's own refusal of an unknown value counts; any other error fails the test.
+        if (!(err instanceof TypeError) || !/^W031 remedy: /.test(err.message)) throw err;
         changed = true;
       }
       assert.ok(changed, `${group}.${field} does not reach the rendered W031 remedy`);
+    }
+  });
+
+  // #6389 review: an enumerated IR value with no phrase is a TypeError, never a silent default: a non-string value,
+  // and a key every object inherits (`toString`), are both refused. So is a `moves` that does not name a directory's
+  // children.
+  test('W031 remedy: an enumerated field with no phrase, or a moves without /*, is refused with a TypeError', () => {
+    const { W031_REMEDY, renderW031Remedy } = require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const enumerated = [
+      ['prune', 'quickRowsWithoutDirectory'],
+      ['archiveQuick', 'resetTrigger'],
+      ['archiveQuick', 'resetScope'],
+      ['archiveQuick', 'withoutDirectories'],
+    ];
+    for (const [group, field] of enumerated) {
+      const valid = W031_REMEDY[group][field];
+      for (const bad of [{ toString: () => valid }, 7, null, 'toString', 'hasOwnProperty', '__proto__']) {
+        const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+        clone[group][field] = bad;
+        assert.throws(() => renderW031Remedy(clone),
+          (err) => err instanceof TypeError && err.message.startsWith(`W031 remedy: no phrase for ${group}.${field} = `),
+          `${group}.${field} = ${typeof bad === 'string' ? bad : typeof bad} must be refused`);
+      }
+    }
+    for (const moves of ['.planning/quick/', '.planning/quick', '.planning/quick/**x']) {
+      const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+      clone.archiveQuick.moves = moves;
+      assert.throws(() => renderW031Remedy(clone),
+        (err) => err instanceof TypeError && err.message.startsWith('W031 remedy: archiveQuick.moves must name a directory\'s children'));
     }
   });
 
