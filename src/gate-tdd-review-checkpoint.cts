@@ -37,6 +37,9 @@ import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, summaryCommitsA
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module (#5354)
 import frontmatterMod = require('./frontmatter.cjs');
 const { frontmatterKeyHasValue, extractFrontmatter, rawFrontmatterMapping } = frontmatterMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module (#5354)
+import configFileReadMod = require('./config-file-read.cjs');
+const { printablePath } = configFileReadMod;
 
 interface TddPlanRowBase {
   planId: string;
@@ -175,7 +178,7 @@ function unreadableReview(
   unreadable: UnreadableSource[],
   reviewed?: { rows: TddPlanRow[]; violations: number; table: string },
 ): GateResult {
-  const names = unreadable.map((u) => `${u.source} (${u.reason})`).join(', ');
+  const names = unreadable.map((u) => printablePath(`${u.source} (${u.reason})`)).join(', ');
   // A failed `--record` write comes after the review ran: it keeps the review result and says nothing was sealed.
   const { rows, violations, table } = reviewed ?? { rows: [] as TddPlanRow[], violations: 0, table: '' };
   const message = reviewed
