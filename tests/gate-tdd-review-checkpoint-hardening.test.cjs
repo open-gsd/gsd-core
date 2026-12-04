@@ -598,9 +598,9 @@ describe('#5354 tdd review checkpoint seal', () => {
       },
     },
     {
-      name: 'an unreadable plan whose name holds ESC is printed escaped in the message', posix: true,
+      name: 'an unreadable plan whose name holds ESC is listed escaped', posix: true,
       make: (t, dir) => fs.mkdirSync(path.join(dir, '.planning', 'phases', '01-x', '01-09-\u001b[31m-PLAN.md')),
-      after: (dir, r) => { assert.equal(r.payload.message.includes('\u001b'), false); assert.equal(r.payload.message.includes('\\x1b'), true); },
+      after: (dir, r) => assert.equal(path.basename(r.payload.unreadable[0].source), '01-09-\\x1b[31m-PLAN.md'),
     },
     { name: '--record over a seal that is a directory reports unreadable instead of throwing', args: ['--record'], make: (t, dir) => fs.mkdirSync(path.join(dir, SEAL)) },
     { name: '--record refuses to overwrite a malformed seal and leaves it untouched', args: ['--record'], make: (t, dir) => w(dir, SEAL, '{not json'), after: (dir) => assert.equal(fs.readFileSync(path.join(dir, SEAL), 'utf8'), '{not json') },

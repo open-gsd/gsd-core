@@ -175,10 +175,12 @@ interface UnreadableSource {
 function unreadableReview(
   phase: string,
   tddPlans: number,
-  unreadable: UnreadableSource[],
+  rawUnreadable: UnreadableSource[],
   reviewed?: { rows: TddPlanRow[]; violations: number; table: string },
 ): GateResult {
-  const names = unreadable.map((u) => printablePath(`${u.source} (${u.reason})`)).join(', ');
+  // A plan name is repo-controlled: print it escaped, in the typed list and in the message alike.
+  const unreadable = rawUnreadable.map((u) => ({ source: printablePath(u.source), reason: printablePath(u.reason) }));
+  const names = unreadable.map((u) => `${u.source} (${u.reason})`).join(', ');
   // A failed `--record` write comes after the review ran: it keeps the review result and says nothing was sealed.
   const { rows, violations, table } = reviewed ?? { rows: [] as TddPlanRow[], violations: 0, table: '' };
   const message = reviewed
