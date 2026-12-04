@@ -497,7 +497,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   };
   // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
   const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(stubProjectContext(cwd)))[0].remedy.args;
-  // The CLI's JSON result; a run that printed none fails with its raw output, not with a SyntaxError.
+  // The CLI's JSON result.
   const commitResult = (c) => JSON.parse(c.output);
   // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for the default mode.
   const finalScopedCommit = (tmpDir, rel, files = ['--files', `${rel}/STATE.md`]) => {
