@@ -462,18 +462,45 @@ const W031_WITHOUT_DIRECTORIES = Object.freeze({
   table_untouched: (quickDir: string) => `When ${quickDir} holds no directory, archive-quick leaves the table alone`,
 });
 
-/** #6389: why the renderer refused a W031 IR. */
-const W031_REMEDY_ERROR = Object.freeze({ NO_PHRASE: 'no_phrase', MOVES_NOT_CHILDREN: 'moves_not_children' } as const);
+/** #6389: why the renderer refused a W031 IR. `wrong_type`: a text field that is not a string, or a list that is not an
+ * array of strings. */
+const W031_REMEDY_ERROR = Object.freeze({
+  NO_PHRASE: 'no_phrase',
+  MOVES_NOT_CHILDREN: 'moves_not_children',
+  WRONG_TYPE: 'wrong_type',
+} as const);
 type W031RemedyErrorKind = (typeof W031_REMEDY_ERROR)[keyof typeof W031_REMEDY_ERROR];
 
 /** #6389: a W031 IR the renderer refuses. `kind` says why, `field` names the IR field and `value` is what it held. */
 class W031RemedyError extends TypeError {
   constructor(public readonly kind: W031RemedyErrorKind, public readonly field: string, public readonly value: unknown) {
-    super(kind === W031_REMEDY_ERROR.NO_PHRASE
-      ? `W031 remedy: no phrase for ${field} = ${JSON.stringify(value)}`
-      : `W031 remedy: ${field} must name a directory's children (got ${JSON.stringify(value)})`);
+    super(w031RefusalMessage(kind, field, value));
     this.name = 'W031RemedyError';
   }
+}
+
+/** #6389: a value as the refusal's message shows it. Never throws (a BigInt, a cycle or a throwing toJSON included). */
+function w031Show(value: unknown): string {
+  if (typeof value === 'bigint') return `${value}n`;
+  try {
+    const json = JSON.stringify(value);
+    return json === undefined ? String(value) : json;
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+function w031RefusalMessage(kind: W031RemedyErrorKind, field: string, value: unknown): string {
+  const shown = w031Show(value);
+  if (kind === W031_REMEDY_ERROR.NO_PHRASE) return `W031 remedy: no phrase for ${field} = ${shown}`;
+  if (kind === W031_REMEDY_ERROR.MOVES_NOT_CHILDREN) return `W031 remedy: ${field} must name a directory's children (got ${shown})`;
+  return `W031 remedy: ${field} has the wrong type (got ${shown})`;
+}
+
+/** #6389: an IR text field, refused unless it is a string. */
+function w031Text(value: unknown, field: string): string {
+  if (typeof value !== 'string') throw new W031RemedyError(W031_REMEDY_ERROR.WRONG_TYPE, field, value);
+  return value;
 }
 
 function w031Phrase<T>(table: Readonly<Record<string, T>>, value: unknown, field: string): T {
@@ -490,21 +517,26 @@ function w031Phrase<T>(table: Readonly<Record<string, T>>, value: unknown, field
  */
 function w031RemedyFacts(ir: typeof W031_REMEDY): Record<string, string> {
   const { prune, archiveQuick } = ir;
-  if (!archiveQuick.moves.endsWith('/*')) {
-    throw new W031RemedyError(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', archiveQuick.moves);
+  const moves = w031Text(archiveQuick.moves, 'archiveQuick.moves');
+  if (!moves.endsWith('/*')) {
+    throw new W031RemedyError(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', moves);
   }
-  const quickDir = archiveQuick.moves.slice(0, -1);
+  const phaseSections: unknown = prune.phaseSections;
+  if (!Array.isArray(phaseSections) || !phaseSections.every((s) => typeof s === 'string')) {
+    throw new W031RemedyError(W031_REMEDY_ERROR.WRONG_TYPE, 'prune.phaseSections', phaseSections);
+  }
+  const quickDir = moves.slice(0, -1);
   return {
-    pruneCommand: prune.command,
-    phaseSections: `archive old ${prune.phaseSections.join(' and ')} entries`,
-    quickOption: prune.quickOption,
-    quickArchive: prune.quickArchive,
+    pruneCommand: w031Text(prune.command, 'prune.command'),
+    phaseSections: `archive old ${phaseSections.join(' and ')} entries`,
+    quickOption: w031Text(prune.quickOption, 'prune.quickOption'),
+    quickArchive: w031Text(prune.quickArchive, 'prune.quickArchive'),
     quickRowsWithoutDirectory: w031Phrase(W031_ROWS_WITHOUT_DIRECTORY, prune.quickRowsWithoutDirectory, 'prune.quickRowsWithoutDirectory'),
-    archiveQuickCommand: archiveQuick.command,
+    archiveQuickCommand: w031Text(archiveQuick.command, 'archiveQuick.command'),
     moves: `every directory under ${quickDir}`,
     resetTrigger: w031Phrase(W031_RESET_TRIGGER, archiveQuick.resetTrigger, 'archiveQuick.resetTrigger')(quickDir),
     resetScope: w031Phrase(W031_RESET_SCOPE, archiveQuick.resetScope, 'archiveQuick.resetScope'),
-    runFirst: archiveQuick.runFirst,
+    runFirst: w031Text(archiveQuick.runFirst, 'archiveQuick.runFirst'),
     withoutDirectories: w031Phrase(W031_WITHOUT_DIRECTORIES, archiveQuick.withoutDirectories, 'archiveQuick.withoutDirectories')(quickDir),
   };
 }

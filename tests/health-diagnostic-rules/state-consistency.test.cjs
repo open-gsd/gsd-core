@@ -844,10 +844,10 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
   test('W031 remedy: an enumerated field with no phrase, or a moves without /*, is refused with a typed error', () => {
     const { W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy } =
       require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
-    assert.deepEqual(Object.keys(W031_REMEDY_ERROR).sort(), ['MOVES_NOT_CHILDREN', 'NO_PHRASE']);
+    assert.deepEqual(Object.keys(W031_REMEDY_ERROR).sort(), ['MOVES_NOT_CHILDREN', 'NO_PHRASE', 'WRONG_TYPE']);
     assert.ok(Object.isFrozen(W031_REMEDY_ERROR));
     const refusedAs = (kind, field, value) => (err) =>
-      err instanceof W031RemedyError && err instanceof TypeError
+      err instanceof W031RemedyError && err instanceof TypeError && err.name === 'W031RemedyError'
       && err.kind === kind && err.field === field && Object.is(err.value, value);
     const enumerated = [
       ['prune', 'quickRowsWithoutDirectory'],
@@ -857,7 +857,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     ];
     for (const [group, field] of enumerated) {
       const valid = W031_REMEDY[group][field];
-      for (const bad of [{ toString: () => valid }, 7, null, 'toString', 'hasOwnProperty', '__proto__']) {
+      for (const bad of [{ toString: () => valid }, 7, 7n, null, 'toString', 'hasOwnProperty', '__proto__']) {
         const clone = JSON.parse(JSON.stringify(W031_REMEDY));
         clone[group][field] = bad;
         assert.throws(() => renderW031Remedy(clone), refusedAs(W031_REMEDY_ERROR.NO_PHRASE, `${group}.${field}`, bad),
@@ -869,6 +869,37 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
       clone.archiveQuick.moves = moves;
       assert.throws(() => renderW031Remedy(clone), refusedAs(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', moves),
         `archiveQuick.moves = ${moves} must be refused`);
+    }
+  });
+
+  // #6389 review: a text field that is not a string, or a phaseSections that is not an array of strings, is the same
+  // typed error (wrong_type), never a TypeError from `endsWith` or `join`. A BigInt or a cycle, which JSON.stringify
+  // cannot show, still gives the typed error rather than a throw from inside its constructor.
+  test('W031 remedy: a text field that is not a string, or a phaseSections that is not an array of strings, is refused with a typed error', () => {
+    const { W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy } =
+      require('../../gsd-core/bin/lib/health-diagnostic-rules/state-consistency.cjs');
+    const refusedAs = (field, value) => (err) =>
+      err instanceof W031RemedyError && err instanceof TypeError && err.name === 'W031RemedyError'
+      && err.kind === W031_REMEDY_ERROR.WRONG_TYPE && err.field === field && Object.is(err.value, value);
+    const cycle = {};
+    cycle.self = cycle;
+    const texts = [
+      ['prune', 'command'], ['prune', 'quickOption'], ['prune', 'quickArchive'],
+      ['archiveQuick', 'command'], ['archiveQuick', 'moves'], ['archiveQuick', 'runFirst'],
+    ];
+    for (const [group, field] of texts) {
+      for (const bad of [7, 7n, null, cycle, ['.planning/quick/*']]) {
+        const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+        clone[group][field] = bad;
+        assert.throws(() => renderW031Remedy(clone), refusedAs(`${group}.${field}`, bad),
+          `${group}.${field} = ${typeof bad} must be refused`);
+      }
+    }
+    for (const bad of ['Decisions', 7, 7n, null, cycle, [7], ['Decisions', 7n]]) {
+      const clone = JSON.parse(JSON.stringify(W031_REMEDY));
+      clone.prune.phaseSections = bad;
+      assert.throws(() => renderW031Remedy(clone), refusedAs('prune.phaseSections', bad),
+        `prune.phaseSections = ${typeof bad === 'string' ? bad : typeof bad} must be refused`);
     }
   });
 
