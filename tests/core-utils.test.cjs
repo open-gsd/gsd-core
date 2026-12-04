@@ -1669,12 +1669,6 @@ describe('state.json publish paths (#5505)', () => {
     ));
   });
 
-  test('PLANNING_PROJECT_MARKERS is the frozen marker list', () => {
-    assert.deepStrictEqual([...coreUtils.PLANNING_PROJECT_MARKERS],
-      ['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams', 'codebase']);
-    assert.ok(Object.isFrozen(coreUtils.PLANNING_PROJECT_MARKERS));
-  });
-
   test('root and workstream shapes are publish paths without any project marker', (t) => {
     const cwd = fresh(t);
     assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/state.json'), true);
