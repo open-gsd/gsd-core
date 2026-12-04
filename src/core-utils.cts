@@ -641,7 +641,7 @@ function isStateJsonPublishPath(cwd: string, rel: string): boolean {
  */
 function isStateJsonRuleFile(cwd: string, rel: string): boolean {
   const posix = toPosixPath(rel);
-  return /(^|\/)\.gitignore$/.test(posix) && isStateJsonPublishPath(cwd, posix.replace(/\.gitignore$/, 'state.json'));
+  return /\.gitignore$/.test(posix) && isStateJsonPublishPath(cwd, posix.replace(/\.gitignore$/, 'state.json'));
 }
 
 /**
