@@ -66,7 +66,7 @@ From each VERIFICATION.md, extract:
 - **Anti-patterns found:** TODOs, stubs, placeholders
 - **Requirements coverage:** which requirements satisfied/blocked
 
-If a phase is missing VERIFICATION.md, flag it as "unverified phase" — this is a blocker.
+If a phase is missing VERIFICATION.md, read its status through the owner (`gsd_run query verification.status "<phase dir>" --pick status`). If it reads `skipped` (#6943: `workflow.verifier` is `false`, ADR-3180 Amendment 11), the user turned verification off: list the phase under `tech_debt` as "verification skipped (workflow.verifier: false)" — visible, not a blocker. Otherwise flag it as "unverified phase" — this is a blocker.
 
 ## 3. Spawn Integration Checker
 
@@ -152,6 +152,8 @@ For each REQ-ID, determine status using all three sources:
 | passed                 | listed              | `[ ]`           | **satisfied** (update checkbox) |
 | passed                 | missing             | any             | **partial** (verify manually) |
 | gaps_found             | any                 | any             | **unsatisfied** |
+| skipped                | listed              | any             | **satisfied** (verification skipped, #6943) |
+| skipped                | missing             | any             | **partial** (verify manually) |
 | missing                | listed              | any             | **partial** (verification gap) |
 | missing                | missing             | any             | **unsatisfied** |
 
@@ -159,7 +161,7 @@ For each REQ-ID, determine status using all three sources:
 
 **REQUIRED:** Any `unsatisfied` requirement MUST force `gaps_found` status on the milestone audit.
 
-**Orphan detection:** Requirements present in REQUIREMENTS.md traceability table but absent from ALL phase VERIFICATION.md files MUST be flagged as orphaned. Orphaned requirements are treated as `unsatisfied` — they were assigned but never verified by any phase.
+**Orphan detection:** Requirements present in REQUIREMENTS.md traceability table but absent from ALL phase VERIFICATION.md files MUST be flagged as orphaned. Orphaned requirements are treated as `unsatisfied` — they were assigned but never verified by any phase. A requirement whose phase reads `skipped` and whose SUMMARY lists it is not orphaned: matrix 5d decides it.
 
 ## 5.5. Nyquist Compliance Discovery
 
@@ -213,7 +215,7 @@ gaps:  # Critical blockers
       phase: "{assigned phase}"
       claimed_by_plans: ["{plan files that reference this requirement}"]
       completed_by_plans: ["{plan files whose SUMMARY marks it complete}"]
-      verification_status: "passed | gaps_found | missing | orphaned"
+      verification_status: "passed | gaps_found | skipped | missing | orphaned"
       evidence: "{specific evidence or lack thereof}"
   integration: [...]
   flows: [...]

@@ -99,7 +99,7 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 AGENT_SKILLS=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-Parse JSON for: `executor_model`, `verifier_model`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name`, `phase_found`, `phase_dir`, `phase_number`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`.
+Parse JSON for: `executor_model`, `verifier_model`, `verifier_enabled`, `commit_docs`, `parallelization`, `branching_strategy`, `branch_name`, `phase_found`, `phase_dir`, `phase_number`, `padded_phase`, `phase_name`, `phase_slug`, `plans`, `incomplete_plans`, `plan_count`, `incomplete_count`, `state_exists`, `roadmap_exists`, `phase_req_ids`, `response_language`, `requirements_path`, `section_manifest`, `threat_id_duplicate_count`.
 
 **Threat-ID gate (#4683):** if `threat_id_duplicate_count` is non-zero, read and execute `execute-phase/steps/threat-id-gate.md` BEFORE any dispatch — it is a hard stop (the full duplicate list is in `threat_id_duplicates`).
 
@@ -398,12 +398,13 @@ Branch on `$DECISION` — it already applies the order (filter, blocked, not-rea
      `update_roadmap`. Never skip `aggregate_results`, `code_review_gate` or `regression_gate` on
      this path — the manual workaround this replaces skipped all three, and that gap is the reason
      this route exists rather than telling users to spawn the verifier by hand.
-- **`update-roadmap`** — the report is fresh and `passed`, but the phase is not marked complete: the run died
+- **`update-roadmap`** — the report is fresh and `passed` (or the owner reads `skipped`: no report and
+  `workflow.verifier: false`, #6943), but the phase is not marked complete: the run died
   between `verify_phase_goal` and `update_roadmap` (#3684). Verification EXISTS — do not redo it or the gates
   already run. Report `"Phase {X} is verified but never marked complete — resuming at update_roadmap (#3684)."`
   and continue directly at `update_roadmap`; the tail steps then run in their normal order. This is the ONLY
   arm that reaches `update_roadmap`.
-- **`exit-unchanged`** — verified and marked complete: genuinely finished. Report "No matching incomplete
+- **`exit-unchanged`** — verified (or `skipped`, #6943) and marked complete: genuinely finished. Report "No matching incomplete
   plans" → exit, unchanged.
 - **`present-route`** (`gaps_found`, `human_needed`, `unparseable`, `phase_dir_not_found`): present the
   owner's `next_action` and `next_command` (`echo "$ALL_SUMMARIZED"|jq -r .next_action` / `.next_command`) →
@@ -1182,7 +1183,7 @@ step escalates the end-of-phase review to blocking: refuse to mark the phase com
 `close_parent_artifacts`, `verify_phase_goal`'s verifier or `phase.complete` past that block. Full
 contract: `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`.
 
-Route on `$STATUS`: if `passed`, proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` to the user and, when `$NEXT_COMMAND` is non-empty, show it as the next command to run. The query covers every case — including no report (`missing`) and no phase directory (`phase_dir_not_found`) — and a status outside the closed set is a hard error the shared step already halted on, so no per-status arm needs to be listed here.
+Route on `$STATUS`: if `passed`, proceed to update_roadmap. If `skipped` (#6943: `workflow.verifier` is `false`, so the shared step dispatched no verifier and no report exists), report `Verification skipped (workflow.verifier: false)` and proceed to update_roadmap — `phase.complete` accepts it (ADR-3180 Amendment 11). Otherwise keep the phase pending — present `$NEXT_ACTION` to the user and, when `$NEXT_COMMAND` is non-empty, show it as the next command to run. The query covers every case — including no report (`missing`) and no phase directory (`phase_dir_not_found`) — and a status outside the closed set is a hard error the shared step already halted on, so no per-status arm needs to be listed here.
 
 **If human_needed:**
 

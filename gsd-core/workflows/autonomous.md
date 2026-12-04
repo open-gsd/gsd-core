@@ -176,7 +176,7 @@ Parse the optional `## Deferred Verification` table from `STATE_CONTENT` into a 
 
 **Skip deferred phases on autonomous re-entry:** drop any phase whose number appears in the deferred-phase map from this run's queue; resume it only through the recorded command.
 
-**Filter to incomplete phases:** Keep `phase_complete !== true`, including implemented phases with `verification_status !== "passed"`.
+**Filter to incomplete phases:** Keep `phase_complete !== true` (also `verification_status !== "passed"` unless `skipped`).
 
 **Apply `--from N`:** If set, filter out phases where `number < FROM_PHASE` (numeric compare; handles "5.1").
 
@@ -457,11 +457,11 @@ If `PHASE_DIR` is absent, re-fetch `init.phase-op ${PHASE_NUM}` and parse `phase
 
 If `VERIFY_ERROR` is set, handle_blocker with the error printed above — the report's `status` is outside the closed set (#5118); never read it as "no results".
 
-**If `passed`:**
+**If `passed`:** (`skipped` too)
 
-Display `Phase ${PHASE_NUM} ✅ ${PHASE_NAME} — Verification passed`, run `@~/.claude/gsd-core/workflows/transition.md`, then Proceed to iterate step.
+Display `Phase ${PHASE_NUM} ✅ ${PHASE_NAME} — Verification ${VERIFY_STATUS}`, run `@~/.claude/gsd-core/workflows/transition.md`, then Proceed to iterate step.
 
-**Any status other than `passed`/`human_needed`/`gaps_found`:** execute-phase already ran, so a non-passed route after it is a real blocker — read `gsd_run query verification.status "${PHASE_DIR}" --pick next_action` and handle_blocker with it (#5118: branch on the owner's answer, never on a status word).
+**Any status other than `passed`/`skipped`/`human_needed`/`gaps_found`:** execute-phase ran: a real blocker — read `gsd_run query verification.status "${PHASE_DIR}" --pick next_action` and handle_blocker with it (#5118: branch on the owner's answer, never on a status word).
 
 **If `human_needed`:**
 
@@ -541,7 +541,7 @@ On **"Stop autonomous mode"**: Go to handle_blocker with "User stopped — gaps 
 
 **3d.5. UI Review (Frontend Phases)**
 
-> Run only after `passed` or human verification was updated to `passed`.
+> Run only after `passed`/`skipped` or human verification updated to `passed`.
 
 Resolve the active post-verification hooks and the UI-SPEC gate:
 
@@ -616,7 +616,7 @@ STATE_CONTENT=$(cat "$STATE_PATH" 2>/dev/null || true)
 cat "$STATE_PATH"
 ```
 
-Re-filter incomplete phases using discover_phases logic: keep phases where `phase_complete !== true` or `verification_status !== "passed"`, drop deferred phases from the autonomous queue, re-apply `--from` / `--to`, then sort by number ascending.
+Re-filter incomplete phases using discover_phases logic: keep phases where `phase_complete !== true` or `verification_status !== "passed"` (not `skipped`), drop deferred phases from the autonomous queue, re-apply `--from` / `--to`, then sort by number ascending.
 
 Check for blockers in the Blockers/Concerns section. If blockers are found, go to handle_blocker with the blocker description.
 
