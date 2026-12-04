@@ -292,7 +292,6 @@ describe('descriptor-declared install behaviors replaced the name tests', () => 
 
   test('Claude-only behaviors are declared by claude and by no other runtime', () => {
     for (const key of [
-      'skipCompactAgents',
       'omitBashRunnerOnWindows',
       'specRootSkillPass',
       'restoreAtRefTildeInAgents',
@@ -302,7 +301,14 @@ describe('descriptor-declared install behaviors replaced the name tests', () => 
     }
   });
 
-  test('single-host behaviors are declared by their one host', () => {
+  test('no runtime declares the deprecated skipCompactAgents alias (#6973)', () => {
+    // Claude moved the compact-agent skip onto its agents entries' own
+    // `excludeSuffixes`, as pi declares it; the flag survives one release only
+    // for out-of-tree descriptors.
+    assert.deepEqual(declares('skipCompactAgents'), []);
+  });
+
+    test('single-host behaviors are declared by their one host', () => {
     assert.deepEqual(declares('opencodePathPrefix'), ['opencode']);
     assert.deepEqual(declares('rewritesClaudeOnlyForms'), ['opencode']);
     assert.deepEqual(declares('requiresSubagentPair'), ['kimi']);
