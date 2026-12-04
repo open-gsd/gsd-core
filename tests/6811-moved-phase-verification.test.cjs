@@ -497,6 +497,43 @@ describe('#6811: a changed byte after the move still reads stale', () => {
   });
 });
 
+describe('#6811: a phase directory argument spelled through a symlinked checkout path', () => {
+  // In a git checkout the project root is the work tree's realpath, while an
+  // absolute argument keeps the caller's spelling: macOS's /var/... against
+  // /private/var/..., or any checkout reached through a symlink.
+  function linkedArchive(t, options) {
+    const p = verifiedProject(t, options);
+    completeMilestone(p.root);
+    const links = createTempDir('gsd-6811-link-');
+    t.after(() => cleanup(links));
+    const link = path.join(links, 'checkout');
+    fs.symlinkSync(p.root, link, 'dir');
+    return { ...p, viaLink: path.join(link, path.relative(p.root, archivedPhase(p.planning))) };
+  }
+
+  test('the archived phase reads passed', { skip: SYMLINK_SKIP }, (t) => {
+    const p = linkedArchive(t);
+    assert.equal(status(p.root, p.viaLink).status, 'passed');
+  });
+
+  test('a covered source byte changed after the move: stale, moved_files names only that file', { skip: SYMLINK_SKIP }, (t) => {
+    const p = linkedArchive(t);
+    editLater(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
+    const r = status(p.root, p.viaLink);
+    assert.equal(r.status, 'stale');
+    assert.deepEqual(r.moved_files, ['src/a.js']);
+  });
+
+  test('before the move is committed, moved_files also names a file committed after the report\'s mtime', { skip: SYMLINK_SKIP }, (t) => {
+    const p = linkedArchive(t);
+    const summary = path.join(archivedPhase(p.planning), '01-01-SUMMARY.md');
+    editLater(summary, `${fs.readFileSync(summary, 'utf8')}one more line\n`);
+    const r = status(p.root, p.viaLink);
+    assert.equal(r.status, 'stale');
+    assert.deepEqual(r.moved_files, [posixRel(p.root, summary), 'src/a.js']);
+  });
+});
+
 describe('#6811: moved_files after workstream complete names files where they live now', () => {
   for (const version of [4, 5]) {
     test(`v${version}: the declared ROADMAP and a source file edited: only the source file is named`, (t) => {

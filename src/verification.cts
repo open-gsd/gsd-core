@@ -2467,12 +2467,37 @@ function isPhaseComplete(
  * @param phaseDirArg - Phase directory path (absolute or relative to cwd).
  * @param raw         - Whether to emit raw (non-JSON) output.
  */
+/**
+ * #6811: the phase directory a verb was given, spelled under
+ * `ctx.projectRoot`. Inside a git checkout `ctx.projectRoot` is the
+ * realpath of the work tree, while an absolute argument keeps whatever
+ * spelling the caller used — `/var/...` against `/private/var/...` on
+ * macOS, or any symlinked checkout path. The digest and relocation code
+ * relates the two lexically (`path.relative(projectRoot, phaseDir)`), so a
+ * mixed pair would see the phase as outside the project. A directory whose
+ * realpath sits inside the root's realpath is re-spelled from the root; any
+ * other argument (missing, or outside the project) resolves as before.
+ */
+function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
+  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  try {
+    const realRoot = fs.realpathSync(ctx.projectRoot);
+    const realDir = fs.realpathSync(phaseDir);
+    if (realDir !== phaseDir && isContainedIn(realDir, realRoot)) {
+      return path.join(ctx.projectRoot, path.relative(realRoot, realDir));
+    }
+  } catch {
+    // Missing or unreadable: callers report that on their own terms.
+  }
+  return phaseDir;
+}
+
 function cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void {
   if (!phaseDirArg) {
     error('phase directory required for verification.status');
     return;
   }
-  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
   const result = readVerificationStatus(phaseDir, { runtime: resolveRuntime(ctx.projectRoot), ctx });
   output(result, raw);
 }
@@ -2607,7 +2632,7 @@ function cmdVerificationAllSummarized(ctx: ProjectContext, phaseDirArg: string |
     output({ decision: decideAllSummarized(facts, null) }, raw);
     return;
   }
-  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
   const result = readVerificationStatus(phaseDir, { runtime: resolveRuntime(ctx.projectRoot), ctx });
   output({ decision: decideAllSummarized(facts, result), ...result }, raw);
 }
@@ -2641,7 +2666,7 @@ function cmdVerificationResolveFile(ctx: ProjectContext, phaseDirArg: string | u
     error('phase directory required for verification.resolve-file');
     return;
   }
-  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
   if (isPhaseDirNotFound(defaultFsImpl, phaseDir)) {
     output(
       {
@@ -2775,7 +2800,7 @@ function cmdVerificationFingerprint(
     error('phase directory required for verification.fingerprint');
     return;
   }
-  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
   let phaseDirIsDir = false;
   try {
     phaseDirIsDir = fs.statSync(phaseDir).isDirectory();
