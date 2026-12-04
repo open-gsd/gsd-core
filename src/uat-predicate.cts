@@ -718,6 +718,9 @@ function evaluateUatPassed(
     verificationStaleCheckIndeterminate = verificationResult.staleCheckIndeterminate === true;
     if (verificationStatus === VERIFICATION_STATUS.STALE) {
       blockers.push(`policy: verification status=${VERIFICATION_STATUS.STALE}`);
+    } else if (verificationStatus === VERIFICATION_STATUS.SKIPPED) {
+      // #6943 / ADR-3180 Amendment 11: workflow.verifier is false and no report
+      // exists, by the user's choice — not a missing verdict, so no blocker.
     } else if (verificationStatus !== VERIFICATION_STATUS.PASSED || !hasPassingVerification) {
       blockers.push('policy: verification required but no passing *-VERIFICATION.md found');
     }

@@ -40,6 +40,8 @@ import phaseId = require('./phase-id.cjs');
 import frontmatterMod = require('./frontmatter.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import scanPhasePlans = require('./plan-scan.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module (#6943)
+import configLoaderMod = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
@@ -86,6 +88,10 @@ type Scope = planningScopeMod.Scope;
  *   - `phase_dir_not_found` there was no phase directory to look in (ADR-5057
  *                           amendment 2, #4987) — a usage error, never
  *                           `execute-phase`
+ *   - `skipped`             no report, every plan summarized, and the project
+ *                           sets `workflow.verifier: false` (#6943): the user
+ *                           turned the verifier off. No report claims it and
+ *                           no agent writes it (ADR-3180 Amendment 11)
  *
  * An out-of-set report status is NOT a member either: the reader throws, and
  * `isPhaseComplete`'s no-throw projection of it is `status: null` with scope
@@ -99,9 +105,19 @@ const VERIFICATION_STATUS = Object.freeze({
   MISSING: 'missing',
   UNPARSEABLE: 'unparseable',
   PHASE_DIR_NOT_FOUND: 'phase_dir_not_found',
+  SKIPPED: 'skipped',
 } as const);
 
 type VerificationStatus = typeof VERIFICATION_STATUS[keyof typeof VERIFICATION_STATUS];
+
+/**
+ * #6943 / ADR-3180 Amendment 11: the statuses that let a phase count as complete.
+ * `passed` is a verdict; `skipped` is the user's explicit `workflow.verifier: false`
+ * on an executed phase. Every completion gate reads this, so the two cannot drift.
+ */
+function verificationCompletesPhase(status: VerificationStatus | null | undefined): boolean {
+  return status === VERIFICATION_STATUS.PASSED || status === VERIFICATION_STATUS.SKIPPED;
+}
 
 /** The writer contract: the only values a report's frontmatter `status` may carry. */
 type VerifierStatus =
@@ -342,6 +358,13 @@ const VERIFICATION_ROUTES: Readonly<Record<VerificationStatus, Readonly<Verifica
   // archived under .planning/milestones/).
   phase_dir_not_found: Object.freeze<VerificationRoute>({
     next_action: 'Usage error: the phase directory does not exist — pass an existing phase directory (resolve it with find-phase; phases archived by complete-milestone live under .planning/milestones/v<X.Y>-phases/).',
+    command: '',
+    tail: '',
+  }),
+  // #6943: the verifier is off (`workflow.verifier: false`) and the phase is
+  // executed. Not a verdict: nothing checked the goal, so nothing claims it.
+  skipped: Object.freeze<VerificationRoute>({
+    next_action: 'Verification skipped — workflow.verifier is false, so no verifier checked the phase goal. Set workflow.verifier to true and re-run execute-phase to verify it.',
     command: '',
     tail: '',
   }),
@@ -1384,7 +1407,8 @@ function isReportContained(phaseDir: string, filePath: string): boolean {
 /** What the frontmatter-only locator found for a phase directory. */
 type LocatedReport =
   | { kind: 'phase_dir_not_found' }
-  | { kind: 'missing' }
+  /** `noReport`: no report file at all, as opposed to one without a `status` (#6943). */
+  | { kind: 'missing'; noReport?: true }
   | { kind: 'unparseable' }
   | { kind: 'status'; status: VerifierStatus; filePath: string; fm: Record<string, unknown> };
 
@@ -1420,7 +1444,7 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
     // Directory unreadable → treat as missing
     verificationFile = null;
   }
-  if (!verificationFile) return { kind: 'missing' };
+  if (!verificationFile) return { kind: 'missing', noReport: true };
 
   // extractFrontmatter anchors at byte 0, so body `status:` lines are ignored.
   const filePath = path.join(phaseDir, verificationFile);
@@ -1818,6 +1842,19 @@ interface ReadVerificationStatusOptions {
   ctx: ProjectContext;
 }
 
+/**
+ * #6943: a phase with no report reads `skipped`, not `missing`, exactly when every
+ * plan is summarized (an unexecuted phase is still `missing`) and the resolved
+ * config sets `workflow.verifier` to an explicit `false`. A section the config
+ * marks as a present non-object (`workflow: null`, #5096) resolves `verifier` to
+ * undefined, which leaves the verifier on. The config is read last, only for a
+ * phase that passed the cheaper plan check.
+ */
+function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
+  if (!scanPhasePlans(phaseDir).completed) return false;
+  return configLoaderMod.loadConfig(ctx, { persist: false })['verifier'] === false;
+}
+
 interface VerificationStatusResult {
   status: VerificationStatus;
   next_action: string;
@@ -1939,7 +1976,9 @@ function findStaleVerificationSummary(
  *    alphabetically-first `*-VERIFICATION.md` that belongs to THIS phase when
  *    none is canonical — #3357/#3511; and, when the directory's only report
  *    is a bare `VERIFICATION.md`, that file — #4187, matching
- *    `verification.resolve-file`). If none → status 'missing'.
+ *    `verification.resolve-file`). If none → status 'missing', or 'skipped'
+ *    when every plan is summarized and `workflow.verifier` is `false` (#6943;
+ *    a report file without a `status` stays 'missing').
  * 2. Extract `status` from FRONTMATTER ONLY via the shared extractFrontmatter
  *    parser (DEFECT.FRONTMATTER-SCALAR-BROAD-GREP fix — parser anchors at byte 0).
  *    If no frontmatter block or no `status` key → status 'missing'.
@@ -2006,7 +2045,11 @@ function readVerificationStatus(
   if (located.kind === 'phase_dir_not_found') {
     return route(VERIFICATION_STATUS.PHASE_DIR_NOT_FOUND, { message: phaseDirNotFoundMessage(phaseDir) });
   }
-  if (located.kind === 'missing') return route(VERIFICATION_STATUS.MISSING);
+  if (located.kind === 'missing') {
+    // #6943: any report file, even one without a `status`, wins over the toggle.
+    const skipped = located.noReport === true && verifierTurnedOff(phaseDir, opts.ctx);
+    return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
+  }
   if (located.kind === 'unparseable') return route(VERIFICATION_STATUS.UNPARSEABLE);
   const { status: reportStatus, fm } = located;
 
@@ -2182,7 +2225,9 @@ interface PhaseCompletionValue {
  * `*-VERIFICATION.md` is complete (#3168). A ROADMAP checkbox has no machine
  * authority and is never consulted — this function never reads ROADMAP.md.
  *
- * `complete` is exactly `verification.status === VERIFICATION_STATUS.PASSED`.
+ * `complete` is exactly `verificationCompletesPhase(verification.status)`:
+ * `passed`, or `skipped` (the user's `workflow.verifier: false`, #6943 —
+ * ADR-3180 Amendment 11; `verification.status` keeps the two apart).
  * `verification` carries the FULL routing result
  * (status/next_action/next_command/route), so a caller can distinguish a
  * failing verdict (`gaps_found`/`human_needed`/`stale`) from an absent one
@@ -2239,7 +2284,7 @@ function isPhaseComplete(
 
   return {
     value: {
-      complete: verification.status === VERIFICATION_STATUS.PASSED,
+      complete: verificationCompletesPhase(verification.status),
       verification,
       ...(statusError ? { statusError } : {}),
     },
@@ -2288,9 +2333,9 @@ const ALL_SUMMARIZED_DECISION = Object.freeze({
   EXIT_NOT_READY: 'exit-not-ready',
   /** The owner routes to execute-phase (no report, or stale): resume at the verification gates. */
   RESUME_AT_GATES: 'resume-at-gates',
-  /** Verified and the roadmap phase is not yet marked complete: resume at update_roadmap. */
+  /** Verified (or skipped by `workflow.verifier: false`, #6943) and not yet marked complete: resume at update_roadmap. */
   UPDATE_ROADMAP: 'update-roadmap',
-  /** Verified and marked complete: nothing to do. */
+  /** Verified (or skipped, #6943) and marked complete: nothing to do. */
   EXIT_UNCHANGED: 'exit-unchanged',
   /** Any other route (gaps_found, human_needed, unparseable, phase_dir_not_found): present the owner's route. */
   PRESENT_ROUTE: 'present-route',
@@ -2322,7 +2367,7 @@ function decideAllSummarized(
   if (facts.notReadySkip) return ALL_SUMMARIZED_DECISION.EXIT_NOT_READY;
   if (result === null) throw new TypeError('decideAllSummarized: the owner status is required when no plan-index exit applies');
   if (result.route === 'execute-phase') return ALL_SUMMARIZED_DECISION.RESUME_AT_GATES;
-  if (result.status === VERIFICATION_STATUS.PASSED) {
+  if (verificationCompletesPhase(result.status)) {
     return facts.phaseMarked ? ALL_SUMMARIZED_DECISION.EXIT_UNCHANGED : ALL_SUMMARIZED_DECISION.UPDATE_ROADMAP;
   }
   return ALL_SUMMARIZED_DECISION.PRESENT_ROUTE;
@@ -2951,6 +2996,7 @@ const verificationModule = {
   findStaleVerificationSummary,
   readVerificationStatus,
   isPhaseComplete,
+  verificationCompletesPhase,
   cmdVerificationStatus,
   ALL_SUMMARIZED_DECISION,
   decideAllSummarized,
