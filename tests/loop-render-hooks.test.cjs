@@ -14,13 +14,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+// The helper sets the default seed (42) and numRuns (200); an assert may lower numRuns.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, createTempDir, createTempProject, runGsdToolsCaptured } = require('./helpers.cjs');
+const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const {
   resolveLoopHooks,
   renderLoopHooks,
+  resolveActiveHooksForPoint,
+  PHASE_DROP,
   _getNestedConfigValue,
   _resolveActivationValue,
   CANONICAL_POINTS_FALLBACK,
@@ -1006,6 +1010,7 @@ describe('renderLoopHooks', () => {
 
 const { runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 
@@ -1412,3 +1417,410 @@ describe('ADR-1244 D2: load-failed capability gates fail OPEN with a loud warnin
   });
 });
 
+// ─── #4030: --phase → derived context: { phase, phaseDir } ──────────────────
+// The resolver types each way it drops a phase context in `phaseDrop` (ADR-4030) and lists the
+// values its warning echoes in `phaseEchoed`; tests assert those fields, never the warning text.
+// The shell side of #4030 is in render-hooks-phase-bind.process.test.cjs.
+
+// Creating a directory symlink on Windows needs elevation or Developer Mode (tests/capability-consent.test.cjs).
+const symlinkSkip = process.platform === 'win32' ? 'directory symlinks require elevation on Windows' : false;
+
+// RULESET.TESTS.diagnostics: assert the phaseEchoed shape, with the output, before a test indexes it.
+const atLeast = (list, min, shown) => {
+  assert.ok(Array.isArray(list) && list.length >= min, `expected at least ${min} phaseEchoed value(s): ${shown.slice(0, 200)}`);
+  return list;
+};
+
+// The fixture is the render's HOME and GSD_HOME, so no developer overlay or config reaches it.
+const renderRaw = (dir, argv, point = 'plan:pre', override = {}) => runGsdToolsCaptured(
+  ['loop', 'render-hooks', point, ...argv], dir, isolatedEnv({ home: dir, override: { GSD_HOME: dir, ...override } }),
+);
+// The envelope of a render that must succeed: a failure shows the raw output, not a SyntaxError.
+function render(dir, argv = [], point = 'plan:pre') {
+  const r = renderRaw(dir, [...argv, '--raw'], point);
+  const shown = `exit ${r.exitCode}, stdout: ${r.stdout}, stderr: ${r.stderr}`;
+  assert.strictEqual(r.exitCode, 0, shown);
+  let envelope;
+  assert.doesNotThrow(() => { envelope = JSON.parse(r.stdout); }, shown);
+  assert.ok(Array.isArray(envelope?.activeHooks), shown);
+  return envelope;
+}
+
+// One outcome per result: a context with no drop, a typed drop with a warning, or the legacy keys.
+// `bare` is the same project rendered without --phase: the phase never changes the hooks.
+function expectOutcome(envelope, want, bare) {
+  const shown = JSON.stringify(envelope).slice(0, 600);
+  if (want.context) {
+    assert.deepStrictEqual(envelope.context, want.context, shown);
+    assert.ok(!('phaseDrop' in envelope) && !('warnings' in envelope), shown);
+  } else if (want.drop) {
+    assert.strictEqual(envelope.context, undefined, shown);
+    assert.strictEqual(envelope.phaseDrop, want.drop, shown);
+    assert.ok(Array.isArray(envelope.warnings) && envelope.warnings.length > 0, shown);
+  } else {
+    assert.deepStrictEqual(Object.keys(envelope).sort(), ['activeHooks', 'point', 'rendered'], shown);
+  }
+  assert.deepStrictEqual(envelope.activeHooks, bare.activeHooks, shown);
+}
+
+// Fixtures: `label` names the project in a test title; `make(t)` builds it and registers its cleanup.
+function fixture(label, build, mkRoot = createTempProject) {
+  return {
+    label,
+    make(t) {
+      const dir = mkRoot('loop-phase-');
+      t.after(() => cleanup(dir));
+      build(dir, t);
+      return dir;
+    },
+  };
+}
+const mkdirs = (...parts) => fs.mkdirSync(path.join(...parts), { recursive: true });
+const addPhases = (dir, names) => names.forEach((name) => mkdirs(dir, '.planning', 'phases', name));
+const writeConfig = (dir, text) => fs.writeFileSync(path.join(dir, '.planning', 'config.json'), text);
+const dirLink = (target, ...at) => fs.symlinkSync(target, path.join(...at), 'dir');
+function outsideDir(t, ...names) {
+  const dir = createTempDir('loop-phase-outside-');
+  t.after(() => cleanup(dir));
+  names.forEach((name) => mkdirs(dir, name));
+  return dir;
+}
+const plain = (...names) => fixture(`phases [${names.join(' ')}]`, (dir) => addPhases(dir, names));
+const archived = (name) => fixture(`an archived ${name}`, (dir) => mkdirs(dir, '.planning', 'milestones', 'v1.0-phases', name));
+const custom = (name) => fixture(`custom naming, phase ${name}`, (dir) => {
+  addPhases(dir, [name]);
+  writeConfig(dir, JSON.stringify({ phase_naming: 'custom' }));
+});
+const foreign = fixture('project_code MINE', (dir) => {
+  addPhases(dir, ['05-widgets']);
+  writeConfig(dir, JSON.stringify({ project_code: 'MINE' }));
+});
+const badConfig = fixture('an unparseable config.json', (dir) => { addPhases(dir, ['02-beta']); writeConfig(dir, '{bad'); });
+const dirConfig = fixture('an unreadable config.json', (dir) => { addPhases(dir, ['02-beta']); mkdirs(dir, '.planning', 'config.json'); });
+const links = fixture('two phase dirs and a link to each', (dir) => {
+  addPhases(dir, ['05-widgets', '06-gadgets']);
+  dirLink(path.join(dir, '.planning', 'phases', '05-widgets'), dir, 'same-link');
+  dirLink(path.join(dir, '.planning', 'phases', '06-gadgets'), dir, 'other-link');
+});
+const symlinkedChild = fixture('a symlinked phase dir 99-evil', (dir, t) => {
+  addPhases(dir, ['05-widgets']);
+  dirLink(path.join(outsideDir(t, '99-evil'), '99-evil'), dir, '.planning', 'phases', '99-evil');
+});
+// ADR-4908: a `.planning` symlinked to a store outside the checkout is a supported layout;
+// confinement is against the store (ProjectContext.planningRoot), not the checkout.
+const symlinkedStore = fixture('a symlinked .planning store', (dir, t) => {
+  dirLink(outsideDir(t, path.join('phases', '02-x')), dir, '.planning');
+}, createTempDir);
+const symlinkedPhases = (name) => fixture('a symlinked .planning/phases', (dir, t) => {
+  mkdirs(dir, '.planning');
+  dirLink(outsideDir(t, name), dir, '.planning', 'phases');
+}, createTempDir);
+const storeEscape = fixture('a store whose phases link leaves it', (dir, t) => {
+  const store = outsideDir(t);
+  dirLink(outsideDir(t, '07-evil'), store, 'phases');
+  dirLink(store, dir, '.planning');
+}, createTempDir);
+const symlinkedWorkstream = fixture('a workstream linked out of the planning root', (dir, t) => {
+  mkdirs(dir, '.planning', 'workstreams');
+  dirLink(outsideDir(t, path.join('phases', '05-evil')), dir, '.planning', 'workstreams', 'alpha');
+}, createTempDir);
+const workstream = fixture('a root and a workstream phase 05', (dir) => {
+  addPhases(dir, ['05-root']);
+  mkdirs(dir, '.planning', 'workstreams', 'alpha', 'phases', '05-alpha');
+});
+
+const resolves = (phase, name, base = '.planning') => ({ context: { phase, phaseDir: `${base}/phases/${name}` } });
+const drops = (drop) => ({ drop });
+const LEGACY = {};
+const widgets = plain('05-widgets');
+const W05 = resolves('05', '05-widgets');
+// The filesystem decides whether a case variant names the same directory.
+const foldsCase = (dir) => fs.existsSync(path.join(dir, '.planning', 'PHASES'));
+const CASE_VARIANT = ['--phase', '05', '--phase-dir', '.planning/PHASES/05-Widgets'];
+const pair = (dirArgs) => ['--phase', '05', ...dirArgs];
+
+// [fixture, argv, outcome, options]; `<project>` in argv stands for the fixture root.
+const OUTCOMES = [
+  [widgets, ['--phase', '05'], W05],
+  [widgets, ['--phase=05'], W05],
+  [widgets, ['--phase=  05  '], W05], // the = form trims
+  [plain('07.5-tuning'), ['--phase', '07.5'], resolves('07.5', '07.5-tuning')],
+  [workstream, ['--phase', '05', '--ws=alpha'], resolves('05', '05-alpha', '.planning/workstreams/alpha')],
+  [workstream, ['--phase', '05'], resolves('05', '05-root')],
+  [widgets, ['--after-fingerprint', '<project>/.planning/phases/05-widgets', '--phase', '05'], W05, { point: 'verify:post' }],
+  // The flag seam: the first occurrence wins, whichever form it uses.
+  [plain('05-widgets', '07-gadgets'), ['--phase', '07', '--phase=05'], resolves('07', '07-gadgets')],
+  [plain('05-widgets', '07-gadgets'), ['--phase=05', '--phase', '07'], W05],
+  [widgets, pair(['--phase-dir']), W05],
+  // --phase-dir is a cross-check: any spelling of the same directory emits the locator's form.
+  ...[
+    '.planning/phases/05-widgets', '.planning/phases/05-widgets/', './.planning/phases/05-widgets',
+    '.planning//phases/05-widgets', '.planning/phases/07/../05-widgets', '<project>/.planning/phases/05-widgets',
+  ].map((spelling) => [widgets, pair(['--phase-dir', spelling]), W05]),
+  [links, pair(['--phase-dir', 'same-link']), W05, { skip: symlinkSkip }],
+  [symlinkedStore, ['--phase', '02'], resolves('02', '02-x'), { skip: symlinkSkip }],
+  [custom('ab-cd'), ['--phase', 'ab-cd'], resolves('ab-cd', 'ab-cd')],
+  [widgets, CASE_VARIANT, W05, { when: foldsCase }],
+
+  [widgets, [], LEGACY],
+  [widgets, ['--phase'], LEGACY],
+
+  // A padded space-form token reaches the resolver as typed; none of these is a phase token.
+  ...[
+    ['--phase', ''], ['--phase='], ['--phase', '  '], ['--phase=  '], ['--phase==1'], ['--phase', '=1'],
+    ['--phase', '  05  '], ['--phase', 'a'.repeat(65)], ['--phase', `05${String.fromCharCode(0x202e, 0x200b)}`],
+    ['--phase', '../../etc'], ['--phase', '../05-widgets'], ['--phase', '/etc'], ['--phase', '/tmp/.planning/phases/05-widgets'],
+  ].map((argv) => [widgets, argv, drops('INVALID_TOKEN')]),
+  ...['a;id', 'a`id`', 'AB$(id)'].map((id) => [custom(`${id}-hostile`), ['--phase', id], drops('INVALID_TOKEN')]),
+  [custom('ab+cd'), ['--phase', 'ab+cd'], drops('INVALID_TOKEN')],
+
+  [widgets, ['--phase', '99'], drops('UNRESOLVED')],
+  [widgets, ['--phase', 'a'.repeat(63)], drops('UNRESOLVED')],
+  [widgets, ['--phase', 'a'.repeat(64)], drops('UNRESOLVED')],
+  [foreign, ['--phase', 'OTHER-05'], drops('UNRESOLVED')], // #2237
+  // The locator never lists a symlinked child, so the drop is UNRESOLVED, not ESCAPES_ROOT.
+  [symlinkedChild, ['--phase', '99'], drops('UNRESOLVED'), { skip: symlinkSkip }],
+  [plain(), pair(['--phase-dir', '.planning/phases/05-x']), drops('UNRESOLVED')],
+
+  [archived('05-widgets'), ['--phase', '05'], drops('ARCHIVED')],
+  // The directory does not break an ambiguity tie; init.* does not either (#2237).
+  [plain('05-widgets', '05-gadgets'), ['--phase', '05'], drops('AMBIGUOUS')],
+  [plain('05-widgets', '05-gadgets'), pair(['--phase-dir', '.planning/phases/05-gadgets']), drops('AMBIGUOUS')],
+  [plain('05-widgets', '05-gadgets'), pair(['--phase-dir', '.planning/phases/05-z']), drops('AMBIGUOUS')],
+  [badConfig, ['--phase', '02'], drops('CONFIG_FAULT')],
+  [dirConfig, ['--phase', '02'], drops('CONFIG_FAULT')],
+  [widgets, ['--phase-dir', '.planning/phases/05-widgets'], drops('PHASE_DIR_ALONE')],
+
+  [plain('05-widgets', '07-other'), pair(['--phase-dir', '.planning/phases/07-other']), drops('DIR_MISMATCH')],
+  ...[
+    ['--phase-dir', '/tmp'], ['--phase-dir', '/etc'], ['--phase-dir', '../../etc'], ['--phase-dir', '.planning/phases/../../..'],
+    ['--phase-dir='], ['--phase-dir', ''], ['--phase-dir', '/'], ['--phase-dir', '.planning/phases/05-nope'],
+  ].map((dirArgs) => [widgets, pair(dirArgs), drops('DIR_MISMATCH')]),
+  [links, pair(['--phase-dir', 'other-link']), drops('DIR_MISMATCH'), { skip: symlinkSkip }],
+  [widgets, CASE_VARIANT, drops('DIR_MISMATCH'), { when: (dir) => !foldsCase(dir) }],
+
+  [symlinkedPhases('07-evil'), ['--phase', '07'], drops('ESCAPES_ROOT'), { skip: symlinkSkip }],
+  [storeEscape, ['--phase', '07'], drops('ESCAPES_ROOT'), { skip: symlinkSkip }],
+  [symlinkedWorkstream, ['--phase', '05', '--ws=alpha'], drops('ESCAPES_ROOT'), { skip: symlinkSkip }],
+];
+const printable = (text) => text.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+describe('cmdLoopRenderHooks --phase (#4030)', () => {
+  for (const [project, argv, want, { point = 'plan:pre', skip = false, when } = {}] of OUTCOMES) {
+    const outcome = want.drop ?? (want.context ? `context ${want.context.phaseDir}` : 'the legacy envelope');
+    test(`[phase] ${printable(JSON.stringify(argv))} on ${project.label} -> ${outcome}`, { skip }, (t) => {
+      const dir = project.make(t);
+      if (when && !when(dir)) { t.skip('the filesystem decides case identity the other way'); return; }
+      const bare = render(dir, argv.filter((a) => a.startsWith('--ws=')), point);
+      expectOutcome(render(dir, argv.map((a) => a.replace('<project>', dir)), point), want, bare);
+    });
+  }
+
+  test('[happy] --phase composes with --active-cap', (t) => {
+    const dir = plain('02-alpha').make(t);
+    const answer = (argv) => {
+      const r = renderRaw(dir, [...argv, '--active-cap', 'ui']);
+      assert.strictEqual(r.exitCode, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    assert.strictEqual(answer([]), 'true'); // positive control: the cap is active on this project
+    assert.strictEqual(answer(['--phase', '02']), 'true');
+  });
+
+  // The exported function is its own boundary: an in-process caller does not pass the CLI flag seam.
+  for (const [opts, drop] of [[{ phase: '' }, 'INVALID_TOKEN'], [{ phaseDir: '' }, 'PHASE_DIR_ALONE']]) {
+    test(`[phase] resolveActiveHooksForPoint with ${JSON.stringify(opts)} drops as ${drop}`, (t) => {
+      const dir = widgets.make(t);
+      expectOutcome(resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', opts), drops(drop), resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', {}));
+    });
+  }
+
+  test('[negative] an incoherent pair is still rejected when the filesystem reports ino 0 (FAT32/exFAT/SMB)', (t) => {
+    const dir = plain('05-widgets', '07-other').make(t);
+    const realStat = fs.statSync;
+    t.mock.method(fs, 'statSync', (p, ...rest) => {
+      const st = realStat(p, ...rest);
+      return st && st.isDirectory() ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: rest[0] && rest[0].bigint ? 0n : 0 }) : st;
+    });
+    const result = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/07-other' });
+    assert.strictEqual(result.context, undefined);
+    assert.strictEqual(result.phaseDrop, PHASE_DROP.DIR_MISMATCH);
+    const same = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/05-widgets' });
+    assert.deepStrictEqual(same.context, W05.context);
+  });
+
+  test('[property] any --phase/--phase-dir input yields context only for the real phase directory', (t) => {
+    const dir = widgets.make(t);
+    t.mock.method(process.stderr, 'write', () => true); // unresolvable tokens warn; keep output quiet
+    fc.assert(fc.property(
+      fc.oneof(fc.string(), fc.constantFrom('05', '5', '005', '05-widgets', '../05', '')),
+      fc.option(fc.string(), { nil: undefined }),
+      (phase, phaseDir) => {
+        const { context } = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase, phaseDir });
+        if (context !== undefined) assert.deepStrictEqual(context, W05.context);
+        // A --phase-dir that names no phase directory of this project never yields a context (it is a cross-check).
+        if (phaseDir !== undefined && phaseDir !== '' && !phaseDir.includes('05-widgets')) assert.strictEqual(context, undefined);
+      },
+    ));
+  });
+
+  test('[property] every spelling of the real phase yields context with the real directory', (t) => {
+    const dir = widgets.make(t);
+    fc.assert(fc.property(fc.constantFrom('05', '5', '005', '05-widgets'), (phase) => {
+      const { context } = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase });
+      assert.ok(context, `${phase} must resolve`);
+      assert.strictEqual(context.phaseDir, W05.context.phaseDir);
+      assert.strictEqual(typeof context.phase, 'string');
+    }));
+  });
+
+  test('[property] --phase= trims its padding, the space form takes a plain token, and a --value is an unknown flag', (t) => {
+    const dir = widgets.make(t);
+    const pad = fc.stringMatching(/^[ \t]{0,3}$/);
+    expectOutcome(render(dir, ['--phase', '05']), W05, render(dir));
+    fc.assert(fc.property(pad, pad, fc.stringMatching(/^[a-zA-Z0-9._=-]{0,8}$/), (l, r, junk) => {
+      assert.deepStrictEqual(render(dir, [`--phase=${l}05${r}`]).context, W05.context);
+      // `--x` prefix: no gsd-tools global flag (--ws, --cwd=, --h, ...) starts with it, so the value stays a plain --value.
+      const bad = renderRaw(dir, ['--phase', `--x${junk}`, '--raw'], 'plan:pre', { GSD_JSON_ERRORS: '1' });
+      assert.notStrictEqual(bad.exitCode, 0, 'a --value after --phase is an unknown flag, like on every other verb');
+      let error;
+      assert.doesNotThrow(() => { error = JSON.parse(bad.stderr.trim()); }, `stderr is no JSON error: ${bad.stderr}`);
+      assert.strictEqual(error?.reason, 'usage', bad.stderr);
+    }), { numRuns: 25, examples: [['', '', 'ws=..'], ['', '', 'cwd=x']] }); // each example renders twice through the CLI
+  });
+
+  // loop-resolver destructures guardedFindPhase at load: wrap the locator's export (t.mock.method restores it
+  // when the test ends, whatever throws), then reload the resolver so it binds the wrapper. The cache entry
+  // is dropped in t.after, registered before the reload.
+  function resolverWithLocator(t, wrap) {
+    const lib = (n) => path.join(ROOT, 'gsd-core/bin/lib', n);
+    const loc = require(lib('phase-locator.cjs'));
+    t.after(() => { delete require.cache[require.resolve(lib('loop-resolver.cjs'))]; });
+    t.mock.method(loc, 'guardedFindPhase', wrap(loc.guardedFindPhase));
+    delete require.cache[require.resolve(lib('loop-resolver.cjs'))];
+    return require(lib('loop-resolver.cjs'));
+  }
+
+  test('[phase token] hostile custom id never reaches context', (t) => {
+    const calls = [];
+    const fresh = resolverWithLocator(t, (orig) => (...a) => { calls.push(a[1]); return orig(...a); });
+    // positive control: a safe token on a safe directory is looked up and resolves
+    const ok = custom('05-x').make(t);
+    const good = fresh.resolveActiveHooksForPoint(contextForRoot(ok), 'plan:pre', { phase: '05' });
+    assert.deepStrictEqual(calls, ['05']);
+    assert.deepStrictEqual(good.context, resolves('05', '05-x').context);
+    for (const id of ['a`id`', 'a;id', 'AB$(id)']) {
+      calls.length = 0;
+      const dir = custom(`${id}-hostile`).make(t);
+      const hostile = fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: id });
+      assert.strictEqual(hostile.context, undefined, id);
+      assert.strictEqual(hostile.phaseDrop, PHASE_DROP.INVALID_TOKEN, id);
+      assert.deepStrictEqual(calls, [], `${id}: no lookup before the token check`);
+      // a safe token on the same fixture is still looked up and merely unresolved
+      assert.strictEqual(fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: 'a' }).phaseDrop, PHASE_DROP.UNRESOLVED);
+    }
+  });
+
+  // A hostile GSD_WORKSTREAM never gets this far through the CLI (gsd-tools rejects it at entry, with or
+  // without --phase), so the lookup throw is pinned in-process: planningDir throws inside guardedFindPhase.
+  test('[config] a throw from the phase lookup degrades --phase to a typed CONFIG_FAULT drop', (t) => {
+    let hostile = false;
+    const fresh = resolverWithLocator(t, (orig) => (...a) => {
+      if (hostile) throw new Error('GSD_WORKSTREAM contains invalid path characters: ../x');
+      return orig(...a);
+    });
+    const dir = plain('02-beta').make(t);
+    // positive control: the same project resolves while the lookup does not throw
+    assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);
+    hostile = true;
+    const r = fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' });
+    assert.strictEqual(r.context, undefined);
+    assert.strictEqual(r.phaseDrop, PHASE_DROP.CONFIG_FAULT);
+    assert.ok(r.warnings.length > 0, 'a drop carries a warning');
+  });
+
+  test('[phase token] a locator value that differs from the validated token is dropped as INVALID_TOKEN', (t) => {
+    let returned;
+    const fresh = resolverWithLocator(t, (orig) => (...a) => ({ ...orig(...a), phase_number: returned }));
+    const dir = plain('02-beta').make(t);
+    returned = '02';
+    assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);
+    for (const bad of ['02;id', '$(id)', '`id`', '', 'a'.repeat(65)]) {
+      returned = bad;
+      const r = fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' });
+      assert.strictEqual(r.context, undefined, JSON.stringify(bad));
+      assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN, JSON.stringify(bad));
+    }
+  });
+
+  test('[phaseDrop] the ambiguous drop lists at most 5 candidates and counts the rest', (t) => {
+    for (const [n, listed, more] of [[4, 4, undefined], [5, 5, undefined], [6, 5, 1], [7, 5, 2]]) {
+      const dir = plain(...Array.from({ length: n }, (_, i) => `05-${String.fromCharCode(97 + i)}`)).make(t);
+      const env = render(dir, ['--phase', '05']);
+      assert.strictEqual(env.phaseDrop, PHASE_DROP.AMBIGUOUS);
+      // phaseEchoed leads with the --phase token; the candidates follow, at most 5.
+      const got = { listed: atLeast(env.phaseEchoed, 1, JSON.stringify(env)).length - 1, more: env.phaseMore };
+      assert.deepStrictEqual(got, { listed, more }, `${n} candidates`);
+    }
+  });
+});
+
+// Every echoed value in a warning is a JSON string capped at 80 characters with no control
+// characters. Read them from the typed `phaseEchoed` field, as printed, never decoded back.
+describe('cmdLoopRenderHooks --phase echoed values (#4030)', () => {
+  const dirName = (n) => '05-' + 'a'.repeat(n - 3);
+  const echoToken = (n) => '9' + 'q'.repeat(n - 1);
+  const CONTROL_NAME = '05-a\u001b[31m\nb';
+  const CONTROL_TOKEN = '9a\u001b[31m\nb';
+  // The error codes a filesystem uses to refuse a directory name; any other setup error fails the test.
+  const FS_REFUSED_NAME = new Set(['EINVAL', 'ENOENT', 'EILSEQ']);
+  const hasControl = (v) => [...v].some((c) => { const n = c.codePointAt(0); return n <= 0x1f || (n >= 0x7f && n <= 0x9f); });
+  const byPhase = () => ['--phase', '05'];
+  // `at` is the index of the sized value in phaseEchoed; null where the candidates' order is the resolver's.
+  const ECHOES = [
+    { drop: 'ARCHIVED', sized: (n) => dirName(n - '.planning/milestones/v1.0-phases/'.length), control: CONTROL_NAME, project: archived, argv: byPhase, at: 1, min: 2 },
+    { drop: 'ESCAPES_ROOT', sized: (n) => dirName(n - '.planning/phases/'.length), control: CONTROL_NAME, project: symlinkedPhases, argv: byPhase, at: 1, min: 2, skip: symlinkSkip },
+    { drop: 'AMBIGUOUS', sized: dirName, control: CONTROL_NAME, project: (v) => plain(v, '05-b'), argv: byPhase, at: null, min: 1 },
+    { drop: 'DIR_MISMATCH', sized: (n) => 'z'.repeat(n), control: CONTROL_TOKEN, project: () => plain('05-x'), argv: (v) => pair(['--phase-dir', v]), at: 0, min: 1 },
+    { drop: 'INVALID_TOKEN', sized: echoToken, control: CONTROL_TOKEN, project: () => plain('01-x'), argv: (v) => ['--phase', v], at: 0, min: 1 },
+  ];
+  const echoes = (dir, row, value) => {
+    const env = render(dir, row.argv(value));
+    assert.strictEqual(env.phaseDrop, row.drop, JSON.stringify(env).slice(0, 600));
+    return atLeast(env.phaseEchoed, row.min, JSON.stringify(env)).map((v) => v.slice(1, -1));
+  };
+
+  for (const row of ECHOES) {
+    for (const n of [79, 80, 81]) {
+      test(`[bva] ${row.drop} caps each echoed value at 80 (length ${n})`, { skip: row.skip }, (t) => {
+        const value = row.sized(n);
+        const values = echoes(row.project(value).make(t), row, value);
+        const want = Math.min(n, 80);
+        if (row.at === null) assert.ok(values.some((v) => v.length === want), values.join('|'));
+        else assert.strictEqual(values[row.at].length, want, values.join('|'));
+        assert.ok(values.every((v) => v.length <= 80), values.join('|'));
+      });
+    }
+    test(`[hostile] ${row.drop} echoes no control characters`, { skip: row.skip }, (t) => {
+      let dir;
+      try { dir = row.project(row.control).make(t); } catch (err) { if (!FS_REFUSED_NAME.has(err.code)) throw err; t.skip('FS refuses control characters'); return; }
+      const values = echoes(dir, row, row.control);
+      assert.ok(values.every((v) => !hasControl(v)), 'echoed values must be single-line and escaped');
+    });
+  }
+
+  test('[hostile] a bidi override and a zero-width character in --phase are escaped in the warning', (t) => {
+    const [bidi, zeroWidth] = [String.fromCharCode(0x202e), String.fromCharCode(0x200b)];
+    const token = `9a${bidi}b${zeroWidth}c`;
+    const dir = plain('01-x').make(t);
+    const r = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: token });
+    assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN);
+    const [w] = atLeast(r.phaseEchoed, 1, JSON.stringify(r));
+    assert.ok(!w.includes(bidi) && !w.includes(zeroWidth), 'no raw bidi or zero-width character in the echoed token');
+    assert.ok(w.includes('\\u202e') && w.includes('\\u200b'), 'both are escaped as \\uXXXX');
+    // The warning also reaches stderr, for a host that reads only stdout JSON.
+    // Presence only: the same render without --phase writes nothing there.
+    assert.strictEqual(renderRaw(dir, ['--raw']).stderr, '');
+    assert.notStrictEqual(renderRaw(dir, ['--phase', token, '--raw']).stderr, '', 'the drop warning is missing on stderr');
+  });
+});

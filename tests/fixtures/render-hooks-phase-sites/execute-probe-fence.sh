@@ -1,0 +1,12 @@
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+read -r _p _x <<<"$(sed -E 's/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|'\''[^'\'']*'\''|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\1/;s/(^|[[:space:]])-[^ ]*//g' <<<"$GSD_ARGS")"; set -- "$_p"
+PHASE_NUMBER=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${1}" --pick phase_number)
+MVP_FLAG_ARG=""
+if [[ "$GSD_ARGS" =~ (^|[[:space:]])--mvp([[:space:]]|$) ]]; then MVP_FLAG_ARG="--cli-flag"; fi
+MVP_MODE=$(gsd_run query phase.mvp-mode "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} $MVP_FLAG_ARG --pick active)
+EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post --raw --phase "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }})
+TDD_MODE=$(gsd_run loop render-hooks execute:post --active-cap tdd ${GSD_WS:+--ws=${GSD_WS##* }})

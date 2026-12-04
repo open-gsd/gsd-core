@@ -3,7 +3,8 @@
  *
  * ADR-857 rollout phase 2d: extracted from core.cts (issue #881).
  * Owns active-phase discovery against the `.planning/phases/` tree
- * (`searchPhaseInDir`, `findPhaseInternal`) and archived-phase-dir
+ * (`searchPhaseInDir`, `findPhaseInternal`, and the foreign-prefix-guarded
+ * `guardedFindPhase`) and archived-phase-dir
  * enumeration (`getArchivedPhaseDirs`), matching phase ids/tokens against
  * the filesystem. Also owns the silent naming projection and shared writer
  * tail (preflight, containment, directory creation, identity markers).
@@ -13,7 +14,8 @@
  * Dependencies:
  *   - node:fs / node:path (stdlib)
  *   - ./phase-id.cjs       (phaseDirectoryContext, customPhaseQuery, customPhaseDirectoryParts,
- *                           normalizePhaseName, matchPhaseDirs, phaseNumberForMatch)
+ *                           normalizePhaseName, matchPhaseDirs, phaseNumberForMatch,
+ *                           isForeignPrefixedPhaseQuery)
  *   - ./phase-id-display.cjs (milestone numeric canonicalization)
  *   - ./core-utils.cjs     (readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath)
  *   - ./planning-workspace.cjs (planningDir, resolvePhaseIdConvention)
@@ -42,6 +44,7 @@ const {
   customPhaseDirectoryParts,
   customPhaseQuery,
   foldBracketId,
+  isForeignPrefixedPhaseQuery,
   isSentinelPhaseId,
   matchPhaseDirs,
   normalizePhaseName,
@@ -937,6 +940,42 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   return out;
 }
 
+/** True when the resolved phase's number equals the query token, ignoring case: the exact-prefix check guardedFindPhase applies to a foreign-prefixed token. */
+function phaseInfoMatchesExactPrefix(
+  phaseInfo: Record<string, unknown> | null,
+  phase: string,
+): boolean {
+  const num = phaseInfo?.['phase_number'];
+  const numStr = typeof num === 'string' ? num : (typeof num === 'number' ? String(num) : '');
+  return numStr.toUpperCase() === phase.toUpperCase();
+}
+
+/**
+ * #2056 / #2105: `findPhaseInternal` matches a phase token against on-disk
+ * directories with no notion of project scope, so a token carrying a FOREIGN
+ * project-code prefix (`OTHER-05` in a `project_code: "MINE"` project) would
+ * otherwise resolve to this project's same-numbered directory — bug #2237.
+ * This is the guarded form that `init.*` and `loop render-hooks --phase` use;
+ * the bare `findPhaseInternal` above is the unscoped primitive it wraps.
+ *
+ * Lives here, beside the primitive it guards, rather than in a caller: #4030
+ * added a second consumer (`loop render-hooks --phase`, `loop-resolver.cts`)
+ * and routing that through the first consumer (`init.cts`) would have inverted
+ * the dependency tree and closed a require cycle.
+ */
+function guardedFindPhase(
+  ctx: ProjectContext,
+  phase: string,
+  projectCode: unknown,
+  phaseNaming?: unknown,
+): Record<string, unknown> | null {
+  let phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
+  if (isForeignPrefixedPhaseQuery(phase, projectCode) && !phaseInfoMatchesExactPrefix(phaseInfo, phase)) {
+    phaseInfo = null;
+  }
+  return phaseInfo;
+}
+
 export = {
   createPhaseDirectories,
   phaseDirectoryOptions,
@@ -946,6 +985,7 @@ export = {
   resolvePhaseDirectoryLookup,
   matchPhaseDirsForLookup,
   findPhaseInternal,
+  guardedFindPhase,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
   listMilestonePhaseDirs,

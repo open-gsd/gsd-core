@@ -454,14 +454,18 @@
         "active-cap": "value",
         "after-fingerprint": "value",
         "config-dir": "value",
+        "phase": "value",
+        "phase-dir": "value",
         "runtime": "value"
       },
       "required": [],
-      "workstreamScoped": false,
+      "workstreamScoped": true,
       "eq": [
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "phase",
+        "phase-dir",
         "runtime"
       ],
       "nonEmpty": [
@@ -469,6 +473,10 @@
         "after-fingerprint",
         "config-dir",
         "runtime"
+      ],
+      "emptyEq": [
+        "phase",
+        "phase-dir"
       ]
     },
     {
