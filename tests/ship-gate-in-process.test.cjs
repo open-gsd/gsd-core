@@ -16,6 +16,7 @@ const { withHome, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
+const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
@@ -100,6 +101,14 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     return findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), dirs, SCOPE.COMPLETE, 'v1.0', undefined, blocks).blocked.map((b) => b.phase);
   };
   const writeRoadmap = (phases) => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
+
+  test('G12 a phase directory outside the milestone is not evaluated', (t) => {
+    fs.mkdirSync(phaseDir('05-later'), { recursive: true });
+    const ctx = stubProjectContext(tmpDir);
+    const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir(), { ctx, versionOverride: 'v1.0' });
+    assert.equal(scope, SCOPE.COMPLETE);
+    assert.deepEqual(gatedTokens(t, dirs), ['01', '02']);
+  });
 
   test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', (t) => {
     const scenarios = [
