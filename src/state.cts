@@ -6759,7 +6759,7 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     phaseName: phaseName ?? null,
     planCount: planCount ?? null,
     phaseIdConvention: resolvePhaseIdConvention(cwd),
-    directoryContext: phaseDirectoryOptions(cwd),
+    directoryContext: phaseDirectoryOptions(ctx),
   };
   const deps: StateTransitionDeps = {
     clock: realClock,
