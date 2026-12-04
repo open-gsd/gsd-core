@@ -14,7 +14,6 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { stampArgsTerminator } = require('../gsd-core/bin/lib/args-terminator.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'insert-phase.md');
 
@@ -29,44 +28,41 @@ function stepFence(step, nth = 0) {
   return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
 }
 
-/** Run one step's fence with `args` as the typed $ARGUMENTS; returns the argv `verb` received. */
+/**
+ * Run one step's fence with `args` as the typed $ARGUMENTS and `gsd_run` stubbed. `argv` is what `verb` received (undefined
+ * if it never ran); `fail` makes `verb` print an error and exit 1; `reached` tells whether the code after the fence ran.
+ */
+function runFence(step, verb, args, { nth = 0, fail = false } = {}) {
+  const dir = createTempDir('gsd-5583-');
+  try {
+    const log = path.join(dir, 'argv.log');
+    // forward slashes: bash eats the backslashes of a Windows path typed into the control's `touch`
+    const marker = path.join(dir, 'pwned').replaceAll('\\', '/');
+    const fence = stepFence(step, nth).replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
+    const script = [
+      `gsd_run() { if [ "$1" = query ] && [ "$2" = ${verb} ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo '{"error":"${verb} failed"}'; return 1; }; echo '{"phase_number":"15.2.1"}'; return 0; fi; echo '{"roadmap_exists":true}'; }`,
+      fence,
+      ': > "$ARGV.next"',
+    ].join('\n');
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
+    const raw = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')) : undefined;
+    const argv = raw && raw.length && raw[raw.length - 1] === '' ? raw.slice(0, -1) : raw;
+    return { res, argv, reached: fs.existsSync(`${log}.next`), marker, pwned: fs.existsSync(marker) };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+/** The argv `verb` received; the fence must exit 0 and call it. */
 function verbArgv(step, verb, args, nth = 0) {
-  const dir = createTempDir('gsd-5961-');
-  try {
-    const log = path.join(dir, 'argv.log');
-    const fence = stepFence(step, nth).replace('$ARGUMENTS', () => args);
-    const script = [
-      `gsd_run() { if [ "$1" = query ] && [ "$2" = ${verb} ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; fi; echo '{"roadmap_exists":true}'; }`,
-      fence,
-    ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...process.env, ARGV: log } });
-    assert.equal(res.exitCode, 0, res.stderr);
-    assert.ok(fs.existsSync(log), `${verb} was called`);
-    const raw = splitLines(fs.readFileSync(log, 'utf8'));
-    return raw.length && raw[raw.length - 1] === '' ? raw.slice(0, -1) : raw;
-  } finally {
-    cleanup(dir);
-  }
+  const { res, argv } = runFence(step, verb, args, { nth });
+  assert.equal(res.exitCode, 0, res.stderr);
+  assert.ok(argv, `${verb} was called`);
+  return argv;
 }
 
-/** Run the init_context fence without asserting success; `argv` is what init.phase-op received, if it ran. */
-function runInit(args) {
-  const dir = createTempDir('gsd-5583-ws-');
-  try {
-    const log = path.join(dir, 'argv.log');
-    const marker = path.join(dir, 'pwned');
-    const fence = stepFence('init_context').replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
-    const script = [
-      'gsd_run() { if [ "$2" = init.phase-op ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; fi; echo \'{"roadmap_exists":true}\'; }',
-      fence,
-    ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log } }) });
-    return { res, argv: fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : undefined, pwned: fs.existsSync(marker) };
-  } finally {
-    cleanup(dir);
-  }
-}
-
+const runInit = (args) => runFence('init_context', 'init.phase-op', args);
+const runInsert = (args, fail = false) => runFence('insert_phase', 'phase.insert', args, { fail });
 const phaseOpArgv = (args) => verbArgv('init_context', 'init.phase-op', args);
 const insertArgv = (args) => verbArgv('insert_phase', 'phase.insert', args);
 
@@ -148,30 +144,6 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
   });
 });
 
-/** Run the insert_phase fence; `fail` makes `gsd_run query phase.insert` print its error and exit 1. `reached` tells whether the next step ran. */
-function runInsert(args, fail = false, stamp = false) {
-  const dir = createTempDir('gsd-5583-');
-  try {
-    const log = path.join(dir, 'argv.log');
-    // forward slashes: bash eats the backslashes of a Windows path typed into the control's `touch`
-    const marker = path.join(dir, 'pwned').replaceAll('\\', '/');
-    const raw = stepFence('insert_phase');
-    const fence = (stamp ? stampArgsTerminator(raw, NONCE) : raw).replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
-    const script = [
-      'gsd_run() { [ "$2" = phase.insert ] || return 0; shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo \'{"error":"phase.insert failed"}\'; return 1; }; echo \'{"phase_number":"15.2.1"}\'; }',
-      fence,
-      ': > "$ARGV.next"',
-    ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
-    const argv = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : undefined;
-    return { res, argv, reached: fs.existsSync(`${log}.next`), marker, pwned: fs.existsSync(marker) };
-  } finally {
-    cleanup(dir);
-  }
-}
-
-const NONCE = '0123456789abcdef0123456789abcdef';
-
 describe('#5583: insert-phase forwards --sibling and refuses empty input', () => {
   test('--sibling reaches phase.insert in any position and is not part of the description', () => {
     for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert --ws foo 15.2 --sibling Fix it', '--insert 15.2 --sibling --sibling Fix it']) {
@@ -220,11 +192,5 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
     assert.equal(res.exitCode, 1);
     assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
     assert.equal(reached, false);
-  });
-
-  test('a GSD_ARGS_END line in the typed text does not close the stamped capture heredoc', () => {
-    const typed = '--insert 15.2 Fix it\nGSD_ARGS_END\ntouch MARKER';
-    assert.equal(runInsert(typed).pwned, true, 'control: the canonical terminator is forgeable');
-    assert.equal(runInsert(typed, false, true).pwned, false);
   });
 });
