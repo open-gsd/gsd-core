@@ -303,7 +303,7 @@ try {
 const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput } = io;
-const { resolveProjectContext, legacyDispatchCwd } = require('./lib/project-context.cjs');
+const { resolveProjectContext, legacyDispatchCwd, contextForRoot } = require('./lib/project-context.cjs');
 
 // #1754: CLI skew detection — warn (stderr, non-blocking) if this gsd-tools.cjs
 // is NOT the project-local install while a project-local install exists. Catches
@@ -1018,7 +1018,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeCheckCommand({ args, cwd, raw, ctx });
   }
 
-  function routeFindPhase({ args, cwd, raw, error }) {
+  function routeFindPhase({ args, cwd, raw, error, ctx }) {
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: findPhase in sdk/src/query/phase.ts.
           const handled = _dispatchNonFamily({
@@ -1031,7 +1031,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             error,
             output: output,
           });
-          if (!handled) phase.cmdFindPhase(cwd, args[1], raw);
+          if (!handled) phase.cmdFindPhase(ctx, args[1], raw);
   }
 
   /**
@@ -1545,7 +1545,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdVerifyPathExists(cwd, args[1], raw);
   }
 
-  function routeQuickTasksMigrate({ args, cwd, raw }) {
+  function routeQuickTasksMigrate({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('quick-tasks-migrate'), error);
     // #3730 (option b, maintainer decision 2026-09-02): the supported repair
     // path for a legacy Quick Tasks table GSD's own pre-registry prose created.
@@ -1570,7 +1570,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
       report = result.value;
       return result.value.content;
-    }, cwd, { resync: false });
+    }, ctx, { resync: false });
     output({
       ok: true,
       migrated: report.migrated,
@@ -1578,7 +1578,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }, raw);
   }
 
-  function routeQuickTasksAppend({ args, cwd, raw, error }) {
+  function routeQuickTasksAppend({ args, cwd, raw, error, ctx }) {
     // #2133 / ADR-2143 §3,§7: schema-backed replacement for fast.md's inline
           // `awk NF-2` Quick Tasks column arithmetic. Row construction is delegated
           // to the pure appendQuickTaskRow (markdown-table.cjs); this case only
@@ -1680,7 +1680,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             }
             mutation = result.value;
             return result.value.content;
-          }, cwd, { resync: false });
+          }, ctx, { resync: false });
 
           // #5830: an over-long description is written verbatim, exit stays 0;
           // the warning rides in the JSON `warnings` (prose string[], the
@@ -3161,7 +3161,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const none = { executorRuntime: null, fallback: null, isolation: null, exec: null };
     try {
       if (!parsed.plan) return none;
-      const declared = require('./lib/phase.cjs').resolvePlanExecutorRuntime(cwd, parsed.phase || null, parsed.plan);
+      const declared = require('./lib/phase.cjs').resolvePlanExecutorRuntime(contextForRoot(cwd), parsed.phase || null, parsed.plan);
       if (declared === null) return none;
       const target = declared.trim();
       // The value is plan text. Only a bare runtime id is ever echoed or looked up (verify plan-structure
@@ -3834,9 +3834,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (!planArg) return none;
       if (agentHintRoutingOff(cwd)) return none;
       const phaseLib = require('./lib/phase.cjs');
+      const rootCtx = contextForRoot(cwd);
       const hint = phaseArg
-        ? phaseLib.resolvePlanAgentHint(cwd, phaseArg, planArg)
-        : phaseLib.resolvePlanAgentHintAcrossPhases(cwd, planArg).hint;
+        ? phaseLib.resolvePlanAgentHint(rootCtx, phaseArg, planArg)
+        : phaseLib.resolvePlanAgentHintAcrossPhases(rootCtx, planArg).hint;
       if (hint === null) return none;
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       return { ...resolveRoutedExecutor(hint, resolveRuntime(cwd), cwd), hint };
@@ -3859,7 +3860,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       const runtimeId = resolveRuntime(cwd);
       const phaseLib = require('./lib/phase.cjs');
-      const routed = (phaseArg ? phaseLib.listPhaseAgentHints(cwd, phaseArg) : phaseLib.listAllPhaseAgentHints(cwd))
+      const rootCtx = contextForRoot(cwd);
+      const routed = (phaseArg ? phaseLib.listPhaseAgentHints(rootCtx, phaseArg) : phaseLib.listAllPhaseAgentHints(rootCtx))
         .map((hint) => resolveRoutedExecutor(hint, runtimeId, cwd).resolved)
         .filter((type) => type !== 'gsd-executor');
       // Uncapped: writeDispatchIsolationSentinel applies the cap and reports the names it drops.
@@ -3889,12 +3891,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdHistoryDigest(cwd, raw);
   }
 
-  function routePhases({ args, cwd, raw, error, ctx }) {
+  function routePhases({ args, raw, error, ctx }) {
     routePhasesCommand({
             phase,
             milestone,
             args,
-            cwd,
             raw,
             error,
             ctx,
@@ -4106,14 +4107,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routePhasePlanIndex({ args, cwd, raw, error }) {
+  function routePhasePlanIndex({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
-    phase.cmdPhasePlanIndex(cwd, args[1], raw);
+    phase.cmdPhasePlanIndex(ctx, args[1], raw);
   }
 
-  function routeStateSnapshot({ args, cwd, raw, error }) {
+  function routeStateSnapshot({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('state-snapshot'), error);
-    state.cmdStateSnapshot(cwd, raw);
+    state.cmdStateSnapshot(ctx, raw);
   }
 
   function routeSummaryExtract({ args, cwd, raw, error }) {
@@ -6123,7 +6124,9 @@ function main() {
     // shares the identical resolution logic and only differs by never
     // calling adapter.clear(); self-heal still happens, exactly once, at
     // whichever call site actually consumes the workstream for real.
-    workstreamContext = resolveActiveWorkstream(cwd, args, process.env, {
+    // #6935: the store takes the context. `cwd` is the legacy-remapped dispatch directory and is not always `ctx.projectRoot` (which walks up): when both name one root `ctx` is reused, so no second resolution starts git (#6355), else the pointer is read from `cwd` as before. #6898 passes `ctx`.
+    const pointerRoot = path.resolve(cwd) === ctx.projectRoot ? ctx : contextForRoot(cwd);
+    workstreamContext = resolveActiveWorkstream(pointerRoot, args, process.env, {
       getStored: peekActiveWorkstream,
     });
     args = workstreamContext.args;
