@@ -1977,7 +1977,7 @@ function cmdInitQuickBatch(
     error('--resume may be given only once', ERROR_REASON.USAGE);
   }
   if (typeof options['resume'] === 'string') {
-    const resolved = quickBatchMod.resolveBatchModes(cwd, options['resume'], flagModes);
+    const resolved = quickBatchMod.resolveBatchModes(ctx.projectRoot, options['resume'], flagModes);
     if (resolved.ok) {
       modes = resolved.value.modes;
     } else {
