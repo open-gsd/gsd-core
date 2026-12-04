@@ -2393,7 +2393,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // unrelated declaration failed. Pre-existing -- it governs the `--files` side
   // too -- and a no-op when the project IS the repo root.
   const preStaged = new Set(
-    execGit(['diff', '--cached', '--name-only', '-z', '--relative'], { cwd })
+    execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd })
       .stdout.split('\0').filter(Boolean),
   );
   for (const file of filesToStage) {
@@ -2492,7 +2492,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     process.stderr.write(`warning: could not count the staged paths (${(r.stderr || 'git timed out').trim()}); the staged state.json migration stays staged for the next boundary.\n`);
     return Number.NaN;
   };
-  const nothingOutsideCwd = migrationStaged.length === 0 || stagedCount('') === stagedCount('--relative');
+  const wholeIndexCount = migrationStaged.length === 0 ? 0 : stagedCount('');
+  const nothingOutsideCwd = migrationStaged.length === 0 || (!Number.isNaN(wholeIndexCount) && wholeIndexCount === stagedCount('--relative'));
   // a call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's
   const carried = stagedPaths.length > 0 && nothingOutsideCwd && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
   stagedPaths.push(...carried.filter((p) => !stagedPaths.includes(p)));

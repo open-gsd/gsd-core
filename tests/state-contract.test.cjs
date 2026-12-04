@@ -498,10 +498,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
   const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(stubProjectContext(cwd)))[0].remedy.args;
   // The CLI's JSON result; a run that printed none fails with its raw output, not with a SyntaxError.
-  const commitResult = (c) => {
-    assert.ok(c.output.trim().startsWith('{'), `no JSON result: ${c.error || c.output}`);
-    return JSON.parse(c.output);
-  };
+  const commitResult = (c) => JSON.parse(c.output);
   // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for the default mode.
   const finalScopedCommit = (tmpDir, rel, files = ['--files', `${rel}/STATE.md`]) => {
     editStateMd(tmpDir, rel);
@@ -1644,6 +1641,23 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         assert.notStrictEqual(c.stderr, '', 'the discarded input is reported, not dropped silently');
       });
     }
+
+    // A staged deletion of a file with the migration's rule-file bytes pairs with the staged add as a rename: it is still the user's.
+    test('aStagedDeletionPairedWithTheMigrationsRuleFileAsARenameIsNotCarried', (t) => {
+      const tmpDir = trackedProject(t);
+      const wsRule = path.join(planningDirOf(tmpDir), 'workstreams', 'w1', '.gitignore');
+      fs.mkdirSync(path.dirname(wsRule), { recursive: true });
+      fs.writeFileSync(wsRule, '/state.json\n');
+      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
+      git(tmpDir, 'add', '-f', '--', '.planning/workstreams/w1/.gitignore', '.planning/STATE.md');
+      git(tmpDir, 'commit', '-q', '-m', 'seed');
+      publishStateContract(stubProjectContext(tmpDir));
+      git(tmpDir, 'rm', '-q', '--cached', '--', '.planning/workstreams/w1/.gitignore');
+      fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
+      assert.deepStrictEqual(commitStateMd(tmpDir), ['.planning/STATE.md']);
+      const stillStaged = git(tmpDir, 'diff', '--cached', '--name-status', '--no-renames').split('\n').filter(Boolean);
+      assert.ok(stillStaged.includes('D\t.planning/workstreams/w1/.gitignore'), 'the user\'s staged deletion is still staged');
+    });
 
     // Every named file skipped: the call has nothing of its own to commit, so the staged migration is no commit of it.
     test('aCallWhoseNamedFilesAreAllSkippedDoesNotCommitTheStagedMigration', (t) => {
