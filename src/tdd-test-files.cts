@@ -30,14 +30,16 @@ export function gitPathspec(spec: string, magic: readonly string[] = ['icase']):
 
 /**
  * Git reads a spec that does not start with `*` as a prefix of the repo root, so `tests/`, `__tests__/` and `test_*.py`
- * miss `crates/core/tests/x_test.rs` (#5181). Those entries get a nested twin: `*` crosses `/` in a plain pathspec,
- * and a directory spec becomes `*\/tests/*` because a trailing `/` matches no file.
+ * miss `crates/core/tests/x_test.rs` (#5181). Those entries get a nested twin. A directory spec becomes `*\/tests/*`
+ * (a trailing `/` matches no file). A file spec becomes `:(glob,icase)**\/test_*.py`, where `*` stays inside one
+ * segment, so a `test_`-prefixed directory does not count, as for `isTestFilePath`.
  */
-const nestedTwin = (spec: string): string => `*/${spec.endsWith('/') ? `${spec}*` : spec}`;
+const nestedTwin = (spec: string): string =>
+  spec.endsWith('/') ? gitPathspec(`*/${spec}*`) : gitPathspec(`**/${spec}`, ['glob', 'icase']);
 
 /** The list as the gate hands it to git: case-insensitive, at the root and nested, matching what `isTestFilePath` decides. */
 export const TEST_FILE_GIT_PATHSPECS: readonly string[] = TEST_FILE_PATHSPECS.flatMap((spec) =>
-  (spec.startsWith('*') ? [spec] : [spec, nestedTwin(spec)]).map((s) => gitPathspec(s)));
+  spec.startsWith('*') ? [gitPathspec(spec)] : [gitPathspec(spec), nestedTwin(spec)]);
 
 /** Directory names a `<files>` entry may sit under. `test/` is the singular spelling many projects use. */
 const TEST_DIRECTORY_NAMES: ReadonlySet<string> = new Set([

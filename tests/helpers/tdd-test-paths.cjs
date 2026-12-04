@@ -31,6 +31,7 @@ const SHARED_TEST_PATHS = [
 
 const SHARED_NON_TEST_PATHS = [
   'placement.go', 'crates/core/src/scan.rs',
+  'pkg/test_utils/sub/helper.py', // a `test_`-prefixed directory is no `test_*.py` match below the root
   'mytests/a.js', 'src/contests/b.js', 'src/__tests__x/a.js',
   'src/tests', 'a/__tests__', // an extensionless file named like a test directory is no `tests/` match
   'bin/test', 'src/contest.js', // a file named like a test directory, a letter off `*.test.*`

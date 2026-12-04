@@ -180,7 +180,7 @@ cargo test    # Rust
 遵循项目约定的测试位置：
 - 源文件旁边的 `*.test.ts` / `*.spec.ts`
 - `__tests__/` 目录
-- `tests/` 目录，位于根目录或子目录（`crates/core/tests/`）
+- 根目录的 `tests/` 目录
 
 框架设置是第一个 TDD 计划 RED 阶段的一次性成本。
 </framework_setup>
