@@ -280,6 +280,7 @@ These govern the system as it stands. Cite these.
 | [ADR-4910](4910-planning-document-seam.md) | Planning documents are read and written through one parse → mutate → serialize seam | Accepted | — |
 | [ADR-4962](4962-per-session-pause-and-handoff-claim.md) | Per-session pause — the handoff file is the marker, the role is the identity | Accepted | — |
 | [ADR-5057](5057-one-owner-per-workflow-verdict.md) | One owner per workflow verdict — phase status, verification, gates, runtime activation, planning writes | Accepted | — |
+| [ADR-5328](5328-agent-model-guard.md) | The Agent() Model Guard Rides the Isolation Guard, Recomputes Its Baseline, and Accepts a Bounded Escalation Record | Accepted | — |
 | [ADR-5559](5559-pi-agent-role-dispatch.md) | Agent-role dispatch on Pi — a GSD-owned `gsd_dispatch` tool that runs each role in an isolated `pi` child process | Accepted | — |
 | [ADR-5812](5812-worktree-residue-removal-guards.md) | Residue-removal guard standard for `worktree.reap-orphans` | Accepted | — |
 

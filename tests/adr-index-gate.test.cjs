@@ -18,6 +18,7 @@ const { spawnSync } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
 const { findTableWithColumns } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -460,6 +461,18 @@ test('the real repo corpus is clean and its index is current', () => {
   // The gate must hold against docs/adr/ as committed, not only fixtures.
   const res = run(REPO_ROOT, ['--check']);
   assert.equal(res.status, 0, `docs/adr/ must satisfy its own gate:\n${res.stderr}`);
+});
+
+test('issue 5328 has one ADR row, Accepted, with the carry amendment (#5328)', () => {
+  // The index is generated from the ADR status line and the gate above proves it current,
+  // so the parsed Status cell is the observable of the accepted status.
+  const readme = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'adr', 'README.md'), 'utf8');
+  const table = findTableWithColumns(readme, ['ADR', 'Title', 'Status', 'Read first']);
+  assert.ok(table, 'the generated README has an ADR/Title/Status/Read first table');
+  const rows = table.rows.filter((r) => r.ADR.startsWith('[ADR-5328]'));
+  assert.deepEqual(rows.map((r) => [r.ADR, r.Status]), [['[ADR-5328](5328-agent-model-guard.md)', 'Accepted']]);
+  const adrText = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'adr', '5328-agent-model-guard.md'), 'utf8');
+  assert.ok(tokenizeHeadings(adrText).some((h) => h.level === 2 && h.text === 'Amendment (2026-11-11): workstream carry'));
 });
 
 // --- insert-only invariant (#3251) ------------------------------------------

@@ -13,10 +13,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir } from './shell-command-projection.cjs';
+// #5328: the shared hardened lock primitive serialises the carry's read-modify-write (recordInitWorkstream).
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
+import lockMod = require('./capability-lock.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5328: an `export =` module
+import unusableInputMod = require('./unusable-input.cjs');
+import { splitLines } from './text-lines.cjs';
+import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir, readBoundedRegularFile } from './shell-command-projection.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import {
   isValidActiveWorkstreamName,
+  validateActiveWorkstreamName,
   isReservedWorkstreamName,
   reservedWorkstreamNameMessage,
 } from './workstream-name-policy.cjs';
@@ -524,12 +531,177 @@ function applyResolvedWorkstreamEnv(
   env['GSD_WORKSTREAM'] = resolution.ws;
 }
 
+// #5328: the workstreams an `init --ws` of `session` used, kept session-scoped beside the pointer files as lines of
+// "<name> <written at, ms>" (names, never models) so the Agent model guard compares against what `init` reported.
+// A carry with no readable entry, a future-dated one or one older than INIT_WORKSTREAM_MAX_AGE_MS cannot establish the workstream (the guard allows);
+// `init` prunes a file with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS. No session id: nothing is kept.
+/** Key prefix of an `init --ws` carry file: the writer and the sweep share it. */
+const INIT_WORKSTREAM_KEY_PREFIX = 'init-ws-';
+
+function initWorkstreamKey(session: string | undefined): string | null {
+  const token = sanitizeWorkstreamSessionToken(session);
+  return token ? `${INIT_WORKSTREAM_KEY_PREFIX}${token}` : null;
+}
+
+/** How long an `init --ws` entry counts: longer than one execute-phase run, yet it expires within a day; every `init --ws` of the same name restarts it. */
+const INIT_WORKSTREAM_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * How long a carry file stays after its newest entry (a future-dated one included, so a
+ * clock step back drops nothing). Until then an expired entry reads as "the workstream
+ * cannot be established" (the guard allows), not as "no carry".
+ */
+const INIT_WORKSTREAM_PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A carry keeps the newest INIT_WORKSTREAM_MAX_ENTRIES entries. */
+const INIT_WORKSTREAM_MAX_ENTRIES = 8;
+
+/** The most carry files one sweep reads: an `init` costs a bounded read however many sessions of this project left a file; the rest wait for a later sweep. */
+const INIT_WORKSTREAM_SWEEP_MAX = 64;
+
+/** The longest name a carry records: a workstream directory name (255 bytes; the charset is ASCII). */
+const INIT_WORKSTREAM_NAME_MAX_BYTES = 255;
+
+/**
+ * The read cap, above which a file is not a carry: every entry at its longest (name, space,
+ * the longest text of a Number, 25 bytes as in `-0.0000012345678901234567`, newline). The
+ * writer keeps at most INIT_WORKSTREAM_MAX_ENTRIES entries, each with a name that passes the
+ * name rule within INIT_WORKSTREAM_NAME_MAX_BYTES, so a file it writes stays within this cap.
+ */
+const INIT_WORKSTREAM_MAX_BYTES = INIT_WORKSTREAM_MAX_ENTRIES * (INIT_WORKSTREAM_NAME_MAX_BYTES + 1 + 25 + 1);
+
+interface InitWorkstreamEntry { name: string; at: number }
+
+function parseInitWorkstream(lines: string[]): InitWorkstreamEntry[] {
+  return lines.flatMap((line) => {
+    const [name, at] = line.trim().split(' ');
+    return name && Number.isFinite(Number(at)) ? [{ name, at: Number(at) }] : [];
+  });
+}
+
+function withinAge(at: number, now: number, limit: number): boolean {
+  return now - at >= 0 && now - at < limit;
+}
+
+/** Retention has no lower bound, unlike withinAge: the peek reads a future-dated entry as lapsed, and the file must stay for it to do so. */
+function retained(at: number, now: number): boolean {
+  return now - at < INIT_WORKSTREAM_PRUNE_AGE_MS;
+}
+
+/**
+ * The carry's readable entries, or null when nothing is at `file`. A link, a non-regular or unreadable file and one longer
+ * than INIT_WORKSTREAM_MAX_BYTES bytes read as no entry: the bounded read (O_NONBLOCK, `fstat` on the opened descriptor,
+ * refusal on the size before any byte is read) is readBoundedRegularFile's, so a FIFO, a device or an oversized file
+ * planted at the path never blocks, streams or is loaded. A file with no readable entry, or with a line that is none,
+ * also reports through warnUnusableInput.
+ */
+function readCarry(file: string): InitWorkstreamEntry[] | null {
+  let entries: InitWorkstreamEntry[] = [];
+  let lines: string[] = [];
+  try {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return null;
+    // The type check refuses a link where O_NOFOLLOW is absent (Windows).
+    const text = stat.isFile() ? readBoundedRegularFile(file, 'utf-8', INIT_WORKSTREAM_MAX_BYTES, true) : undefined;
+    lines = splitLines(text ?? '').filter((line) => line.trim() !== '');
+    entries = parseInitWorkstream(lines);
+  } catch { /* reported below */ }
+  if (entries.length === 0 || entries.length < lines.length) {
+    unusableInputMod.warnUnusableInput({ reason: unusableInputMod.UNUSABLE_REASON.WORKSTREAM_CARRY_UNUSABLE, source: file });
+  }
+  return entries;
+}
+
+/**
+ * Removes this project's carry files with no readable entry newer than
+ * INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort,
+ * one entry at a time). `init` calls it where the guard applies, so a session that never
+ * runs `init --ws` again still sweeps.
+ */
+function pruneInitWorkstreams(ctx: ProjectContext, now: number): void {
+  requireProjectContext(ctx, 'pruneInitWorkstreams');
+  try {
+    const { dirPath } = getSessionScopedWorkstreamFile(ctx, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
+    // a writer's temp (openExclusiveTempSync) is no carry
+    const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.'));
+    for (const f of names.slice(0, INIT_WORKSTREAM_SWEEP_MAX)) {
+      const file = path.join(dirPath, f);
+      if (!readCarry(file)?.some((e) => retained(e.at, now))) {
+        // the writer's lock, and a re-read under it: a record that just landed is not swept (a busy lock skips the file)
+        const lock = lockMod.acquireLock(path.join(dirPath, `.lock-${f}`));
+        if (!lock) continue;
+        try {
+          if (!readCarry(file)?.some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
+        } catch { /* an entry that cannot be removed does not stop the sweep */ } finally {
+          lockMod.releaseLock(lock);
+        }
+      }
+    }
+  } catch { /* pruning is cleanup only */ }
+}
+
+/**
+ * Records `name` for `session` at `now` beside the session's other entries (those older than
+ * INIT_WORKSTREAM_PRUNE_AGE_MS go; an expired one stays, so a lapse remains visible); sweeps
+ * this project's old carries first; false when nothing was recorded (no session id, an
+ * invalid name, one longer than INIT_WORKSTREAM_NAME_MAX_BYTES, or a carry lock that cannot
+ * be taken).
+ */
+function recordInitWorkstream(ctx: ProjectContext, session: string | undefined, name: string, now: number): boolean {
+  requireProjectContext(ctx, 'recordInitWorkstream');
+  pruneInitWorkstreams(ctx, now); // before any early return: an init without a session id still sweeps
+  const key = initWorkstreamKey(session);
+  const scoped = key ? getSessionScopedWorkstreamFile(ctx, key) : null;
+  const adapter = key ? createSessionScopedPointerAdapter(ctx, key) : null;
+  const { value } = validateActiveWorkstreamName(name);
+  const recordable = (n: string | null): n is string => n !== null && validateWorkstreamName(n) && n.length <= INIT_WORKSTREAM_NAME_MAX_BYTES;
+  if (!scoped || !adapter || !recordable(value)) return false;
+  // Two `init --ws` of one session (parallel calls) would each read the old carry and the second write would drop the first's entry. The lock file's name does not start with the key prefix, so the sweep never reads it as a carry.
+  const lock = lockMod.acquireLock(path.join(scoped.dirPath, `.lock-${key}`), { waitForFresh: true });
+  if (!lock) return false;
+  try {
+    const kept = (readCarry(scoped.filePath) ?? []).filter((e) => e.name !== value && recordable(e.name) && retained(e.at, now));
+    kept.push({ name: value, at: now });
+    adapter.write(kept.slice(-INIT_WORKSTREAM_MAX_ENTRIES).map((e) => `${e.name} ${e.at}`).join('\n'));
+    return true;
+  } finally {
+    lockMod.releaseLock(lock);
+  }
+}
+
+/**
+ * The workstream names `session` recorded, oldest first; null when nothing is at the carry
+ * path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or
+ * oversized file, no parseable entry, a future-dated entry, or any entry older than
+ * INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream
+ * cannot be established).
+ */
+function peekInitWorkstream(ctx: ProjectContext, session: string | undefined, now: number): string[] | null {
+  requireProjectContext(ctx, 'peekInitWorkstream');
+  const key = initWorkstreamKey(session);
+  const scoped = key ? getSessionScopedWorkstreamFile(ctx, key) : null;
+  const entries = scoped ? readCarry(scoped.filePath) : null;
+  if (entries === null) return null;
+  return entries.length > 0 && entries.every((e) => withinAge(e.at, now, INIT_WORKSTREAM_MAX_AGE_MS)) ? entries.map((e) => e.name) : [];
+}
+
 export = {
   validateWorkstreamName,
   // #6796: exported so src/session-store.cts derives its runtime-key list from this one
   // (the terminal-identity entries filtered out) instead of keeping a second copy.
   WORKSTREAM_SESSION_ENV_KEYS,
   getWorkstreamSessionKey,
+  recordInitWorkstream,
+  peekInitWorkstream,
+  pruneInitWorkstreams,
+  INIT_WORKSTREAM_KEY_PREFIX,
+  INIT_WORKSTREAM_MAX_AGE_MS,
+  INIT_WORKSTREAM_PRUNE_AGE_MS,
+  INIT_WORKSTREAM_MAX_ENTRIES,
+  INIT_WORKSTREAM_SWEEP_MAX,
+  INIT_WORKSTREAM_NAME_MAX_BYTES,
+  INIT_WORKSTREAM_MAX_BYTES,
+  getSessionScopedWorkstreamFile,
   createSharedPointerAdapter,
   createSessionScopedPointerAdapter,
   createMemoryPointerAdapter,

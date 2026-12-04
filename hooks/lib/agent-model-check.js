@@ -1,0 +1,136 @@
+'use strict';
+// hooks/lib/agent-model-check.js — #5328: does the model a model-authored
+// Agent()/Task() call passes match the one GSD resolved for that agent?
+// The baseline is resolveModelInternal, recomputed at dispatch (docs/adr/5328-agent-model-guard.md, Decision 2).
+// It covers each workstream an `init --ws` of this session recorded (that ADR's workstream carry amendment) and
+// the one GSD_WORKSTREAM or the stored pointer selects. A carry with no readable entry, or with an expired or
+// future-dated one, cannot establish the workstream: allow.
+// A fresh `resolve-execution --attempt N` record (gsd-core/bin/lib/model-escalation.cjs; the same session when
+// both sides know one) legitimises the escalated model.
+// Never fails closed: any inability to verify is an allow.
+
+const { resolveSentinelRoot } = require('./isolation-sentinel.js');
+
+const ALLOW = { action: 'allow' };
+
+// Literal copy of model-escalation's GUARDED_AGENT_TYPES so every other subagent dispatch is
+// allowed before the runtime build seam and the built artifact load; a test pins the two equal.
+const GUARDED_TYPES = new Set(['gsd-executor', 'gsd-verifier', 'gsd-plan-checker', 'gsd-planner']);
+
+// `rawExpected` is every baseline's model (the recorded workstreams' and the unflagged one's): the text names each, so a
+// dispatch on the root workstream is not told to use another workstream's model.
+function verdict(esc, mode, type, rawPassed, rawExpected) {
+  const sanitise = esc.sanitizeModelForMessage;
+  const passed = typeof rawPassed === 'string' ? sanitise(rawPassed) : '';
+  const passedKind = passed ? 'model' : typeof rawPassed === 'string' || rawPassed === undefined ? 'none' : 'non-string';
+  const said = { model: `model="${passed}"`, none: 'no model', 'non-string': 'a non-string model' }[passedKind];
+  const models = [...new Set(rawExpected.map(sanitise))];
+  const named = models.map((m) => `model="${m}"`).join(' or ');
+  return {
+    action: mode === 'deny' ? 'block' : 'warn',
+    passed,
+    passedKind,
+    expected: models,
+    reason: `Agent model guard: subagent_type="${type}" was passed ${said}, ` +
+      `but GSD resolved ${named}. Pass ${models.length > 1 ? 'one of them' : 'it'} (or, when dynamic_routing escalates ` +
+      `tiers or a quota --failure-class applies, run \`resolve-execution ${type} --attempt N [--failure-class <class>]\` first to escalate deliberately).`,
+  };
+}
+
+// The expected model for `type` under the workstream `args` select (['--ws', name], or [] for
+// GSD_WORKSTREAM > the stored pointer): `undefined` where the guard does not apply under that candidate's
+// runtime (no native tier aliases there; the candidate contributes no baseline), `null` where the model is
+// unresolved or `inherit` (cannot verify). The pointer is keyed by the dispatching session: the
+// payload's session_id, which the host also exports to `init` as CLAUDE_CODE_SESSION_ID; the
+// WORKSTREAM_SESSION_ENV_KEYS entries ranked above it are cleared for the lookup. The caller's
+// session variables are restored in `finally`, so every candidate starts from them; the workstream travels as an argument, never through GSD_WORKSTREAM.
+function baselineFor(store, root, type, session, args) {
+  const keys = store.WORKSTREAM_SESSION_ENV_KEYS;
+  const outranking = keys.slice(0, keys.indexOf('CLAUDE_CODE_SESSION_ID'));
+  const saved = Object.fromEntries(['CLAUDE_CODE_SESSION_ID', ...outranking].map((k) => [k, process.env[k]]));
+  try {
+    if (session !== undefined) {
+      for (const k of outranking) delete process.env[k];
+      process.env.CLAUDE_CODE_SESSION_ID = session;
+    }
+    const ctx = require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root);
+    const { ws } = store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream });
+    const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
+    // Only where the guard applies under this candidate's workstream (model-escalation guardApplies, shared with `init --ws`).
+    if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root, ws)) return undefined;
+    const expected = resolver.resolveModelInternal(ctx, type, { persist: false, workstream: ws });
+    return expected && expected !== 'inherit' ? expected : null;
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) {
+        delete process.env[k];
+      } else {
+        process.env[k] = v;
+      }
+    }
+  }
+}
+
+/**
+ * @returns {{action:'allow'}|{action:'warn'|'block', passed:string, passedKind:'model'|'none'|'non-string', expected:string[], reason:string}}
+ * `passed` and `expected` are the sanitised values `reason` renders (`passed` is '' for no model and for a non-string one).
+ */
+function checkAgentModel(data, { clock } = {}) {
+  try {
+    if (!data || (data.tool_name !== 'Agent' && data.tool_name !== 'Task')) return ALLOW;
+    const toolInput = data.tool_input;
+    const raw = toolInput && toolInput.subagent_type;
+    // The plugin install names the agent `gsd-core:<name>` (the plugin name of .claude-plugin/marketplace.json); config,
+    // baseline and escalation record use the bare name. Another plugin's `<plugin>:gsd-planner` is not a GSD agent.
+    const type = typeof raw === 'string' ? raw.replace(/^gsd-core:/, '') : '';
+    if (!GUARDED_TYPES.has(type)) return ALLOW;
+
+    // #3582 seam (lint-hooks-runtime-build-seam), but never compile here: on a cold tree
+    // tscScript null throws (caught below: allow) instead of running tsc inside the hook.
+    require('../../gsd-core/bin/ensure-runtime-build.cjs').ensureRuntimeBuild({ tscScript: null });
+    const esc = require('../../gsd-core/bin/lib/model-escalation.cjs');
+
+    const root = resolveSentinelRoot(data.cwd || process.cwd());
+    const { mode, skip } = esc.readGuardMode(root);
+    if (skip || mode === false) return ALLOW;
+
+    const store = require('../../gsd-core/bin/lib/active-workstream-store.cjs');
+    const session = typeof data.session_id === 'string' && data.session_id ? data.session_id : undefined;
+    // Where workstreams exist, a dispatch without a session id cannot establish the workstream `init` used: allow.
+    if (session === undefined && require('../../gsd-core/bin/lib/planning-workspace.cjs').listAvailableWorkstreams(root).length > 0) {
+      // Under deny this allow is invisible otherwise; under warn nobody expects a verdict here. (An unusable carry reports through warnUnusableInput.)
+      if (mode === 'deny') process.stderr.write('gsd: Agent model guard allowed a dispatch: no session id, so the workstream `init` used cannot be established\n');
+      return ALLOW;
+    }
+    // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
+    const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
+    const carried = store.peekInitWorkstream(require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root), session, now);
+    // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with
+    // no parseable entry): the run it stands for may still dispatch, so the workstream `init`
+    // used cannot be established, as with no session id.
+    if (carried && carried.length === 0) return ALLOW;
+    const expected = [];
+    for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
+      const model = baselineFor(store, root, type, session, args);
+      if (model === undefined) continue;
+      if (model === null) return ALLOW;
+      expected.push(model);
+    }
+    if (expected.length === 0) return ALLOW;
+
+    // An omitted model is denied too: no stock agent pins a model in its frontmatter, so the subagent
+    // would inherit the orchestrator's model, which is the drift #5328 reports.
+    // tool_input.model (model-authored) and the expected model (repo config) pass through verdict()'s sanitizeModelForMessage before additionalContext.
+    // No product name here: this file installs to every runtime, and tests/install.test.cjs scans it.
+    const passed = typeof toolInput.model === 'string' ? toolInput.model : '';
+    if (passed && expected.some((m) => esc.modelFamily(m) === esc.modelFamily(passed))) return ALLOW;
+    if (passed) {
+      if (esc.escalationAllows(esc.readEscalation(root, type), passed, { now, session })) return ALLOW;
+    }
+    return verdict(esc, mode, type, toolInput.model, expected);
+  } catch {
+    return ALLOW;
+  }
+}
+
+module.exports = { checkAgentModel, GUARDED_TYPES };

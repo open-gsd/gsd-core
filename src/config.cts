@@ -1181,9 +1181,9 @@ function normalizeSecretReadExemptEntry(entry: unknown): string | null {
  *
  * `parsedValue` is the typed value about to be persisted and `val` its text
  * form, used only in error messages. Returns the value to persist for `kp`:
- * the input itself, or its normalized form where a rule normalizes
- * (`review.default_reviewers`). A value the key does not accept has no value
- * to persist, so it is refused through `error()` instead.
+ * the input itself, or its normalized form where a rule normalizes. A value
+ * the key does not accept has no value to persist, so it is refused through
+ * `error()` instead.
  */
 function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unknown, val: string): unknown {
   // #1581: project_code is an identifier, and config-set stores it as the text
@@ -1303,6 +1303,11 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   // Context exhaustion guard mode (#1452)
   const VALID_CONTEXT_GUARD_MODES = ['auto', 'warn', 'off'];
   if (kp === 'workflow.context_guard_mode') assertEnumValue(parsedValue, val, VALID_CONTEXT_GUARD_MODES, 'workflow.context_guard_mode');
+
+  // #5328: warn|deny|false (config-set parses "false" to the boolean). The hook treats any other stored value as warn.
+  if (kp === 'hooks.agent_model_guard' && parsedValue === 'false') parsedValue = false; // a config-new-project JSON choice
+  const VALID_AGENT_MODEL_GUARD_VALUES = ['warn', 'deny', 'false'];
+  if (kp === 'hooks.agent_model_guard') assertEnumValue(parsedValue === false ? 'false' : parsedValue, val, VALID_AGENT_MODEL_GUARD_VALUES, 'hooks.agent_model_guard');
 
   // Context position enum validation (#2937)
   const VALID_CONTEXT_POSITIONS = ['front', 'end'];

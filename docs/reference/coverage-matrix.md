@@ -12,7 +12,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
-| [Config keys](#config-keys) | 129 | 129 | 129 | 0 | 0 |
+| [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 30 | 30 | 30 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
@@ -253,6 +253,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `graphify.auto_update` | [CONFIGURATION.md#graphify-settings](../CONFIGURATION.md#graphify-settings) (table) | Reference | 3/3 | — |
 | `graphify.build_timeout` | [CONFIGURATION.md#graphify-settings](../CONFIGURATION.md#graphify-settings) (table) | Reference | 3/3 | — |
 | `graphify.graph_path` | [CONFIGURATION.md#graphify-settings](../CONFIGURATION.md#graphify-settings) (table) | Reference | 3/3 | — |
+| `hooks.agent_model_guard` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `hooks.commit_types` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `hooks.community` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `hooks.context_critical_threshold` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
