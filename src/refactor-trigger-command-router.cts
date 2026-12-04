@@ -63,7 +63,6 @@ import type { ProjectContext } from './gate-codebase-drift.cjs';
 import type * as GitBaseBranchModule from './git-base-branch.cjs';
 import type * as BrokenWindowsModule from './broken-windows.cjs';
 import type { Ledger, WindowEntry } from './broken-windows.cjs';
-import { contextForRoot } from './project-context.cjs';
 
 const { output } = io;
 const { makeInvalidArgs } = commandRoutingHub;
@@ -609,7 +608,7 @@ function analyzeTouchedFiles(
 }
 
 interface FinalizeEvaluationOptions {
-  cwd: string;
+  ctx: ProjectContext;
   phaseDir: string;
   padded: string;
   planningDirPath: string;
@@ -632,7 +631,7 @@ interface FinalizeEvaluationOptions {
  */
 function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unknown> {
   const {
-    cwd, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
+    ctx, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
     baselineRead, analyzed, successfullyAnalyzedFiles, windowsOverride,
   } = opts;
 
@@ -657,7 +656,7 @@ function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unk
       reason: target.reasons.join(','),
       candidates: evaluation.candidates,
     };
-    artifactPath = artifactAbsPath(contextForRoot(cwd), phaseDir, padded, complexity);
+    artifactPath = artifactAbsPath(ctx, phaseDir, padded, complexity);
     try {
       writeTextAtomic(artifactPath, complexity.renderProposal(proposal));
       artifactWritten = true;
@@ -679,7 +678,7 @@ function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unk
   let ledgerNote: string | undefined;
   const warnings: Array<{ reason: string; message: string }> = [];
   if (evalConfig.strict && evaluation.verdict === complexity.VERDICT.TRIGGERED && evaluation.target) {
-    const strictResult = recordStrictWindow(contextForRoot(cwd), padded, evaluation.target, windowsOverride);
+    const strictResult = recordStrictWindow(ctx, padded, evaluation.target, windowsOverride);
     ledgerRecorded = strictResult.recorded;
     ledgerNote = strictResult.note;
 
@@ -766,7 +765,7 @@ function handleEvaluate(
 
   // Steps 7-9: artifact write, baseline persistence, strict-mode ledger.
   const result = finalizeEvaluation({
-    cwd, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
+    ctx, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
     baselineRead, analyzed, successfullyAnalyzedFiles, windowsOverride,
   });
 

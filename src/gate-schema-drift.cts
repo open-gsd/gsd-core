@@ -164,7 +164,7 @@ function runSchemaDriftGate(ctx: ProjectContext, phaseArg: string, skipFlag: boo
 }
 
 export function evaluateSchemaDriftGate(input: {
-  ctx: ProjectContext
+  ctx: ProjectContext;
   args: readonly string[];
   env?: NodeJS.ProcessEnv;
 }): GateResult {

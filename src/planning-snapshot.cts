@@ -22,7 +22,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
@@ -595,11 +595,11 @@ function buildAgentInstallField(ctx: ProjectContext): { value: ReturnType<typeof
  * degraded scan). A thrown exception reports 'exception', which also stays
  * silent, matching the original's catch-all "skip silently" comment.
  */
-function buildWorktreeHealthField(ctx: ProjectContext): { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string } {
-  const cwd = ctx.projectRoot;
+// `repoDir` is the directory the worktree list is read from (the repository root, which is not always the project root).
+function buildWorktreeHealthField(repoDir: string): { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string } {
   try {
     const result = inspectWorktreeHealth(
-      cwd,
+      repoDir,
       { staleAfterMs: 60 * 60 * 1000 },
       { execGit, existsSync: fs.existsSync, statSync: fs.statSync },
     );
@@ -1356,7 +1356,7 @@ function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } 
   // publishes), while `phaseDirs` keeps `listMilestonePhaseDirs`'s lazy
   // PROJECT-only resolve — the divergence documented above is unchanged by
   // this thread. No behavior change.
-  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx: ctx });
+  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx });
 
   const phasesValue = phaseDirs.value.map((dir) => buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
   const stateFields = buildStateFields(paths.state);
@@ -1381,7 +1381,7 @@ function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } 
     agentInstall: buildAgentInstallField(ctx),
     // #6879 (ADR-4908 §3): the worktree list is shared history, which belongs to `repoRoot`; `cwd` stays the
     // project root that `.planning` is read from. Callers holding a context pass `ctx.repoRoot`.
-    worktreeHealth: buildWorktreeHealthField(contextForRoot(opts.repoRoot ?? cwd)),
+    worktreeHealth: buildWorktreeHealthField(opts.repoRoot ?? cwd),
     planningTracked: buildPlanningTrackedField(ctx),
     projectSections: buildProjectSectionsField(ctx),
     statePhaseTokens: stateFields.statePhaseTokens,

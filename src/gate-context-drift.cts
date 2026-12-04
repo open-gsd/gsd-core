@@ -158,7 +158,7 @@ function runContextDriftGate(ctx: ProjectContext, phaseArg: string): GateVerdict
 }
 
 export function evaluateContextDriftGate(input: {
-  ctx: ProjectContext
+  ctx: ProjectContext;
   args: readonly string[];
   env?: NodeJS.ProcessEnv;
 }): GateResult {

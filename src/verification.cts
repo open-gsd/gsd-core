@@ -30,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { requirePlanningArtifactPath, requireProjectContext, contextForRoot } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext } from './project-context.cjs';
 import type { ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -2071,7 +2071,6 @@ function readVerificationStatus(
     // change keeps its own semantics rather than going stale on upgrade. An
     // unknown version parses to `null`, which `computeCoveredDigest`
     // refuses (returns `null`), so the compare below fails closed.
-    const projectRoot = opts.ctx.projectRoot;
     const storedVersion =
       hasWellFormedFingerprint && typeof coveredDigestVal === 'string'
         ? parseFingerprintVersion(coveredDigestVal)
@@ -2085,10 +2084,10 @@ function readVerificationStatus(
       // live-directory re-scan (`uncoveredCurrentArtifacts`) is redundant
       // for v3+ and is not run.
       isStale =
-        computeCoveredDigest(contextForRoot(projectRoot), coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
+        computeCoveredDigest(opts.ctx, coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
       if (isStale) {
         const moved = coveredFilesMovedSinceReport(
-          contextForRoot(projectRoot), phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
+          opts.ctx, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
         );
         if (moved.length > 0) staleDetail = { uncovered: [], moved, digestMoved: true };
       }
@@ -2096,12 +2095,12 @@ function readVerificationStatus(
       // v1/v2: unchanged — the digest alone cannot see a plan/summary that
       // was never declared, so the live-directory re-scan still runs.
       const digestMoved =
-        computeCoveredDigest(contextForRoot(projectRoot), coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
+        computeCoveredDigest(opts.ctx, coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
       const uncovered = uncoveredCurrentArtifacts(phaseDir, coveredFilesVal);
       isStale = digestMoved || uncovered === null || uncovered.length > 0;
       const moved = digestMoved
         ? coveredFilesMovedSinceReport(
-          contextForRoot(projectRoot), phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
+          opts.ctx, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
         )
         : [];
       if ((uncovered !== null && uncovered.length > 0) || moved.length > 0) {

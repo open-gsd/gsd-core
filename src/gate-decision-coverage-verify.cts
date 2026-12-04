@@ -51,7 +51,6 @@ function contextMissingSkip(): GateResult {
 export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
   requireProjectContext(input.ctx, 'evaluateDecisionCoverageVerify');
   const ctx = input.ctx;
-  const projectDir = ctx.projectRoot;
   const { args } = input;
   let phaseDir = '';
   if (args[0]) {
@@ -122,7 +121,7 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   // read is `unreadable`, never an empty slice of the haystack that makes a decision look unhonored.
   const planContents = loadPlanContents(phaseDir);
   if (planContents.kind === 'unreadable') return unreadableVerify(`${planContents.span ?? phaseDir}: ${planContents.reason}`);
-  const tracker = resolveTrackerBodies(projectDir, planContents.value, input.deps);
+  const tracker = resolveTrackerBodies(ctx, planContents.value, input.deps);
   if (tracker.kind === 'unreadable') return unreadableVerify(`${tracker.span}: ${tracker.reason}`);
   const summaryParts = loadSummaryContents(phaseDir);
   if (summaryParts.kind === 'unreadable') return unreadableVerify(`${summaryParts.span ?? phaseDir}: ${summaryParts.reason}`);
@@ -131,13 +130,13 @@ export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; arg
   if (phaseDir && planContents.value.length === 0 && summaryParts.value.length === 0) {
     return gateVerdict('advisory', false, { skipped: false, blocking: false, reason: 'phase directory holds no plans', total: null, honored: null, not_honored: [], message: `Decision coverage verify (warning): the phase directory "${args[0]}" holds no PLAN or SUMMARY files, so nothing was scanned. Pass the phase DIRECTORY that holds the plans (e.g. .planning/phases/01-slug), not the phase number.` });
   }
-  const modifiedFiles = readModifiedFilesContent(projectDir, summaryParts.value);
+  const modifiedFiles = readModifiedFilesContent(ctx, summaryParts.value);
   if (modifiedFiles.kind === 'unreadable') return unreadableVerify(`${modifiedFiles.span ?? 'files_modified'}: ${modifiedFiles.reason}`);
   const haystack = [
     planContents.value.map((c, i) => c + (tracker.value.bodies[i] ? '\n' + tracker.value.bodies[i] : '')).join('\n\n'),
     summaryParts.value.join('\n\n'),
     modifiedFiles.value,
-    phaseCommitMessages(projectDir, phaseDir),
+    phaseCommitMessages(ctx, phaseDir),
   ].join('\n\n');
 
   const notHonored: UncoveredItem[] = [];

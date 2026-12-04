@@ -765,7 +765,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     const mk = (id) => id === null ? '<tasks>\n<task type="auto">\n<action>x</action>\n</task>\n</tasks>\n' : trackerPlan(STUB_ONLY).replace('beads:X-1', `beads:${id}`);
     fc.assert(fc.property(fc.array(fc.option(fc.constantFrom('A-1', 'B-2', 'C-3'), { nil: null }), { maxLength: 8 }), (ids) => {
       const seen = [];
-      const out = support.resolveTrackerBodies(process.cwd(), ids.map(mk), { loadCapabilities: () => [], resolveTaskContentFn: (i) => { seen.push(i.trackerId); return resolved('D-01'); } });
+      const out = support.resolveTrackerBodies(resolveProjectContext(process.cwd()), ids.map(mk), { loadCapabilities: () => [], resolveTaskContentFn: (i) => { seen.push(i.trackerId); return resolved('D-01'); } });
       assert.equal(out.kind, 'found');
       assert.equal(out.value.bodies.length, ids.length);
       ids.forEach((id, i) => { if (id === null) assert.equal(out.value.bodies[i], ''); else assert.match(out.value.bodies[i], /D-01/); });

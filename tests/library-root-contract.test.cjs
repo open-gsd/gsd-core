@@ -32,6 +32,8 @@ const workstream = require('../gsd-core/bin/lib/workstream.cjs');
 const inventory = require('../gsd-core/bin/lib/workstream-inventory.cjs');
 const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const checkRouter = require('../gsd-core/bin/lib/check-command-router.cjs');
+const checkAutoMode = require('../gsd-core/bin/lib/check-auto-mode.cjs');
+const decisionSupport = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
 const gapChecker = require('../gsd-core/bin/lib/gap-checker.cjs');
 const gateApiCoverage = require('../gsd-core/bin/lib/gate-api-coverage-verify-pre.cjs');
 const gateConfig = require('../gsd-core/bin/lib/gate-config.cjs');
@@ -181,6 +183,14 @@ const CASES = [
     run: (root) => gapChecker.cmdGapAnalysis(root, [], true) },
   { module: 'gateApiCoverage', name: 'readPhaseScope', optional: false, safe: false, rootIndex: 0,
     run: (root, dir) => gateApiCoverage.readPhaseScope(root, path.join(dir, '.planning', 'phases', '01-x'), '1') },
+  { module: 'checkAutoMode', name: 'readAutoModeState', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkAutoMode.readAutoModeState(root) },
+  { module: 'decisionSupport', name: 'resolveTrackerBodies', optional: false, safe: false, rootIndex: 0,
+    run: (root) => decisionSupport.resolveTrackerBodies(root, []) },
+  { module: 'decisionSupport', name: 'phaseCommitMessages', optional: false, safe: false, rootIndex: 0,
+    run: (root) => decisionSupport.phaseCommitMessages(root, '.planning/phases/01-x') },
+  { module: 'decisionSupport', name: 'readModifiedFilesContent', optional: false, safe: false, rootIndex: 0,
+    run: (root) => decisionSupport.readModifiedFilesContent(root, []) },
   { module: 'gateConfig', name: 'readWorkflowConfigValue', optional: false, safe: false, rootIndex: 0,
     run: (root) => gateConfig.readWorkflowConfigValue(root, 'workflow.decision_coverage_gate') },
   { module: 'gateConfig', name: 'isDecisionCoverageGateEnabled', optional: false, safe: false, rootIndex: 0,
@@ -235,7 +245,7 @@ const CASES = [
 
 const MODULES = {
   state, phase, milestone, lock, contract, store, workstream, inventory,
-  checkRouter, gapChecker, gateApiCoverage, gateConfig, gateContextDrift, gateDecisionPlan, gateDecisionVerify,
+  checkRouter, checkAutoMode, decisionSupport, gapChecker, gateApiCoverage, gateConfig, gateContextDrift, gateDecisionPlan, gateDecisionVerify,
   gateEvaluationScope, gateGapPlanPost, gatePhaseContext, gatePredicate, gateProhibition, gateSchemaDrift, gateTddRed,
   gateTddReview, gateUiPlan, gateUiSafety, gateVerifyPaths, gateVerifyDirections, healthDiagnostic, planningInspect,
   planningSnapshot, verification,

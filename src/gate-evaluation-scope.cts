@@ -42,7 +42,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -412,9 +412,9 @@ const SUB_REPO_GIT_HARDENING: readonly string[] = [
  */
 const NO_SHOW_SIGNATURE = '--no-show-signature';
 
-function makeGit(ctx: ProjectContext, runner: GitRunner, leading: readonly string[] = []): Git {
-  const projectDir = ctx.projectRoot;
-  return (args, cwd = projectDir) => {
+// `dir` is a directory per call (the project root, or one sub-repo of a `planning.sub_repos` workspace), not a project root.
+function makeGit(dir: string, runner: GitRunner, leading: readonly string[] = []): Git {
+  return (args, cwd = dir) => {
     const result = runner([...leading, ...args], { cwd });
     if (result.timedOut) throw new ScopeUnreadable('git-timeout');
     if (result.exitCode === 127) throw new ScopeUnreadable('git-unavailable');
@@ -478,21 +478,21 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
   const runner = execGit ?? execGitSeam;
   try {
     const names = readSubRepoNames(ctx);
-    if (names.length === 0) return isAncestor(makeGit(ctx, runner), sha, of);
+    if (names.length === 0) return isAncestor(makeGit(ctx.projectRoot, runner), sha, of);
     // #5867: the commits of a `planning.sub_repos` workspace live in the sub-repos (and the
     // workspace root, when it is a repo itself). A repo that does not hold the commit cannot answer
     // (exit 128 -> unanswered). The first repo that holds both commits is authoritative (a clone's
     // answer is the same).
     let rootGit: Git | null = null;
     try {
-      const rootTop = makeGit(ctx, runner, SUB_REPO_GIT_HARDENING)(['rev-parse', '--show-toplevel']);
-      if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(ctx, runner, SUB_REPO_GIT_HARDENING);
+      const rootTop = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING)(['rev-parse', '--show-toplevel']);
+      if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
     } catch (error) {
       if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
     }
     const gits: Git[] = [
       ...(rootGit === null ? [] : [rootGit]),
-      ...names.map((name) => makeGit(contextForRoot(containedSubRepoDir(ctx, name)), runner, SUB_REPO_GIT_HARDENING)),
+      ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
     ];
     for (const git of gits) {
       try {
@@ -581,7 +581,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
   const projectDir = ctx.projectRoot;
   const sources: RepoSource[] = [];
   const seen = new Set<string>();
-  const rootGit = makeGit(ctx, runner, SUB_REPO_GIT_HARDENING);
+  const rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
   try {
     const top = rootGit(['rev-parse', '--show-toplevel']);
     if (realDir(top) === realDir(projectDir)) {
@@ -600,7 +600,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     const stat = statEvidence(dir);
     if (stat.kind === 'unreadable') throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${stat.reason}`);
     if (stat.kind === 'none' || !stat.value.isDirectory()) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:not-a-directory`);
-    const git = makeGit(contextForRoot(dir), runner, SUB_REPO_GIT_HARDENING);
+    const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
     let top: string;
     try {
       top = git(['rev-parse', '--show-toplevel']);
@@ -839,7 +839,7 @@ export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, opt
   requireProjectContext(ctx, 'resolveEvaluationScope');
   const scope = emptyScope(unit);
   const runner = options.execGit ?? execGitSeam;
-  const git = makeGit(ctx, runner);
+  const git = makeGit(ctx.projectRoot, runner);
   const ref = options.ref ?? 'HEAD';
   try {
     if (!isSafeRefArgument(ref)) throw new ScopeUnreadable('unsafe-ref');

@@ -60,7 +60,6 @@ function contextMissingSkip(): GateResult {
 export function evaluateDecisionCoveragePlan(input: { ctx: ProjectContext; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
   requireProjectContext(input.ctx, 'evaluateDecisionCoveragePlan');
   const ctx = input.ctx;
-  const projectDir = ctx.projectRoot;
   const { args } = input;
   // Partition the argv AFTER the verb so flag tokens and their values never land in a
   // positional slot.
@@ -180,7 +179,7 @@ export function evaluateDecisionCoveragePlan(input: { ctx: ProjectContext; args:
   if (phaseDir && planContents.value.length === 0) {
     return gateVerdict('block', true, { passed: false, skipped: false, reason: 'phase directory holds no plans', total: null, covered: null, message: `Decision coverage gate: the phase directory "${positionals[0]}" holds no PLAN files, so no plans were scanned. Pass the phase DIRECTORY that holds the plans (e.g. .planning/phases/01-slug), not the phase number.` });
   }
-  const tracker = resolveTrackerBodies(projectDir, planContents.value, input.deps);
+  const tracker = resolveTrackerBodies(ctx, planContents.value, input.deps);
   if (tracker.kind === 'unreadable') return unreadableDecisionGate(`${tracker.span}: ${tracker.reason}`);
   const sections = planContents.value.map((c, i) => extractPlanDesignatedSections(c) + (tracker.value.bodies[i] ? '\n' + tracker.value.bodies[i] : ''));
   const uncovered: UncoveredItem[] = [];
