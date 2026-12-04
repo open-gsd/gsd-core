@@ -1256,8 +1256,7 @@ function extractDependencyTokens(sectionBody: string, phaseIdConvention: string 
  * hijacked.
  */
 function findPhaseRoadmapSection(ctx: ProjectContext, roadmapText: string, phaseId: string, directoryContext: phaseIdMod.PhaseDirectoryContext): string | null {
-  const cwd = ctx.projectRoot;
-  const scoped = extractCurrentMilestone(roadmapText, cwd);
+  const scoped = extractCurrentMilestone(roadmapText, ctx);
   const headingRe = new RegExp(
     `^(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${phaseMarkdownRegexSource(phaseId, directoryContext)}(?=[\\s:(]|$)`,
     'i',

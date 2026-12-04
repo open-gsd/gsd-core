@@ -27,7 +27,7 @@ import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -388,7 +388,8 @@ function extractMarkdownSection(content: string | null, sectionName: string): st
 
 // ─── CLAUDE.md Section Generators ─────────────────────────────────────────────
 
-function generateProjectSection(cwd: string): SectionResult {
+function generateProjectSection(ctx: ProjectContext): SectionResult {
+  const cwd = ctx.projectRoot;
   const fallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
   const projectPath = path.join(cwd, '.planning', 'PROJECT.md');
   const content = safeReadFile(projectPath);
@@ -419,7 +420,8 @@ function generateProjectSection(cwd: string): SectionResult {
   return { content: parts.join('\n\n'), source: 'PROJECT.md', linkPath: '.planning/PROJECT.md', hasFallback: false };
 }
 
-function generateStackSection(cwd: string): SectionResult {
+function generateStackSection(ctx: ProjectContext): SectionResult {
+  const cwd = ctx.projectRoot;
   const fallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
   const codebasePath = path.join(cwd, '.planning', 'codebase', 'STACK.md');
   const researchPath = path.join(cwd, '.planning', 'research', 'STACK.md');
@@ -450,7 +452,8 @@ function generateStackSection(cwd: string): SectionResult {
   return { content: summary, source, linkPath, hasFallback: false };
 }
 
-function generateConventionsSection(cwd: string): SectionResult {
+function generateConventionsSection(ctx: ProjectContext): SectionResult {
+  const cwd = ctx.projectRoot;
   const fallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
   const conventionsPath = path.join(cwd, '.planning', 'codebase', 'CONVENTIONS.md');
   const content = safeReadFile(conventionsPath);
@@ -467,7 +470,8 @@ function generateConventionsSection(cwd: string): SectionResult {
   return { content: summary, source: 'CONVENTIONS.md', linkPath: '.planning/codebase/CONVENTIONS.md', hasFallback: false };
 }
 
-function generateArchitectureSection(cwd: string): SectionResult {
+function generateArchitectureSection(ctx: ProjectContext): SectionResult {
+  const cwd = ctx.projectRoot;
   const fallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
   const architecturePath = path.join(cwd, '.planning', 'codebase', 'ARCHITECTURE.md');
   const content = safeReadFile(architecturePath);
@@ -484,7 +488,8 @@ function generateArchitectureSection(cwd: string): SectionResult {
   return { content: summary, source: 'ARCHITECTURE.md', linkPath: '.planning/codebase/ARCHITECTURE.md', hasFallback: false };
 }
 
-function generateWorkflowSection(cwd: string): SectionResult {
+function generateWorkflowSection(ctx: ProjectContext): SectionResult {
+  const cwd = ctx.projectRoot;
   return {
     content: buildClaudeMdWorkflowEnforcement(resolveRuntime(cwd)),
     source: 'GSD defaults',
@@ -498,7 +503,8 @@ function generateWorkflowSection(cwd: string): SectionResult {
  * (name + description) for each. Returns a table summary for CLAUDE.md so
  * agents know which skills are available at session startup (Layer 1 discovery).
  */
-function generateSkillsSection(cwd: string): SectionResult {
+function generateSkillsSection(ctx: ProjectContext): SectionResult {
+  const cwd = ctx.projectRoot;
   const fallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
   const discovered: Array<{ name: string; description: string; path: string }> = [];
 
@@ -587,7 +593,9 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
 
 // ─── Commands ─────────────────────────────────────────────────────────────────
 
-function cmdWriteProfile(cwd: string, options: CmdWriteProfileOptions, raw: boolean): void {
+function cmdWriteProfile(ctx: ProjectContext, options: CmdWriteProfileOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdWriteProfile');
+  const cwd = ctx.projectRoot;
   if (!options.input) {
     error('--input <analysis-json-path> is required');
   }
@@ -842,7 +850,9 @@ function cmdProfileQuestionnaire(options: { answers?: string }, raw: boolean): v
   output(analysis, raw, undefined);
 }
 
-function cmdGenerateDevPreferences(cwd: string, options: CmdGenerateDevPreferencesOptions, raw: boolean): void {
+function cmdGenerateDevPreferences(ctx: ProjectContext, options: CmdGenerateDevPreferencesOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdGenerateDevPreferences');
+  const cwd = ctx.projectRoot;
   if (!options.analysis) error('--analysis <path> is required');
 
   let analysisPath = options.analysis!;
@@ -959,7 +969,9 @@ function cmdGenerateDevPreferences(cwd: string, options: CmdGenerateDevPreferenc
   output(result, raw, undefined);
 }
 
-function cmdGenerateClaudeProfile(cwd: string, options: CmdGenerateClaudeProfileOptions, raw: boolean): void {
+function cmdGenerateClaudeProfile(ctx: ProjectContext, options: CmdGenerateClaudeProfileOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdGenerateClaudeProfile');
+  const cwd = ctx.projectRoot;
   if (!options.analysis) error('--analysis <path> is required');
 
   let analysisPath = options.analysis!;
@@ -1119,9 +1131,11 @@ function cmdGenerateClaudeProfile(cwd: string, options: CmdGenerateClaudeProfile
   output(result, raw, undefined);
 }
 
-function cmdGenerateClaudeMd(cwd: string, options: CmdGenerateClaudeMdOptions, raw: boolean): void {
+function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdGenerateClaudeMd');
+  const cwd = ctx.projectRoot;
   const MANAGED_SECTIONS = ['project', 'stack', 'conventions', 'architecture', 'skills', 'workflow'];
-  const generators: Record<string, (cwd: string) => SectionResult> = {
+  const generators: Record<string, (ctx: ProjectContext) => SectionResult> = {
     project: generateProjectSection,
     stack: generateStackSection,
     conventions: generateConventionsSection,
@@ -1144,7 +1158,7 @@ function cmdGenerateClaudeMd(cwd: string, options: CmdGenerateClaudeMdOptions, r
   const sectionsSkipped: string[] = [];
 
   for (const name of MANAGED_SECTIONS) {
-    const gen = generators[name](cwd);
+    const gen = generators[name](ctx);
     generated[name] = gen;
     if (gen.hasFallback) {
       sectionsFallback.push(name);

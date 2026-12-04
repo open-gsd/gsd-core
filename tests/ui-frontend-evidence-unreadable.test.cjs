@@ -45,35 +45,35 @@ const endsWith = (suffix) => (p) => p.endsWith(suffix);
 
 describe('readStaticFrontendEvidence: found / none / unreadable', () => {
   test('an empty tree is none (examined, nothing found)', () => {
-    assert.deepEqual(readStaticFrontendEvidence(project()), { kind: 'none' });
+    assert.deepEqual(readStaticFrontendEvidence(resolveProjectContext(project())), { kind: 'none' });
   });
 
   test('a UI-framework dependency is found; the boolean projection agrees', () => {
     const dir = project();
     write(dir, 'package.json', '{"dependencies":{"react":"^18.0.0"}}');
-    assert.equal(readStaticFrontendEvidence(dir).kind, 'found');
-    assert.equal(hasStaticFrontendEvidence(dir), true);
+    assert.equal(readStaticFrontendEvidence(resolveProjectContext(dir)).kind, 'found');
+    assert.equal(hasStaticFrontendEvidence(resolveProjectContext(dir)), true);
   });
 
   test('a package.json that exists but cannot be read is unreadable, never "no dependency"', () => {
     const dir = project();
     write(dir, 'package.json', '{"dependencies":{"react":"^18.0.0"}}');
-    const evidence = withFsFailure('readFileSync', endsWith('package.json'), 'EACCES', () => readStaticFrontendEvidence(dir));
+    const evidence = withFsFailure('readFileSync', endsWith('package.json'), 'EACCES', () => readStaticFrontendEvidence(resolveProjectContext(dir)));
     assert.equal(evidence.kind, 'unreadable');
     assert.equal(evidence.reason, 'EACCES');
-    assert.equal(withFsFailure('readFileSync', endsWith('package.json'), 'EACCES', () => hasStaticFrontendEvidence(dir)), false);
+    assert.equal(withFsFailure('readFileSync', endsWith('package.json'), 'EACCES', () => hasStaticFrontendEvidence(resolveProjectContext(dir))), false);
   });
 
   test('a package.json that is not valid JSON is unreadable (exists, could not be parsed)', () => {
     const dir = project();
     write(dir, 'package.json', '{ not json');
-    assert.equal(readStaticFrontendEvidence(dir).kind, 'unreadable');
+    assert.equal(readStaticFrontendEvidence(resolveProjectContext(dir)).kind, 'unreadable');
   });
 
   test('a directory that cannot be listed is unreadable when nothing affirmative was found', () => {
     const dir = project();
     write(dir, 'locked/readme.md', 'x');
-    const evidence = withFsFailure('readdirSync', endsWith(`${path.sep}locked`), 'EACCES', () => readStaticFrontendEvidence(dir));
+    const evidence = withFsFailure('readdirSync', endsWith(`${path.sep}locked`), 'EACCES', () => readStaticFrontendEvidence(resolveProjectContext(dir)));
     assert.equal(evidence.kind, 'unreadable');
     assert.equal(evidence.reason, 'EACCES');
   });
@@ -81,24 +81,24 @@ describe('readStaticFrontendEvidence: found / none / unreadable', () => {
   test('a native source file that cannot be opened is unreadable', () => {
     const dir = project();
     write(dir, 'App/App.swift', 'import SwiftUI\n');
-    const evidence = withFsFailure('openSync', endsWith('App.swift'), 'EIO', () => readStaticFrontendEvidence(dir));
+    const evidence = withFsFailure('openSync', endsWith('App.swift'), 'EIO', () => readStaticFrontendEvidence(resolveProjectContext(dir)));
     assert.equal(evidence.kind, 'unreadable');
     assert.equal(evidence.reason, 'EIO');
-    assert.equal(readStaticFrontendEvidence(dir).kind, 'found', 'control: openable, the SwiftUI import is evidence');
+    assert.equal(readStaticFrontendEvidence(resolveProjectContext(dir)).kind, 'found', 'control: openable, the SwiftUI import is evidence');
   });
 
   test('affirmative evidence wins over a read failure elsewhere', () => {
     const dir = project();
     write(dir, 'src/App.tsx', 'export const A = 1;\n');
     write(dir, 'locked/readme.md', 'x');
-    const evidence = withFsFailure('readdirSync', endsWith(`${path.sep}locked`), 'EACCES', () => readStaticFrontendEvidence(dir));
+    const evidence = withFsFailure('readdirSync', endsWith(`${path.sep}locked`), 'EACCES', () => readStaticFrontendEvidence(resolveProjectContext(dir)));
     assert.equal(evidence.kind, 'found');
   });
 
   test('an absent or vanished directory is not a read failure (control)', () => {
     const dir = project();
     write(dir, 'docs/readme.md', 'x');
-    const evidence = withFsFailure('readdirSync', endsWith(`${path.sep}docs`), 'ENOENT', () => readStaticFrontendEvidence(dir));
+    const evidence = withFsFailure('readdirSync', endsWith(`${path.sep}docs`), 'ENOENT', () => readStaticFrontendEvidence(resolveProjectContext(dir)));
     assert.equal(evidence.kind, 'none');
   });
 
@@ -111,7 +111,7 @@ describe('readStaticFrontendEvidence: found / none / unreadable', () => {
           if (componentFile) write(dir, 'src/App.tsx', 'export const A = 1;\n');
           write(dir, 'locked/readme.md', 'x');
           const evidence = withFsFailure('readFileSync', (p) => manifestFails && p.endsWith('package.json'), 'EACCES', () => withFsFailure(
-            'readdirSync', (p) => dirFails && p.endsWith(`${path.sep}locked`), 'EACCES', () => readStaticFrontendEvidence(dir),
+            'readdirSync', (p) => dirFails && p.endsWith(`${path.sep}locked`), 'EACCES', () => readStaticFrontendEvidence(resolveProjectContext(dir)),
           ));
           const manifestSays = reactDep && !manifestFails;
           const expected = manifestSays || componentFile ? 'found' : (manifestFails || dirFails ? 'unreadable' : 'none');
