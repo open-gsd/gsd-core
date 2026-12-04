@@ -22,6 +22,7 @@ const {
 const { resolveModelInternal } = require('../gsd-core/bin/lib/model-resolver.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { listAgentFiles } = require('./helpers/agent-roster.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── temp-project helpers ──────────────────────────────────────────────────────
 
@@ -141,7 +142,7 @@ describe('getAgentToModelMapForProfile', () => {
     test('default (no config) resolves to balanced profile model', () => {
       // Sanity-check: balanced is the profile tier when no config is present.
       assert.strictEqual(
-        resolveModelInternal(tmpDir, AGENT),
+        resolveModelInternal(stubProjectContext(tmpDir), AGENT),
         EXPECTED_DEFAULT,
         `expected balanced-profile default "${EXPECTED_DEFAULT}" but got a different model`
       );
@@ -150,7 +151,7 @@ describe('getAgentToModelMapForProfile', () => {
     test('profile setting (budget) beats the balanced default', () => {
       writeConfig(tmpDir, { model_profile: 'budget' });
       assert.strictEqual(
-        resolveModelInternal(tmpDir, AGENT),
+        resolveModelInternal(stubProjectContext(tmpDir), AGENT),
         EXPECTED_PROFILE,
         `expected budget-profile model "${EXPECTED_PROFILE}" but got a different model`
       );
@@ -163,7 +164,7 @@ describe('getAgentToModelMapForProfile', () => {
         model_overrides: { [AGENT]: EXPECTED_OVERRIDE },
       });
       assert.strictEqual(
-        resolveModelInternal(tmpDir, AGENT),
+        resolveModelInternal(stubProjectContext(tmpDir), AGENT),
         EXPECTED_OVERRIDE,
         `expected override "${EXPECTED_OVERRIDE}" to beat budget-profile model "${EXPECTED_PROFILE}"`
       );
@@ -175,7 +176,7 @@ describe('getAgentToModelMapForProfile', () => {
         model_overrides: { [AGENT]: EXPECTED_OVERRIDE },
       });
       assert.strictEqual(
-        resolveModelInternal(tmpDir, AGENT),
+        resolveModelInternal(stubProjectContext(tmpDir), AGENT),
         EXPECTED_OVERRIDE,
         `expected override "${EXPECTED_OVERRIDE}" to beat balanced default "${EXPECTED_DEFAULT}"`
       );
@@ -516,8 +517,8 @@ describe('#3024 resolveModelForTier: disabled mode is a no-op (acceptance criter
   test('with no dynamic_routing block, falls back to resolveModelInternal', () => {
     writeConfig(projectDir, { model_profile: 'balanced' });
     // resolveModelForTier with attempt=0 must match resolveModelInternal.
-    const baseline = resolveModelInternal(projectDir, 'gsd-phase-researcher');
-    assert.equal(resolveModelForTier(projectDir, 'gsd-phase-researcher', 0), baseline);
+    const baseline = resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-phase-researcher', 0), baseline);
   });
 
   test('with dynamic_routing.enabled=false, attempt argument is ignored — same as resolveModelInternal', () => {
@@ -528,10 +529,10 @@ describe('#3024 resolveModelForTier: disabled mode is a no-op (acceptance criter
         tier_models: { light: 'haiku', standard: 'sonnet', heavy: 'opus' },
       },
     });
-    const baseline = resolveModelInternal(projectDir, 'gsd-phase-researcher');
+    const baseline = resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher');
     // attempt=0 and attempt=1 both ignored when disabled
-    assert.equal(resolveModelForTier(projectDir, 'gsd-phase-researcher', 0), baseline);
-    assert.equal(resolveModelForTier(projectDir, 'gsd-phase-researcher', 1), baseline);
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-phase-researcher', 0), baseline);
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-phase-researcher', 1), baseline);
   });
 });
 
@@ -556,10 +557,10 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     // instead of a silent skip.
     assert.equal(AGENT_DEFAULT_TIERS['gsd-codebase-mapper'], 'light',
       'gsd-codebase-mapper expected to be light tier');
-    assert.equal(resolveModelForTier(projectDir, 'gsd-codebase-mapper', 0), 'haiku');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-codebase-mapper', 0), 'haiku');
     assert.equal(AGENT_DEFAULT_TIERS['gsd-planner'], 'heavy',
       'gsd-planner expected to be heavy tier');
-    assert.equal(resolveModelForTier(projectDir, 'gsd-planner', 0), 'opus');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-planner', 0), 'opus');
   });
 
   test('attempt=1 escalates to next tier up (acceptance criterion 3)', () => {
@@ -575,13 +576,13 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     // For an agent with default tier 'light', attempt=1 should give 'standard' tier model.
     const lightAgent = Object.entries(AGENT_DEFAULT_TIERS).find(([, t]) => t === 'light')?.[0];
     assert.ok(lightAgent, 'AGENT_DEFAULT_TIERS must contain at least one light agent');
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 0), 'haiku');
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 1), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 0), 'haiku');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 1), 'sonnet');
     // For a 'standard' agent, attempt=1 should give 'heavy' model.
     const stdAgent = Object.entries(AGENT_DEFAULT_TIERS).find(([, t]) => t === 'standard')?.[0];
     assert.ok(stdAgent, 'AGENT_DEFAULT_TIERS must contain at least one standard agent');
-    assert.equal(resolveModelForTier(projectDir, stdAgent, 0), 'sonnet');
-    assert.equal(resolveModelForTier(projectDir, stdAgent, 1), 'opus');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), stdAgent, 0), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), stdAgent, 1), 'opus');
   });
 
   test('attempts beyond max_escalations cap at the highest reachable tier (acceptance criterion 4)', () => {
@@ -598,9 +599,9 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     assert.ok(lightAgent, 'AGENT_DEFAULT_TIERS must contain at least one light agent');
     // attempts beyond max_escalations should not exceed max_escalations'
     // tier — i.e. attempt=2 with max=1 = same as attempt=1.
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 2), 'sonnet',
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 2), 'sonnet',
       'attempt=2 with max_escalations=1 caps at attempt=1 tier');
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 5), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 5), 'sonnet');
   });
 
   test('"heavy" agents stay at heavy (no tier above)', () => {
@@ -615,10 +616,10 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     });
     const heavyAgent = Object.entries(AGENT_DEFAULT_TIERS).find(([, t]) => t === 'heavy')?.[0];
     assert.ok(heavyAgent, 'AGENT_DEFAULT_TIERS must contain at least one heavy agent');
-    assert.equal(resolveModelForTier(projectDir, heavyAgent, 0), 'opus');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), heavyAgent, 0), 'opus');
     // Already at heavy — escalation cannot go higher.
-    assert.equal(resolveModelForTier(projectDir, heavyAgent, 1), 'opus');
-    assert.equal(resolveModelForTier(projectDir, heavyAgent, 5), 'opus');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), heavyAgent, 1), 'opus');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), heavyAgent, 5), 'opus');
   });
 
   test('default max_escalations is 1 when omitted', () => {
@@ -633,8 +634,8 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     const lightAgent = Object.entries(AGENT_DEFAULT_TIERS).find(([, t]) => t === 'light')?.[0];
     assert.ok(lightAgent, 'AGENT_DEFAULT_TIERS must contain at least one light agent');
     // attempt=1 escalates; attempt=2 should cap at attempt=1 (default max=1)
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 1), 'sonnet');
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 2), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 1), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 2), 'sonnet');
   });
 
   // ─── CR Major (#3031): escalate_on_failure: false honored ──────────────
@@ -657,10 +658,10 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     assert.ok(lightAgent, 'AGENT_DEFAULT_TIERS must contain at least one light agent');
     // Every attempt must resolve to the default (light → haiku),
     // regardless of how high the orchestrator bumped the counter.
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 0), 'haiku');
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 1), 'haiku',
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 0), 'haiku');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 1), 'haiku',
       'escalate_on_failure:false must not escalate even at attempt=1');
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 5), 'haiku');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 5), 'haiku');
   });
 
   test('escalate_on_failure:true (explicit) escalates normally', () => {
@@ -676,7 +677,7 @@ describe('#3024 resolveModelForTier: enabled mode picks tier_models[default_tier
     });
     const lightAgent = Object.entries(AGENT_DEFAULT_TIERS).find(([, t]) => t === 'light')?.[0];
     assert.ok(lightAgent);
-    assert.equal(resolveModelForTier(projectDir, lightAgent, 1), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), lightAgent, 1), 'sonnet');
   });
 });
 
@@ -697,8 +698,8 @@ describe('#3024 precedence: per-agent override > dynamic_routing > models > prof
       },
     });
     // Per-agent override always wins, even at escalated attempt.
-    assert.equal(resolveModelForTier(projectDir, 'gsd-codebase-mapper', 0), 'openai/gpt-5');
-    assert.equal(resolveModelForTier(projectDir, 'gsd-codebase-mapper', 1), 'openai/gpt-5');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-codebase-mapper', 0), 'openai/gpt-5');
+    assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-codebase-mapper', 1), 'openai/gpt-5');
   });
 
   test('dynamic_routing beats phase-type models (#3023)', () => {
@@ -713,7 +714,7 @@ describe('#3024 precedence: per-agent override > dynamic_routing > models > prof
     // gsd-codebase-mapper is research phase-type; phase-type would give 'opus',
     // but dynamic routing (light default → haiku) wins.
     if (AGENT_DEFAULT_TIERS['gsd-codebase-mapper'] === 'light') {
-      assert.equal(resolveModelForTier(projectDir, 'gsd-codebase-mapper', 0), 'haiku');
+      assert.equal(resolveModelForTier(stubProjectContext(projectDir), 'gsd-codebase-mapper', 0), 'haiku');
     }
   });
 });

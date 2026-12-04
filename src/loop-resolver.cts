@@ -44,7 +44,7 @@ const { output: coreOutput, error: coreError } = ioMod;
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, contextForRoot } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-locator.cjs is an `export =` module, which only `import x = require` can name
 import phaseLocator = require('./phase-locator.cjs');
@@ -599,7 +599,7 @@ function resolvePhaseContext(
     let phaseResult: Lookup = null;
     let lookupFault: string | undefined;
     try {
-      phaseResult = guardedFindPhase(cwd, phaseArg, projectCode, phaseNaming) as Lookup;
+      phaseResult = guardedFindPhase(contextForRoot(cwd), phaseArg, projectCode, phaseNaming) as Lookup;
     } catch (err) {
       // planningDir throws on a hostile GSD_WORKSTREAM; the docblock promises never a hard error.
       lookupFault = err instanceof Error ? err.message : String(err);
@@ -729,7 +729,7 @@ function resolveActiveHooksForPoint(
   let config: Record<string, unknown>;
   let configReason: string | undefined;
   try {
-    ({ config, reason: configReason } = loadConfigResolved(cwd));
+    ({ config, reason: configReason } = loadConfigResolved(contextForRoot(cwd)));
   } catch {
     // planningDir throws on a hostile GSD_WORKSTREAM; keep the base behaviour of defaulting.
     config = {};
