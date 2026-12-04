@@ -53,19 +53,20 @@ if [ -n "$PENDING_TIP" ]; then
 fi
 settle_pending() {
   case $PENDING_VERDICT in
-    promote)
-      # A pending build at or behind a marker that was re-anchored by hand must not move the marker back. One transaction writes the marker and drops both pending refs.
-      _a=1; [ -z "$MARKER_OLD" ] || { _to git merge-base --is-ancestor "$PENDING_TIP" "$MARKER_OLD"; _a=$?; }
-      if [ $_a = 0 ]; then drop_pending
-      elif [ $_a = 1 ] && printf 'update %s %s\ndelete %s\ndelete %s\n' "$MARKER_REF" "$PENDING_TIP" "$PENDING_REF" "$PR_TIP_REF" | git update-ref --stdin; then :
-      else KEEP=1; echo "WARNING: could not record $MARKER_REF; next run will replay commits." >&2; fi ;;
+    # One transaction writes the marker and drops both pending refs.
+    promote) if printf 'update %s %s\ndelete %s\ndelete %s\n' "$MARKER_REF" "$PENDING_TIP" "$PENDING_REF" "$PR_TIP_REF" | git update-ref --stdin; then :; else KEEP=1; echo "WARNING: could not record $MARKER_REF; next run will replay commits." >&2; fi ;;
+    stale) drop_pending ;;
     drop)
       drop_pending
       echo "WARNING: dropped the pending build $PENDING_TIP: its merge into $_T is not proven, so its commits will be replayed. If it was merged (squash, rebase, or on a remote $_T not yet pulled), update $_T, then re-anchor: git update-ref $(shq "$MARKER_REF") $PENDING_TIP" >&2 ;;
   esac
 }
 
-MARKER_OLD=$MARKER_TIP
+# A pending build at or behind a marker that was re-anchored by hand is stale: drop it and keep the marker, so neither the marker nor BASE moves back.
+if [ "$PENDING_VERDICT" = promote ] && [ -n "$MARKER_TIP" ]; then
+  LK_OK=1 _lk git merge-base --is-ancestor "$PENDING_TIP" "$MARKER_TIP" 2>/dev/null && PENDING_VERDICT=stale
+  [ -z "$LOOKUP_FAILED" ] || { echo "Cannot check $MARKER_REF; re-run." >&2; exit 1; }
+fi
 [ "$PENDING_VERDICT" = promote ] && MARKER_TIP=$PENDING_TIP
 if [ -n "$MARKER_TIP" ]; then
   _to git merge-base --is-ancestor "$MARKER_TIP" "$CUR"; _a=$?

@@ -13,7 +13,7 @@ const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
 const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
-const { git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { MARKER, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): failures', () => {
   const repo = useRepos();
@@ -85,6 +85,25 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.equal(r.status, 1, r.stderr);
     assert.ok(fs.existsSync(path.join(dir, '.git', 'gh-called')), 'gh was queried');
     assert.deepEqual(refsOf(dir).slice(0, 3), before.slice(0, 3));
+  });
+
+  // A pending build at or behind a marker that the user re-anchored by hand is stale: it moves neither the marker nor the base.
+  test('a stale pending build behind a hand-set marker neither moves the marker back nor replays its rounds', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    mergePr(dir);
+    commitRound(dir, 2, 'two.txt');
+    assert.equal(publish(dir).status, 0);
+    mergePr(dir);
+    commitRound(dir, 3, 'three.txt');
+    const tip3 = git(dir, 'rev-parse', 'feature');
+    git(dir, 'update-ref', MARKER, tip3);
+    commitRound(dir, 4, 'four.txt');
+    const r = publish(dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(markerOf(dir), tip3);
+    assert.deepEqual(replayed(dir), ['r4.txt']);
   });
 
   // An unpublished commit whose committer date is older than the rebased published copy; only --topo-order keeps the order.

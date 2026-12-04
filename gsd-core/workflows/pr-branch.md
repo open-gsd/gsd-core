@@ -32,7 +32,7 @@ TARGET=${1:-$(gsd_run query git.base-branch)}
 PR_BASE=$(git remote 2>/dev/null | T="$TARGET" awk 'index(ENVIRON["T"], $0 "/") == 1 && length($0) > best { best = length($0) } END { t = ENVIRON["T"]; b = (best && length(t) > best + 1) ? substr(t, best + 2) : t; if (substr(b, 1, 1) == "-") b = t; print b }')
 ```
 
-Check preconditions. Run the bash blocks of this step and of the later steps in one bash session (not zsh), in order (they share variables):
+Check preconditions. Run the bash blocks of this step and of the later steps in one shell session, in order (they share variables):
 - Must be on a feature branch (not main/master)
 - Must have commits since the last published tip (or ahead of target when nothing was published)
 - Working tree must be clean
