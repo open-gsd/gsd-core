@@ -871,6 +871,10 @@ describe('W029 — .planning/ ignored but still tracked', () => {
 // a REAL temp git repo, like the W029 group above.
 
 describe('W034 — derived state.json still tracked by git', () => {
+  let restoreGitConfig;
+  beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+  afterEach(() => restoreGitConfig());
+
   function trackStateJson(cwd, rels) {
     for (const rel of rels) {
       fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
@@ -881,10 +885,6 @@ describe('W034 — derived state.json still tracked by git', () => {
 
   // Runs the advised command in the project and lists what git still tracks: the remedy is judged by what it
   // does, not by its wording. The command is the typed `remedy.args.untrack`, built from `remedy.args.paths`.
-  let restoreGitConfig;
-  beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
-  afterEach(() => restoreGitConfig());
-
   function runAdvisedThenListTracked(cwd, diagnostic) {
     const command = diagnostic.remedy.args.untrack;
     const out = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd, env: isolatedEnv({ home: cwd }) });
