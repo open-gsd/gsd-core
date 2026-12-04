@@ -17,6 +17,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const { commitReachability, commitIsGone, planDigest } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { commitHistoryComplete } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const git = (dir, ...args) => gitOrThrow(['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, env: isolatedEnv({ home: dir }) });
 
@@ -29,10 +30,10 @@ describe('commitReachability', () => {
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'side');
     const side = git(dir, 'rev-parse', 'HEAD').trim();
     git(dir, 'checkout', '-q', '-');
-    assert.equal(commitReachability(dir, base, 'HEAD'), 'reachable');
-    assert.equal(commitReachability(dir, side, 'HEAD'), 'unreachable');
-    assert.equal(commitReachability(dir, 'f'.repeat(40), 'HEAD'), 'missing');
-    assert.equal(commitReachability(dir, '--all', 'HEAD'), null);
+    assert.equal(commitReachability(resolveProjectContext(dir), base, 'HEAD'), 'reachable');
+    assert.equal(commitReachability(resolveProjectContext(dir), side, 'HEAD'), 'unreachable');
+    assert.equal(commitReachability(resolveProjectContext(dir), 'f'.repeat(40), 'HEAD'), 'missing');
+    assert.equal(commitReachability(resolveProjectContext(dir), '--all', 'HEAD'), null);
   });
 });
 
@@ -64,9 +65,9 @@ describe('planning.sub_repos workspaces', () => {
     configure(root, ['app']);
     const old = shallowApp(t, root);
     assert.equal(git(root, 'rev-parse', '--is-shallow-repository').trim(), 'false', 'positive control: root is complete');
-    assert.equal(commitReachability(root, old, 'HEAD'), 'missing');
-    assert.equal(commitHistoryComplete(root), false);
-    assert.equal(commitIsGone(commitReachability(root, old, 'HEAD'), () => commitHistoryComplete(root)), false);
+    assert.equal(commitReachability(resolveProjectContext(root), old, 'HEAD'), 'missing');
+    assert.equal(commitHistoryComplete(resolveProjectContext(root)), false);
+    assert.equal(commitIsGone(commitReachability(resolveProjectContext(root), old, 'HEAD'), () => commitHistoryComplete(resolveProjectContext(root))), false);
   });
 
   test('a root that is no repo, with complete sub-repos: a commit no repo has ever seen is missing and not gone', (t) => {
@@ -75,9 +76,9 @@ describe('planning.sub_repos workspaces', () => {
     fs.mkdirSync(path.join(root, 'app'));
     git(path.join(root, 'app'), 'init', '-q');
     git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '-m', 'first');
-    assert.equal(commitHistoryComplete(root), true);
-    assert.equal(commitReachability(root, 'f'.repeat(40), 'HEAD'), 'missing');
-    assert.equal(commitIsGone(commitReachability(root, 'f'.repeat(40), 'HEAD'), () => commitHistoryComplete(root)), false);
+    assert.equal(commitHistoryComplete(resolveProjectContext(root)), true);
+    assert.equal(commitReachability(resolveProjectContext(root), 'f'.repeat(40), 'HEAD'), 'missing');
+    assert.equal(commitIsGone(commitReachability(resolveProjectContext(root), 'f'.repeat(40), 'HEAD'), () => commitHistoryComplete(resolveProjectContext(root))), false);
   });
 
   test('a commit only a sub-repo holds is not missing', (t) => {
@@ -87,7 +88,7 @@ describe('planning.sub_repos workspaces', () => {
     git(path.join(root, 'app'), 'init', '-q');
     git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '-m', 'only in app');
     // No repo holds both commits, so the ancestry answer is null; the sub-repo still knows its own commit.
-    assert.equal(commitReachability(root, sha(path.join(root, 'app')), sha(root)), null);
+    assert.equal(commitReachability(resolveProjectContext(root), sha(path.join(root, 'app')), sha(root)), null);
   });
 });
 
