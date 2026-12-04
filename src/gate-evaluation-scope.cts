@@ -540,7 +540,7 @@ export function commitHistoryComplete(projectDir: string): boolean {
 
 /**
  * Whether any repo `commitIsAncestor` walks holds commit `sha` (#5354). `false` only when every repo says
- * it does not; `null` when git could not answer for one (a timeout, no git, an unsafe argument): not a "no".
+ * it does not; `unreadable` when git could not answer for one (a timeout, no git, an unsafe argument): not a "no".
  */
 export function commitIsKnown(projectDir: string, sha: string): Evidence<boolean> {
   if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
@@ -676,7 +676,7 @@ function parseHeadLog(out: string, since?: number): { sha: string; subject: stri
  */
 function earliestTimes(git: Git, shas: readonly string[]): Map<string, number> {
   const times = new Map<string, number>();
-  for (const line of splitLines(git(['log', '--no-walk=unsorted', '--format=%H%x1f%ct%x1f%at', ...shas, '--']))) {
+  for (const line of splitLines(git(['log', NO_SHOW_SIGNATURE, '--no-walk=unsorted', '--format=%H%x1f%ct%x1f%at', ...shas, '--']))) {
     const [sha, committed, authored] = line.split('\x1f');
     const [ct, at] = [unixSeconds(committed), unixSeconds(authored)];
     if (sha && ct !== null && at !== null) times.set(sha, Math.min(ct, at));
