@@ -5731,21 +5731,20 @@ describe('state planned-phase command', () => {
 
   test('#5320: a same-phase replan keeps its position under every phase-id convention (CLI)', () => {
     const planning = path.join(tmpDir, '.planning');
-    const planLine = () => splitLines(fs.readFileSync(path.join(planning, 'STATE.md'), 'utf8')).find((l) => l.startsWith('Plan: '));
-    // [config, ROADMAP, recorded phase, --phase, line written]: equal ids name one phase and keep the position; a different id resets it
+    // [config, ROADMAP, recorded phase, --phase, Plan value written]: equal ids name one phase and keep the position; a different id resets it
     for (const [config, roadmap, recorded, phase, wrote] of [
-      [{ phase_id_convention: 'milestone-prefixed' }, '', '3-02', '3-02', 'Plan: 2 of 6'],
-      [{ phase_naming: 'custom' }, '### Phase DEPLOY: Ship\n', 'DEPLOY (Ship)', 'DEPLOY', 'Plan: 2 of 6'],
-      [{ phase_id_convention: 'milestone-prefixed' }, '', '3-01', '3-02', 'Plan: 0 of 6 in current phase'],
-      [{}, '', '2', '2.1', 'Plan: 0 of 6 in current phase'],
-      [{}, '', '2.1', '2', 'Plan: 0 of 6 in current phase'],
+      [{ phase_id_convention: 'milestone-prefixed' }, '', '3-02', '3-02', '2 of 6'],
+      [{ phase_naming: 'custom' }, '### Phase DEPLOY: Ship\n', 'DEPLOY (Ship)', 'DEPLOY', '2 of 6'],
+      [{ phase_id_convention: 'milestone-prefixed' }, '', '3-01', '3-02', '0 of 6 in current phase'],
+      [{}, '', '2', '2.1', '0 of 6 in current phase'],
+      [{}, '', '2.1', '2', '0 of 6 in current phase'],
     ]) {
       fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify(config));
       fs.writeFileSync(path.join(planning, 'ROADMAP.md'), roadmap);
       writeTbdPlanFixture([`Phase: ${recorded}`, 'Plan: 2 of 4', 'Status: Ready']);
       const r = runGsdTools(['state', 'planned-phase', '--phase', phase, '--name', 'Tbd', '--plans', '6'], tmpDir);
       assert.ok(r.success, `${recorded} -> ${phase}: ${r.error}`);
-      assert.strictEqual(planLine(), wrote, `${JSON.stringify(config)} ${recorded} -> ${phase}`);
+      assert.strictEqual(fieldAt('Plan'), wrote, `${JSON.stringify(config)} ${recorded} -> ${phase}`);
     }
   });
 
@@ -5816,9 +5815,11 @@ describe('state planned-phase command', () => {
     writeTbdPlanFixture(['Phase: 19', `Plan: 2 of 5.5\u001b[31m${'x'.repeat(200)}`, 'Status: Ready']);
     const r = runGsdTools([...PLAN_CMD, '3', '--json-errors'], tmpDir);
     assert.strictEqual(r.success, false);
-    assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.STATE_PLANS_NO_LINE);
-    assert.ok(!r.error.includes('\u001b'), 'no raw ESC byte in the error');
-    assert.ok(r.error.length < 500, `the echo is cut: ${r.error.length} characters`);
+    const err = JSON.parse(r.error);
+    assert.strictEqual(err.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
+    assert.ok([...err.message].every((c) => c.charCodeAt(0) >= 32), 'no control byte in the parsed message');
+    assert.ok(err.message.length < 300, `the echo is cut: ${err.message.length} characters`);
+    assert.ok(!('stack' in err), 'no stack trace in the error envelope');
   });
 
   test('#5320: --plans below the recorded plan position is refused; at it and above it is recorded (limit-1/limit/limit+1)', () => {

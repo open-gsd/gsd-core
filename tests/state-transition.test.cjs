@@ -5322,7 +5322,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
           const r = transitionCore(content, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: count }, deps);
           if (total) {
             // the Total path: no refusal, and each plan line stays as written
-            return r.data?.refused === undefined && lines.filter((l) => /^(Plan|Current Plan):/.test(l)).every((l) => r.content.split('\n').includes(l));
+            return r.data?.refused === undefined && ['Plan', 'Current Plan'].every((f) => stateExtractField(r.content, f) === stateExtractField(content, f));
           }
           let want;
           if (!plan && !cur) want = ERROR_REASON.STATE_PLANS_NO_LINE;
@@ -5336,7 +5336,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
           return after.error === undefined && after.total_plans === count && (after.previous_plan ?? after.current_plan) === (newPhase ? 0 : recorded);
         },
       ),
-      { numRuns: 400 },
+      { seed: 5320, numRuns: 400 },
     );
   });
 
@@ -5345,7 +5345,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
     const { resolveCurrentPhaseId } = require('../gsd-core/bin/lib/state.cjs');
     const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
     const phase = fc.option(fc.integer({ min: 1, max: 30 }), { nil: null });
-    const planLine = (content) => content.split('\n').find((l) => l.startsWith('Plan: '));
+    const planLine = (content) => stateExtractField(content, 'Plan');
     fc.assert(
       fc.property(phase, phase, phase, fc.constantFrom('above', 'inside', 'no-section'), (fmPhase, bodyPhase, sectionPhase, where) => {
         const section = where === 'no-section' ? ['Plan: 2 of 5', 'Status: Ready', ''] : [
@@ -5365,10 +5365,10 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
         if (expected === null) return resolved === null;
         const run = (n) => transitionCore(content, { kind: 'plannedPhase', phaseNumber: n, phaseName: 'Tbd', planCount: 6 }, deps);
         return String(resolved) === String(expected)
-          && planLine(run(expected).content) === 'Plan: 2 of 6'
-          && planLine(run(expected + 1).content) === 'Plan: 0 of 6 in current phase';
+          && planLine(run(expected).content) === '2 of 6'
+          && planLine(run(expected + 1).content) === '0 of 6 in current phase';
       }),
-      { numRuns: 300 },
+      { seed: 5320, numRuns: 300 },
     );
   });
 
@@ -5377,11 +5377,12 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
       ['# Project State', '', '## Current Position', '', 'Phase: 19', line, 'Status: Ready', ''].join('\n'),
       { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount },
       deps,
-    ).content.split('\n').find((l) => l.startsWith('Plan: '));
-    assert.strictEqual(planned('Plan: 1 of 10', 9), 'Plan: 1 of 9');
-    assert.strictEqual(planned('Plan: 1 of 010', 9), 'Plan: 1 of 009');
-    assert.strictEqual(planned('Plan: 1 of ?', 3), 'Plan: 1 of 3');
-    assert.strictEqual(planned('Plan: 1 of B in current phase', 3), 'Plan: 1 of 3 in current phase');
+    ).content;
+    const planOf = (line, planCount) => stateExtractField(planned(line, planCount), 'Plan');
+    assert.strictEqual(planOf('Plan: 1 of 10', 9), '1 of 9');
+    assert.strictEqual(planOf('Plan: 1 of 010', 9), '1 of 009');
+    assert.strictEqual(planOf('Plan: 1 of ?', 3), '1 of 3');
+    assert.strictEqual(planOf('Plan: 1 of B in current phase', 3), '1 of 3 in current phase');
   });
 });
 
