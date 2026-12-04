@@ -31,6 +31,7 @@ const {
   captureFdSync,
 } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-phase-enumeration-drift.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── findPhaseInternal — basic active-phase lookup ────────────────────────────
 
@@ -40,23 +41,23 @@ describe('findPhaseInternal: active phase lookup', () => {
 
   test('returns null for falsy phase argument', () => {
     tmpDir = createTempProject('gsd-pl-test-');
-    assert.strictEqual(phaseLocator.findPhaseInternal(tmpDir, null), null);
-    assert.strictEqual(phaseLocator.findPhaseInternal(tmpDir, ''), null);
-    assert.strictEqual(phaseLocator.findPhaseInternal(tmpDir, 0), null);
-    assert.strictEqual(phaseLocator.findPhaseInternal(tmpDir, undefined), null);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), null), null);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), ''), null);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), 0), null);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), undefined), null);
   });
 
   test('returns null when phases dir does not exist', () => {
     // Use a raw tmpDir (no phases subdir) to simulate missing phases dir
     tmpDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-pl-test-'));
     fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null);
   });
 
   test('returns null when phases dir is empty', () => {
     tmpDir = createTempProject('gsd-pl-test-');
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null);
   });
 
@@ -65,7 +66,7 @@ describe('findPhaseInternal: active phase lookup', () => {
     // Phase dirs use zero-padded format: normalizePhaseName('1') = '01'
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-setup');
     fs.mkdirSync(phaseDir, { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result !== null, 'expected a result for phase 1');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.phase_number, '01');
@@ -79,7 +80,7 @@ describe('findPhaseInternal: active phase lookup', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '02-auth');
     fs.mkdirSync(phaseDir, { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '02');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '02');
     assert.ok(result !== null);
     assert.strictEqual(result.phase_number, '02');
     assert.strictEqual(result.phase_name, 'auth');
@@ -91,7 +92,7 @@ describe('findPhaseInternal: active phase lookup', () => {
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, 'FEATURE-PLAN.md'), '# Plan');
     fs.writeFileSync(path.join(phaseDir, 'FEATURE-SUMMARY.md'), '# Summary');
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result !== null);
     assert.ok(result.plans.includes('FEATURE-PLAN.md'));
     assert.ok(result.summaries.includes('FEATURE-SUMMARY.md'));
@@ -105,7 +106,7 @@ describe('findPhaseInternal: active phase lookup', () => {
     fs.writeFileSync(path.join(phaseDir, 'A-PLAN.md'), '# A Plan');
     fs.writeFileSync(path.join(phaseDir, 'B-PLAN.md'), '# B Plan');
     fs.writeFileSync(path.join(phaseDir, 'A-SUMMARY.md'), '# A Summary');
-    const result = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.ok(result !== null);
     assert.ok(result.incomplete_plans.includes('B-PLAN.md'));
     assert.ok(!result.incomplete_plans.includes('A-PLAN.md'));
@@ -115,7 +116,7 @@ describe('findPhaseInternal: active phase lookup', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-setup');
     fs.mkdirSync(phaseDir, { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result !== null);
     assert.ok(!result.directory.includes('\\'), 'directory should use forward slashes');
     assert.ok(result.directory.startsWith('.planning/phases/'));
@@ -124,7 +125,7 @@ describe('findPhaseInternal: active phase lookup', () => {
   test('returns null when requested phase is not present', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '02-other'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null);
   });
 });
@@ -152,7 +153,7 @@ describe('findPhaseInternal: decimal and complex phase ids (adversarial)', () =>
     // normalizePhaseName('1.1') = '01.1'
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01.1-subsection');
     fs.mkdirSync(phaseDir, { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1.1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1.1');
     assert.ok(result !== null, 'should find decimal phase 1.1');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.phase_number, '01.1');
@@ -165,7 +166,7 @@ describe('findPhaseInternal: decimal and complex phase ids (adversarial)', () =>
     fs.mkdirSync(path.join(phasesDir, 'CK.02-01.01-hotfix'), { recursive: true });
     fs.mkdirSync(path.join(phasesDir, 'CK-01.1-child'), { recursive: true });
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1.1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1.1');
 
     assert.ok(result !== null);
     assert.equal(result.directory, '.planning/phases/CK.02-01.01-hotfix');
@@ -178,7 +179,7 @@ describe('findPhaseInternal: decimal and complex phase ids (adversarial)', () =>
       configureBracketLookup();
       fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', legacyDir), { recursive: true });
 
-      const result = phaseLocator.findPhaseInternal(tmpDir, '1.1');
+      const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1.1');
 
       assert.ok(result !== null);
       assert.equal(result.directory, `.planning/phases/${legacyDir}`);
@@ -191,7 +192,7 @@ describe('findPhaseInternal: decimal and complex phase ids (adversarial)', () =>
     // Create only 01.1-sub, NOT 01-something: searching for '1' should return null
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01.1-sub');
     fs.mkdirSync(phaseDir, { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     // '01' does not match '01.1-sub' (they are distinct tokens)
     assert.strictEqual(result, null);
   });
@@ -200,7 +201,7 @@ describe('findPhaseInternal: decimal and complex phase ids (adversarial)', () =>
     tmpDir = createTempProject('gsd-pl-test-');
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-some-long-phase-name');
     fs.mkdirSync(phaseDir, { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '5');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
     assert.ok(result !== null);
     assert.strictEqual(result.phase_name, 'some-long-phase-name');
     assert.strictEqual(result.phase_slug, 'some-long-phase-name');
@@ -211,7 +212,7 @@ describe('findPhaseInternal: decimal and complex phase ids (adversarial)', () =>
     try {
       const phaseDir = path.join(tmpDir, '.planning', 'phases', '06-中文');
       fs.mkdirSync(phaseDir, { recursive: true });
-      const result = phaseLocator.findPhaseInternal(tmpDir, '6');
+      const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '6');
       // If the filesystem supports unicode dir names, we get a result; if not, null is acceptable
       if (result !== null) {
         assert.strictEqual(result.found, true);
@@ -234,7 +235,7 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     const milestonesDir = path.join(tmpDir, '.planning', 'milestones', 'v1.0.0-phases');
     fs.mkdirSync(path.join(milestonesDir, '01-archived'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result !== null, 'should find archived phase');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.archived, 'v1.0.0');
@@ -247,7 +248,7 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-active'), { recursive: true });
     const milestonesDir = path.join(tmpDir, '.planning', 'milestones', 'v1.0.0-phases');
     fs.mkdirSync(path.join(milestonesDir, '01-archived'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result !== null);
     // Should return active (no archived property)
     assert.strictEqual(result.archived, undefined);
@@ -261,7 +262,7 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     const v120 = path.join(tmpDir, '.planning', 'milestones', 'v1.2.0-phases');
     fs.mkdirSync(path.join(v110, '03-old'), { recursive: true });
     fs.mkdirSync(path.join(v120, '03-new'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.ok(result !== null);
     // v1.2.0 is more recent; reverse-sort means it's checked first
     assert.strictEqual(result.archived, 'v1.2.0');
@@ -271,14 +272,14 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     const milestonesDir = path.join(tmpDir, '.planning', 'milestones', 'v1.0.0-phases');
     fs.mkdirSync(path.join(milestonesDir, '02-other'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '99');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '99');
     assert.strictEqual(result, null);
   });
 
   test('returns null when milestones dir does not exist', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     // No .planning/milestones dir — only .planning/phases (empty)
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null);
   });
 
@@ -287,7 +288,7 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     // Directory that doesn't match /^v[\d.]+-phases$/ should be skipped
     const badDir = path.join(tmpDir, '.planning', 'milestones', 'not-a-phases-dir');
     fs.mkdirSync(path.join(badDir, '01-phase'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null);
   });
 });
@@ -300,7 +301,7 @@ describe('getArchivedPhaseDirs', () => {
 
   test('returns empty array when .planning/milestones does not exist', () => {
     tmpDir = createTempProject('gsd-pl-test-');
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.deepEqual(result, []);
   });
 
@@ -309,7 +310,7 @@ describe('getArchivedPhaseDirs', () => {
     const milestonesDir = path.join(tmpDir, '.planning', 'milestones');
     fs.mkdirSync(milestonesDir, { recursive: true });
     fs.mkdirSync(path.join(milestonesDir, 'not-phases-dir'));
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.deepEqual(result, []);
   });
 
@@ -318,7 +319,7 @@ describe('getArchivedPhaseDirs', () => {
     const archiveDir = path.join(tmpDir, '.planning', 'milestones', 'v1.0.0-phases');
     fs.mkdirSync(path.join(archiveDir, '01-feature'), { recursive: true });
     fs.mkdirSync(path.join(archiveDir, '02-bugfix'), { recursive: true });
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.ok(Array.isArray(result));
     assert.strictEqual(result.length, 2);
     const names = result.map(r => r.name).sort();
@@ -329,7 +330,7 @@ describe('getArchivedPhaseDirs', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     const archiveDir = path.join(tmpDir, '.planning', 'milestones', 'v2.1.0-phases');
     fs.mkdirSync(path.join(archiveDir, '03-auth'), { recursive: true });
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.strictEqual(result.length, 1);
     const entry = result[0];
     assert.strictEqual(entry.name, '03-auth');
@@ -348,7 +349,7 @@ describe('getArchivedPhaseDirs', () => {
     const v2Dir = path.join(tmpDir, '.planning', 'milestones', 'v2.0.0-phases');
     fs.mkdirSync(path.join(v1Dir, '01-old'), { recursive: true });
     fs.mkdirSync(path.join(v2Dir, '01-new'), { recursive: true });
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.strictEqual(result.length, 2);
     // Reverse sort: v2.0.0 comes before v1.0.0
     const milestones = result.map(r => r.milestone);
@@ -365,7 +366,7 @@ describe('getArchivedPhaseDirs', () => {
       fs.mkdirSync(path.join(milestonesDir, bad), { recursive: true });
       fs.mkdirSync(path.join(milestonesDir, bad, '01-sub'), { recursive: true });
     }
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.deepEqual(result, []);
   });
 
@@ -374,7 +375,7 @@ describe('getArchivedPhaseDirs', () => {
     const archiveDir = path.join(tmpDir, '.planning', 'milestones', 'v1.0.0-phases');
     fs.mkdirSync(archiveDir, { recursive: true });
     // Archive dir exists but has no phase subdirs
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.deepEqual(result, []);
   });
 });
@@ -487,7 +488,7 @@ describe('#2237: ambiguous phase-directory collision', () => {
     const phasesDir = path.join(tmpDir, '.planning', 'phases');
     fs.mkdirSync(path.join(phasesDir, '05-gamma'), { recursive: true });
     fs.mkdirSync(path.join(phasesDir, '05-delta'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(tmpDir, '5');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
     assert.ok(result, 'should return a result');
     assert.strictEqual(result.found, false);
     assert.ok(result.ambiguous_matches?.length >= 2);
@@ -844,7 +845,7 @@ describe('findPhaseInternal: halt propagation (#2830)', () => {
     tmpDir = createTempProject('gsd-2830-pl-');
     buildBaseFixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result, 'expected a result');
     assert.deepEqual(result.blocked_by['01-02-PLAN.md'], ['01-01'], '01-02 should be blocked by halted 01-01');
     assert.ok(!result.runnable_plans.includes('01-02-PLAN.md'));
@@ -854,7 +855,7 @@ describe('findPhaseInternal: halt propagation (#2830)', () => {
     tmpDir = createTempProject('gsd-2830-pl-');
     buildBaseFixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.deepEqual(result.blocked_by['01-03-PLAN.md'], ['01-01'], '01-03 should be transitively blocked');
     assert.ok(!result.runnable_plans.includes('01-03-PLAN.md'));
   });
@@ -873,7 +874,7 @@ describe('findPhaseInternal: halt propagation (#2830)', () => {
       'depends_on:', '  - 02-01', '  - 02-02',
     ]);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '2');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '2');
     assert.ok(result, 'expected a result');
     assert.deepEqual(
       [...result.blocked_by['02-03-PLAN.md']].sort(),
@@ -886,7 +887,7 @@ describe('findPhaseInternal: halt propagation (#2830)', () => {
     tmpDir = createTempProject('gsd-2830-pl-');
     buildBaseFixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result.runnable_plans.includes('01-04-PLAN.md'), '01-04 (decoupled) must stay runnable');
     assert.strictEqual(result.blocked_by['01-04-PLAN.md'], undefined);
   });
@@ -895,7 +896,7 @@ describe('findPhaseInternal: halt propagation (#2830)', () => {
     tmpDir = createTempProject('gsd-2830-pl-');
     buildBaseFixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.deepEqual(
       [...result.incomplete_plans].sort(),
       ['01-02-PLAN.md', '01-03-PLAN.md', '01-04-PLAN.md'],
@@ -907,7 +908,7 @@ describe('findPhaseInternal: halt propagation (#2830)', () => {
     tmpDir = createTempProject('gsd-2830-pl-');
     buildBaseFixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.deepEqual(result.halted_plans, ['01-01-PLAN.md']);
   });
 });
@@ -924,7 +925,7 @@ describe('parity: phase-plan-index and findPhaseInternal agree on blocking (#283
     assert.ok(cliResult.success, `phase-plan-index should succeed: ${cliResult.error}`);
     const cliData = JSON.parse(cliResult.output);
 
-    const locatorResult = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const locatorResult = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(locatorResult, 'findPhaseInternal should return a result');
 
     // Build { planId -> sorted cause list } from each reader and require them
@@ -1279,7 +1280,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'beta', 'phases'), { recursive: true });
     process.env.GSD_WORKSTREAM = 'beta';
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.strictEqual(result, null, 'pending workstream phase must not resolve to the root archive');
   });
 
@@ -1291,7 +1292,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     // Brand-new workstream: no .planning/workstreams/gamma/ directory at all yet.
     process.env.GSD_WORKSTREAM = 'gamma';
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null, 'a workstream with no directory yet must not resolve to the root archive');
   });
 
@@ -1316,7 +1317,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
       }
       process.env.GSD_WORKSTREAM = 'beta';
 
-      const result = phaseLocator.findPhaseInternal(tmpDir, '3');
+      const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
       assert.strictEqual(result, null, 'ROADMAP.md presence/absence must not affect the archive-leak guard');
     });
   }
@@ -1327,7 +1328,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     fs.mkdirSync(ownArchive, { recursive: true });
     process.env.GSD_WORKSTREAM = 'beta';
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.ok(result !== null, 'workstream\'s own archived phase must still resolve');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.archived, 'v1.0');
@@ -1343,7 +1344,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     fs.mkdirSync(rootArchive, { recursive: true });
     // No GSD_WORKSTREAM / GSD_PROJECT set — flat mode.
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.ok(result !== null, 'flat-mode archive lookup must be unaffected by the fix');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.archived, 'v1.0');
@@ -1358,12 +1359,12 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     fs.mkdirSync(betaArchive, { recursive: true });
 
     process.env.GSD_WORKSTREAM = 'alpha';
-    const alphaResult = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const alphaResult = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.ok(alphaResult !== null);
     assert.strictEqual(alphaResult.phase_name, 'alpha-work');
 
     process.env.GSD_WORKSTREAM = 'beta';
-    const betaResult = phaseLocator.findPhaseInternal(tmpDir, '3');
+    const betaResult = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
     assert.ok(betaResult !== null);
     assert.strictEqual(betaResult.phase_name, 'beta-work');
   });
@@ -1379,7 +1380,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     process.env.GSD_PROJECT = 'proj-x';
     process.env.GSD_WORKSTREAM = 'beta';
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '5');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
     assert.ok(result !== null, 'project+workstream scoped archive must resolve');
     assert.strictEqual(result.phase_name, 'scoped');
     assert.strictEqual(
@@ -1394,7 +1395,7 @@ describe('#2855: findPhaseInternal does not leak cross-workstream archived phase
     fs.mkdirSync(ownArchive, { recursive: true });
     process.env.GSD_WORKSTREAM = 'beta';
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '7');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '7');
     assert.ok(result !== null);
     assert.ok(!result.directory.includes('\\'), 'directory must use forward slashes on every platform');
   });
@@ -1416,7 +1417,7 @@ describe('#2855: getArchivedPhaseDirs does not leak cross-workstream archived ph
     fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'beta', 'phases'), { recursive: true });
     process.env.GSD_WORKSTREAM = 'beta';
 
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.deepEqual(result, [], 'getArchivedPhaseDirs must not surface the root archive for a workstream');
   });
 
@@ -1426,7 +1427,7 @@ describe('#2855: getArchivedPhaseDirs does not leak cross-workstream archived ph
     fs.mkdirSync(ownArchive, { recursive: true });
     process.env.GSD_WORKSTREAM = 'beta';
 
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.strictEqual(result.length, 1);
     assert.strictEqual(result[0].name, '04-own');
     assert.strictEqual(result[0].milestone, 'v2.0');
@@ -1444,7 +1445,7 @@ describe('#2855: getArchivedPhaseDirs does not leak cross-workstream archived ph
     fs.mkdirSync(path.join(archiveDir, '03-auth'), { recursive: true });
     // No GSD_WORKSTREAM / GSD_PROJECT set — flat mode.
 
-    const result = phaseLocator.getArchivedPhaseDirs(tmpDir);
+    const result = phaseLocator.getArchivedPhaseDirs(stubProjectContext(tmpDir));
     assert.strictEqual(result.length, 1);
     const entry = result[0];
     assert.strictEqual(entry.name, '03-auth');
@@ -1732,8 +1733,8 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
     try {
       // Forced order: '01-duplicate' (no summary) BEFORE '01-real' (has one).
       const order = ['01-duplicate', '01-real'];
-      const analyzeOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, roadmap.cmdRoadmapAnalyze);
-      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, init.cmdInitMilestoneOp);
+      const analyzeOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, (dir, raw) => roadmap.cmdRoadmapAnalyze(stubProjectContext(dir), raw));
+      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, (dir, raw) => init.cmdInitMilestoneOp(stubProjectContext(dir), raw));
 
       const analyzedPhase = analyzeOut.phases.find((p) => p.number === '01');
       assert.ok(analyzedPhase, 'phase 01 must resolve despite the collision');
@@ -1755,8 +1756,8 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
     try {
       // Reversed order: '01-real' (has summary) BEFORE '01-duplicate' (none).
       const order = ['01-real', '01-duplicate'];
-      const analyzeOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, roadmap.cmdRoadmapAnalyze);
-      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, init.cmdInitMilestoneOp);
+      const analyzeOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, (dir, raw) => roadmap.cmdRoadmapAnalyze(stubProjectContext(dir), raw));
+      const initOut = runWithForcedReaddirOrder(tmpDir, phasesDir, order, (dir, raw) => init.cmdInitMilestoneOp(stubProjectContext(dir), raw));
 
       const analyzedPhase = analyzeOut.phases.find((p) => p.number === '01');
       assert.equal(analyzedPhase.summary_count, 1,
@@ -1858,8 +1859,8 @@ describe('guardedFindPhase (#4030)', () => {
   test('a bare number resolves exactly as findPhaseInternal does', () => {
     tmpDir = createTempProject('gsd-pl-guard-');
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-widgets'), { recursive: true });
-    const guarded = phaseLocator.guardedFindPhase(tmpDir, '5', undefined);
-    const bare = phaseLocator.findPhaseInternal(tmpDir, '5');
+    const guarded = phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), '5', undefined);
+    const bare = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
     assert.ok(guarded !== null, 'expected phase 5 to resolve');
     assert.strictEqual(guarded.directory, '.planning/phases/05-widgets');
     assert.deepStrictEqual(guarded, bare, 'the guard must not alter a non-foreign lookup');
@@ -1871,15 +1872,15 @@ describe('guardedFindPhase (#4030)', () => {
     // OTHER-05 names another project's phase 5. The bare lookup would happily
     // hand back THIS project's 05-widgets; the guard is the only thing between
     // that and a cross-project write.
-    assert.ok(phaseLocator.findPhaseInternal(tmpDir, 'OTHER-05') !== null,
+    assert.ok(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), 'OTHER-05') !== null,
       'precondition: the unguarded lookup does resolve the foreign query');
-    assert.strictEqual(phaseLocator.guardedFindPhase(tmpDir, 'OTHER-05', 'MINE'), null);
+    assert.strictEqual(phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), 'OTHER-05', 'MINE'), null);
   });
 
   test("the project's own code prefix is not foreign and still resolves", () => {
     tmpDir = createTempProject('gsd-pl-guard-');
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', 'MINE-05-widgets'), { recursive: true });
-    const result = phaseLocator.guardedFindPhase(tmpDir, 'MINE-05', 'MINE');
+    const result = phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), 'MINE-05', 'MINE');
     assert.ok(result !== null, 'expected MINE-05 to resolve under project code MINE');
     assert.strictEqual(result.directory, '.planning/phases/MINE-05-widgets');
   });
@@ -1888,7 +1889,7 @@ describe('guardedFindPhase (#4030)', () => {
     tmpDir = createTempProject('gsd-pl-guard-');
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-widgets'), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '05-gadgets'), { recursive: true });
-    const result = phaseLocator.guardedFindPhase(tmpDir, '05', undefined);
+    const result = phaseLocator.guardedFindPhase(stubProjectContext(tmpDir), '05', undefined);
     assert.ok(result !== null, 'ambiguity is reported, not swallowed');
     assert.strictEqual(result.found, false);
     assert.deepStrictEqual([...result.ambiguous_matches].sort(), ['05-gadgets', '05-widgets']);
@@ -2025,7 +2026,7 @@ describe('phase-plan-index: DAG-ready view (#4628)', () => {
     tmpDir = createTempProject('gsd-4628-');
     build4628Fixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '7');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '7');
     assert.ok(result, 'expected a result');
     assert.deepEqual(
       [...result.ready_plans].sort(),
@@ -2044,7 +2045,7 @@ describe('phase-plan-index: DAG-ready view (#4628)', () => {
     tmpDir = createTempProject('gsd-4628-');
     build4628Fixture(tmpDir);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '7');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '7');
     assert.ok(!result.ready_plans.includes('07-04-PLAN.md'));
     assert.ok(!result.ready_plans.includes('07-18-PLAN.md'));
   });
@@ -2086,7 +2087,7 @@ describe('phase-plan-index: DAG-ready view (#4628)', () => {
       'wave: 2', 'objective: Dependent of halt', 'autonomous: true', 'depends_on:', '  - 08-01',
     ]);
 
-    const result = phaseLocator.findPhaseInternal(tmpDir, '8');
+    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '8');
     assert.deepEqual(result.blocked_by['08-02-PLAN.md'], ['08-01'], '#2830 semantics unchanged');
     assert.ok(!result.ready_plans.includes('08-02-PLAN.md'), 'halt-blocked is not ready');
   });
@@ -2129,7 +2130,7 @@ describe('phase-plan-index: readiness fail-closed edges (#4628)', () => {
       'wave: 2', 'objective: Typo dependency', 'autonomous: true', 'depends_on:', '  - 99-99',
     ]);
 
-    const locator = phaseLocator.findPhaseInternal(tmpDir, '9');
+    const locator = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '9');
     assert.ok(locator, 'expected a result');
     assert.ok(locator.ready_plans.includes('09-01-PLAN.md'), '09-01 has no dependencies — ready');
     assert.ok(!locator.ready_plans.includes('09-02-PLAN.md'),
@@ -2151,7 +2152,7 @@ describe('phase-plan-index: readiness fail-closed edges (#4628)', () => {
       'wave: 2', 'objective: Dependent of blocked', 'autonomous: true', 'depends_on:', '  - 10-01',
     ]);
 
-    const locator = phaseLocator.findPhaseInternal(tmpDir, '10');
+    const locator = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '10');
     assert.ok(locator, 'expected a result');
     assert.ok(!locator.ready_plans.includes('10-02-PLAN.md'),
       'a status:blocked SUMMARY is a failure record, not completion evidence');
@@ -2174,7 +2175,7 @@ describe('phase-plan-index: readiness fail-closed edges (#4628)', () => {
     // incomplete + not ready
     writePlan(phaseDir, '11-03-PLAN.md', ['wave: 3', 'objective: Waiting', 'autonomous: true', 'depends_on:', '  - 11-02']);
 
-    const locator = phaseLocator.findPhaseInternal(tmpDir, '11');
+    const locator = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '11');
     const cli = JSON.parse(runGsdTools(['phase-plan-index', '11', '--json'], tmpDir).output);
     // the locator reports FILENAMES in ready_plans; the CLI reports plan ids —
     // normalize the filename form before comparing the two views.
