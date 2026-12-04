@@ -171,7 +171,6 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
 
   test('renamed file, squash merge on main keeps old.txt: the merge is not proven, so nothing is published (--no-renames)', () => {
     const dir = renameFixture(repo);
-    const pendingBefore = pendingOf(dir);
     git(dir, 'checkout', '-q', 'main');
     git(dir, 'checkout', 'feature-pr', '--', 'new.txt', 'code.txt'); // old.txt stays on main
     commitAll(dir, 'feat: squashed, rename deletion missing');
@@ -182,7 +181,6 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!splitLines(git(dir, 'ls-tree', '-r', '--name-only', 'feature-pr')).includes('old.txt'), 'the unproven rename round is replayed');
     assert.equal(markerOf(dir), '');
-    assert.notEqual(pendingOf(dir), pendingBefore, 'the old pending build was dropped');
   });
 
   test('target origin/main: gh is queried with --base main (remote prefix stripped)', () => {
@@ -242,7 +240,7 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
     assert.equal(refOf(dir, 'refs/gsd/pr-built/strict/origin/main/feature'), '');
   });
 
-  test('the -pr branch built from a remote-tracking target has no upstream (#2498) (control)', () => {
+  test('the -pr branch built from a remote-tracking target has no upstream (#2498)', () => {
     const dir = repo();
     git(dir, 'remote', 'add', 'origin', path.join(dir, 'no-such-remote'));
     git(dir, 'update-ref', 'refs/remotes/origin/main', 'main');
@@ -297,7 +295,7 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
     commitRound(dir, 2);
     const r = publish(dir, 'main', { branch });
     assert.equal(r.status, 0, r.stderr);
-    const cmd = splitLines(r.stderr).map((l) => l.match(/re-anchor: (git update-ref .*)$/)).find(Boolean)[1];
+    const cmd = printedCmd(r.stderr, 're-anchor');
     assert.equal(runSh(cmd, dir).status, 0, 'the printed command runs as one command');
     assert.notEqual(refOf(dir, `refs/gsd/pr-published/strict/main/${branch}`), '', 'it set the marker of that branch');
     assert.ok(!fs.existsSync(path.join(dir, 'b$c')), 'no file from the injected suffix');

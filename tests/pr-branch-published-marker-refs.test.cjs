@@ -54,14 +54,14 @@ describe('#5469 pr-branch published marker (real git): refs', () => {
     assert.equal(pendingOf(dir), git(dir, 'rev-parse', 'feature'));
   });
 
-  test('a first publish prints no git error (the ref lookups are quiet) (control)', () => {
+  test('a first publish exits 0 (control)', () => {
     const dir = repo();
     commitRound(dir, 1);
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
   });
 
-  test('a pending build without a built-head ref is read quietly', () => {
+  test('a pending build without a built-head ref lets the next publish exit 0', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);

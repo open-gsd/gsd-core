@@ -131,6 +131,7 @@ _T=$(printf '%s' "$TARGET" | LC_ALL=C tr -c '[:print:]' '?')
 TARGET_SHA=$(git rev-parse -q --verify "refs/heads/$TARGET^{commit}" || git rev-parse -q --verify "$TARGET^{commit}") || { echo "Unknown target: $_T" >&2; exit 1; }
 PR_BRANCH="${CURRENT_BRANCH}-pr"
 _P=$(printf '%s' "$PR_BRANCH" | LC_ALL=C tr -c '[:print:]' '?')
+_B=$(printf '%s' "$CURRENT_BRANCH" | LC_ALL=C tr -c '[:print:]' '?')
 CUR=refs/heads/$CURRENT_BRANCH
 TIP=$(git rev-parse "$CUR")
 # Keyed by mode (strict skips more). refkey STR: one valid ref component, injective, never a
@@ -462,10 +463,10 @@ UNMERGED_PATHS_EOF
     git reset -q --hard HEAD
     if git checkout -q "$CURRENT_BRANCH"; then
       git branch -q -D "$PR_BRANCH" 2>/dev/null || true
-      echo "Restored $CURRENT_BRANCH and removed the partial $_P." >&2
+      echo "Restored $_B and removed the partial $_P." >&2
     else
       # Never claim a restore that did not happen — say exactly where they are.
-      echo "Could not return to $CURRENT_BRANCH; you are still on $_P." >&2
+      echo "Could not return to $_B; you are still on $_P." >&2
       echo "Run: git checkout $(shq "$CURRENT_BRANCH") && git branch -D $(shq "$PR_BRANCH")" >&2
     fi
     echo "Fix the cause (a conflict with $_T, or the git error seen above), then re-run /gsd:pr-branch. If it came from replaying commits already published, re-anchor instead: see the WARNING above." >&2
