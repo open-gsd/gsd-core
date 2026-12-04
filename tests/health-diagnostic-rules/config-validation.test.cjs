@@ -926,7 +926,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostic.code, 'W034');
     assert.equal(diagnostic.severity, SEVERITY.WARNING);
     assert.equal(diagnostic.remedy.action, REMEDY_ACTION.ADVISE);
-    assert.ok(configValidation.w034Listing(['.planning/a\nb/state.json']).shown.every((label) => !/[\n\r]/.test(label)), 'no raw newline reaches the listing');
+    assert.deepEqual(configValidation.w034Listing(['.planning/a\nb/state.json']).shown, ['.planning/a\\nb/state.json'], 'the newline reaches the listing escaped');
     assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', '.planning/a\nb/STATE.md'], 'the advised command untracks the newline-named path');
   });
 
@@ -1059,7 +1059,9 @@ describe('W034 — derived state.json still tracked by git', () => {
   // Property: the quoted remedy argument is read back by bash as exactly the tracked name
   // (U+0080-U+009F as the UTF-8 bytes git tracks, C0/DEL, quotes and backslashes included).
   test('W034 property: quoted remedy round-trips through bash', (t) => {
-    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: GIT_TIMEOUT_MS });
+    const home = createTempDir('gsd-5505-w034-prop-');
+    t.after(() => cleanup(home));
+    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: GIT_TIMEOUT_MS, env: isolatedEnv({ home }) });
     if (bash('true').exitCode !== 0) { t.skip('bash unavailable'); return; }
     const alphabet = ['a', 'Z', '0', ' ', "'", '\\', '"', '$', '\n', '\t', '\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\x01', 'é', '-', '/', '`', String.fromCodePoint(0x202e), String.fromCodePoint(0x200d), String.fromCodePoint(0x2028)];
     fc.assert(
