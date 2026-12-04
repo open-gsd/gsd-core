@@ -34,6 +34,7 @@ import { escapeRegex } from './pattern.cjs';
 import unusableInputMod = require('./unusable-input.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { load as yamlLoad, dump as yamlDump, FAILSAFE_SCHEMA, YAMLException } from './vendor/js-yaml.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1458,7 +1459,9 @@ function stripFrontmatter(content: string, opts: { once?: boolean } = {}): strin
   return result;
 }
 
-function cmdFrontmatterGet(cwd: string, filePath: string, field: string | undefined, raw: boolean): void {
+function cmdFrontmatterGet(ctx: ProjectContext, filePath: string, field: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterGet');
+  const cwd = ctx.projectRoot;
   if (!filePath) { error('file path required'); }
   // Path traversal guard: reject null bytes
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
@@ -1556,7 +1559,9 @@ function dottedFieldOverMapError(
   return null;
 }
 
-function cmdFrontmatterSet(cwd: string, filePath: string, field: string | undefined, value: string | undefined, raw: boolean): void {
+function cmdFrontmatterSet(ctx: ProjectContext, filePath: string, field: string | undefined, value: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterSet');
+  const cwd = ctx.projectRoot;
   if (!filePath || !field || value === undefined) { error('file, field, and value required'); }
   // Path traversal guard: reject null bytes
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
@@ -1671,7 +1676,9 @@ function objectListFieldWouldLoseData(content: string, field: string, newValue: 
     `field, silently dropped). Edit the file directly instead of using frontmatter set/merge.`;
 }
 
-function cmdFrontmatterMerge(cwd: string, filePath: string, data: string | undefined, raw: boolean): void {
+function cmdFrontmatterMerge(ctx: ProjectContext, filePath: string, data: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterMerge');
+  const cwd = ctx.projectRoot;
   if (!filePath || !data) { error('file and data required'); }
   const fullPath = path.isAbsolute(filePath) ? filePath : path.join(cwd, filePath);
   if (!fs.existsSync(fullPath)) { output({ error: 'File not found', path: filePath }, raw, undefined); return; }
@@ -1715,7 +1722,9 @@ function cmdFrontmatterMerge(cwd: string, filePath: string, data: string | undef
   output({ merged: true, fields: Object.keys(mergeData) }, raw, 'true');
 }
 
-function cmdFrontmatterValidate(cwd: string, filePath: string, schemaName: string | undefined, raw: boolean): void {
+function cmdFrontmatterValidate(ctx: ProjectContext, filePath: string, schemaName: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterValidate');
+  const cwd = ctx.projectRoot;
   if (!filePath || !schemaName) { error('file and schema required'); }
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
   // Guard against prototype-chain keys (__proto__, constructor, toString, hasOwnProperty,

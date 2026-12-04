@@ -29,6 +29,7 @@ const estimateCli = require('../gsd-core/bin/lib/estimate-cli.cjs');
 // established in-process CLI-error-path pattern.
 const io = require('../gsd-core/bin/lib/io.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /** Write a phase dir containing a PLAN with an estimate and a SUMMARY with actuals. */
 function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits = 4 }) {
@@ -412,7 +413,7 @@ describe('sentinel phases must not skew calibration (#3882)', () => {
 
   /** Reached the way production reaches it — see cmdEstimateCalibrate above. */
   function calibrationResultFor(tmpDir) {
-    return est.computeCalibration(estimateCli.collectCalibrationSamples(tmpDir));
+    return est.computeCalibration(estimateCli.collectCalibrationSamples(resolveProjectContext(tmpDir)));
   }
 
   test('A1a: sentinelPhaseDoesNotActivateCalibration', (t) => {
@@ -458,7 +459,7 @@ describe('sentinel phases must not skew calibration (#3882)', () => {
     writePhase(withTwoSentinels, '999-icebox', SENTINEL_SAMPLE);
     writePhase(withTwoSentinels, '0-backlog', SENTINEL_SAMPLE);
 
-    const samples = estimateCli.collectCalibrationSamples(withTwoSentinels);
+    const samples = estimateCli.collectCalibrationSamples(resolveProjectContext(withTwoSentinels));
     const sentinelHits = samples.filter(
       (s) => s.estimateTokens === SENTINEL_SAMPLE.estTokens && s.actualTokens === SENTINEL_SAMPLE.actTokens,
     );
@@ -474,7 +475,7 @@ describe('sentinel phases must not skew calibration (#3882)', () => {
     writePhase(withTwoSentinels, '999-icebox', SENTINEL_SAMPLE);
     writePhase(withTwoSentinels, '0-backlog', SENTINEL_SAMPLE);
 
-    const samples = estimateCli.collectCalibrationSamples(withTwoSentinels);
+    const samples = estimateCli.collectCalibrationSamples(resolveProjectContext(withTwoSentinels));
     const realSamples = samples.filter(
       (s) => !(s.estimateTokens === SENTINEL_SAMPLE.estTokens && s.actualTokens === SENTINEL_SAMPLE.actTokens),
     );
@@ -555,7 +556,7 @@ describe('unreadable phases directory refuses calibration (#3882, ADR-3473 §8.5
     try {
       stderr = captureFdSync(2, () => {
         try {
-          estimateCli.cmdEstimateCalibrate(tmpDir, [], false);
+          estimateCli.cmdEstimateCalibrate(resolveProjectContext(tmpDir), [], false);
           assert.fail('expected cmdEstimateCalibrate to throw ExitError');
         } catch (e) {
           if (!(e instanceof ExitError)) throw e;
