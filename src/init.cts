@@ -3907,7 +3907,6 @@ function cmdInitUpdate(ctx: ProjectContext, raw: boolean, options: Record<string
  */
 function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdInitTransition');
-  const cwd = ctx.projectRoot;
   // #3579 root-cause fix: read-only informational field — peek, don't
   // self-heal (see cmdInitNewMilestone's identical rationale above).
   const resolvedWorkstream = resolveEnvWorkstream() ?? peekActiveWorkstream(ctx);
@@ -3915,7 +3914,7 @@ function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<st
 
   const result: Record<string, unknown> = {
     other_active_workstreams: workstreamActive
-      ? getOtherActiveWorkstreamInventories(cwd, resolvedWorkstream).map((inv) => ({
+      ? getOtherActiveWorkstreamInventories(ctx, resolvedWorkstream).map((inv) => ({
           name: inv.name,
           status: inv.status,
         }))

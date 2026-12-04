@@ -14,6 +14,7 @@ const path = require('node:path');
 
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, readExclude, isIgnored } = require('./helpers/git-fixture.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { claimMilestonePhase } = require('../gsd-core/bin/lib/milestone-lock.cjs');
@@ -38,7 +39,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
       const exclude = excludeFile(tmpDir);
       fs.appendFileSync(exclude, `${spelling}\n`);
       const before = readExclude(tmpDir);
-      publishStateContract(tmpDir, fixedDeps());
+      publishStateContract(stubProjectContext(tmpDir), fixedDeps());
       assert.strictEqual(readExclude(tmpDir), before, 'publish');
       excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json');
       assert.strictEqual(readExclude(tmpDir), before, 'excludeFromGit');
@@ -50,7 +51,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
       const exclude = excludeFile(tmpDir);
       fs.appendFileSync(exclude, `${spelling.replace('state.json', 'milestone.lock')}\n`);
       const before = readExclude(tmpDir);
-      claimMilestonePhase(tmpDir, '1');
+      claimMilestonePhase(stubProjectContext(tmpDir), '1');
       assert.strictEqual(readExclude(tmpDir), before);
     });
   }
@@ -59,7 +60,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     fs.appendFileSync(excludeFile(tmpDir), '!other.json\n!*.log\n');
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.ok(isIgnored(tmpDir, '.planning/state.json'));
   });
 
@@ -69,7 +70,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     const sub = path.join(tmpDir, 'sub');
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     const before = readExclude(tmpDir);
-    assert.strictEqual(publishStateContract(sub, fixedDeps()).published, true);
+    assert.strictEqual(publishStateContract(stubProjectContext(sub), fixedDeps()).published, true);
     assert.strictEqual(readExclude(tmpDir), before);
   });
 
@@ -80,11 +81,11 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     const sub = path.join(tmpDir, 'sub');
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     const before = readExclude(tmpDir);
-    claimMilestonePhase(sub, '1');
+    claimMilestonePhase(stubProjectContext(sub), '1');
     assert.strictEqual(readExclude(tmpDir), before, 'an enclosing repo tracking nothing under the project is left alone');
     fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x');
     git(tmpDir, 'add', '--', path.join(sub, 'tracked.txt'));
-    claimMilestonePhase(sub, '1');
+    claimMilestonePhase(stubProjectContext(sub), '1');
     assert.ok(isIgnored(tmpDir, 'sub/.planning/milestone.lock'));
   });
 
@@ -110,7 +111,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     fs.writeFileSync(path.join(sub, 'tracked.txt'), 'x');
     git(tmpDir, 'add', '--', path.join(sub, 'tracked.txt'));
-    publishStateContract(sub, fixedDeps());
+    publishStateContract(stubProjectContext(sub), fixedDeps());
     assert.ok(isIgnored(tmpDir, 'sub/.planning/state.json'));
   });
 
@@ -122,7 +123,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     const roadmap = path.join(planningDirOf(sub), 'ROADMAP.md');
     fs.writeFileSync(roadmap, '# Roadmap\n');
     git(tmpDir, 'add', '--', roadmap);
-    publishStateContract(sub, fixedDeps());
+    publishStateContract(stubProjectContext(sub), fixedDeps());
     assert.ok(isIgnored(tmpDir, 'sub/.planning/state.json'));
   });
 
@@ -132,7 +133,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     const sub = path.join(tmpDir, 'sub');
     fs.mkdirSync(planningDirOf(sub), { recursive: true });
     git(sub, 'init', '-q');
-    publishStateContract(sub, fixedDeps());
+    publishStateContract(stubProjectContext(sub), fixedDeps());
     assert.ok(isIgnored(sub, '.planning/state.json'));
   });
 
@@ -152,8 +153,8 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
       throw err;
     }
     assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), false);
-    publishStateContract(tmpDir, fixedDeps());
-    claimMilestonePhase(tmpDir, '1');
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
+    claimMilestonePhase(stubProjectContext(tmpDir), '1');
     writeRecord(planningDirOf(tmpDir), { session_id: 's1' });
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n');
     // control: the same call writes once the link is gone
@@ -189,7 +190,7 @@ describe('excludeFromGit callers agree (#5505, #5551)', () => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), JSON.stringify({ planning: { commit_docs: false } }));
-    claimMilestonePhase(tmpDir, '1');
+    claimMilestonePhase(stubProjectContext(tmpDir), '1');
     assert.ok(isIgnored(tmpDir, '.planning/milestone.lock'));
   });
 });

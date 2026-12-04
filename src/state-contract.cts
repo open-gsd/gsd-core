@@ -77,6 +77,7 @@ import fs from 'node:fs';
 // require cycle the file header warns about.
 import { WIRE_STATUS, parseRoadmapStatusCell } from './phase-status.cjs';
 import { PHASE_ENTRY_BOLD_CLOSE_SRC, phaseEntryRegExp } from './phase-entry-grammar.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Public wire vocabulary ────────────────────────────────────────────────
 
@@ -107,7 +108,7 @@ export const PUBLISH_REASON = Object.freeze({
 
 export interface StateContractDeps {
   now?: () => number;
-  classify?: (cwd: string) => unknown;
+  classify?: (ctx: ProjectContext) => unknown;
 }
 
 interface StateContractPhase {
@@ -146,7 +147,6 @@ interface Owners {
   buildStateJsonTracked: typeof import('./planning-snapshot.cjs')['buildStateJsonTracked'];
   listStagedStateJsonRemovals: typeof import('./planning-snapshot.cjs')['listStagedStateJsonRemovals'];
   SCOPE: typeof import('./planning-scope.cjs')['SCOPE'];
-  contextForRoot: typeof import('./project-context.cjs')['contextForRoot'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
   isGitIgnored: typeof import('./config-loader.cjs')['isGitIgnored'];
   resolveCommitDocsTiers: typeof import('./config-loader.cjs')['resolveCommitDocsTiers'];
@@ -155,14 +155,12 @@ interface Owners {
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
-  /** Takes the project root string this module is handed; resolves the context for the milestone reader. */
-  getMilestoneInfo: (cwd: string) => ReturnType<typeof import('./roadmap-parser.cjs')['getMilestoneInfo']>;
+  getMilestoneInfo: typeof import('./roadmap-parser.cjs')['getMilestoneInfo'];
   collectSection: typeof import('./markdown-sectionizer.cjs')['collectSection'];
   stateFieldValue: typeof import('./state-document.cjs')['stateFieldValue'];
   extractFrontmatter: typeof import('./frontmatter.cjs')['extractFrontmatter'];
   stripFrontmatter: typeof import('./frontmatter.cjs')['stripFrontmatter'];
-  /** Takes the project root string this module is handed; resolves the context for the classifier. */
-  classifyProject: (cwd: string) => ReturnType<typeof import('./smart-entry.cjs')['classifyProject']>;
+  classifyProject: typeof import('./smart-entry.cjs')['classifyProject'];
 }
 
 let _owners: Owners | null = null;
@@ -189,7 +187,6 @@ function owners(): Owners {
   const gitInfoExcludeMod = require('./git-info-exclude.cjs') as typeof import('./git-info-exclude.cjs');
   const smartEntryMod = require('./smart-entry.cjs') as typeof import('./smart-entry.cjs');
   const planningSnapshotMod = require('./planning-snapshot.cjs') as typeof import('./planning-snapshot.cjs');
-  const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
   const planningScopeMod = require('./planning-scope.cjs') as typeof import('./planning-scope.cjs');
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
@@ -205,7 +202,6 @@ function owners(): Owners {
     buildStateJsonTracked: planningSnapshotMod.buildStateJsonTracked,
     listStagedStateJsonRemovals: planningSnapshotMod.listStagedStateJsonRemovals,
     SCOPE: planningScopeMod.SCOPE,
-    contextForRoot: projectContextMod.contextForRoot,
     loadConfig: configLoaderMod.loadConfig,
     isGitIgnored: configLoaderMod.isGitIgnored,
     resolveCommitDocsTiers: configLoaderMod.resolveCommitDocsTiers,
@@ -214,21 +210,21 @@ function owners(): Owners {
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
-    getMilestoneInfo: (cwd: string) => roadmapParserMod.getMilestoneInfo(cwd ? projectContextMod.contextForRoot(cwd) : undefined),
+    getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
     stripFrontmatter: frontmatterMod.stripFrontmatter,
-    classifyProject: (cwd: string) => smartEntryMod.classifyProject(projectContextMod.resolveProjectContext(cwd)),
+    classifyProject: smartEntryMod.classifyProject,
   };
   return _owners;
 }
 
 // ─── milestone ──────────────────────────────────────────────────────────────
 
-function buildMilestone(cwd: string): string | null {
+function buildMilestone(ctx: ProjectContext): string | null {
   try {
-    const { value } = owners().getMilestoneInfo(cwd);
+    const { value } = owners().getMilestoneInfo(ctx);
     if (!value) return null;
     // U+2014 EM DASH, spaced on both sides. Never fabricate a name — version
     // alone when no name-bearing evidence resolved (design row 21).
@@ -249,9 +245,9 @@ const MILESTONE_PREFIXED = 'milestone-prefixed';
 const PHASE_CELL_MILESTONE_RE = /^(\d+(?:-\d+)?(?:\.\d+)*)\s*[.:)–—-]?\s*(.*)$/;
 
 /** The project's `phase_id_convention` (null when unset or unreadable), through its one owner. */
-function phaseIdConventionOf(cwd: string): string | null {
+function phaseIdConventionOf(ctx: ProjectContext): string | null {
   try {
-    return owners().resolvePhaseIdConvention(cwd);
+    return owners().resolvePhaseIdConvention(ctx);
   } catch {
     return null;
   }
@@ -327,7 +323,7 @@ function currentPhaseFromState(statePath: string, convention: string | null): st
  */
 function phasesFromChecklist(
   roadmapContent: string,
-  cwd: string,
+  ctx: ProjectContext,
   statePath: string,
   convention: string | null,
 ): StateContractPhase[] {
@@ -353,17 +349,17 @@ function phasesFromChecklist(
   return phases;
 }
 
-function buildPhases(cwd: string, paths: { roadmap: string; state: string }): StateContractPhase[] {
+function buildPhases(ctx: ProjectContext, paths: { roadmap: string; state: string }): StateContractPhase[] {
   const { platformReadSync, locateRoadmapProgress } = owners();
   try {
     let content = platformReadSync(paths.roadmap);
     if (content === null) return [];
     if (content.charCodeAt(0) === 0xfeff) content = content.slice(1); // strip leading BOM
 
-    const convention = phaseIdConventionOf(cwd);
+    const convention = phaseIdConventionOf(ctx);
     const { table } = locateRoadmapProgress(content);
     if (table) return phasesFromProgressTable(table, convention);
-    return phasesFromChecklist(content, cwd, paths.state, convention);
+    return phasesFromChecklist(content, ctx, paths.state, convention);
   } catch {
     return [];
   }
@@ -371,10 +367,10 @@ function buildPhases(cwd: string, paths: { roadmap: string; state: string }): St
 
 // ─── next ───────────────────────────────────────────────────────────────────
 
-function buildNext(cwd: string, deps?: StateContractDeps): StateContractNext | null {
+function buildNext(ctx: ProjectContext, deps?: StateContractDeps): StateContractNext | null {
   try {
     const classify = (deps?.classify as Owners['classifyProject'] | undefined) ?? owners().classifyProject;
-    const result = classify(cwd);
+    const result = classify(ctx);
     const action = result.actions.find((a) => a.id === result.recommended);
     if (!action) return null;
     return { command: action.command, label: action.label, reason: result.summary };
@@ -391,7 +387,8 @@ function buildNext(cwd: string, deps?: StateContractDeps): StateContractNext | n
  * cannot lose the others; `updated_at` and the frozen `contract`/`flavor`
  * keys always resolve.
  */
-export function buildStateContract(cwd: string, deps?: StateContractDeps): StateContractV1 {
+export function buildStateContract(ctx: ProjectContext, deps?: StateContractDeps): StateContractV1 {
+  requireProjectContext(ctx, 'buildStateContract');
   const nowFn = deps?.now ?? Date.now;
   const updated_at = new Date(nowFn()).toISOString();
 
@@ -402,7 +399,7 @@ export function buildStateContract(cwd: string, deps?: StateContractDeps): State
   // equivalent guard comment in src/roadmap-parser.cts for the same shape).
   let paths: { roadmap: string; state: string } | null;
   try {
-    paths = owners().planningPaths(cwd);
+    paths = owners().planningPaths(ctx);
   } catch {
     paths = null;
   }
@@ -418,9 +415,9 @@ export function buildStateContract(cwd: string, deps?: StateContractDeps): State
     };
   }
 
-  const milestone = buildMilestone(cwd);
-  const phases = buildPhases(cwd, paths);
-  const next = buildNext(cwd, deps);
+  const milestone = buildMilestone(ctx);
+  const phases = buildPhases(ctx, paths);
+  const next = buildNext(ctx, deps);
 
   return {
     contract: STATE_CONTRACT_VERSION,
@@ -497,8 +494,8 @@ function scopeOptsOutOfCommitDocs(cwd: string, dir: string): boolean {
 }
 
 /** Hide the derived file when the commit policy keeps planning in git: append the per-clone exclude entry (the owner applies the repo-ownership gate), then migrate a tracked copy (the publisher passes no phase override: it has no phase context, D13). */
-function excludeWhenGitOwns(cwd: string, stateDir: string): void {
-  const ctx = owners().contextForRoot(cwd);
+function excludeWhenGitOwns(ctx: ProjectContext, stateDir: string): void {
+  const cwd = ctx.projectRoot;
   const commitDocs = owners().loadConfig(ctx, { persist: false, quiet: true })['commit_docs'];
   if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().isGitIgnored(ctx, '.planning')).resolved) return;
   if (owners().excludeFromGit(cwd, stateDir, 'state.json')) untrackTrackedStateJson(cwd);
@@ -506,8 +503,12 @@ function excludeWhenGitOwns(cwd: string, stateDir: string): void {
 
 /**
  * Publish the state-contract snapshot to `<planning>/state.json`. NEVER
- * throws — for any input, ever (acceptance criterion 3: the parent boundary
- * command's exit code and stdout must be unchanged whatever happens here).
+ * throws for a `ProjectContext`, whatever the planning tree holds (acceptance
+ * criterion 3: the parent boundary command's exit code and stdout must be
+ * unchanged whatever happens here). A value that is not a `ProjectContext` is a
+ * programming error, not a state of the project: `requireProjectContext` rejects
+ * it before the best-effort region begins (ADR-4908 section 3), so no caller can
+ * mistake a string root for a project that failed to publish.
  *
  * No `.planning/` directory at all: writes nothing, creates nothing. This
  * guard is essential — `platformWriteSync` does `mkdirSync(dirname,
@@ -525,7 +526,8 @@ function excludeWhenGitOwns(cwd: string, stateDir: string): void {
  * never perturb. `platformWriteSync`'s sibling-tmp + rename already makes
  * each publish all-or-nothing without it.
  */
-export function publishStateContract(cwd: string, deps?: StateContractDeps): { published: boolean; reason: string } {
+export function publishStateContract(ctx: ProjectContext, deps?: StateContractDeps): { published: boolean; reason: string } {
+  requireProjectContext(ctx, 'publishStateContract');
   try {
     const { planningPaths, platformWriteSync } = owners();
     // Resolve the planning root BEFORE anything else. A resolution failure
@@ -536,7 +538,7 @@ export function publishStateContract(cwd: string, deps?: StateContractDeps): { p
     // permissions for a problem that isn't there.
     let paths: { planning: string };
     try {
-      paths = planningPaths(cwd);
+      paths = planningPaths(ctx);
     } catch {
       return { published: false, reason: PUBLISH_REASON.NO_PLANNING_DIR };
     }
@@ -544,7 +546,7 @@ export function publishStateContract(cwd: string, deps?: StateContractDeps): { p
       return { published: false, reason: PUBLISH_REASON.NO_PLANNING_DIR };
     }
 
-    const snapshot = buildStateContract(cwd, deps);
+    const snapshot = buildStateContract(ctx, deps);
     const statePath = path.join(paths.planning, 'state.json');
     try {
       platformWriteSync(statePath, JSON.stringify(snapshot, null, 2) + '\n');
@@ -553,7 +555,7 @@ export function publishStateContract(cwd: string, deps?: StateContractDeps): { p
     }
 
     try {
-      excludeWhenGitOwns(cwd, path.dirname(statePath));
+      excludeWhenGitOwns(ctx, path.dirname(statePath));
     } catch {
       // REQ-SC-04: ignoring is optional; never perturb the publish result.
     }

@@ -48,6 +48,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { realClock } from './clock.cjs';
 import { excludeFromGit } from './git-info-exclude.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- active-workstream-store.cjs is an export= CommonJS module
@@ -82,7 +83,8 @@ export interface MilestoneConflict {
   session: string | null;
 }
 
-function milestoneLockPath(cwd: string): string {
+function milestoneLockPath(ctx: ProjectContext): string {
+  const cwd = ctx.projectRoot;
   return path.join(planningWorkspace.planningDir(cwd), MILESTONE_LOCK_FILENAME);
 }
 
@@ -123,31 +125,31 @@ function parseClaim(raw: string | null | undefined): MilestoneClaim | null {
   }
 }
 
-function readClaim(cwd: string): MilestoneClaim | null {
+function readClaim(ctx: ProjectContext): MilestoneClaim | null {
   try {
-    return parseClaim(fs.readFileSync(milestoneLockPath(cwd), 'utf-8'));
+    return parseClaim(fs.readFileSync(milestoneLockPath(ctx), 'utf-8'));
   } catch {
     return null; // absent or unreadable — same posture as parseClaim
   }
 }
 
-function writeClaim(cwd: string, claim: MilestoneClaim): void {
-  ensureClaimDir(cwd);
-  const lockPath = milestoneLockPath(cwd);
+function writeClaim(ctx: ProjectContext, claim: MilestoneClaim): void {
+  ensureClaimDir(ctx);
+  const lockPath = milestoneLockPath(ctx);
   fs.writeFileSync(lockPath, JSON.stringify(claim, null, 2) + '\n');
   // #5551: the claim is per-machine state, never project content. Keep it out
   // of `git status` (the ship preflight refuses a dirty tree). Every write, not
   // only the first, so a claim file that predates this fix is covered too; the
   // helper is idempotent and best-effort.
-  excludeFromGit(cwd, path.dirname(lockPath), MILESTONE_LOCK_FILENAME);
+  excludeFromGit(ctx.projectRoot, path.dirname(lockPath), MILESTONE_LOCK_FILENAME);
 }
 
 // planningWorkspace.planningDir targets .planning (or the workstream-scoped
 // variant); the parent is created by every GSD command that gets this far, but
 // the claim write must not throw if it is somehow missing.
-function ensureClaimDir(cwd: string): void {
+function ensureClaimDir(ctx: ProjectContext): void {
   try {
-    fs.mkdirSync(path.dirname(milestoneLockPath(cwd)), { recursive: true });
+    fs.mkdirSync(path.dirname(milestoneLockPath(ctx)), { recursive: true });
   } catch {
     /* best-effort — see writeClaim callers' advisory posture */
   }
@@ -192,10 +194,11 @@ export function warnMilestoneConflict(conflict: MilestoneConflict, action: strin
  * live claim for a DIFFERENT phase is held by a DIFFERENT session; otherwise
  * takes/refreshes the claim and returns null.
  */
-export function claimMilestonePhase(cwd: string, phase: string, nowMs?: number): MilestoneConflict | null {
+export function claimMilestonePhase(ctx: ProjectContext, phase: string, nowMs?: number): MilestoneConflict | null {
+  requireProjectContext(ctx, 'claimMilestonePhase');
   const now = nowMs ?? realClock.now();
   const session = currentSessionKey();
-  const existing = readClaim(cwd);
+  const existing = readClaim(ctx);
   if (
     existing !== null &&
     isClaimLive(existing, now) &&
@@ -204,7 +207,7 @@ export function claimMilestonePhase(cwd: string, phase: string, nowMs?: number):
   ) {
     return toConflict(existing, phase, session);
   }
-  writeClaim(cwd, { phase: String(phase).trim(), session, pid: process.pid, updated_at: now });
+  writeClaim(ctx, { phase: String(phase).trim(), session, pid: process.pid, updated_at: now });
   return null;
 }
 
@@ -222,14 +225,15 @@ export function claimMilestonePhase(cwd: string, phase: string, nowMs?: number):
  * created here: advance-plan has no phase argument of its own, so it can only
  * corroborate or contradict an existing claim, not originate one.
  */
-export function checkMilestonePosition(cwd: string, positionPhase: string, nowMs?: number): MilestoneConflict | null {
+export function checkMilestonePosition(ctx: ProjectContext, positionPhase: string, nowMs?: number): MilestoneConflict | null {
+  requireProjectContext(ctx, 'checkMilestonePosition');
   const now = nowMs ?? realClock.now();
-  const existing = readClaim(cwd);
+  const existing = readClaim(ctx);
   if (existing === null || !isClaimLive(existing, now)) return null;
   const session = currentSessionKey();
   if (normalizePhaseToken(existing.phase) === normalizePhaseToken(positionPhase)) {
     // Heartbeat — keep the claim's liveness anchored to actual activity.
-    writeClaim(cwd, { phase: existing.phase, session: existing.session, pid: process.pid, updated_at: now });
+    writeClaim(ctx, { phase: existing.phase, session: existing.session, pid: process.pid, updated_at: now });
     return null;
   }
   return toConflict(existing, positionPhase, session);
@@ -240,9 +244,10 @@ export function checkMilestonePosition(cwd: string, positionPhase: string, nowMs
  * phase held by a DIFFERENT session is a conflict. phase.complete never claims
  * — it ends work on a phase rather than starting it.
  */
-export function checkMilestoneConflictForPhase(cwd: string, phase: string, nowMs?: number): MilestoneConflict | null {
+export function checkMilestoneConflictForPhase(ctx: ProjectContext, phase: string, nowMs?: number): MilestoneConflict | null {
+  requireProjectContext(ctx, 'checkMilestoneConflictForPhase');
   const now = nowMs ?? realClock.now();
-  const existing = readClaim(cwd);
+  const existing = readClaim(ctx);
   if (existing === null || !isClaimLive(existing, now)) return null;
   if (normalizePhaseToken(existing.phase) === normalizePhaseToken(phase)) return null;
   const session = currentSessionKey();
@@ -258,12 +263,13 @@ export function checkMilestoneConflictForPhase(cwd: string, phase: string, nowMs
  * not be blocked by the dead session's own claim). Returns whether a matching
  * claim was removed.
  */
-export function releaseMilestonePhase(cwd: string, phase: string): boolean {
-  const existing = readClaim(cwd);
+export function releaseMilestonePhase(ctx: ProjectContext, phase: string): boolean {
+  requireProjectContext(ctx, 'releaseMilestonePhase');
+  const existing = readClaim(ctx);
   if (existing === null) return false;
   if (normalizePhaseToken(existing.phase) !== normalizePhaseToken(phase)) return false;
   try {
-    fs.unlinkSync(milestoneLockPath(cwd));
+    fs.unlinkSync(milestoneLockPath(ctx));
     return true;
   } catch {
     return false; // already gone — same outcome for the caller

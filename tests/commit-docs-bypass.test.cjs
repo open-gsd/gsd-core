@@ -1317,7 +1317,7 @@ describe('#3587 per-phase commit_docs override', () => {
           const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(stubProjectContext(cwd), '.planning')).resolved;
           assert.deepStrictEqual(loadConfig(stubProjectContext(cwd), { persist: false, quiet: true }).commit_docs, config.commit_docs);
           const before = excludeSize(cwd);
-          assert.strictEqual(publishStateContract(cwd).published, true);
+          assert.strictEqual(publishStateContract(stubProjectContext(cwd)).published, true);
           assert.strictEqual(excludeSize(cwd) > before, Boolean(expected));
           if (expected) assert.ok(isIgnored(cwd, '.planning/state.json'));
         })),
