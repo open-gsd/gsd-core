@@ -120,10 +120,8 @@ function checkAgentModel(data, { clock } = {}) {
 
     // An omitted model is denied too: no stock agent pins a model in its frontmatter, so the subagent
     // would inherit the orchestrator's model, which is the drift #5328 reports.
-    // tool_input.model is model-authored and the expected model comes from repo config: verdict() passes both through
-    // sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach
-    // additionalContext. (No product name here: this file installs to every runtime, and the
-    // full tree scan test of tests/install.test.cjs reads it.)
+    // tool_input.model (model-authored) and the expected model (repo config) pass through verdict()'s sanitizeModelForMessage before additionalContext.
+    // No product name here: this file installs to every runtime, and tests/install.test.cjs scans it.
     const passed = typeof toolInput.model === 'string' ? toolInput.model : '';
     if (passed && expected.some((m) => esc.modelFamily(m) === esc.modelFamily(passed))) return ALLOW;
     if (passed) {
