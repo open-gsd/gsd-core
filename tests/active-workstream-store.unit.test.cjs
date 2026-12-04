@@ -1696,6 +1696,13 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     }
   });
 
+  test('a record drops a stale entry beside a fresh one that keeps the carry past the sweep', () => {
+    recordInitWorkstream(base, 's1', 'alpha', T);
+    recordInitWorkstream(base, 's1', 'beta', T + P - 1);
+    recordInitWorkstream(base, 's1', 'gamma', T + P);
+    assert.equal(raw(`${PREFIX}s1`), `beta ${T + P - 1}\ngamma ${T + P}`);
+  });
+
   test('a record and its sweep keep a future-dated carry entry', () => {
     for (const ahead of [1, 30 * 24 * 60 * 60 * 1000]) {
       createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}s1`).clear();
