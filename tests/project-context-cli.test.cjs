@@ -1096,38 +1096,40 @@ describe('project-context CLI: workspace and verb', () => {
     return dir;
   };
 
-  // [context helper, its directory form, extra arguments after the root]
-  const PURE_PAIRS = [
-    ['planningDir', 'planningDirFrom', []],
-    ['planningRoot', 'planningRootFrom', []],
-    ['projectConfigPath', 'projectConfigPathFrom', []],
-    ['rootConfigPath', 'rootConfigPathFrom', []],
-    ['planningPaths', 'planningPathsFrom', []],
-    ['listAvailableWorkstreams', 'listAvailableWorkstreamsFrom', []],
-    ['worktreesOptedOut', 'worktreesOptedOutFrom', []],
-    ['resolvePhaseIdConvention', 'resolvePhaseIdConventionFrom', []],
-    ['readScopedConfigValue', 'readScopedConfigValueFrom', [['workflow', 'x'], null]],
-  ];
-
-  describe('#6898 each directory-form helper answers what its context form answers for the context projectRoot', () => {
-    for (const [helper, from, extra] of PURE_PAIRS) {
-      test(`${from} equals ${helper} for a resolved context`, (t) => {
-        const dir = mkProject(t);
-        write(path.join(dir, '.planning', 'config.json'), JSON.stringify({ workflow: { x: 'v', use_worktrees: false }, phase_id_convention: 'milestone-prefixed' }));
-        const ctx = resolveProjectContext(dir);
-        assert.deepEqual(pw[helper](ctx, ...extra), pw[from](ctx.projectRoot, ...extra));
-      });
+  describe('#6898 the directory-form helpers name the same files the context forms read, with fixed expected values', () => {
+    const root = path.join(os.tmpdir(), 'gsd-6898-from-root');
+    const ws = (name) => path.join(root, '.planning', 'workstreams', name);
+    const cases = [
+      ['planningDirFrom', () => pw.planningDirFrom(root, null, null), path.join(root, '.planning')],
+      ['planningDirFrom with a workstream', () => pw.planningDirFrom(root, 'a', null), ws('a')],
+      ['planningRootFrom', () => pw.planningRootFrom(root), path.join(root, '.planning')],
+      ['projectConfigPathFrom', () => pw.projectConfigPathFrom(root, 'a'), path.join(ws('a'), 'config.json')],
+      ['rootConfigPathFrom', () => pw.rootConfigPathFrom(root), path.join(root, '.planning', 'config.json')],
+      ['planningPathsFrom state', () => pw.planningPathsFrom(root, 'a').state, path.join(ws('a'), 'STATE.md')],
+      ['planningPathsFrom debug is root-scoped', () => pw.planningPathsFrom(root, 'a').debug, path.join(root, '.planning', 'debug')],
+    ];
+    for (const [label, run, expected] of cases) {
+      test(`${label}`, () => assert.equal(run(), expected));
     }
 
     for (const [helper, from] of [['planningDir', 'planningDirFrom'], ['planningPaths', 'planningPathsFrom']]) {
       test(`${from} equals ${helper} for generated nested roots (property)`, () => {
         const segment = fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/);
         fc.assert(fc.property(fc.array(segment, { minLength: 1, maxLength: 4 }), (segments) => {
-          const root = path.join(os.tmpdir(), ...segments);
-          return JSON.stringify(pw[helper](stubProjectContext(root), null, null)) === JSON.stringify(pw[from](root, null, null));
+          const nested = path.join(os.tmpdir(), ...segments);
+          const viaCtx = pw[helper](stubProjectContext(nested), 'w', null);
+          const viaDir = pw[from](nested, 'w', null);
+          return JSON.stringify(viaCtx) === JSON.stringify(viaDir) && JSON.stringify(viaDir).includes(nested);
         }));
       });
     }
+
+    // The hooks rely on the tolerant readers: an unusable root answers absent, false and [] instead of throwing.
+    test('the directory-form readers return absent, false and an empty list for an unusable root', () => {
+      assert.deepEqual(pw.readScopedConfigValueFrom(undefined, ['workflow', 'x'], null), { present: false, value: undefined });
+      assert.equal(pw.worktreesOptedOutFrom(undefined), false);
+      assert.deepEqual(pw.listAvailableWorkstreamsFrom(undefined), []);
+    });
   });
 
   describe('#6898 the planning-workspace helpers read through the context', () => {

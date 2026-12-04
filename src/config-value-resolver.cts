@@ -35,7 +35,7 @@ import planning = require('./planning-workspace.cjs');
 const { resolveEnvWorkstream } = planning;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5096 CJS interop import, as in the sibling config modules
 import unusableInput = require('./unusable-input.cjs');
-import { resolveProjectContext } from './project-context.cjs';
+import { resolveProjectContext, type ProjectContext } from './project-context.cjs';
 const { warnUnusableInput, UNUSABLE_REASON } = unusableInput;
 
 type ConfigFamily = 'A' | 'B';
@@ -234,9 +234,12 @@ function resolveConfigValue(
   // loader reads from the global defaults file (`honorsGlobalDefaults`) skip that layer for a key
   // outside it. None of the three changes which of the remaining layers wins.
   const warn: typeof warnUnusableInput = opts.quiet === true ? () => false : warnUnusableInput;
+  // One context for the call, resolved at first use: an empty cwd names the working directory (as it did when joined onto paths).
+  let cachedCtx: ProjectContext | undefined;
+  const rootCtx = (): ProjectContext => cachedCtx ??= resolveProjectContext(opts.cwd, { explicit: opts.cwd === '' ? '.' : opts.cwd });
   let cachedSchema: Record<string, unknown> | undefined;
   const capabilitySchema = (): Record<string, unknown> =>
-    cachedSchema ??= opts.configSchema ?? getCapabilityConfigSchema(resolveProjectContext(opts.cwd, { explicit: opts.cwd }));
+    cachedSchema ??= opts.configSchema ?? getCapabilityConfigSchema(rootCtx());
   const declaredFamily = keyFamily(key, capabilitySchema);
   const family = declaredFamily ?? (opts.allowUndeclared === true ? 'A' : null);
   const missing = (reason: ConfigReason): ConfigValueResolution => ({
@@ -276,7 +279,7 @@ function resolveConfigValue(
     if (data?.normalizations.some((normalization) => normalization.requiresFilesystem)) {
       const planningSection = data.parsed['planning'];
       if (!isConfigSection(planningSection) || !planningSection['sub_repos']) {
-        detected ??= detectSubRepos(resolveProjectContext(opts.cwd, { explicit: opts.cwd }));
+        detected ??= detectSubRepos(rootCtx());
         if (detected.length > 0) {
           const section = isConfigSection(planningSection) ? planningSection : {};
           section['sub_repos'] = detected;
@@ -311,7 +314,7 @@ function resolveConfigValue(
     }
   }
   if (family === 'A' && !blockedByParent) {
-    const schemaDefault = resolveSchemaDefault(resolveProjectContext(opts.cwd, { explicit: opts.cwd }), key, capabilitySchema);
+    const schemaDefault = resolveSchemaDefault(rootCtx(), key, capabilitySchema);
     if (schemaDefault.found) entries.push({ layer: 'schema-default', value: schemaDefault.value, rank: layers.length });
     const builtin = ownValue(CONFIG_DEFAULTS, key);
     if (builtin.found) entries.push({ layer: 'builtin-default', value: builtin.value, rank: layers.length + 1 });

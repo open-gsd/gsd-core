@@ -8,7 +8,6 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 
 const repoRoot = path.join(__dirname, '..');
@@ -28,8 +27,8 @@ describe('the transitional string-root exports are retired (#6898)', () => {
     assert.equal(typeof projectContext.requireProjectContext, 'function');
   });
 
-  test('the root-input source module is gone', () => {
-    assert.equal(fs.existsSync(path.join(repoRoot, 'src', 'root-input.cts')), false);
+  test('the transitional root-input module is not loadable', () => {
+    assert.throws(() => require(path.join(libDir, 'root-input.cjs')), (e) => e.code === 'MODULE_NOT_FOUND');
   });
 
   test('planning-workspace keeps the pure directory forms the directory-per-call callers use', () => {

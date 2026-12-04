@@ -1407,8 +1407,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routeEval({ args, cwd, raw, error }) {
-    routeEvalCommand({ evalMod, args, cwd, raw, error });
+  function routeEval({ args, raw, error, ctx }) {
+    routeEvalCommand({ evalMod, args, cwd: ctx.projectRoot, raw, error });
   }
 
   function routeVerification({ args, cwd, raw, error, ctx }) {
@@ -5866,7 +5866,7 @@ const SKIP_ROOT_RESOLUTION = new Set([
   'restore-custom-files',
   'worktree', 'prompt-budget',
   // #6043: project-context prints the resolved ProjectContext itself, so it
-  // needs no remapped cwd; the dispatcher hands every router `ctx`.
+  // needs no cwd of its own; the dispatcher hands every router `ctx`.
   'project-context',
   // context-predicates is a pure repo-root CONTEXT.md read (like
   // prompt-budget); it never touches .planning/, so it needs no project
@@ -6081,15 +6081,13 @@ function main() {
   // #4906/#4465: `invokingCwd` stays the raw pre-resolution cwd — a command
   // whose own git operation must run against the INVOKING worktree's HEAD
   // (routeSelectRevertCommits) needs a path inside that worktree, never a
-  // remapped root (tests/undo-commit-selection-4465.test.cjs).
-  const preWorktreeRemapCwd = cwd;
+  // project root (tests/undo-commit-selection-4465.test.cjs).
+  const invokingDir = cwd;
   const ctx = resolveProjectContext(cwd, { explicit: projectDirExplicit ? cwd : null });
   warnIfGitTimedOut(ctx);
   // #4894/#6820: verification takes `ctx` itself (`ctx.provenance.source` is
   // `explicit` under `--project-dir`), so there is no module global to set or leak.
   warnOnCliSkew(ctx);
-  // SKIP_ROOT_RESOLUTION commands and workstream resolution keep the value the
-  // retired resolveMainWorktreeCwd produced (Phase 2 migrates them to named fields).
 
   // Optional workstream override for parallel milestone work.
   // Priority: --ws flag > GSD_WORKSTREAM env var > session/shared pointer > null.
@@ -6240,7 +6238,7 @@ function main() {
   // payloads (io.cjs output() writes these for JSON > 50KB) are not
   // themselves JSON text, so resolving late would make every large result a
   // false "output was not JSON" (negative space N8).
-  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, preWorktreeRemapCwd, ctx);
+  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx);
 
   if (pickField) {
     return afterMaybe(captureTranslatingVerificationStatus(runIt), (captured) => {
