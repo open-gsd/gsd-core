@@ -2,8 +2,8 @@
 
 /**
  * #5482: `milestone complete --confirm` re-checks every blocking `ship:pre` predicate gate against each milestone
- * phase directory and refuses; the fixture capability is an ACTIVE overlay cap under a clean HOME/XDG. Most cases
- * spawn the CLI (G19b injects the shell seam in-process), so they live apart from the in-process suite tests/milestone-archive.test.cjs.
+ * phase directory and refuses; the fixture capability is an ACTIVE overlay cap under a clean HOME/XDG. Every case
+ * spawns the CLI, so they live apart from the in-process suites tests/milestone-archive.test.cjs and tests/ship-gate-in-process.test.cjs.
  */
 
 const { describe, test, before, beforeEach, after } = require('node:test');
@@ -12,16 +12,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup, runGsdTools, TOOLS_PATH } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
+const { GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { openWorkYamlFields } = require('../scripts/static-checks/text-contracts/lib/audit-milestone-open-work-step.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
-const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { isolatedEnv, withHome } = require('./helpers/isolated-env.cjs');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
-const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and on stderr (#5482)', () => {
@@ -78,11 +75,7 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
   });
 
   test('a capability that failed to load refuses the close', () => {
-    writeGateCap(project.home, { command: 'exit 3' });
-    const manifest = path.join(project.home, '.gsd', 'capabilities', 'open-work', 'capability.json');
-    const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
-    cap.engines = { gsd: '>=999.0.0' };
-    fs.writeFileSync(manifest, JSON.stringify(cap));
+    writeGateCap(project.home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
     assert.equal(warningCount(), 0);
     const r = completeRaw();
     assert.notEqual(r.exitCode, 0);
@@ -97,8 +90,6 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
   });
 });
 
-/** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
-const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
 const EXIT3 = { kind: 'command-exit-zero', exitCode: 3, signal: null };
 
 const SHELL_ROOT_NAME = 'r$(touch pwned)';
@@ -350,11 +341,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G16c a capability that failed to load refuses the close, so would_refuse [] is not read as clean', () => {
-    writeGateCap(home, { command: 'exit 3' });
-    const manifest = path.join(home, '.gsd', 'capabilities', 'open-work', 'capability.json');
-    const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
-    cap.engines = { gsd: '>=999.0.0' };
-    fs.writeFileSync(manifest, JSON.stringify(cap));
+    writeGateCap(home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
     const { blocked, warnings } = gateResult();
     assert.deepEqual(warnings, []);
     assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: 'capability_load_failed' }]);
@@ -409,44 +396,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   test('G19f a refused close for a capability that failed to load prints exactly one --json-errors line', () => {
-    writeGateCap(home, { command: 'exit 3' });
-    const manifest = path.join(home, '.gsd', 'capabilities', 'open-work', 'capability.json');
-    const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
-    cap.engines = { gsd: '>=999.0.0' };
-    fs.writeFileSync(manifest, JSON.stringify(cap));
+    writeGateCap(home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
     const r = complete();
     assert.deepEqual(refusal(r).blocked.map((b) => b.reason), [SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED]);
     parseJson(r.error.trim(), r.error);
-  });
-
-  // In-process through the injected clock (the first read sets the deadline, the later ones read `elapsed`): limit-1, limit and limit+1 of the aggregate budget.
-  test('G19d a gate that starts after the aggregate budget is spent is unevaluable and refuses under onError halt', (t) => {
-    withHome(t, home);
-    writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0' }, onError: 'halt' });
-    const phasesDir = path.join(tmpDir, '.planning', 'phases');
-    const reasonsAt = (elapsed) => {
-      let reads = 0;
-      const clock = () => (reads++ === 0 ? 0 : elapsed);
-      return findBlockingShipGates(stubProjectContext(tmpDir), phasesDir, ['01-foundation'], SCOPE.COMPLETE, 'v1.0', clock).blocked.map((b) => b.reason);
-    };
-    assert.deepEqual(
-      [SHIP_GATE_RUN_BUDGET_MS - 1, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_RUN_BUDGET_MS + 1].map(reasonsAt),
-      [[], [], ['unevaluable']],
-    );
-  });
-
-  test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks (in-process, injected seam)', () => {
-    // In-process fault injection through the `deps` parameter (CONTRIBUTING.md): the stub is the bounded shell seam.
-    const timedOut = { exitCode: null, stdout: '', stderr: '', signal: 'SIGTERM', timedOut: true };
-    const seen = [];
-    const deps = { ...buildPredicateDeps(), runBoundedShell: (opts) => { seen.push(opts.timeoutMs); return timedOut; } };
-    const result = evaluateCheckPredicate({
-      projectDir: tmpDir,
-      args: ['--predicate', JSON.stringify({ kind: 'command-exit-zero', command: 'exit 0', timeout: PREDICATE_TIMEOUT_FIXTURE_SECONDS }), '--phase-dir', phaseDir('01-foundation'), '--phase-number', '01'],
-    }, deps);
-    assert.deepEqual(seen, [PREDICATE_TIMEOUT_FIXTURE_SECONDS * 1000], 'the predicate timeout (seconds) reaches the shell seam in milliseconds');
-    assert.equal(result.block, true);
-    assert.equal(result.payload.details.timedOut, true);
   });
 
   test('G21 a decimal phase dir yields the token init hands ship.md', () => {

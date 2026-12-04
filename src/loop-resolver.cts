@@ -515,7 +515,7 @@ interface ResolvedActiveHooks {
  *
  * Throws on an invalid `point` (mirrors `resolveLoopHooks`); callers convert to their own error
  * channel. Emits the same loud stderr load-failure warnings `cmdLoopRenderHooks` always has,
- * regardless of caller — a skipped gate must never be silently invisible.
+ * unless the caller passes `quiet: true` — a skipped gate must never be silently invisible.
  */
 function resolveActiveHooksForPoint(
   cwd: string,
@@ -608,7 +608,7 @@ function resolveActiveHooksForPoint(
       );
     }
   }
-  // Emit loudly to stderr in EVERY output mode (including --active-cap), so a
+  // Emit loudly to stderr in every output mode (including --active-cap) unless `quiet`, so a
   // skipped gate is never silently invisible to the operator/agent.
   // `quiet`: a caller that reports each load failure itself (milestone complete refuses the close) keeps stderr free for its one JSON line.
   if (options['quiet'] !== true) {
