@@ -657,7 +657,8 @@ describe('git.commit_timeout_ms doc parity (#5231)', () => {
     assert.ok(rows.length > 0, 'no table row documents the key');
     for (const cells of rows) {
       assert.ok(cells.includes(`\`${COMMIT_TIMEOUT_DEFAULT_MS}\``), `default cell must be ${COMMIT_TIMEOUT_DEFAULT_MS}: ${cells.join(' | ')}`);
-      assert.ok(new RegExp(`1[\\u2013-]${COMMIT_TIMEOUT_MAX_MS}`).test(cells.join(' | ')), `range must read 1 to ${COMMIT_TIMEOUT_MAX_MS}: ${cells.join(' | ')}`);
+      const row = cells.join(' | ');
+      assert.ok(row.includes(`1–${COMMIT_TIMEOUT_MAX_MS}`) || row.includes(`1-${COMMIT_TIMEOUT_MAX_MS}`), `range must read 1 to ${COMMIT_TIMEOUT_MAX_MS}: ${cells.join(' | ')}`);
     }
   });
 
