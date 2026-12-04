@@ -437,7 +437,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   const laneDirs = (sb) => fs.readdirSync(sb.tmp).filter((n) => n.startsWith('gsd-review-lanes-'));
   const states = (sb) => fs.readdirSync(sb.tmp).filter((n) => n.startsWith('gsd-review-lane-evidence-'));
   // The shipped read snippet of the re-review loop, ending on its exact last line.
-  const READ_END = '[ -n "$B" ] && EXTERNAL_EVIDENCE_BLOCK="$B"$\'\\n\\n\'';
+  const READ_END = '[ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$\'\\n\\n\'';
   const readSnippet = () => lines(stepRegion(FIX, 'auto_iteration_loop'), '# #5019: re-surface', READ_END);
   // What the read snippet leaves in EXTERNAL_EVIDENCE_BLOCK for a block the typed reader returns.
   const shellBlock = (typed) => (typed === '' ? '' : `${typed}\n\n`);
