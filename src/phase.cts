@@ -2530,6 +2530,30 @@ function scanExistingDecimalPhaseNumbers(phasesDir: string, rawContent: string, 
   return decimalSet;
 }
 
+function scanBracketRoadmapEntryTokens(
+  roadmapContent: string,
+  addToken: (bracketId: string | undefined, token: string) => void,
+): void {
+  const intro = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, 'bracket', true);
+  const entryPattern = new RegExp(
+    `^${intro}(${PHASE_NUMBER_TOKEN_SOURCE})${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:`,
+    'i',
+  );
+  // Unlike the milestone membership scanner, headings here retain sentinel IDs.
+  for (const heading of tokenizeHeadings(roadmapContent)) {
+    if (heading.level < 2 || heading.level > 4) continue;
+    const match = entryPattern.exec(heading.text);
+    if (match) addToken(match[1], match[2]);
+  }
+  // Checklist-only entries reserve IDs too. Ignore fenced examples.
+  const fencedLines = fencedRoadmapLineNumbers(roadmapContent);
+  for (const [index, line] of roadmapContent.split('\n').entries()) {
+    if (fencedLines.has(index + 1)) continue;
+    const checklist = parsePhaseChecklistLine(line.replace(/\r$/, ''), 'bracket');
+    if (checklist) addToken(checklist.bracketId, checklist.phaseToken);
+  }
+}
+
 /** Reader-resolvable full tokens for custom-ID collision checks. */
 function scanExistingBracketPhaseTokens(
   phasesDir: string,
@@ -2550,22 +2574,7 @@ function scanExistingBracketPhaseTokens(
     if (!matchPhaseDirs([dir], token, 'bracket', context).matches.includes(dir)) continue;
     addToken(bracketQualifiedKey(dir, 'bracket') ? `${context.project}.${context.milestone}` : undefined, token);
   }
-  const intro = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, 'bracket', true);
-  const entryPattern = new RegExp(
-    `^${intro}(${PHASE_NUMBER_TOKEN_SOURCE})${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:`,
-    'i',
-  );
-  for (const heading of tokenizeHeadings(roadmapContent)) {
-    if (heading.level < 2 || heading.level > 4) continue;
-    const match = entryPattern.exec(heading.text);
-    if (match) addToken(match[1], match[2]);
-  }
-  const fencedLines = fencedRoadmapLineNumbers(roadmapContent);
-  for (const [index, line] of roadmapContent.split('\n').entries()) {
-    if (fencedLines.has(index + 1)) continue;
-    const checklist = parsePhaseChecklistLine(line.replace(/\r$/, ''), 'bracket');
-    if (checklist) addToken(checklist.bracketId, checklist.phaseToken);
-  }
+  scanBracketRoadmapEntryTokens(roadmapContent, addToken);
   for (const row of collectTablePhaseRows(roadmapContent)) addToken(undefined, row.id);
   return tokens;
 }
@@ -2596,11 +2605,6 @@ function scanExistingBracketDecimalPhaseNumbers(
     if (id.subphase) decimalSet.add(Number(id.subphase));
   }
 
-  const intro = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, 'bracket', true);
-  const entryPattern = new RegExp(
-    `^${intro}(${PHASE_NUMBER_TOKEN_SOURCE})${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:`,
-    'i',
-  );
   const addRoadmapToken = (bracketId: string | undefined, token: string): void => {
     const [phase, subphase, extra] = token.split('.');
     if (extra || Number(phase) !== Number(base) || !/^\d+$/.test(subphase ?? '')) return;
@@ -2611,25 +2615,7 @@ function scanExistingBracketDecimalPhaseNumbers(
     decimalSet.add(Number(subphase));
   };
 
-  // tokenizeHeadings is the fence-aware reader surface and, unlike the
-  // milestone membership scanner, retains sentinel headings for this
-  // allocation-specific inventory.
-  for (const heading of tokenizeHeadings(roadmapContent)) {
-    if (heading.level < 2 || heading.level > 4) continue;
-    const match = entryPattern.exec(heading.text);
-    if (match) addRoadmapToken(match[1], match[2]);
-  }
-
-  // The manager accepts bracket checklist rows without requiring a detail
-  // heading. Match that same phase-intro grammar here so ROADMAP-only children
-  // still reserve their number. Fenced examples are documentation, not live
-  // inventory.
-  const fencedLines = fencedRoadmapLineNumbers(roadmapContent);
-  for (const [index, line] of roadmapContent.split('\n').entries()) {
-    if (fencedLines.has(index + 1)) continue;
-    const checklist = parsePhaseChecklistLine(line.replace(/\r$/, ''), 'bracket');
-    if (checklist) addRoadmapToken(checklist.bracketId, checklist.phaseToken);
-  }
+  scanBracketRoadmapEntryTokens(roadmapContent, addRoadmapToken);
   return decimalSet;
 }
 
