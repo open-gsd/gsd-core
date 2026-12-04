@@ -69,20 +69,25 @@ export function readSeal(phaseDir: string): Evidence<SealPlans> {
 /**
  * Merge `evidence` into the phase's seal via temp file + rename, refusing an existing non-regular target (a symlink would redirect the write).
  * The read of the prior seal and the write run under one lock, so two overlapping `--record` runs (two worktrees, a re-run) do not drop each other's plan entries.
- * An `unreadable` prior seal throws: no earlier plan's credit is dropped.
+ * An `unreadable` prior seal is returned, not merged over: no earlier plan's credit is dropped. A held lock, an unexaminable or
+ * non-regular target and a failed write are `unreadable` too (ADR-3473: a user-document defect never throws).
  */
-export function writeSeal(phaseDir: string, evidence: Record<string, SealEntry>): void {
+export function writeSeal(phaseDir: string, evidence: Record<string, SealEntry>): Evidence<void> {
   const file = path.join(phaseDir, SEAL_FILE);
   const lock = acquireLock(`${file}.lock`, { waitForFresh: true });
-  if (!lock) throw new Error(`${SEAL_FILE} is locked by another run`);
+  if (!lock) return evidenceUnreadable(`${SEAL_FILE} is locked by another run`, SEAL_FILE);
   try {
     const prior = readSeal(phaseDir);
-    if (prior.kind === 'unreadable') throw new Error(`${SEAL_FILE} cannot be read: ${prior.reason}`);
-    const content = `${JSON.stringify({ plans: { ...(prior.kind === 'found' ? prior.value : {}), ...evidence } }, null, 2)}\n`;
+    if (prior.kind === 'unreadable') return evidenceUnreadable(`${SEAL_FILE} cannot be read: ${prior.reason}`, SEAL_FILE);
     const st = lstatEvidence(file);
-    if (st.kind === 'unreadable') throw new Error(`${SEAL_FILE} cannot be examined: ${st.reason}`);
-    if (st.kind === 'found' && !st.value.isFile()) throw new Error(`${SEAL_FILE} exists and is not a regular file`);
-    platformWriteSync(file, content, { atomic: true });
+    if (st.kind === 'unreadable') return evidenceUnreadable(`${SEAL_FILE} cannot be examined: ${st.reason}`, SEAL_FILE);
+    if (st.kind === 'found' && !st.value.isFile()) return evidenceUnreadable(`${SEAL_FILE} exists and is not a regular file`, SEAL_FILE);
+    platformWriteSync(file, `${JSON.stringify({ plans: { ...(prior.kind === 'found' ? prior.value : {}), ...evidence } }, null, 2)}\n`, { atomic: true });
+    return evidenceFound(undefined);
+  } catch (err) {
+    // An absent-looking code (ENOENT) on a write is no "absent seal": the write failed.
+    const failed = evidenceFromError<void>(err, SEAL_FILE);
+    return failed.kind === 'unreadable' ? failed : evidenceUnreadable(String(err), SEAL_FILE);
   } finally {
     releaseLock(lock);
   }

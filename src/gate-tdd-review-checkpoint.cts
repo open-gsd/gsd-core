@@ -31,7 +31,7 @@ import { specFor } from './cli-surface.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir, resolveContainedPath } from './gate-phase-context.cjs';
-import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceFromError, evidenceNone } from './gate-evidence.cjs';
+import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceNone } from './gate-evidence.cjs';
 import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, isFullSha, peeledObject } from './gate-evaluation-scope.cjs';
 import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, summaryCommitsAllUnreachable, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module (#5354)
@@ -137,17 +137,17 @@ const shasOfKind = (commits: readonly PlanCommit[], kind: string): string[] =>
   commits.filter((c) => c.kind === kind).map((c) => c.sha);
 
 /**
- * Whether some GREEN descends from some RED (#5275). Decided by ancestry only — never log position or
- * commit date — so a history merged from worktree branches is judged by what each commit descends from.
- * `true` as soon as one pair is in order; `null` when git could not answer for a pair and none was
- * in order (an environment fault is not a violation, so the caller keeps the credit); else `false`.
+ * The first RED and GREEN pair in which the GREEN descends from the RED (#5275). Decided by ancestry only — never log
+ * position or commit date — so a history merged from worktree branches is judged by what each commit descends from.
+ * The pair as soon as one is in order (`--record` seals exactly that pair); `null` when git could not answer for a pair and
+ * none was in order (an environment fault is not a violation, so the caller keeps the credit); else `false`.
  */
-function greenFollowsRed(projectDir: string, reds: readonly string[], greens: readonly string[]): boolean | null {
+function orderedPair(projectDir: string, reds: readonly string[], greens: readonly string[]): LiveEvidence | null | false {
   let unanswered = false;
   for (const red of reds) {
     for (const green of greens) {
       const redIsAncestor = commitIsAncestor(projectDir, red, green);
-      if (redIsAncestor === true) return true;
+      if (redIsAncestor === true) return { red, green };
       if (redIsAncestor === null) unanswered = true;
     }
   }
@@ -219,7 +219,7 @@ function planRow(
   // #5275: with a RED present, a GREEN counts only when it descends from a RED. Without one there is
   // nothing to order against and the plan is already missing RED, so a GREEN commit stays credited.
   const inOrder = (greens: readonly string[]): boolean =>
-    greens.length > 0 && (reds.length === 0 || greenFollowsRed(projectDir, reds, greens) !== false);
+    greens.length > 0 && (reds.length === 0 || orderedPair(projectDir, reds, greens) !== false);
 
   const ownGreens = greenShas(commits);
   const ownOk = inOrder(ownGreens);
@@ -232,6 +232,7 @@ function planRow(
     ? []
     : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(projectDir, id)) }));
   const greenFrom = dependentGreens.filter((d) => inOrder(d.greens)).map((d) => d.id);
+  // A sealed GREEN needs no `inOrder` check against a live RED: `sealCredit` already proved the sealed RED precedes the sealed GREEN, which precedes the tip.
   const green = ownOk || greenFrom.length > 0 || sealed !== undefined;
   const anyGreenCommit = ownGreens.length > 0 || dependentGreens.some((d) => d.greens.length > 0) || sealed !== undefined;
 
@@ -253,8 +254,10 @@ function planRow(
       : { status: 'FAIL', missing, ...(missing.length === 0 ? { reason: TDD_ROW_REASON.GREEN_BEFORE_RED } : {}) };
   // A credit the seal supplied is written back as the seal has it: a live `test(<plan>):` commit left by the squash is
   // reachable, and sealing it would make the next run read the plan as not squashed and drop the seal's GREEN.
-  const greenSha = ownOk ? ownGreens[0] : dependentGreens.find((d) => inOrder(d.greens))?.greens[0];
-  const sealEvidence = sealed ?? (isFullSha(reds[0]) && isFullSha(greenSha) ? { red: reds[0], green: greenSha } : undefined);
+  // It seals a RED and GREEN pair that git confirmed in order, so the seal never holds a pair `sealCredit` would refuse.
+  const sealGreens = ownOk ? ownGreens : (dependentGreens.find((d) => inOrder(d.greens))?.greens ?? []);
+  const pair = orderedPair(projectDir, reds, sealGreens);
+  const sealEvidence = sealed ?? (pair && isFullSha(pair.red) && isFullSha(pair.green) ? pair : undefined);
 
   // Key order (status, missing, reason, greenFrom) is part of the payload contract.
   const head = { planId, red, green, refactor };
@@ -455,11 +458,9 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
     if (isGateUsageFailure(contained)) {
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: contained.failure.message }], { rows, violations, table });
     }
-    try {
-      writeSeal(contained, evidence);
-    } catch (err) {
-      const e = evidenceFromError(err, SEAL_FILE);
-      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: e.kind === 'unreadable' ? e.reason : String(err) }], { rows, violations, table });
+    const written = writeSeal(contained, evidence);
+    if (written.kind === 'unreadable') {
+      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: written.reason }], { rows, violations, table });
     }
   }
 
