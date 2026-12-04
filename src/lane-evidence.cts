@@ -102,7 +102,8 @@ export function readLaneEvidence(reviewPath: string, tmpDir: string = defaultTmp
     try { const t = new Date(now()); fs.utimesSync(file, t, t); } catch { /* ignored */ }
     return s.block;
   }
-  process.stderr.write(`Warning: lane evidence ${file} rejected (idle for 6h, not an --auto state, not a regular file we own, malformed, or lane dir missing, a symlink or foreign); re-reviewing without it.\n`);
+  process.stderr.write(`Warning: lane evidence ${file} rejected (idle for 6h, not an --auto state, not a regular file we own, ` +
+    `malformed, lane dir missing, or a symlink or foreign); re-reviewing without it.\n`);
   return '';
 }
 

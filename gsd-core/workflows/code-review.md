@@ -707,7 +707,7 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # #4209 R5: a run-scoped temp dir (review.md's `${TMPDIR:-/tmp}/gsd-review-*` convention),
   # not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
-  # second dispatch must not overwrite them. commit_review removes it; a reviewer failure does
+  # second dispatch must not overwrite them. commit_review removes it; a reviewer failure removes it
   # only via persisted state (none: it stays).
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
