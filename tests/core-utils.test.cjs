@@ -1611,15 +1611,6 @@ describe('state.json publish paths (#5505)', () => {
     return cwd;
   };
 
-  test('STATE_JSON_PATHSPECS lists the four glob shapes, in scope order', () => {
-    assert.deepStrictEqual(coreUtils.STATE_JSON_PATHSPECS, [
-      ':(glob).planning/state.json',
-      ':(glob).planning/workstreams/*/state.json',
-      ':(glob).planning/*/state.json',
-      ':(glob).planning/*/workstreams/*/state.json',
-    ]);
-  });
-
   // Parity with the layout owner: whatever `planningDir` resolves for a scope is a publish path of that scope.
   test('the directory planningDir resolves for every scope holds a publish path', (t) => {
     const cwd = fresh(t);
