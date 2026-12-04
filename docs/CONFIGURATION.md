@@ -1278,7 +1278,7 @@ Every prompt-fed reviewer lane has a prompt cap. Each lane resolves its cap in t
 
 When the review prompt is larger than the cap, **the lane does not run.** It reports the reason `prompt_exceeds_context` and writes a stub that starts `<slug> review did not run: prompt exceeds this lane's context cap`. The stub names the estimated size, the cap, where the cap came from, and the key to change. REVIEWS.md lists the lane under `refused_reviewers` in its frontmatter. If every selected lane is refused, no REVIEWS.md is written. The prompt is never trimmed. A trimmed prompt produced a review that read exactly like a clean pass on material the model never saw, so a refusal you can act on is the safer failure.
 
-Prompt size is an estimate with 35% headroom (see [Why the lane budget is an estimate](explanation/cross-ai-review-decisions.md#why-the-lane-budget-is-an-estimate)). The declared windows are the smallest that each CLI's default model can resolve to. If your plan or pinned model has a larger window, raise `review.context_window_tokens.<slug>`. To see each lane's resolved cap and its source, run `gsd-tools review-lane plan --selected <slug> --json` and read `promptBudget` and `promptCapSource`. To act on a refused lane, see [Fix a reviewer lane that refused an oversized prompt](how-to/fix-a-refused-reviewer-lane.md).
+Prompt size is an estimate with 35% headroom (see [Why the lane budget is an estimate](explanation/cross-ai-review-decisions.md#why-the-lane-budget-is-an-estimate)). The declared windows are the smallest that each CLI's default model can resolve to. If your plan or pinned model has a larger window, raise `review.context_window_tokens.<slug>`. To see each lane's resolved cap and its source, run `gsd-tools review-lane plan --selected <slug>` (it prints a JSON array, one row per lane) and read `promptBudget` and `promptCapSource`. To act on a refused lane, see [Fix a reviewer lane that refused an oversized prompt](how-to/fix-a-refused-reviewer-lane.md).
 
 ### Example
 
@@ -1989,7 +1989,7 @@ On the Claude runtime, tier resolution stays on Claude Code's adaptive tier alia
 4. Claude-native default — `model_profile` tier as alias (current default).
 5. `inherit` — propagates literal `inherit` for `Task(model="inherit")` semantics.
 
-**Backwards compatibility.** Setups without `runtime` set see zero behavior change — every existing config continues to work identically. Codex installs that auto-set `resolve_model_ids: "omit"` continue to omit the model field unless the user opts in by setting `runtime: "codex"`.
+**Backwards compatibility.** A recognized Codex identity from the environment, project config or install marker resolves through the Codex tier map. An explicit project `resolve_model_ids: "omit"` keeps its existing precedence: a populated non-Claude tier entry can resolve before the omit gate; paths without such an entry follow step 3: the profile tier alias on Claude Code, an empty model elsewhere.
 
 **Unknown runtimes.** If `runtime` is set to a value with no built-in tier map and no `model_profile_overrides[<runtime>]`, GSD falls back to the Claude-alias safe default rather than emit a model ID the runtime cannot accept. To support a new runtime, populate `model_profile_overrides.<runtime>.{opus,sonnet,haiku}` with valid IDs.
 
@@ -2128,7 +2128,9 @@ Save settings as global defaults for future projects:
 
 Every reader and writer of this store resolves its root the same way: `GSD_HOME` when it is set and non-blank, otherwise your home directory. That covers the config loader, the install-time model / tools / effort resolvers, the installer's non-Claude defaults writer, the isolation hooks' runtime fallback, capability staging, and the `/gsd-settings` and `/gsd-new-project` workflows (#5017).
 
-When `/gsd-new-project` creates a new `config.json`, it reads global defaults and merges them as the starting configuration. Per-project settings always override globals.
+When `/gsd-new-project`, `config-ensure-section`, or `config-set-model-profile` creates a new `config.json`, it reads global defaults and merges them as the starting configuration. Per-project settings always override globals. Project creation excludes the shared `runtime` key. A shared `resolve_model_ids: "omit"` is excluded only when the runtime creating the project has native model aliases (currently Claude Code). Every other runtime keeps the shared omit, preserving its existing resolution for unknown agents and the `inherit` profile as well as known agents. Boolean `true`/`false` defaults and any explicit new-project choice, including `"omit"`, are preserved.
+
+Existing project configs are left unchanged, including a `resolve_model_ids: "omit"` that an older version copied from shared defaults. GSD cannot tell a copied value from an intentional one and honors it as explicit project intent. On Claude Code that omit still yields each known agent's tier alias (#3703), but custom agents resolve to an empty model and `model_profile_overrides.claude` pins and `dynamic_routing` tier models are skipped. To restore them, remove the key or set it to `false` in the project config.
 
 ### What a global file can and cannot set at runtime
 

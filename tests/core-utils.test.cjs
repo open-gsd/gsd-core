@@ -49,6 +49,7 @@ const activeWorkstreamStore = require('../gsd-core/bin/lib/active-workstream-sto
 const gsd2Import = require('../gsd-core/bin/lib/gsd2-import.cjs');
 const commandsMod = require('../gsd-core/bin/lib/commands.cjs');
 const initMod = require('../gsd-core/bin/lib/init.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // #3883/Stryker shard budget (scripts/mutation-matrix.cjs `core-utils` entry,
 // `tests/state-contract.test.cjs`'s header documents the same mechanism):
@@ -1123,7 +1124,7 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
             `# Roadmap\n\n### Phase 1: ${text}\n**Goal:** test\n**Plans:** TBD\n`,
           );
           const json = withHermeticInProcessEnv(tmpDir, () => {
-            const captured = captureFd1Sync(() => initMod.cmdInitExecutePhase(tmpDir, '1', false));
+            const captured = captureFd1Sync(() => initMod.cmdInitExecutePhase(stubProjectContext(tmpDir), '1', false));
             return JSON.parse(captured);
           });
           return phaseSlugField(json);
@@ -1144,7 +1145,7 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
             `# Roadmap\n\n### Phase 1: ${text}\n**Goal:** test\n**Plans:** TBD\n`,
           );
           const json = withHermeticInProcessEnv(tmpDir, () => {
-            const captured = captureFd1Sync(() => initMod.cmdInitPhaseOp(tmpDir, '1', false));
+            const captured = captureFd1Sync(() => initMod.cmdInitPhaseOp(stubProjectContext(tmpDir), '1', false));
             return JSON.parse(captured);
           });
           return phaseSlugField(json);
@@ -1167,7 +1168,7 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
             `# Roadmap\n\n<details>\n<summary>Shipped v1.0</summary>\n\n### Phase 1: Old\n**Goal:** old\n</details>\n\n## Current\n\n### Phase 1: ${text}\n**Goal:** test\n**Plans:** TBD\n`,
           );
           const json = withHermeticInProcessEnv(tmpDir, () => {
-            const captured = captureFd1Sync(() => initMod.cmdInitPhaseOp(tmpDir, '1', false));
+            const captured = captureFd1Sync(() => initMod.cmdInitPhaseOp(stubProjectContext(tmpDir), '1', false));
             return JSON.parse(captured);
           });
           return phaseSlugField(json);
@@ -1188,7 +1189,7 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
             `# Roadmap\n\n### Phase 1: ${text}\n**Goal:** test\n**Plans:** TBD\n`,
           );
           const json = withHermeticInProcessEnv(tmpDir, () => {
-            const captured = captureFd1Sync(() => initMod.cmdInitProgress(tmpDir, false));
+            const captured = captureFd1Sync(() => initMod.cmdInitProgress(stubProjectContext(tmpDir), false));
             return JSON.parse(captured);
           });
           return json.phases[0].name;
@@ -1252,7 +1253,7 @@ describe('#3883 one-impl-per-rule: slug re-implementation divergence', () => {
         try {
           const phaseDir = path.join(tmpDir, '.planning', 'phases', `01-${text}`);
           fs.mkdirSync(phaseDir, { recursive: true });
-          const result = phaseLocator.findPhaseInternal(tmpDir, '1');
+          const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1');
           return result ? result.phase_slug : undefined;
         } finally {
           cleanup(tmpDir);

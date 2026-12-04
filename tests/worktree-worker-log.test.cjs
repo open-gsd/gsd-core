@@ -28,6 +28,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -65,9 +66,10 @@ describe('#4624 worktree worker lifecycle records', () => {
     // leaking into the runner's own exit status.
     const prior = process.exitCode;
     process.exitCode = 0;
-    if (cmd === 'record') cmdWorktreeWorkerRecord(dir, args, scoped);
-    else if (cmd === 'status') cmdWorktreeWorkerStatus(dir, args, scoped);
-    else if (cmd === 'complete') cmdWorktreeWorkerComplete(dir, args, scoped);
+    const ctx = stubProjectContext(dir);
+    if (cmd === 'record') cmdWorktreeWorkerRecord(ctx, args, scoped);
+    else if (cmd === 'status') cmdWorktreeWorkerStatus(ctx, args, scoped);
+    else if (cmd === 'complete') cmdWorktreeWorkerComplete(ctx, args, scoped);
     exitCode = process.exitCode || 0;
     process.exitCode = prior;
     return { exitCode, stdout, stderr };

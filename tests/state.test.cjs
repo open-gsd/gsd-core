@@ -75,6 +75,8 @@ function pipeTableCell(section, label) {
 // Phase 12 (#3310, ADR-3180 §8.4 rule 3): `cmdStateValidate`'s `warnings` are
 // now `Diagnostic[]` (S0NN codes), not bare strings, and `drift` is gone.
 const { SEVERITY } = require('../gsd-core/bin/lib/health-diagnostic-types.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 // #3468 matrix B8: distinguishes a controlled, structured CLI failure (an
 // `error()` call, which always emits plain text even under --json-errors —
 // see `#2979` in tests/cli-exit.test.cjs) from an uncaught internal crash
@@ -7498,7 +7500,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const raw = captureStdout(() => stateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     assert.strictEqual(output.valid, false, 'an unreadable directory must not validate cleanly');
     const s004 = findWarning(output, 'S004');
@@ -7521,7 +7523,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const output = JSON.parse(captureStdout(() => stateLib.cmdStateValidate(tmpDir, false)));
+    const output = JSON.parse(captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false)));
     assert.strictEqual(output.valid, false, 'an unreadable selected phase must not validate cleanly');
     const s004 = findWarning(output, 'S004');
     assert.ok(s004, 'S004 must fire when the selected phase directory itself is unreadable');
@@ -7559,7 +7561,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     t.after(() => mock.restoreAll());
 
-    const raw = captureStdout(() => stateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => stateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     // Per-file swallow (#2245 audit) is unchanged: the other verification
     // file is still consulted, so its S006 diagnostic still fires, and the
@@ -7713,7 +7715,7 @@ describe('#3187 state validate — scope field (matrix section B)', () => {
     });
     const freshStateLib = require(stateCjsPath);
 
-    const raw = captureStdout(() => freshStateLib.cmdStateValidate(tmpDir, false));
+    const raw = captureStdout(() => freshStateLib.cmdStateValidate(stubProjectContext(tmpDir), false));
     const output = JSON.parse(raw);
     assert.strictEqual(output.valid, true, 'a frontmatter-parse failure must not crash or fabricate a warning');
     assert.strictEqual(output.scope, SCOPE.UNREADABLE, 'a thrown extractFrontmatter must degrade scope, exactly like B6\'s phases-dir failure');
@@ -7883,7 +7885,7 @@ describe('#3187 chain-owner identity — every consumer agrees with stateFieldVa
     const ownerPhase = stateDocument.stateFieldValue(fm, body, 'current_phase', 'Current Phase').value;
     assert.strictEqual(ownerPhase, '4');
 
-    const inv = workstreamInventory.inspectWorkstream(tmpDir, 'ws-c5');
+    const inv = workstreamInventory.inspectWorkstream(resolveProjectContext(tmpDir), 'ws-c5');
     assert.ok(inv, 'inspectWorkstream should find the seeded workstream');
     assert.strictEqual(inv.current_phase, ownerPhase);
   });
@@ -8265,7 +8267,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       const transformed = original.replace('Status: Executing', 'Status: Verifying');
       const statePath = path.join(tmp, 'STATE.md');
       const divergedFields = [];
-      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, { resync: false, divergedFields });
+      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), { resync: false, divergedFields });
       const fm = frontmatterLib.extractFrontmatter(out);
       assert.strictEqual(fm.current_phase, '5', 'current_phase must be restored by the executor, not lost');
       assert.strictEqual(fm.current_phase_name, 'Curated Name', 'current_phase_name must be restored by the executor, not lost');
@@ -8285,7 +8287,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       const tmp = createTempDir('gsd-3471-a2-');
       const statePath = path.join(tmp, 'STATE.md');
       const divergedFields = [];
-      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, { resync: false, divergedFields });
+      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), { resync: false, divergedFields });
       cleanup(tmp);
       return { fm: frontmatterLib.extractFrontmatter(out), divergedFields };
     }
@@ -8355,7 +8357,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       const statePath = path.join(tmp, 'STATE.md');
       const divergedFields = [];
       assert.doesNotThrow(() => {
-        const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, { resync: false, divergedFields });
+        const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), { resync: false, divergedFields });
         const fm = frontmatterLib.extractFrontmatter(out);
         assert.strictEqual(fm.current_phase, undefined);
         assert.strictEqual(fm.current_phase_name, undefined);
@@ -8385,7 +8387,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       ].join('\n');
       const transformed = original.replace('Total Phases: 3', 'Total Phases: 10');
       const statePath = path.join(tmp, 'STATE.md');
-      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, { resync: false, deriveProgressKeys: true });
+      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), { resync: false, deriveProgressKeys: true });
       const fm = frontmatterLib.extractFrontmatter(out);
       // #3471 review: extractFrontmatter's mini-YAML parser returns nested
       // `progress.*` scalars as raw strings — see `numericProgress` above
@@ -8412,7 +8414,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       const statePath = path.join(tmp, 'STATE.md');
       fs.writeFileSync(statePath, original);
       const divergedFields = [];
-      const written = stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, { resync: false, divergedFields });
+      const written = stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), { resync: false, divergedFields });
       fs.writeFileSync(statePath, written);
 
       // Consumer-level: read the real file back, never compare the owner's
@@ -8443,7 +8445,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       fs.writeFileSync(statePath, original);
       const divergedFields = [];
       // No transform this write — delta unchanged (transformedContent === originalContent).
-      const written = stateLib.syncAndPreserveStateMd(original, original, statePath, tmp, { resync: false, divergedFields });
+      const written = stateLib.syncAndPreserveStateMd(original, original, statePath, stubProjectContext(tmp), { resync: false, divergedFields });
       fs.writeFileSync(statePath, written);
 
       const onDisk = fs.readFileSync(statePath, 'utf8');
@@ -8464,7 +8466,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       ].join('\n');
       const transformed = original.replace('Executing', 'Verifying');
       const statePath = path.join(tmp, 'STATE.md');
-      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, { resync: false });
+      const out = stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), { resync: false });
       const fm = frontmatterLib.extractFrontmatter(out);
       assert.strictEqual(fm.custom_unknown_key, 'preserved-value', 'an unknown/custom frontmatter key must still carry forward — a different mechanism from the six deleted guards');
     });
@@ -8485,7 +8487,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
       cleanup(tmp);
 
       assert.throws(
-        () => stateLib.syncAndPreserveStateMd(original, transformed, statePath, tmp, false),
+        () => stateLib.syncAndPreserveStateMd(original, transformed, statePath, stubProjectContext(tmp), false),
         (err) => {
           assert.strictEqual(err.code, 'STATE_PRESERVATION_OPTIONS_INVALID');
           assert.strictEqual(err.receivedType, 'boolean');
@@ -8626,7 +8628,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
 
       stateLib.writeStateMd(statePath, original, stateTransitionMod.rebuildStateTransaction({
         snapshot: frontmatterLib.extractFrontmatter(original),
-      }), tmp);
+      }), stubProjectContext(tmp));
 
       const onDisk = fs.readFileSync(statePath, 'utf8');
       const fm = frontmatterLib.extractFrontmatter(onDisk);
@@ -8661,7 +8663,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
 
       stateLib.writeStateMd(statePath, original, stateTransitionMod.rebuildStateTransaction({
         snapshot: frontmatterLib.extractFrontmatter(original),
-      }), tmp);
+      }), stubProjectContext(tmp));
 
       const expected = [
         '---', 'gsd_state_version: "1.0"', 'status: unknown', 'last_updated: "2023-11-14T22:13:20.000Z"',
@@ -8699,7 +8701,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
 
       stateLib.writeStateMd(statePath, regenerated, stateTransitionMod.rebuildStateTransaction({
         snapshot: frontmatterLib.extractFrontmatter(oldCurated),
-      }), tmp);
+      }), stubProjectContext(tmp));
 
       const onDisk = fs.readFileSync(statePath, 'utf8');
       const fm = frontmatterLib.extractFrontmatter(onDisk);
@@ -9014,7 +9016,7 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
             // Write-side: syncAndPreserveStateMd with an UNCHANGED delta
             // (transformedContent === originalContent) — the same regime
             // cmdStateJson's synthetic {pre,post} delta represents.
-            const written = stateLib.syncAndPreserveStateMd(content, content, statePath, tmp, { resync: false });
+            const written = stateLib.syncAndPreserveStateMd(content, content, statePath, stubProjectContext(tmp), { resync: false });
             const writeFm = frontmatterLib.extractFrontmatter(written);
             const writeVal = writeFm[field] !== undefined && writeFm[field] !== null ? String(writeFm[field]) : null;
 
@@ -13703,7 +13705,7 @@ describe('bug #3489: state complete-phase must be idempotent', () => {
     });
     const freshStateLib = require(stateCjsPath);
 
-    const raw = captureStdout(() => freshStateLib.cmdStateCompletePhase(tmpDir, false, '03'));
+    const raw = captureStdout(() => freshStateLib.cmdStateCompletePhase(stubProjectContext(tmpDir), false, '03'));
     const output = JSON.parse(raw);
     assert.match(
       output.error || '',
@@ -14956,14 +14958,14 @@ describe('ADR-3408 §8.3 Matrix A1/A2/A3 (property): the shared write-seam compo
           // syncAndPreserveStateMd, then the adapter's own write.
           const pathA = path.join(tmp, 'A.md');
           fs.writeFileSync(pathA, original);
-          const composed = stateLib.syncAndPreserveStateMd(original, transformed, pathA, tmp, { resync, authoritativeFm });
+          const composed = stateLib.syncAndPreserveStateMd(original, transformed, pathA, stubProjectContext(tmp), { resync, authoritativeFm });
           fs.writeFileSync(pathA, composed);
 
           // Path B: readModifyWriteStateMd's owner shape — same composition,
           // reached through the RMW wrapper every OTHER caller uses.
           const pathB = path.join(tmp, 'B.md');
           fs.writeFileSync(pathB, original);
-          stateLib.readModifyWriteStateMd(pathB, () => transformed, tmp, { resync, authoritativeFm });
+          stateLib.readModifyWriteStateMd(pathB, () => transformed, stubProjectContext(tmp), { resync, authoritativeFm });
 
           const bytesA = fs.readFileSync(pathA, 'utf8');
           const bytesB = fs.readFileSync(pathB, 'utf8');
@@ -16905,7 +16907,7 @@ describe('buildStateFrontmatter cache invalidation (#1967)', () => {
     const content1 = fs.readFileSync(statePath, 'utf-8');
     state.writeStateMd(statePath, content1, stateTransitionMod.rebuildStateTransaction({
       snapshot: frontmatterLib.extractFrontmatter(content1),
-    }), tmpDir);
+    }), stubProjectContext(tmpDir));
 
     // Create a NEW phase directory AFTER the first write
     // Without cache invalidation, the second write would still see only 1 phase
@@ -16922,7 +16924,7 @@ describe('buildStateFrontmatter cache invalidation (#1967)', () => {
     const content2 = fs.readFileSync(statePath, 'utf-8');
     state.writeStateMd(statePath, content2, stateTransitionMod.rebuildStateTransaction({
       snapshot: frontmatterLib.extractFrontmatter(content2),
-    }), tmpDir);
+    }), stubProjectContext(tmpDir));
 
     // Read back and parse frontmatter to verify it reflects 2 phases, not 1
     const result = fs.readFileSync(statePath, 'utf-8');
@@ -17059,7 +17061,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     }
     const dir = makeTempPlanning(MID_FLIGHT_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // Current Plan must not have been reset to 1
       const currentPlan = stateExtractField(after, 'Current Plan');
@@ -17078,7 +17080,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     if (!cmdStateBeginPhase) return;
     const dir = makeTempPlanning(MID_FLIGHT_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // The rich stopped_at narrative must be preserved
       const stoppedAt = stateExtractField(after, 'stopped_at');
@@ -17097,7 +17099,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     if (!cmdStateBeginPhase) return;
     const dir = makeTempPlanning(PRE_EXECUTE_STATE);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       // Normal path: Current Plan should become 1 (or stay 1)
       const currentPlan = stateExtractField(after, 'Current Plan');
@@ -17124,7 +17126,7 @@ describe('bug #3127: state.begin-phase idempotency guard', () => {
     process.env.GSD_TEST_MODE = '1';
     process.env.GSD_NOW_MS = String(PINNED_MS);
     try {
-      cmdStateBeginPhase(dir, '5', 'test-phase', 8, false);
+      cmdStateBeginPhase(stubProjectContext(dir), '5', 'test-phase', 8, false);
       const after = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
       const lastActivity = stateExtractField(after, 'Last activity');
       assert.ok(
@@ -18264,7 +18266,7 @@ describe('#3468 B7: the production caller wires every declared preserve-when-unc
       stateLib.readModifyWriteStateMd(
         statePath,
         (content) => `${content}\n<!-- #3468 B7 probe -->\n`,
-        tmpDir,
+        stubProjectContext(tmpDir),
       );
     });
     // Also exercise the resync:false (body-only) branch — a second,
@@ -18273,7 +18275,7 @@ describe('#3468 B7: the production caller wires every declared preserve-when-unc
       stateLib.readModifyWriteStateMd(
         statePath,
         (content) => `${content}\n<!-- #3468 B7 probe 2 -->\n`,
-        tmpDir,
+        stubProjectContext(tmpDir),
         { resync: false },
       );
     });
@@ -20234,7 +20236,7 @@ describe('ADR-3473 §8.6 matrix row 32: REGENERATE_STATE still factory-resets an
       '**Current phase:** (determining...)', '**Status:** Resuming', '',
     ].join('\n');
 
-    stateLib.writeStateMd(statePath, regenerated, tx, tmp);
+    stateLib.writeStateMd(statePath, regenerated, tx, stubProjectContext(tmp));
 
     const onDisk = fs.readFileSync(statePath, 'utf8');
     const fm = frontmatterLib.extractFrontmatter(onDisk);
@@ -21238,7 +21240,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21260,7 +21262,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       writeState(tmpDir, '# Project State\n\n## Current Position\n\nPhase: 1\n');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21284,7 +21286,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21339,7 +21341,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateUpdateProgress(tmpDir, false);
+        stateLib.cmdStateUpdateProgress(stubProjectContext(tmpDir), false);
       });
 
       const out = JSON.parse(stdout);
@@ -21360,7 +21362,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'timeout', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'timeout', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21377,7 +21379,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'nonexistent blocker', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'nonexistent blocker', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21393,7 +21395,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const statePath = writeState(tmpDir, '# Project State\n\n### Blockers\n\n- Database Connection Timeout\n');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateResolveBlocker(tmpDir, 'database connection timeout', false);
+        stateLib.cmdStateResolveBlocker(stubProjectContext(tmpDir), 'database connection timeout', false);
       });
 
       const out = JSON.parse(stdout);
@@ -21427,7 +21429,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       // ExitError (v1: message 'process exit <code>' — the message itself is
       // NOT on the exception; asserted via the CLI-level tests above).
       assert.throws(
-        () => stateLib.cmdStateRecordSession(tmpDir, {}, false),
+        () => stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), {}, false),
         (err) => err && err.name === 'ExitError' && err.code === 1,
         'empty options must be rejected before any read or write',
       );
@@ -21454,7 +21456,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const before = fs.readFileSync(statePath, 'utf-8');
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateRecordSession(tmpDir, { stopped_at: 'Phase 2 Plan 1 complete' }, false);
+        stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), { stopped_at: 'Phase 2 Plan 1 complete' }, false);
       });
 
       const out = JSON.parse(stdout);
@@ -21483,7 +21485,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       ].join('\n'));
 
       const { stdout, stderr } = captureCliIO(() => {
-        stateLib.cmdStateRecordSession(tmpDir, { stopped_at: 'Phase 3 Plan 1 complete' }, false);
+        stateLib.cmdStateRecordSession(stubProjectContext(tmpDir), { stopped_at: 'Phase 3 Plan 1 complete' }, false);
       });
 
       const out = JSON.parse(stdout);
@@ -23250,7 +23252,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
     afterEach(() => cleanup(tmpDir));
 
     test('an out-of-scope transform is refused before the write: ok=false, written=false, bytes unchanged', () => {
-      const result = applyStateWriteIntent(statePath, narrowStatus(), (c) => setStatus(c).replace(BLOCKERS_LINE, 'x'), tmpDir);
+      const result = applyStateWriteIntent(statePath, narrowStatus(), (c) => setStatus(c).replace(BLOCKERS_LINE, 'x'), stubProjectContext(tmpDir));
       assert.strictEqual(result.ok, false);
       assert.strictEqual(result.written, false);
       assert.ok(result.outOfScope.some((o) => o.region === 'section' && o.name === 'Blockers/Concerns'), JSON.stringify(result));
@@ -23263,7 +23265,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
         assertions: [{ field: 'Status', requirement: 'required', value: 'In progress' }],
         scope: 'narrow',
       });
-      const result = applyStateWriteIntent(statePath, intent, setStatus, tmpDir);
+      const result = applyStateWriteIntent(statePath, intent, setStatus, stubProjectContext(tmpDir));
       assert.strictEqual(result.ok, true, JSON.stringify(result));
       assert.strictEqual(result.written, true);
       assert.ok(result.updated.includes('Status'), JSON.stringify(result.updated));
@@ -23271,7 +23273,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
     });
 
     test('a no-op transform writes nothing and a required change-assertion reports as missed', () => {
-      const result = applyStateWriteIntent(statePath, narrowStatus(), (c) => c, tmpDir);
+      const result = applyStateWriteIntent(statePath, narrowStatus(), (c) => c, stubProjectContext(tmpDir));
       assert.strictEqual(result.written, false);
       assert.deepStrictEqual(result.missedRequired, ['Status']);
       assert.strictEqual(fs.readFileSync(statePath, 'utf-8'), PRE);
@@ -23293,7 +23295,7 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
       };
       let result;
       try {
-        result = applyStateWriteIntent(statePath, intent, setStatus, tmpDir);
+        result = applyStateWriteIntent(statePath, intent, setStatus, stubProjectContext(tmpDir));
       } finally {
         fs.readFileSync = realRead;
       }
@@ -23309,8 +23311,8 @@ describe('C2 (ADR-4629 §8.2/§8.3): StateWriteIntent verifying executor', () =>
 
     test('a rebuild intent is a construction error on this path (rebuild writers stay on writeStateMd)', () => {
       const rebuild = createStateWriteIntent(rebuildStateTransaction({ snapshot: {} }), {});
-      assert.throws(() => applyStateWriteIntent(statePath, rebuild, setStatus, tmpDir), { code: 'STATE_TRANSACTION_KIND_INVALID' });
-      assert.throws(() => applyStateWriteIntent(statePath, null, setStatus, tmpDir), { code: 'STATE_WRITE_INTENT_REQUIRED' });
+      assert.throws(() => applyStateWriteIntent(statePath, rebuild, setStatus, stubProjectContext(tmpDir)), { code: 'STATE_TRANSACTION_KIND_INVALID' });
+      assert.throws(() => applyStateWriteIntent(statePath, null, setStatus, stubProjectContext(tmpDir)), { code: 'STATE_WRITE_INTENT_REQUIRED' });
     });
   });
 });

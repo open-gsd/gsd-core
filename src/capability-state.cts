@@ -53,6 +53,7 @@ import ledgerMod = require('./capability-ledger.cjs');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import surfaceMod = require('./surface.cjs');
+import { contextForRoot } from './project-context.cjs';
 const { resolveSurface } = surfaceMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -666,7 +667,7 @@ function resolveCapabilityRuntimeState(
     config = configOverride;
   } else {
     try {
-      config = loadConfig(cwd);
+      config = loadConfig(contextForRoot(cwd));
     } catch {
       config = {};
     }

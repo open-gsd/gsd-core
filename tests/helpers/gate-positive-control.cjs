@@ -29,7 +29,9 @@ const { execFileSync } = require('node:child_process');
 const { createTempProject, createTempGitProject, cleanup } = require('../helpers.cjs');
 const { GIT_TIMEOUT_MS } = require('./timeouts.cjs');
 
-const RED_OUTCOMES = Object.freeze(['block', 'unreadable']);
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
+
+const RED_OUTCOMES =Object.freeze(['block', 'unreadable']);
 
 function isUsageFailure(result) {
   return result !== null && typeof result === 'object' && typeof result.failure === 'object' && result.failure !== null;
@@ -40,13 +42,13 @@ function isUsageFailure(result) {
  * `scenario.git` makes the project a git repository first; `setup(dir)` may return a `restore`
  * function (for a monkeypatched fs method) and it always runs, even when the gate throws.
  */
-function runScenario(evaluate, scenario) {
+function runScenario(evaluate, scenario, toInput = (dir, args) => ({ ctx: resolveProjectContext(dir), args })) {
   const dir = scenario.git ? createTempGitProject('gate-control-') : createTempProject('gate-control-');
   let restore;
   try {
     restore = typeof scenario.setup === 'function' ? scenario.setup(dir) : undefined;
     const args = typeof scenario.args === 'function' ? scenario.args(dir) : scenario.args;
-    return evaluate({ projectDir: dir, args: args ?? [] });
+    return evaluate(toInput(dir, args ?? []));
   } finally {
     if (typeof restore === 'function') restore();
     cleanup(dir);
@@ -86,7 +88,7 @@ function assertExpectedArm(id, verdict, expectRed) {
   }
 }
 
-const SPEC_KEYS = Object.freeze(['gate', 'module', 'fn', 'red', 'expectRed', 'redScenario', 'greenScenario']);
+const SPEC_KEYS = Object.freeze(['gate', 'module', 'fn', 'red', 'expectRed', 'redScenario', 'greenScenario', 'input']);
 const SCENARIO_KEYS = Object.freeze(['git', 'setup', 'args']);
 
 /** A misspelled option reads as `undefined` and would silently weaken a control, so it is rejected. */
@@ -107,18 +109,20 @@ function assertKnownKeys(id, what, value, known) {
  *   expectRed: object,                 `outcome` and/or payload keys the red verdict must carry (the intended arm)
  *   redScenario: { git?: boolean, setup?: Function, args: string[] | Function },
  *   greenScenario: { git?: boolean, setup?: Function, args: string[] | Function },
+ *   input?: (dir: string, args: string[]) => object,  builds the gate's input; default `{ ctx: resolveProjectContext(dir), args }`
+ *                                      (resolved after `setup`, as the dispatcher resolves the project a command runs in)
  * }} spec
  */
 function gateControl(spec) {
   assertKnownKeys(spec.gate, 'gateControl', spec, SPEC_KEYS);
   assertKnownKeys(spec.gate, 'redScenario', spec.redScenario, SCENARIO_KEYS);
   assertKnownKeys(spec.gate, 'greenScenario', spec.greenScenario, SCENARIO_KEYS);
-  const { gate, module: gateModule, fn, red, expectRed, redScenario, greenScenario } = spec;
+  const { gate, module: gateModule, fn, red, expectRed, redScenario, greenScenario, input } = spec;
   assert.ok(expectRed !== null && typeof expectRed === 'object' && Object.keys(expectRed).length > 0, `${gate}: expectRed must name the arm the red scenario reaches (outcome and/or payload keys)`);
   test(`positive control: ${gate} reaches its failing verdict (${red}) and a different one`, () => {
     assert.equal(typeof gateModule?.[fn], 'function', `${gate}: the module does not export ${fn}`);
     const evaluate = gateModule[fn];
-    assertRedGreen(gate, red, runScenario(evaluate, redScenario), runScenario(evaluate, greenScenario), expectRed);
+    assertRedGreen(gate, red, runScenario(evaluate, redScenario, input), runScenario(evaluate, greenScenario, input), expectRed);
   });
 }
 
