@@ -802,9 +802,7 @@
       "autonomous/templates/minimal-context.md",
       "discuss-phase/templates/context.md",
       "discuss-phase/templates/discussion-log.md",
-      "pr-branch/templates/published-state.md",
-      "pr-branch/templates/report.md",
-      "pr-branch/templates/sub-repos.md"
+      "pr-branch/templates/published-state.md"
     ]
   }
 }

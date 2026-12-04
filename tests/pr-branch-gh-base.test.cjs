@@ -17,10 +17,9 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'pr-branch.md');
 const WORKFLOW = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
-const SUB_REPOS_PATH = path.join(path.dirname(WORKFLOW_PATH), 'pr-branch', 'templates', 'sub-repos.md');
 
-function fenceContaining(marker, source = WORKFLOW) {
-  const lines = splitLines(source);
+function fenceContaining(marker) {
+  const lines = splitLines(WORKFLOW);
   const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1
     && lines.slice(b.openLineIdx + 1, b.closeLineIdx).some((l) => l.includes(marker)));
   assert.ok(hit, `a bash fence contains ${marker}`);
@@ -28,7 +27,7 @@ function fenceContaining(marker, source = WORKFLOW) {
 }
 
 const TARGET_FENCE = fenceContaining('TARGET=${1:-');
-const companionFence = () => fenceContaining('REMOTE_SLUG=$(node -e', fs.readFileSync(SUB_REPOS_PATH, 'utf-8'));
+const COMPANION_FENCE = fenceContaining('REMOTE_SLUG=$(node -e');
 
 const ZSH = ['/bin/zsh', '/usr/bin/zsh', '/opt/homebrew/bin/zsh', '/usr/local/bin/zsh'].some((p) => fs.existsSync(p));
 
@@ -56,7 +55,7 @@ function run({ target, repoRel = 'sub', runCompanion = true, interpreter = 'bash
       runCompanion ? [
         `ROOT="$PWD"; REPO_REL="${repoRel}"; SUB_BRANCH=feature-sub-pr; COMMIT_MSG=m`,
         `RESULT='{"remote_slug":"o/r"}'`,
-        companionFence(),
+        COMPANION_FENCE,
       ].join('\n') : '',
     ].join('\n');
     const res = runHook('-c', [script], {
