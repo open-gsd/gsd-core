@@ -606,7 +606,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   for (const { name, posix, args = [], make, after } of REFUSED) {
     test(name, posix ? posixOnly : {}, (t) => {
       const { dir } = fixture(RG);
-      if (make(t, dir) === false) return;
+      make(t, dir);
       const r = run(dir, ...args);
       assert.equal(r.outcome, 'unreadable');
       assert.equal(r.payload.passed, false);
