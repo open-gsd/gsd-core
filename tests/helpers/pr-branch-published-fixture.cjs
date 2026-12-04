@@ -76,7 +76,7 @@ function commitRound(dir, n, file = 'code.txt') {
 }
 
 // Runs the shipped blocks in workflow order under pr_strict.
-function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh = 'return 1', prelude = '', arms = '', afterPre = '', cwd = dir } = {}) {
+function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh = 'return 1', prelude = '', arms = '', afterPre = '', cwd = dir, skipTemplate = false } = {}) {
   const text = readWorkflowText();
   const b = (marker) => extractBashBlockContaining(text, marker);
   const script = [
@@ -92,7 +92,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     b(FILTER_PATHS_MARKER),
     b(PRECONDITIONS_MARKER),
     // The workflow reads this template only when the precondition block printed its notice.
-    `if [ -n "$PENDING_TIP$MARKER_TIP$PR_BRANCH_TIP" ]; then\n${extractBashBlockContaining(readPublishedStateText(), 'pr_merged() {')}\nfi`,
+    `if [ -n "$PUBLISHED_STATE_NEEDED" ] && [ -z "${skipTemplate ? 1 : ''}" ]; then\n${extractBashBlockContaining(readPublishedStateText(), 'pr_merged() {')}\nfi`,
     b('# The filter below removes files from the index'),
     afterPre, // stands in for the outward steps (handle_sub_repos) that run between the preconditions and the build
     b('git log --oneline'),

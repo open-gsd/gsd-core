@@ -163,7 +163,9 @@ PENDING_VERDICT=
 LOOKUP_FAILED=
 KEEP=
 settle_pending() { :; }
-[ -z "$PENDING_TIP$MARKER_TIP$PR_BRANCH_TIP" ] || echo "Earlier publish found: read the published-state template, then run the next block."
+PUBLISHED_STATE_NEEDED=
+PUBLISHED_STATE_DONE=
+[ -z "$PENDING_TIP$MARKER_TIP$PR_BRANCH_TIP" ] || { PUBLISHED_STATE_NEEDED=1; echo "Earlier publish found: read the published-state template, then run the next block."; }
 ```
 
 When the block above prints `Earlier publish found`, read `gsd-core/workflows/pr-branch/templates/published-state.md` now and run its bash block. A first publish skips it.
@@ -175,6 +177,8 @@ When the block above prints `Earlier publish found`, read `gsd-core/workflows/pr
 # git cherry-pick refuses to run against a dirty tree anyway — so fail here, where
 # the message is legible, rather than midway through the cherry-pick loop.
 DIRTY=$(git status --porcelain --untracked-files=no)
+# Without the published-state template BASE would fall back to $TARGET and the pending build would go unseen.
+[ -z "$PUBLISHED_STATE_NEEDED" ] || [ -n "$PUBLISHED_STATE_DONE" ] || { echo "Earlier publish found: read the published-state template and run its block first." >&2; exit 1; }
 if [ -n "$DIRTY" ]; then
   echo "Working tree has uncommitted changes — commit or stash them first:" >&2
   echo "$DIRTY" >&2

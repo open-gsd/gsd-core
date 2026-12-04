@@ -87,6 +87,16 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.deepEqual(refsOf(dir).slice(0, 3), before.slice(0, 3));
   });
 
+  test('a run that skips the published-state template stops instead of falling back to the target', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    const before = refsOf(dir);
+    commitRound(dir, 2, 'two.txt');
+    assert.equal(publish(dir, 'main', { skipTemplate: true }).status, 1);
+    assert.deepEqual(refsOf(dir), before);
+  });
+
   // A pending build at or behind a marker that the user re-anchored by hand is stale: it moves neither the marker nor the base.
   test('a stale pending build behind a hand-set marker neither moves the marker back nor replays its rounds', () => {
     const dir = repo();

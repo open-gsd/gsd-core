@@ -117,4 +117,5 @@ RW_PATHS_EOF
 elif [ -n "$PR_BRANCH_MERGED" ]; then
   echo "WARNING: $_P is merged into $_T but nothing is recorded as published for $CURRENT_BRANCH in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $CURRENT_BRANCH>" >&2
 fi
+PUBLISHED_STATE_DONE=1
 ```
