@@ -1790,6 +1790,22 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       });
     }
 
+    // A device is refused the same way: a link to /dev/null would read as empty, and a character device can block.
+    test('a BATCH.json that is a symlink to a device (/dev/null) is refused as not a regular file', (t) => {
+      if (process.platform === 'win32') { t.skip('no /dev/null device on Windows'); return; }
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
+      fs.mkdirSync(batchDir, { recursive: true });
+      fs.symlinkSync('/dev/null', path.join(batchDir, 'BATCH.json'));
+      const found = findUnfinishedBatchItems(dir);
+      assert.equal(found.ok, false);
+      assert.match(found.reason, /BATCH\.json.*not a regular file/);
+      const loaded = loadBatch(dir, 'b1');
+      assert.equal(loaded.ok, false);
+      assert.match(loaded.reason, /unable to read BATCH\.json for batch b1: .*not a regular file/);
+    });
+
     test('a BATCH.json that is a symlink to a regular manifest is still read, as loadBatch reads it (control)', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
