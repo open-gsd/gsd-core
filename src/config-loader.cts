@@ -147,6 +147,7 @@ const BLOCKED_SECTION_PROJECTIONS: Readonly<Record<string, readonly string[]>> =
     'research_before_questions', 'mvp_mode', 'tdd_mode', 'text_mode',
     'compact_content', 'auto_advance', '_auto_chain_active', 'subagent_timeout',
     'security_enforcement', 'security_asvs_level', 'security_block_on',
+    'security_audit_phase',
     'smart_zone_tokens', 'inline_plan_threshold',
   ],
   git: [
@@ -323,6 +324,7 @@ const CONFIG_DEFAULTS = {
   security_enforcement: _getNestedConfigDefault('workflow', 'security_enforcement'),
   security_asvs_level: _getNestedConfigDefault('workflow', 'security_asvs_level'),
   security_block_on: _getNestedConfigDefault('workflow', 'security_block_on'),
+  security_audit_phase: _getNestedConfigDefault('workflow', 'security_audit_phase'),
   post_planning_gaps: _getNestedConfigDefault('workflow', 'post_planning_gaps'),
   research_before_questions: _getNestedConfigDefault('workflow', 'research_before_questions'), // #3894
   smart_zone_tokens: _getNestedConfigDefault('workflow', 'smart_zone_tokens'),
