@@ -104,7 +104,7 @@ function checkAgentModel(data, { clock } = {}) {
     }
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
-    const carried = store.peekInitWorkstream(root, session, now);
+    const carried = store.peekInitWorkstream(require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root), session, now);
     // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with
     // no parseable entry): the run it stands for may still dispatch, so the workstream `init`
     // used cannot be established, as with no session id.

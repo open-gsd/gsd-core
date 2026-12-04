@@ -20,7 +20,7 @@ import lockMod = require('./capability-lock.cjs');
 import unusableInputMod = require('./unusable-input.cjs');
 import { splitLines } from './text-lines.cjs';
 import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir, readBoundedRegularFile } from './shell-command-projection.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import {
   isValidActiveWorkstreamName,
   validateActiveWorkstreamName,
@@ -618,9 +618,9 @@ function readCarry(file: string): InitWorkstreamEntry[] | null {
  * one entry at a time). `init` calls it where the guard applies, so a session that never
  * runs `init --ws` again still sweeps.
  */
-function pruneInitWorkstreams(root: string, now: number): void {
+function pruneInitWorkstreams(ctx: ProjectContext, now: number): void {
+  requireProjectContext(ctx, 'pruneInitWorkstreams');
   try {
-    const ctx = contextForRoot(root);
     const { dirPath } = getSessionScopedWorkstreamFile(ctx, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
     // a writer's temp (openExclusiveTempSync) is no carry
     const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.'));
@@ -647,9 +647,9 @@ function pruneInitWorkstreams(root: string, now: number): void {
  * invalid name, one longer than INIT_WORKSTREAM_NAME_MAX_BYTES, or a carry lock that cannot
  * be taken).
  */
-function recordInitWorkstream(root: string, session: string | undefined, name: string, now: number): boolean {
-  const ctx = contextForRoot(root);
-  pruneInitWorkstreams(root, now); // before any early return: an init without a session id still sweeps
+function recordInitWorkstream(ctx: ProjectContext, session: string | undefined, name: string, now: number): boolean {
+  requireProjectContext(ctx, 'recordInitWorkstream');
+  pruneInitWorkstreams(ctx, now); // before any early return: an init without a session id still sweeps
   const key = initWorkstreamKey(session);
   const scoped = key ? getSessionScopedWorkstreamFile(ctx, key) : null;
   const adapter = key ? createSessionScopedPointerAdapter(ctx, key) : null;
@@ -676,8 +676,8 @@ function recordInitWorkstream(root: string, session: string | undefined, name: s
  * INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream
  * cannot be established).
  */
-function peekInitWorkstream(root: string, session: string | undefined, now: number): string[] | null {
-  const ctx = contextForRoot(root);
+function peekInitWorkstream(ctx: ProjectContext, session: string | undefined, now: number): string[] | null {
+  requireProjectContext(ctx, 'peekInitWorkstream');
   const key = initWorkstreamKey(session);
   const scoped = key ? getSessionScopedWorkstreamFile(ctx, key) : null;
   const entries = scoped ? readCarry(scoped.filePath) : null;

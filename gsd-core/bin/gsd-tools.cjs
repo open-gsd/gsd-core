@@ -5377,11 +5377,11 @@ const HOST_COMMAND_ROUTERS = {
         // A run with no session id (a terminal, CI, an older host) has no dispatching session to carry for: it only sweeps.
         const session = process.env.CLAUDE_CODE_SESSION_ID;
         if (flagged && session && fs.statSync(planningDir(root, ws.ws), { throwIfNoEntry: false })?.isDirectory() === true) {
-          if (!store.recordInitWorkstream(root, session, ws.ws, now)) {
+          if (!store.recordInitWorkstream(contextForRoot(root), session, ws.ws, now)) {
             process.stderr.write(`${esc.formatNotRecorded(ws.ws)}\n`);
           }
         } else {
-          store.pruneInitWorkstreams(root, now);
+          store.pruneInitWorkstreams(contextForRoot(root), now);
         }
       }
     } catch (e) {

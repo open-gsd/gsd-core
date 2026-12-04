@@ -15,7 +15,7 @@ const { contextForRoot } = require('../../gsd-core/bin/lib/project-context.cjs')
 function carryDirOf(t, base, session, now) {
   const key = `${store.INIT_WORKSTREAM_KEY_PREFIX}${session}`;
   t.after(() => store.createSessionScopedPointerAdapter(contextForRoot(base), key).clear());
-  store.recordInitWorkstream(base, session, 'alpha', now);
+  store.recordInitWorkstream(contextForRoot(base), session, 'alpha', now);
   const sessions = path.join(os.tmpdir(), 'gsd-workstream-sessions');
   return fs.readdirSync(sessions).map((d) => path.join(sessions, d)).find((d) => fs.existsSync(path.join(d, key)));
 }

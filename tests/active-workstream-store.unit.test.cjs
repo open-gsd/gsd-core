@@ -31,7 +31,7 @@ const {
   _resetControllingTtyCacheForTests,
 } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { resolveProjectContext, contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 //
@@ -1597,55 +1597,55 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   });
 
   test('a record for a session reads back for that session only, as "<name> <ms>", and returns true', () => {
-    assert.equal(recordInitWorkstream(base, 's1', 'alpha', T), true);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T), ['alpha']);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T), true);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T), ['alpha']);
     assert.equal(raw(`${PREFIX}s1`), `alpha ${T}`);
-    assert.equal(peekInitWorkstream(base, 's2', T), null);
+    assert.equal(peekInitWorkstream(contextForRoot(base), 's2', T), null);
   });
 
   test('no session id records nothing and returns false', () => {
     for (const session of [undefined, '', '   ']) {
-      assert.equal(recordInitWorkstream(base, session, 'alpha', T), false, String(session));
-      assert.equal(peekInitWorkstream(base, session, T), null, String(session));
+      assert.equal(recordInitWorkstream(contextForRoot(base), session, 'alpha', T), false, String(session));
+      assert.equal(peekInitWorkstream(contextForRoot(base), session, T), null, String(session));
     }
   });
 
   test('the session id goes through the session-token sanitizer', () => {
-    assert.equal(recordInitWorkstream(base, 'a b', 'alpha', T), true);
-    assert.deepEqual(peekInitWorkstream(base, 'a_b', T), ['alpha']);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 'a b', 'alpha', T), true);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 'a_b', T), ['alpha']);
   });
 
   test('the session id is cut to the 160-character token: 159 characters are not 160, 161 read as their first 160', (t) => {
     const long = 'a'.repeat(159);
     t.after(() => [long, `${long}b`].forEach((s) => createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}${s}`).clear()));
-    recordInitWorkstream(base, long, 'alpha', T);
-    assert.equal(peekInitWorkstream(base, `${long}b`, T), null, '159 characters must not read as 160');
-    recordInitWorkstream(base, `${long}b`, 'alpha', T);
-    assert.deepEqual(peekInitWorkstream(base, `${long}bc`, T), ['alpha'], '161 characters are cut to the 160-character token');
+    recordInitWorkstream(contextForRoot(base), long, 'alpha', T);
+    assert.equal(peekInitWorkstream(contextForRoot(base), `${long}b`, T), null, '159 characters must not read as 160');
+    recordInitWorkstream(contextForRoot(base), `${long}b`, 'alpha', T);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), `${long}bc`, T), ['alpha'], '161 characters are cut to the 160-character token');
   });
 
   test('an invalid workstream name is never recorded', () => {
     for (const name of ['', '../x', 'a b']) {
-      assert.equal(recordInitWorkstream(base, 's1', name, T), false, name);
-      assert.equal(peekInitWorkstream(base, 's1', T), null, name);
+      assert.equal(recordInitWorkstream(contextForRoot(base), 's1', name, T), false, name);
+      assert.equal(peekInitWorkstream(contextForRoot(base), 's1', T), null, name);
     }
   });
 
   test('the carry window is 12 hours', () => assert.equal(W, 12 * 60 * 60 * 1000));
 
   test('expiry: fresh at age 0 and W-1, expired at W and W+1, and a future write time is not fresh', () => {
-    recordInitWorkstream(base, 's1', 'alpha', T);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T), ['alpha']);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + W - 1), ['alpha']);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + W), []);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + W + 1), []);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T - 1), []);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T), ['alpha']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + W - 1), ['alpha']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + W), []);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + W + 1), []);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T - 1), []);
   });
 
   test('every record refreshes the write time', () => {
-    recordInitWorkstream(base, 's1', 'alpha', T);
-    recordInitWorkstream(base, 's1', 'alpha', T + W - 1);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + W + 1), ['alpha']);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T + W - 1);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + W + 1), ['alpha']);
   });
 
   test('the prune window is 7 days, longer than the carry window', () => {
@@ -1654,12 +1654,12 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   });
 
   test('interleaved records of two workstreams keep both (a read-only init --ws beta does not displace alpha)', () => {
-    recordInitWorkstream(base, 's1', 'alpha', T);
-    recordInitWorkstream(base, 's1', 'beta', T + 1);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + 2), ['alpha', 'beta']);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'beta', T + 1);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + 2), ['alpha', 'beta']);
     assert.equal(raw(`${PREFIX}s1`), `alpha ${T}\nbeta ${T + 1}`);
-    recordInitWorkstream(base, 's1', 'alpha', T + 3);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + 4), ['beta', 'alpha'], 'a repeated name moves to the newest slot');
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T + 3);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + 4), ['beta', 'alpha'], 'a repeated name moves to the newest slot');
   });
 
   test('two records of one session cannot lose an entry: a record that returns true is in the carry, and one that meets the lock returns false', (t) => {
@@ -1667,49 +1667,49 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const read = projection.readBoundedRegularFile;
     let inner;
     // With a carry present, recordInitWorkstream reads it twice: its sweep, then its read-modify-write. A second record arriving at the second read is the parallel `init --ws`.
-    recordInitWorkstream(base, 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
     let reads = 0;
     t.mock.method(projection, 'readBoundedRegularFile', (file, ...rest) => {
-      if (file.endsWith(`${PREFIX}s1`) && ++reads === 2) inner = recordInitWorkstream(base, 's1', 'beta', T + 1);
+      if (file.endsWith(`${PREFIX}s1`) && ++reads === 2) inner = recordInitWorkstream(contextForRoot(base), 's1', 'beta', T + 1);
       return read(file, ...rest);
     });
-    assert.equal(recordInitWorkstream(base, 's1', 'alpha', T), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T), true);
     assert.equal(inner, false, 'the second record could not take the lock');
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + 2), ['alpha']);
-    assert.equal(recordInitWorkstream(base, 's1', 'beta', T + 1), true, 'the lock is released');
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + 2), ['alpha', 'beta']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + 2), ['alpha']);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'beta', T + 1), true, 'the lock is released');
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + 2), ['alpha', 'beta']);
   });
 
   test('one expired entry makes the whole carry unable to establish the workstream, even beside a fresh one', () => {
-    recordInitWorkstream(base, 's1', 'alpha', T);
-    recordInitWorkstream(base, 's1', 'beta', T + W - 1);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + W - 1), ['alpha', 'beta']);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + W), [], 'alpha is W old, beta is 1 old');
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'beta', T + W - 1);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + W - 1), ['alpha', 'beta']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + W), [], 'alpha is W old, beta is 1 old');
   });
 
   test('a record keeps an expired entry (the lapse stays visible) and drops it at the prune window: P-1, P, P+1', () => {
     for (const [delta, kept] of [[-1, true], [0, false], [1, false]]) {
       createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}s1`).clear();
-      recordInitWorkstream(base, 's1', 'alpha', T);
-      recordInitWorkstream(base, 's1', 'beta', T + P + delta);
+      recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
+      recordInitWorkstream(contextForRoot(base), 's1', 'beta', T + P + delta);
       assert.equal(raw(`${PREFIX}s1`), kept ? `alpha ${T}\nbeta ${T + P + delta}` : `beta ${T + P + delta}`, `age ${P + delta}`);
     }
   });
 
   test('a record drops a stale entry beside a fresh one that keeps the carry past the sweep', () => {
-    recordInitWorkstream(base, 's1', 'alpha', T);
-    recordInitWorkstream(base, 's1', 'beta', T + P - 1);
-    recordInitWorkstream(base, 's1', 'gamma', T + P);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'beta', T + P - 1);
+    recordInitWorkstream(contextForRoot(base), 's1', 'gamma', T + P);
     assert.equal(raw(`${PREFIX}s1`), `beta ${T + P - 1}\ngamma ${T + P}`);
   });
 
   test('a record and its sweep keep a future-dated carry entry', () => {
     for (const ahead of [1, 30 * 24 * 60 * 60 * 1000]) {
       createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}s1`).clear();
-      recordInitWorkstream(base, 's1', 'alpha', T + ahead);
-      recordInitWorkstream(base, 's2', 'gamma', T); // the sweep, with the clock stepped back
+      recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T + ahead);
+      recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T); // the sweep, with the clock stepped back
       assert.equal(raw(`${PREFIX}s1`), `alpha ${T + ahead}`, `swept at ${ahead} ms ahead`);
-      recordInitWorkstream(base, 's1', 'beta', T); // the rewrite
+      recordInitWorkstream(contextForRoot(base), 's1', 'beta', T); // the rewrite
       assert.equal(raw(`${PREFIX}s1`), `alpha ${T + ahead}\nbeta ${T}`, `rewritten at ${ahead} ms ahead`);
     }
   });
@@ -1717,9 +1717,9 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   test('a carry keeps the newest E entries: E - 1, E and E + 1 records', () => {
     for (const n of [E - 1, E, E + 1]) {
       createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}s1`).clear();
-      for (let i = 0; i < n; i++) recordInitWorkstream(base, 's1', `w${i}`, T + i);
+      for (let i = 0; i < n; i++) recordInitWorkstream(contextForRoot(base), 's1', `w${i}`, T + i);
       const all = Array.from({ length: n }, (_, i) => `w${i}`);
-      assert.deepEqual(peekInitWorkstream(base, 's1', T + n), all.slice(-E), `${n} records`);
+      assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + n), all.slice(-E), `${n} records`);
     }
   });
 
@@ -1735,29 +1735,29 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   test('eight entries at the longest name and the longest write time are rewritten within the read cap', () => {
     const at = -0.0000012345678901234567;
     const names = Array.from({ length: E }, (_, i) => `${i}`.padEnd(N, 'w'));
-    names.forEach((name) => recordInitWorkstream(base, 's1', name, at));
+    names.forEach((name) => recordInitWorkstream(contextForRoot(base), 's1', name, at));
     assert.ok(Buffer.byteLength(raw(`${PREFIX}s1`), 'utf-8') + 1 <= B);
-    assert.equal(recordInitWorkstream(base, 's1', 'z'.padEnd(N, 'z'), at), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'z'.padEnd(N, 'z'), at), true);
     assert.ok(Buffer.byteLength(raw(`${PREFIX}s1`), 'utf-8') + 1 <= B);
   });
 
   test('a padded name is recorded as the owner trims it and reads back as that name', () => {
-    assert.equal(recordInitWorkstream(base, 's1', '  alpha \n', T), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', '  alpha \n', T), true);
     assert.equal(raw(`${PREFIX}s1`), `alpha ${T}`);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T), ['alpha']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T), ['alpha']);
   });
 
   test('eight entries of the longest name all fit in one carry', () => {
     const names = Array.from({ length: E }, (_, i) => `${i}`.padEnd(N, 'w'));
-    names.forEach((name, i) => recordInitWorkstream(base, 's1', name, T + i));
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + E), names);
+    names.forEach((name, i) => recordInitWorkstream(contextForRoot(base), 's1', name, T + i));
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + E), names);
   });
 
   test('a name of N bytes is recorded, one of N + 1 bytes is not', () => {
-    assert.equal(recordInitWorkstream(base, 's1', 'c'.repeat(N - 1), T), true);
-    assert.equal(recordInitWorkstream(base, 's1', 'a'.repeat(N), T), true);
-    assert.equal(recordInitWorkstream(base, 's1', 'b'.repeat(N + 1), T + 1), false);
-    assert.deepEqual(peekInitWorkstream(base, 's1', T + 1), ['c'.repeat(N - 1), 'a'.repeat(N)]);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'c'.repeat(N - 1), T), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'a'.repeat(N), T), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), 's1', 'b'.repeat(N + 1), T + 1), false);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's1', T + 1), ['c'.repeat(N - 1), 'a'.repeat(N)]);
   });
 
   test('a record keeps only planted entries that pass the name rule and the name cap, so a rewritten carry stays within the read cap', (t) => {
@@ -1765,9 +1765,9 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const file = carryFile(t, session);
     const tooLong = 'x'.repeat(N + 1);
     fs.writeFileSync(file, [`${tooLong} ${T}`, `../x ${T}`, `ok ${T}`].join('\n'));
-    assert.deepEqual(peekInitWorkstream(base, session, T), [tooLong, '../x', 'ok'], 'positive control: the planted carry is readable');
-    assert.equal(recordInitWorkstream(base, session, 'beta', T), true);
-    assert.deepEqual(peekInitWorkstream(base, session, T), ['ok', 'beta']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), [tooLong, '../x', 'ok'], 'positive control: the planted carry is readable');
+    assert.equal(recordInitWorkstream(contextForRoot(base), session, 'beta', T), true);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), ['ok', 'beta']);
   });
 
   test('property: after any sequence of records the carry is distinct, newest-last, at most E long and within B bytes', () => {
@@ -1775,8 +1775,8 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const names = Array.from({ length: E + 4 }, (_, i) => `${i}`.padEnd(i % 2 ? N : 3, 'w')); // more names than E, long and short
     fc.assert(fc.property(fc.array(fc.constantFrom(...names), { minLength: 1, maxLength: 24 }), (seq) => {
       createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}s1`).clear();
-      seq.forEach((name, i) => recordInitWorkstream(base, 's1', name, T + i));
-      const got = peekInitWorkstream(base, 's1', T + seq.length);
+      seq.forEach((name, i) => recordInitWorkstream(contextForRoot(base), 's1', name, T + i));
+      const got = peekInitWorkstream(contextForRoot(base), 's1', T + seq.length);
       const lastOrder = [...new Set([...seq].reverse())].reverse(); // distinct names by last occurrence, oldest first
       const suffix = lastOrder.slice(lastOrder.length - got.length);
       return got.length === Math.min(E, lastOrder.length) && new Set(got).size === got.length && got.at(-1) === seq.at(-1) &&
@@ -1787,7 +1787,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   test('a carry file with no parseable entry reads as lapsed, not as absent', (t) => {
     const session = path.basename(base);
     fs.writeFileSync(carryFile(t, session), 'garbage');
-    assert.deepEqual(peekInitWorkstream(base, session, T), []);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), []);
   });
 
   test('an unusable carry is one stderr diagnostic, an absent or expired one none', (t) => {
@@ -1807,7 +1807,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     ]) {
       plant();
       unusable._resetUnusableInputWarningsForTests();
-      assert.deepEqual([peekInitWorkstream(base, session, now), unusable._unusableInputEmissionCountForTests()], [names, warnings], label);
+      assert.deepEqual([peekInitWorkstream(contextForRoot(base), session, now), unusable._unusableInputEmissionCountForTests()], [names, warnings], label);
     }
   });
 
@@ -1817,30 +1817,30 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     t.after(() => cleanup(temp));
     fs.writeFileSync(file, '');
     fs.writeFileSync(temp, '');
-    recordInitWorkstream(base, 's2', 'gamma', T);
+    recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T);
     assert.deepEqual([fs.existsSync(file), fs.existsSync(temp)], [false, true], 'the empty carry goes, the temp stays');
   });
 
   test('a record prunes expired carries, keeps fresh ones and leaves non-carry files alone', () => {
-    recordInitWorkstream(base, 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
     createSessionScopedPointerAdapter(resolveProjectContext(base), 'claude-code-session-id-x').write('beta');
-    recordInitWorkstream(base, 's2', 'gamma', T + P - 1);
+    recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T + P - 1);
     assert.equal(raw(`${PREFIX}s1`), `alpha ${T}`, 'a fresh carry is kept');
-    recordInitWorkstream(base, 's2', 'gamma', T + P);
+    recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T + P);
     assert.equal(raw(`${PREFIX}s1`), null, 'an expired carry is pruned');
     assert.equal(raw('claude-code-session-id-x'), 'beta', 'a session pointer is not a carry');
-    assert.deepEqual(peekInitWorkstream(base, 's2', T + P), ['gamma']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), 's2', T + P), ['gamma']);
   });
 
   test('the sweep skips a carry whose writer lock is held, and prunes it once the lock is free (#5328)', (t) => {
     const lockMod = require('../gsd-core/bin/lib/capability-lock.cjs');
-    recordInitWorkstream(base, 's1', 'alpha', T);
+    recordInitWorkstream(contextForRoot(base), 's1', 'alpha', T);
     const held = lockMod.acquireLock(path.join(carryDir(t, 's1'), `.lock-${PREFIX}s1`));
     assert.ok(held, 'the test holds the writer lock');
-    recordInitWorkstream(base, 's2', 'gamma', T + P);
+    recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T + P);
     assert.equal(raw(`${PREFIX}s1`), `alpha ${T}`, 'a held lock keeps the expired carry');
     lockMod.releaseLock(held);
-    recordInitWorkstream(base, 's2', 'gamma', T + P);
+    recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T + P);
     assert.equal(raw(`${PREFIX}s1`), null, 'positive control: the free lock lets the sweep prune it');
   });
 
@@ -1849,7 +1849,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     for (const text of ['', 'garbage', `alpha ${T}`.padEnd(B + 1, ' ')]) {
       fs.writeFileSync(file, text);
       assert.ok(fs.existsSync(file), `positive control: the planted carry exists (${text.length} bytes)`);
-      recordInitWorkstream(base, 's2', 'gamma', T);
+      recordInitWorkstream(contextForRoot(base), 's2', 'gamma', T);
       assert.equal(fs.existsSync(file), false, `${text.length} bytes: pruned`);
     }
   });
@@ -1859,8 +1859,8 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const stray = path.join(carryDir(t, session), `${PREFIX}x`);
     fs.mkdirSync(stray);
     t.after(() => cleanup(stray));
-    assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
-    assert.deepEqual(peekInitWorkstream(base, session, T + P), ['beta']);
+    assert.equal(recordInitWorkstream(contextForRoot(base), session, 'beta', T + P), true);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T + P), ['beta']);
   });
 
   test('an unreadable entry does not stop the prune of later expired carries', (t) => {
@@ -1877,7 +1877,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
       strays.forEach((s) => cleanup(s));
       for (let i = 0; i < 8; i++) createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}old${i}`).clear();
     });
-    assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), session, 'beta', T + P), true);
     for (let i = 0; i < 8; i++) assert.equal(raw(`${PREFIX}old${i}`), null, `old${i} is pruned`);
   });
 
@@ -1891,7 +1891,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     });
     for (const [n, remaining] of cases) {
       for (let i = 0; i < n; i++) adapter(i).write(`alpha ${T}`);
-      assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
+      assert.equal(recordInitWorkstream(contextForRoot(base), session, 'beta', T + P), true);
       const left = Array.from({ length: n }, (_, i) => adapter(i).read()).filter((v) => v !== null).length;
       assert.equal(left, remaining, `${n} expired carries`);
       for (let i = 0; i < n; i++) adapter(i).clear();
@@ -1904,7 +1904,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const file = carryFile(t, session);
     for (const text of [`alpha ${T}`, `\n alpha ${T}`, `alpha ${T}\n`, `  \talpha ${T} \n\n`]) {
       fs.writeFileSync(file, text);
-      assert.deepEqual(peekInitWorkstream(base, session, T), ['alpha'], JSON.stringify(text));
+      assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), ['alpha'], JSON.stringify(text));
     }
   });
 
@@ -1916,7 +1916,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     for (const [n, expected] of [[cap - 1, ['alpha']], [cap, ['alpha']], [cap + 1, []]]) {
       fs.writeFileSync(file, sized(n));
       assert.equal(fs.statSync(file).size, n);
-      assert.deepEqual(peekInitWorkstream(base, session, T), expected, `${n} bytes`);
+      assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), expected, `${n} bytes`);
     }
   });
 
@@ -1926,7 +1926,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const text = `${'\u00a0'.repeat(Math.ceil(B / 2) + 1)}alpha ${T}`;
     assert.ok(text.length <= B && Buffer.byteLength(text, 'utf-8') > B);
     fs.writeFileSync(file, text);
-    assert.deepEqual(peekInitWorkstream(base, session, T), []);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), []);
   });
 
   test('an oversized carry is refused on its size without any byte being read', (t) => {
@@ -1934,11 +1934,11 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     const file = carryFile(t, session);
     fs.writeFileSync(file, `alpha ${T}`);
     const read = t.mock.method(fs, 'readSync');
-    assert.deepEqual(peekInitWorkstream(base, session, T), ['alpha']);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), ['alpha']);
     assert.ok(read.mock.callCount() > 0, 'positive control: a valid carry is read through the spied fs.readSync');
     read.mock.resetCalls();
     fs.writeFileSync(file, `alpha ${T}`.padEnd(1024 * 1024, ' '));
-    assert.deepEqual(peekInitWorkstream(base, session, T), []);
+    assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), []);
     assert.equal(read.mock.callCount(), 0);
   });
 
@@ -1954,10 +1954,10 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     for (const [kind, make] of Object.entries(plant)) {
       cleanup(file);
       make();
-      assert.deepEqual(peekInitWorkstream(base, session, T), [], kind);
+      assert.deepEqual(peekInitWorkstream(contextForRoot(base), session, T), [], kind);
     }
     cleanup(file);
-    assert.equal(peekInitWorkstream(base, session, T), null, 'a missing carry');
+    assert.equal(peekInitWorkstream(contextForRoot(base), session, T), null, 'a missing carry');
   });
 
   test('a read releases its descriptor whether the carry is small or oversized', (t) => {
@@ -1968,7 +1968,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     for (const text of [`alpha ${T}`, `alpha ${T}`.padEnd(B + 1, ' ')]) {
       fs.writeFileSync(file, text);
       const before = open();
-      for (let i = 0; i < 20; i++) peekInitWorkstream(base, session, T);
+      for (let i = 0; i < 20; i++) peekInitWorkstream(contextForRoot(base), session, T);
       assert.equal(open(), before, `${text.length} bytes leaks no descriptor`);
     }
   });
@@ -1983,7 +1983,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
       const names = realList(d, ...rest);
       return d === dir ? [`${PREFIX}0phantom`, ...names] : names;
     });
-    assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
+    assert.equal(recordInitWorkstream(contextForRoot(base), session, 'beta', T + P), true);
     assert.equal(raw(`${PREFIX}zold`), null, 'a later expired carry is still pruned');
   });
 });

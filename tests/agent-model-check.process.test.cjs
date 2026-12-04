@@ -80,11 +80,11 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     t.after(() => cleanup(fifo));
     const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
     const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { env: isolatedEnv({ home: base }), timeoutMs: PROBE_TIMEOUT_MS });
-    const peeked = run('const s = require(process.argv[1]); console.log(JSON.stringify(s.peekInitWorkstream(process.argv[2], process.argv[3], 0)));');
+    const peeked = run('const s = require(process.argv[1]); const ctx = require(process.argv[1].replace("active-workstream-store", "project-context")).contextForRoot(process.argv[2]); console.log(JSON.stringify(s.peekInitWorkstream(ctx, process.argv[3], 0)));');
     assert.equal(peeked.timedOut, false, 'peek returned instead of blocking');
     assert.equal(peeked.exitCode, 0, peeked.stderr);
     assert.equal(peeked.stdout.trim(), '[]', 'a FIFO reads as lapsed');
-    const recorded = run('const s = require(process.argv[1]); console.log(String(s.recordInitWorkstream(process.argv[2], process.argv[4], "beta", Date.now())));');
+    const recorded = run('const s = require(process.argv[1]); const ctx = require(process.argv[1].replace("active-workstream-store", "project-context")).contextForRoot(process.argv[2]); console.log(String(s.recordInitWorkstream(ctx, process.argv[4], "beta", Date.now())));');
     assert.equal(recorded.timedOut, false, 'record returned instead of blocking');
     assert.equal(recorded.exitCode, 0, recorded.stderr);
     assert.equal(recorded.stdout.trim(), 'true');
