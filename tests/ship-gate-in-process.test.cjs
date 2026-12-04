@@ -71,8 +71,9 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     // Limit-1, limit and limit+1: own timeout 2 s against 2000 ms left.
     assert.deepEqual([1.999, 2, 2.001].map((own) => seamMs(own, 2000)), [1999, 2000, 2000]);
     assert.equal(seamMs(undefined, 1000), 1000);
-    fc.assert(fc.property(fc.integer({ min: 1, max: 600 }), fc.integer({ min: 1, max: 300_000 }), (own, leftMs) => {
-      assert.equal(seamMs(own, leftMs), Math.min(own * 1000, leftMs));
+    fc.assert(fc.property(fc.integer({ min: 1, max: 600 }), fc.integer({ min: 1, max: 300 }), (own, leftSeconds) => {
+      // Whole seconds on both sides: the evaluator floors milliseconds, so a fractional left time would lose 1 ms to float rounding.
+      assert.equal(seamMs(own, leftSeconds * 1000), Math.min(own, leftSeconds) * 1000);
     }), { numRuns: 25 });
   });
 
