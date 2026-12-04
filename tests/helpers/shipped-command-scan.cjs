@@ -319,12 +319,10 @@ const SHELL_INVOKER_RE = /^(?:.*\/)?(?:ba|da|k|z|a|c|tc|fi|ya)?sh$/;
 // mirror of the invoker-set gap: omitting them is a false negative in the
 // same direction, since `time bash -c "…"` really does run the payload.
 //
-// RESIDUAL, named rather than half-solved: a modifier that takes its OWN
-// flags (`sudo -u alice bash -c …`) still stops the search, because
-// skipping arbitrary flag/value pairs here would mean modelling each
-// modifier's option grammar. No live instance exists in the six roots;
-// the failure is a missed candidate, and the declaration marker is not
-// involved either way.
+// A modifier that takes its OWN flags (`sudo -u alice bash -c …`) is in
+// FLAGGED_MODIFIERS: the search skips its flag/value pairs by taking the
+// first later word that names a shell, so no option grammar is modelled.
+const FLAGGED_MODIFIERS = new Set(['sudo', 'doas', 'su', 'nice', 'ionice', 'setsid', 'timeout', 'stdbuf', 'chroot']);
 const NON_COMMAND_PREFIX = new Set([
   'then', 'else', 'do', '$', '-', '*', '&&', '||',
   'time', 'exec', 'nohup', 'env', 'command',
@@ -350,7 +348,11 @@ const shellDashCPayloads = (str) => {
     // env assignment, a shell keyword, or a list/prompt marker may precede the
     // command name. Those are not commands; `echo` is, which is exactly the
     // line the search-anywhere version got wrong.
-    const gi = group.findIndex((t) => !skippable(t));
+    let gi = group.findIndex((t) => !skippable(t));
+    // A modifier with its own flags (`sudo -u alice bash -c …`): the invoker is the first later word that names a shell.
+    if (gi !== -1 && FLAGGED_MODIFIERS.has(bareCommandName(group[gi]))) {
+      gi = group.findIndex((t, k) => k > gi && SHELL_INVOKER_RE.test(bareCommandName(t).replace(/^`/, '')));
+    }
     if (gi !== -1 && SHELL_INVOKER_RE.test(bareCommandName(group[gi]).replace(/^`/, ''))) {
       const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]{0,20}c$/.test(t.value));
       const payload = ci !== -1 ? group.slice(ci + 1).find((t) => !t.redir) : undefined;

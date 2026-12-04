@@ -3444,7 +3444,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   test('every shell -<cluster>c spelling and an unquoted $-word pathspec are unscoped', () => {
-    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', '`git commit -m x`', '`bash -c "git commit -m x"`', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- "$@"', 'git commit -m x -- "${FILES[@]}"', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', '`git commit -m x`', '`bash -c "git commit -m x"`', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- "$@"', 'git commit -m x -- "${FILES[@]}"', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x', 'sudo -u alice bash -c "git commit -m x"', 'timeout 5 sh -c "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 1, c);
     for (const c of ['bash -lc "git commit -m x -- a"', 'git commit -m x -- "$FILES"', "git commit -m x -- '$FILES'", 'git commit -m x -- $A b', 'git commit -m x -- a$B', 'git commit -m x -- "$A" "$B"', 'bash <<< "git commit -m x -- a"', 'cat <<< "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 0, c);
   });
 
@@ -3546,7 +3546,8 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
   });
   test('property: any whitespace spelling of the recipe is accepted and a swapped command order is refused', () => {
-    const swapped = RECIPE.replace('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"', 'git commit -m "chore: stop tracking planning docs" && git rm -r --cached .planning/');
+    // Written by hand, not derived from RECIPE: the commit runs before the untrack.
+    const swapped = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git commit -m "chore: stop tracking planning docs" && git rm -r --cached .planning/; else echo "unrelated staged paths; unstage them first" >&2; false; fi';
     fc.assert(fc.property(fc.stringMatching(/^[ \t\n]{1,4}$/), (ws) => {
       assert.equal(holdsRecipe(RECIPE.replace(/ /g, ws)), true);
       assert.equal(holdsRecipe(swapped.replace(/ /g, ws)), false);
