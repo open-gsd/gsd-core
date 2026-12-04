@@ -1738,8 +1738,12 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     test('a BATCH.json that is a directory fails closed', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
-      fs.mkdirSync(path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json'), { recursive: true });
-      assert.equal(findUnfinishedBatchItems(dir).ok, false);
+      const manifestPath = path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json');
+      fs.mkdirSync(manifestPath, { recursive: true });
+      const found = findUnfinishedBatchItems(dir);
+      assert.equal(found.ok, false);
+      assert.equal(found.code, 'EISDIR');
+      assert.equal(found.path, manifestPath);
     });
 
     test('quick-batches as a file (not a directory) fails closed', (t) => {
@@ -1786,7 +1790,8 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
         if (viaLink) fs.symlinkSync(fifo, path.join(batchDir, 'BATCH.json'));
         const found = readInChild('findUnfinishedBatchItems', dir);
         assert.equal(found.ok, false);
-        assert.match(found.reason, /BATCH\.json.*not a regular file/);
+        assert.equal(found.code, 'ENXIO', 'refused as not a regular file');
+        assert.equal(found.path, path.join(batchDir, 'BATCH.json'));
       });
     }
 
@@ -1800,10 +1805,12 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       fs.symlinkSync('/dev/null', path.join(batchDir, 'BATCH.json'));
       const found = findUnfinishedBatchItems(dir);
       assert.equal(found.ok, false);
-      assert.match(found.reason, /BATCH\.json.*not a regular file/);
+      assert.equal(found.code, 'ENXIO', 'refused as not a regular file');
+      assert.equal(found.path, path.join(batchDir, 'BATCH.json'));
       const loaded = loadBatch(dir, 'b1');
       assert.equal(loaded.ok, false);
-      assert.match(loaded.reason, /unable to read BATCH\.json for batch b1: .*not a regular file/);
+      assert.equal(loaded.code, 'ENXIO', 'refused as not a regular file');
+      assert.equal(loaded.path, path.join(batchDir, 'BATCH.json'));
     });
 
     test('a BATCH.json that is a symlink to a regular manifest is still read, as loadBatch reads it (control)', (t) => {
@@ -1842,7 +1849,8 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       if (!plantFifo(t, path.join(batchDir, 'BATCH.json'))) return;
       const loaded = readInChild('loadBatch', dir, 'b1');
       assert.equal(loaded.ok, false);
-      assert.match(loaded.reason, /unable to read BATCH\.json for batch b1: .*not a regular file/);
+      assert.equal(loaded.code, 'ENXIO', 'refused as not a regular file');
+      assert.equal(loaded.path, path.join(batchDir, 'BATCH.json'));
     });
 
     test('a workstream reads its own quick-batches directory', (t) => {
