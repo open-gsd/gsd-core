@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 327,
+  "count": 329,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 61,
-    "SEAM": 54,
+    "SEAM": 56,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -1385,6 +1385,16 @@
       "id": "SEAM.phase-locator-bracket-resolution.owns",
       "klass": "SEAM",
       "value": "every current-checkout phase-directory resolver threads phase_id_convention into matchPhaseDirs only when it resolves to bracket: findPhaseInternal/find-phase, phase-plan-index, phases list --phase, phase next-decimal, init manager, milestone complete's unstarted guard, roadmap analyze headings/table rows, smart-entry verification lookup, verify drift lookup, state position recovery, and phase remove; null, sequential, and milestone-prefixed lookups receive undefined and retain their prior bytes. The shared locator canonicalizes an unqualified bracket query through phase-id-display phaseToken, so writer-emitted two-digit segments resolve consistently (`1.1` -> `01.01`) while qualified forms pass through and legacy normalizePhaseName behavior stays unchanged; matchPhaseDirsForLookup tries that canonical spelling first, then retries the preserved legacy-normalized spelling (`01.1`) only when the canonical pass has no match, keeping migration-window decimal directories readable. A bare bracket token used against the current physical phase tree is first qualified with the active project_code plus the milestone resolved by getMilestoneInfo: an exact qualified directory wins, differently-qualified prior-milestone directories are excluded from fallback, and migration-window legacy names remain eligible. Archive-directory searches omit the active scope so an explicitly archived lookup keeps working. After selection, bracket result shaping is used only when the matched directory carries BRACKET_DIR_PREFIX_SRC after foldBracketId; a legacy active or archived directory deliberately retained by bracket-mode matching keeps its exact pre-bracket phase_number/phase_name shaping (#4304)"
+    },
+    {
+      "id": "SEAM.phase-locator-foreign-prefix-guard.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/phase-locator.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-locator-foreign-prefix-guard.owns",
+      "klass": "SEAM",
+      "value": "guardedFindPhase(ctx, phase, projectCode, phaseNaming) is the single owner of the #2056 foreign-prefix guard over findPhaseInternal, used by init and the milestone ship gate token map (#5482)"
     },
     {
       "id": "SEAM.phase-locator-milestone-enum.enforced-by",
