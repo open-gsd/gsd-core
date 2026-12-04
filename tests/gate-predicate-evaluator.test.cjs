@@ -218,6 +218,7 @@ describe('evaluatePredicate — phase context environment', () => {
     assert.deepEqual(shell.calls[0].env, {
       GSD_GATE_PHASE_NUMBER: '', GSD_GATE_PHASE_DIR: '', GSD_GATE_PHASE_REQ_IDS: '',
     });
+  });
 
   describe('every placeholder must be provably in plain double quotes (a conservative refusal)', () => {
     const ctx = { cwd: '/proj', phaseNumber: '01', phaseDir: '/a b', phaseReqIds: 'R-1' };
@@ -384,7 +385,6 @@ describe('evaluatePredicate — phase context environment', () => {
         }
       }
     });
-  });
   });
 
   test('each retired context spelling is rejected before execution, including quoted forms', () => {
