@@ -1617,7 +1617,7 @@ describe('#6542: state prune --keep-recent validation', () => {
     const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir);
     assert.strictEqual(result.exitCode, 1);
     const { message } = JSON.parse(result.error);
-    assert.ok(message.includes(`(got "${'x'.repeat(63)}"… (75 characters))`), message);
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${'x'.repeat(63)}"… (75 characters))`);
   });
 
   test('the echo keeps a surrogate pair that ends exactly at the 64-unit bound whole', () => {
@@ -1706,7 +1706,20 @@ describe('#6542: state prune --keep-recent validation', () => {
       const out = JSON.parse(result.output);
       assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'the early-return shape, not a prune result');
       assert.strictEqual(out.pruned, false);
-      assert.ok(out.reason.endsWith(`--keep-recent ${k}`), out.reason);
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
+    });
+  }
+
+  for (const flag of ['-h', '--help']) {
+    test(`--keep-recent ${flag} is the global help flag: usage on stdout, exit 0, nothing read or written (control)`, () => {
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['state', 'prune', '--keep-recent', flag], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const usage = runGsdTools([flag], tmpDir);
+      assert.strictEqual(usage.exitCode, 0, usage.error);
+      assert.ok(usage.output.length > 0, 'the global help prints usage');
+      assert.strictEqual(result.output, usage.output, 'the same usage the bare help flag prints');
       assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
       assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
     });
@@ -1726,12 +1739,15 @@ describe('#6542: state prune --keep-recent validation', () => {
     assert.strictEqual(out.cutoff_phase, 7);
   });
 
-  for (const bad of [-1, 1.5, NaN, Infinity, '-1', 'abc', '', ' 3', '1.5', Number.MAX_SAFE_INTEGER + 1, null]) {
+  for (const [bad, echo] of [
+    [-1, '-1'], [1.5, '1.5'], [NaN, 'NaN'], [Infinity, 'Infinity'], ['-1', '"-1"'], ['abc', '"abc"'], ['', '""'],
+    [' 3', '" 3"'], ['1.5', '"1.5"'], [Number.MAX_SAFE_INTEGER + 1, '9007199254740992'], [null, 'object'],
+  ]) {
     test(`cmdStatePrune refuses a programmatic keepRecent of ${JSON.stringify(String(bad))}`, () => {
       const before = fs.readFileSync(statePath);
       assert.throws(
         () => stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: bad, dryRun: false, silent: true }, true),
-        { name: 'TypeError', message: /--keep-recent must be a whole number >= 0/ },
+        { name: 'TypeError', message: `state prune: --keep-recent must be a whole number >= 0 (got ${echo})` },
       );
       assert.deepStrictEqual(fs.readFileSync(statePath), before);
       assert.strictEqual(fs.existsSync(archivePath), false);
