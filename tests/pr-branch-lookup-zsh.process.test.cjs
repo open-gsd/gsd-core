@@ -7,15 +7,19 @@
  * `pr-branch-published-marker-failures.test.cjs`.
  */
 
-const { describe, test } = require('node:test');
+const { after, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const { cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { gitChildEnv } = require('./helpers/isolated-env.cjs');
+const { gitChildEnv, createHermeticRoot } = require('./helpers/isolated-env.cjs');
 const { lookupHelperLines, prMergedFns, useRepos, commitRound, publish, squashMerge } = require('./helpers/pr-branch-published-fixture.cjs');
 
-const zsh = (script, options) => runHook('-c', [script], { interpreter: 'zsh', ...options });
+// Every zsh run, the probe included, gets a fixture home: the developer's .zshenv never loads.
+const home = createHermeticRoot('gsd-prb-zsh-home-');
+const zsh = (script, options) => runHook('-c', [script], { interpreter: 'zsh', env: gitChildEnv(home), ...options });
 
 describe('#5469 pr-branch lookup helpers under zsh', () => {
+  after(() => cleanup(home));
   const missing = zsh('exit 0').code === 'ENOENT';
   const repo = useRepos();
 
