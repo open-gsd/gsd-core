@@ -257,31 +257,28 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.deepEqual(changed(dir), ['two.txt']);
   });
 
+  // The count arm leaves a marker file: only a run that got past the guard reaches the count.
+  const COUNT_ARM = '*"rev-list --count"*) touch COUNTED; return 1 ;;';
+
   // `main^{tree}` names a tree: only a commit can be a target.
   for (const target of ['nosuch', 'main^{tree}']) {
-    test(`an unknown target (${target}) stops the run with exit 1 and changes no ref`, () => {
+    test(`an unknown target (${target}) stops the run before the count and changes no ref`, () => {
       const dir = repo();
       commitRound(dir, 1);
-      const r = publish(dir, target);
+      const r = publish(dir, target, { arms: COUNT_ARM });
       assert.equal(r.status, 1);
+      assert.ok(!fs.existsSync(path.join(dir, 'COUNTED')), 'the guard stopped the run before the count');
       noRefs(dir);
     });
   }
 
   // CURRENT_BRANCH is empty on a detached HEAD; the keyed refs and the -pr name would be built from nothing.
-  test('an unknown target stops the run before any ref is built', () => {
+  test('a detached HEAD stops the run before the count and changes no ref', () => {
     const dir = repo();
     commitRound(dir, 1);
-    const before = refsOf(dir);
-    assert.equal(publish(dir, 'no-such-target').status, 1);
-    assert.deepEqual(refsOf(dir), before);
-  });
-
-  test('a detached HEAD is refused before any ref is built', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    const r = publish(dir, 'main', { branch: '' });
+    const r = publish(dir, 'main', { branch: '', arms: COUNT_ARM });
     assert.equal(r.status, 1);
+    assert.ok(!fs.existsSync(path.join(dir, 'COUNTED')), 'the guard stopped the run before the count');
     noRefs(dir);
   });
 
