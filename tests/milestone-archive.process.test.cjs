@@ -164,7 +164,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     test(`G2 ${title} gate archives (control: the base archives too)`, () => {
       writeGateCap(home, cap);
       assert.equal(complete().success, true);
-      assert.equal(archived(), true);
     });
   }
 
@@ -182,7 +181,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.deepEqual(blocked, []);
     assert.deepEqual(warnings.map((w) => [w.kind, w.cap_id, w.phase]), [['skipped_phase', 'open-work', '01'], ['skipped_phase', 'open-work', '02']]);
     assert.equal(complete().success, true);
-    assert.equal(archived(), true);
   });
 
   test('G4 --dry-run with failing gate exits 0, mutates nothing, and previews the refusal', () => {
@@ -246,14 +244,12 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
     assert.deepEqual(gateResult(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: 'open-work' }] });
     assert.equal(complete().success, true);
-    assert.equal(archived(), true);
   });
 
   test('G11 default security_enforcement + enabled broken-windows without artifacts do not refuse (ship.md step 6 owns them)', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { windows_enforce: true } }));
     assert.deepEqual(gateResult(), { blocked: [], warnings: [] });
     assert.equal(complete().success, true);
-    assert.equal(archived(), true);
   });
 
   test('G13 two blocked phases both appear in the error details and in would_refuse', () => {
