@@ -904,6 +904,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostics[0].remedy.action, REMEDY_ACTION.ADVISE);
     assert.deepEqual(diagnostics[0].remedy.args.shown, ['.planning/state.json', '.planning/workstreams/ws1/state.json']);
     assert.equal(diagnostics[0].remedy.args.more, 0);
+    assert.ok(diagnostics[0].message.startsWith('Tracked by git: .planning/state.json, .planning/workstreams/ws1/state.json. '), diagnostics[0].message);
     const tracked = runAdvisedThenListTracked(cwd, diagnostics[0]);
     assert.ok(!tracked.some((rel) => rel.endsWith('state.json')), `the remedy untracked every copy: ${tracked}`);
     assert.ok(fs.existsSync(path.join(cwd, '.planning', 'state.json')), 'the file stays on disk');
@@ -929,6 +930,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostic.severity, SEVERITY.WARNING);
     assert.equal(diagnostic.remedy.action, REMEDY_ACTION.ADVISE);
     assert.deepEqual(diagnostic.remedy.args.shown, ['.planning/a\\nb/state.json'], 'the newline reaches the listing escaped');
+    assert.ok(!/[\n\r]/.test(diagnostic.message), 'no raw newline in the message');
     assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', '.planning/a\nb/STATE.md'], 'the advised command untracks the newline-named path');
   });
 
