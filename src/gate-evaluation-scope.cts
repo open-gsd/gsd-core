@@ -632,7 +632,7 @@ export function sinceAsFilterSupported(output: string): boolean {
 /** One record per commit: sha, committer time, subject; `%x1e` frames the record so an empty or space-edged subject survives the runner's trim. */
 const HEAD_LOG_FORMAT = '--format=%H%x1f%ct%x1f%s%x1e';
 
-/** The reader of a unix-seconds field (`%ct`, `%at`) of a `subjectsOccurOnHead` git log record; null when it is not all digits. */
+/** The reader of a unix-seconds git log field (`%ct`, `%at`); null when it is not all digits. */
 function unixSeconds(field: string | undefined): number | null {
   return field !== undefined && /^[0-9]+$/.test(field.trim()) ? Number(field) : null;
 }
