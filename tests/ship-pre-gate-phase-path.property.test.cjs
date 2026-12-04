@@ -8,7 +8,7 @@
  * inside it and exits 3.
  *
  * Property: for a phase dir `01-<s>` holding OPEN_WORK, the dry-run's would_refuse entry for phase 01 has
- * reason `predicate_blocked` and details.exitCode 3. G22 and G22b of milestone-archive.test.cjs pin that no hidden command runs.
+ * reason `predicate_blocked` and details.exitCode 3. G22 and G22b of milestone-archive.process.test.cjs pin that no hidden command runs.
  */
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
