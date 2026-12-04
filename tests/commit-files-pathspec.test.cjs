@@ -31,7 +31,7 @@ const {
 const { PROMPT_ROOTS } = require('../scripts/lib/scan-files.cjs');
 const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
-const { holdsRecipe, RECIPE } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
+const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
 const { conditionLineProblems } = require('../scripts/static-checks/commit-condition-line.cjs');
 const { wipRootNoteProblems, KIND, REQUIRED_FILES, run: runWipRootNote } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
 
@@ -3444,7 +3444,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   test('every shell -<cluster>c spelling and an unquoted $-word pathspec are unscoped', () => {
-    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', '`git commit -m x`', '`bash -c "git commit -m x"`', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
+    for (const c of ['bash -lc "git commit -m x"', 'bash -ec "git commit -m x"', 'sh -euc "git commit -m x"', 'git commit -m x -- $FILES', '`git commit -m x`', '`bash -c "git commit -m x"`', 'git commit -m x -- $A $B', 'git commit -m x -- $A$B', 'git commit -m x -- $(git diff --name-only)', 'git commit -m x -- `git diff --name-only`', 'H=`git commit -m x`', 'echo "`git commit -m x`"', 'git commit -m x -- $@', 'git commit -m x -- "$@"', 'git commit -m x -- "${FILES[@]}"', 'git commit -m x -- $1', 'git commit -m x -- $(a $(b))', 'git commit -m x -- $FILES 2>&1', 'git commit -m x -- $FILES >/dev/null', 'x=$(git commit -m x -- $FILES)', 'x=$(git commit -m x -- $(a) $B)', 'x=$(git commit -m x -- .)', '(git commit -m x -- .)', 'H=`git commit -m x -- .`', 'bash <<< "git commit -m x"', 'G=git; $G commit -m x']) assert.equal(unscopedGitCommits(c).length, 1, c);
     for (const c of ['bash -lc "git commit -m x -- a"', 'git commit -m x -- "$FILES"', "git commit -m x -- '$FILES'", 'git commit -m x -- $A b', 'git commit -m x -- a$B', 'git commit -m x -- "$A" "$B"', 'bash <<< "git commit -m x -- a"', 'cat <<< "git commit -m x"']) assert.equal(unscopedGitCommits(c).length, 0, c);
   });
 
@@ -3552,6 +3552,15 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       assert.equal(holdsRecipe(swapped.replace(/ /g, ws)), false);
     }), { seed: 5211, numRuns: 100 });
   });
+  test('the stop-tracking recipe scan reaches any doc that shows the recipe command, with no list of copies', (t) => {
+    const root = createTempDir('stop-tracking-scan-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'docs', 'new-lang'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'docs', 'new-lang', 'copy.md'), `\`\`\`bash\n${RECIPE}\n\`\`\`\n`);
+    assert.deepStrictEqual(runStopTracking({ root }), []);
+    fs.writeFileSync(path.join(root, 'docs', 'new-lang', 'copy.md'), 'git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"\n');
+    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/new-lang/copy.md']);
+  });
   // The repo scan is the static check scripts/static-checks/commit-condition-line.cjs; this holds its verdicts.
   test('a test-file commit needs its own condition line and shares its fence with no other commit', () => {
     const ok = 'If there are test files, commit them:\n\n```bash\ngit add {test_files}\n```\n';
@@ -3571,14 +3580,12 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(badPlaceholderLines('" -- x', 'docs/git-integration.md').length, 1);
     assert.deepStrictEqual(badPlaceholderLines('ok\ngit commit -m x -- <path>').map((b) => b.line), [2]);
   });
-  test('the placeholder length caps hold at limit-1, limit and limit+1', () => {
-    const at = (n) => `git commit -m x -- <${'p'.repeat(n)}>`;
-    for (const n of [79, 80]) assert.equal(badPlaceholderLines(at(n)).length, 1, `${n} inner chars are flagged`);
-    assert.equal(badPlaceholderLines(at(81)).length, 0, '81 inner chars escape the cap');
-    // The span holds n characters between its quotes and ends in a placeholder that only an unstripped span leaves behind.
-    const quoted = (n) => `git commit -m x -- '${':(literal)'.padEnd(n - 3, 'p')}<x>'`;
-    for (const n of [199, 200]) assert.deepStrictEqual(badPlaceholderLines(quoted(n)), [], `${n}-char quoted span is stripped`);
-    assert.equal(badPlaceholderLines(quoted(201)).length, 1, 'a 201-char span is not stripped: its placeholder is flagged');
+  test('the placeholder verdict depends on the quoting, never on the length of the placeholder or the quoted span', () => {
+    for (const n of [80, 81, 500]) {
+      assert.equal(badPlaceholderLines(`git commit -m x -- <${'p'.repeat(n)}>`).length, 1, `a ${n}-char <placeholder> is flagged`);
+      assert.equal(badPlaceholderLines(`git commit -m x -- {${'p'.repeat(n)}}`).length, 1, `a ${n}-char {placeholder} is flagged`);
+      assert.deepStrictEqual(badPlaceholderLines(`git commit -m x -- ':(literal)<${'p'.repeat(n)}>'`), [], `a ${n}-char quoted span is no placeholder`);
+    }
   });
   test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
     const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
@@ -3603,18 +3610,16 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     // A scoped `.planning` pathspec is no `-- .` example.
     assert.equal(wipRootNoteProblems('git add -A -- .planning && git commit -m x -- .planning/STATE.md')[0].kind, KIND.NO_EXAMPLE);
   });
-  test('the WIP example windows hold at limit-1, limit and limit+1', () => {
-    // The space after `.` is part of the first window, so it holds n + 1 characters.
-    const problems = (n, m) => wipRootNoteProblems(`git add -A -- . ${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .`);
-    for (const [n, m] of [[198, 0], [199, 0], [0, 199], [0, 200]]) assert.equal(problems(n, m)[0].kind, KIND.NO_ROOT_NOTE, `${n}/${m} filler chars are matched`);
-    for (const [n, m] of [[200, 0], [0, 201]]) assert.equal(problems(n, m)[0].kind, KIND.NO_EXAMPLE, `${n}/${m} filler chars escape the window`);
-  });
-  test('property: any filler inside both windows keeps the example matched, and only the root note decides the verdict', () => {
-    const filler = fc.integer({ min: 0, max: 199 });
+  test('property: any filler between the commands keeps the example matched, and only the root note decides the verdict', () => {
+    const filler = fc.integer({ min: 0, max: 600 });
     fc.assert(fc.property(filler, filler, fc.boolean(), (n, m, note) => {
-      const line = `git add -A -- . ${'x'.repeat(n)}git commit ${'y'.repeat(m)} -- .${note ? " # from THIS worktree's root" : ''}`;
+      const line = `git add -A -- . && echo ${'x'.repeat(n)} && git commit -m ${'y'.repeat(m)} -- .${note ? " # from THIS worktree's root" : ''}`;
       assert.deepStrictEqual(wipRootNoteProblems(line).map((p) => p.kind), note ? [] : [KIND.NO_ROOT_NOTE]);
     }), { seed: 5211, numRuns: 100 });
+  });
+  test('a WIP example inside an echo payload is read', () => {
+    assert.deepStrictEqual(wipRootNoteProblems('echo "1. git add -A -- . && git commit -m x -- ."  # from THIS worktree\'s root'), []);
+    assert.equal(wipRootNoteProblems('echo "1. git add -A -- . && git commit -m x -- ."')[0].kind, KIND.NO_ROOT_NOTE);
   });
   test('the repo scan reaches a prompt outside the required files and reports the example line', (t) => {
     const root = createTempDir('wip-root-note-');

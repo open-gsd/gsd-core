@@ -21,7 +21,7 @@ function conditionLineProblems(md) {
   const blk = scanFencedBlocks(lines).find((b) => b.openLineIdx === add - 1);
   const fence = blk ? lines.slice(add, blk.closeLineIdx) : [];
   const problems = [];
-  if (!(add > 2 && blk?.infoString === 'bash' && /^If .*test.*commit/.test(lines[add - 3]))) problems.push('a condition line must precede the test-file commit');
+  if (!(add > 2 && blk?.infoString === 'bash' && /^If .{0,200}test.{0,200}commit/.test(lines[add - 3]))) problems.push('a condition line must precede the test-file commit');
   if (fence.some((l) => l.includes('gsd_run query commit'))) problems.push('the test-file fence must hold no other commit');
   return problems;
 }

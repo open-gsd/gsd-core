@@ -336,7 +336,7 @@ const NON_COMMAND_PREFIX = new Set([
 // the substitution-glues-to-the-binary class across every command-name
 // test rather than only the one the finding named.
 const skippable = (t) => t.redir
-  || (/^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?=/.test(t.value) && !t.value.includes('$('))
+  || (/^[A-Za-z_][A-Za-z0-9_]{0,64}(\[[^\]]{0,200}\])?=/.test(t.value) && !t.value.includes('$('))
   || NON_COMMAND_PREFIX.has(t.value);
 const shellDashCPayloads = (str) => {
   const payloads = [];
@@ -393,8 +393,8 @@ const gitSubcommandIdx = (toks, gi) => {
 };
 // `:(literal)*` names a file called `*`, not the tree.
 const isWholeTree = (a) => !/^:\([^)]{0,64}\bliteral\b[^)]{0,64}\)\*/.test(a) && /^(?::\((?:top|literal|glob|icase)[^)]{0,64}\)|:\/)?(?:\.\.?(?:\/{1,64}\.\.?){0,32}\/{0,64}|\/?)(?:\*{1,64}(?:\/{1,64}\*{1,64}){0,32})?$/.test(a);
-// A pathspec made only of expansion words (`$A`, `$1`, `$@`, `${A}`, `$(cmd)`, a backtick command), none quoted and none carrying a literal part: each may expand to nothing, so the commit can take the whole index.
-const ONLY_EXPANSIONS_RE = /^(?:\s{0,8}(?:\$\{[^}]{0,64}\}|\$[A-Za-z_]\w{0,64}|\$[0-9@*#?!-]|\$\((?:[^()]|\([^()]{0,200}\)){0,400}\)|`[^`]{0,400}`)){1,16}\s{0,8}$/;
+// A pathspec made only of expansion words (`$A`, `$1`, `$@`, `${A}`, `$(cmd)`, a backtick command, and the quoted `"$@"` and `"${A[@]}"`), none carrying a literal part: each may expand to nothing, so the commit can take the whole index.
+const ONLY_EXPANSIONS_RE = /^(?:\s{0,8}(?:"\$@"|"\$\{[A-Za-z_]\w{0,64}\[@\]\}"|\$\{[^}]{0,64}\}|\$[A-Za-z_]\w{0,64}|\$[0-9@*#?!-]|\$\((?:[^()]|\([^()]{0,200}\)){0,400}\)|`[^`]{0,400}`)){1,16}\s{0,8}$/;
 // A trailing `)` with no opener in the word, or an odd backtick, closes the enclosing substitution, not the word.
 const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/\(/g) || []).length) || (/`$/.test(a) && a.match(/`/g).length % 2 === 1) ? a.slice(0, -1) : a);
 // Exclude magic in either spelling: the short run `:!`, `:^`, `:/!` and the long list `:(top,exclude)`, `:(exclude,glob)`.
