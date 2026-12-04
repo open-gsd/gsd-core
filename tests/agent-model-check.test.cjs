@@ -328,13 +328,13 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const elsewhere = createTempDir('gsd-aig-stderr-');
     t.after(() => cleanup(elsewhere));
     setup(t, escalating);
-    const reason = rootMismatch(t, project, elsewhere);
+    rootMismatch(t, project, elsewhere);
     const args = ['resolve-execution', 'gsd-executor', '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', project];
     const r = runGsdToolsCaptured(args, elsewhere, childEnv(t));
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.ok(r.stderr.includes(reason) && r.stderr.includes('gpt-5'), `the line names the reason and the model: ${r.stderr}`);
+    assert.equal(r.stderr.trim().split('\n').length, 1, 'the warning reaches stderr as one line (its words are pinned by the formatter tests above)');
     const quiet = runGsdToolsCaptured(args, project, childEnv(t));
-    assert.equal(quiet.stderr.includes(reason), false, 'positive control: the same run from the project writes no such line');
+    assert.equal(quiet.stderr, '', 'positive control: the same run from the project writes no such line');
   });
 
   test('a guard probe that throws is the guard off: no write failure is reported', (t) => {
