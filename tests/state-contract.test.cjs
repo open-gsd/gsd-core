@@ -1624,6 +1624,19 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       });
     }
 
+    // A probe git cannot answer carries nothing: the migration stays staged beside the scoped commit, not half-committed.
+    test('aMigrationListingThatFailsIsNotCarriedIntoAScopedCommit', (t) => {
+      const tmpDir = trackedProject(t);
+      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
+      git(tmpDir, 'add', '--', '.planning/STATE.md');
+      git(tmpDir, 'commit', '-q', '-m', 'state');
+      publishStateContract(stubProjectContext(tmpDir));
+      fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
+      interceptGit(t, (args) => (args.includes('--name-status') ? failedGit('fatal: bad object') : undefined));
+      assert.deepStrictEqual(commitStateMd(tmpDir), ['.planning/STATE.md']);
+      assert.ok(stagedPaths(tmpDir).includes('.planning/state.json'), 'the removal stays staged');
+    });
+
     test('aParentsLiteralPathspecsSettingDoesNotHideTheTrackedCopy', (t) => {
       const tmpDir = trackedProject(t);
       setEnvForTest(t, { GIT_LITERAL_PATHSPECS: '1' });

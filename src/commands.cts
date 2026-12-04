@@ -2461,13 +2461,19 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
-  // A probe git cannot answer (non-zero exit, timeout) leaves empty stdout, so nothing is carried: the half-done migration stays
-  // staged and the next boundary finishes it (`untrackTrackedStateJson`), the same fail-safe as a failed `stagedCount` below.
-  const migrationStaged = explicitFiles && preStaged.size > 0
+  // A probe git cannot answer (non-zero exit, timeout) carries nothing: the half-done migration stays staged and the next
+  // boundary finishes it (`untrackTrackedStateJson`), the same fail-safe as a failed `stagedCount` below.
+  const migrationProbe = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
         { cwd, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
-      ).stdout.split('\0').filter(Boolean)
+      )
+    : null;
+  if (migrationProbe && migrationProbe.exitCode !== 0) {
+    process.stderr.write(`warning: could not list the staged state.json migration (${(migrationProbe.stderr || 'git timed out').trim()}); it stays staged for the next boundary.\n`);
+  }
+  const migrationStaged = migrationProbe && migrationProbe.exitCode === 0
+    ? migrationProbe.stdout.split('\0').filter(Boolean)
         // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
         .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(cwd, x) ? [x] : []))
         // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir: keep the rule file of a publish path only
@@ -2481,7 +2487,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // `-c diff.relative=false` keeps the whole-index count whole under a user's `diff.relative=true` (and git before 2.28 lacks `--no-relative`);
   // a failed probe counts as "paths outside" (NaN never equals).
   const stagedCount = (relative: '--relative' | ''): number => {
-    const r = execGit(['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '-z', ...(relative ? [relative] : [])], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
+    const r = execGit(['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '-z', '--no-renames', ...(relative ? [relative] : [])], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
     return r.exitCode === 0 ? r.stdout.split('\0').filter(Boolean).length : Number.NaN;
   };
   const nothingOutsideCwd = migrationStaged.length === 0 || stagedCount('') === stagedCount('--relative');
