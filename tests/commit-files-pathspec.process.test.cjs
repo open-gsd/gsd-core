@@ -101,6 +101,17 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       assert.deepStrictEqual(head, docs === 'false' ? ['code'] : ['.planning/STATE.md', 'code']);
     }
   });
+  test('fast.md commit fence (scratch repo): a path another session staged stops it before any commit', (t) => {
+    const body = bashFenceAfter('gsd-core/workflows/fast.md', '<step name="commit">');
+    const fence = body.slice(body.findIndex((l) => l.startsWith('COMMIT_DOCS='))).join('\n');
+    const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5489f2-');
+    fs.writeFileSync(path.join(dir, 'foreign'), 'f'); git('add', 'foreign');
+    fs.writeFileSync(path.join(dir, 'code'), 'c');
+    const head = git('rev-parse', 'HEAD');
+    const r = runFence(dir, `gsd_run() { echo true; }\n${fence}`);
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+  });
   test('the squash and merge-with-history guards accept exactly one staged .planning REQUIREMENTS.md deletion and refuse anything else, also from a subdirectory under diff.relative', (t) => {
     // The guard is every fence line before the branch switch.
     for (const g of [guard('**Squash merge:**'), guard('**Merge with history:**')]) {
