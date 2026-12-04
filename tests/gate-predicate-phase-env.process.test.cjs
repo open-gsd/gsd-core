@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { evaluateCheckPredicate } = require('../gsd-core/bin/lib/gate-predicate.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 
 const predicateArgs = (command, phaseDir, phaseNumber = '01', phaseReqIds = '') => [
@@ -28,7 +29,7 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
   after(() => cleanup(root));
 
   const evaluate = (command, phaseDir, phaseNumber, phaseReqIds) =>
-    evaluateCheckPredicate({ projectDir: root, args: predicateArgs(command, phaseDir, phaseNumber, phaseReqIds) });
+    evaluateCheckPredicate({ ctx: resolveProjectContext(root), args: predicateArgs(command, phaseDir, phaseNumber, phaseReqIds) });
 
   test('a phase directory reached through a symlinked ancestor holding $(...) runs no command', (t) => {
     const hostile = path.join(root, 'ph$(touch PWNED)');
