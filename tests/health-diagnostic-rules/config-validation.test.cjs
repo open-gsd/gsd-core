@@ -35,13 +35,14 @@
  * throws MODULE_NOT_FOUND until this batch's implementation lands.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 
-const { createTempDir, createTempGitProject, cleanup } = require('../helpers.cjs');
+const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('../helpers.cjs');
+const { isolatedEnv } = require('../helpers/isolated-env.cjs');
 const { gitOrThrow, isFsLegalName } = require('../helpers/git-fixture.cjs');
 const { runHook, OUTCOME } = require('../helpers/process-seam.cjs');
 const { GIT_TIMEOUT_MS } = require('../helpers/timeouts.cjs');
@@ -880,9 +881,13 @@ describe('W034 — derived state.json still tracked by git', () => {
 
   // Runs the advised command in the project and lists what git still tracks: the remedy is judged by what it
   // does, not by its wording. The command is the typed `remedy.args.untrack`, built from `remedy.args.paths`.
+  let restoreGitConfig;
+  beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+  afterEach(() => restoreGitConfig());
+
   function runAdvisedThenListTracked(cwd, diagnostic) {
     const command = diagnostic.remedy.args.untrack;
-    const out = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd });
+    const out = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd, env: isolatedEnv({ home: cwd }) });
     assert.equal(out.exitCode, 0, `the advised command runs: ${out.stderr}`);
     return gitOrThrow(['ls-files', '-z'], { cwd }).split('\0').filter(Boolean);
   }
