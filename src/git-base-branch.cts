@@ -35,6 +35,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -143,9 +144,12 @@ export function _readGitKey(config: Record<string, unknown>, field: string): unk
  * and shape validation, which is all it reproduces (#3648 review Major 3).
  */
 function readEffectiveGitConfig(
-  cwd: string,
-  deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>
+  root: string | ProjectContext,
+  deps?: Pick<BaseBranchDeps, 'loadConfig' | 'readFile'>,
 ): EffectiveGitConfig {
+  // One root: a caller holding the resolved context passes it; the exported string APIs pass their string, which is
+  // wrapped only where the loader needs a context.
+  const cwd = typeof root === 'string' ? root : root.projectRoot;
   let config: Record<string, unknown> = {};
 
   if (deps?.readFile && !deps.loadConfig) {
@@ -165,7 +169,7 @@ function readEffectiveGitConfig(
     }
   } else {
     try {
-      config = (deps?.loadConfig ?? loadConfigSeam)(cwd, { persist: false });
+      config = (deps?.loadConfig ?? loadConfigSeam)(typeof root === 'string' ? contextForRoot(cwd) : root, { persist: false });
     } catch { /* configuration loading is fail-soft for branch resolution */ }
   }
 
@@ -395,9 +399,11 @@ export interface ProtectedBranchStatus {
 export function resolveProtectedBranchStatus(
   cwd: string,
   currentBranch: string,
-  deps?: BaseBranchDeps
+  deps?: BaseBranchDeps,
+  /** Where `.planning/config.json` lives when it is not the directory git runs in (default: `cwd`). */
+  configCwd: string = cwd
 ): ProtectedBranchStatus {
-  const effectiveConfig = readEffectiveGitConfig(cwd, deps);
+  const effectiveConfig = readEffectiveGitConfig(configCwd, deps);
   const { branch: baseBranch, verified } = resolveBaseBranchDiagnosticsWithConfig(
     cwd,
     effectiveConfig.baseBranch,
@@ -568,10 +574,11 @@ export function changedFilesSince(
  * Called by workflows via `gsd_run query git.base-branch`.
  */
 export function cmdGitBaseBranch(
-  cwd: string,
+  ctx: ProjectContext,
   args: string[],
   deps?: BaseBranchDeps
 ): string {
+  requireProjectContext(ctx, 'cmdGitBaseBranch');
   if (args[0] === '--is-protected') {
     if (args.length > 2) {
       error('Usage: git base-branch --is-protected [<branch>]', ERROR_REASON.USAGE);
@@ -595,7 +602,8 @@ export function cmdGitBaseBranch(
         `e.g. --is-protected "$CURRENT_BRANCH".\n`
       );
     }
-    const status = resolveProtectedBranchStatus(cwd, args[1] ?? '', deps);
+    // git runs in the checkout; the effective config is read from the project root.
+    const status = resolveProtectedBranchStatus(ctx.worktreeRoot, args[1] ?? '', deps, ctx.projectRoot);
     if (status.rejectedProtectedBranches.length > 0) {
       writeDiagnostic(
         `⚠ git-base-branch: ignoring ${status.rejectedProtectedBranches.length} unusable ` +
@@ -623,7 +631,8 @@ export function cmdGitBaseBranch(
     error(`Unknown flag for git.base-branch: ${args[0]}`, ERROR_REASON.USAGE);
   }
 
-  const { branch, verified } = resolveBaseBranchDiagnostics(cwd, deps);
+  const { baseBranch: configuredBase } = readEffectiveGitConfig(ctx, deps);
+  const { branch, verified } = resolveBaseBranchDiagnosticsWithConfig(ctx.worktreeRoot, configuredBase, deps);
   if (!verified) {
     const writeDiagnostic = deps?.writeDiagnostic ?? ((s: string) => process.stderr.write(s));
     writeDiagnostic(

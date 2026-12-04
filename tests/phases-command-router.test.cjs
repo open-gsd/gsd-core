@@ -20,15 +20,17 @@ describe('phases-command-router', () => {
   test('routes phases list with parsed options', () => {
     const calls = [];
     const phase = {
-      cmdPhasesList: (cwd, options, raw) => calls.push({ cwd, options, raw }),
+      cmdPhasesList: (ctx, options, raw) => calls.push({ ctx, options, raw }),
     };
+    // #6933: the verb takes the resolved ProjectContext the dispatcher hands the router.
+    const ctx = { projectRoot: '/tmp/proj', worktreeRoot: '/tmp/proj' };
 
     routePhasesCommand({
       phase,
       milestone: {},
       args: ['phases', 'list', '--type', 'plans', '--phase', '10', '--include-archived'],
-      cwd: '/tmp/proj',
       raw: true,
+      ctx,
       error: (msg) => {
         throw new Error(msg);
       },
@@ -36,7 +38,7 @@ describe('phases-command-router', () => {
 
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], {
-      cwd: '/tmp/proj',
+      ctx,
       options: { type: 'plans', phase: '10', includeArchived: true },
       raw: true,
     });
@@ -45,8 +47,10 @@ describe('phases-command-router', () => {
   test('routes phases clear with trailing args', () => {
     const calls = [];
     const milestone = {
-      cmdPhasesClear: (cwd, raw, trailing) => calls.push({ cwd, raw, trailing }),
+      cmdPhasesClear: (ctx, raw, trailing) => calls.push({ ctx, raw, trailing }),
     };
+    // #6879: the verb takes the resolved ProjectContext the dispatcher hands the router.
+    const ctx = { projectRoot: '/tmp/proj', worktreeRoot: '/tmp/proj' };
 
     routePhasesCommand({
       phase: {},
@@ -54,6 +58,7 @@ describe('phases-command-router', () => {
       args: ['phases', 'clear', '--confirm'],
       cwd: '/tmp/proj',
       raw: false,
+      ctx,
       error: (msg) => {
         throw new Error(msg);
       },
@@ -61,7 +66,7 @@ describe('phases-command-router', () => {
 
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], {
-      cwd: '/tmp/proj',
+      ctx,
       raw: false,
       trailing: ['--confirm'],
     });

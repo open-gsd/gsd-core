@@ -34,6 +34,7 @@ const {
 const {
   makeStatusProject,
 } = require('./helpers/graphify.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── auto-update describe ─────────────────────────────────────────────────────
 
@@ -134,7 +135,7 @@ describe('auto-update', () => {
         graphify_version: null,
       });
       t.after(() => cleanup(tmpDir));
-      const s = graphifyStatus(tmpDir);
+      const s = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(s.stale, true, 'auto-build failure must set stale=true');
       assert.ok(s.last_build_auto_update, 'last_build_auto_update must be exposed');
       assert.strictEqual(s.last_build_auto_update.status, 'failed');
@@ -151,7 +152,7 @@ describe('auto-update', () => {
         graphify_version: null,
       });
       t.after(() => cleanup(tmpDir));
-      const s = graphifyStatus(tmpDir);
+      const s = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(s.stale, true, 'auto-build in-flight must set stale=true');
       assert.strictEqual(s.last_build_auto_update.status, 'running');
     });
@@ -166,7 +167,7 @@ describe('auto-update', () => {
         graphify_version: null,
       });
       t.after(() => cleanup(tmpDir));
-      const s = graphifyStatus(tmpDir);
+      const s = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(s.stale, false, 'fresh graph + ok auto-build => not stale');
       assert.strictEqual(s.last_build_auto_update.status, 'ok');
     });
@@ -174,7 +175,7 @@ describe('auto-update', () => {
     test('graphifyStatus exposes last_build_auto_update: null when status file absent', (t) => {
       const tmpDir = makeStatusProject(null);
       t.after(() => cleanup(tmpDir));
-      const s = graphifyStatus(tmpDir);
+      const s = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(s.last_build_auto_update, null);
       assert.strictEqual(s.stale, false, 'no status file => stale follows mtime only');
     });

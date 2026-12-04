@@ -53,6 +53,7 @@ const { validateCapability, VALID_LOOP_POINTS } = require('../gsd-core/bin/lib/c
 const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const refactorTriggerCapability = require('../capabilities/refactor-trigger/capability.json');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 const ROUTER_MODULE_PATH = require.resolve('../gsd-core/bin/lib/refactor-trigger-command-router.cjs');
@@ -181,7 +182,7 @@ describe('refactor-trigger router: continues analyzing after one unreadable touc
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row54b'),
       _core: { output: (v) => outputs.push(v) },
@@ -326,7 +327,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row62'),
       _git: {
@@ -547,7 +548,7 @@ describe('refactor-trigger: disposition + ledger', () => {
     const evalOutputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(evaluate)'),
       _core: { output: (v) => evalOutputs.push(v) },
@@ -570,7 +571,7 @@ describe('refactor-trigger: disposition + ledger', () => {
     const declineOutputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'decline', '--phase', '1', '--reason', 'not now', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(decline)'),
       _core: { output: (v) => declineOutputs.push(v) },
@@ -816,7 +817,7 @@ describe('refactor-trigger: strict mode -> broken-windows ledger', () => {
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row86'),
       _core: { output: (v) => outputs.push(v) },
@@ -895,7 +896,7 @@ describe('refactor-trigger: strict-mode enforcement-gap warning', () => {
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('swe-3'),
       _core: { output: (v) => outputs.push(v) },

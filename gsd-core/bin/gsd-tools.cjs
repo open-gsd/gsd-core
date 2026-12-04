@@ -127,7 +127,8 @@
  *                                      separate, requirement rows with mapped-phase
  *                                      traceability, plan/task rows with planned+changed
  *                                      file provenance, and independent accepted_phases /
- *                                      completed_plans fractions). Takes no arguments.
+ *                                      completed_plans / halted_plans fractions). Takes no
+ *                                      arguments.
  *
  * Progress:
  *   progress [json|table|bar]          Render progress in various formats
@@ -302,7 +303,7 @@ try {
 const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput } = io;
-const { resolveProjectContext, legacyDispatchCwd } = require('./lib/project-context.cjs');
+const { resolveProjectContext, legacyDispatchCwd, contextForRoot } = require('./lib/project-context.cjs');
 
 // #1754: CLI skew detection — warn (stderr, non-blocking) if this gsd-tools.cjs
 // is NOT the project-local install while a project-local install exists. Catches
@@ -539,7 +540,7 @@ function _dispatchNonFamily({ registryCommand, registryArgs, legacyCommand, lega
  *   a promise of true when the router is one its module declares in `asyncRouters` and it
  *   returned a promise (#6332)
  */
-function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule }) {
+function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, requireModule, ctx }) {
   // Prototype-pollution guard: reject reserved property names as command keys
   if (command === '__proto__' || command === 'constructor' || command === 'prototype') {
     return false;
@@ -616,7 +617,8 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
 
   let _result;
   try {
-    _result = fn({ args, cwd, raw, error });
+    // `ctx` (#6879): the ProjectContext main() resolved once; a router that runs git reads it, the rest ignore it.
+    _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
     if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
@@ -827,7 +829,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     });
   }
 
-  function routeGit({ args, cwd }) {
+  function routeGit({ args, ctx }) {
     const subcommand = args[1];
     if (subcommand !== 'base-branch') {
       error(
@@ -836,10 +838,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       );
       return;
     }
-    cmdGitBaseBranch(cwd, args.slice(2));
+    cmdGitBaseBranch(ctx, args.slice(2));
   }
 
-  function routeConfigEnsureSection({ args, cwd, raw }) {
+  function routeConfigEnsureSection({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('config-ensure-section'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-ensure-section',
@@ -851,10 +853,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigEnsureSection(cwd, raw);
+    if (!handled) config.cmdConfigEnsureSection(ctx, raw);
   }
 
-  function routeConfigSet({ args, cwd, raw }) {
+  function routeConfigSet({ args, cwd, raw, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('config-set'), error);
     const handled = _dispatchNonFamily({
       registryCommand: 'config-set',
@@ -866,10 +868,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigSet(cwd, args[1], args[2], raw, { dryRun: parsed['dry-run'] });
+    if (!handled) config.cmdConfigSet(ctx, args[1], args[2], raw, { dryRun: parsed['dry-run'] });
   }
 
-  function routeConfigSetModelProfile({ args, cwd, raw }) {
+  function routeConfigSetModelProfile({ args, cwd, raw, ctx }) {
     // The seam starts after the owned profile slot; refuse flag-shaped profiles too.
     if (typeof args[1] === 'string' && args[1].startsWith('-')) {
       error(`Unknown flag for ${args[0]}: ${args[1]}`, ERROR_REASON.USAGE);
@@ -885,10 +887,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigSetModelProfile(cwd, args[1], raw);
+    if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -902,10 +904,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error,
       output: output,
     });
-    if (!handled) config.cmdConfigGet(cwd, args[1], raw, defaultValue);
+    if (!handled) config.cmdConfigGet(ctx, args[1], raw, defaultValue);
   }
 
-  function routeConfigNewProject({ args, cwd, raw }) {
+  function routeConfigNewProject({ args, cwd, raw, ctx }) {
     // A flag is a dash followed by a letter (`-x`, `--force`); `-1` is a negative-number JSON argument.
     // The spec's rejectShortFlags/unknownFlagMessage refuse both forms with today's wording (#5268 pins both).
     const parsed = parseNamedArgsOrExit(args, specFor('config-new-project'), error);
@@ -932,17 +934,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (positionals.length > 1) {
       error(`Unexpected argument for config-new-project: ${positionals[1]}. Usage: config-new-project [choices-json] [--dry-run]`, ERROR_REASON.USAGE);
     }
-    config.cmdConfigNewProject(cwd, positionals[0], raw, { dryRun: parsed['dry-run'] });
+    config.cmdConfigNewProject(ctx, positionals[0], raw, { dryRun: parsed['dry-run'] });
   }
 
-  function routeConfigPath({ args, cwd, raw, workstreamContext }) {
+  function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {
     parseNamedArgsOrExit(args, specFor('config-path'), error);
-    config.cmdConfigPath(cwd, raw, workstreamContext);
+    config.cmdConfigPath(ctx, raw, workstreamContext);
   }
 
-  async function routeMigrateConfig({ args, cwd, raw }) {
+  async function routeMigrateConfig({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('migrate-config'), error);
-    await config.cmdMigrateConfig(cwd, raw);
+    await config.cmdMigrateConfig(ctx, raw);
   }
 
   function routeResearchStore({ args, cwd, raw }) {
@@ -1007,15 +1009,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeAgentCommand({ args, raw });
   }
 
-  function routeSmartEntry({ args, cwd, raw, error }) {
-    smartEntryMod.runSmartEntry(cwd, args, raw);
+  function routeSmartEntry({ args, raw, error, ctx }) {
+    smartEntryMod.runSmartEntry(ctx, args, raw);
   }
 
-  function routeCheck({ args, cwd, raw, error }) {
-    routeCheckCommand({ args, cwd, raw });
+  function routeCheck({ args, raw, error, ctx }) {
+    routeCheckCommand({ args, raw, ctx });
   }
 
-  function routeFindPhase({ args, cwd, raw, error }) {
+  function routeFindPhase({ args, cwd, raw, error, ctx }) {
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: findPhase in sdk/src/query/phase.ts.
           const handled = _dispatchNonFamily({
@@ -1028,7 +1030,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             error,
             output: output,
           });
-          if (!handled) phase.cmdFindPhase(cwd, args[1], raw);
+          if (!handled) phase.cmdFindPhase(ctx, args[1], raw);
   }
 
   /**
@@ -1267,33 +1269,33 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // unquoted (multi word msg) invocations from different shells
           const head = firstListFlag !== -1 ? args.slice(0, firstListFlag) : args;
           const message = positionalWords(head, spec).join(' ') || undefined;
-          commands.cmdCommit(cwd, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed'], ctx);
+          commands.cmdCommit(ctx, message, parsed.files, raw, parsed.amend, parsed['no-verify'], parsed['files-removed']);
   }
 
-  function routeCheckCommit({ args, cwd, raw, error }) {
+  function routeCheckCommit({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('check-commit'), error);
-    commands.cmdCheckCommit(cwd, raw);
+    commands.cmdCheckCommit(ctx, raw);
   }
 
-  function routeCommitDocsGuard({ args, cwd, raw, error }) {
+  function routeCommitDocsGuard({ args, raw, error, ctx }) {
     const subcommand = args[1];
     if (subcommand === 'enable') {
       parseNamedArgsOrExit(args, specFor('commit-docs-guard.enable'), error);
-      commands.cmdCommitDocsGuardEnable(cwd, raw);
+      commands.cmdCommitDocsGuardEnable(ctx, raw);
     } else if (subcommand === 'disable') {
       parseNamedArgsOrExit(args, specFor('commit-docs-guard.disable'), error);
-      commands.cmdCommitDocsGuardDisable(cwd, raw);
+      commands.cmdCommitDocsGuardDisable(ctx, raw);
     } else {
       error('Unknown commit-docs-guard subcommand. Available: enable, disable', ERROR_REASON.SDK_UNKNOWN_COMMAND);
     }
   }
 
-  function routeCommitToSubrepo({ args, cwd, raw, error }) {
+  function routeCommitToSubrepo({ args, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('commit-to-subrepo'), error);
-          commands.cmdCommitToSubrepo(cwd, args[1], parsed.files, raw);
+          commands.cmdCommitToSubrepo(ctx, args[1], parsed.files, raw);
   }
 
-  function routePrSubrepo({ args, cwd, raw, error }) {
+  function routePrSubrepo({ args, raw, error, ctx }) {
     // #3884: the commit message is an optional leading positional the caller
           // owns (args[1]); when it is OMITTED, args[1] is itself the first flag
           // (e.g. `--repo`). The spec makes words past the verb free, so a flag's own
@@ -1311,14 +1313,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               ERROR_REASON.USAGE,
             );
           }
-          commands.cmdPrSubrepo(cwd, repo, branch, args[1], raw);
+          commands.cmdPrSubrepo(ctx, repo, branch, args[1], raw);
   }
 
-  function routeVerifySummary({ args, cwd, raw, error }) {
+  function routeVerifySummary({ args, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('verify-summary'), error);
     const summaryPath = args[1];
           const checkCount = parsed['check-count'] !== null ? parseInt(parsed['check-count'], 10) : 2;
-          verify.cmdVerifySummary(cwd, summaryPath, checkCount, raw);
+          verify.cmdVerifySummary(ctx, summaryPath, checkCount, raw);
   }
 
   function routeTemplate({ args, cwd, raw, error }) {
@@ -1526,7 +1528,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdVerifyPathExists(cwd, args[1], raw);
   }
 
-  function routeQuickTasksMigrate({ args, cwd, raw }) {
+  function routeQuickTasksMigrate({ args, cwd, raw, ctx }) {
     parseNamedArgsOrExit(args, specFor('quick-tasks-migrate'), error);
     // #3730 (option b, maintainer decision 2026-09-02): the supported repair
     // path for a legacy Quick Tasks table GSD's own pre-registry prose created.
@@ -1551,7 +1553,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       }
       report = result.value;
       return result.value.content;
-    }, cwd, { resync: false });
+    }, ctx, { resync: false });
     output({
       ok: true,
       migrated: report.migrated,
@@ -1559,7 +1561,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }, raw);
   }
 
-  function routeQuickTasksAppend({ args, cwd, raw, error }) {
+  function routeQuickTasksAppend({ args, cwd, raw, error, ctx }) {
     // #2133 / ADR-2143 §3,§7: schema-backed replacement for fast.md's inline
           // `awk NF-2` Quick Tasks column arithmetic. Row construction is delegated
           // to the pure appendQuickTaskRow (markdown-table.cjs); this case only
@@ -1661,7 +1663,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             }
             mutation = result.value;
             return result.value.content;
-          }, cwd, { resync: false });
+          }, ctx, { resync: false });
 
           // #5830: an over-long description is written verbatim, exit stays 0;
           // the warning rides in the JSON `warnings` (prose string[], the
@@ -1684,7 +1686,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * Lanes run SEQUENTIALLY (the workflow loops and calls `invoke` once per lane) because the
    * original legs did — parallel invocation trips provider rate limits.
    */
-  async function routeReviewLane({ args, cwd, raw, error }) {
+  async function routeReviewLane({ args, cwd, raw, error, ctx }) {
     const cp = require('node:child_process');
     const fsx = require('node:fs');
     const os = require('node:os');
@@ -1737,7 +1739,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // not the config — using the wrapper directly silently resolves every key to undefined, which
     // reads exactly like "nothing configured" and drops every model override without an error.
     let resolved = {};
-    try { resolved = (cfgLoader.loadConfigResolved(cwd) || {}).config || {}; } catch { resolved = {}; }
+    try { resolved = (cfgLoader.loadConfigResolved(ctx) || {}).config || {}; } catch { resolved = {}; }
     const configGet = (key) => {
       let cur = resolved;
       for (const part of String(key).split('.')) {
@@ -2034,10 +2036,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Reuse the exact effort-aware, per-lane plan `plan` builds above (DISP-03: "planned
       // through the existing `review-lane plan` interface") rather than the interpreter's
       // simpler default plan callback, which does not resolve per-host effort.
-      const planFn = (lane, ctx) => {
+      const planFn = (lane, laneCtx) => {
         const effort = effortFor(lane.slug);
         return resolveLanePlan({
-          lane, configGet: ctx.configGet, runDir: ctx.runDir, repoRoot: ctx.repoRoot,
+          lane, configGet: laneCtx.configGet, runDir: laneCtx.runDir, repoRoot: laneCtx.repoRoot,
           effortArgs: effort.argv, effortValue: effort.value,
         });
       };
@@ -3142,7 +3144,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const none = { executorRuntime: null, fallback: null, isolation: null, exec: null };
     try {
       if (!parsed.plan) return none;
-      const declared = require('./lib/phase.cjs').resolvePlanExecutorRuntime(cwd, parsed.phase || null, parsed.plan);
+      const declared = require('./lib/phase.cjs').resolvePlanExecutorRuntime(contextForRoot(cwd), parsed.phase || null, parsed.plan);
       if (declared === null) return none;
       const target = declared.trim();
       // The value is plan text. Only a bare runtime id is ever echoed or looked up (verify plan-structure
@@ -3815,9 +3817,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (!planArg) return none;
       if (agentHintRoutingOff(cwd)) return none;
       const phaseLib = require('./lib/phase.cjs');
+      const rootCtx = contextForRoot(cwd);
       const hint = phaseArg
-        ? phaseLib.resolvePlanAgentHint(cwd, phaseArg, planArg)
-        : phaseLib.resolvePlanAgentHintAcrossPhases(cwd, planArg).hint;
+        ? phaseLib.resolvePlanAgentHint(rootCtx, phaseArg, planArg)
+        : phaseLib.resolvePlanAgentHintAcrossPhases(rootCtx, planArg).hint;
       if (hint === null) return none;
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       return { ...resolveRoutedExecutor(hint, resolveRuntime(cwd), cwd), hint };
@@ -3840,7 +3843,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       const runtimeId = resolveRuntime(cwd);
       const phaseLib = require('./lib/phase.cjs');
-      const routed = (phaseArg ? phaseLib.listPhaseAgentHints(cwd, phaseArg) : phaseLib.listAllPhaseAgentHints(cwd))
+      const rootCtx = contextForRoot(cwd);
+      const routed = (phaseArg ? phaseLib.listPhaseAgentHints(rootCtx, phaseArg) : phaseLib.listAllPhaseAgentHints(rootCtx))
         .map((hint) => resolveRoutedExecutor(hint, runtimeId, cwd).resolved)
         .filter((type) => type !== 'gsd-executor');
       // Uncapped: writeDispatchIsolationSentinel applies the cap and reports the names it drops.
@@ -3850,7 +3854,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeAgentSkills({ args, cwd, raw, error }) {
+  function routeAgentSkills({ args, raw, error, ctx }) {
     // --json emits typed IR { agent_type, block, skills_count } for test assertions
           // (#455). Default (no flag) outputs raw XML so workflow shell expansions work.
           // #5122: `--skills-only` is the agent's own self-load, asking for configured
@@ -3858,11 +3862,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // The agent type is the first free word, whichever side of the flags it sits on.
           const agentSkillsSpec = specFor('agent-skills');
           const agentSkillsFlags = parseNamedArgsOrExit(args, agentSkillsSpec, error);
-          init.cmdAgentSkills(cwd, positionalWords(args, agentSkillsSpec)[0], raw, agentSkillsFlags.json, agentSkillsFlags['skills-only']);
+          init.cmdAgentSkills(ctx, positionalWords(args, agentSkillsSpec)[0], raw, agentSkillsFlags.json, agentSkillsFlags['skills-only']);
   }
 
-  function routeSkillManifest({ args, cwd, raw, error }) {
-    init.cmdSkillManifest(cwd, args, raw);
+  function routeSkillManifest({ args, raw, error, ctx }) {
+    init.cmdSkillManifest(ctx, args, raw);
   }
 
   function routeHistoryDigest({ args, cwd, raw, error }) {
@@ -3870,18 +3874,18 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     commands.cmdHistoryDigest(cwd, raw);
   }
 
-  function routePhases({ args, cwd, raw, error }) {
+  function routePhases({ args, raw, error, ctx }) {
     routePhasesCommand({
             phase,
             milestone,
             args,
-            cwd,
             raw,
             error,
+            ctx,
           });
   }
 
-  function routeAssumptionDelta({ args, cwd, raw, error }) {
+  function routeAssumptionDelta({ args, cwd, raw, error, ctx }) {
     // #1561 — advisory architecture checkpoint. `scan <phase>` reads the
           // phase section via the same resolver as roadmap.get-phase and runs the
           // deterministic detectAssumptionDelta, emitting the typed IR as JSON.
@@ -3916,7 +3920,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // (ADR-3889 failure class (c), #3909). Exit stays 0: this is an
             // ADR-2980 degraded result carried in the payload, and ADR-3889 P8
             // pins the gsd-tools exit projection at v1.
-            const section = roadmap.getRoadmapPhaseWithFallback(cwd, phaseNum);
+            const section = roadmap.getRoadmapPhaseWithFallback(ctx, phaseNum);
             if (typeof section !== 'string' || section.trim() === '') {
               output({ skipped: true, reason: 'phase_unresolved' }, raw);
               return;
@@ -3928,33 +3932,33 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           error(`Unknown assumption-delta subcommand: ${sub}. Available: scan`, ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 
-  function routeRequirements({ args, cwd, raw, error }) {
+  function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'mark-complete') {
-            milestone.cmdRequirementsMarkComplete(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
             // #2388: read-only shared-ID gate — computes which of the given
             // requirement IDs are safe to hand to mark-complete right now
             // (no sibling *-PLAN.md in the same phase dir still missing its
             // *-SUMMARY.md for that ID).
-            milestone.cmdRequirementsReadyIds(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsReadyIds(ctx, args.slice(2), raw);
           } else if (subcommand === 'revert-phase') {
             // #2388: gaps_found-only revert — flips this phase's own
             // requirement IDs back out of Complete (checkbox + traceability
             // row) before the gap report renders.
-            milestone.cmdRequirementsRevertPhase(cwd, args.slice(2), raw);
+            milestone.cmdRequirementsRevertPhase(ctx, args.slice(2), raw);
           } else {
             error('Unknown requirements subcommand. Available: mark-complete, ready-ids, revert-phase', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
-  function routeGapAnalysis({ args, cwd, raw, error }) {
+  function routeGapAnalysis({ args, raw, error, ctx }) {
     // Post-planning gap checker (#2493) — unified REQUIREMENTS.md +
           // CONTEXT.md <decisions> coverage report against PLAN.md files.
-          gapChecker.cmdGapAnalysis(cwd, args.slice(1), raw);
+          gapChecker.cmdGapAnalysis(ctx, args.slice(1), raw);
   }
 
-  function routeMilestone({ args, cwd, raw, error }) {
+  function routeMilestone({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           if (subcommand === 'complete') {
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.complete'), error);
@@ -3980,14 +3984,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(cwd, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(cwd, args[2], { dryRun: parsed['dry-run'] }, raw);
+            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(cwd, args, raw);
@@ -4016,16 +4020,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             const uat = require('./lib/uat.cjs');
             const uatPath = args[2];
             const options = parseNamedArgsOrExit(args, specFor('uat.complete-session'), error);
-            return uat.cmdUatCompleteSession(cwd, uatPath, { message: options.message }, raw);
+            return uat.cmdUatCompleteSession(ctx, uatPath, { message: options.message }, raw);
           } else {
             error('Unknown uat subcommand. Available: render-checkpoint, classify-coverage, complete-session', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
-  function routeStats({ args, cwd, raw, error }) {
+  function routeStats({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('stats.json'), error);
     const subcommand = args[1] || 'json';
-          commands.cmdStats(cwd, subcommand, raw);
+          commands.cmdStats(ctx, subcommand, raw);
   }
 
   function routeTodo({ args, cwd, raw, error }) {
@@ -4086,14 +4090,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
-  function routePhasePlanIndex({ args, cwd, raw, error }) {
+  function routePhasePlanIndex({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('phase-plan-index'), error);
-    phase.cmdPhasePlanIndex(cwd, args[1], raw);
+    phase.cmdPhasePlanIndex(ctx, args[1], raw);
   }
 
-  function routeStateSnapshot({ args, cwd, raw, error }) {
+  function routeStateSnapshot({ args, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('state-snapshot'), error);
-    state.cmdStateSnapshot(cwd, raw);
+    state.cmdStateSnapshot(ctx, raw);
   }
 
   function routeSummaryExtract({ args, cwd, raw, error }) {
@@ -4112,55 +4116,55 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }, raw);
   }
 
-  function routeWorkstream({ args, cwd, raw, error }) {
+  function routeWorkstream({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           const WORKSTREAM_SUBCOMMANDS = ['create', 'list', 'status', 'complete', 'set', 'get', 'progress'];
           const parsed = WORKSTREAM_SUBCOMMANDS.includes(subcommand)
             ? parseNamedArgsOrExit(args, specFor(`workstream.${subcommand}`), error)
             : null;
           if (subcommand === 'create') {
-            workstream.cmdWorkstreamCreate(cwd, args[2], {
+            workstream.cmdWorkstreamCreate(ctx, args[2], {
               migrate: !parsed['no-migrate'],
               migrateName: parsed['migrate-name'],
             }, raw);
           } else if (subcommand === 'list') {
-            workstream.cmdWorkstreamList(cwd, raw);
+            workstream.cmdWorkstreamList(ctx, raw);
           } else if (subcommand === 'status') {
-            workstream.cmdWorkstreamStatus(cwd, args[2], raw);
+            workstream.cmdWorkstreamStatus(ctx, args[2], raw);
           } else if (subcommand === 'complete') {
-            workstream.cmdWorkstreamComplete(cwd, args[2], {}, raw);
+            workstream.cmdWorkstreamComplete(ctx, args[2], {}, raw);
           } else if (subcommand === 'set') {
-            workstream.cmdWorkstreamSet(cwd, args[2], raw);
+            workstream.cmdWorkstreamSet(ctx, args[2], raw);
           } else if (subcommand === 'get') {
-            workstream.cmdWorkstreamGet(cwd, raw);
+            workstream.cmdWorkstreamGet(ctx, raw);
           } else if (subcommand === 'progress') {
-            workstream.cmdWorkstreamProgress(cwd, raw);
+            workstream.cmdWorkstreamProgress(ctx, raw);
           } else {
             error('Unknown workstream subcommand. Available: create, list, status, complete, set, get, progress', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
-  function routeWorktree({ args, cwd, raw, error }) {
+  function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
           if (subcommand === 'cleanup-wave') {
-            worktreeSafety.cmdWorktreeCleanupWave(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCleanupWave(ctx, args.slice(2));
           } else if (subcommand === 'record-agent') {
-            worktreeSafety.cmdWorktreeRecordAgent(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
-            worktreeSafety.cmdWorktreeReapOrphans(cwd);
+            worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
-            worktreeSafety.cmdWorktreeWorkerRecord(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
           } else if (subcommand === 'worker-status') {
-            worktreeSafety.cmdWorktreeWorkerStatus(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
-            worktreeSafety.cmdWorktreeWorkerComplete(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
           } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
           } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(cwd, args.slice(2));
+            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
           } else if (subcommand === 'create') {
-            worktreeSafety.cmdWorktreeCreate(cwd, args.slice(2));
+            worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {
             error('Unknown worktree subcommand. Available: cleanup-wave, record-agent, reap-orphans, base-check, set-baseref, create, worker-record, worker-status, worker-complete', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -4182,7 +4186,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           if (!handled) docs.cmdDocsInit(cwd, raw);
   }
 
-  function routeLearnings({ args, cwd, raw, error }) {
+  function routeLearnings({ args, cwd, raw, error, ctx }) {
     const subcommand = args[1];
           const LEARNINGS_SUBCOMMANDS = ['list', 'query', 'copy', 'prune', 'delete'];
           const parsed = LEARNINGS_SUBCOMMANDS.includes(subcommand)
@@ -4193,7 +4197,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'query') {
             learnings.cmdLearningsQuery(parsed.tag, raw);
           } else if (subcommand === 'copy') {
-            learnings.cmdLearningsCopy(cwd, raw);
+            learnings.cmdLearningsCopy(ctx, raw);
           } else if (subcommand === 'prune') {
             learnings.cmdLearningsPrune(parsed['older-than'], raw);
           } else if (subcommand === 'delete') {
@@ -5378,7 +5382,7 @@ const HOST_COMMAND_ROUTERS = {
   // `verify` subcommand on purpose -- the verify family is read-only by
   // contract and this one mutates; ADR-2346 promotes a leaf to a family only at
   // >=3 verbs, and this is one.
-  'stamp-codebase-map': ({ args, cwd, raw, error }) => {
+  'stamp-codebase-map': ({ args, raw, error, ctx }) => {
     const { files } = parseNamedArgsOrExit(args, specFor('stamp-codebase-map'), error);
     // The spec reads a bare `--files` as '' and an absent one as null, so a bare
     // `--files` (an unquoted empty shell variable) hits the empty-filter refusal
@@ -5386,7 +5390,7 @@ const HOST_COMMAND_ROUTERS = {
     const only = files !== null
       ? files.split(',').map((f) => f.trim()).filter(Boolean)
       : undefined;
-    verify.cmdStampCodebaseMap(cwd, raw, only);
+    verify.cmdStampCodebaseMap(ctx, raw, only);
   },
   'estimate-calibrate': ({ args, cwd, raw }) => estimateCli.cmdEstimateCalibrate(cwd, args.slice(1), raw),
   'config-new-project': routeConfigNewProject,
@@ -6098,7 +6102,9 @@ function main() {
     // shares the identical resolution logic and only differs by never
     // calling adapter.clear(); self-heal still happens, exactly once, at
     // whichever call site actually consumes the workstream for real.
-    workstreamContext = resolveActiveWorkstream(cwd, args, process.env, {
+    // #6935: the store takes the context. `cwd` is the legacy-remapped dispatch directory and is not always `ctx.projectRoot` (which walks up): when both name one root `ctx` is reused, so no second resolution starts git (#6355), else the pointer is read from `cwd` as before. #6898 passes `ctx`.
+    const pointerRoot = path.resolve(cwd) === ctx.projectRoot ? ctx : contextForRoot(cwd);
+    workstreamContext = resolveActiveWorkstream(pointerRoot, args, process.env, {
       getStored: peekActiveWorkstream,
     });
     args = workstreamContext.args;
@@ -6346,7 +6352,7 @@ function runCommand(command, args, cwd, raw, defaultValue, originalCommand, work
       // dispatchCapabilityCommand routes it to the capability's registered router.
       // commandFamilies now includes migrated capabilities (e.g. graphify → graphify-command-router.cjs);
       // this returns true when a registered capability owns the command, false otherwise.
-      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error });
+      const viaCapability = dispatchCapabilityCommand({ command, args, cwd, raw, error, ctx });
       // A router its module declares asynchronous: main() waits for its promise.
       if (isThenable(viaCapability)) return viaCapability.then(() => undefined);
       if (viaCapability) break;

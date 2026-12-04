@@ -11,6 +11,7 @@ const { currentMilestoneRawRanges } = require('../gsd-core/bin/lib/roadmap-parse
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const AGENTS_DIR = path.join(__dirname, '..', 'agents');
 
@@ -207,7 +208,7 @@ describe('#68 resolver: granularities.<phase_type> overrides global granularity'
       granularity: 'standard',
       granularities: { planning: 'fine' },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'fine');
   });
 
   test('phase type with no per-phase override falls back to global granularity', () => {
@@ -216,7 +217,7 @@ describe('#68 resolver: granularities.<phase_type> overrides global granularity'
       granularities: { planning: 'fine' },
     });
     // 'execution' has no per-phase override → falls back to top-level granularity
-    assert.equal(resolveGranularityInternal(projectDir, 'execution'), 'coarse');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution'), 'coarse');
   });
 
   test('all six phase types can be overridden independently', () => {
@@ -231,12 +232,12 @@ describe('#68 resolver: granularities.<phase_type> overrides global granularity'
         completion: 'coarse',
       },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'fine');
-    assert.equal(resolveGranularityInternal(projectDir, 'discuss'), 'coarse');
-    assert.equal(resolveGranularityInternal(projectDir, 'research'), 'fine');
-    assert.equal(resolveGranularityInternal(projectDir, 'execution'), 'coarse');
-    assert.equal(resolveGranularityInternal(projectDir, 'verification'), 'fine');
-    assert.equal(resolveGranularityInternal(projectDir, 'completion'), 'coarse');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'discuss'), 'coarse');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'research'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution'), 'coarse');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'verification'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'completion'), 'coarse');
   });
 });
 
@@ -253,7 +254,7 @@ describe('#68 resolver: invalid per-phase value falls through to global (typo sa
       granularities: { planning: 'ultra' }, // not a valid enum value
     });
     // Falls through to top-level granularity
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'coarse');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'coarse');
   });
 
   test('invalid value empty-string falls through to global granularity', () => {
@@ -261,7 +262,7 @@ describe('#68 resolver: invalid per-phase value falls through to global (typo sa
       granularity: 'fine',
       granularities: { planning: '' },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'fine');
   });
 });
 
@@ -277,8 +278,8 @@ describe('#68 resolver: malformed granularities value does not throw', () => {
       granularity: 'coarse',
       granularities: 'fine', // string, not an object
     });
-    assert.doesNotThrow(() => resolveGranularityInternal(projectDir, 'planning'));
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'coarse');
+    assert.doesNotThrow(() => resolveGranularityInternal(stubProjectContext(projectDir), 'planning'));
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'coarse');
   });
 
   test('granularities as null does not throw, returns global fallback', () => {
@@ -286,8 +287,8 @@ describe('#68 resolver: malformed granularities value does not throw', () => {
       granularity: 'coarse',
       granularities: null,
     });
-    assert.doesNotThrow(() => resolveGranularityInternal(projectDir, 'planning'));
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'coarse');
+    assert.doesNotThrow(() => resolveGranularityInternal(stubProjectContext(projectDir), 'planning'));
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'coarse');
   });
 
   test('granularities as an array does not throw, returns global fallback', () => {
@@ -295,8 +296,8 @@ describe('#68 resolver: malformed granularities value does not throw', () => {
       granularity: 'fine',
       granularities: ['fine'],
     });
-    assert.doesNotThrow(() => resolveGranularityInternal(projectDir, 'planning'));
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'fine');
+    assert.doesNotThrow(() => resolveGranularityInternal(stubProjectContext(projectDir), 'planning'));
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'fine');
   });
 });
 
@@ -312,7 +313,7 @@ describe('#68 backward-compat: no granularities key resolves identically to pre-
       granularity: 'fine',
     });
     for (const phaseType of ['planning', 'discuss', 'research', 'execution', 'verification', 'completion']) {
-      assert.equal(resolveGranularityInternal(projectDir, phaseType), 'fine',
+      assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), phaseType), 'fine',
         `${phaseType} must resolve to fine`);
     }
   });
@@ -320,7 +321,7 @@ describe('#68 backward-compat: no granularities key resolves identically to pre-
   test('no granularity key at all → all phase types resolve to standard (canonical default)', () => {
     writeConfig(projectDir, {});
     for (const phaseType of ['planning', 'discuss', 'research', 'execution', 'verification', 'completion']) {
-      assert.equal(resolveGranularityInternal(projectDir, phaseType), 'standard',
+      assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), phaseType), 'standard',
         `${phaseType} must resolve to standard (canonical default)`);
     }
   });
@@ -338,19 +339,19 @@ describe('#68 resolver: global fallback precedence chain', () => {
       granularity: 'coarse',
       planning: { granularity: 'fine' }, // planning.granularity is lower precedence
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'execution'), 'coarse');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution'), 'coarse');
   });
 
   test('planning.granularity honored when top-level granularity absent', () => {
     writeConfig(projectDir, {
       planning: { granularity: 'fine' },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'execution'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution'), 'fine');
   });
 
   test('hard default standard when neither top-level nor planning.granularity present', () => {
     writeConfig(projectDir, {});
-    assert.equal(resolveGranularityInternal(projectDir, 'execution'), 'standard');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution'), 'standard');
   });
 
   test('per-phase override beats all global sources', () => {
@@ -359,7 +360,7 @@ describe('#68 resolver: global fallback precedence chain', () => {
       planning: { granularity: 'coarse' },
       granularities: { planning: 'fine' },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning'), 'fine');
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning'), 'fine');
   });
 });
 
@@ -437,7 +438,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
       granularity: 'standard',
       granularities: { planning: 'coarse' },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning', 'fine'), 'fine',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning', 'fine'), 'fine',
       'CLI override must beat per-phase config');
   });
 
@@ -445,7 +446,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
     writeConfig(projectDir, {
       granularity: 'fine',
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'execution', 'coarse'), 'coarse',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution', 'coarse'), 'coarse',
       'CLI override must beat top-level granularity');
   });
 
@@ -453,7 +454,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
     writeConfig(projectDir, {
       planning: { granularity: 'fine' },
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'execution', 'standard'), 'standard',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'execution', 'standard'), 'standard',
       'CLI override must beat planning.granularity fallback');
   });
 
@@ -461,7 +462,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
     writeConfig(projectDir, {
       granularity: 'coarse',
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning', ''), 'coarse',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning', ''), 'coarse',
       'empty-string override must fall through to config chain');
   });
 
@@ -469,7 +470,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
     writeConfig(projectDir, {
       granularity: 'fine',
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning', undefined), 'fine',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning', undefined), 'fine',
       'undefined override must fall through to config chain');
   });
 
@@ -477,7 +478,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
     writeConfig(projectDir, {
       granularity: 'coarse',
     });
-    assert.equal(resolveGranularityInternal(projectDir, 'planning', null), 'coarse',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning', null), 'coarse',
       'null override must fall through to config chain');
   });
 
@@ -486,7 +487,7 @@ describe('#703 resolveGranularityInternal: CLI override param (3rd arg)', () => 
       granularity: 'standard',
     });
     // Invalid override reaches resolver → falls through (validation is CLI boundary's job)
-    assert.equal(resolveGranularityInternal(projectDir, 'planning', 'ultra'), 'standard',
+    assert.equal(resolveGranularityInternal(stubProjectContext(projectDir), 'planning', 'ultra'), 'standard',
       'invalid override must fall through to config chain in resolver');
   });
 });
