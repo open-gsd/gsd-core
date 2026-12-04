@@ -323,7 +323,8 @@ const SHELL_INVOKER_RE = /^(?:.*\/)?(?:ba|da|k|z|a|c|tc|fi|ya)?sh$/;
 // FLAGGED_MODIFIERS: the search skips its flag/value pairs by taking the
 // first later word that names a shell, so no option grammar is modelled.
 // The command word of a token: its bare name without the opener of a backtick command substitution.
-const commandWord = (t) => bareCommandName(t).replace(/^`/, '');
+const stripBacktick = (s) => s.replace(/^`/, '');
+const commandWord = (t) => stripBacktick(bareCommandName(t));
 const FLAGGED_MODIFIERS = new Set(['sudo', 'doas', 'su', 'nice', 'ionice', 'setsid', 'timeout', 'stdbuf', 'chroot']);
 const NON_COMMAND_PREFIX = new Set([
   'then', 'else', 'do', '$', '-', '*', '&&', '||',
@@ -426,7 +427,7 @@ const unscopedGitCommits = (raw, inline = false) => {
       while (k >= 0 && !toks[k].op && !newlineBetween(text, toks[k].end, toks[k + 1].start)) k -= 1;
       let w = k + 1;
       while (toks[w] && (skippable(toks[w]) || toks[w].value === '{')) w += 1;
-      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(toks[i].value.replace(/^`/, ''), inline));
+      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(stripBacktick(toks[i].value), inline));
       continue;
     }
     const c = gitSubcommandIdx(toks, i);
