@@ -552,6 +552,9 @@ const INIT_WORKSTREAM_PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** A carry keeps the newest INIT_WORKSTREAM_MAX_ENTRIES entries. */
 const INIT_WORKSTREAM_MAX_ENTRIES = 8;
 
+/** The most carry files one sweep reads: an `init` costs a bounded read however many sessions of this project left a file; the rest wait for a later sweep. */
+const INIT_WORKSTREAM_SWEEP_MAX = 64;
+
 /** The longest name a carry records: a workstream directory name (255 bytes; the charset is ASCII). */
 const INIT_WORKSTREAM_NAME_MAX_BYTES = 255;
 
@@ -605,8 +608,9 @@ function pruneInitWorkstreams(root: string, now: number): void {
   try {
     const ctx = contextForRoot(root);
     const { dirPath } = getSessionScopedWorkstreamFile(ctx, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
-    for (const f of fs.readdirSync(dirPath)) {
-      if (!f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) || f.includes('.tmp.')) continue; // a writer's temp (openExclusiveTempSync) is no carry
+    // a writer's temp (openExclusiveTempSync) is no carry
+    const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.'));
+    for (const f of names.slice(0, INIT_WORKSTREAM_SWEEP_MAX)) {
       const file = path.join(dirPath, f);
       try {
         if (!readCarry(file)?.some((e) => retained(e.at, now))) fs.rmSync(file, { force: true });
@@ -661,6 +665,7 @@ export = {
   INIT_WORKSTREAM_MAX_AGE_MS,
   INIT_WORKSTREAM_PRUNE_AGE_MS,
   INIT_WORKSTREAM_MAX_ENTRIES,
+  INIT_WORKSTREAM_SWEEP_MAX,
   INIT_WORKSTREAM_NAME_MAX_BYTES,
   INIT_WORKSTREAM_MAX_BYTES,
   createSharedPointerAdapter,

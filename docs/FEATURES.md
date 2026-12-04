@@ -4713,6 +4713,9 @@ PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compar
 - Models compare at tier level: `claude-sonnet-4-6` equals `sonnet`. A pinned `model_overrides` id is compared by tier family too, so `claude-sonnet-4-5` passes for a pinned `claude-sonnet-4-6`.
 - `hooks.agent_model_guard: "warn"` (default; any other stored value behaves as warn) adds model-visible context on mismatch.
 - `"deny"` blocks a wrong or an omitted model.
+- `"deny"` can also block a correct call. The baseline is recomputed at dispatch, so a `model_profile`, `model_overrides` or `dynamic_routing` edit between `init` and the dispatch changes it. The hook compares its payload `session_id` with the `CLAUDE_CODE_SESSION_ID` that `init` and `resolve-execution` saw, and no test pins that the two are equal. A spawn that passes no `model` blocks, as the `gsd-planner` spawn of `templates/planner-subagent-prompt.md` does.
+- The warning rides `hookSpecificOutput.additionalContext`. A host that ignores that field for PreToolUse shows no warning text, and `"deny"` still blocks.
+- The plugin install names an agent `gsd-core:<name>` and the guard checks it as `<name>`. Another plugin's `<plugin>:gsd-planner` is no GSD agent and is not checked.
 - `false` disables the guard, and `resolve-execution` then writes no record.
 
 **Escalation records:**
@@ -4729,8 +4732,8 @@ PreToolUse hook. Besides the isolation-parameter check, on Claude Code it compar
 - When `init` runs with `--ws`, it records that workstream name for the session (`recordInitWorkstream`; the hook reads it with `peekInitWorkstream`), only where the guard applies and the workstream's planning directory exists.
 - The session keeps its newest eight workstreams. Each entry counts for 12 hours, and naming the workstream again with `init --ws` restarts that time.
 - A model matching any of them or the one `GSD_WORKSTREAM` or the session's pointer selects passes, and the mismatch text names every such model.
-- The guard allows a session whose carry file cannot be read (a link, a non-regular, unreadable or oversized file), holds no readable entry, or holds a future-dated entry or one older than 12 hours, as the workstream `init` used cannot be established. Where workstreams exist, it allows a dispatch with no session id for the same reason.
-- Each `init` where the guard applies removes this project's carry files that hold no readable entry newer than 7 days (an empty, unreadable or oversized file included).
+- The guard allows a session whose carry file cannot be read (a link, a non-regular, unreadable or oversized file), holds no readable entry, or holds a future-dated entry or one older than 12 hours, as the workstream `init` used cannot be established. One such entry allows every dispatch of the session, a fresh entry beside it included, until `init --ws` names that workstream again or a later `init --ws` of the session drops it after 7 days. Where workstreams exist, it allows a dispatch with no session id for the same reason.
+- Each `init` where the guard applies removes this project's carry files that hold no readable entry newer than 7 days (an empty, unreadable or oversized file included). One sweep reads at most 64 files, so an `init` costs a bounded read however many sessions left one; the rest wait for a later `init`.
 
 **Config reading:**
 

@@ -858,7 +858,8 @@ function sameCheckout(a: string, b: string, realpath: (p: string) => string): bo
 
 /**
  * The root a guard record for `cwd` lives at (#3045, #5328): `cwd` itself when it holds `.planning`, else the project root.
- * `escalationRoot` and the hooks' `resolveSentinelRoot` ask here; each degrades to `cwd` on an error.
+ * `escalationRoot` asks here and degrades to `cwd` on an error; the hooks' `resolveSentinelRoot` computes the same answer
+ * without it (a hooks-updated, lib-stale install lacks this export), and a parity test holds the two equal.
  */
 export function guardRecordRoot(cwd: string): string {
   return fs.existsSync(path.join(cwd, '.planning')) ? cwd : resolveProjectContext(cwd).projectRoot;

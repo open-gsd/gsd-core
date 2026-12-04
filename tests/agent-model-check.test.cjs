@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { createTempDir, runGsdTools, cleanup, SESSION_ENV_KEYS } = require('./helpers.cjs');
+const { createTempDir, runGsdTools, runGsdToolsCaptured, cleanup, SESSION_ENV_KEYS } = require('./helpers.cjs');
 const { REASON_CODE, REASON_INTERPOLATION_MAX_LEN } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   mkProject, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -52,7 +52,10 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   const WORKTREE = { isolation: 'worktree' };
   let project;
 
-  beforeEach((t) => setEnvForTest(t, { GSD_RUNTIME: undefined }));
+  beforeEach((t) => {
+    setEnvForTest(t, { GSD_RUNTIME: undefined });
+    isolateSessionEnv(t); // the check reads GSD_WORKSTREAM and the session variables of process.env
+  });
 
   const setup = (t, config) => (project = modelProject(t, config));
   const dispatch = (subagent_type, model, extra) => agentDispatch(project, subagent_type, model, extra);
@@ -104,6 +107,27 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(parsedObject(r.output).model, 'opus');
     assert.equal(evaluate(dispatch('gsd-executor', 'opus', WORKTREE), atPin).action, 'allow');
     assert.equal(evaluate(dispatch('gsd-verifier', 'opus'), atPin).action, 'warn', 'record is per agent type');
+  });
+
+  test('an escalation record legitimises only a model of its own tier family', (t) => {
+    for (const [guard, refused] of [[undefined, 'warn'], ['deny', 'block']]) {
+      setup(t, { ...ISSUE_CONFIG, ...(guard ? { hooks: { agent_model_guard: guard } } : {}) });
+      plantEscalation(project, 'gsd-executor', { model: 'opus', written_at: PIN });
+      const as = (model) => evaluate(dispatch('gsd-executor', model, WORKTREE), atPin).action;
+      assert.equal(as('opus'), 'allow', `${guard}: the recorded model`);
+      assert.equal(as('claude-opus-4-8'), 'allow', `${guard}: a full id of the recorded tier`);
+      assert.equal(as('haiku'), refused, `${guard}: another tier than the record and the sonnet baseline`);
+    }
+  });
+
+  test('--attempt records nothing where the tier resolves a model of the baseline family', (t) => {
+    setup(t, { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, tier_models: { light: 'haiku', standard: 'sonnet', heavy: 'claude-sonnet-4-5' } } });
+    const r = succeeded(escalate());
+    assert.equal(parsedObject(r.output).model, 'claude-sonnet-4-5', 'the escalation resolved the same-family id');
+    assert.equal(recorded(), false, 'no record: the family did not change');
+    setup(t);
+    succeeded(escalate());
+    assert.equal(recorded(), true, 'positive control: a heavier tier family records');
   });
 
   test('resolve-execution without --attempt writes no escalation record', (t) => {
@@ -195,6 +219,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('a plugin-namespaced agent type is checked and escalated under its bare name', (t) => {
     setup(t);
+    assert.equal(evaluate(dispatch('evil:gsd-planner', 'sonnet')).action, 'allow', "another plugin's agent is no GSD agent");
     assert.equal(evaluate(dispatch('gsd-core:gsd-planner', 'sonnet')).action, 'warn');
     assert.equal(evaluate(dispatch('gsd-core:gsd-planner', 'opus')).action, 'allow');
     plantEscalation(project, 'gsd-planner', { model: 'sonnet', written_at: PIN });
@@ -298,6 +323,33 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(warns('gsd-executor'), false, 'a runtime without native tier aliases');
   });
 
+  test('the not-written line reaches stderr with the reason and the model it names', (t) => {
+    const escalating = { ...ISSUE_CONFIG, dynamic_routing: { ...ISSUE_CONFIG.dynamic_routing, provider_escalation: ['gpt-5'] } };
+    const elsewhere = createTempDir('gsd-aig-stderr-');
+    t.after(() => cleanup(elsewhere));
+    setup(t, escalating);
+    const reason = rootMismatch(t, project, elsewhere);
+    const args = ['resolve-execution', 'gsd-executor', '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', project];
+    const r = runGsdToolsCaptured(args, elsewhere, childEnv(t));
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.ok(r.stderr.includes(reason) && r.stderr.includes('gpt-5'), `the line names the reason and the model: ${r.stderr}`);
+    const quiet = runGsdToolsCaptured(args, project, childEnv(t));
+    assert.equal(quiet.stderr.includes(reason), false, 'positive control: the same run from the project writes no such line');
+  });
+
+  test('a guard probe that throws is the guard off: no write failure is reported', (t) => {
+    setup(t);
+    const probe = t.mock.method(esc, 'guardApplies', () => { throw new Error('config unreadable'); });
+    const warning = t.mock.method(esc, 'formatNotWritten');
+    succeeded(escalate());
+    assert.ok(probe.mock.callCount() > 0, 'the probe ran');
+    assert.equal(warning.mock.callCount(), 0, 'nothing reported');
+    assert.equal(recorded(), false, 'nothing written');
+    probe.mock.restore();
+    succeeded(escalate());
+    assert.equal(recorded(), true, 'positive control: the probe answers, a record');
+  });
+
   test('the not-written warning prints a hostile resolved model on one line, filtered and capped like the hook reason', (t) => {
     const hostile = `gpt-5\n\u001b[2K FORGED ${'z'.repeat(200)}`;
     const elsewhere = createTempDir('gsd-aig-hostile-');
@@ -357,6 +409,12 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     }));
   });
 
+  test('property: sanitizeModelForMessage returns an id-shaped input of at most the cap unchanged', () => {
+    const { sanitizeModelForMessage, MODEL_ECHO_MAX_LEN } = require('../gsd-core/bin/lib/model-catalog.cjs');
+    const idChar = fc.constantFrom(...'abcxyzABCXYZ0189._:/@-[]');
+    fc.assert(fc.property(fc.array(idChar, { maxLength: MODEL_ECHO_MAX_LEN }).map((cs) => cs.join('')), (id) => sanitizeModelForMessage(id) === id));
+  });
+
   test('the passed model keeps only id-shaped characters and is capped', (t) => {
     setup(t);
     const w = evaluate(dispatch('gsd-planner', `x\n${'y'.repeat(200)}\u2028z`));
@@ -406,6 +464,13 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.deepEqual(entries(), before, 'no entry appears in the project');
     writeEscalation(project, 'gsd-executor', 'opus');
     assert.equal(recorded(), true, 'positive control: a real agent type');
+  });
+
+  test('a pinned model_overrides id is compared by tier family on the expected side too', (t) => {
+    setup(t, { ...ISSUE_CONFIG, model_overrides: { 'gsd-planner': 'claude-sonnet-4-6' } });
+    assert.equal(evaluate(dispatch('gsd-planner', 'claude-sonnet-4-6')).action, 'allow', 'the pinned id');
+    assert.equal(evaluate(dispatch('gsd-planner', 'claude-sonnet-4-5')).action, 'allow', 'another version of the pinned tier');
+    assert.equal(evaluate(dispatch('gsd-planner', 'claude-opus-4-8')).action, 'warn', 'another tier');
   });
 
   test('a hostile model_overrides value is filtered and capped like the passed model', (t) => {
@@ -719,6 +784,19 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
       'positive control: with a session id');
   });
 
+  test('under deny, an allow for a missing session id writes one stderr note; under warn it writes none', (t) => {
+    setupCarry(t, ISSUE_CONFIG, 'sess-ws');
+    const written = t.mock.method(process.stderr, 'write', () => true);
+    const noted = () => written.mock.calls.filter((c) => String(c.arguments[0]).startsWith('gsd: Agent model guard')).length;
+    assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'allow');
+    assert.equal(noted(), 0, 'warn: no note');
+    writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
+    assert.equal(evaluate(dispatch('gsd-planner', 'sonnet')).action, 'allow');
+    assert.equal(noted(), 1, 'deny: one note');
+    assert.equal(evaluate(inSession('sonnet', 'sess-ws')).action, 'block', 'positive control: with a session id');
+    assert.equal(noted(), 1, 'a dispatch with a session id adds no note');
+  });
+
   test('an init without --ws writes no carry and keeps a fresh one', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-ws', 'fresh');
     succeeded(initQuick('sess-ws'));
@@ -892,7 +970,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     };
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');
     const bare = run('');
-    assert.deepEqual(bare.said, [['alpha']], 'no session id: the carry is skipped and says so');
+    assert.deepEqual(bare.said, [], 'no session id: there is no session to carry for, so nothing is said');
     const withSession = run('sess-ws');
     assert.deepEqual(withSession.said, []);
     assert.deepEqual(bare.out, withSession.out);
@@ -903,7 +981,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     }
     setupCarry(t, ISSUE_CONFIG, 'sess-ws');
     t.mock.method(carryStore(), 'recordInitWorkstream', () => { throw new Error('disk full'); });
-    assert.deepEqual(run('').said, [['alpha', 'disk full']], 'a failing carry write is reported and init still succeeds');
+    assert.deepEqual(run('sess-ws').said, [['alpha', 'disk full']], 'a failing carry write is reported and init still succeeds');
   });
 
   test('both .gsd writers refuse a symlinked .gsd and a symlinked .gsd/.gitignore through the one owner (ensureToolOwnedGsdDir)', { skip: WIN32 }, (t) => {

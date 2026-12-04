@@ -2832,6 +2832,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   // and `x-y` ranges are safe here. A class metacharacter (`^`, `]`, `\`)
   // would mean different things in the derived regexes if ever added.
   // The owner module loads at first use, not at load: a require here would undo the lazy lib load (#5865).
+  // Both users run on the dispatch path, which has loaded the libs by then: an unbuilt tree fails there first.
   let modelIdPatterns;
   function getModelIdPatterns() {
     if (!modelIdPatterns) {
@@ -5373,8 +5374,10 @@ const HOST_COMMAND_ROUTERS = {
         const store = require('./lib/active-workstream-store.cjs');
         const now = require('./lib/clock.cjs').realClock.now();
         // Only a workstream init resolves (the directory its config loader reads): a --ws naming none adds no guard baseline.
-        if (flagged && fs.statSync(planningDir(root, ws.ws), { throwIfNoEntry: false })?.isDirectory() === true) {
-          if (!store.recordInitWorkstream(root, process.env.CLAUDE_CODE_SESSION_ID, ws.ws, now)) {
+        // A run with no session id (a terminal, CI, an older host) has no dispatching session to carry for: it only sweeps.
+        const session = process.env.CLAUDE_CODE_SESSION_ID;
+        if (flagged && session && fs.statSync(planningDir(root, ws.ws), { throwIfNoEntry: false })?.isDirectory() === true) {
+          if (!store.recordInitWorkstream(root, session, ws.ws, now)) {
             process.stderr.write(`${esc.formatNotRecorded(ws.ws)}\n`);
           }
         } else {

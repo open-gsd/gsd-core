@@ -138,10 +138,15 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     assert.equal(w.status, 0, w.stderr);
     const out = parsedObject(w.stdout);
     assert.equal(out.hookSpecificOutput?.hookEventName, 'PreToolUse', w.stdout);
-    assert.equal(typeof out.hookSpecificOutput?.additionalContext, 'string', w.stdout);
+    const told = out.hookSpecificOutput?.additionalContext;
+    assert.equal(typeof told, 'string', w.stdout);
+    // The model-visible text names what was passed, what GSD resolved and the way to escalate on purpose.
+    for (const part of ['model="sonnet"', 'model="opus"', 'resolve-execution gsd-planner --attempt N']) assert.ok(told.includes(part), `${part} in: ${told}`);
     writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
     const d = runHook(agentDispatch(project, 'gsd-planner', 'sonnet'), project);
     assert.equal(d.status, 2, d.stderr);
-    assert.equal(parsedObject(d.stdout).reason_code, REASON_CODE.AGENT_MODEL_MISMATCH, d.stdout);
+    const denied = parsedObject(d.stdout);
+    assert.equal(denied.reason_code, REASON_CODE.AGENT_MODEL_MISMATCH, d.stdout);
+    for (const part of ['model="sonnet"', 'model="opus"']) assert.ok(String(denied.reason).includes(part), `${part} in the deny reason: ${d.stdout}`);
   });
 });

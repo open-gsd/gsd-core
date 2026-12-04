@@ -80,8 +80,9 @@ function checkAgentModel(data, { clock } = {}) {
     if (!data || (data.tool_name !== 'Agent' && data.tool_name !== 'Task')) return ALLOW;
     const toolInput = data.tool_input;
     const raw = toolInput && toolInput.subagent_type;
-    // A plugin install names the agent `<plugin>:<name>`; config, baseline and escalation record use the bare name.
-    const type = typeof raw === 'string' ? raw.slice(raw.lastIndexOf(':') + 1) : '';
+    // The plugin install names the agent `gsd-core:<name>` (the plugin name of .claude-plugin/marketplace.json); config,
+    // baseline and escalation record use the bare name. Another plugin's `<plugin>:gsd-planner` is not a GSD agent.
+    const type = typeof raw === 'string' ? raw.replace(/^gsd-core:/, '') : '';
     if (!GUARDED_TYPES.has(type)) return ALLOW;
 
     // #3582 seam (lint-hooks-runtime-build-seam), but never compile here: on a cold tree
@@ -96,7 +97,11 @@ function checkAgentModel(data, { clock } = {}) {
     const store = require('../../gsd-core/bin/lib/active-workstream-store.cjs');
     const session = typeof data.session_id === 'string' && data.session_id ? data.session_id : undefined;
     // Where workstreams exist, a dispatch without a session id cannot establish the workstream `init` used: allow.
-    if (session === undefined && require('../../gsd-core/bin/lib/planning-workspace.cjs').listAvailableWorkstreams(root).length > 0) return ALLOW;
+    if (session === undefined && require('../../gsd-core/bin/lib/planning-workspace.cjs').listAvailableWorkstreams(root).length > 0) {
+      // Under deny this allow is invisible otherwise; under warn nobody expects a verdict here. (An unusable carry reports through warnUnusableInput.)
+      if (mode === 'deny') process.stderr.write('gsd: Agent model guard allowed a dispatch: no session id, so the workstream `init` used cannot be established\n');
+      return ALLOW;
+    }
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
     const carried = store.peekInitWorkstream(root, session, now);

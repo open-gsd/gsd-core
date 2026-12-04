@@ -642,8 +642,12 @@ function cmdResolveGranularity(cwd: string, phaseType: string | undefined, raw: 
  */
 function recordModelEscalation(cwd: string, agentType: string, model: string): void {
   // The hook checks only the guarded agent types, and only where the guard applies at the root `cwd` resolves to: elsewhere nothing is read, so nothing is written or reported.
+  // A probe that throws (an unreadable config) is the hook's own allow: the guard is off there, so no write failure is reported either.
+  if (!GUARDED_AGENT_TYPES.has(agentType)) return;
+  let applies = false;
+  try { applies = agentModelGuardApplies(escalationRoot(cwd)); } catch { /* the guard is off */ }
+  if (!applies) return;
   try {
-    if (!GUARDED_AGENT_TYPES.has(agentType) || !agentModelGuardApplies(escalationRoot(cwd))) return;
     const root = sessionRoot(cwd);
     writeEscalation(root, agentType, model, process.env['CLAUDE_CODE_SESSION_ID'] || undefined);
   } catch (e) {
