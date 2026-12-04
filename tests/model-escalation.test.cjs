@@ -173,6 +173,7 @@ test('modelFamily bounds its suffix and digit-run quantifiers (ADR-3212 section 
   assert.equal(modelFamily('sonnet[' + 'x'.repeat(201) + ']'), 'sonnet[' + 'x'.repeat(201) + ']');
   assert.equal(modelFamily('claude-' + '1-'.repeat(8) + 'sonnet'), 'sonnet');
   assert.equal(modelFamily('claude-' + '1-'.repeat(9) + 'sonnet'), 'claude-' + '1-'.repeat(9) + 'sonnet');
+  assert.equal(modelFamily('claude-opus-evil'), 'claude-opus-evil', 'a tier name followed by letters is no tier');
 });
 
 test('modelFamily escapes catalog tier names', (t) => {

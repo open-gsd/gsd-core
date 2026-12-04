@@ -121,7 +121,7 @@ export function sessionRoot(cwd: string): string {
  * catalog's CLAUDE_AGENT_ALIASES.
  */
 const TIERS = [...CLAUDE_AGENT_ALIASES].map(escapeRegex).join('|');
-const FAMILY_RES = [new RegExp(`^(${TIERS})(?:\\[[^\\]]{0,200}\\])?$`), new RegExp(`(?:^|[^a-z0-9])claude-(?:[0-9]{1,6}-){0,8}(${TIERS})(?![a-z])`)];
+const FAMILY_RES = [new RegExp(`^(${TIERS})(?:\\[[^\\]]{0,200}\\])?$`), new RegExp(`(?:^|[^a-z0-9])claude-(?:[0-9]{1,6}-){0,8}(${TIERS})(?!-?[a-z])`)];
 export function modelFamily(model: unknown): string {
   const s = String(model).toLowerCase();
   return (FAMILY_RES[0].exec(s) ?? FAMILY_RES[1].exec(s))?.[1] ?? s;
