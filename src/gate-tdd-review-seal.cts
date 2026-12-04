@@ -1,6 +1,6 @@
 /**
  * The TDD review seal and the SUMMARY squash heuristic (#5354), split out of `gate-tdd-review-checkpoint`
- * so that gate module stays a pure evaluation (it imports no io module).
+ * so that gate module imports no io module. The only gate write is the seal under `--record`.
  *
  * The seal is `TDD-REVIEW-SEAL.json` in the phase directory: per plan, the RED and GREEN hashes recorded
  * before a squash merge. Repo content is hostile: every read is bounded (a symlink, a non-regular file or
@@ -14,6 +14,9 @@ import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
 import coreUtilsMod = require('./core-utils.cjs');
 const { summaryCandidates } = coreUtilsMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-lock.cjs is an export= CommonJS module (#5354)
+import capabilityLockMod = require('./capability-lock.cjs');
+const { acquireLock, releaseLock } = capabilityLockMod;
 
 export const SEAL_FILE = 'TDD-REVIEW-SEAL.json';
 export type SealEntry = { red: string; green: string };
@@ -58,14 +61,26 @@ export function readSeal(phaseDir: string): Evidence<SealPlans> {
   return text.kind === 'found' ? parseSeal(text.value) : text;
 }
 
-/** Merge `evidence` into the phase's seal via temp file + rename, refusing an existing non-regular target (a symlink would redirect the write). `prior` cannot be `unreadable` (the caller returns early on that), so no earlier plan's credit is dropped. */
-export function writeSeal(phaseDir: string, evidence: Record<string, SealEntry>, prior: Exclude<Evidence<SealPlans>, { readonly kind: 'unreadable' }>): void {
+/**
+ * Merge `evidence` into the phase's seal via temp file + rename, refusing an existing non-regular target (a symlink would redirect the write).
+ * The read of the prior seal and the write run under one lock, so two overlapping `--record` runs (two worktrees, a re-run) do not drop each other's plan entries.
+ * An `unreadable` prior seal throws: no earlier plan's credit is dropped.
+ */
+export function writeSeal(phaseDir: string, evidence: Record<string, SealEntry>): void {
   const file = path.join(phaseDir, SEAL_FILE);
-  const content = `${JSON.stringify({ plans: { ...(prior.kind === 'found' ? prior.value : {}), ...evidence } }, null, 2)}\n`;
-  const st = lstatEvidence(file);
-  if (st.kind === 'unreadable') throw new Error(`${SEAL_FILE} cannot be examined: ${st.reason}`);
-  if (st.kind === 'found' && !st.value.isFile()) throw new Error(`${SEAL_FILE} exists and is not a regular file`);
-  platformWriteSync(file, content, { atomic: true });
+  const lock = acquireLock(`${file}.lock`, { waitForFresh: true });
+  if (!lock) throw new Error(`${SEAL_FILE} is locked by another run`);
+  try {
+    const prior = readSeal(phaseDir);
+    if (prior.kind === 'unreadable') throw new Error(`${SEAL_FILE} cannot be read: ${prior.reason}`);
+    const content = `${JSON.stringify({ plans: { ...(prior.kind === 'found' ? prior.value : {}), ...evidence } }, null, 2)}\n`;
+    const st = lstatEvidence(file);
+    if (st.kind === 'unreadable') throw new Error(`${SEAL_FILE} cannot be examined: ${st.reason}`);
+    if (st.kind === 'found' && !st.value.isFile()) throw new Error(`${SEAL_FILE} exists and is not a regular file`);
+    platformWriteSync(file, content, { atomic: true });
+  } finally {
+    releaseLock(lock);
+  }
 }
 
 export type CommitReachability = 'reachable' | 'unreachable' | 'missing';

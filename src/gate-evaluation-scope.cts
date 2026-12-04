@@ -37,6 +37,7 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE
 import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
+import { splitLines } from './text-lines.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
@@ -84,6 +85,9 @@ export interface ScopeOptions {
 }
 
 export type GitRunner = (args: string[], opts?: { cwd?: string }) => SpawnResultOutput;
+
+/** Byte cap of the HEAD listing of `subjectsOccurOnHead`: the date window bounds it, and a git without `--since-as-filter` lists the whole history, so the cap bounds that read (#5354). */
+const HEAD_LISTING_MAX_BYTES = 64 * 1024 * 1024;
 
 /** The runner of `subjectsOccurOnHead`: a `GitRunner` that also honours `maxBuffer` (the shared `execGit` does). */
 export type HistoryGitRunner = (args: string[], opts?: { cwd?: string; maxBuffer?: number }) => SpawnResultOutput;
@@ -564,11 +568,11 @@ export function commitIsKnown(projectDir: string, sha: string): boolean | null {
 export function subjectsOccurOnHead(projectDir: string, ids: readonly string[], execGit?: HistoryGitRunner): boolean | null {
   if (ids.length === 0 || !ids.every(isSafeRefArgument)) return null;
   const runner: HistoryGitRunner = execGit ?? execGitSeam;
-  // The HEAD listing sets its own `maxBuffer`; the shared `makeGit` and `GitRunner` keep their form.
+  // The HEAD listing sets its own `maxBuffer` (an overflow fails the git call, so the answer is `null`); the shared `makeGit` and `GitRunner` keep their form.
   try {
     // Each id is read in the first repo of the walk of `commitIsAncestor` that holds it; the two lists run the same repos in the same order.
     const gits = commitGits(projectDir, runner);
-    const unboundedGits = commitGits(projectDir, (args, opts) => runner(args, { ...opts, maxBuffer: Infinity }));
+    const listingGits = commitGits(projectDir, (args, opts) => runner(args, { ...opts, maxBuffer: HEAD_LISTING_MAX_BYTES }));
     const groups = new Map<number, string[]>();
     for (const id of ids) {
       const holder = gits.length === 1 ? 0 : gits.findIndex((g) => gitOrNo(g, ['rev-parse', '--verify', '--quiet', `${id}^{commit}`]) !== null);
@@ -576,7 +580,7 @@ export function subjectsOccurOnHead(projectDir: string, ids: readonly string[], 
       groups.set(holder, [...(groups.get(holder) ?? []), id]);
     }
     // A subject gone in any repo is a squash; one repo that cannot answer leaves the answer open.
-    const answers = [...groups].map(([holder, held]) => subjectsOccurIn(gits[holder], unboundedGits[holder], held));
+    const answers = [...groups].map(([holder, held]) => subjectsOccurIn(gits[holder], listingGits[holder], held));
     return answers.includes(false) ? false : answers.includes(null) ? null : true;
   } catch (error) {
     if (error instanceof ScopeUnreadable) return null;
@@ -584,8 +588,8 @@ export function subjectsOccurOnHead(projectDir: string, ids: readonly string[], 
   }
 }
 
-/** `subjectsOccurOnHead` for ids that one repo holds: `git` and `unboundedGit` run in that repo. */
-function subjectsOccurIn(git: Git, unboundedGit: Git, ids: readonly string[]): boolean | null {
+/** `subjectsOccurOnHead` for ids that one repo holds: `git` and `listingGit` run in that repo. */
+function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): boolean | null {
   // `--` ends each id list, so an id that names a working-tree file is still read as a revision.
   const named = parseHeadLog(git(['log', '--no-walk=unsorted', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...ids, '--']));
   // The listing keeps commits whose committer time is not before the earliest author or committer time of the ids.
@@ -595,10 +599,10 @@ function subjectsOccurIn(git: Git, unboundedGit: Git, ids: readonly string[]): b
   // `named` holds one entry per distinct commit, however many spellings of it `ids` carries.
   if (times.size < named.length) return null;
   const since = Math.min(...times.values());
-  // A git before 2.37 has no `--since-as-filter`: it lists the whole history (only the 10 s timeout limits that read;
+  // A git before 2.37 has no `--since-as-filter`: it lists the whole history (the byte cap and the 10 s timeout limit that read;
   // test: the `[negative]` "a HEAD listing git cannot deliver" test, git 2.36.9) and the same window is applied here, on the committer time of each record.
   const filtered = sinceAsFilterSupported(git(['--version']));
-  const listing = unboundedGit(['log', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...(filtered ? [`--since-as-filter=@${since}`] : []), 'HEAD', '--not', ...ids, '--']);
+  const listing = listingGit(['log', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...(filtered ? [`--since-as-filter=@${since}`] : []), 'HEAD', '--not', ...ids, '--']);
   const onHead = new Set(parseHeadLog(listing, filtered ? undefined : since).map((c) => c.subject));
   return named.every((c) => onHead.has(c.subject));
 }
@@ -642,7 +646,7 @@ function parseHeadLog(out: string, since?: number): { sha: string; subject: stri
  */
 function earliestTimes(git: Git, shas: readonly string[]): Map<string, number> {
   const times = new Map<string, number>();
-  for (const line of git(['log', '--no-walk=unsorted', '--format=%H%x1f%ct%x1f%at', ...shas, '--']).split('\n')) {
+  for (const line of splitLines(git(['log', '--no-walk=unsorted', '--format=%H%x1f%ct%x1f%at', ...shas, '--']))) {
     const [sha, committed, authored] = line.split('\x1f');
     const [ct, at] = [unixSeconds(committed), unixSeconds(authored)];
     if (sha && ct !== null && at !== null) times.set(sha, Math.min(ct, at));

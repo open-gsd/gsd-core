@@ -2450,7 +2450,16 @@ test('finding-2: unsupported-version reparse still surfaces a clear schema-versi
   );
 });
 
-test('readSmallRegularFile with strict refuses a symlink and reports a close failure; without it both are as before (#5354)', { skip: process.platform === 'win32' }, (t) => {
+// Throws after closing the real descriptor, so the mock does not leak the fd it opened.
+function mockCloseThatFails(t) {
+  const realClose = fs.closeSync.bind(fs);
+  return t.mock.method(fs, 'closeSync', (fd) => {
+    realClose(fd);
+    throw Object.assign(new Error('close failed'), { code: 'EIO' });
+  });
+}
+
+test('readSmallRegularFile with strict refuses a symlink and a missing file reads as null; without it the symlink is followed (#5354)', { skip: process.platform === 'win32' }, (t) => {
   const dir = createTempDir('ledger-strict-');
   t.after(() => cleanup(dir));
   fs.writeFileSync(path.join(dir, 'target.txt'), 'hello');
@@ -2458,16 +2467,21 @@ test('readSmallRegularFile with strict refuses a symlink and reports a close fai
   assert.equal(readSmallRegularFile(path.join(dir, 'link.txt'), 100), 'hello');
   assert.throws(() => readSmallRegularFile(path.join(dir, 'link.txt'), 100, { strict: true }), { code: 'ELOOP' });
   assert.equal(readSmallRegularFile(path.join(dir, 'missing.txt'), 100, { strict: true }), null);
-  const closeMock = t.mock.method(fs, 'closeSync', () => { throw Object.assign(new Error('close failed'), { code: 'EIO' }); });
+});
+
+test('readSmallRegularFile with strict reports a close failure; without it the failure is ignored (#5354)', (t) => {
+  const dir = createTempDir('ledger-strict-eio-');
+  t.after(() => cleanup(dir));
+  fs.writeFileSync(path.join(dir, 'target.txt'), 'hello');
+  mockCloseThatFails(t);
   assert.equal(readSmallRegularFile(path.join(dir, 'target.txt'), 100), 'hello');
   assert.throws(() => readSmallRegularFile(path.join(dir, 'target.txt'), 100, { strict: true }), { code: 'EIO' });
-  closeMock.mock.restore();
 });
 
 test('readSmallRegularFile strict: a close failure never masks the read error that came first (#5354)', (t) => {
   const dir = createTempDir('ledger-strict-close-');
   t.after(() => cleanup(dir));
   fs.writeFileSync(path.join(dir, 'big.txt'), 'x'.repeat(200));
-  t.mock.method(fs, 'closeSync', () => { throw Object.assign(new Error('close failed'), { code: 'EIO' }); });
+  mockCloseThatFails(t);
   assert.throws(() => readSmallRegularFile(path.join(dir, 'big.txt'), 100, { strict: true }), { code: 'EFBIG' });
 });
