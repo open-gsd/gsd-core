@@ -1429,7 +1429,7 @@ PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUM
 gsd_run query state.planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
 ```
 
-Sets STATUS "Ready to execute", plan count, Last Activity. On error nothing is written: fix the named line.
+Sets STATUS "Ready to execute", plan count, Last Activity. On error nothing is written: act on the message.
 
 ## 13c. Annotate ROADMAP with Wave Dependencies and Cross-cutting Constraints
 

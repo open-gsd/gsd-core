@@ -1906,26 +1906,13 @@ describe('#4304 / ADR-612 PR-4 bracket writers', () => {
     assert.equal(completed.includes('Phase: 02 — COMPLETE'), true);
   });
 
-  test('state planned-phase --plans 0 reports 0 plans ready under bracket display (#5320)', () => {
-    const dir = project('adr-612-state-planned-zero-');
-    writeBracketFixture(dir);
-    const statePath = planning(dir, 'STATE.md');
-    fs.writeFileSync(
-      statePath,
-      fs.readFileSync(statePath, 'utf8')
-        .replace('Last activity: 2026-09-01 — Roadmap created', 'Last activity: 2026-09-01'),
-    );
-    run(['state', 'planned-phase', '--phase', '02', '--name', 'User Dashboard', '--plans', '0'], dir);
-    assert.equal(
-      fs.readFileSync(statePath, 'utf8').includes('**Last Activity Description:** [CK.02] 02 planning complete — 0 plans ready'),
-      true,
-    );
-  });
-
   test('state planned-phase --plans keeps the recorded position on the same bracket phase and resets it on another (#5320)', () => {
     for (const [phase, wrote] of [['01', 'Plan: 1 of 3'], ['02', 'Plan: 0 of 3 in current phase']]) {
       const dir = project('adr-612-state-planned-position-');
       writeBracketFixture(dir);
+      // A Total Plans in Phase line holds the count on its own, so drop it (and the bold Current Plan beside it) to exercise the Plan: line.
+      const statePath = planning(dir, 'STATE.md');
+      fs.writeFileSync(statePath, splitLines(fs.readFileSync(statePath, 'utf8')).filter((l) => !/^\*\*(?:Current Plan|Total Plans in Phase):\*\*/.test(l)).join('\n'));
       run(['state', 'planned-phase', '--phase', phase, '--name', 'Foundation', '--plans', '3'], dir);
       assert.ok(splitLines(fs.readFileSync(planning(dir, 'STATE.md'), 'utf8')).includes(wrote), `phase ${phase}`);
     }

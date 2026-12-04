@@ -846,10 +846,7 @@ export function recordedPhaseField(
   body: string,
   positionSection: string | null,
 ): { value: string | null; prose: boolean } {
-  // A YAML null (`null`, `~`) in the frontmatter reads as the string, but records no phase: the body is read next.
-  const fmPhase = fm.current_phase;
-  const recorded = typeof fmPhase === 'string' && /^(?:null|~)$/i.test(fmPhase.trim()) ? { ...fm, current_phase: undefined } : fm;
-  const current = stateFieldValue(recorded, body, 'current_phase', 'Current Phase').value;
+  const current = stateFieldValue(fm, body, 'current_phase', 'Current Phase').value;
   if (current !== null) return { value: current, prose: false };
   return { value: positionSection === null ? null : stateFieldValue(fm, positionSection, null, 'Phase').value, prose: true };
 }

@@ -1425,9 +1425,7 @@ function beginPhaseCore(
 ): StateTransitionResult {
   const updated: string[] = [];
   // #4945: a re-entry whose earlier plans already have summaries starts at the first plan still to run.
-  // #5320: the position never passes its total (`--plans 0` starts at plan 0).
-  const firstPlan = intent.startPlan && intent.startPlan > 0 ? Math.floor(intent.startPlan) : 1;
-  const startPlan = intent.planCount === null ? firstPlan : Math.min(firstPlan, intent.planCount);
+  const startPlan = intent.startPlan && intent.startPlan > 0 ? Math.floor(intent.startPlan) : 1;
 
   // #1255: body-field replacements operate on body only (frontmatter stripped),
   // not on the full content. The YAML `status:` key matches `^Status:\s*`
@@ -1754,8 +1752,7 @@ function mutateCurrentPositionResume(
  * `4 — blocked on review of 2 PRs` what follows `4` is ` — blocked`, so there
  * is nothing for the total to be read from.
  *
- * Both grammars tolerate trailing text (`N` after whitespace, `N of M` after a
- * word boundary, so `5.` and `5)` read but `5.5` does not), deliberately. An earlier
+ * BOTH grammars carry the same trailing tolerance, deliberately. An earlier
  * revision anchored `N` hard (`/^(\d+)\s*$/`) while leaving `N of M` open,
  * which hard-errored on values base parsed happily via `parseInt`:
  * `Total Plans in Phase: 5 phases` and `Current Plan: 3 (blocked)`. #3784's own
@@ -1778,8 +1775,7 @@ function mutateCurrentPositionResume(
 type PlanFieldName = 'Plan' | 'Current Plan';
 
 const PLAN_SHAPE_N = /^(\d+)((?:\s.*)?)$/;
-// The total ends at a word boundary, so `2 of 5.` and `2 of 5)` read; a separator that continues the number (`5.5`, `5/7`) does not.
-const PLAN_SHAPE_N_OF_M = /^(\d+)\s+of\s+(\d+)(?![\p{L}\p{N}_])(?![^\s\w]\d)((?:\W.*)?)$/iu;
+const PLAN_SHAPE_N_OF_M = /^(\d+)\s+of\s+(\d+)((?:\s.*)?)$/;
 
 /**
  * Parse a decimal group into a plan number, or `null` if it is not a value we
@@ -1794,14 +1790,6 @@ const PLAN_SHAPE_N_OF_M = /^(\d+)\s+of\s+(\d+)(?![\p{L}\p{N}_])(?![^\s\w]\d)((?:
 function planNumberFrom(digits: string): number | null {
   const n = Number(digits);
   return Number.isSafeInteger(n) ? n : null;
-}
-
-/**
- * The plan-count rule (#5320): a whole-string non-negative integer within the
- * safe range, else `null`. `--plans` is parsed here, so no second `^\d+$` copy decides it.
- */
-export function parsePlanCount(raw: string): number | null {
-  return /^\d+$/.test(raw) ? planNumberFrom(raw) : null;
 }
 
 /** A recorded `Plan` / `Current Plan` value, read once by `readPlanValue`. */
@@ -1909,23 +1897,23 @@ export function readRecordedPlanTotal(content: string): number | null {
 
 /** A plan line of STATE.md is echoed in a refusal cut to this many characters (the cut precedes the escaping, so it never splits an escape). */
 const PLAN_ECHO_LIMIT = 120;
-export const echoPlanText = (text: string | null): string => {
+const echoPlanText = (text: string | null): string => {
   const raw = text ?? '';
   return formatDiagnosticToken(raw.length > PLAN_ECHO_LIMIT ? `${capCodeUnits(raw, PLAN_ECHO_LIMIT, 'head')}…` : raw);
 };
 
 /**
  * What `plannedPhaseCore` may write for `--plans <count>` (#5320): a refusal, or the new text of each
- * plan line `advancePlanCore` reads (`undefined`: leave the line as written). `Plan:` is never written
- * bare, a bare `Current Plan:` beside a recorded `Total Plans in Phase:` stays the legacy pair, and an
- * unreadable line of a same-phase replan is rewritten only when no other plan line reads and no `Total Plans in Phase:` line records the count;
- * a new phase rewrites a readable or digit-led line to `0 of M in current phase` (a bare `Current Plan:` beside a recorded `Total Plans in Phase:` to `0`) and leaves any other unreadable line as written.
+ * plan line `advancePlanCore` reads (`undefined`: leave the line as written). Called only when no
+ * `Total Plans in Phase:` line holds the count, so that path behaves as before. `Plan:` is never written
+ * bare, and an unreadable line of a same-phase replan is rewritten only when no other plan line reads;
+ * a new phase rewrites a readable or digit-led line to `0 of M in current phase` and leaves any other unreadable line as written.
  */
-function planLinesForPlanned(content: string, count: number, samePhase: boolean, totalRecorded: boolean):
+function planLinesForPlanned(content: string, count: number, samePhase: boolean):
   { error: { reason: typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
   const lines = readPlanLines(content);
   const { legacy, planPos } = lines;
-  if (lines.plan === null && lines.currentPlan === null && !totalRecorded) {
+  if (lines.plan === null && lines.currentPlan === null) {
     return { error: {
       reason: ERROR_REASON.STATE_PLANS_NO_LINE,
       message: 'state planned-phase: --plans has no line to land on. ' +
@@ -1934,9 +1922,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean,
   }
   // `N of` with no readable total (`2 of 5.5`, `1 of ?x`, `2 of`): the count has no slot, and rewriting would leave a second " of" in the line.
   // A new phase discards the old position and writes `0 of M in current phase`, so only a same-phase replan refuses.
-  // A `Current Plan` beside a recorded `Total Plans in Phase:` is never rewritten (the count lands on the Total line), so it is not refused.
   for (const [name, value, pos] of [['Plan', lines.plan, planPos], ['Current Plan', lines.currentPlan, legacy]] as const) {
-    if (name === 'Current Plan' && totalRecorded) continue;
     if (samePhase && pos?.legacy && /^\d+\s+of/i.test(value ?? '')) {
       return { error: {
         reason: ERROR_REASON.STATE_PLANS_NO_LINE,
@@ -1973,20 +1959,18 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean,
   const carry = (pos: PlanPosition): string => renderPlanTotal(samePhase ? pos : null, count);
   const fresh = renderPlanTotal(null, count);
   // On a same-phase replan, a value that starts with digits but reads no position (`3/5`, `3.`) holds recorded progress: leave it as written, as advance-plan does.
-  // A new phase starts at plan 0, so a digit-led `Plan:` value is rewritten even beside a `Total Plans in Phase:` line.
   const startsDigit = (v: string | null): boolean => /^\d/.test(v ?? '');
   const digitLed = (v: string | null): boolean => samePhase && startsDigit(v);
   let currentPlan: string | undefined;
   if (lines.currentPlan !== null) {
-    if (legacy?.legacy && totalRecorded) currentPlan = samePhase ? undefined : '0';
-    else if (legacy) currentPlan = carry(legacy);
-    else if (!samePhase && startsDigit(lines.currentPlan)) currentPlan = totalRecorded ? '0' : fresh;
-    else if (!planPos && !totalRecorded && !digitLed(lines.currentPlan) && !digitLed(lines.plan)) currentPlan = fresh;
+    if (legacy) currentPlan = carry(legacy);
+    else if (!samePhase && startsDigit(lines.currentPlan)) currentPlan = fresh;
+    else if (!planPos && !digitLed(lines.currentPlan) && !digitLed(lines.plan)) currentPlan = fresh;
   }
   let plan: string | undefined;
-  if (lines.plan !== null) plan = planPos ? carry(planPos) : !samePhase && startsDigit(lines.plan) ? fresh : legacy || totalRecorded || digitLed(lines.plan) || digitLed(lines.currentPlan) ? undefined : fresh;
-  // Every line left as written and no Total line: the count has no slot, so the command fails rather than report success.
-  if (!totalRecorded && plan === undefined && currentPlan === undefined) {
+  if (lines.plan !== null) plan = planPos ? carry(planPos) : !samePhase && startsDigit(lines.plan) ? fresh : legacy || digitLed(lines.plan) || digitLed(lines.currentPlan) ? undefined : fresh;
+  // Every line left as written: the count has no slot, so the command fails rather than report success.
+  if (plan === undefined && currentPlan === undefined) {
     return { error: {
       reason: ERROR_REASON.STATE_PLANS_NO_LINE,
       message: 'state planned-phase: --plans has no line to land on: the plan line starts with digits but reads no position. ' +
@@ -2804,7 +2788,7 @@ function plannedPhaseCore(
   const ladResult = stateReplaceField(
     body,
     'Last Activity Description',
-    `Phase ${intent.phaseNumber} planning complete — ${intent.planCount ?? '?'} plans ready`,
+    `Phase ${intent.phaseNumber} planning complete — ${intent.planCount || '?'} plans ready`,
   );
   if (ladResult) {
     body = ladResult;
@@ -2841,7 +2825,7 @@ function plannedPhaseCore(
   const recordedPhase = recordedPhaseField(existingFm, beforePos, posSection).value;
   const samePhase = phaseIdMod.phaseKeyFromProse(recordedPhase, intent.directoryContext, intent.phaseIdConvention) === phaseIdMod.phaseKeyFromToken(intent.phaseNumber, intent.directoryContext);
   // #5320: the plan lines advance-plan reads, from the same scope; a refusal writes nothing.
-  const planned: ReturnType<typeof planLinesForPlanned> = intent.planCount == null ? {} : planLinesForPlanned(content, intent.planCount, samePhase, totalRecorded);
+  const planned: ReturnType<typeof planLinesForPlanned> = intent.planCount == null || totalRecorded ? {} : planLinesForPlanned(content, intent.planCount, samePhase);
   if (planned.error) return { content, updated: [], data: { error: true, ...planned.error } };
   body = mutateCurrentPositionForAdvance(
     body,

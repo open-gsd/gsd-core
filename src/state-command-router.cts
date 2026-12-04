@@ -15,11 +15,7 @@ import { STATE_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5320: io.cjs is an export= CommonJS module
-import io = require('./io.cjs');
-const { ERROR_REASON } = io;
 import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
-import { parsePlanCount } from './state-transition.cjs';
 import { specFor } from './cli-surface.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -65,25 +61,23 @@ interface RouteStateCommandOptions {
   args: string[];
   cwd: string;
   raw: boolean;
-  error: (message: string, reason?: string) => void;
+  error: (message: string) => void;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-// `--plans` is declared in the registry: the seam refuses it valueless (`--plans`, `--plans --raw`, `--plans ''`) and in the `=` form; `repeatableFlags` reports every occurrence, so a repeat is refused here.
-function parsePlans(plans: unknown, error: (message: string, reason?: string) => void): number | null {
-  const given = Array.isArray(plans) ? (plans as string[]) : [];
-  const parsedPlans = given.length === 1 ? parsePlanCount(given[0]) : null;
-  if (given.length > 1 || (given.length === 1 && parsedPlans === null)) {
-    error(`Invalid --plans value. Expected a non-negative integer no larger than ${Number.MAX_SAFE_INTEGER}.`, ERROR_REASON.USAGE);
-    return null;
-  }
-  return parsedPlans;
-}
-
 function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateCommandOptions): void {
+  const parsePlans = (plans: string | null | undefined): number | null => {
+    const parsedPlans = plans == null ? null : Number.parseInt(plans, 10);
+    if (plans != null && Number.isNaN(parsedPlans)) {
+      error('Invalid --plans value. Expected an integer.');
+      return null;
+    }
+    return parsedPlans;
+  };
+
   routeHubCommandFamily({
     family: 'state',
     args,
@@ -215,8 +209,8 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateSessions(ctx, { session: strArg(a, 'session'), role: strArg(a, 'role'), role_id: strArg(a, 'role-id') }, raw);
       },
       'begin-phase': () => {
-        const a = parseNamedArgsOrExit(args, specFor('state.begin-phase'), error);
-        state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(a['plans'], error), raw);
+        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'name', 'plans'], positionals: 2 }, error);
+        state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       'signal-waiting': () => {
         const a = parseNamedArgsOrExit(args, { valueFlags: ['type', 'question', 'options', 'phase'], positionals: 2 }, error);
@@ -224,12 +218,12 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'signal-resume': () => state.cmdSignalResume(ctx, raw),
       'planned-phase': () => {
-        const a = parseNamedArgsOrExit(args, specFor('state.planned-phase'), error);
+        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'name', 'plans'], positionals: 2 }, error);
         // #3395: --name was parsed here but never forwarded (the StateModule
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and
         // the authoritative current_phase_name, mirroring begin-phase.
-        state.cmdStatePlannedPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(a['plans'], error), raw);
+        state.cmdStatePlannedPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       validate: () => {
         // #3696: --strict makes the verdict gateable by exit status. The

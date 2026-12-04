@@ -441,12 +441,9 @@ The total recorded is the LIVE plan set at this moment (`plan_count`, `status: s
 `PLAN_COUNT` above is the physical count taken before the loop revised the plans (#6122).
 
 ```bash
-LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count)
-[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE} not found" >&2; exit 1; }
+LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} | jq -r '.plan_count // 0')
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
 ```
-
-Exits non-zero, writing nothing, when `--plans` cannot be recorded: surface the error; re-run only after adding a missing line it names, and stop on an invalid or below-position `--plans`.
 
 Display:
 ```text

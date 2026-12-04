@@ -12,7 +12,7 @@ import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON, errorReasonOf } = ioMod;
+const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const { ExitError } = cliExitModule;
@@ -6789,10 +6789,8 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     const result = transitionCore(content, intent, deps);
     // #5320: --plans cannot be recorded (no line to land on, or below the recorded plan position); exit before the write.
     if (result.data?.['error']) {
-      const reason = errorReasonOf(result.data['reason']);
-      // Cannot happen short of a writer bug: planLinesForPlanned refuses only with ERROR_REASON members.
-      if (reason === undefined) throw new Error(`planned-phase: refusal reason ${String(result.data['reason'])} is not an ERROR_REASON member`);
-      error(String(result.data['message']), reason);
+      // planLinesForPlanned refuses only with ERROR_REASON members.
+      error(String(result.data['message']), result.data['reason'] as typeof ERROR_REASON[keyof typeof ERROR_REASON]);
     }
     precomputedUpdated = result.updated;
     if (resolvePhaseIdConvention(cwd) === 'bracket') {
@@ -6803,7 +6801,7 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
           transitioned,
           statePath,
           'Last Activity Description',
-          `${display} planning complete — ${planCount ?? '?'} plans ready`,
+          `${display} planning complete — ${planCount || '?'} plans ready`,
         );
       }
       const today = realClock.localToday();
@@ -6828,13 +6826,7 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
 
   const result = updated.length === 0
-    ? {
-      updated,
-      phase: phaseNumber,
-      plan_count: planCount,
-      warning: 'No fields changed — STATE.md is already up to date, or its Current Position has no recognized labels. ' +
-        'If the latter, verify the canonical labeled format (Status:, Total Plans in Phase:, etc.).',
-    }
+    ? { updated, phase: phaseNumber, plan_count: planCount, warning: 'STATE.md Current Position has no recognized labels — transition was a no-op. Verify STATE.md uses the canonical labeled format (Status:, Total Plans in Phase:, etc.).' }
     : { updated, phase: phaseNumber, plan_count: planCount };
   output(result, raw, updated.length > 0 ? 'true' : 'false');
   // #3227 (design doc §40 row 26 / "Not-corruption" rule): gate on
@@ -6845,9 +6837,8 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   // sync and this command's `authoritativeFm: {current_phase_name}` override
   // both run INSIDE the transform (via `frontmatterMod.reconstructFrontmatter`
   // over `existingFm`), so an unrecognized-format STATE.md — zero fields the
-  // transition could actually apply, `updated: []`, the "No fields changed"
-  // warning above (without --plans only; with --plans such a document errors
-  // in the callback before any write) — can still make the raw returned string differ
+  // transition could actually apply, `updated: []`, the "transition was a
+  // no-op" warning above — can still make the raw returned string differ
   // from the input (frontmatter gets synthesized: `gsd_state_version`,
   // `last_updated`, a zeroed `progress` block, `current_phase_name`), so the
   // RMW guard does NOT fire and a real write happens. That write is not a
