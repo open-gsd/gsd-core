@@ -963,7 +963,8 @@ describe('W034 — derived state.json still tracked by git', () => {
 
   // Property: for any single-segment name, `.planning/<name>[/workstreams/ws1]/state.json` is a publish path
   // exactly when `<name>` holds a marker file or directory from the owner's own export (a workstream
-  // directory is itself the `workstreams` marker); the matcher has no reserved-name list to drift.
+  // directory is itself the `workstreams` marker). The owner reserves `workstreams` and `phases` (never a
+  // project), so the generator leaves those two names out.
   test('W034 property: publish-path matcher over the owner\'s markers', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-prop-');
     t.after(() => cleanup(cwd));
