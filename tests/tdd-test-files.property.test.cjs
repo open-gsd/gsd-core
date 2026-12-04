@@ -55,21 +55,21 @@ const samples = Object.entries(SAMPLES_BY_GLOB)
   .flatMap(([glob, paths]) => paths.map((sample) => [glob, sample]));
 
 describe('#5181 tdd-test-files matcher properties', () => {
-  test('(a) separator invariance', () => {
+  test('(a) separator invariance (control, router only: git reads `\\` as a file-name character)', () => {
     const segment = fc.oneof(filler, fc.constantFrom('tests', '__tests__', 'test_a.py', 'a.test.js', 'x.js'));
     fc.assert(fc.property(fc.array(segment, { minLength: 1, maxLength: 5 }), (segments) => {
       assert.equal(isTestFilePath(segments.join('/')), isTestFilePath(segments.join('\\')));
     }));
   });
 
-  test('(b) depth invariance: every glob instance is a test file at any depth', () => {
+  test('(b) depth invariance (control): every glob instance is a test file at any depth', () => {
     fc.assert(fc.property(fc.constantFrom(...samples), fillers, ([glob, sample], parents) => {
       const p = [...parents, sample].join('/');
       assert.equal(isTestFilePath(p), true, `${p} (from ${glob}) must be a test file`);
     }));
   });
 
-  test('(c) non-test names and test_-prefixed directories are not test files', () => {
+  test('(c) non-test names and test_-prefixed directories are not test files (control)', () => {
     fc.assert(fc.property(fillers, filler, (parents, name) => {
       const p = [...parents, `${name}.js`].join('/');
       assert.equal(isTestFilePath(p), false, `${p} must not be a test file`);
@@ -101,7 +101,7 @@ describe('#5181 tdd-test-files matcher properties', () => {
     }), { numRuns: 25 });
   });
 
-  test('(e) empty segments and edge separators do not change the answer', () => {
+  test('(e) empty segments and edge separators do not change the answer (control)', () => {
     for (const empty of ['', '/', '//', '\\']) assert.equal(isTestFilePath(empty), false, `${JSON.stringify(empty)} is no test file`);
     const segment = fc.oneof(filler, fc.constantFrom('tests', '__tests__', 'test_a.py', 'a.test.js', 'x.js'));
     fc.assert(fc.property(fc.array(segment, { minLength: 1, maxLength: 5 }), (segments) => {
