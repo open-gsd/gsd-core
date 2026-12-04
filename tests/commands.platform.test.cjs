@@ -935,7 +935,7 @@ describe('#3776: query commit --files reports an empty diff as nothing_to_commit
 });
 
 // #5231: `git.commit_timeout_ms` must reach the sub-repo commit sites too. Both read it
-// through `loadConfig(cwd)`, so an active workstream config wins over the root (pinned
+// through `loadConfig`, so an active workstream config wins over the root (pinned
 // for cmdCommit in commit-files-pathspec.test.cjs).
 describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo', () => {
   const { createTempGitProject } = require('./helpers.cjs');

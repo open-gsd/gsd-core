@@ -32,6 +32,7 @@ const { createTempDir, cleanup } = require('../helpers.cjs');
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { RULES } = require('../../gsd-core/bin/lib/health-diagnostic-rules/milestone-archive-hygiene.cjs');
 const { REMEDY_ACTION, REMEDY_RISK, SEVERITY } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 const checkW018 = RULES.find((r) => r.code === 'W018').check;
 const checkW019 = RULES.find((r) => r.code === 'W019').check;
@@ -64,7 +65,7 @@ describe('W018 — archived milestone snapshot not documented in MILESTONES.md',
       writeFile(cwd, '.planning/milestones/v0.9-ROADMAP.md', '## v0.9 Archived\n');
       writeFile(cwd, '.planning/milestones/v1.0-ROADMAP.md', '## v1.0 Archived\n');
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.deepEqual(snapshot.milestoneArchiveStatus.value.archivedVersions.sort(), ['v0.9', 'v1.0']);
       assert.deepEqual(snapshot.milestoneArchiveStatus.value.documentedVersions, ['v1.0']);
 
@@ -95,7 +96,7 @@ describe('W018 — archived milestone snapshot not documented in MILESTONES.md',
       writeFile(cwd, '.planning/milestones/v0.9-ROADMAP.md', '## v0.9 Archived\n');
       writeFile(cwd, '.planning/milestones/v1.0-ROADMAP.md', '## v1.0 Archived\n');
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       const diagnostics = checkW018(snapshot);
       assert.equal(diagnostics.length, 1);
       assert.equal(
@@ -115,7 +116,7 @@ describe('W018 — archived milestone snapshot not documented in MILESTONES.md',
       writeFile(cwd, '.planning/milestones/v0.9-ROADMAP.md', '## v0.9 Archived\n');
       writeFile(cwd, '.planning/milestones/v1.0-ROADMAP.md', '## v1.0 Archived\n');
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.deepEqual(checkW018(snapshot), []);
     } finally {
       cleanup(cwd);
@@ -128,7 +129,7 @@ describe('W018 — archived milestone snapshot not documented in MILESTONES.md',
       writeMinimalRoadmap(cwd);
       fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.deepEqual(snapshot.milestoneArchiveStatus.value.archivedVersions, []);
       assert.deepEqual(checkW018(snapshot), []);
     } finally {
@@ -146,7 +147,7 @@ describe('W019 — unrecognized .planning/ root file', () => {
       writeMinimalRoadmap(cwd);
       writeFile(cwd, '.planning/NOTES.md', '# scratch notes\n');
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.ok(snapshot.planningRootFiles.value.includes('NOTES.md'));
 
       const diagnostics = checkW019(snapshot);
@@ -177,7 +178,7 @@ describe('W019 — unrecognized .planning/ root file', () => {
       writeFile(cwd, '.planning/NOTES.md', '# scratch\n');
       writeFile(cwd, '.planning/SCRATCH.md', '# scratch2\n');
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       const diagnostics = checkW019(snapshot);
       assert.equal(diagnostics.length, 2);
       assert.deepEqual(diagnostics.map((d) => d.code), ['W019', 'W019']);
@@ -204,7 +205,7 @@ describe('W019 — unrecognized .planning/ root file', () => {
         ['---', 'status: in-progress', '---', ''].join('\n'),
       );
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.deepEqual(
         snapshot.planningRootFiles.value.filter((f) => f.endsWith('.md')).sort(),
         ['PROJECT.md', 'ROADMAP.md', 'STATE.md'],
@@ -222,7 +223,7 @@ describe('W019 — unrecognized .planning/ root file', () => {
       writeFile(cwd, '.planning/config.json', '{}');
       writeFile(cwd, '.planning/random.txt', 'not markdown\n');
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.deepEqual(checkW019(snapshot), []);
     } finally {
       cleanup(cwd);

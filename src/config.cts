@@ -35,6 +35,10 @@ const { resolveConfigValue } = configValueResolver;
 import configSchema = require('./config-schema.cjs');
 const { VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isValidConfigKey, getCapabilityConfigSchema } = configSchema;
 import { isSecretKey, maskIfSecret, maskSecret } from './secrets.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver exports through `export =` (#5329)
+import modelResolver = require('./model-resolver.cjs');
+const { hasNativeModelAliases } = modelResolver;
+import { resolveActiveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
 import { migrateOnDisk } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
@@ -183,7 +187,8 @@ function validateKnownConfigKeyPath(keyPath: string): void {
  * refused with the valid-key list. One function, so the two verbs cannot
  * disagree about which keys they accept or about the error text.
  */
-function assertKnownConfigKey(cwd: string, kp: string): void {
+function assertKnownConfigKey(ctx: ProjectContext, kp: string): void {
+  const cwd = ctx.projectRoot;
   validateKnownConfigKeyPath(kp);
 
   if (!isValidConfigKey(kp, cwd)) {
@@ -430,12 +435,20 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   // #2840: `runtime` is host-specific (written by the installer for whichever
   // runtime's install ran last). On a machine with 2+ runtimes, it poisons every
   // new project config — e.g. a Codex install's `runtime:"codex"` leaks into
-  // Claude Code projects, resolving agents to wrong model IDs. `resolve_model_ids`
-  // already has a per-install guard (#2297); `runtime` gets the same treatment
-  // by excluding it from the defaults spread. Projects detect the runtime from
-  // the install path / .gsd-runtime marker, not from a copied config key.
+  // Claude Code projects, resolving agents to wrong model IDs. Shared
+  // `resolve_model_ids:"omit"` is excluded only when the ACTIVE runtime has
+  // native model aliases (#5329): copying it into a Claude project
+  // makes the resolver treat it as explicit project intent, bypassing the #2297
+  // shared-defaults guard. Every non-native runtime still needs the shared omit
+  // to avoid receiving a Claude alias it cannot resolve. Preserve boolean defaults
+  // and every explicit choice.
+  // Projects detect the runtime from the install path / .gsd-runtime marker.
   const safeDefaults = { ...userDefaults };
   delete safeDefaults['runtime'];
+  const activeRuntime = resolveActiveRuntime(choices);
+  if (safeDefaults['resolve_model_ids'] === 'omit' && hasNativeModelAliases(activeRuntime)) {
+    delete safeDefaults['resolve_model_ids'];
+  }
 
   // Three-level deep merge: hardcoded <- userDefaults <- choices
   const config: Record<string, unknown> = {
@@ -509,7 +522,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * `agent_tools`, a setting whose entries are the `agent_tools.<selector>`
  * family).
  */
-function hasChildConfigKeys(cwd: string, keyPath: string): boolean {
+function hasChildConfigKeys(ctx: ProjectContext, keyPath: string): boolean {
+  const cwd = ctx.projectRoot;
   const childPrefix = `${keyPath}.`;
   for (const known of VALID_CONFIG_KEYS) {
     if (known.startsWith(childPrefix)) return true;
@@ -524,8 +538,8 @@ function hasChildConfigKeys(cwd: string, keyPath: string): boolean {
  * (`model_profile_overrides.<runtime>`) are not recognised; an empty object
  * there is refused as an unknown key, and it would set nothing anyway.
  */
-function isConfigSection(cwd: string, keyPath: string): boolean {
-  return hasChildConfigKeys(cwd, keyPath);
+function isConfigSection(ctx: ProjectContext, keyPath: string): boolean {
+  return hasChildConfigKeys(ctx, keyPath);
 }
 
 /**
@@ -545,14 +559,15 @@ function isConfigSection(cwd: string, keyPath: string): boolean {
  * refused as an unknown key unless its name is a real section, and left out
  * of the result either way.
  */
-function validateNewProjectChoices(cwd: string, choices: Record<string, unknown>, prefix = ''): Record<string, unknown> {
+function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, unknown>, prefix = ''): Record<string, unknown> {
+  const cwd = ctx.projectRoot;
   const checked: Record<string, unknown> = {};
   for (const key of Object.keys(choices)) {
     const kp = prefix ? `${prefix}.${key}` : key;
 
     // An empty key names no setting. Refused here because an empty section
     // name would otherwise be walked as if its contents sat one level up.
-    if (key === '') assertKnownConfigKey(cwd, kp);
+    if (key === '') assertKnownConfigKey(ctx, kp);
 
     // A key is one path segment. A dot inside it spells a deeper path, which
     // would pass the key gate while the merge wrote it as one literal key no
@@ -573,14 +588,14 @@ function validateNewProjectChoices(cwd: string, choices: Record<string, unknown>
     }
     const value = choices[key];
 
-    if (isPlainObject(value) && (!isValidConfigKey(kp, cwd) || hasChildConfigKeys(cwd, kp))) {
+    if (isPlainObject(value) && (!isValidConfigKey(kp, cwd) || hasChildConfigKeys(ctx, kp))) {
       // A non-empty section has its name checked through its leaves. An empty
       // one has no leaves, so its name is checked here: config-set refuses
       // `bogus '{}'` as an unknown key, and so does this.
-      if (Object.keys(value).length === 0 && !isValidConfigKey(kp, cwd) && !isConfigSection(cwd, kp)) {
-        assertKnownConfigKey(cwd, kp);
+      if (Object.keys(value).length === 0 && !isValidConfigKey(kp, cwd) && !isConfigSection(ctx, kp)) {
+        assertKnownConfigKey(ctx, kp);
       }
-      const section = validateNewProjectChoices(cwd, value, kp);
+      const section = validateNewProjectChoices(ctx, value, kp);
       // Empty as given, or emptied by null choices: it sets nothing.
       if (Object.keys(section).length > 0) checked[key] = section;
       continue;
@@ -588,21 +603,21 @@ function validateNewProjectChoices(cwd: string, choices: Record<string, unknown>
 
     // A section given a value that is not an object. config-set would call
     // the name unknown, which misdescribes a real section; say what is wrong.
-    if (!isValidConfigKey(kp, cwd) && isConfigSection(cwd, kp)) {
+    if (!isValidConfigKey(kp, cwd) && isConfigSection(ctx, kp)) {
       error(
         `Invalid choice "${kp}" for config-new-project: it is a section, so its value must be an object of settings, e.g. {"workflow":{"research":true}}.`,
         ERROR_REASON.CONFIG_INVALID_KEY,
       );
     }
 
-    assertKnownConfigKey(cwd, kp);
+    assertKnownConfigKey(ctx, kp);
     // `config-set <key> null` clears the key: it skips the typed rules and
     // leaves the key to its default. A null choice is the same request, so it
     // skips them too and is left unchosen, where it used to be written as a
     // literal null that config-set can never store.
     const checkedValue = value === null
       ? null
-      : validateConfigValue(cwd, kp, value, typeof value === 'string' ? value : JSON.stringify(value));
+      : validateConfigValue(ctx, kp, value, typeof value === 'string' ? value : JSON.stringify(value));
     // config-set's setter refuses these segments after the key and value
     // rules have run (`_setNestedValue`); same refusal, same place in the order.
     // It also runs before the assignment below, so no such key reaches `checked`.
@@ -635,9 +650,8 @@ interface ConfigNewProjectOptions {
  */
 function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefined, raw: boolean, options: ConfigNewProjectOptions = {}): void {
   requireProjectContext(ctx, 'cmdConfigNewProject');
-  const cwd = ctx.projectRoot;
   const dryRun = options.dryRun === true;
-  const planningBase = planningDir(cwd);
+  const planningBase = planningDir(ctx);
   const configPath = path.join(planningBase, 'config.json');
 
   // Parse user choices
@@ -660,7 +674,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   // #5268: refuse what config-set refuses, before the first write — and
   // before the existing-config check, so a refused choice is reported
   // whether or not the project already has a config.
-  const checkedChoices = validateNewProjectChoices(cwd, userChoices);
+  const checkedChoices = validateNewProjectChoices(ctx, userChoices);
 
   // Idempotent: don't overwrite existing config
   if (fs.existsSync(configPath)) {
@@ -706,8 +720,8 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
  * Does not call `output()`, so can be used as one step in a command without triggering `exit(0)` in
  * the happy path. But note that `error()` will still `exit(1)` out of the process.
  */
-function ensureConfigFile(cwd: string): { created: boolean; reason?: string; path?: string } | undefined {
-  const planningBase = planningDir(cwd);
+function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: string; path?: string } | undefined {
+  const planningBase = planningDir(ctx);
   const configPath = path.join(planningBase, 'config.json');
 
   // Ensure .planning directory exists
@@ -740,8 +754,7 @@ function ensureConfigFile(cwd: string): { created: boolean; reason?: string; pat
  */
 function cmdConfigEnsureSection(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdConfigEnsureSection');
-  const cwd = ctx.projectRoot;
-  const ensureConfigFileResult = ensureConfigFile(cwd);
+  const ensureConfigFileResult = ensureConfigFile(ctx);
   if (ensureConfigFileResult && ensureConfigFileResult.created) {
     output(ensureConfigFileResult, raw, 'created');
   } else {
@@ -857,7 +870,8 @@ function _unsetNestedValue(
  * pattern: independently-guessed copies of the same logic can silently
  * drift apart).
  */
-function loadConfigJson(cwd: string): Record<string, unknown> {
+function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
+  const cwd = ctx.projectRoot;
   const configPath = planningWorkspace.projectConfigPath(cwd);
   let config: Record<string, unknown> = {};
   try {
@@ -872,11 +886,12 @@ function loadConfigJson(cwd: string): Record<string, unknown> {
   return config;
 }
 
-function unsetConfigValue(cwd: string, keyPath: string): UnsetConfigValueResult {
+function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValueResult {
+  const cwd = ctx.projectRoot;
   const configPath = planningWorkspace.projectConfigPath(cwd);
 
-  return withPlanningLock(cwd, () => {
-    const config = loadConfigJson(cwd);
+  return withPlanningLock(ctx, () => {
+    const config = loadConfigJson(ctx);
 
     const { previousValue, existed } = _unsetNestedValue(config, keyPath);
 
@@ -916,11 +931,13 @@ function isNoopFlagClear(config: Record<string, unknown>, keyPath: string, parse
  * Does not call `output()`, so can be used as one step in a command without triggering `exit(0)` in
  * the happy path. But note that `error()` will still `exit(1)` out of the process.
  */
-function setConfigValue(cwd: string, keyPath: string, parsedValue: unknown): SetConfigValueResult {
+function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unknown): SetConfigValueResult {
+  requireProjectContext(ctx, 'setConfigValue');
+  const cwd = ctx.projectRoot;
   const configPath = planningWorkspace.projectConfigPath(cwd);
 
-  return withPlanningLock(cwd, () => {
-    const config = loadConfigJson(cwd);
+  return withPlanningLock(ctx, () => {
+    const config = loadConfigJson(ctx);
 
     if (isNoopFlagClear(config, keyPath, parsedValue)) {
       return { updated: false, key: keyPath, value: parsedValue, previousValue: undefined };
@@ -947,8 +964,8 @@ function setConfigValue(cwd: string, keyPath: string, parsedValue: unknown): Set
  * compute, rather than a second, hand-maintained traversal that could drift
  * from the real one.
  */
-function previewConfigValue(cwd: string, keyPath: string, parsedValue: unknown): { key: string; value: unknown; previousValue: unknown; wouldWrite: boolean } {
-  const config = loadConfigJson(cwd);
+function previewConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unknown): { key: string; value: unknown; previousValue: unknown; wouldWrite: boolean } {
+  const config = loadConfigJson(ctx);
   // The preview states exactly what the write would do (#4444), so it asks the write's own predicate.
   if (isNoopFlagClear(config, keyPath, parsedValue)) {
     return { key: keyPath, value: parsedValue, previousValue: undefined, wouldWrite: false };
@@ -961,8 +978,8 @@ function previewConfigValue(cwd: string, keyPath: string, parsedValue: unknown):
  * #4444: read-only preview counterpart to `unsetConfigValue` — same pattern
  * as `previewConfigValue`, reusing `_unsetNestedValue` on a throwaway copy.
  */
-function previewUnsetConfigValue(cwd: string, keyPath: string): { key: string; value: null; previousValue: unknown; existed: boolean } {
-  const config = loadConfigJson(cwd);
+function previewUnsetConfigValue(ctx: ProjectContext, keyPath: string): { key: string; value: null; previousValue: unknown; existed: boolean } {
+  const config = loadConfigJson(ctx);
   const { previousValue, existed } = _unsetNestedValue(config, keyPath);
   return { key: keyPath, value: null, previousValue, existed };
 }
@@ -978,17 +995,19 @@ function previewUnsetConfigValue(cwd: string, keyPath: string): { key: string; v
  * guards as setConfigValue — CodeQL barrier requirement).
  */
 function setConfigValues(
-  cwd: string,
+  ctx: ProjectContext,
   entries: Array<{ keyPath: string; value: unknown }>,
 ): { updated: boolean; results: SetConfigValueResult[] } {
+  requireProjectContext(ctx, 'setConfigValues');
+  const cwd = ctx.projectRoot;
   if (entries.length === 0) {
     return { updated: false, results: [] };
   }
 
   const configPath = planningWorkspace.projectConfigPath(cwd);
 
-  return withPlanningLock(cwd, () => {
-    const config = loadConfigJson(cwd);
+  return withPlanningLock(ctx, () => {
+    const config = loadConfigJson(ctx);
 
     const results: SetConfigValueResult[] = [];
     for (const entry of entries) {
@@ -1036,7 +1055,6 @@ interface ConfigSetOptions {
 
 function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: string | undefined, raw: boolean, options: ConfigSetOptions = {}): void {
   requireProjectContext(ctx, 'cmdConfigSet');
-  const cwd = ctx.projectRoot;
   const dryRun = options.dryRun === true;
   if (!keyPath) {
     error('Usage: config-set <key.path> <value>', ERROR_REASON.USAGE);
@@ -1057,7 +1075,7 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
   const kp = keyPath!;
   const val = value!;
 
-  assertKnownConfigKey(cwd, kp);
+  assertKnownConfigKey(ctx, kp);
 
   // Parse value (handle booleans, numbers, and JSON arrays/objects) — #6029: shared with config-get --default.
   let parsedValue: unknown = parseConfigArgValue(val);
@@ -1070,7 +1088,7 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
   // secret keys where a leftover value can be passed as a real credential.
   if (parsedValue === null) {
     if (dryRun) {
-      const preview = previewUnsetConfigValue(cwd, kp);
+      const preview = previewUnsetConfigValue(ctx, kp);
       if (isSecretKey(kp)) {
         const maskedPrev = preview.previousValue === undefined
           ? undefined
@@ -1081,7 +1099,7 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
       output({ dry_run: true, would_unset: true, key: kp, value: null, previousValue: preview.previousValue }, raw, `${kp} unset (dry run)`);
       return;
     }
-    const unsetResult = unsetConfigValue(cwd, kp);
+    const unsetResult = unsetConfigValue(ctx, kp);
     if (isSecretKey(kp)) {
       const maskedPrev = unsetResult.previousValue === undefined
         ? undefined
@@ -1099,10 +1117,10 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
     parsedValue = val;
   }
 
-  parsedValue = validateConfigValue(cwd, kp, parsedValue, val);
+  parsedValue = validateConfigValue(ctx, kp, parsedValue, val);
 
   if (dryRun) {
-    const preview = previewConfigValue(cwd, kp, parsedValue);
+    const preview = previewConfigValue(ctx, kp, parsedValue);
     if (isSecretKey(kp)) {
       const masked = maskSecret(parsedValue as Parameters<typeof maskSecret>[0]);
       const maskedPrev = preview.previousValue === undefined
@@ -1115,7 +1133,7 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
     return;
   }
 
-  const setConfigValueResult = setConfigValue(cwd, kp, parsedValue);
+  const setConfigValueResult = setConfigValue(ctx, kp, parsedValue);
 
   // Mask secrets in both JSON and text output. The plaintext is written
   // to config.json (that's where secrets live on disk); the CLI output
@@ -1171,7 +1189,8 @@ function normalizeSecretReadExemptEntry(entry: unknown): string | null {
  * (`review.default_reviewers`). A value the key does not accept has no value
  * to persist, so it is refused through `error()` instead.
  */
-function validateConfigValue(cwd: string, kp: string, parsedValue: unknown, val: string): unknown {
+function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unknown, val: string): unknown {
+  const cwd = ctx.projectRoot;
   // #1581: project_code is an identifier, and config-set stores it as the text
   // typed. Through config-set this never fires; it holds a JSON choice (#5268)
   // to the type config-set stores, rather than writing a number readers cast
@@ -1480,7 +1499,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
    * schema default. With none of them, fail with the caller's reason.
    */
   const emitAbsentKey = (message: string, reason: Parameters<typeof error>[1]): void => {
-    const rootVal = resolveInheritedValue(cwd, kp);
+    const rootVal = resolveInheritedValue(ctx, kp);
     if (rootVal.found) { emitConfigValue(kp, rootVal.value, raw); return; }
     if (defaultValue !== undefined) { emitConfigValue(kp, parseConfigArgValue(defaultValue), raw, defaultValue); return; }
     const sd = resolveSchemaDefault(cwd, kp);
@@ -1515,7 +1534,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
   // so there config-get prints the defaults the runtime resolves.
   const loaderAlias = configLoader.configKeyAliasFor(kp);
   if (loaderAlias?.configGet === 'loader') {
-    const resolution = configLoader.loadConfigResolved(cwd, { persist: false });
+    const resolution = configLoader.loadConfigResolved(ctx, { persist: false });
     if (resolution.reason === configLoader.CONFIG_REASON.CONFIG_UNPARSEABLE
       || resolution.reason === configLoader.CONFIG_REASON.CONFIG_UNREADABLE) {
       error(`Failed to read config: ${resolution.reason} (the file named in the warning above)`, ERROR_REASON.CONFIG_PARSE_FAILED);
@@ -1596,7 +1615,8 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
  * active, because `planningDir === planningRoot` and the caller already read
  * that file directly.
  */
-function resolveUndeclaredFromRoot(cwd: string, kp: string): { found: boolean; value: unknown } {
+function resolveUndeclaredFromRoot(ctx: ProjectContext, kp: string): { found: boolean; value: unknown } {
+  const cwd = ctx.projectRoot;
   if (!resolveEnvWorkstream()) return { found: false, value: undefined };
   let current: unknown;
   try {
@@ -1615,7 +1635,8 @@ function resolveUndeclaredFromRoot(cwd: string, kp: string): { found: boolean; v
   return current === undefined ? { found: false, value: undefined } : { found: true, value: current };
 }
 
-function resolveInheritedValue(cwd: string, kp: string): { found: boolean; value: unknown } {
+function resolveInheritedValue(ctx: ProjectContext, kp: string): { found: boolean; value: unknown } {
+  const cwd = ctx.projectRoot;
   // #6030 (ADR-1411 Decision 5): the resolver owns the walk; this rung keeps only the layers
   // below the file `cmdConfigGet` already read. The root layer counts only when a workstream is
   // active (GSD_WORKSTREAM set): under GSD_PROJECT alone the loader does not inherit root, so
@@ -1624,7 +1645,7 @@ function resolveInheritedValue(cwd: string, kp: string): { found: boolean; value
   const resolved = resolveConfigValue(kp, { cwd, family: 'A', honorGlobal: configLoader.honorsGlobalDefaults });
   if (!resolved.found && resolved.reason === configLoader.CONFIG_REASON.NOT_CONFIGURED) {
     // A key the resolver does not declare keeps the root-config walk this rung always had.
-    return resolveUndeclaredFromRoot(cwd, kp);
+    return resolveUndeclaredFromRoot(ctx, kp);
   }
   if (!resolved.found) return { found: false, value: undefined };
   const inherited = resolved.layer === 'global-defaults' || (resolved.layer === 'root' && Boolean(resolveEnvWorkstream()));
@@ -1638,7 +1659,6 @@ function resolveInheritedValue(cwd: string, kp: string): { found: boolean; value
  */
 function cmdConfigSetModelProfile(ctx: ProjectContext, profile: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdConfigSetModelProfile');
-  const cwd = ctx.projectRoot;
   if (!profile) {
     error(`Usage: config-set-model-profile <${VALID_PROFILES.join('|')}>`);
   }
@@ -1649,10 +1669,10 @@ function cmdConfigSetModelProfile(ctx: ProjectContext, profile: string | undefin
   }
 
   // Ensure config exists (create if needed)
-  ensureConfigFile(cwd);
+  ensureConfigFile(ctx);
 
   // Set the model profile in the config
-  const { previousValue } = setConfigValue(cwd, 'model_profile', normalizedProfile);
+  const { previousValue } = setConfigValue(ctx, 'model_profile', normalizedProfile);
   const previousProfile = typeof previousValue === 'string' ? previousValue : 'balanced';
 
   // Build result value / message and return
@@ -1736,7 +1756,7 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(cwd, ws || undefined);
-  const report = migrateOnDisk(cwd, scopedConfigPath);
+  const report = migrateOnDisk(ctx, scopedConfigPath);
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {
