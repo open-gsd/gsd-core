@@ -178,6 +178,7 @@ module.exports = {
   "tests/kimi-upgrades.test.cjs",
   "tests/kimi-variant-disambiguation.test.cjs",
   "tests/launcher-homes-derivation.test.cjs",
+  "tests/library-root-contract.test.cjs",
   "tests/lint-phase-arg-assignment.test.cjs",
   "tests/lint-workflow-shellcheck-fetch.test.cjs",
   "tests/lockfile-cve-audit.test.cjs",

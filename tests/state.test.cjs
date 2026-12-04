@@ -76,6 +76,7 @@ function pipeTableCell(section, label) {
 // now `Diagnostic[]` (S0NN codes), not bare strings, and `drift` is gone.
 const { SEVERITY } = require('../gsd-core/bin/lib/health-diagnostic-types.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 // #3468 matrix B8: distinguishes a controlled, structured CLI failure (an
 // `error()` call, which always emits plain text even under --json-errors —
 // see `#2979` in tests/cli-exit.test.cjs) from an uncaught internal crash
@@ -7884,7 +7885,7 @@ describe('#3187 chain-owner identity — every consumer agrees with stateFieldVa
     const ownerPhase = stateDocument.stateFieldValue(fm, body, 'current_phase', 'Current Phase').value;
     assert.strictEqual(ownerPhase, '4');
 
-    const inv = workstreamInventory.inspectWorkstream(tmpDir, 'ws-c5');
+    const inv = workstreamInventory.inspectWorkstream(resolveProjectContext(tmpDir), 'ws-c5');
     assert.ok(inv, 'inspectWorkstream should find the seeded workstream');
     assert.strictEqual(inv.current_phase, ownerPhase);
   });
