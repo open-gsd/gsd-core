@@ -5635,6 +5635,9 @@ describe('state planned-phase command', () => {
     const m = new RegExp(`^(?:\\*\\*)?${escapeRegex(name)}:(?:\\*\\*)?\\s*(\\d+)(?:\\s+of\\s+(\\d+))?`, 'm').exec(fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'));
     return m && { n: Number(m[1]), ofM: m[2] !== undefined, m: m[2] === undefined ? null : Number(m[2]) };
   };
+  // Every value a `Name:` line carries, in document order (typed read: no regex over the rendered file).
+  const fieldAt = (name, text = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8')) =>
+    splitLines(text).filter((l) => l.startsWith(`${name}:`)).map((l) => l.slice(name.length + 1).trim());
   const TBD_BODY = ['Phase: 19', 'Plan: 0 TBD in current phase', 'Status: Ready'];
   const PLAN_CMD = ['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans'];
 
@@ -5651,7 +5654,7 @@ describe('state planned-phase command', () => {
 
     const after = fs.readFileSync(statePath, 'utf8');
     assert.deepStrictEqual(planAt('Plan'), { n: 0, ofM: true, m: 3 }, `body Plan line; STATE.md was:\n${after}`);
-    assert.match(after, /^Status: Ready to execute$/m, `body Status line; STATE.md was:\n${after}`);
+    assert.deepStrictEqual(fieldAt('Status', after), ['Ready to execute'], `body Status line; STATE.md was:\n${after}`);
     const fm = frontmatterLib.extractFrontmatter(after);
     assert.strictEqual(Number(fm.progress && fm.progress.total_plans), 3, `frontmatter progress.total_plans; fm was ${JSON.stringify(fm)}`);
     // Same value the labeled `Total Plans in Phase` path yields: frontmatter status is derived, not copied from the body.
@@ -5687,13 +5690,13 @@ describe('state planned-phase command', () => {
     assert.ok(plannedOut.updated.includes('Current Plan'), `got ${JSON.stringify(plannedOut.updated)}`);
     assert.ok(!plannedOut.updated.includes('Plan'), `got ${JSON.stringify(plannedOut.updated)}`);
     const after = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8');
-    assert.match(after, /^Current Plan: 1 of 3 in current phase$/m, `STATE.md was:\n${after}`);
+    assert.deepStrictEqual(fieldAt('Current Plan', after), ['1 of 3 in current phase'], `STATE.md was:\n${after}`);
     assert.strictEqual(Number(frontmatterLib.extractFrontmatter(after).current_phase), 19);
     assert.match(after, /^Phase: 19 \(Tbd\) — READY TO EXECUTE$/m);
 
     const adv = runGsdTools(['state', 'advance-plan'], tmpDir);
     assert.ok(adv.success, `advance-plan failed: ${adv.error}`);
-    assert.match(fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'), /^Current Plan: 2 of 3 in current phase$/m);
+    assert.deepStrictEqual(fieldAt('Current Plan'), ['2 of 3 in current phase']);
   });
 
   test('#5320: every planned-phase refusal carries its typed reason and writes nothing (--json-errors)', () => {
@@ -5753,8 +5756,8 @@ describe('state planned-phase command', () => {
       const r = runGsdTools(['state', 'planned-phase', '--phase', phase, '--name', 'Tbd', '--plans', plans], tmpDir);
       assert.ok(r.success, `${lines.join(' / ')}: ${r.error}`);
       const after = fs.readFileSync(statePath, 'utf8');
-      assert.match(after, new RegExp(`^Total Plans in Phase: ${plans}$`, 'm'), `STATE.md was:\n${after}`);
-      for (const line of kept) assert.ok(`\n${after}`.includes(`\n${line}\n`), `${line} stays as written; STATE.md was:\n${after}`);
+      assert.deepStrictEqual(fieldAt('Total Plans in Phase', after), [plans], `STATE.md was:\n${after}`);
+      for (const line of kept) assert.ok(splitLines(after).includes(line), `${line} stays as written; STATE.md was:\n${after}`);
     }
   });
 
@@ -5765,8 +5768,8 @@ describe('state planned-phase command', () => {
     const r = runGsdTools([...PLAN_CMD, '6'], tmpDir);
     assert.ok(r.success, r.error);
     const after = fs.readFileSync(statePath, 'utf8');
-    assert.match(after, /^Plan: 1 of 6$/m, `the first-match line is written; STATE.md was:\n${after}`);
-    assert.match(after, /^Plan: 2 of 4 in current phase$/m, `the section line is not overwritten from the stray one; STATE.md was:\n${after}`);
+    // first-match line written; the section line is not overwritten from the stray one
+    assert.deepStrictEqual(fieldAt('Plan', after), ['1 of 6', '2 of 4 in current phase'], `STATE.md was:\n${after}`);
   });
 
   test('#5320: replan keeps the recorded plan number and moves only the total', () => {
@@ -5821,7 +5824,7 @@ describe('state planned-phase command', () => {
       } else {
         assert.ok(r.success, `${line} with --plans ${plans}: ${r.error}`);
         const after = fs.readFileSync(statePath, 'utf8');
-        assert.match(after, new RegExp(`^${escapeRegex(want)}$`, 'm'), `STATE.md was:\n${after}`);
+        assert.ok(splitLines(after).includes(want), `STATE.md was:\n${after}`);
       }
     }
   });
@@ -5841,7 +5844,7 @@ describe('state planned-phase command', () => {
       writeTbdPlanFixture(['Phase: 19', line, 'Status: Ready']);
       const r = runGsdTools([...PLAN_CMD, '8'], tmpDir);
       assert.ok(r.success, `${line}: ${r.error}`);
-      assert.ok(`\n${fs.readFileSync(statePath, 'utf8')}`.includes(`\n${want}\n`), `${line} -> ${want}`);
+      assert.ok(splitLines(fs.readFileSync(statePath, 'utf8')).includes(want), `${line} -> ${want}`);
     }
   });
 
@@ -5866,7 +5869,7 @@ describe('state planned-phase command', () => {
       assert.ok(r.success, `${line}: ${r.error}`);
       // the write seam (platformWriteSync) stores STATE.md with LF endings, so the wanted line is exact and no `\r` survives it
       const out = fs.readFileSync(statePath, 'utf8');
-      assert.match(out, new RegExp(`^${escapeRegex(want)}$`, 'm'), `${line} -> ${want}: ${JSON.stringify(out)}`);
+      assert.ok(splitLines(out).includes(want), `${line} -> ${want}: ${JSON.stringify(out)}`);
       assert.ok(!out.includes('\r'), `${line}: no stray CR: ${JSON.stringify(out)}`);
     }
   });
@@ -5877,7 +5880,7 @@ describe('state planned-phase command', () => {
       writeTbdPlanFixture(lines);
       const r = runGsdTools([...PLAN_CMD, '3'], tmpDir);
       assert.ok(r.success, `${lines.join(' / ')}: ${r.error}`);
-      assert.match(fs.readFileSync(statePath, 'utf8'), /^Status: Ready to execute$/m, lines.join(' / '));
+      assert.deepStrictEqual(fieldAt('Status'), ['Ready to execute'], lines.join(' / '));
     }
   });
 
@@ -5885,7 +5888,7 @@ describe('state planned-phase command', () => {
     writeTbdPlanFixture(['Phase: 19', 'Plan: 0 TBD in current phase', 'Status: Blocked on review']);
     const r = runGsdTools([...PLAN_CMD, '3'], tmpDir);
     assert.ok(r.success, r.error);
-    assert.match(fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'), /^Status: Blocked on review$/m);
+    assert.deepStrictEqual(fieldAt('Status'), ['Blocked on review']);
   });
 
   test('#5320: rerunning planned-phase on the already-planned state exits 0', () => {

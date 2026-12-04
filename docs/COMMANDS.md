@@ -2528,7 +2528,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 
 - `Status` becomes `Ready to execute` (a bare `Ready` counts as unedited).
 - `--plans` is written to `Total Plans in Phase:` when STATE.md has that line, and every plan line stays as written, as before.
-- With no `Total Plans in Phase:` line, `--plans` is written to the `Plan:` and `Current Plan:` line `state advance-plan` reads: the first such line in the document, so a stray earlier `Plan:` line is the one rewritten and a later section line keeps its own total. A same-phase replan keeps the recorded plan number, `N of M` spelling and trailing text (a bare `N` gains ` of M`); a replan for a new phase resets the line to `0 of M in current phase`.
+- With no `Total Plans in Phase:` line, `--plans` is written to the `Plan:` and `Current Plan:` line `state advance-plan` reads: the first such line in the document, so a stray earlier `Plan:` line is the one rewritten and a later section line keeps its own total. A same-phase replan keeps the recorded plan number, `N of M` spelling and trailing text (a bare `N` gains ` of M`); a replan for a new phase resets the line to `0 of M in current phase`. The command's `updated` list then names `Current Position` and `Plan` (or `Current Plan`).
 - It exits non-zero and writes nothing when no line can hold the count (`plans_no_line`: no plan line, a plan line only the frontmatter holds, or a same-phase value such as `2 of 5.5` or `2 OF 5` that `state advance-plan` reads no total from), when `--plans` is below the recorded plan position (`plans_below_position`), or when `Plan:` and `Current Plan:` record different positions (`ambiguous_plan_position`).
 
 ```bash
