@@ -219,6 +219,9 @@ describe('#5354 tdd review checkpoint seal', () => {
     gitOrThrow(['clone', '-q', '--single-branch', '--branch', branch, pathToFileURL(dir).href, clone], { cwd: path.dirname(dir), env: isolatedEnv({ home: dir }) });
     return clone;
   }
+  // The seal of the RG history written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
+  const gitSealEntry = (d) => ({ red: git(d, 'rev-parse', 'HEAD~1'), green: git(d, 'rev-parse', 'HEAD'), tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
+  const writeGitSeal = (d, tamper = (e) => e) => w(d, SEAL, JSON.stringify({ plans: { '01-01': tamper(gitSealEntry(d), d) } }));
   const ghostSummary = (dir) => w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)]));
   const SEAL = path.join(PHASE, SEAL_FILE);
   const sha = (c) => c.repeat(40);
@@ -345,7 +348,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     // The recorded seal, padded with blanks to the size under test (JSON allows them), then the squash.
     ...[['limit-1', REPO_TEXT_MAX_BYTES - 1, 'Pass'], ['limit', REPO_TEXT_MAX_BYTES, 'Pass'], ['limit+1', REPO_TEXT_MAX_BYTES + 1, undefined]].map(([label, size, status]) => ({
       name: `seal size ${label} (${size} bytes) -> ${status ?? 'unreadable'}`,
-      setup: (d, b) => { run(d, '--record'); fs.writeFileSync(path.join(d, SEAL), padTo(fs.readFileSync(path.join(d, SEAL), 'utf8'), size)); sealCommit(d); squash(d, b); },
+      setup: (d, b) => { writeGitSeal(d); fs.writeFileSync(path.join(d, SEAL), padTo(fs.readFileSync(path.join(d, SEAL), 'utf8'), size)); sealCommit(d); squash(d, b); },
       expect: status ? { status } : { outcome: 'unreadable' },
     })),
     // The cap alone bounds the id lists of the three `git log` calls of the subject check, so the limit must pass through them with ids git knows.
@@ -362,24 +365,21 @@ describe('#5354 tdd review checkpoint seal', () => {
       expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
     })),
     ...[
-      ['the tree of the tip differs', (seal, d, b) => ({ ...seal, tree: git(d, 'rev-parse', `${b}^{tree}`) })],
+      ['the tree of the tip differs', (seal, d) => ({ ...seal, tree: git(d, 'rev-parse', 'HEAD~1^{tree}') })],
       ['the plan file differs from its digest', (seal) => ({ ...seal, plan: sha('e') })],
       ['RED does not precede GREEN', (seal) => ({ ...seal, red: seal.green, green: seal.red })],
       ['the tip is not a commit git knows', (seal) => ({ ...seal, tip: sha('c') })],
     ].map(([label, tamper]) => ({
       name: `a recorded seal fails once ${label}`,
       setup: (d, b) => {
-        run(d, '--record');
-        const sealed = JSON.parse(fs.readFileSync(path.join(d, SEAL), 'utf8'));
-        sealed.plans['01-01'] = tamper(sealed.plans['01-01'], d, b);
-        fs.writeFileSync(path.join(d, SEAL), JSON.stringify(sealed));
+        writeGitSeal(d, tamper);
         sealCommit(d);
         squash(d, b);
       },
       expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
     })),
-    { name: 'a recorded seal fails once the plan file is edited after --record', setup: (d, b) => { sealThenSquash(d, b); w(d, `${PHASE}/01-01-PLAN.md`, plan('type: tdd\n# edited')); git(d, 'add', '-A'); git(d, 'commit', '-m', 'docs: edit plan'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
-    { name: 'a recorded seal in a full clone that never fetched its commits fails: an unknown hash is no credit', setup: (d, b) => { sealThenSquash(d, b); return fullClone(d, 'merged'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    { name: 'a recorded seal fails once the plan file is edited after --record', setup: (d, b) => { writeGitSeal(d); sealCommit(d); squash(d, b); w(d, `${PHASE}/01-01-PLAN.md`, plan('type: tdd\n# edited')); git(d, 'add', '-A'); git(d, 'commit', '-m', 'docs: edit plan'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    { name: 'a recorded seal in a full clone that never fetched its commits fails: an unknown hash is no credit', setup: (d, b) => { writeGitSeal(d); sealCommit(d); squash(d, b); return fullClone(d, 'merged'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
   ];
   for (const { name, posix, subjects = RG, opts, setup, expect } of SCENARIOS) {
     test(name, posix ? posixOnly : {}, () => {
@@ -415,6 +415,28 @@ describe('#5354 tdd review checkpoint seal', () => {
     const r = run(dir);
     assert.equal(r.payload.rows[0].status, 'FAIL');
     assert.equal(r.payload.violations, 1);
+  });
+
+  test('a HEAD listing that overflows its byte cap is a failure, not "squashed" (#5354)', (t) => {
+    const { dir, base } = fixture(RG, { refs: true });
+    squash(dir, base);
+    const real = shell.execGit;
+    // Only the HEAD listing sets its own `maxBuffer`; git reports an overflow as a failed call.
+    t.mock.method(shell, 'execGit', (args, opts) => (opts?.maxBuffer ? { ...GIT_NO_ANSWER, error: Object.assign(new Error('maxBuffer exceeded'), { code: 'ENOBUFS' }) } : real(args, opts)));
+    const r = run(dir);
+    assert.equal(r.payload.rows[0].status, 'FAIL');
+    assert.equal(r.payload.violations, 1);
+  });
+
+  test('--record seals a plan file over the text cap that seals and credits the squash', () => {
+    const { dir, base } = fixture(RG);
+    w(dir, `${PHASE}/01-01-PLAN.md`, padTo(plan('type: tdd'), REPO_TEXT_MAX_BYTES + 1));
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-m', 'docs: long plan');
+    assert.equal(run(dir, '--record').payload.violations, 0);
+    sealCommit(dir);
+    squash(dir, base);
+    assert.equal(run(dir).payload.rows[0].status, 'Pass');
   });
 
   test('two plans in one run each report their unreachable summary commits', () => {
@@ -521,17 +543,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.deepEqual(Object.keys(plans).sort(), ['01-01', '01-99']);
   });
 
-  test('--record under a lock another run holds writes nothing and reports unreadable, never an unlocked write (#5354)', () => {
+  test('--record under a lock another run holds writes nothing and reports unreadable, never an unlocked write (#5354)', (t) => {
     const { dir } = fixture(RG);
     const lock = acquireLock(path.join(dir, `${SEAL}.lock`));
     assert.ok(lock, 'the test holds the lock');
-    try {
-      const r = run(dir, '--record');
-      assert.equal(r.outcome, 'unreadable');
-      assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
-    } finally {
-      releaseLock(lock);
-    }
+    t.after(() => releaseLock(lock));
+    const r = run(dir, '--record');
+    assert.equal(r.outcome, 'unreadable');
+    assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
   });
 
   test('--record seals a plan in a phase directory whose name has a space and a non-ASCII letter', () => {

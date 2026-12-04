@@ -2459,13 +2459,18 @@ function mockCloseThatFails(t) {
   });
 }
 
-test('readSmallRegularFile with strict refuses a symlink and a missing file reads as null; without it the symlink is followed (#5354)', { skip: process.platform === 'win32' }, (t) => {
+test('readSmallRegularFile with strict refuses a symlink; without it the symlink is followed (#5354)', { skip: process.platform === 'win32' }, (t) => {
   const dir = createTempDir('ledger-strict-');
   t.after(() => cleanup(dir));
   fs.writeFileSync(path.join(dir, 'target.txt'), 'hello');
   fs.symlinkSync(path.join(dir, 'target.txt'), path.join(dir, 'link.txt'));
   assert.equal(readSmallRegularFile(path.join(dir, 'link.txt'), 100), 'hello');
   assert.throws(() => readSmallRegularFile(path.join(dir, 'link.txt'), 100, { strict: true }), { code: 'ELOOP' });
+});
+
+test('readSmallRegularFile with strict reads a missing file as null (#5354)', (t) => {
+  const dir = createTempDir('ledger-strict-missing-');
+  t.after(() => cleanup(dir));
   assert.equal(readSmallRegularFile(path.join(dir, 'missing.txt'), 100, { strict: true }), null);
 });
 

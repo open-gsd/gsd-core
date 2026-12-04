@@ -10,7 +10,7 @@
 
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { evidenceFound, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, type Evidence } from './gate-evidence.cjs';
+import { evidenceFound, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, readTextEvidence, type Evidence } from './gate-evidence.cjs';
 import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
@@ -112,9 +112,9 @@ export function commitIsGone(reach: CommitReachability | null, historyComplete: 
   return reach === 'unreachable' && historyComplete();
 }
 
-/** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read (a symlink, a non-regular file, over `REPO_TEXT_MAX_BYTES`). */
+/** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. */
 export function planDigest(planPath: string): string | null {
-  const text = readBoundedText(planPath);
+  const text = readTextEvidence(planPath);
   return text.kind === 'found' ? createHash('sha256').update(text.value).digest('hex') : null;
 }
 

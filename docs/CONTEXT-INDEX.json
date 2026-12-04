@@ -1334,7 +1334,7 @@
     {
       "id": "SEAM.gate-tdd-review-seal.owns",
       "klass": "SEAM",
-      "value": "readSeal / writeSeal / summaryCommitsAllUnreachable (src/gate-tdd-review-seal.cts) is the single owner of the TDD review seal file and the SUMMARY squash heuristic (#5354)"
+      "value": "readSeal / writeSeal / sealCredit / summaryCommitsAllUnreachable (src/gate-tdd-review-seal.cts) is the single owner of the TDD review seal file and the SUMMARY squash heuristic (#5354)"
     },
     {
       "id": "SEAM.gate-verdict.enforced-by",
