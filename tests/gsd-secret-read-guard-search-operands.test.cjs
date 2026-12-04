@@ -249,13 +249,13 @@ describe('gsd-secret-read-guard: a search tool run by xargs keeps no carve-out (
     test(`blocks ${JSON.stringify(cmd)}`, () => assert.equal(assertBlockedOn(cmd).path, file, `${cmd}: path`));
   }
 
-  test('allows a search tool run by xargs with no protected name in its words', () => {
+  test('allows a search tool run by xargs with no protected name in its words (control)', () => {
     assertAllowed('echo x | xargs grep KEY');
     assertAllowed('git ls-files | xargs grep -l KEY');
     assertAllowed("find . -name '*.ts' | xargs rg -n token");
   });
 
-  test('the carve-out outside xargs is unchanged (#5884)', () => {
+  test('the carve-out outside xargs is unchanged (#5884) (control)', () => {
     assertAllowed("grep -n '.env.local' src/setup.ts");
     assertAllowed('grep -rn token . --exclude=.env');
     assertAllowed("rg -g '!.env' token .");
@@ -468,7 +468,8 @@ describe('gsd-secret-read-guard: a search tool keeps no carve-out when a word ma
     test(`blocks ${JSON.stringify(cmd)}`, () => assertBlockedOn(cmd, file));
   }
 
-  // Quoted regexes, a glob after the pattern, attached exclusions and an exclusion before the pattern keep it.
+  // Quoted regexes, a glob after the pattern, attached exclusions and an exclusion before the pattern keep it. Each is
+  // allowed on `next` too (control).
   const allows = [
     'grep .env docs/*.md',
     'grep -rn "token$" --exclude=.env .',
@@ -505,6 +506,6 @@ describe('gsd-secret-read-guard: a search tool keeps no carve-out when a word ma
     'mapfile -t a < y; grep -rn x --exclude=.env .',
   ];
   for (const cmd of allows) {
-    test(`allows ${JSON.stringify(cmd)}`, () => assertAllowed(cmd));
+    test(`allows ${JSON.stringify(cmd)} (control)`, () => assertAllowed(cmd));
   }
 });

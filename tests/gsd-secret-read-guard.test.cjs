@@ -6640,14 +6640,24 @@ describe('gsd-secret-read-guard: xargs options and launcher sub-commands (#6282)
     "echo x | xargs find . -exec sh -c 'cat notes.txt' \\;",
     'echo x | xargs -I',
   ];
+  // The block rows `next` blocks too, named (control); every allowed row is allowed there as well.
+  const CONTROL = new Set([
+    "echo x | xargs -I {} sh -c 'cat .env'",
+    "echo x | xargs --max sh -c 'cat .env'",
+    'echo .env | xargs -ia cat',
+    "echo x | xargs -in sh -c 'cat .env'",
+    ...VALUE_MISSING,
+    "find . -exec xargs sh -c 'cat .env' \\;",
+    "watch -x xargs sh -c 'cat .env'",
+  ]);
 
   for (const cmd of [...OPTIONS, ...REPLACE_SCRIPT, ...VALUE_MISSING, ...LAUNCHERS]) {
-    test(`blocks: ${cmd}`, () => {
+    test(`blocks: ${cmd}${CONTROL.has(cmd) ? ' (control)' : ''}`, () => {
       assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
     });
   }
   for (const cmd of ALLOWED) {
-    test(`allows: ${cmd}`, () => {
+    test(`allows: ${cmd} (control)`, () => {
       assertAllowed(runHook(bash(cmd)), cmd);
     });
   }
@@ -6680,7 +6690,7 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     // Without -d or -0, xargs removes the quotes and backslashes in what it reads.
     "printf '.e%sn%sv' '\"' '\"' | xargs cat",
     // #6408 Major 2: the shell removes `\<newline>` from an unquoted heredoc body before xargs reads it, as it does
-    // from a here-string word, an echo or printf operand and a shell's heredoc script (blocked at the parent too).
+    // from a here-string word, an echo or printf operand and a shell's heredoc script (blocked at 2ac3064dd too).
     'xargs cat <<EOF\n.e\\\nnv\nEOF',
     // ... before it looks for the terminator, so a line `EOF` after `x\` is body (second security review).
     'xargs cat <<EOF\nx\\\nEOF\n.env\nEOF',
@@ -6736,7 +6746,7 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     '{ printf %s .e; printf %s x >/dev/null; printf %s nv; } | xargs cat',
     '{ printf %s .e; printf %s x >log; printf %s nv; } | xargs cat',
     '{ printf %s .e | cat; printf %s nv; } | xargs cat',
-    // ... and a name one output holds is still read where the join is not built (blocked at the parent too).
+    // ... and a name one output holds is still read where the join is not built (blocked at e74c2d2e8 too).
     `{ echo .env; ${"echo '\\t'; ".repeat(7)}} | xargs sh -c 'echo hi'`,
     // ... and so is one an echo or printf names whose output the guard cannot render, under a shell whose `-c` script
     // takes no word (#6408 Major 1 of the fifth review).
@@ -6943,14 +6953,35 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     // Not covered: a stage the guard cannot read piped in (`cat`, `find`), so `find … | xargs cat` stays allowed.
     'cat names | xargs cat',
   ];
+  // The READS rows `next` blocks too, named (control); every READS_AS_WRITTEN row is blocked there as well, and every
+  // allowed row allowed.
+  const CONTROL = new Set([
+    'xargs cat <<< .env',
+    "xargs cat <<'EOF'\nREADME.md .env\nEOF",
+    "xargs -I{} sh -c 'cat {}' <<< .env",
+    'find . -exec xargs cat \\; <<< .env',
+    'xargs sudo xargs cat <<< .env',
+    'xargs cat <<EOF\n.e\\\nnv\nEOF',
+    'xargs cat <<EOF\nx\\\nEOF\n.env\nEOF',
+    'xargs cat <<< .e\\\nnv',
+    'echo .e\\\nnv | xargs cat',
+    "printf '%s' .e\\\nnv | xargs cat",
+    'bash <<EOF\ncat .e\\\nnv\nEOF',
+    'for i in 1; do echo .env; done | xargs cat',
+    "printf '%d\\n' .env | xargs sh -c 'echo hi'",
+    "echo $X .env | xargs sh -c 'echo hi'",
+    'yes .env | head -n1 | xargs cat',
+    'jot -b .env 1 | head -n1 | xargs cat',
+    'seq -f .env 1 | head -n1 | xargs cat',
+  ]);
 
   for (const cmd of READS) {
-    test(`blocks: ${JSON.stringify(cmd)}`, () => {
+    test(`blocks: ${JSON.stringify(cmd)}${CONTROL.has(cmd) ? ' (control)' : ''}`, () => {
       assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
     });
   }
   for (const [cmd, word] of READS_AS_WRITTEN) {
-    test(`blocks: ${JSON.stringify(cmd)}`, () => {
+    test(`blocks: ${JSON.stringify(cmd)} (control)`, () => {
       assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: word });
     });
   }
@@ -6965,7 +6996,7 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     });
   }
   for (const cmd of ALLOWED) {
-    test(`allows: ${JSON.stringify(cmd)}`, () => {
+    test(`allows: ${JSON.stringify(cmd)} (control)`, () => {
       assertAllowed(runHook(bash(cmd)), cmd);
     });
   }
