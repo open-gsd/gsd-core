@@ -59,6 +59,9 @@ function withProject(planFiles, commits, fn) {
 }
 
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
+// The seal of the RG history of repo `repo` written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
+const gitSealEntry = (d) => ({ red: git(d, 'rev-parse', 'HEAD~1'), green: git(d, 'rev-parse', 'HEAD'), tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
+const writeGitSeal = (d, tamper = (e) => e, repo = d) => w(d, SEAL, JSON.stringify({ plans: { '01-01': tamper(gitSealEntry(repo), repo) } }));
 
 function review(dir) {
   const result = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
@@ -203,7 +206,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     git(dir, 'commit', '-m', 'docs(01-01): seal');
   }
   function sealThenSquash(dir, base, subject) {
-    run(dir, '--record');
+    writeGitSeal(dir);
     sealCommit(dir);
     squash(dir, base, subject);
   }
@@ -219,9 +222,6 @@ describe('#5354 tdd review checkpoint seal', () => {
     gitOrThrow(['clone', '-q', '--single-branch', '--branch', branch, pathToFileURL(dir).href, clone], { cwd: path.dirname(dir), env: isolatedEnv({ home: dir }) });
     return clone;
   }
-  // The seal of the RG history written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
-  const gitSealEntry = (d) => ({ red: git(d, 'rev-parse', 'HEAD~1'), green: git(d, 'rev-parse', 'HEAD'), tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
-  const writeGitSeal = (d, tamper = (e) => e) => w(d, SEAL, JSON.stringify({ plans: { '01-01': tamper(gitSealEntry(d), d) } }));
   const ghostSummary = (dir) => w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)]));
   const padTo = (text, size) => text + ' '.repeat(size - Buffer.byteLength(text));
   const RG = ['test(01-01): red', 'feat(01-01): green'];
@@ -624,6 +624,8 @@ describe('#5354 tdd review checkpoint seal', () => {
     });
   }
   const isSeal = (f) => f.endsWith(SEAL_FILE);
+  // The write-time check is the one `writeSeal` makes itself; the reads it makes through `readSeal` come first.
+  const atWrite = () => { const stack = new Error().stack; return stack.includes('writeSeal') && !stack.includes('readSeal'); };
   const FAULTS = [
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
@@ -651,8 +653,8 @@ describe('#5354 tdd review checkpoint seal', () => {
       },
     },
     { name: '--record reports unreadable when the seal cannot be examined (lstat fails, not ENOENT)', fault: (t) => failFs(t, 'lstatSync', isSeal, 'EACCES', 'denied'), source: (dir) => path.join(dir, SEAL) },
-    { name: '--record refuses a seal path that became a directory between the read and the write', fault: (t, dir) => { const real = fs.lstatSync; let seen = 0; t.mock.method(fs, 'lstatSync', (f, ...rest) => (isSeal(String(f)) && ++seen === 3 ? real(dir) : real(f, ...rest))); } },
-    { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => { let seen = 0; failFs(t, 'lstatSync', (f) => isSeal(f) && ++seen === 3, 'EACCES', 'denied'); } },
+    { name: '--record refuses a seal path that became a directory between the read and the write', fault: (t, dir) => { const real = fs.lstatSync; t.mock.method(fs, 'lstatSync', (f, ...rest) => (isSeal(String(f)) && atWrite() ? real(dir) : real(f, ...rest))); } },
+    { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => failFs(t, 'lstatSync', (f) => isSeal(f) && atWrite(), 'EACCES', 'denied') },
     { name: 'a close() failure on the seal is reported unreadable, not thrown', args: [], prior: sealOf(sha('a'), sha('b')), fault: (t) => { const real = fs.closeSync; t.mock.method(fs, 'closeSync', (fd, ...rest) => { real(fd, ...rest); throw Object.assign(new Error('close failed'), { code: 'EIO' }); }); }, source: (dir) => path.join(dir, SEAL) },
   ];
   for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {
@@ -758,7 +760,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     return Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v;
   }
   const WRONG_TYPES = [1, 'x', true, [], null, {}];
-  const SUFFIXES = ['\u0000', '�'];
+  const SUFFIXES = ['\u0000', String.fromCodePoint(0xfffd)];
   const TRAVERSAL = ['../../', '..\\'];
 
   function hostileSeals(valid) {
@@ -892,7 +894,8 @@ describe('#5354 tdd review checkpoint in a planning.sub_repos workspace', () => 
   test('a plan sealed and squashed away in the sub-repo passes under a workspace root that is no repo', () => {
     const root = createTempDir('gate-5354-ws-');
     const { app, base } = workspace(root);
-    assert.equal(run(root, '--record').payload.rows[0].status, 'Pass', 'positive control: the live commits pass before the squash');
+    writeGitSeal(root, undefined, app);
+    assert.equal(run(root).payload.rows[0].status, 'Pass', 'positive control: the live commits pass before the squash');
     squash(app, base);
     const after = run(root);
     assert.equal(after.payload.rows[0].status, 'Pass');
@@ -912,7 +915,7 @@ describe('#5354 tdd review checkpoint in a planning.sub_repos workspace', () => 
   test('a sealed plan squashed away in a shallow sub-repo under a complete root is not evaluable, not a pass', () => {
     const root = createTempGitProject('gate-5354-ws-');
     const { app, base } = workspace(root);
-    run(root, '--record');
+    writeGitSeal(root, undefined, app);
     squash(app, base);
     const origin = `${root}-origin`;
     dirs.push(origin);
