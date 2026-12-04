@@ -145,6 +145,7 @@ interface Owners {
   GIT_PROBE_TIMEOUT_MS: number;
   buildStateJsonTracked: typeof import('./planning-snapshot.cjs')['buildStateJsonTracked'];
   listStagedStateJsonRemovals: typeof import('./planning-snapshot.cjs')['listStagedStateJsonRemovals'];
+  contextForRoot: typeof import('./project-context.cjs')['contextForRoot'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
   isGitIgnored: typeof import('./config-loader.cjs')['isGitIgnored'];
   resolveCommitDocsTiers: typeof import('./config-loader.cjs')['resolveCommitDocsTiers'];
@@ -153,12 +154,14 @@ interface Owners {
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
-  getMilestoneInfo: typeof import('./roadmap-parser.cjs')['getMilestoneInfo'];
+  /** Takes the project root string this module is handed; resolves the context for the milestone reader. */
+  getMilestoneInfo: (cwd: string) => ReturnType<typeof import('./roadmap-parser.cjs')['getMilestoneInfo']>;
   collectSection: typeof import('./markdown-sectionizer.cjs')['collectSection'];
   stateFieldValue: typeof import('./state-document.cjs')['stateFieldValue'];
   extractFrontmatter: typeof import('./frontmatter.cjs')['extractFrontmatter'];
   stripFrontmatter: typeof import('./frontmatter.cjs')['stripFrontmatter'];
-  classifyProject: typeof import('./smart-entry.cjs')['classifyProject'];
+  /** Takes the project root string this module is handed; resolves the context for the classifier. */
+  classifyProject: (cwd: string) => ReturnType<typeof import('./smart-entry.cjs')['classifyProject']>;
 }
 
 let _owners: Owners | null = null;
@@ -185,6 +188,7 @@ function owners(): Owners {
   const gitInfoExcludeMod = require('./git-info-exclude.cjs') as typeof import('./git-info-exclude.cjs');
   const smartEntryMod = require('./smart-entry.cjs') as typeof import('./smart-entry.cjs');
   const planningSnapshotMod = require('./planning-snapshot.cjs') as typeof import('./planning-snapshot.cjs');
+  const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
     planningPaths: planningWorkspaceMod.planningPaths,
@@ -198,6 +202,7 @@ function owners(): Owners {
     GIT_PROBE_TIMEOUT_MS: gitInfoExcludeMod.GIT_PROBE_TIMEOUT_MS,
     buildStateJsonTracked: planningSnapshotMod.buildStateJsonTracked,
     listStagedStateJsonRemovals: planningSnapshotMod.listStagedStateJsonRemovals,
+    contextForRoot: projectContextMod.contextForRoot,
     loadConfig: configLoaderMod.loadConfig,
     isGitIgnored: configLoaderMod.isGitIgnored,
     resolveCommitDocsTiers: configLoaderMod.resolveCommitDocsTiers,
@@ -206,12 +211,12 @@ function owners(): Owners {
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
-    getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
+    getMilestoneInfo: (cwd: string) => roadmapParserMod.getMilestoneInfo(cwd ? projectContextMod.contextForRoot(cwd) : undefined),
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
     stripFrontmatter: frontmatterMod.stripFrontmatter,
-    classifyProject: smartEntryMod.classifyProject,
+    classifyProject: (cwd: string) => smartEntryMod.classifyProject(projectContextMod.resolveProjectContext(cwd)),
   };
   return _owners;
 }
@@ -487,8 +492,9 @@ function scopeOptsOutOfCommitDocs(cwd: string, dir: string): boolean {
 
 /** Hide the derived file when the commit policy keeps planning in git: append the per-clone exclude entry (the owner applies the repo-ownership gate), then migrate a tracked copy (the publisher passes no phase override: it has no phase context, D13). */
 function excludeWhenGitOwns(cwd: string, stateDir: string): void {
-  const commitDocs = owners().loadConfig(cwd, { persist: false, quiet: true })['commit_docs'];
-  if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().isGitIgnored(cwd, '.planning')).resolved) return;
+  const ctx = owners().contextForRoot(cwd);
+  const commitDocs = owners().loadConfig(ctx, { persist: false, quiet: true })['commit_docs'];
+  if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().isGitIgnored(ctx, '.planning')).resolved) return;
   if (owners().excludeFromGit(cwd, stateDir, 'state.json')) untrackTrackedStateJson(cwd);
 }
 

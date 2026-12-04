@@ -74,6 +74,7 @@ const { locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -742,7 +743,7 @@ describe('state contract — milestone', () => {
 
 describe('state contract — next (AC-2)', () => {
   function assertNextMatchesClassify(cwd) {
-    const expected = classifyProject(cwd);
+    const expected = classifyProject(stubProjectContext(cwd));
     const expectedAction = expected.actions.find((a) => a.recommended)
       ?? expected.actions.find((a) => a.id === expected.recommended);
     const snapshot = buildStateContract(cwd, fixedDeps());
@@ -755,7 +756,7 @@ describe('state contract — next (AC-2)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const expected = classifyProject(tmpDir);
+    const expected = classifyProject(stubProjectContext(tmpDir));
     const expectedAction = expected.actions.find((a) => a.recommended);
     const snapshot = buildStateContract(tmpDir, fixedDeps());
     assert.strictEqual(snapshot.next.command, expectedAction.command);
@@ -765,7 +766,7 @@ describe('state contract — next (AC-2)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const expected = classifyProject(tmpDir);
+    const expected = classifyProject(stubProjectContext(tmpDir));
     const expectedAction = expected.actions.find((a) => a.recommended);
     const snapshot = buildStateContract(tmpDir, fixedDeps());
     assert.strictEqual(snapshot.next.label, expectedAction.label);
@@ -775,7 +776,7 @@ describe('state contract — next (AC-2)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const expected = classifyProject(tmpDir);
+    const expected = classifyProject(stubProjectContext(tmpDir));
     const snapshot = buildStateContract(tmpDir, fixedDeps());
     assert.strictEqual(snapshot.next.reason, expected.summary);
   });

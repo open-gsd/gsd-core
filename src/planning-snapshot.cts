@@ -22,7 +22,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext } from './project-context.cjs';
+import { resolveProjectContext, contextForRoot } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
@@ -705,14 +705,14 @@ function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ig
       return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     }
     if ((result.error as NodeJS.ErrnoException | null | undefined)?.code === 'ENOBUFS') {
-      const ignored = isGitIgnored(cwd, '.planning/');
+      const ignored = isGitIgnored(contextForRoot(cwd), '.planning/');
       return { value: { tracked: true, ignored }, scope: SCOPE.COMPLETE, reason: 'ok_truncated' };
     }
     if (result.exitCode !== 0) {
       return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: classifyLsFilesFailure(cwd) };
     }
     const tracked = result.stdout.trim().length > 0;
-    const ignored = isGitIgnored(cwd, '.planning/');
+    const ignored = isGitIgnored(contextForRoot(cwd), '.planning/');
     return { value: { tracked, ignored }, scope: SCOPE.COMPLETE, reason: 'ok' };
   } catch {
     return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: 'exception' };
@@ -1353,18 +1353,19 @@ function buildPerPhasePlanScanFields(
  * behavior table and rejected alternatives.
  */
 function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): PlanningSnapshot {
+  const rootCtx = contextForRoot(cwd);
   const paths = planningPaths(cwd);
   // #612: ONE federated (workstream -> root) resolution for the whole snapshot.
   // See the `phaseIdConvention` field's comment for why one resolution point is
   // load-bearing rather than a micro-optimisation.
   const phaseIdConvention = resolvePhaseIdConvention(cwd) ?? null;
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const directoryContext = phaseDirectoryOptions(rootCtx);
   // #4257: the workstream `planningPaths(cwd)` just scoped every read to
   // (its `planningDir` call applies this exact discriminator when handed no
   // `ws`), resolved through the same owner so W002's scope clause names the
   // scope the valid set was ACTUALLY built from.
   const workstream = resolveEnvWorkstream();
-  const milestone = getMilestoneInfo(cwd);
+  const milestone = getMilestoneInfo(rootCtx);
   // #612: deliberately LEFT to `listMilestonePhaseDirs`'s own lazy resolve —
   // this call is byte-identical to upstream's.
   //
@@ -1383,7 +1384,7 @@ function buildPlanningSnapshot(cwd: string, opts: { repoRoot?: string } = {}): P
   // publishes), while `phaseDirs` keeps `listMilestonePhaseDirs`'s lazy
   // PROJECT-only resolve — the divergence documented above is unchanged by
   // this thread. No behavior change.
-  const phaseDirs = listMilestonePhaseDirs(paths.phases, { cwd });
+  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx: rootCtx });
 
   const phasesValue = phaseDirs.value.map((dir) => buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
   const stateFields = buildStateFields(paths.state);

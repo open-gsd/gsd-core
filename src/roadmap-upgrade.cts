@@ -40,6 +40,7 @@ import stateMod = require('./state.cjs');
 import phaseIdDisplayMod = require('./phase-id-display.cjs');
 import { parsePlanningDoc, replaceProse } from './planning-document.cjs';
 import { splitLines } from './text-lines.cjs';
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { planningDir } = planningWorkspace;
 const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 const { listAllPhaseDirs } = phaseLocatorMod;
@@ -1225,8 +1226,8 @@ function computeBracketCrossRefs(
   return { crossRefEdits, crossRefSkipped };
 }
 
-function computeBracketPlan(cwd: string): MigrationPlan {
-  const pDir = planningDir(cwd);
+function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
+  const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
   const configPath = path.join(pDir, 'config.json');
   const phasesDir = path.join(pDir, 'phases');
@@ -2032,9 +2033,10 @@ function computeBracketPlan(cwd: string): MigrationPlan {
 /**
  * Compute a migration plan without touching the filesystem.
  */
-function computeMigrationPlan(cwd: string, options: Record<string, unknown> = {}): MigrationPlan {
-  if (options['convention'] === 'bracket') return computeBracketPlan(cwd);
-  const pDir = planningDir(cwd);
+function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unknown> = {}): MigrationPlan {
+  requireProjectContext(ctx, 'computeMigrationPlan');
+  if (options['convention'] === 'bracket') return computeBracketPlan(ctx);
+  const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
   const configPath = path.join(pDir, 'config.json');
   const phasesDir = path.join(pDir, 'phases');
@@ -2371,7 +2373,9 @@ function substituteCrossRefs(content: string, fileName: string, edits: CrossRefE
  * @param options
  * @param options.dryRun - Print plan and exit without mutating. (default true)
  */
-function applyMigration(cwd: string, plan: MigrationPlan, options: { dryRun?: boolean } = {}): ApplyMigrationResult {
+function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dryRun?: boolean } = {}): ApplyMigrationResult {
+  requireProjectContext(ctx, 'applyMigration');
+  const cwd = ctx.projectRoot;
   const dryRun = options.dryRun !== false; // default true
 
   if (plan.alreadyMigrated) {
@@ -2433,7 +2437,7 @@ function applyMigration(cwd: string, plan: MigrationPlan, options: { dryRun?: bo
     throw new Error('Working tree is dirty. Commit or stash changes before migrating.');
   }
 
-  const pDir = planningDir(cwd);
+  const pDir = planningDir(ctx);
   const phasesDir = path.join(pDir, 'phases');
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
   const configPath = path.join(pDir, 'config.json');

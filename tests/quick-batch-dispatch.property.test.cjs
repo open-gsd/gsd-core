@@ -30,6 +30,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { createBatch, updateBatchItems } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { computeMergeOrder, computeSpawnPlan } = require('../gsd-core/bin/lib/quick-batch-dispatch.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function mkTmpProject() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-batch-dispatch-prop-'));
@@ -57,7 +58,7 @@ describe('quick-batch-dispatch: property — post-planning wave recompute totali
         const dir = mkTmpProject();
         try {
           const items = rawItems.map((_, i) => ({ description: `item-${i}`, clientId: `c${i}` }));
-          const created = createBatch(dir, items);
+          const created = createBatch(stubProjectContext(dir), items);
           assert.equal(created.ok, true);
           const byClient = created.value.manifest.items; // same order as `items`
 
@@ -67,7 +68,7 @@ describe('quick-batch-dispatch: property — post-planning wave recompute totali
             plannedFiles: it.files,
           }));
 
-          const result = updateBatchItems(dir, created.value.batchId, updates);
+          const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, updates);
           assert.equal(result.ok, true, result.ok ? '' : result.reason);
 
           const manifestItems = result.value.manifest.items;
