@@ -546,16 +546,14 @@ function applyQuickTasksReset(content: string): { content: string; warning: { fi
 }
 
 // reason: why the close refuses. Tests and callers branch on it, never on gate_message (raw gate output).
-type ShipGateBlock = { cap_id: string; phase: string; reason: 'unevaluable' | 'window_unreadable' | 'predicate_blocked'; gate_message: string; details: Record<string, unknown> | null };
+type ShipGateBlock = { cap_id: string; phase: string; reason: 'unevaluable' | 'window_unreadable' | 'predicate_blocked' | 'capability_load_failed'; gate_message: string; details: Record<string, unknown> | null };
 type ShipGateWarning =
   | { kind: 'not_check_predicate'; cap_id: string }
   | { kind: 'skipped_phase'; cap_id: string; phase: string; detail: string }
-  | { kind: 'capability_load_failed'; cap_id: string }
   | { kind: 'scope_unreadable' }
   | { kind: 'no_phase_dirs' };
 
-// capability_load_failed is not rendered here: resolveActiveHooksForPoint already wrote that stderr line.
-function renderShipGateWarning(w: Exclude<ShipGateWarning, { kind: 'capability_load_failed' }>): string {
+function renderShipGateWarning(w: ShipGateWarning): string {
   if (w.kind === 'not_check_predicate') return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} is not a check.predicate; ship.md enforces it, milestone complete cannot\n`;
   if (w.kind === 'skipped_phase') return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} skipped for phase ${formatDiagnosticToken(w.phase)}: ${formatDiagnosticToken(w.detail)}\n`;
   if (w.kind === 'no_phase_dirs') return `warning: ship:pre gates not run: the milestone has no phase directory\n`;
@@ -563,7 +561,11 @@ function renderShipGateWarning(w: Exclude<ShipGateWarning, { kind: 'capability_l
 }
 
 // ship.md step 6 owns these two: their bespoke fail-closed branches are not the declared predicate.
+// Matching by id is safe: both are first-party ids, and the loader refuses an overlay that reuses one (capability-lifecycle isFirstPartyCapabilityId).
 const SHIP_MD_OWNED_GATE_CAPS: ReadonlySet<string> = new Set(['security', 'broken-windows']);
+
+// Aggregate wall-clock budget for every gate and phase of one close; a gate still waiting after it is unevaluable.
+const SHIP_GATE_RUN_BUDGET_MS = 300_000;
 
 // One window per version, shared by the unstarted-phase guard and the gate token map (ADR-3180 Decision 4(c)).
 function milestoneWindow(cwd: string, roadmap: string, version: string): string {
@@ -588,8 +590,8 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   const blocked: ShipGateBlock[] = [];
   const warnings: ShipGateWarning[] = [];
   const { activeHooks, loadFailedCapIds } = resolveActiveHooksForPoint(cwd, 'ship:pre');
-  // A capability that failed to load has no hook left to gate: the typed entry keeps it from reading as clean.
-  for (const capId of new Set(loadFailedCapIds)) warnings.push({ kind: 'capability_load_failed', cap_id: capId });
+  // A capability that failed to load has no hook left to gate, and the close is a one-way door: refuse it (the loop itself fails open, ADR-1244 D2).
+  for (const capId of new Set(loadFailedCapIds)) blocked.push({ cap_id: capId, phase: '*', reason: 'capability_load_failed', gate_message: 'the capability failed to load, so its ship:pre gate was not run', details: null });
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
   // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
   if (scope === SCOPE.UNREADABLE) {
@@ -614,6 +616,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   }
   // No phase directory: the loop below never runs, so say so instead of reading as a clean preview.
   if (gates.length > 0 && phaseDirs.length === 0) warnings.push({ kind: 'no_phase_dirs' });
+  const deadline = Date.now() + SHIP_GATE_RUN_BUDGET_MS;
   for (const hook of gates) {
     const predicate = (hook.check as { predicate?: unknown } | undefined)?.predicate;
     if (predicate === undefined) {
@@ -629,6 +632,10 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase, reason: 'unevaluable', gate_message: detail, details: null });
         else warnings.push({ kind: 'skipped_phase', cap_id: hook.capId, phase, detail });
       };
+      if (Date.now() > deadline) {
+        failGate(`the ${SHIP_GATE_RUN_BUDGET_MS / 1000} s budget for all gate runs of this close was used up before this phase`);
+        continue;
+      }
       // gate-args reads a `--`-prefixed value as the next flag, so the gate would run with an empty GSD_GATE_PHASE_NUMBER.
       if (phase.startsWith('--')) {
         failGate(`phase token "${phase}" starts with "--" and cannot be passed as a flag value`);
@@ -1052,7 +1059,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // #5482: re-check blocking ship:pre predicate gates before the first write;
   // --force never bypasses (#3726 AC4), --dry-run previews instead of refusing.
   const { blocked: gateBlocks, warnings: gateWarnings } = findBlockingShipGates(ctx, phasesDir, milestonePhaseDirs, milestonePhaseScope, version);
-  for (const w of gateWarnings) if (w.kind !== 'capability_load_failed') process.stderr.write(renderShipGateWarning(w));
+  for (const w of gateWarnings) process.stderr.write(renderShipGateWarning(w));
   if (gateBlocks.length > 0 && !options.dryRun) {
     const list = gateBlocks
       .map((b) => `${formatDiagnosticToken(b.cap_id)} (phase ${formatDiagnosticToken(b.phase)}): ${formatDiagnosticToken(b.gate_message)}`)
