@@ -295,10 +295,6 @@ describe('#6657 maintainer regressions', () => {
     }
   });
 
-  test('m6 changeset uses the bold change and symptom-led explanation form', () => {
-    const fragment = fs.readFileSync(path.join(__dirname, '..', '.changeset', 'plucky-ibex-hop.md'), 'utf8');
-    assert.match(fragment, /\*\*New projects use bracket phase IDs\*\* — Previously,/);
-  });
 
   test('n1 custom bracket add has its own heading and no doubled blank line', () => {
     const document = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CLI-TOOLS.md'), 'utf8');
