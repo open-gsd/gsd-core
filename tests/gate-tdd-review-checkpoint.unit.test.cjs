@@ -5,7 +5,7 @@
  *
  * FAILING-FIRST (RED): `gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs` does not exist yet, so this file
  * fails at require time on origin/next. The module must export
- * `evaluateTddReviewCheckpoint({ projectDir, args })` where `args` is the argv AFTER the verb, returning a
+ * `evaluateTddReviewCheckpoint({ ctx, args })` where `args` is the argv AFTER the verb, returning a
  * GateVerdict ({ outcome, block, payload }) for every arm that prints a payload today and a
  * GateUsageFailure ({ failure: { code, message } }) for every arm that calls `error()` today.
  *
@@ -260,7 +260,7 @@ const CASES = [
     id: 'U5f',
     title: 'missing phase argument is a usage failure',
     args() { return []; },
-    usage: { code: 'sdk_missing_arg', message: 'tdd.review-checkpoint requires a phase argument: check tdd.review-checkpoint <phase>' },
+    usage: { code: 'sdk_missing_arg', message: 'tdd.review-checkpoint requires a phase argument: check tdd.review-checkpoint <phase> [--record]' },
   },
   {
     // #5170 (matrix row 21): a plan file that exists but cannot be read used to be read as '' and so

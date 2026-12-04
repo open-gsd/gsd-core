@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 327,
+  "count": 329,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 61,
-    "SEAM": 54,
+    "SEAM": 56,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -1325,6 +1325,16 @@
       "id": "SEAM.gate-exit.owns",
       "klass": "SEAM",
       "value": "gateExitOutcome / declareGateExit (src/gate-exit.cts) is the single owner of the exit status a gate verdict projects to; declareOutcome (src/cli-exit.cts) is the only writer of the pending-outcome cell besides output() (ADR-5057 §4, #5170)"
+    },
+    {
+      "id": "SEAM.gate-tdd-review-seal.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/gate-tdd-review-checkpoint-hardening.test.cjs"
+    },
+    {
+      "id": "SEAM.gate-tdd-review-seal.owns",
+      "klass": "SEAM",
+      "value": "readSeal / writeSeal / sealCredit / summaryCommitsAllUnreachable (src/gate-tdd-review-seal.cts) is the single owner of the TDD review seal file and the SUMMARY squash heuristic (#5354)"
     },
     {
       "id": "SEAM.gate-verdict.enforced-by",

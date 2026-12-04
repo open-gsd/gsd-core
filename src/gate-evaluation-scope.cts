@@ -37,11 +37,13 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE
 import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
+import { splitLines } from './text-lines.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
+import type { Evidence } from './gate-evidence.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -85,6 +87,12 @@ export interface ScopeOptions {
 }
 
 export type GitRunner = (args: string[], opts?: { cwd?: string }) => SpawnResultOutput;
+
+/** Byte cap of the HEAD listing of `subjectsOccurOnHead`: the date window bounds it, and a git without `--since-as-filter` lists the whole history, so the cap bounds that read (#5354). */
+const HEAD_LISTING_MAX_BYTES = 64 * 1024 * 1024;
+
+/** The runner of `subjectsOccurOnHead`: a `GitRunner` that also honours `maxBuffer` (the shared `execGit` does). */
+export type HistoryGitRunner = (args: string[], opts?: { cwd?: string; maxBuffer?: number }) => SpawnResultOutput;
 
 export interface ScopeCommit {
   sha: string;
@@ -462,8 +470,37 @@ export function isSafeDateArgument(candidate: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9 .,:+-]{0,63}$/.test(candidate);
 }
 
+/** True for a full 40-character lowercase hex object name. */
+export function isFullSha(v: unknown): v is string {
+  return typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+}
+
 function isAncestor(git: Git, sha: string, of: string): boolean {
   return gitOrNo(git, ['merge-base', '--is-ancestor', sha, of]) !== null;
+}
+
+/**
+ * The repos the commits of the project live in, in the order they are asked. A single-repo project is
+ * `projectDir` itself (the exact argv, no hardening). A `planning.sub_repos` workspace (#5867) is the
+ * workspace root, when it is a repo itself, then each sub-repo. A repo that does not hold a commit
+ * cannot answer (exit 128 -> unanswered); the first repo that holds the commits is authoritative (a
+ * clone's answer is the same). Throws `ScopeUnreadable` when the config or a sub-repo path is bad.
+ */
+function commitGits(ctx: ProjectContext, runner: GitRunner): Git[] {
+  const projectDir = ctx.projectRoot;
+  const names = readSubRepoNames(ctx);
+  if (names.length === 0) return [makeGit(projectDir, runner)];
+  let rootGit: Git | null = null;
+  try {
+    const rootTop = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING)(['rev-parse', '--show-toplevel']);
+    if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING);
+  } catch (error) {
+    if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
+  }
+  return [
+    ...(rootGit === null ? [] : [rootGit]),
+    ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
+  ];
 }
 
 /**
@@ -473,28 +510,10 @@ function isAncestor(git: Git, sha: string, of: string): boolean {
  */
 export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, execGit?: GitRunner): boolean | null {
   requireProjectContext(ctx, 'commitIsAncestor');
-  const projectDir = ctx.projectRoot;
   if (!isSafeRefArgument(sha) || !isSafeRefArgument(of)) return null;
   const runner = execGit ?? execGitSeam;
   try {
-    const names = readSubRepoNames(ctx);
-    if (names.length === 0) return isAncestor(makeGit(ctx.projectRoot, runner), sha, of);
-    // #5867: the commits of a `planning.sub_repos` workspace live in the sub-repos (and the
-    // workspace root, when it is a repo itself). A repo that does not hold the commit cannot answer
-    // (exit 128 -> unanswered). The first repo that holds both commits is authoritative (a clone's
-    // answer is the same).
-    let rootGit: Git | null = null;
-    try {
-      const rootTop = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING)(['rev-parse', '--show-toplevel']);
-      if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-    } catch (error) {
-      if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    }
-    const gits: Git[] = [
-      ...(rootGit === null ? [] : [rootGit]),
-      ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
-    ];
-    for (const git of gits) {
+    for (const git of commitGits(ctx, runner)) {
       try {
         return isAncestor(git, sha, of);
       } catch (error) {
@@ -508,6 +527,151 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
     if (error instanceof ScopeUnreadable) return null;
     throw error;
   }
+}
+
+/**
+ * Whether every repo `commitIsAncestor` walks has its full history (#5354): a shallow repo cuts commits
+ * off, so no repo's "not found" says a commit was squashed away. Anything but a clear `false` answer
+ * from every repo (a timeout, no git, a bad `planning.sub_repos`) is "not complete".
+ */
+export function commitHistoryComplete(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'commitHistoryComplete');
+  try {
+    return commitGits(ctx, execGitSeam).every((git) => git(['rev-parse', '--is-shallow-repository']) === 'false');
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether any repo `commitIsAncestor` walks holds commit `sha` (#5354). `false` only when every repo says
+ * it does not; `unreadable` when git could not answer for one (a timeout, no git, an unsafe argument): not a "no".
+ */
+export function commitIsKnown(ctx: ProjectContext, sha: string): Evidence<boolean> {
+  const peeled = peeledObject(ctx, sha, 'commit');
+  return peeled.kind === 'unreadable' ? peeled : evidenceFound(peeled.kind === 'found');
+}
+
+/**
+ * The full name of the `kind` object `rev` peels to, in the first repo `commitIsKnown` walks that holds `holder` (default `rev`; a
+ * sub-repos plan seals the `HEAD` of the repo that holds its GREEN commit) (#5354); `none` when no repo holds it, `unreadable` when git
+ * could not answer (a timeout, no git, an unsafe argument).
+ */
+export function peeledObject(ctx: ProjectContext, rev: string, kind: 'commit' | 'tree', holder: string = rev): Evidence<string> {
+  requireProjectContext(ctx, 'peeledObject');
+  if (!isSafeRefArgument(rev) || !isSafeRefArgument(holder)) return evidenceUnreadable('unsafe revision argument');
+  try {
+    let unanswered = false;
+    for (const git of commitGits(ctx, execGitSeam)) {
+      try {
+        if (holder !== rev && gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${holder}^{commit}`]) === null) continue;
+        const name = gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${rev}^{${kind}}`]);
+        if (name !== null) return evidenceFound(name.trim());
+      } catch (error) {
+        if (!(error instanceof ScopeUnreadable)) throw error;
+        unanswered = true;
+      }
+    }
+    return unanswered ? evidenceUnreadable('git could not answer') : evidenceNone();
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
+    throw error;
+  }
+}
+
+/**
+ * Whether the subject of each commit in `ids` still occurs on a commit reachable from HEAD but not from
+ * `ids` (#5354): a rebase or amend rewrote them rather than a squash dropping them. `unreadable` means git could
+ * not answer (a timeout, no git, an unsafe or unknown id): not a "no".
+ */
+export function subjectsOccurOnHead(ctx: ProjectContext, ids: readonly string[], execGit?: HistoryGitRunner): Evidence<boolean> {
+  requireProjectContext(ctx, 'subjectsOccurOnHead');
+  if (ids.length === 0 || !ids.every(isSafeRefArgument)) return evidenceUnreadable('git could not answer');
+  const runner: HistoryGitRunner = execGit ?? execGitSeam;
+  // The HEAD listing sets its own `maxBuffer` (an overflow fails the git call, so the answer is `unreadable`); the shared `makeGit` and `GitRunner` keep their form.
+  try {
+    // Each id is read in the first repo of the walk of `commitIsAncestor` that holds it; the two lists run the same repos in the same order.
+    const gits = commitGits(ctx, runner);
+    const listingGits = commitGits(ctx, (args, opts) => runner(args, { ...opts, maxBuffer: HEAD_LISTING_MAX_BYTES }));
+    const groups = new Map<number, string[]>();
+    for (const id of ids) {
+      const holder = gits.length === 1 ? 0 : gits.findIndex((g) => gitOrNo(g, ['rev-parse', '--verify', '--quiet', `${id}^{commit}`]) !== null);
+      if (holder < 0) return evidenceUnreadable('git could not answer');
+      groups.set(holder, [...(groups.get(holder) ?? []), id]);
+    }
+    // A subject gone in any repo is a squash; one repo that cannot answer leaves the answer open.
+    const answers = [...groups].map(([holder, held]) => subjectsOccurIn(gits[holder], listingGits[holder], held));
+    const gone = answers.find((a) => a.kind === 'found' && !a.value);
+    return gone ?? answers.find((a) => a.kind !== 'found') ?? evidenceFound(true);
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
+    throw error;
+  }
+}
+
+/** `subjectsOccurOnHead` for ids that one repo holds: `git` and `listingGit` run in that repo. */
+function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): Evidence<boolean> {
+  // `--` ends each id list, so an id that names a working-tree file is still read as a revision.
+  const named = parseHeadLog(git(['log', '--no-walk=unsorted', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...ids, '--']));
+  // The listing keeps commits whose committer time is not before the earliest author or committer time of the ids.
+  // `--since-as-filter` hides older commits without cutting the walk, so a kept commit under a too-old child is
+  // still listed.
+  const times = earliestTimes(git, ids);
+  // `named` holds one entry per distinct commit, however many spellings of it `ids` carries.
+  if (times.size < named.length) return evidenceUnreadable('git could not answer');
+  const since = Math.min(...times.values());
+  // A git before 2.37 has no `--since-as-filter`: it lists the whole history (the byte cap and the timeout limit that read)
+  // and the same window is applied here, on the committer time of each record.
+  const filtered = sinceAsFilterSupported(git(['--version']));
+  const listing = listingGit(['log', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...(filtered ? [`--since-as-filter=@${since}`] : []), 'HEAD', '--not', ...ids, '--']);
+  const onHead = new Set(parseHeadLog(listing, filtered ? undefined : since).map((c) => c.subject));
+  return evidenceFound(named.every((c) => onHead.has(c.subject)));
+}
+
+/** First git release with `log --since-as-filter` (#5354). */
+const SINCE_AS_FILTER_MIN_GIT: readonly [number, number] = [2, 37];
+
+/** Whether `git --version` output names a git with `log --since-as-filter`; unparseable reads as no. */
+export function sinceAsFilterSupported(output: string): boolean {
+  return gitAtLeast(output, SINCE_AS_FILTER_MIN_GIT);
+}
+
+/** One record per commit: sha, committer time, subject; `%x1e` frames the record so an empty or space-edged subject survives the runner's trim. */
+const HEAD_LOG_FORMAT = '--format=%H%x1f%ct%x1f%s%x1e';
+
+/** The reader of a unix-seconds git log field (`%ct`, `%at`); null when it is not all digits. */
+function unixSeconds(field: string | undefined): number | null {
+  return field !== undefined && /^[0-9]+$/.test(field.trim()) ? Number(field) : null;
+}
+
+/** The records of a `HEAD_LOG_FORMAT` log; with `since`, a record committed before it is skipped. A record without a numeric time is no answer. */
+function parseHeadLog(out: string, since?: number): { sha: string; subject: string }[] {
+  const commits: { sha: string; subject: string }[] = [];
+  for (const record of out.split('\x1e')) {
+    const trimmed = record.trimStart();
+    if (!trimmed) continue;
+    const [sha, committed, ...subject] = trimmed.split('\x1f');
+    if (!isFullSha(sha)) continue;
+    const time = unixSeconds(committed);
+    if (time === null) throw new ScopeUnreadable('git-malformed:log');
+    if (since === undefined || time >= since) commits.push({ sha, subject: subject.join('\x1f') });
+  }
+  return commits;
+}
+
+/**
+ * The earlier of the committer and the author time per sha (a rewrite keeps the author time). A sha whose line
+ * lacks a numeric time is left out, so a gpg line from a user's `log.showSignature` is skipped.
+ */
+function earliestTimes(git: Git, shas: readonly string[]): Map<string, number> {
+  const times = new Map<string, number>();
+  for (const line of splitLines(git(['log', NO_SHOW_SIGNATURE, '--no-walk=unsorted', '--format=%H%x1f%ct%x1f%at', ...shas, '--']))) {
+    const [sha, committed, authored] = line.split('\x1f');
+    const [ct, at] = [unixSeconds(committed), unixSeconds(authored)];
+    if (sha && ct !== null && at !== null) times.set(sha, Math.min(ct, at));
+  }
+  return times;
 }
 
 // ─── The resolver ─────────────────────────────────────────────────────────────
@@ -640,7 +804,8 @@ function commitTimes(git: Git, shas: readonly string[]): Map<string, number> {
   for (const group of chunk(shas, SHA_CHUNK)) {
     for (const line of git(['log', NO_SHOW_SIGNATURE, '--no-walk=unsorted', '--format=%H%x1f%ct', ...group, '--']).split('\n')) {
       const [sha, time] = line.split('\x1f');
-      if (sha && time !== undefined && /^[0-9]+$/.test(time)) times.set(sha, Number(time));
+      const seconds = unixSeconds(time);
+      if (sha && seconds !== null) times.set(sha, seconds);
     }
   }
   return times;
@@ -873,12 +1038,16 @@ export function parseGitVersion(output: string): { major: number; minor: number 
   return match ? { major: Number(match[1]), minor: Number(match[2]) } : null;
 }
 
-/** Whether `git --version` output names a git that has `show --remerge-diff`; unparseable reads as no. */
-export function remergeDiffSupported(output: string): boolean {
+/** Whether `git --version` output names a git of at least `min` (`[major, minor]`); unparseable reads as no. */
+function gitAtLeast(output: string, min: readonly [number, number]): boolean {
   const version = parseGitVersion(output);
   if (version === null) return false;
-  return version.major > REMERGE_DIFF_MIN_GIT[0]
-    || (version.major === REMERGE_DIFF_MIN_GIT[0] && version.minor >= REMERGE_DIFF_MIN_GIT[1]);
+  return version.major > min[0] || (version.major === min[0] && version.minor >= min[1]);
+}
+
+/** Whether `git --version` output names a git that has `show --remerge-diff`; unparseable reads as no. */
+export function remergeDiffSupported(output: string): boolean {
+  return gitAtLeast(output, REMERGE_DIFF_MIN_GIT);
 }
 
 /** Per-resolve cache of the `git --version` probe, keyed by the bound git function. */
