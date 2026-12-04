@@ -3593,6 +3593,15 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     for (const n of [19, 20]) assert.equal(unscopedGitCommits(at(n)).length, 1, `${n} cluster letters before c are read`);
     assert.equal(unscopedGitCommits(at(21)).length, 0, '21 cluster letters are not a -c cluster');
   });
+  test('the assignment-prefix caps hold at limit-1, limit and limit+1', () => {
+    // `NAME=1 bash -c ...`: the prefix is skipped only while the name (64) and the subscript (200) fit their caps.
+    const name = (n) => `A${'b'.repeat(n - 1)}=1 bash -c "git commit -m x"`;
+    for (const n of [63, 64]) assert.equal(unscopedGitCommits(name(n)).length, 1, `${n}-char name is a prefix`);
+    assert.equal(unscopedGitCommits(name(66)).length, 0, 'a name past the cap is no prefix');
+    const sub = (n) => `A[${'i'.repeat(n)}]=1 bash -c "git commit -m x"`;
+    for (const n of [199, 200]) assert.equal(unscopedGitCommits(sub(n)).length, 1, `${n}-char subscript is a prefix`);
+    assert.equal(unscopedGitCommits(sub(202)).length, 0, 'a subscript past the cap is no prefix');
+  });
   test('property: a single-quoted :(literal) word is never flagged and a bare {w} or <w> always is', () => {
     const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,20}$/);
     fc.assert(fc.property(ident, (w) => {
