@@ -444,7 +444,7 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
   // #5354: --record seals every passing plan's evidence so it survives a squash merge.
   if (phaseDir && Object.keys(evidence).length > 0 && parsed.data.record) {
     try {
-      writeSeal(phaseDir, evidence, sealRead);
+      writeSeal(phaseDir, evidence);
     } catch (err) {
       const e = evidenceFromError(err, SEAL_FILE);
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: e.kind === 'unreadable' ? e.reason : String(err) }], { rows, violations, table });

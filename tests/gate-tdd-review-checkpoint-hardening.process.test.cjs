@@ -122,6 +122,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     { name: 'only the bounded git status times out', opts: { statusExit: 124 }, branch: 'gitTimedOut' },
     { name: 'only the bounded git status fails', opts: { statusExit: 128 }, branch: 'gitFailed' },
     { name: '--record failed (the on-disk seal is never committed)', opts: { recordRc: 3, seal: '<<<<<<< conflict' }, branch: 'recordFailed' },
+    { name: '--record exits 0 but --pick prints nothing (an empty read is never read as a plan count)', opts: { picked: '' }, branch: 'recordFailed' },
     { name: 'the commit owner skips (commit_docs resolves false)', opts: { commitOut: 'skipped' }, branch: 'commitSkipped' },
     { name: 'the commit owner exits non-zero', opts: { commitOut: '', commitRc: 3 }, branch: 'commitFailed' },
     { name: 'the commit owner reports failed', opts: { commitOut: 'failed' }, branch: 'commitFailed' },
