@@ -587,7 +587,7 @@ function planRowPattern(planId: string, opts: { anchored?: boolean; anyState?: b
 }
 
 /** Files whose presence marks `.planning/<name>/` as a project directory (see `isStateJsonPublishPath`). */
-const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams']);
+const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams', 'codebase']);
 
 // the layout owner's planning directory, relative to the project root (`.planning`)
 const PLANNING_DIR_REL = toPosixPath(planningWorkspace.planningDir('.', null, null));
