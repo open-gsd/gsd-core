@@ -5445,7 +5445,7 @@ function main() {
 
 module.exports = {
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, tokenize, workSpent,
-  MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
+  MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH, GIT_GLOBAL_VALUE_OPTIONS,
   spanReaderSteps: () => spanReaderSteps, stackRanOut,
 };
 

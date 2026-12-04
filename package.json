@@ -35,6 +35,11 @@
     "!scripts/lint-evaluation-scope-drift.allowlist.json",
     "!scripts/lint-gate-evidence-drift.cjs",
     "!scripts/lint-gate-positive-control.cjs",
+    "!scripts/static-checks/unscoped-git-commit.cjs",
+    "!scripts/static-checks/pasted-path-placeholder.cjs",
+    "!scripts/static-checks/wip-worktree-root-note.cjs",
+    "!scripts/static-checks/commit-condition-line.cjs",
+    "!scripts/static-checks/stop-tracking-recipe-parity.cjs",
     "pi",
     "vscode"
   ],

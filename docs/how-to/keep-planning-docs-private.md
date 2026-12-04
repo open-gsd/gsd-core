@@ -36,11 +36,16 @@ Because GSD's default is `commit_docs: true`, most existing projects already hav
 in history, which makes this the common case rather than an edge case.
 
 ```bash
-git rm -r --cached .planning/
-git commit -m "chore: stop tracking planning docs"
+if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then
+  git rm -r --cached .planning/ &&
+  git commit -m "chore: stop tracking planning docs"
+else
+  echo "unrelated staged paths; unstage them first" >&2
+  false
+fi
 ```
 
-`--cached` removes the files from the index only — your files on disk are untouched.
+The guard stops when other paths are staged, so the commit records only the removal of `.planning/`. `--cached` removes the files from the index only — your files on disk are untouched.
 
 To check whether this applies to you before running it:
 
@@ -72,7 +77,7 @@ A clean result means you are done. If you skipped step 3, you will see:
 
 ```
 W029  .planning/ is gitignored but N file(s) are still tracked by git
-      Fix: git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"
+      Fix: Run `git rm -r --cached .planning/` to untrack it (the ignore rule then takes effect); this does not delete the files on disk
 ```
 
 `W029` is advisory. GSD will not untrack files for you, and `--repair` deliberately does not act on

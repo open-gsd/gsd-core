@@ -62,12 +62,14 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 # is excluded from staging ONLY when commit_docs is false — otherwise this path is
 # byte-identical to an unconditional `git add -A`, unchanged from before #3585.
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
+# Stop while another session has paths staged: the commit below takes the whole index.
+git -c diff.relative=false diff --cached --quiet --ignore-submodules=none || { echo "unrelated staged paths; unstage them first" >&2; exit 1; }
 if [ "$COMMIT_DOCS" = "false" ]; then
   git add -A -- ':!.planning'
 else
   git add -A
 fi
-git commit -m "fix: {concise description of what changed}"
+git commit -m "fix: {concise description of what changed}"  # gsd-scan-ignore: #5211 the index was empty before git add -A, so the commit holds only this task's files
 ```
 
 Use conventional commit format: `fix:`, `feat:`, `docs:`, `chore:`, `refactor:` as appropriate.
