@@ -2,14 +2,16 @@
  * The TDD review seal and the SUMMARY squash heuristic (#5354), split out of `gate-tdd-review-checkpoint`
  * so that gate module imports no io module. The only gate write is the seal under `--record`.
  *
- * The seal is `TDD-REVIEW-SEAL.json` in the phase directory: per plan, the RED and GREEN hashes recorded
- * before a squash merge. Repo content is hostile: every read is bounded (a symlink, a non-regular file or
+ * The seal is `TDD-REVIEW-SEAL.json` in the phase directory: per plan, the RED and GREEN hashes, the tip and its
+ * tree, and the plan file's digest, recorded before a squash merge (`sealCredit` checks each against git and the plan).
+ * The seal is a record the branch author commits, not a proof: it binds to real commits, never to a key. Repo content is hostile: every read is bounded (a symlink, a non-regular file or
  * one over `REPO_TEXT_MAX_BYTES` is `unreadable`) and the write goes through a temp file and a rename.
  */
 
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { evidenceFound, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, type Evidence } from './gate-evidence.cjs';
-import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
+import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
 import coreUtilsMod = require('./core-utils.cjs');
@@ -19,7 +21,8 @@ import capabilityLockMod = require('./capability-lock.cjs');
 const { acquireLock, releaseLock } = capabilityLockMod;
 
 export const SEAL_FILE = 'TDD-REVIEW-SEAL.json';
-export type SealEntry = { red: string; green: string };
+/** `tip` and `tree` are the commit HEAD named and its tree when the seal was recorded; `plan` is the sha256 of the plan file then. */
+export type SealEntry = { red: string; green: string; tip: string; tree: string; plan: string };
 export type SealPlans = Record<string, Partial<SealEntry>>;
 
 // Cap for repo-controlled text the gate reads (the seal and SUMMARY.md); a real one is a few KiB at most; anything bigger is not read (repo content, so hostile).
@@ -34,6 +37,8 @@ export const REPO_TEXT_MAX_BYTES = 64 * 1024;
  */
 export const SUMMARY_REFS_MAX = 64;
 
+const SEAL_FIELDS = ['red', 'green', 'tip', 'tree', 'plan'] as const;
+
 function parseSeal(text: string): Evidence<SealPlans> {
   try {
     const top: unknown = JSON.parse(text);
@@ -41,7 +46,7 @@ function parseSeal(text: string): Evidence<SealPlans> {
     if (top.plans === undefined) return evidenceUnreadable(`${SEAL_FILE} has no "plans" object`, SEAL_FILE);
     if (!isPlainObject(top.plans)) return evidenceUnreadable(`${SEAL_FILE} "plans" is not an object`, SEAL_FILE);
     for (const e of Object.values(top.plans)) {
-      if (!isPlainObject(e) || (e.red !== undefined && typeof e.red !== 'string') || (e.green !== undefined && typeof e.green !== 'string')) {
+      if (!isPlainObject(e) || SEAL_FIELDS.some((f) => e[f] !== undefined && typeof e[f] !== 'string')) {
         return evidenceUnreadable(`${SEAL_FILE} has a malformed plan entry`, SEAL_FILE);
       }
     }
@@ -97,26 +102,48 @@ export function commitReachability(projectDir: string, sha: string, of: string):
 }
 
 /**
- * Whether a commit is gone (squashed away): git says it is not an ancestor of HEAD, or does not know it, in a
- * complete history. A shallow clone cuts reachable commits off too, so there it is never gone. `null` (git could
- * not answer) and `reachable` are not gone. The one place that reads a `commitReachability` answer as "squashed",
- * for the seal and for the SUMMARY task commits.
+ * Whether a commit is gone (squashed away): git knows it and says it is not an ancestor of HEAD, in a complete
+ * history. A shallow clone cuts reachable commits off too, so there it is never gone. A `missing` object is not gone
+ * either: a hash git has never seen cannot be told from a forged one (a clone that never fetched the branch reads
+ * `NotEvaluable` through the shallow rule or fails). `null` (git could not answer) and `reachable` are not gone.
+ * The one place that reads a `commitReachability` answer as "squashed", for the seal and for the SUMMARY task commits.
  */
 export function commitIsGone(reach: CommitReachability | null, historyComplete: () => boolean): boolean {
-  return (reach === 'unreachable' || reach === 'missing') && historyComplete();
+  return reach === 'unreachable' && historyComplete();
+}
+
+/** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read (a symlink, a non-regular file, over `REPO_TEXT_MAX_BYTES`). */
+export function planDigest(planPath: string): string | null {
+  const text = readBoundedText(planPath);
+  return text.kind === 'found' ? createHash('sha256').update(text.value).digest('hex') : null;
+}
+
+/**
+ * #5354: the seal entry when it credits a squashed plan, else `undefined`. A hand-written entry earns nothing: every
+ * hash must be a commit (or tree) git knows, RED must precede GREEN, GREEN must lie on the sealed tip, the tip's tree
+ * and the plan file must match what `--record` saw, and RED must be off HEAD (a commit that is on HEAD was not squashed).
+ * A hash git does not know is no credit: only a shallow clone may lack them, and the caller reports that as `NotEvaluable`.
+ */
+export function sealCredit(projectDir: string, planPath: string, entry: Partial<SealEntry> | undefined, historyComplete: () => boolean): SealEntry | undefined {
+  if (entry === undefined) return undefined;
+  const { red, green, tip, tree, plan } = entry;
+  if (!isFullSha(red) || !isFullSha(green) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string' || red === green) return undefined;
+  if (!commitIsGone(commitReachability(projectDir, red, 'HEAD'), historyComplete)) return undefined;
+  const ordered = commitIsAncestor(projectDir, red, green) === true && commitIsAncestor(projectDir, green, tip) === true;
+  return ordered && peeledObject(projectDir, tip, 'tree') === tree && planDigest(planPath) === plan ? { red, green, tip, tree, plan } : undefined;
 }
 
 /**
  * #5354: a plan was squashed away when it has no live plan commit and no seal entry, and its SUMMARY
- * names task commits none of which is reachable from HEAD. A missing object counts as unreachable only
- * in a complete history. A never-existing id looks the same as a squashed commit that was garbage-collected
- * or never fetched, so it is `NotEvaluable` by rule: the gate stays advisory and the row names the plan.
+ * names task commits git knows, none of which is reachable from HEAD, in a complete history. A hash git
+ * does not know is an ordinary failure: a fabricated id cannot be told from a garbage-collected one, and a
+ * SUMMARY is repo content that must not buy an escape from the gate.
  *
  * The first existing candidate name (`summaryCandidates`) decides. These are ordinary failures: an
  * unreadable SUMMARY (a symlink, a non-regular file, or over `REPO_TEXT_MAX_BYTES`), no SUMMARY, no listed
- * hash, more than SUMMARY_REFS_MAX distinct hashes, and any reachable hash.
+ * hash, more than SUMMARY_REFS_MAX distinct hashes, any reachable hash and any unknown hash.
  *
- * When every ref exists and its subject still occurs on a commit reachable from HEAD but not from the refs,
+ * When its subject still occurs on a commit reachable from HEAD but not from the refs,
  * a rebase or amend rewrote the plan; it was not squashed. Squash evidence for a plan whose task subjects
  * survive is the seal (`--record` before the squash), which `planRow` reads first.
  */
@@ -129,17 +156,12 @@ export function summaryCommitsAllUnreachable(projectDir: string, phaseDir: strin
     const refs = [...new Set(extractTaskCommitRefs(summary.value))];
     // More refs than the cap is an ordinary failure: SUMMARY.md is repo content and must not buy unbounded git spawns.
     if (refs.length === 0 || refs.length > SUMMARY_REFS_MAX) return false;
-    // Stop at the first ref that is not gone (reachable, or git could not answer): the plan is then an ordinary failure.
-    const existing: string[] = [];
+    // Stop at the first ref that is not gone (reachable, unknown, or git could not answer): the plan is then an ordinary failure.
     for (const id of refs) {
-      const r = commitReachability(projectDir, id, 'HEAD');
-      if (!commitIsGone(r, historyComplete)) return false;
-      if (r === 'unreachable') existing.push(id);
+      if (!commitIsGone(commitReachability(projectDir, id, 'HEAD'), historyComplete)) return false;
     }
-    // A ref that no longer exists was squashed away, so not every ref was rewritten.
-    if (existing.length < refs.length) return true;
     // Squashed only when some subject is gone from HEAD; a failed lookup (null) leans to FAIL, like rewritten.
-    return subjectsOccurOnHead(projectDir, existing) === false;
+    return subjectsOccurOnHead(projectDir, refs) === false;
   }
   return false;
 }
