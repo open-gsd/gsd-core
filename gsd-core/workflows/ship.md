@@ -213,7 +213,7 @@ Seal TDD review evidence before push (a squash keeps only the branch tip). No-op
 SEAL="${PHASE_DIR}/TDD-REVIEW-SEAL.json"
 LOSS="the squash will lose RED/GREEN credit"
 OUT=$(gsd_run check tdd.review-checkpoint "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --record --pick tddPlans) && REC=0 || REC=$?
-if [ "$REC" != 0 ]; then
+if [ "$REC" != 0 ] || [ -z "$OUT" ]; then
   echo "WARNING: TDD review could not record the seal; nothing committed." >&2
 elif [ ! -f "$SEAL" ]; then
   case "$OUT" in 0) ;; *) echo "WARNING: no $SEAL (TDD review failed or was not evaluable); $LOSS." >&2 ;; esac

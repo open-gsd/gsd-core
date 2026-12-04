@@ -32,6 +32,7 @@ const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.c
 // CONTRIBUTING: property tests pin the seed and bound the run count.
 const PROPERTY_SEED = 5354;
 
+const { acquireLock, releaseLock } = require('../gsd-core/bin/lib/capability-lock.cjs');
 const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
@@ -274,8 +275,8 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'a seal entry that credits nothing (red equal to green) still rules out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf(sha('a'), sha('a'))); }, expect: { status: 'FAIL' } },
     { name: 'a seal with two distinct non-hex values credits nothing, and its entry rules out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf('zz', 'yy')); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'], violations: 1 } },
     { name: 'a seal with only red does not make the plan not evaluable', opts: { refs: true }, setup: (d, b) => { w(d, SEAL, JSON.stringify({ plans: { '01-01': { red: sha('a') } } })); git(d, 'add', '-A'); git(d, 'commit', '-m', 'seal'); squash(d, b); }, expect: { status: 'FAIL' } },
-    { name: 'a plan with reachable commits lacking test()/feat() still fails', subjects: ['docs(01-01): notes'], opts: { summary: false }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'], violations: 1, block: true } },
-    { name: 'no commits, no SUMMARY, no seal still fails', subjects: [], opts: { summary: false }, expect: { status: 'FAIL', violations: 1 } },
+    { name: '(control) a plan with reachable commits lacking test()/feat() still fails', subjects: ['docs(01-01): notes'], opts: { summary: false }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'], violations: 1, block: true } },
+    { name: '(control) no commits, no SUMMARY, no seal still fails', subjects: [], opts: { summary: false }, expect: { status: 'FAIL', violations: 1 } },
     { name: 'a plan with only a docs commit and a SUMMARY naming a nonexistent id fails (live plan commit)', subjects: ['docs(01-01): notes'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
     { name: 'a live RED and a SUMMARY naming a nonexistent id fails missing GREEN (live evidence is never overridden)', subjects: ['test(01-01): red'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', missing: ['GREEN'] } },
     { name: 'an un-squashed plan whose SUMMARY hashes are reachable and has no test() fails', subjects: ['docs(01-01): notes'], opts: { refs: true }, expect: { status: 'FAIL', block: true } },
@@ -299,7 +300,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       },
       expect: { status: 'FAIL', violations: 1 },
     },
-    { name: 'a dependent plan feat() does not mask a missing RED', subjects: ['feat(01-02): green'], opts: { summary: false }, setup: (d) => w(d, `${PHASE}/01-02-PLAN.md`, '---\nphase: 1\nplan: 2\ntype: execute\ndepends_on: [01-01]\n---\n'), expect: { status: 'FAIL', missing: ['RED'] } },
+    { name: '(control) a dependent plan feat() does not mask a missing RED', subjects: ['feat(01-02): green'], opts: { summary: false }, setup: (d) => w(d, `${PHASE}/01-02-PLAN.md`, '---\nphase: 1\nplan: 2\ntype: execute\ndepends_on: [01-01]\n---\n'), expect: { status: 'FAIL', missing: ['RED'] } },
     // The primary SUMMARY is unreadable, so a later candidate name must not turn the plan into NotEvaluable (execute-mvp-tdd.md: ordinary failure).
     ...[
       ['symlinked', true, (d) => { const real = path.join(d, 'real-summary.md'); fs.renameSync(summaryFile(d), real); fs.symlinkSync(real, summaryFile(d)); }],
@@ -425,7 +426,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   });
 
   // --record: what it writes and what it keeps.
-  test('--record writes nothing when no plan passes', () => {
+  test('(control) --record writes nothing when no plan passes', () => {
     const { dir } = fixture(['test(01-01): red']);
     const r = run(dir, '--record');
     assert.equal(r.payload.violations, 1);
@@ -490,6 +491,19 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.deepEqual(Object.keys(plans).sort(), ['01-01', '01-99']);
   });
 
+  test('--record under a lock another run holds writes nothing and reports unreadable, never an unlocked write (#5354)', () => {
+    const { dir } = fixture(RG);
+    const lock = acquireLock(path.join(dir, `${SEAL}.lock`));
+    assert.ok(lock, 'the test holds the lock');
+    try {
+      const r = run(dir, '--record');
+      assert.equal(r.outcome, 'unreadable');
+      assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
+    } finally {
+      releaseLock(lock);
+    }
+  });
+
   test('--record seals a plan in a phase directory whose name has a space and a non-ASCII letter', () => {
     const { dir } = fixture(RG);
     const odd = '.planning/phases/01-ünï phase';
@@ -547,10 +561,10 @@ describe('#5354 tdd review checkpoint seal', () => {
       name: '--record into an unwritable phase directory reports unreadable and keeps the review rows',
       // A second TDD plan with no commits fails: the review result must survive the write fault (a read failure returns no rows).
       setup: (dir) => w(dir, `${PHASE}/01-02-PLAN.md`, PLAN_02),
-      fault: (t) => failFs(t, 'openSync', (f) => f.includes(SEAL_FILE), 'EACCES', 'denied'),
+      fault: (t) => failFs(t, 'openSync', (f) => f.includes(`${SEAL_FILE}.tmp.`), 'EACCES', 'denied'),
       unreadable: [{ source: SEAL_FILE, reason: 'EACCES' }], rows: ['Pass', 'FAIL'], violations: 1,
     },
-    { name: '--record names the error text when the write fails with a code that means "absent" (ENOENT)', fault: (t) => failFs(t, 'openSync', (f) => f.includes(SEAL_FILE), 'ENOENT', 'phase dir vanished'), unreadable: [{ source: SEAL_FILE, reason: 'Error: phase dir vanished' }] },
+    { name: '--record names the error text when the write fails with a code that means "absent" (ENOENT)', fault: (t) => failFs(t, 'openSync', (f) => f.includes(`${SEAL_FILE}.tmp.`), 'ENOENT', 'phase dir vanished'), unreadable: [{ source: SEAL_FILE, reason: 'Error: phase dir vanished' }] },
     {
       name: 'a failed --record leaves no temp file behind',
       fault: (t) => { failFs(t, 'renameSync', () => true, 'EPERM', 'rename failed'); },
@@ -568,8 +582,8 @@ describe('#5354 tdd review checkpoint seal', () => {
       },
     },
     { name: '--record reports unreadable when the seal cannot be examined (lstat fails, not ENOENT)', fault: (t) => failFs(t, 'lstatSync', isSeal, 'EACCES', 'denied'), source: (dir) => path.join(dir, SEAL) },
-    { name: '--record refuses a seal path that became a directory between the read and the write', fault: (t, dir) => { const real = fs.lstatSync; let seen = 0; t.mock.method(fs, 'lstatSync', (f, ...rest) => (isSeal(String(f)) && ++seen === 2 ? real(dir) : real(f, ...rest))); } },
-    { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => { let seen = 0; failFs(t, 'lstatSync', (f) => isSeal(f) && ++seen === 2, 'EACCES', 'denied'); } },
+    { name: '--record refuses a seal path that became a directory between the read and the write', fault: (t, dir) => { const real = fs.lstatSync; let seen = 0; t.mock.method(fs, 'lstatSync', (f, ...rest) => (isSeal(String(f)) && ++seen === 3 ? real(dir) : real(f, ...rest))); } },
+    { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => { let seen = 0; failFs(t, 'lstatSync', (f) => isSeal(f) && ++seen === 3, 'EACCES', 'denied'); } },
     { name: 'a close() failure on the seal is reported unreadable, not thrown', args: [], prior: sealOf(sha('a'), sha('b')), fault: (t) => { const real = fs.closeSync; t.mock.method(fs, 'closeSync', (fd, ...rest) => { real(fd, ...rest); throw Object.assign(new Error('close failed'), { code: 'EIO' }); }); }, source: (dir) => path.join(dir, SEAL) },
   ];
   for (const { name, args = ['--record'], prior, setup, fault, unreadable, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {

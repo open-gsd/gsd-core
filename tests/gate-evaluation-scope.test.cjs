@@ -1750,7 +1750,7 @@ describe('subjectsOccurOnHead (#5354)', () => {
     assert.equal(subjectsOccurOnHead(repo.dir, [a, b]), false, 'a subject absent from the whole history is no');
   });
 
-  test('[happy] the HEAD listing is bounded by date and has no output cap of its own', () => {
+  test('[happy] the HEAD listing is bounded by date and by a 64 MiB output cap', () => {
     const repo = makeRepo();
     const base = repo.git('rev-parse', 'HEAD');
     const a = commitDated(repo, 'a.txt', 'feat(03-01): a', { author: T });
@@ -1761,7 +1761,7 @@ describe('subjectsOccurOnHead (#5354)', () => {
     const lookups = seen.filter((call) => call !== listing);
     assert.equal(lookups.some((call) => 'maxBuffer' in call.opts), false, 'the id lookups keep the default cap');
     assert.ok(listing.args.includes(`--since-as-filter=@${T}`), 'the listing starts at the oldest id');
-    assert.equal(listing.opts.maxBuffer, Infinity, 'the date window is the bound, not a byte cap');
+    assert.equal(listing.opts.maxBuffer, 64 * 1024 * 1024, 'a git without --since-as-filter lists the whole history: the byte cap bounds it');
   });
 
   test('[boundary] a twin subject dated limit-1 is not a rewrite; limit and limit+1 are (git 2.37 and git 2.36 alike)', { skip: SKIP_HOST_GIT_BEFORE_2_37 }, () => {
@@ -2156,6 +2156,7 @@ describe('extractTaskCommitRefs — TDD task shapes (#6215)', () => {
 });
 
 describe('resolveEvaluationScope — TDD rows and unparsed SUMMARYs (#6215)', () => {
+  // A file name with a newline cannot exist on Windows (the write below is ENOENT there), so the case is POSIX-only.
   test('[security] a SUMMARY file name carrying control characters is reported with them replaced, so the printed field stays one line per name', { skip: process.platform === 'win32' && 'a file name with a newline cannot exist on Windows' }, () => {
     const repo = makeRepo();
     const a = commit(repo, 'src/a.js', 'feat(03-01): a');

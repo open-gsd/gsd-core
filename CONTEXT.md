@@ -90,6 +90,12 @@ Module owning what a gate found when it looked (ADR-5057 §4 third bullet, epic 
 `SEAM.gate-evidence.owns=Evidence<T> / readTextEvidence / readDirEvidence / verdictFromEvidence (src/gate-evidence.cts) is the single owner of found-versus-none-versus-unreadable for a gate read (ADR-5057 §4, #5170)`
 `SEAM.gate-evidence.enforced-by=test:tests/gate-evidence.test.cjs`
 
+### Gate TDD Review Seal Module
+Module owning the seal of the `tdd-review-checkpoint` gate (#5354). The **seal** is `TDD-REVIEW-SEAL.json` in the phase directory: per plan, the RED and GREEN hashes that `tdd.review-checkpoint --record` stored before a squash merge, and that `ship` commits. `readSeal` / `writeSeal` (`src/gate-tdd-review-seal.cts`) read it through bounded evidence (a symlink, a non-regular file or one over `REPO_TEXT_MAX_BYTES` is `unreadable`) and write it through a temp file and a rename. **NotEvaluable** is the gate outcome (advisory, never pass) for a plan that cannot be judged: a sealed plan in a shallow clone, or an unsealed plan whose SUMMARY task commits are all unreachable.
+
+`SEAM.gate-tdd-review-seal.owns=readSeal / writeSeal / summaryCommitsAllUnreachable (src/gate-tdd-review-seal.cts) is the single owner of the TDD review seal file and the SUMMARY squash heuristic (#5354)`
+`SEAM.gate-tdd-review-seal.enforced-by=test:tests/gate-tdd-review-checkpoint-hardening.test.cjs`
+
 ### Gate Exit Module
 Module owning the exit status a gate verdict projects to (ADR-5057 §4 fourth bullet, epic #5056, #5170). `gateExitOutcome(verdict, mode)` (`src/gate-exit.cts`) is a total function onto registered outcome names: `pass`, `skip` and `advisory` are `PASS`; `block` is `PASS` in `payload` mode and `FAIL` in `status` mode; `unreadable` is `UNAVAILABLE` (69) in both modes, so "could not look" never exits 0. `payload` is the `check <verb>` dispatch contract (the verdict is delivered on stdout and read from `.block`; a non-zero status means the command could not run, routed by `onError`); `status` is for verbs whose shell callers branch on the status (`phase uat-passed`, `verify artifacts`: exit 1 is a negative verdict and the JSON on stdout is still authoritative). `declareGateExit(verdict, mode)` declares the outcome through `declareOutcome` in `src/cli-exit.cts` and runs AFTER `output()`, which rewrites the pending-outcome cell on every call; a gate module never imports it, the router or verb adapter calls it. `PASS` is not declared, so a payload that legitimately carries an `error` key keeps its ADR-3889 contract.
 
