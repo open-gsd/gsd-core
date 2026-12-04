@@ -12,7 +12,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
-| [Config keys](#config-keys) | 129 | 129 | 129 | 0 | 0 |
+| [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 30 | 30 | 30 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
@@ -261,6 +261,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `hooks.secret_read_exempt` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `hooks.workflow_guard` | [CONFIGURATION.md#hook-settings](../CONFIGURATION.md#hook-settings) (table) | Reference | 3/3 | — |
 | `jina` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
+| `keenable_search` | [CONFIGURATION.md#core-settings](../CONFIGURATION.md#core-settings) (table) | Reference | 3/3 | — |
 | `learnings.max_inject` | [CONFIGURATION.md#feature-flags](../CONFIGURATION.md#feature-flags) (table) | Reference | 3/3 | — |
 | `manager.flags.discuss` | [CONFIGURATION.md#manager-passthrough-flags](../CONFIGURATION.md#manager-passthrough-flags) (table) | Reference | 3/3 | — |
 | `manager.flags.execute` | [CONFIGURATION.md#manager-passthrough-flags](../CONFIGURATION.md#manager-passthrough-flags) (table) | Reference | 3/3 | — |
