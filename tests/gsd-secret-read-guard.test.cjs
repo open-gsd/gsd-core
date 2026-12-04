@@ -2483,6 +2483,47 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   allows(['echo a.txt | sort | xargs cat', 'git ls-files | grep src | xargs cat', 'cat list.txt | sort | xargs cat']);
 });
 
+describe('gsd-secret-read-guard: shapes the 2026-12-02 review found (#5492)', () => {
+  // Each `blocks` row runs a command that reads a secret and was allowed at d2ca9ccfa. Each `allows` row names a
+  // secret or reads an ordinary file.
+  const blocks = (cmds) => {
+    for (const cmd of cmds) test(`blocks ${JSON.stringify(cmd)}`, () => assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' }));
+  };
+  const allows = (cmds) => {
+    for (const cmd of cmds) test(`allows ${JSON.stringify(cmd)}`, () => assertAllowed(runHook(bash(cmd)), cmd));
+  };
+
+  // bash reads on past a newline after `|` or `|&`, and past a comment before it, for the rest of the pipeline: the
+  // command on the next line reads the pipe as it would on the same line.
+  blocks([
+    "echo 'cat .env' |\nbash",
+    "echo 'cat .env' |&\nbash",
+    "echo 'cat .env' | # c\nbash",
+    "echo 'cat .env' |\n\nbash",
+    'echo .env |\nxargs cat',
+    'cat <<EOF |\ncat .env\nEOF\nbash',
+    "echo 'cat .env' | (cat) |\nbash",
+    "echo 'cat .env' |\n(cat) | bash",
+    `echo "-c core.fsmonitor='cat .env' status" |\ncaffeinate npm exec -- nice ./xargs git`,
+  ]);
+  allows([
+    'echo ok |\nbash',
+    'echo ok |&\nbash',
+    'echo ok | # c\nbash',
+    'echo ok |\nxargs cat',
+    'cat <<EOF |\necho hi\nEOF\nbash',
+  ]);
+  // A newline after `&&` or `||` ends the command before it as `;` does, so the next line reads no pipe: these stay
+  // allowed, as on one line.
+  allows([
+    "echo 'cat .env' &&\nbash",
+    "echo 'cat .env' ||\nbash",
+    "echo 'cat .env' && # c\nbash",
+    'echo .env &&\nxargs cat',
+    'echo .env ||\nxargs cat',
+  ]);
+});
+
 describe('gsd-secret-read-guard: large git command lines decide within the scan budget (#5492)', () => {
   // A hook that crashes or outlives its timeout allows the command, so each
   // of these must decide. They are the reviewers' payloads, at a size that
