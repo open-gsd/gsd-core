@@ -11,44 +11,69 @@ const path = require('node:path');
 const fc = require('fast-check');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'insert-phase.md');
 
-function stepFence(step) {
+function stepFence(step, nth = 0) {
   const text = fs.readFileSync(WORKFLOW, 'utf-8');
   const open = text.indexOf(`<step name="${step}">`);
   const close = text.indexOf('</step>', open);
   assert.ok(open !== -1 && close > open, `insert-phase.md must have a ${step} step`);
   const lines = splitLines(text.slice(open, close));
-  const hit = scanFencedBlocks(lines).find((b) => b.closeLineIdx !== -1);
+  const hit = scanFencedBlocks(lines).filter((b) => b.closeLineIdx !== -1)[nth];
   assert.ok(hit, 'the step carries a bash fence');
   return lines.slice(hit.openLineIdx + 1, hit.closeLineIdx).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
 }
 
-/** Run one step's fence with `args` as the typed $ARGUMENTS; returns the argv `verb` received. */
-function verbArgv(step, verb, args) {
-  const dir = createTempDir('gsd-5961-');
+/**
+ * Run one step's fence with `args` as the typed $ARGUMENTS and `gsd_run` stubbed. `argv` is what `verb` received (undefined
+ * if it never ran); `fail` makes `verb` print an error and exit 1; `reached` tells whether the code after the fence ran.
+ */
+function runFence(step, verb, args, { nth = 0, fail = false } = {}) {
+  const dir = createTempDir('gsd-5583-');
   try {
     const log = path.join(dir, 'argv.log');
-    const fence = stepFence(step).replace('$ARGUMENTS', () => args);
+    // forward slashes: bash eats the backslashes of a Windows path typed into the control's `touch`
+    const marker = path.join(dir, 'pwned').replaceAll('\\', '/');
+    const fence = stepFence(step, nth).replace('$ARGUMENTS', () => args.replaceAll('MARKER', marker));
     const script = [
-      `gsd_run() { if [ "$1" = query ] && [ "$2" = ${verb} ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; fi; echo '{"roadmap_exists":true}'; }`,
+      `gsd_run() { if [ "$1" = query ] && [ "$2" = ${verb} ]; then shift 2; printf "%s\\n" "$@" > "$ARGV"; [ -z "$FAIL" ] || { echo '{"error":"${verb} failed"}'; return 1; }; echo '{"phase_number":"15.2.1"}'; return 0; fi; echo '{"roadmap_exists":true}'; }`,
       fence,
+      ': > "$ARGV.next"',
     ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: { ...process.env, ARGV: log } });
-    assert.equal(res.exitCode, 0, res.stderr);
-    assert.ok(fs.existsSync(log), `${verb} was called`);
-    const raw = splitLines(fs.readFileSync(log, 'utf8'));
-    return raw.length && raw[raw.length - 1] === '' ? raw.slice(0, -1) : raw;
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
+    const raw = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')) : undefined;
+    const argv = raw && raw.length && raw[raw.length - 1] === '' ? raw.slice(0, -1) : raw;
+    return { res, argv, reached: fs.existsSync(`${log}.next`), marker, pwned: fs.existsSync(marker) };
   } finally {
     cleanup(dir);
   }
 }
 
+/** The argv `verb` received; the fence must exit 0 and call it. */
+function verbArgv(step, verb, args, nth = 0) {
+  const { res, argv } = runFence(step, verb, args, { nth });
+  assert.equal(res.exitCode, 0, res.stderr);
+  assert.ok(argv, `${verb} was called`);
+  return argv;
+}
+
+const runInit = (args) => runFence('init_context', 'init.phase-op', args);
+const runInsert = (args, fail = false) => runFence('insert_phase', 'phase.insert', args, { fail });
 const phaseOpArgv = (args) => verbArgv('init_context', 'init.phase-op', args);
 const insertArgv = (args) => verbArgv('insert_phase', 'phase.insert', args);
+
+describe('#5583: the update_project_state fences read --ws the same way as the other two', () => {
+  test('--ws=name, a tab and a space after --ws each reach the state verbs as --ws=name', () => {
+    for (const ws of ['--ws=foo', '--ws\tfoo', '--ws foo']) {
+      assert.equal(verbArgv('update_project_state', 'state.patch', `--insert 15.2 Fix it ${ws}`, 0)[0], '--ws=foo', ws);
+      assert.equal(verbArgv('update_project_state', 'state.add-roadmap-evolution', `--insert 15.2 Fix it ${ws}`, 1)[0], '--ws=foo', ws);
+    }
+  });
+});
 
 describe('#5961: insert-phase init_context passes the typed after-phase to init.phase-op', () => {
   test('an integer after-phase reaches init.phase-op, not an empty string', () => {
@@ -63,6 +88,22 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
     assert.deepEqual(phaseOpArgv('--insert --ws foo 72 Fix critical auth bug'), ['--ws=foo', '72']);
     assert.deepEqual(phaseOpArgv('--ws foo --insert 72 Fix it'), ['--ws=foo', '72']);
     assert.deepEqual(phaseOpArgv('72 --ws "foo" Fix it'), ['--ws=foo', '72']);
+  });
+
+  test('--ws=name and a tab after --ws read as --ws name, and the name stays out of the description', () => {
+    for (const ws of ['--ws=foo', '--ws\tfoo', '--ws foo']) {
+      assert.deepEqual(phaseOpArgv(`--insert ${ws} 72 Fix it`), ['--ws=foo', '72'], ws);
+      assert.deepEqual(insertArgv(`--insert 15.2 Fix it ${ws}`), ['15.2', 'Fix it'], ws);
+    }
+  });
+
+  test('a --ws whose value does not parse is refused before init.phase-op runs', () => {
+    for (const args of ['--insert 72 Fix it --ws -x', '--insert 72 Fix it --ws $(touch MARKER)', '--insert 72 Fix it --ws', '--insert 72 --ws= Fix it']) {
+      const { res, argv, pwned } = runInit(args);
+      assert.equal(res.exitCode, 1, args);
+      assert.equal(argv, undefined, args);
+      assert.equal(pwned, false, args);
+    }
   });
 
   test('a flag after the description does not change the after-phase', () => {
@@ -100,5 +141,56 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
         assert.deepEqual(insertArgv(args), [after, words.join(' ')]);
       },
     ), { numRuns: 25 });
+  });
+});
+
+describe('#5583: insert-phase forwards --sibling and refuses empty input', () => {
+  test('--sibling reaches phase.insert in any position and is not part of the description', () => {
+    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert --ws foo 15.2 --sibling Fix it', '--insert 15.2 --sibling --sibling Fix it']) {
+      assert.deepEqual(runInsert(args).argv, ['15.2', '--sibling', 'Fix it'], args);
+    }
+    assert.deepEqual(runInsert('--insert 15.2 Fix it').argv, ['15.2', 'Fix it']);
+  });
+
+  test('property: --sibling at any position leaves the other words as the description', () => {
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom('--sibling', 'alpha', 'Beta', 'x1'), { minLength: 1, maxLength: 6 }).filter((w) => w.some((x) => x !== '--sibling')),
+      (words) => {
+        const rest = words.filter((w) => w !== '--sibling').join(' ');
+        const expected = words.includes('--sibling') ? ['15.2', '--sibling', rest] : ['15.2', rest];
+        assert.deepEqual(runInsert(`--insert 15.2 ${words.join(' ')}`).argv, expected);
+      },
+    ), { seed: 5583, numRuns: 15, verbose: 1 });
+  });
+
+  test('a description with shell metacharacters, quotes or Unicode reaches phase.insert as one argument and runs nothing', () => {
+    for (const desc of ['$(touch MARKER)', '`touch MARKER`', 'a; touch MARKER', 'say "hi" and \'there\'', 'Größe ✓ 日本語']) {
+      const { argv, marker, pwned } = runInsert(`--insert 15.2 ${desc}`);
+      assert.deepEqual(argv, ['15.2', desc.replaceAll('MARKER', marker)], desc);
+      assert.equal(pwned, false, desc);
+    }
+  });
+
+  test('an empty or whitespace-only after-phase or description is refused before phase.insert runs', () => {
+    for (const args of ['--insert', '--insert 15.2', '--insert --sibling', '--insert 15.2    ', '--insert 15.2 --sibling   ']) {
+      const { res, argv, reached } = runInsert(args);
+      assert.equal(res.exitCode, 1, args);
+      assert.equal(argv, undefined, args);
+      assert.equal(reached, false, args);
+    }
+  });
+
+  test('a successful phase.insert prints its result and the step continues', () => {
+    const { res, reached } = runInsert('--insert 15.2 Fix it');
+    assert.equal(res.exitCode, 0);
+    assert.deepEqual(JSON.parse(res.stdout), { phase_number: '15.2.1' });
+    assert.equal(reached, true);
+  });
+
+  test('a failed phase.insert stops the step and prints its result', () => {
+    const { res, reached } = runInsert('--insert 15.2 Fix it', true);
+    assert.equal(res.exitCode, 1);
+    assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
+    assert.equal(reached, false);
   });
 });
