@@ -1,6 +1,6 @@
 'use strict';
 
-// #5583: the nest-rule lint flags a surface that lacks the rule, bounded at a 200-character gap.
+// #5583: the nest-rule static check flags a surface that lacks the rule, bounded at a 200-character gap.
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,9 +9,9 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 // Loaded inside each test so a tree without the lint fails an assertion, not the file load.
-const LINT = path.join(__dirname, '..', 'scripts', 'lint-insert-nest-rule.cjs');
+const LINT = path.join(__dirname, '..', 'scripts', 'static-checks', 'insert-nest-rule.cjs');
 const lint = () => {
-  assert.ok(fs.existsSync(LINT), 'scripts/lint-insert-nest-rule.cjs exists');
+  assert.ok(fs.existsSync(LINT), 'scripts/static-checks/insert-nest-rule.cjs exists');
   return require(LINT);
 };
 
@@ -24,6 +24,7 @@ test('a surface without the rule, and a missing surface, are flagged', (t) => {
   fs.writeFileSync(path.join(dir, good), '| --insert | Insert decimal phase (e.g., 72.1) after specified phase; after a decimal phase it nests by default (15.2 -> 15.2.1), `--sibling` joins the parent level (15.3); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`) | insert-phase |\n');
   fs.writeFileSync(path.join(dir, bad), '| --insert | Insert decimal phase (e.g., 72.1) after specified phase | insert-phase |\n');
   assert.deepEqual(lint().scan(dir, [good, bad, gone]), [bad, gone]);
+  assert.deepEqual(lint().run({ root: dir }).map((f) => f.file), lint().SURFACES.filter((rel) => rel !== good));
 });
 
 test('each 200-character gap allows 199 and 200 and refuses 201', () => {
