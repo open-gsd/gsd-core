@@ -145,7 +145,7 @@ function measureInChild(hookPath, cmd, cap) {
   let verdict = null;
   let capped = false;
   try {
-    verdict = hook.scanBashCommand(cmd, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
+    verdict = hook.scanBashCommand(cmd, big, big, big) || hook.scanDebuggerSpawn(cmd) || hook.scanBashByGrammar(cmd);
   } catch (e) {
     if (e !== CAP) throw e;
     capped = true;
@@ -4099,15 +4099,16 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // command in a child process (countInChild) and bounds what that leaves:
   // - A copy is made by an array builtin, so the first row bounds the array
   //   elements the builtins return or walk at 256 a character. The fixed hook
-  //   uses about 36; the copy put back through slice, concat, spread, Array.from,
-  //   flat, toSpliced or structuredClone reaches the bound.
+  //   uses about 36 (about 89 with #5492's scans); the copy put back through slice,
+  //   concat, spread, Array.from, flat, toSpliced or structuredClone reaches the bound.
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
-  //   word. The second row bounds the bytes allocated at 4,096 a character: about
-  //   1,300 with the fix on Node 22 and 24 alike, and about 43,800 with the
-  //   flattening put back. Neither bound is a time. Both rows also hold the
-  //   verdict at the size cap, in process: a throw on either path, which the
-  //   hook would turn into an allow, still fails them.
+  //   word. The second row bounds the bytes allocated at 8,192 a character: about
+  //   1,300 with the fix on Node 22 and 24 alike, about 4,400 on Node 24 with
+  //   #5492's per-segment scan state (the same at half the size), and about
+  //   43,800 with the flattening put back. Neither bound is a time. Both rows
+  //   also hold the verdict at the size cap, in process: a throw on either path,
+  //   which the hook would turn into an allow, still fails them.
   const waitingCommand = () => {
     // 38,000 heredocs waiting for a body, then 72,000 probes, just under the
     // command-size cap.
@@ -4135,7 +4136,7 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
     assert.ok(cmd.length <= MAX_COMMAND_LENGTH, `${cmd.length} characters`);
     assert.deepEqual(checkBashCommand(cmd), { code: 'command-too-complex', text: '' });
     const counted = countInChild(globCommand, 256 * cmd.length);
-    assert.ok(counted.allocated <= 4096 * cmd.length, `${counted.allocated} bytes allocated for ${cmd.length} characters`);
+    assert.ok(counted.allocated <= 8192 * cmd.length, `${counted.allocated} bytes allocated for ${cmd.length} characters`);
     assert.deepEqual(counted.verdict, { code: 'secret-read', text: '.env' });
   });
 
