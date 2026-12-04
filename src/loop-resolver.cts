@@ -44,7 +44,7 @@ const { output: coreOutput, error: coreError } = ioMod;
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, contextForRoot, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-locator.cjs is an `export =` module, which only `import x = require` can name
 import phaseLocator = require('./phase-locator.cjs');
@@ -556,13 +556,14 @@ interface ResolvedActiveHooks {
  * in-project phase>` is rejected as incoherent.
  */
 function resolvePhaseContext(
-  cwd: string,
+  ctx: ProjectContext,
   phaseArg: string | undefined,
   phaseDirArg: string | undefined,
   projectCode: unknown,
   phaseNaming: unknown,
   configFault: string | undefined,
 ): { context: PhaseContext | undefined; warnings: string[]; drop?: PhaseDrop; echoed: string[]; more?: number } {
+  const cwd = ctx.projectRoot;
   let phaseContext: PhaseContext | undefined;
   let drop: PhaseDrop | undefined;
   let more: number | undefined;
@@ -599,7 +600,7 @@ function resolvePhaseContext(
     let phaseResult: Lookup = null;
     let lookupFault: string | undefined;
     try {
-      phaseResult = guardedFindPhase(contextForRoot(cwd), phaseArg, projectCode, phaseNaming) as Lookup;
+      phaseResult = guardedFindPhase(ctx, phaseArg, projectCode, phaseNaming) as Lookup;
     } catch (err) {
       // planningDir throws on a hostile GSD_WORKSTREAM; the docblock promises never a hard error.
       lookupFault = err instanceof Error ? err.message : String(err);
@@ -634,7 +635,7 @@ function resolvePhaseContext(
       const resolvedDir = path.resolve(cwd, phaseResult.directory);
       let escapes = false;
       try {
-        const { planningRoot } = resolveProjectContext(cwd);
+        const { planningRoot } = ctx;
         const realPhases = fs.realpathSync.native(path.join(planningDir(cwd), 'phases'));
         const realDir = fs.realpathSync.native(resolvedDir);
         escapes = !isContainedIn(realPhases, planningRoot) || path.dirname(realDir) !== realPhases;
@@ -759,7 +760,7 @@ function resolveActiveHooksForPoint(
   const resolved: ResolveLoopHooksResult = resolveLoopHooks({ point, registry, config, cwd, capabilityStatesById });
 
   const { context: phaseContext, warnings: phaseWarnings, drop: phaseDrop, echoed: phaseEchoed, more: phaseMore } = resolvePhaseContext(
-    cwd,
+    ctx,
     typeof options['phase'] === 'string' ? options['phase'] : undefined,
     typeof options['phaseDir'] === 'string' ? options['phaseDir'] : undefined,
     config['project_code'],
