@@ -137,9 +137,11 @@ const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 
 const COMMANDS_GSD = path.join(ROOT, 'commands', 'gsd');
 
-// The 7 descriptor-driven agent runtimes (cline deferred per code comment:
-// rules-only local branch + local/global complication).
+// The descriptor-driven agent runtimes (cline deferred per code comment:
+// rules-only local branch + local/global complication). claude joined for
+// #6887: its surface path staged the `*.compact.md` variants install skips.
 const DESCRIPTOR_RUNTIMES = [
+  'claude',
   'cursor',
   'windsurf',
   'augment',
