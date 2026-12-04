@@ -809,9 +809,9 @@ These PLAN.md files are the canonical output of this agent. The orchestrator rea
 
 **CRITICAL — File naming convention (enforced):**
 
-Use init's `{padded_phase}` and plan `{NN}` in `{plan_path}` per the reference. Sequential: `{padded_phase}-{NN}-PLAN.md`.
+Use the resolved `{padded_phase}` artifact stem from init and plan sequence `{NN}` for `{plan_path}` using the reference grammar. For sequential, use `{padded_phase}-{NN}-PLAN.md`.
 
-- `{padded_phase}` = init's artifact stem in the configured convention (sequential: `01`, `02`, `03`, `02.1`).
+- `{padded_phase}` = resolved artifact stem received from init (sequential examples: `01`, `02`, `03`, `02.1`); preserve its configured convention.
 - `{NN}` = zero-padded sequential plan number within the phase (e.g. `01`, `02`, `03`)
 
 **Correct examples:**
