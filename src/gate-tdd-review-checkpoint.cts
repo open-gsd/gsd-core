@@ -28,12 +28,12 @@
 import path from 'node:path';
 import { parseNamedArgs } from './command-arg-projection.cjs';
 import { specFor } from './cli-surface.cjs';
-import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
+import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
-import { resolvePhaseDir } from './gate-phase-context.cjs';
+import { resolvePhaseDir, resolveContainedPath } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceFromError, evidenceNone } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, isFullSha } from './gate-evaluation-scope.cjs';
-import { SEAL_FILE, readSeal, writeSeal, summaryCommitsAllUnreachable, commitIsGone, commitReachability, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
+import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, isFullSha, peeledObject } from './gate-evaluation-scope.cjs';
+import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, summaryCommitsAllUnreachable, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module (#5354)
 import frontmatterMod = require('./frontmatter.cjs');
 const { frontmatterKeyHasValue, extractFrontmatter, rawFrontmatterMapping } = frontmatterMod;
@@ -193,7 +193,10 @@ function unreadableReview(
   });
 }
 
-/** One TDD plan's row, plus the evidence `--record` seals when it passes (the GREEN prefers live hashes over the seal's, the RED is the seal's when the seal supplied it). */
+/** The live RED and GREEN of a plan; `--record` adds the tip, tree and plan digest. A credit the seal supplied is a whole `SealEntry`. */
+type LiveEvidence = Pick<SealEntry, 'red' | 'green'>;
+
+/** One TDD plan's row, plus the evidence `--record` seals when it passes. */
 function planRow(
   projectDir: string,
   phaseDir: string,
@@ -201,22 +204,16 @@ function planRow(
   seal: SealPlans,
   dependents: ReadonlyMap<string, string[]>,
   historyComplete: () => boolean,
-): { row: TddPlanRow; evidence?: SealEntry } {
+): { row: TddPlanRow; evidence?: LiveEvidence | SealEntry } {
   const planId = path.basename(planPath, '-PLAN.md');
   const commits = planCommits(projectDir, planId);
   const reds = shasOfKind(commits, 'test');
-  // #5354: the seal stands in once the plan was squashed away. The test: its RED (else its GREEN) is no longer
-  // reachable from HEAD (an absent object counts only in a complete history). A live `test(<plan>):`
-  // commit proves nothing, since a squash may carry that title or be followed by one. A seal whose RED is still reachable
-  // was not squashed, so it credits nothing. It credits each kind no live commit credits; the evidence keeps a live GREEN, and the seal's
-  // RED when the seal supplied the credit.
+  // #5354: the seal stands in once the plan was squashed away (`sealCredit`: its commits exist, are in order and match the tip, the
+  // tree and the plan file, and RED is off HEAD). A live `test(<plan>):` commit proves nothing, since a squash may carry that title or
+  // be followed by one. A seal that does not check out credits nothing. It credits RED and GREEN together.
   const entry = Object.hasOwn(seal, planId) ? seal[planId] : undefined;
-  const probe = isFullSha(entry?.red) ? entry.red : entry?.green;
-  const squashed = isFullSha(probe) && commitIsGone(commitReachability(projectDir, probe, 'HEAD'), historyComplete);
-  const sealed = squashed && entry !== undefined && entry.red !== entry.green ? entry : {};
-  const sealedRed = isFullSha(sealed.red);
-  const sealedGreen = isFullSha(sealed.green);
-  const red = reds.length > 0 || sealedRed;
+  const sealed = sealCredit(projectDir, planPath, entry, historyComplete);
+  const red = reds.length > 0 || sealed !== undefined;
   const refactor = commits.some((c) => c.kind === 'refactor');
 
   // #5275: with a RED present, a GREEN counts only when it descends from a RED. Without one there is
@@ -235,8 +232,8 @@ function planRow(
     ? []
     : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(projectDir, id)) }));
   const greenFrom = dependentGreens.filter((d) => inOrder(d.greens)).map((d) => d.id);
-  const green = ownOk || greenFrom.length > 0 || sealedGreen;
-  const anyGreenCommit = ownGreens.length > 0 || dependentGreens.some((d) => d.greens.length > 0) || sealedGreen;
+  const green = ownOk || greenFrom.length > 0 || sealed !== undefined;
+  const anyGreenCommit = ownGreens.length > 0 || dependentGreens.some((d) => d.greens.length > 0) || sealed !== undefined;
 
   const missing: string[] = [];
   if (!red) missing.push('RED');
@@ -256,9 +253,8 @@ function planRow(
       : { status: 'FAIL', missing, ...(missing.length === 0 ? { reason: TDD_ROW_REASON.GREEN_BEFORE_RED } : {}) };
   // A credit the seal supplied is written back as the seal has it: a live `test(<plan>):` commit left by the squash is
   // reachable, and sealing it would make the next run read the plan as not squashed and drop the seal's GREEN.
-  const redSha = sealedRed ? sealed.red : reds[0];
-  const greenSha = (ownOk ? ownGreens[0] : dependentGreens.find((d) => inOrder(d.greens))?.greens[0]) ?? sealed.green;
-  const sealEvidence = isFullSha(redSha) && isFullSha(greenSha) ? { red: redSha, green: greenSha } : undefined;
+  const greenSha = ownOk ? ownGreens[0] : dependentGreens.find((d) => inOrder(d.greens))?.greens[0];
+  const sealEvidence = sealed ?? (isFullSha(reds[0]) && isFullSha(greenSha) ? { red: reds[0], green: greenSha } : undefined);
 
   // Key order (status, missing, reason, greenFrom) is part of the payload contract.
   const head = { planId, red, green, refactor };
@@ -394,7 +390,18 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
   for (const planPath of tddPlanFiles) {
     const { row, evidence: sealEvidence } = planRow(projectDir, phaseDir, planPath, seal, dependents, historyComplete);
     rows.push(row.status === 'FAIL' && acceptedDeviations.has(row.planId) ? { ...row, deviationAccepted: true as const } : row);
-    if (sealEvidence) evidence[row.planId] = sealEvidence;
+    if (!sealEvidence || !parsed.data.record) continue;
+    if ('tip' in sealEvidence) {
+      evidence[row.planId] = sealEvidence;
+      continue;
+    }
+    const tip = peeledObject(projectDir, 'HEAD', 'commit');
+    const tree = tip === null ? null : peeledObject(projectDir, tip, 'tree');
+    const plan = planDigest(planPath);
+    if (tip === null || tree === null || plan === null) {
+      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it` }]);
+    }
+    evidence[row.planId] = { ...sealEvidence, tip, tree, plan };
   }
 
   const violations = rows.filter((r) => r.status === 'FAIL' && !r.deviationAccepted).length;
@@ -443,8 +450,13 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
 
   // #5354: --record seals every passing plan's evidence so it survives a squash merge.
   if (phaseDir && Object.keys(evidence).length > 0 && parsed.data.record) {
+    // The write is the gate's only one: the phase directory must realpath inside the project (or its own `.planning`) first, so a symlinked phase directory cannot redirect it.
+    const contained = resolveContainedPath(phaseDir, projectDir);
+    if (isGateUsageFailure(contained)) {
+      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: contained.failure.message }], { rows, violations, table });
+    }
     try {
-      writeSeal(phaseDir, evidence);
+      writeSeal(contained, evidence);
     } catch (err) {
       const e = evidenceFromError(err, SEAL_FILE);
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: e.kind === 'unreadable' ? e.reason : String(err) }], { rows, violations, table });

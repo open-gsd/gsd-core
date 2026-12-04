@@ -69,14 +69,15 @@ describe('planning.sub_repos workspaces', () => {
     assert.equal(commitIsGone(commitReachability(root, old, 'HEAD'), () => commitHistoryComplete(root)), false);
   });
 
-  test('the seal case: a root that is no repo, with complete sub-repos, reads a vanished commit as gone', (t) => {
+  test('a root that is no repo, with complete sub-repos: a commit no repo has ever seen is missing and not gone', (t) => {
     const root = track(t, createTempDir('gate-5354-norepo-'));
     configure(root, ['app']);
     fs.mkdirSync(path.join(root, 'app'));
     git(path.join(root, 'app'), 'init', '-q');
     git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '-m', 'first');
     assert.equal(commitHistoryComplete(root), true);
-    assert.equal(commitIsGone(commitReachability(root, 'f'.repeat(40), 'HEAD'), () => commitHistoryComplete(root)), true);
+    assert.equal(commitReachability(root, 'f'.repeat(40), 'HEAD'), 'missing');
+    assert.equal(commitIsGone(commitReachability(root, 'f'.repeat(40), 'HEAD'), () => commitHistoryComplete(root)), false);
   });
 
   test('a commit only a sub-repo holds is not missing', (t) => {
@@ -95,7 +96,7 @@ describe('commitIsGone', () => {
     assert.equal(commitIsGone('reachable', () => true), false);
     assert.equal(commitIsGone('unreachable', () => true), true);
     assert.equal(commitIsGone('unreachable', () => false), false);
-    assert.equal(commitIsGone('missing', () => true), true);
+    assert.equal(commitIsGone('missing', () => true), false);
     assert.equal(commitIsGone('missing', () => false), false);
     assert.equal(commitIsGone(null, () => true), false);
   });
