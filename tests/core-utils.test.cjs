@@ -1636,9 +1636,13 @@ describe('state.json publish paths (#5505)', () => {
     const cwd = fresh(t);
     mkdirs(cwd, '.planning/proj', '.planning/intel');
     fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');
-    for (const stateJson of ['.planning/state.json', '.planning/workstreams/w/state.json', '.planning/proj/state.json', '.planning/intel/state.json']) {
-      const rule = stateJson.replace(/state\.json$/, '.gitignore');
-      assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), rule), coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), stateJson), rule);
+    for (const [rule, expected] of [
+      ['.planning/.gitignore', true],
+      ['.planning/workstreams/w/.gitignore', true],
+      ['.planning/proj/.gitignore', true],
+      ['.planning/intel/.gitignore', false],
+    ]) {
+      assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), rule), expected, rule);
     }
     assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), '.planning/state.json'), false, 'the state.json itself is not a rule file');
   });
