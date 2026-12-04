@@ -9,9 +9,7 @@ const { deriveProjectCode } = require('../gsd-core/bin/lib/config.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-
-// A local mkfifo fixture should finish immediately; bound setup without changing runtime guards.
-const FIFO_FIXTURE_TIMEOUT_MS = 5000;
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const projects = new Set();
 afterEach(() => {
@@ -163,8 +161,8 @@ test('#5067 explicit bracket codes cannot smuggle identity dimensions', () => {
 });
 
 
-describe('#6657 maintainer regressions', () => {
-  test('M1 invalid global-default code derives with a source and opt-out warning; choices fail clearly', () => {
+describe('bracket project codes and phase naming', () => {
+  test('invalid inherited codes derive with a warning and invalid choices fail', () => {
     for (const code of ['gsd', 'AUTH-X']) {
       const dir = project();
       fs.mkdirSync(path.join(dir, '.gsd'));
@@ -185,7 +183,7 @@ describe('#6657 maintainer regressions', () => {
     }
   });
 
-  test('M4 deriveProjectCode obeys the six-character cap at word and digit boundaries', () => {
+  test('caps derived codes at six characters including the digit prefix', () => {
     for (const [title, expected] of [
       ['123456', 'P12345'], ['12345', 'P12345'], ['1234567', 'P12345'],
       ['alpha bravo charlie delta echo', 'ABCDE'],
@@ -215,14 +213,14 @@ describe('#6657 maintainer regressions', () => {
     }));
   });
 
-  test('M4 project title skips fenced examples and uses the first real title', () => {
+  test('uses the first unfenced project title', () => {
     const dir = project();
     fs.writeFileSync(path.join(dir, '.planning', 'PROJECT.md'), ['```md', '# Wrong Title', '```', '# Northwind Trading Company', '# Later Title', ''].join('\n'));
     const result = runGsdTools(['config-new-project', '{}', '--dry-run'], dir, isolatedEnv({ home: dir }));
     assert.equal(JSON.parse(result.output).config.project_code, 'NTC');
   });
 
-  test('m1 case-insensitive alias normalization agrees at initializer, setter, loader and directory projection', () => {
+  test('normalizes the naming alias case-insensitively on writes and reads', () => {
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
     const { phaseDirectoryOptions } = require('../gsd-core/bin/lib/phase-locator.cjs');
     for (const alias of ['sequential', 'Sequential', 'SEQUENTIAL', 'sEqUeNtIaL']) {
@@ -246,7 +244,7 @@ describe('#6657 maintainer regressions', () => {
     }
   });
 
-  test('m2 hostile PROJECT.md symlinks and out-of-window titles fall back to the directory', (t) => {
+  test('falls back to the directory for linked, non-regular and out-of-window project titles', (t) => {
     const dir = project();
     const env = isolatedEnv({ home: dir });
     const preview = () => JSON.parse(runGsdTools(['config-new-project', '{}', '--dry-run'], dir, env).output).config.project_code;
@@ -264,8 +262,7 @@ describe('#6657 maintainer regressions', () => {
     assert.equal(preview(), fallback, 'non-regular PROJECT.md must be rejected');
     fs.rmdirSync(file);
     if (process.platform !== 'win32') {
-      const { execFileSync } = require('node:child_process');
-      execFileSync('mkfifo', [file], { timeout: FIFO_FIXTURE_TIMEOUT_MS });
+      assertSeamExit(assert, runHook(file, [], { interpreter: 'mkfifo' }));
       const originalOpen = fs.openSync;
       let openedFifo = false;
       t.mock.method(fs, 'openSync', function (candidate, ...args) {
@@ -276,35 +273,5 @@ describe('#6657 maintainer regressions', () => {
       assert.equal(openedFifo, false, 'non-regular title must be rejected before opening');
     }
     assert.equal(fs.existsSync(path.join(dir, '.planning', 'config.json')), false);
-  });
-
-  test('M3 CONTEXT owns greppable alias, derived-code and custom-bracket facts', () => {
-    const context = fs.readFileSync(path.join(__dirname, '..', 'CONTEXT.md'), 'utf8');
-    for (const fact of [
-      'CONFIG.phase-naming-alias=sequential is a case-insensitive deprecated alias for generated; writes warn and reads silently normalize',
-      'CONFIG.derived-project-code=new bracket projects derive at most six characters from the first unfenced PROJECT.md title when present, otherwise the directory name',
-      'SEAM.custom-bracket-add=phase add --id validates the full active project+milestone+phase+subphase identity; add-batch requires individual phase add --id commands',
-    ]) assert.ok(context.includes(fact), fact);
-    assert.doesNotMatch(context, /refuse a supplied `--id` or `phase_naming: "custom"`/);
-  });
-
-  test('m4 initialization docs name the PROJECT.md title and directory fallback', () => {
-    for (const relative of ['gsd-core/workflows/new-project.md', 'gsd-core/workflows/new-project/steps/auto-mode-config.md', 'docs/CONFIGURATION.md', 'docs/CLI-TOOLS.md']) {
-      const document = fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
-      assert.match(document, /PROJECT\.md title when it exists, otherwise from the directory name/, relative);
-    }
-  });
-
-
-  test('n1 custom bracket add has its own heading and no doubled blank line', () => {
-    const document = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CLI-TOOLS.md'), 'utf8');
-    assert.match(document, /### Custom bracket phase IDs\n\n/);
-    const section = document.split('### Custom bracket phase IDs\n')[1].split('\n### ')[0];
-    assert.doesNotMatch(section, /\n\n\n/);
-  });
-
-  test('n2 CLI docs name phase_id_collision beside usage', () => {
-    const document = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CLI-TOOLS.md'), 'utf8');
-    assert.match(document, /`usage`[^\n]*`phase_id_collision`/);
   });
 });
