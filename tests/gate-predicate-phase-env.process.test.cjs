@@ -40,12 +40,7 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
       cleanup(phases);
       fs.renameSync(`${phases}.real`, phases);
     });
-    try {
-      fs.symlinkSync(hostile, phases, 'dir');
-    } catch {
-      t.skip('this file system refuses symlinks');
-      return;
-    }
+    fs.symlinkSync(hostile, phases, 'junction');
     const result = evaluate('test -d "${GSD_GATE_PHASE_DIR}"', path.join(phases, '01-x'));
     assert.equal(result.block, false, JSON.stringify(result));
     assert.equal(fs.existsSync(path.join(root, 'PWNED')), false);
@@ -94,6 +89,8 @@ describe('command-exit-zero placeholders reach sh as data (#5482)', () => {
   });
 
   test('an unset placeholder expands to the empty string', () => {
-    assert.equal(evaluate('test -z "${GSD_GATE_PHASE_REQ_IDS}" && test -n x', path.join(root, '.planning', 'phases')).block, false);
+    const args = ['--predicate', JSON.stringify({ kind: 'command-exit-zero', command: 'test -z "${GSD_GATE_PHASE_DIR}${GSD_GATE_PHASE_NUMBER}${GSD_GATE_PHASE_REQ_IDS}"' })];
+    const result = evaluateCheckPredicate({ ctx: resolveProjectContext(root), args });
+    assert.equal(result.block, false, JSON.stringify(result));
   });
 });
