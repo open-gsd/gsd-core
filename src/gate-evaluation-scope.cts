@@ -42,7 +42,8 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
+import type { Evidence } from './gate-evidence.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -541,55 +542,63 @@ export function commitHistoryComplete(projectDir: string): boolean {
  * Whether any repo `commitIsAncestor` walks holds commit `sha` (#5354). `false` only when every repo says
  * it does not; `null` when git could not answer for one (a timeout, no git, an unsafe argument): not a "no".
  */
-export function commitIsKnown(projectDir: string, sha: string): boolean | null {
-  if (!isSafeRefArgument(sha)) return null;
+export function commitIsKnown(projectDir: string, sha: string): Evidence<boolean> {
+  if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
   try {
     let unanswered = false;
     for (const git of commitGits(projectDir, execGitSeam)) {
       try {
-        if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) !== null) return true;
+        if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) !== null) return evidenceFound(true);
       } catch (error) {
         if (!(error instanceof ScopeUnreadable)) throw error;
         unanswered = true;
       }
     }
-    return unanswered ? null : false;
+    return unanswered ? evidenceUnreadable('git could not answer') : evidenceFound(false);
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return null;
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
     throw error;
   }
 }
 
 /**
  * The full name of the `kind` object `rev` peels to, in the first repo `commitIsKnown` walks that holds `holder` (default `rev`; a
- * sub-repos plan seals the `HEAD` of the repo that holds its GREEN commit) (#5354); `null` when no repo holds it or git could not
- * answer (a timeout, no git, an unsafe argument).
+ * sub-repos plan seals the `HEAD` of the repo that holds its GREEN commit) (#5354); `none` when no repo holds it, `unreadable` when git
+ * could not answer (a timeout, no git, an unsafe argument).
  */
-export function peeledObject(projectDir: string, rev: string, kind: 'commit' | 'tree', holder: string = rev): string | null {
-  if (!isSafeRefArgument(rev) || !isSafeRefArgument(holder)) return null;
+export function peeledObject(projectDir: string, rev: string, kind: 'commit' | 'tree', holder: string = rev): Evidence<string> {
+  if (!isSafeRefArgument(rev) || !isSafeRefArgument(holder)) return evidenceUnreadable('unsafe revision argument');
   try {
+    let unanswered = false;
     for (const git of commitGits(projectDir, execGitSeam)) {
       try {
         if (holder !== rev && gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${holder}^{commit}`]) === null) continue;
         const name = gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${rev}^{${kind}}`]);
-        if (name !== null) return name.trim();
+        if (name !== null) return evidenceFound(name.trim());
       } catch (error) {
         if (!(error instanceof ScopeUnreadable)) throw error;
+        unanswered = true;
       }
     }
-    return null;
+    return unanswered ? evidenceUnreadable('git could not answer') : evidenceNone();
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return null;
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
     throw error;
   }
 }
 
 /**
  * Whether the subject of each commit in `ids` still occurs on a commit reachable from HEAD but not from
- * `ids` (#5354): a rebase or amend rewrote them rather than a squash dropping them. `null` means git could
+ * `ids` (#5354): a rebase or amend rewrote them rather than a squash dropping them. `unreadable` means git could
  * not answer (a timeout, no git, an unsafe or unknown id): not a "no".
  */
-export function subjectsOccurOnHead(projectDir: string, ids: readonly string[], execGit?: HistoryGitRunner): boolean | null {
+export function subjectsOccurOnHead(projectDir: string, ids: readonly string[], execGit?: HistoryGitRunner): Evidence<boolean> {
+  const answer = subjectsOccurOrNull(projectDir, ids, execGit);
+  return answer === null ? evidenceUnreadable('git could not answer') : evidenceFound(answer);
+}
+
+/** `subjectsOccurOnHead` with `null` for "git could not answer", the form its per-repo helper `subjectsOccurIn` shares. */
+function subjectsOccurOrNull(projectDir: string, ids: readonly string[], execGit?: HistoryGitRunner): boolean | null {
   if (ids.length === 0 || !ids.every(isSafeRefArgument)) return null;
   const runner: HistoryGitRunner = execGit ?? execGitSeam;
   // The HEAD listing sets its own `maxBuffer` (an overflow fails the git call, so the answer is `null`); the shared `makeGit` and `GitRunner` keep their form.
@@ -636,10 +645,7 @@ const SINCE_AS_FILTER_MIN_GIT: readonly [number, number] = [2, 37];
 
 /** Whether `git --version` output names a git with `log --since-as-filter`; unparseable reads as no. */
 export function sinceAsFilterSupported(output: string): boolean {
-  const version = parseGitVersion(output);
-  if (version === null) return false;
-  return version.major > SINCE_AS_FILTER_MIN_GIT[0]
-    || (version.major === SINCE_AS_FILTER_MIN_GIT[0] && version.minor >= SINCE_AS_FILTER_MIN_GIT[1]);
+  return gitAtLeast(output, SINCE_AS_FILTER_MIN_GIT);
 }
 
 /** One record per commit: sha, committer time, subject; `%x1e` frames the record so an empty or space-edged subject survives the runner's trim. */
@@ -1037,12 +1043,16 @@ export function parseGitVersion(output: string): { major: number; minor: number 
   return match ? { major: Number(match[1]), minor: Number(match[2]) } : null;
 }
 
-/** Whether `git --version` output names a git that has `show --remerge-diff`; unparseable reads as no. */
-export function remergeDiffSupported(output: string): boolean {
+/** Whether `git --version` output names a git of at least `min` (`[major, minor]`); unparseable reads as no. */
+function gitAtLeast(output: string, min: readonly [number, number]): boolean {
   const version = parseGitVersion(output);
   if (version === null) return false;
-  return version.major > REMERGE_DIFF_MIN_GIT[0]
-    || (version.major === REMERGE_DIFF_MIN_GIT[0] && version.minor >= REMERGE_DIFF_MIN_GIT[1]);
+  return version.major > min[0] || (version.major === min[0] && version.minor >= min[1]);
+}
+
+/** Whether `git --version` output names a git that has `show --remerge-diff`; unparseable reads as no. */
+export function remergeDiffSupported(output: string): boolean {
+  return gitAtLeast(output, REMERGE_DIFF_MIN_GIT);
 }
 
 /** Per-resolve cache of the `git --version` probe, keyed by the bound git function. */

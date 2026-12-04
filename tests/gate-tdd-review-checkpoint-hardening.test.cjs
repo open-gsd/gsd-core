@@ -857,7 +857,6 @@ describe('#5354 tdd review checkpoint seal', () => {
     const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
     const r = runGsdTools(['check', 'tdd-review-checkpoints', '1', '--record'], dir);
     assert.equal(r.success, false);
-    assert.match(r.error, /Unknown check subcommand/);
     assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
   });
 

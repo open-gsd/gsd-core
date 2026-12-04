@@ -10,7 +10,7 @@
 
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { evidenceFound, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, readTextEvidence, type Evidence } from './gate-evidence.cjs';
+import { evidenceFound, evidenceNone, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, readTextEvidence, type Evidence } from './gate-evidence.cjs';
 import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
@@ -103,7 +103,8 @@ export type CommitReachability = 'reachable' | 'unreachable' | 'missing';
 export function commitReachability(projectDir: string, sha: string, of: string): CommitReachability | null {
   const ancestor = commitIsAncestor(projectDir, sha, of);
   if (ancestor !== null) return ancestor ? 'reachable' : 'unreachable';
-  return commitIsKnown(projectDir, sha) === false ? 'missing' : null;
+  const known = commitIsKnown(projectDir, sha);
+  return known.kind === 'found' && !known.value ? 'missing' : null;
 }
 
 /**
@@ -135,7 +136,8 @@ export function sealCredit(projectDir: string, planPath: string, entry: Partial<
   if (!isFullSha(red) || !isFullSha(green) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string' || red === green) return undefined;
   if (!commitIsGone(commitReachability(projectDir, red, 'HEAD'), historyComplete)) return undefined;
   const ordered = commitIsAncestor(projectDir, red, green) === true && commitIsAncestor(projectDir, green, tip) === true;
-  return ordered && peeledObject(projectDir, tip, 'tree') === tree && planDigest(planPath) === plan ? { red, green, tip, tree, plan } : undefined;
+  const peeled = ordered ? peeledObject(projectDir, tip, 'tree') : evidenceNone();
+  return peeled.kind === 'found' && peeled.value === tree && planDigest(planPath) === plan ? { red, green, tip, tree, plan } : undefined;
 }
 
 /**
@@ -166,7 +168,8 @@ export function summaryCommitsAllUnreachable(projectDir: string, phaseDir: strin
       if (!commitIsGone(commitReachability(projectDir, id, 'HEAD'), historyComplete)) return false;
     }
     // Squashed only when some subject is gone from HEAD; a failed lookup (null) leans to FAIL, like rewritten.
-    return subjectsOccurOnHead(projectDir, refs) === false;
+    const occurs = subjectsOccurOnHead(projectDir, refs);
+    return occurs.kind === 'found' && !occurs.value;
   }
   return false;
 }
