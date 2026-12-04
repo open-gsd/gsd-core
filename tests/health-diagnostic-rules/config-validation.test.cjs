@@ -969,7 +969,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     t.after(() => cleanup(cwd));
     fc.assert(
       fc.property(
-        fc.stringMatching(/^[a-z][a-z0-9_-]{0,11}$/).filter((n) => n !== 'workstreams'),
+        fc.stringMatching(/^[a-z][a-z0-9_-]{0,11}$/).filter((n) => n !== 'workstreams' && n !== 'phases'), // the two directories GSD owns are never a project
         fc.subarray([...PLANNING_PROJECT_MARKERS]),
         fc.boolean(),
         (name, markers, ws) => {
