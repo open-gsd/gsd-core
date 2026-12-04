@@ -4,7 +4,8 @@ const { test, describe, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
+const { deriveProjectCode } = require('../gsd-core/bin/lib/config.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -202,21 +203,16 @@ describe('#6657 maintainer regressions', () => {
     }
   });
 
-  test('M4 fast-check: arbitrary titles produce deterministic grammar-valid codes of at most six characters', () => {
-    const dir = project();
-    const titleFile = path.join(dir, '.planning', 'PROJECT.md');
-    const codeFor = (title) => {
-      fs.writeFileSync(titleFile, `# ${title}\n`);
-      const result = runGsdTools(['config-new-project', '{}', '--dry-run'], dir, isolatedEnv({ home: dir }));
-      assert.equal(result.success, true, result.error);
-      return JSON.parse(result.output).config.project_code;
-    };
-    fc.assert(fc.property(fc.oneof(fc.string({ maxLength: 120 }), fc.integer({ min: 100000, max: 999999999 }).map(String)), (title) => {
-      const code = codeFor(title);
-      assert.match(code, /^[A-Z][A-Z0-9_]{0,5}$/);
-      assert.equal(codeFor(title), code);
-      assert.equal(fs.existsSync(path.join(dir, '.planning', 'config.json')), false);
-    }), { seed: 6657, numRuns: 100 });
+  test('project codes use word initials or a single word prefix within six characters', () => {
+    const word = fc.string({ unit: fc.constantFrom(...'abcdefghijklmnopqrstuvwxyz'), minLength: 1, maxLength: 12 });
+    const wordList = fc.array(word, { minLength: 2, maxLength: 9 });
+    fc.assert(fc.property(word, wordList, fc.integer({ min: 0, max: 9 }), (single, words, digit) => {
+      const initials = words.map(([first]) => first.toUpperCase()).join('');
+      assert.equal(deriveProjectCode(words.join(' ')), initials.slice(0, 6));
+      assert.equal(deriveProjectCode(single), single.slice(0, 6).toUpperCase());
+      assert.equal(deriveProjectCode(`${digit}${single}`), `P${digit}${single.slice(0, 4).toUpperCase()}`);
+      assert.equal(deriveProjectCode(`${digit} ${words.join(' ')}`), `P${digit}${initials.slice(0, 4)}`);
+    }));
   });
 
   test('M4 project title skips fenced examples and uses the first real title', () => {

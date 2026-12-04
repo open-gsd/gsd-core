@@ -1871,6 +1871,7 @@ export = {
   encodeConfigValue,
   cmdConfigSetModelProfile,
   cmdConfigNewProject,
+  deriveProjectCode,
   cmdConfigPath,
   cmdMigrateConfig,
   // Exported for programmatic use by capability-writer and tests
