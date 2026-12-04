@@ -29,6 +29,7 @@ const path = require('node:path');
 
 const { createTempProject, cleanup, captureConsole } = require('./helpers.cjs');
 const { getMilestonePhaseFilter } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
       '**Goal:** build the thing',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('01-setup'), true, 'old-style dir must match Phase 1');
     assert.strictEqual(filter('02-build'), true, 'old-style dir must match Phase 2');
     assert.strictEqual(filter('03-deploy'), false, 'unlisted phase must not match');
@@ -93,7 +94,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
     ].join('\n'));
 
     const { stderr } = captureConsole(() => {
-      getMilestonePhaseFilter(tmpDir);
+      getMilestonePhaseFilter(stubProjectContext(tmpDir));
     });
 
     assert.strictEqual(
@@ -117,7 +118,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
     ].join('\n'));
 
     const { stderr } = captureConsole(() => {
-      getMilestonePhaseFilter(tmpDir, null, 'milestone-prefixed');
+      getMilestonePhaseFilter(stubProjectContext(tmpDir), null, 'milestone-prefixed');
     });
 
     // Warning must fire but must not throw — non-fatal.
@@ -143,7 +144,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
     // Trigger a load — must not silently migrate the file. The deprecation
     // warning is covered by the previous test, so keep this fixture quiet.
     captureConsole(() => {
-      getMilestonePhaseFilter(tmpDir);
+      getMilestonePhaseFilter(stubProjectContext(tmpDir));
     });
 
     const after = fs.readFileSync(roadmapPath, 'utf-8');
@@ -160,7 +161,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
       '**Goal:** setup',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('02-setup'), true, '"02-setup" must match "Phase 2:"');
     assert.strictEqual(filter('2-setup'), true, '"2-setup" must also match "Phase 2:"');
     assert.strictEqual(filter('03-other'), false, 'unlisted dir must not match');
@@ -177,7 +178,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
     ].join('\n'));
     writeConfig(tmpDir, { project_code: 'GSD' });
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(
       filter('GSD-02-01-setup'),
       true,
@@ -203,7 +204,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
     const bracketedRoadmap = ['## Roadmap v1.0: Current', '', bracketed, '**Goal:** g'].join('\n');
 
     writeRoadmap(tmpDir, plainRoadmap);
-    const filterPlain = getMilestonePhaseFilter(tmpDir);
+    const filterPlain = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(
       filterPlain('02-01-setup'),
       true,
@@ -211,7 +212,7 @@ describe('backwards-compat: legacy Phase N roadmap entries', () => {
     );
 
     writeRoadmap(tmpDir, bracketedRoadmap);
-    const filterBracketed = getMilestonePhaseFilter(tmpDir);
+    const filterBracketed = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(
       filterBracketed('02-01-setup'),
       true,
