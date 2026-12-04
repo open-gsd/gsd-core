@@ -70,6 +70,8 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
+import configLoader = require('./config-loader.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 const { planningPaths, resolvePhaseIdConvention } = planningWorkspace;
 const { extractFrontmatter } = frontmatterMod;
@@ -607,7 +609,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   /* eslint-enable @typescript-eslint/no-require-imports */
   const blocked: ShipGateBlock[] = [];
   const warnings: ShipGateWarning[] = [];
-  const { activeHooks, loadFailedCapIds } = resolveActiveHooksForPoint(cwd, 'ship:pre', { quiet: true });
+  const { activeHooks, loadFailedCapIds } = resolveActiveHooksForPoint(ctx, 'ship:pre', { quiet: true });
   // A capability that failed to load has no hook left to gate, and the close is a one-way door: refuse it (the loop itself fails open, ADR-1244 D2).
   for (const capId of new Set(loadFailedCapIds)) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: 'the capability failed to load, so its ship:pre gate was not run', details: null });
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
@@ -627,8 +629,9 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
     const roadmapPath = planningPaths(cwd).roadmap;
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     const window = milestoneWindow(ctx, roadmap, version);
+    const config = configLoader.loadConfig(ctx);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(cwd))) {
-      const found = phaseLocatorMod.findPhaseInternal(ctx, id);
+      const found = phaseLocatorMod.guardedFindPhase(ctx, id, config.project_code, config.phase_naming);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
   }
