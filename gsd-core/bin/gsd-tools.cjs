@@ -6102,7 +6102,9 @@ function main() {
     // shares the identical resolution logic and only differs by never
     // calling adapter.clear(); self-heal still happens, exactly once, at
     // whichever call site actually consumes the workstream for real.
-    workstreamContext = resolveActiveWorkstream(cwd, args, process.env, {
+    // #6935: the store takes the context. `cwd` is the legacy-remapped dispatch directory and is not always `ctx.projectRoot` (which walks up): when both name one root `ctx` is reused, so no second resolution starts git (#6355), else the pointer is read from `cwd` as before. #6898 passes `ctx`.
+    const pointerRoot = path.resolve(cwd) === ctx.projectRoot ? ctx : contextForRoot(cwd);
+    workstreamContext = resolveActiveWorkstream(pointerRoot, args, process.env, {
       getStored: peekActiveWorkstream,
     });
     args = workstreamContext.args;

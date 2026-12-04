@@ -1,13 +1,15 @@
 'use strict';
 
 /**
- * #6933 (Phase 2c-3d of #6898, epic #4908, ADR-4908 section 3): the exported library functions of the state,
- * phase, milestone-lock and state-contract modules take the ProjectContext, not a hand-resolved string root.
+ * The 2c-3 program of #6898 (epic #4908, ADR-4908 section 3): the exported library functions of the state,
+ * phase, milestone-lock, state-contract (#6933) and workstream (#6935) modules take the ProjectContext, not a
+ * hand-resolved string root.
  *
  * Contract: an exported function that took the project root as a string now takes `ctx: ProjectContext` and
- * guards it with `requireProjectContext`, so a string fails with a TypeError naming the function. Four of them
- * (`writeStateMd`, `syncStateFrontmatter`, `syncAndPreserveStateMd`, `readStateHeadFreshness`) keep an optional
- * context: an absent one is still the "unreadable root" answer, a present non-context fails loud.
+ * guards it with `requireProjectContext`, so a string fails with a TypeError naming the function. Five of them
+ * (`writeStateMd`, `syncStateFrontmatter`, `syncAndPreserveStateMd`, `readStateHeadFreshness`,
+ * `countRoadmapPhases`) keep an optional context: an absent one is still the "unreadable root" answer, a present
+ * non-context fails loud. A later tranche of the program adds its exports to the table below.
  */
 
 const { test, describe, before, after } = require('node:test');
@@ -25,6 +27,10 @@ const phase = require('../gsd-core/bin/lib/phase.cjs');
 const milestone = require('../gsd-core/bin/lib/milestone.cjs');
 const lock = require('../gsd-core/bin/lib/milestone-lock.cjs');
 const contract = require('../gsd-core/bin/lib/state-contract.cjs');
+const store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+const workstream = require('../gsd-core/bin/lib/workstream.cjs');
+const inventory = require('../gsd-core/bin/lib/workstream-inventory.cjs');
+const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
 
 const GUARD_MESSAGE = 'a ProjectContext is required';
 const T = 1_000_000;
@@ -97,9 +103,43 @@ const CASES = [
     run: (root) => contract.buildStateContract(root, { now: () => 0 }) },
   { module: 'contract', name: 'publishStateContract', optional: false, safe: true, rootIndex: 0,
     run: (root) => contract.publishStateContract(root, { now: () => 0 }) },
+  { module: 'store', name: 'createSharedPointerAdapter', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.createSharedPointerAdapter(root) },
+  { module: 'store', name: 'createSessionScopedPointerAdapter', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.createSessionScopedPointerAdapter(root) },
+  { module: 'store', name: 'pickActiveWorkstreamAdapter', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.pickActiveWorkstreamAdapter(root) },
+  { module: 'store', name: 'pickActiveWorkstreamAdapterChain', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.pickActiveWorkstreamAdapterChain(root) },
+  { module: 'store', name: 'getActiveWorkstream', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.getActiveWorkstream(root) },
+  { module: 'store', name: 'peekActiveWorkstream', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.peekActiveWorkstream(root) },
+  { module: 'store', name: 'diagnoseUnresolvedActiveWorkstream', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.diagnoseUnresolvedActiveWorkstream(root) },
+  { module: 'store', name: 'setActiveWorkstream', optional: false, safe: false, rootIndex: 0,
+    run: (root) => store.setActiveWorkstream(root, 'alpha') },
+  { module: 'store', name: 'clearActiveWorkstream', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.clearActiveWorkstream(root) },
+  { module: 'store', name: 'resolveActiveWorkstream', optional: false, safe: true, rootIndex: 0,
+    run: (root) => store.resolveActiveWorkstream(root, [], {}, { getStored: () => null }) },
+  { module: 'workstream', name: 'migrateToWorkstreams', optional: false, safe: false, rootIndex: 0,
+    run: (root) => workstream.migrateToWorkstreams(root, 'default') },
+  { module: 'workstream', name: 'getOtherActiveWorkstreams', optional: false, safe: true, rootIndex: 0,
+    run: (root) => workstream.getOtherActiveWorkstreams(root, 'alpha') },
+  { module: 'inventory', name: 'workstreamsRoot', optional: false, safe: true, rootIndex: 0,
+    run: (root) => inventory.workstreamsRoot(root) },
+  { module: 'inventory', name: 'inspectWorkstream', optional: false, safe: true, rootIndex: 0,
+    run: (root) => inventory.inspectWorkstream(root, 'alpha') },
+  { module: 'inventory', name: 'listWorkstreamInventories', optional: false, safe: true, rootIndex: 0,
+    run: (root) => inventory.listWorkstreamInventories(root) },
+  { module: 'inventory', name: 'getOtherActiveWorkstreamInventories', optional: false, safe: true, rootIndex: 0,
+    run: (root) => inventory.getOtherActiveWorkstreamInventories(root, 'alpha') },
+  { module: 'inventory', name: 'countRoadmapPhases', optional: true, safe: true, rootIndex: 2,
+    run: (root, dir) => inventory.countRoadmapPhases(path.join(dir, '.planning', 'ROADMAP.md'), 0, root) },
 ];
 
-const MODULES = { state, phase, milestone, lock, contract };
+const MODULES = { state, phase, milestone, lock, contract, store, workstream, inventory };
 
 const NOT_CONTEXTS = [
   ['null', null],
@@ -113,12 +153,12 @@ const NOT_CONTEXTS = [
   ['an object without provenance', { projectRoot: '/x', worktreeRoot: '/x' }],
 ];
 
-describe('#6933 the state, phase, milestone-lock and state-contract exports take the ProjectContext', () => {
+describe('the library exports of the 2c-3 program take the ProjectContext', () => {
   let dir;
   let ctx;
 
   before(() => {
-    dir = createTempProject('gsd-6933-');
+    dir = createTempProject('gsd-root-contract-');
     ctx = resolveProjectContext(dir);
   });
 
@@ -263,6 +303,82 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
       const published = JSON.parse(fs.readFileSync(path.join(project, '.planning', 'state.json'), 'utf8'));
       assert.equal(published.contract, contract.STATE_CONTRACT_VERSION);
       assert.equal(published.flavor, contract.STATE_CONTRACT_FLAVOR);
+    });
+  });
+
+  describe('the workstream pointer and inventory read the context root (#6935)', () => {
+    let project;
+    let projectCtx;
+    const workstreamRoadmap = (name) => path.join(project, '.planning', 'workstreams', name, 'ROADMAP.md');
+
+    before(() => {
+      project = createTempProject('gsd-root-contract-ws-');
+      projectCtx = resolveProjectContext(project);
+      for (const name of ['alpha', 'beta']) {
+        const wsDir = path.join(project, '.planning', 'workstreams', name);
+        fs.mkdirSync(wsDir, { recursive: true });
+        fs.writeFileSync(path.join(wsDir, 'STATE.md'), '# State\n\nStatus: In progress\n');
+        fs.writeFileSync(workstreamRoadmap(name), '# Roadmap\n\n## Phases\n\n- [ ] **Phase 1: One** - first\n');
+      }
+    });
+
+    after(() => {
+      cleanup(project);
+    });
+
+    test('the active-workstream pointer round-trips through the context, and a string through planning-workspace reads the same pointer', () => {
+      assert.equal(store.peekActiveWorkstream(projectCtx), null);
+      store.setActiveWorkstream(projectCtx, 'alpha');
+      try {
+        assert.equal(store.peekActiveWorkstream(projectCtx), 'alpha');
+        assert.equal(store.getActiveWorkstream(projectCtx), 'alpha');
+        assert.equal(
+          store.resolveActiveWorkstream(projectCtx, [], {}, { getStored: store.peekActiveWorkstream }).ws,
+          'alpha',
+        );
+        assert.equal(planningWorkspace.getActiveWorkstream(project), 'alpha', 'the transitional string input names the same root');
+        assert.equal(planningWorkspace.getActiveWorkstream(projectCtx), 'alpha');
+      } finally {
+        store.clearActiveWorkstream(projectCtx);
+      }
+      assert.equal(store.peekActiveWorkstream(projectCtx), null);
+    });
+
+    test('the inventory reads the workstreams under the context root', () => {
+      assert.equal(inventory.workstreamsRoot(projectCtx), path.join(project, '.planning', 'workstreams'));
+      assert.equal(inventory.listWorkstreamInventories(projectCtx).count, 2);
+      assert.equal(inventory.inspectWorkstream(projectCtx, 'beta').name, 'beta');
+      assert.deepEqual(inventory.getOtherActiveWorkstreamInventories(projectCtx, 'alpha').map((w) => w.name), ['beta']);
+      assert.deepEqual(workstream.getOtherActiveWorkstreams(projectCtx, 'alpha').map((w) => w.name), ['beta']);
+    });
+
+    test('countRoadmapPhases counts the workstream roadmap with a context and returns the fallback without one', () => {
+      assert.equal(inventory.countRoadmapPhases(workstreamRoadmap('alpha'), 9, projectCtx, 'alpha'), 1);
+      assert.equal(inventory.countRoadmapPhases(workstreamRoadmap('alpha'), 9, undefined, 'alpha'), 9);
+    });
+
+    test('a symlinked planning store keeps the pointer readable through the lexical project root', (t) => {
+      const base = fs.mkdtempSync(path.join(path.dirname(project), 'gsd-root-contract-link-'));
+      t.after(() => cleanup(base));
+      const realPlanning = path.join(base, 'real-planning');
+      const linkedProject = path.join(base, 'proj');
+      fs.mkdirSync(path.join(realPlanning, 'workstreams', 'alpha'), { recursive: true });
+      fs.mkdirSync(linkedProject);
+      try {
+        fs.symlinkSync(realPlanning, path.join(linkedProject, '.planning'), 'dir');
+      } catch {
+        t.skip('symlink creation unavailable (e.g. unprivileged Windows) — nothing to assert');
+        return;
+      }
+      const linkedCtx = resolveProjectContext(linkedProject);
+      assert.equal(linkedCtx.projectRoot, linkedProject, 'precondition: the lexical root holds the planning entry');
+      store.setActiveWorkstream(linkedCtx, 'alpha');
+      try {
+        assert.equal(store.peekActiveWorkstream(linkedCtx), 'alpha');
+        assert.equal(planningWorkspace.getActiveWorkstream(linkedProject), 'alpha');
+      } finally {
+        store.clearActiveWorkstream(linkedCtx);
+      }
     });
   });
 
