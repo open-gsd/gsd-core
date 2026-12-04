@@ -2456,7 +2456,7 @@ function isPhaseComplete(
  * #6811: the phase directory a verb was given, spelled under
  * `ctx.projectRoot`. The root comes from the process working directory,
  * which the OS reports with links resolved (`/private/var/...` on macOS),
- * or from `--cwd` as typed; an absolute argument keeps whatever spelling the
+ * or from `--cwd` or `--project-dir` as typed; an absolute argument keeps whatever spelling the
  * caller used (`/var/...`, a symlinked checkout path). Code that relates the
  * phase directory to the root with `path.relative` would then see it outside
  * the project. Only the root prefix is re-spelled: the nearest ancestor of
@@ -2501,8 +2501,8 @@ function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
  * no `error` field — so `--pick status` prints it and the run is not
  * DEGRADED), not a failure.
  *
- * @param cwd         - Current working directory (used to resolve phaseDirArg).
- * @param phaseDirArg - Phase directory path (absolute or relative to cwd).
+ * @param ctx         - The dispatched project context; `ctx.projectRoot` resolves phaseDirArg.
+ * @param phaseDirArg - Phase directory path (absolute or relative to `ctx.projectRoot`).
  * @param raw         - Whether to emit raw (non-JSON) output.
  */
 function cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void {

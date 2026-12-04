@@ -577,6 +577,14 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
     assert.deepEqual(r.moved_files, ['src/a.js']);
   });
 
+  test('--cwd through the link, an unmoved v2 workstream phase by its real path: a ROADMAP edit is not a covered-input change', { skip: SYMLINK_SKIP }, (t) => {
+    const p = verifiedProject(t, { ws: 'ws', version: 2 });
+    const link = linkTo(t, p.root);
+    assert.equal(status(p.root, p.phaseDir, ['--cwd', link]).status, 'passed');
+    fs.appendFileSync(path.join(p.base, 'ROADMAP.md'), '\n- [ ] Phase 2: Next\n');
+    assert.equal(status(p.root, p.phaseDir, ['--cwd', link]).status, 'passed');
+  });
+
   test('.planning symlinked to an external store (#4894), argument through the link: moved_files names only the source file', { skip: SYMLINK_SKIP }, (t) => {
     isolate(t);
     const base = fs.realpathSync(createTempDir('gsd-6811-store-'));
