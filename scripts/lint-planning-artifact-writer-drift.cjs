@@ -107,7 +107,7 @@ const PLANNING_PATHS_FILE_PROPS = new Map([
 // The three unambiguous `.planning/`-root expressions this guard recognizes
 // as the first argument of `path.join(...)`. Each takes ONLY `cwd` — a call
 // carrying a workstream/project argument is excluded (see module docblock).
-const ROOT_CALL_SRC = String.raw`planningRoot\(cwd\)|planningDir\(cwd\)|planningPaths\(cwd\)\.planning`;
+const ROOT_CALL_SRC = String.raw`planningRoot\((?:cwd|ctx)\)|planningDir\((?:cwd|ctx)\)|planningPaths\((?:cwd|ctx)\)\.planning`;
 
 // A quoted literal file name ending in `.md` or `.json` — single-quoted or
 // double-quoted, as two separate alternatives (groups: single-quoted
@@ -151,7 +151,7 @@ const JOIN_FROM_IDENT_RE = new RegExp(
 // `<binding> = planningPaths(cwd).<prop>` — PLANNING_PATHS_FILE_PROPS below
 // maps <prop> to its file name.
 const PLANNING_PATHS_PROP_RE = new RegExp(
-  String.raw`${BINDING_PREFIX_SRC}\s*planningPaths\(cwd\)\.([A-Za-z_$][\w$]*)\b`,
+  String.raw`${BINDING_PREFIX_SRC}\s*planningPaths\((?:cwd|ctx)\)\.([A-Za-z_$][\w$]*)\b`,
 );
 
 // The write calls this guard checks the first argument of.
@@ -161,7 +161,7 @@ const WRITE_CALL_RE = /\b(?:platformWriteSync|fs\.writeFileSync)\(/g;
 // `planningPaths(cwd).<prop>` expression, as the resolved first-argument
 // text of a write call.
 const INLINE_JOIN_ROOT_RE = new RegExp(String.raw`^path\.join\(\s*(?:${ROOT_CALL_SRC})\s*,\s*${LITERAL_FILENAME_SRC}\s*\)$`);
-const INLINE_PLANNING_PATHS_PROP_RE = /^planningPaths\(cwd\)\.([A-Za-z_$][\w$]*)$/;
+const INLINE_PLANNING_PATHS_PROP_RE = /^planningPaths\((?:cwd|ctx)\)\.([A-Za-z_$][\w$]*)$/;
 const BARE_IDENT_RE = /^[A-Za-z_$][\w$]*$/;
 
 /**
