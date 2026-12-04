@@ -1627,7 +1627,7 @@ describe('state.json publish paths (#5505)', () => {
     fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');
     for (const [project, ws] of [[null, null], [null, 'ws1'], ['proj', null], ['proj', 'ws1']]) {
       const rel = path.relative(cwd, path.join(planningDir(cwd, ws, project), 'state.json'));
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, rel), true, rel);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), rel), true, rel);
     }
   });
 
@@ -1638,9 +1638,9 @@ describe('state.json publish paths (#5505)', () => {
     fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');
     for (const stateJson of ['.planning/state.json', '.planning/workstreams/w/state.json', '.planning/proj/state.json', '.planning/intel/state.json']) {
       const rule = stateJson.replace(/state\.json$/, '.gitignore');
-      assert.strictEqual(coreUtils.isStateJsonRuleFile(cwd, rule), coreUtils.isStateJsonPublishPath(cwd, stateJson), rule);
+      assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), rule), coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), stateJson), rule);
     }
-    assert.strictEqual(coreUtils.isStateJsonRuleFile(cwd, '.planning/state.json'), false, 'the state.json itself is not a rule file');
+    assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), '.planning/state.json'), false, 'the state.json itself is not a rule file');
   });
 
   // Property: over generated project and workstream segments, the path `planningDir` resolves is a publish path; a suffixed
@@ -1658,9 +1658,9 @@ describe('state.json publish paths (#5505)', () => {
           fs.writeFileSync(path.join(cwd, '.planning', project, 'STATE.md'), '');
         }
         const dir = path.relative(cwd, planningDir(cwd, ws, project));
-        assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `${dir}/state.json`), true, dir);
-        assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `${dir}/state.json${suffix}`), false, suffix);
-        assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `${dir}/${other}/deep/state.json`), false, `${dir}/${other}/deep`);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/state.json`), true, dir);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/state.json${suffix}`), false, suffix);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/${other}/deep/state.json`), false, `${dir}/${other}/deep`);
       },
     ));
   });
@@ -1673,9 +1673,9 @@ describe('state.json publish paths (#5505)', () => {
 
   test('root and workstream shapes are publish paths without any project marker', (t) => {
     const cwd = fresh(t);
-    assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, '.planning/state.json'), true);
-    assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, '.planning/workstreams/ws1/state.json'), true);
-    assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, path.join('.planning', 'state.json')), true);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/state.json'), true);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/workstreams/ws1/state.json'), true);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), path.join('.planning', 'state.json')), true);
   });
 
   test('a project-scoped path counts for each marker alone, as a file or a directory', (t) => {
@@ -1683,12 +1683,12 @@ describe('state.json publish paths (#5505)', () => {
     for (const marker of coreUtils.PLANNING_PROJECT_MARKERS) {
       const project = `p-${marker}`;
       mkdirs(cwd, `.planning/${project}`);
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `.planning/${project}/state.json`), false, `${marker} absent`);
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `.planning/${project}/workstreams/ws1/state.json`), false, `${marker} absent, workstream`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/state.json`), false, `${marker} absent`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/workstreams/ws1/state.json`), false, `${marker} absent, workstream`);
       if (/\./.test(marker)) fs.writeFileSync(path.join(cwd, '.planning', project, marker), '');
       else mkdirs(cwd, `.planning/${project}/${marker}`);
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `.planning/${project}/state.json`), true, `${marker} present`);
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `.planning/${project}/workstreams/ws1/state.json`), true, `${marker} present, workstream`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/state.json`), true, `${marker} present`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/workstreams/ws1/state.json`), true, `${marker} present, workstream`);
     }
   });
 
@@ -1697,15 +1697,15 @@ describe('state.json publish paths (#5505)', () => {
     mkdirs(cwd, '.planning/intel', 'intel');
     fs.writeFileSync(path.join(cwd, 'intel', 'STATE.md'), '');
     fs.writeFileSync(path.join(cwd, '.planning', 'STATE.md'), '');
-    assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, '.planning/intel/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/intel/state.json'), false);
   });
 
   test('the project segment is the second path segment', (t) => {
     const cwd = fresh(t);
     mkdirs(cwd, '.planning/proj', '.planning/other');
     fs.writeFileSync(path.join(cwd, '.planning', 'other', 'STATE.md'), '');
-    assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, '.planning/proj/state.json'), false);
-    assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, '.planning/other/state.json'), true);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/proj/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/other/state.json'), true);
   });
 
   test('the matcher accepts each of the four publish scopes', (t) => {
@@ -1713,7 +1713,7 @@ describe('state.json publish paths (#5505)', () => {
     mkdirs(cwd, '.planning/a');
     fs.writeFileSync(path.join(cwd, '.planning', 'a', 'STATE.md'), '');
     for (const rel of ['.planning/state.json', '.planning/a/state.json', '.planning/workstreams/w/state.json', '.planning/a/workstreams/w/state.json']) {
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, rel), true, rel);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), rel), true, rel);
     }
   });
 
@@ -1728,7 +1728,7 @@ describe('state.json publish paths (#5505)', () => {
       '.planning/a/b/state.json', '.planning/a/workstreams/state.json', '.planning/a/workstreams/b/c/state.json',
       '.planning/workstreams/a/b/state.json', 'sub/.planning/state.json',
     ]) {
-      assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, rel), false, rel);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), rel), false, rel);
     }
   });
 });

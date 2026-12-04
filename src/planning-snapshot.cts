@@ -730,7 +730,7 @@ function listStateJsonPaths(ctx: ProjectContext, args: string[], timeout: number
     const r = execGit([...args, '--', ...STATE_JSON_PATHSPECS], { cwd, timeout, env: STATE_JSON_GIT_ENV });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: classifyLsFilesFailure(cwd, timeout) };
-    return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
+    return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(ctx, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE, reason: 'exception' };
   }

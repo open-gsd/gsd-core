@@ -622,7 +622,9 @@ const STATE_JSON_GIT_ENV = Object.freeze({ GIT_LITERAL_PATHSPECS: '0' });
  * when `<name>` is a project directory, i.e. holds its own planning files;
  * `.planning/intel/state.json` is not a publish path.
  */
-function isStateJsonPublishPath(cwd: string, rel: string): boolean {
+function isStateJsonPublishPath(ctx: ProjectContext, rel: string): boolean {
+  requireProjectContext(ctx, 'isStateJsonPublishPath');
+  const cwd = ctx.projectRoot;
   const posix = toPosixPath(rel);
   const scope = STATE_JSON_SCOPES.find((s) => s.matcher.test(posix));
   if (!scope) return false;
@@ -639,9 +641,10 @@ function isStateJsonPublishPath(cwd: string, rel: string): boolean {
  * True when `rel` is the committed rule file (`ignoreInTree`) that sits beside a publish path's
  * `state.json`: the `.gitignore` the migration stages. `.planning/<dir>/.gitignore` of a non-project dir is not one.
  */
-function isStateJsonRuleFile(cwd: string, rel: string): boolean {
+function isStateJsonRuleFile(ctx: ProjectContext, rel: string): boolean {
+  requireProjectContext(ctx, 'isStateJsonRuleFile');
   const posix = toPosixPath(rel);
-  return /\.gitignore$/.test(posix) && isStateJsonPublishPath(cwd, posix.replace(/\.gitignore$/, 'state.json'));
+  return /\.gitignore$/.test(posix) && isStateJsonPublishPath(ctx, posix.replace(/\.gitignore$/, 'state.json'));
 }
 
 /**

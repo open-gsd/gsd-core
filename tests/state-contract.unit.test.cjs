@@ -1600,7 +1600,7 @@ describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
       assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
       const written = path.join(base, ...(ws ? ['workstreams', ws] : []), 'state.json');
       assert.ok(fs.existsSync(written), 'publisher wrote state.json');
-      assert.strictEqual(isStateJsonPublishPath(tmpDir, path.relative(tmpDir, written)), true);
+      assert.strictEqual(isStateJsonPublishPath(stubProjectContext(tmpDir), path.relative(tmpDir, written)), true);
     });
   }
 
@@ -1610,7 +1610,7 @@ describe('publisher output satisfies isStateJsonPublishPath (#5505)', () => {
     fs.mkdirSync(path.join(tmpDir, '.planning', 'intel'), { recursive: true });
     fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'workstreams'), { recursive: true });
     for (const rel of ['.planning/intel/state.json', '.planning/workstreams/state.json']) {
-      assert.strictEqual(isStateJsonPublishPath(tmpDir, rel), false, rel);
+      assert.strictEqual(isStateJsonPublishPath(stubProjectContext(tmpDir), rel), false, rel);
     }
   });
 });

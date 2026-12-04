@@ -1054,7 +1054,7 @@ describe('W034 — derived state.json still tracked by git', () => {
         gitOrThrow(['rm', '-rq', '--cached', '--', '.planning'], { cwd });
         // `.planning/workstreams/state.json` is the one path the pathspec lists and the matcher refuses on purpose (GSD's own directory)
         const reserved = '.planning/workstreams/state.json';
-        return JSON.stringify(listed.filter((rel) => rel !== reserved)) === JSON.stringify(chosen.filter((rel) => rel !== reserved && isStateJsonPublishPath(cwd, rel)).sort());
+        return JSON.stringify(listed.filter((rel) => rel !== reserved)) === JSON.stringify(chosen.filter((rel) => rel !== reserved && isStateJsonPublishPath(resolveProjectContext(cwd), rel)).sort());
       }),
       { numRuns: 25, seed: 5505 },
     );
@@ -1065,9 +1065,9 @@ describe('W034 — derived state.json still tracked by git', () => {
     t.after(() => cleanup(cwd));
     for (const dir of ['workstreams', 'phases']) fs.mkdirSync(path.join(cwd, '.planning', dir, 'phases'), { recursive: true });
     fs.mkdirSync(path.join(cwd, '.planning', 'workstreams', 'workstreams'), { recursive: true });
-    assert.equal(isStateJsonPublishPath(cwd, '.planning/workstreams/state.json'), false);
-    assert.equal(isStateJsonPublishPath(cwd, '.planning/phases/state.json'), false);
-    assert.equal(isStateJsonPublishPath(cwd, '.planning/workstreams/workstreams/state.json'), true, 'a workstream named workstreams is still a workstream');
+    assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/workstreams/state.json'), false);
+    assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/phases/state.json'), false);
+    assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/workstreams/workstreams/state.json'), true, 'a workstream named workstreams is still a workstream');
   });
 
   // Property: the quoted remedy argument is read back by bash as exactly the tracked name

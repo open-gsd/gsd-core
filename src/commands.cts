@@ -2439,7 +2439,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       explicitFiles &&
       // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope the env selects.
       // Both sides are canonical (git resolves the path the same way): an absolute spelling through a symlink or a Windows 8.3 name stays inside the project.
-      isStateJsonPublishPath(cwd, path.relative(canonicalPath(cwd), canonicalPath(fullPath, false))) &&
+      isStateJsonPublishPath(ctx, path.relative(canonicalPath(cwd), canonicalPath(fullPath, false))) &&
       execGit(['check-ignore', '-q', '--', file], { cwd, timeout: GIT_PROBE_TIMEOUT_MS }).exitCode === 0
     ) {
       // #5505: the derived state.json, untracked and ignored, cannot stage; like a missing
@@ -2488,12 +2488,12 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const migrationStaged = migrationProbe && migrationProbe.exitCode === 0
     ? migrationProbe.stdout.split('\0').filter(Boolean)
         // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
-        .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(cwd, x) ? [x] : []))
+        .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(ctx, x) ? [x] : []))
         // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir: keep the rule file of a publish path only
-        .filter((p) => isStateJsonRuleFile(cwd, p) || isStateJsonPublishPath(cwd, p))
+        .filter((p) => isStateJsonRuleFile(ctx, p) || isStateJsonPublishPath(ctx, p))
         // a rule file counts as the migration's only when its staged change is exactly the added `/state.json` line:
         // any other staged line in it is the user's own edit and stays out of this commit (`ruleFileChange`, the reader the migration's gate uses too)
-        .filter((p) => !isStateJsonRuleFile(cwd, p) || ruleFileChange(cwd, p, 'state.json', true) === 'ours')
+        .filter((p) => !isStateJsonRuleFile(ctx, p) || ruleFileChange(cwd, p, 'state.json', true) === 'ours')
     : [];
   // `preStaged` is `--relative`: it never lists a path staged outside `cwd` (a project nested in its repo), and the carry makes the commit
   // unscoped, so it also needs the index to hold no path outside `cwd` (the whole index lists those, the `--relative` one does not).
