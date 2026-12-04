@@ -161,6 +161,20 @@ function editLater(file, content) {
 }
 
 /**
+ * The project's paths, cwd included, spelled through a symlink to its root,
+ * as a project under macOS's /var/... is spelled while the OS reports its
+ * working directory as /private/var/....
+ */
+function spelledThroughLink(t, p) {
+  const links = createTempDir('gsd-6811-link-');
+  t.after(() => cleanup(links));
+  const link = path.join(links, 'checkout');
+  fs.symlinkSync(p.root, link, 'dir');
+  const respell = (abs) => path.join(link, path.relative(p.root, abs));
+  return { ...p, root: link, planning: respell(p.planning), base: respell(p.base), phaseDir: respell(p.phaseDir) };
+}
+
+/**
  * A verified, committed phase: fingerprinted by the CLI and reading its
  * report's status where it lives. `extra` names more root-relative files to
  * create and declare.
@@ -173,8 +187,9 @@ function verifiedProject(t, {
   version = 5,
   reportStatus = 'passed',
   omitArtifacts = false,
+  viaLink = false,
 } = {}) {
-  const p = project(t, { ws });
+  const p = viaLink ? spelledThroughLink(t, project(t, { ws })) : project(t, { ws });
   for (const rel of extra) writeFile(p.root, rel, `${rel}\n`);
   const declared = [
     'src/a.js',
@@ -498,17 +513,24 @@ describe('#6811: a changed byte after the move still reads stale', () => {
 });
 
 describe('#6811: a phase directory argument spelled through a symlinked checkout path', () => {
-  // In a git checkout the project root is the work tree's realpath, while an
-  // absolute argument keeps the caller's spelling: macOS's /var/... against
-  // /private/var/..., or any checkout reached through a symlink.
-  function linkedArchive(t, options) {
-    const p = verifiedProject(t, options);
-    completeMilestone(p.root);
+  // The project root comes from the process working directory, which the OS
+  // reports with links resolved, while an absolute argument keeps the
+  // caller's spelling: macOS's /var/... against /private/var/..., or any
+  // checkout reached through a symlink.
+  function linkTo(t, target) {
     const links = createTempDir('gsd-6811-link-');
     t.after(() => cleanup(links));
     const link = path.join(links, 'checkout');
-    fs.symlinkSync(p.root, link, 'dir');
-    return { ...p, viaLink: path.join(link, path.relative(p.root, archivedPhase(p.planning))) };
+    fs.symlinkSync(target, link, 'dir');
+    return link;
+  }
+
+  function linkedArchive(t, options = {}) {
+    const p = verifiedProject(t, options);
+    completeMilestone(p.root, options.ws ? ['--ws', options.ws] : []);
+    const archived = archivedPhase(options.ws ? p.base : p.planning);
+    const link = linkTo(t, p.root);
+    return { ...p, archived, link, viaLink: path.join(link, path.relative(p.root, archived)) };
   }
 
   test('the archived phase reads passed', { skip: SYMLINK_SKIP }, (t) => {
@@ -526,11 +548,74 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
 
   test('before the move is committed, moved_files also names a file committed after the report\'s mtime', { skip: SYMLINK_SKIP }, (t) => {
     const p = linkedArchive(t);
-    const summary = path.join(archivedPhase(p.planning), '01-01-SUMMARY.md');
+    const summary = path.join(p.archived, '01-01-SUMMARY.md');
     editLater(summary, `${fs.readFileSync(summary, 'utf8')}one more line\n`);
     const r = status(p.root, p.viaLink);
     assert.equal(r.status, 'stale');
     assert.deepEqual(r.moved_files, [posixRel(p.root, summary), 'src/a.js']);
+  });
+
+  for (const version of VERSIONS) {
+    test(`v${version}, every path spelled through the link, milestone complete --ws: passed, then stale after one changed byte`, { skip: SYMLINK_SKIP }, (t) => {
+      const p = verifiedProject(t, { ws: 'ws', version, declareRoadmap: version !== 1, viaLink: true });
+      completeMilestone(p.root, ['--ws', 'ws']);
+      const archived = archivedPhase(p.base);
+      assert.equal(status(p.root, archived).status, 'passed');
+      editLater(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
+      const r = status(p.root, archived);
+      assert.equal(r.status, 'stale');
+      assert.deepEqual(r.moved_files, ['src/a.js']);
+    });
+  }
+
+  test('--cwd through the link with the real path as argument: moved_files names only the source file', { skip: SYMLINK_SKIP }, (t) => {
+    const p = linkedArchive(t, { ws: 'ws' });
+    fs.appendFileSync(path.join(p.base, 'ROADMAP.md'), '\n- [ ] Phase 2: Next\n');
+    editLater(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
+    const r = status(p.root, p.archived, ['--cwd', p.link]);
+    assert.equal(r.status, 'stale');
+    assert.deepEqual(r.moved_files, ['src/a.js']);
+  });
+
+  test('.planning symlinked to an external store (#4894), argument through the link: moved_files names only the source file', { skip: SYMLINK_SKIP }, (t) => {
+    isolate(t);
+    const base = fs.realpathSync(createTempDir('gsd-6811-store-'));
+    t.after(() => cleanup(base));
+    const root = path.join(base, 'proj');
+    const store = path.join(base, 'store');
+    const phaseRel = path.join('workstreams', 'ws', 'milestones', 'v1.0-phases', PHASE);
+    const realPhase = path.join(store, phaseRel);
+    fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(store, '.git'), { recursive: true });
+    fs.mkdirSync(realPhase, { recursive: true });
+    fs.writeFileSync(path.join(store, 'config.json'), '{}\n');
+    fs.writeFileSync(path.join(store, 'workstreams', 'ws', 'ROADMAP.md'), ROADMAP);
+    fs.writeFileSync(path.join(realPhase, '01-01-PLAN.md'), '# plan\n');
+    fs.writeFileSync(path.join(realPhase, '01-01-SUMMARY.md'), '# summary\n');
+    writeFile(root, 'src/a.js', 'export const a = 1;\n');
+    fs.symlinkSync(store, path.join(root, '.planning'), 'dir');
+    const scope = ['--project-dir', root];
+    const fp = fingerprint(base, realPhase, ['src/a.js', '.planning/workstreams/ws/ROADMAP.md'], scope);
+    writeReport(realPhase, fp.covered_files, fp.covered_digest);
+    const viaLink = path.join(linkTo(t, root), '.planning', phaseRel);
+    assert.equal(status(base, viaLink, scope).status, 'passed');
+    fs.appendFileSync(path.join(store, 'workstreams', 'ws', 'ROADMAP.md'), '\n- [ ] Phase 2: Next\n');
+    editLater(path.join(root, 'src', 'a.js'), 'export const a = 2;\n');
+    const r = status(base, viaLink, scope);
+    assert.equal(r.status, 'stale');
+    assert.deepEqual(r.moved_files, ['src/a.js']);
+  });
+
+  test('a phase directory symlinked elsewhere inside the project reads the same through either spelling', { skip: SYMLINK_SKIP }, (t) => {
+    const p = verifiedProject(t);
+    const elsewhere = path.join(p.root, 'elsewhere', PHASE);
+    fs.mkdirSync(path.dirname(elsewhere), { recursive: true });
+    fs.renameSync(p.phaseDir, elsewhere);
+    fs.symlinkSync(path.relative(path.dirname(p.phaseDir), elsewhere), p.phaseDir, 'dir');
+    const link = linkTo(t, p.root);
+    const direct = status(p.root, p.phaseDir).status;
+    assert.equal(direct, 'missing', 'precondition: a phase directory linked out of its planning root is not read');
+    assert.equal(status(p.root, path.join(link, path.relative(p.root, p.phaseDir))).status, direct);
   });
 });
 

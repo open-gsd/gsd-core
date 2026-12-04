@@ -2453,6 +2453,44 @@ function isPhaseComplete(
 }
 
 /**
+ * #6811: the phase directory a verb was given, spelled under
+ * `ctx.projectRoot`. The root comes from the process working directory,
+ * which the OS reports with links resolved (`/private/var/...` on macOS),
+ * or from `--cwd` as typed; an absolute argument keeps whatever spelling the
+ * caller used (`/var/...`, a symlinked checkout path). Code that relates the
+ * phase directory to the root with `path.relative` would then see it outside
+ * the project. Only the root prefix is re-spelled: the nearest ancestor of
+ * the argument whose realpath is the root's realpath is replaced by
+ * `ctx.projectRoot`, and the rest of the path keeps its spelling, so a
+ * symlinked phase directory or `.planning` store below the root is still
+ * judged by the path the caller named. An argument with no such ancestor
+ * resolves as before.
+ */
+function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
+  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  const root = path.resolve(ctx.projectRoot);
+  if (isContainedIn(phaseDir, root)) return phaseDir;
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(root);
+  } catch {
+    return phaseDir;
+  }
+  const tail: string[] = [];
+  for (let dir = phaseDir; ; ) {
+    try {
+      if (fs.realpathSync(dir) === realRoot) return path.join(root, ...tail.reverse());
+    } catch {
+      // A missing or unreadable component: keep walking up.
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return phaseDir;
+    tail.push(path.basename(dir));
+    dir = parent;
+  }
+}
+
+/**
  * CLI command handler: resolve phaseDir against cwd, call readVerificationStatus,
  * emit via io.output().
  *
@@ -2467,31 +2505,6 @@ function isPhaseComplete(
  * @param phaseDirArg - Phase directory path (absolute or relative to cwd).
  * @param raw         - Whether to emit raw (non-JSON) output.
  */
-/**
- * #6811: the phase directory a verb was given, spelled under
- * `ctx.projectRoot`. Inside a git checkout `ctx.projectRoot` is the
- * realpath of the work tree, while an absolute argument keeps whatever
- * spelling the caller used — `/var/...` against `/private/var/...` on
- * macOS, or any symlinked checkout path. The digest and relocation code
- * relates the two lexically (`path.relative(projectRoot, phaseDir)`), so a
- * mixed pair would see the phase as outside the project. A directory whose
- * realpath sits inside the root's realpath is re-spelled from the root; any
- * other argument (missing, or outside the project) resolves as before.
- */
-function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
-  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
-  try {
-    const realRoot = fs.realpathSync(ctx.projectRoot);
-    const realDir = fs.realpathSync(phaseDir);
-    if (realDir !== phaseDir && isContainedIn(realDir, realRoot)) {
-      return path.join(ctx.projectRoot, path.relative(realRoot, realDir));
-    }
-  } catch {
-    // Missing or unreadable: callers report that on their own terms.
-  }
-  return phaseDir;
-}
-
 function cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void {
   if (!phaseDirArg) {
     error('phase directory required for verification.status');
