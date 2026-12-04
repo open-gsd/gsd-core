@@ -463,7 +463,7 @@ describe('project-context CLI: workspace and verb', () => {
       mkProject(a, aHasFile);
       const phaseDir = path.join(a, '.planning', 'phases', PHASE);
       fs.mkdirSync(phaseDir, { recursive: true }); // the digest enumerates the phase's own artifacts
-      const digest = verification.computeCoveredDigest(b, ['src/a.txt'], 4, { phaseDir });
+      const digest = verification.computeCoveredDigest(resolveProjectContext(b), ['src/a.txt'], 4, { phaseDir });
       assert.equal(typeof digest, 'string', 'fixture digest must compute over project B');
       write(
         path.join(phaseDir, `${PHASE}-VERIFICATION.md`),
@@ -509,8 +509,8 @@ describe('project-context CLI: workspace and verb', () => {
       const fromInside = runGsdTools(args, p);
       assert.equal(fromElsewhere.success, true, fromElsewhere.error);
       assert.equal(fromInside.success, true, fromInside.error);
-      const expected = verification.computeCoveredDigest(p, ['src/a.txt'], 4, { phaseDir });
-      const wrongRoot = verification.computeCoveredDigest(elsewhere, ['src/a.txt'], 4, { phaseDir });
+      const expected = verification.computeCoveredDigest(resolveProjectContext(p), ['src/a.txt'], 4, { phaseDir });
+      const wrongRoot = verification.computeCoveredDigest(resolveProjectContext(elsewhere), ['src/a.txt'], 4, { phaseDir });
       assert.notEqual(expected, wrongRoot);
       assert.equal(JSON.parse(fromElsewhere.output).covered_digest, expected);
       assert.equal(JSON.parse(fromInside.output).covered_digest, expected);

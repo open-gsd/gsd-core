@@ -24,6 +24,7 @@ import { readTextEvidence, evidenceFound, evidenceFromError } from './gate-evide
 import type { Evidence } from './gate-evidence.cjs';
 import { runProhibitionEnforcement } from './prohibition-enforcement.cjs';
 import type { CheckDescriptor, EnforcementResult } from './prohibition-enforcement.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 interface ProhibitionRequest {
   prohibition: unknown;
@@ -72,10 +73,11 @@ function parseRequest(args: readonly string[]): ProhibitionRequest | null {
 }
 
 export function evaluateProhibitionEnforcementGate(input: {
-  projectDir: string;
+  ctx: ProjectContext;
   args: readonly string[];
   env?: NodeJS.ProcessEnv;
 }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateProhibitionEnforcementGate');
   const req = parseRequest(input.args);
   if (!req) {
     return gateUsageFailure(

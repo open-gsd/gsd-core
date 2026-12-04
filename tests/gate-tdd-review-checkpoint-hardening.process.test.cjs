@@ -18,6 +18,7 @@ const { git, w } = require('./helpers/gate-tdd-git.cjs');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const posixOnly = { skip: process.platform === 'win32' };
 const PHASE = '.planning/phases/01-x';
@@ -56,7 +57,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
   test('a FIFO seal never hangs the open (O_NONBLOCK) and fstat rejects it as not a regular file', posixOnly, (t) => {
     const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
     if (mkfifo(t, path.join(dir, SEAL)) === false) return;
-    const r = evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1'] });
+    const r = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
     assert.equal(r.outcome, 'unreadable');
     assert.equal(r.payload.passed, false);
     assert.equal(r.payload.unreadable.length, 1);

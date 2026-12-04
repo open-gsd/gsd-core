@@ -29,7 +29,9 @@ const { execFileSync } = require('node:child_process');
 const { createTempProject, createTempGitProject, cleanup } = require('../helpers.cjs');
 const { GIT_TIMEOUT_MS } = require('./timeouts.cjs');
 
-const RED_OUTCOMES = Object.freeze(['block', 'unreadable']);
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
+
+const RED_OUTCOMES =Object.freeze(['block', 'unreadable']);
 
 function isUsageFailure(result) {
   return result !== null && typeof result === 'object' && typeof result.failure === 'object' && result.failure !== null;
@@ -40,7 +42,7 @@ function isUsageFailure(result) {
  * `scenario.git` makes the project a git repository first; `setup(dir)` may return a `restore`
  * function (for a monkeypatched fs method) and it always runs, even when the gate throws.
  */
-function runScenario(evaluate, scenario, toInput = (dir, args) => ({ projectDir: dir, args })) {
+function runScenario(evaluate, scenario, toInput = (dir, args) => ({ ctx: resolveProjectContext(dir), args })) {
   const dir = scenario.git ? createTempGitProject('gate-control-') : createTempProject('gate-control-');
   let restore;
   try {
@@ -107,8 +109,8 @@ function assertKnownKeys(id, what, value, known) {
  *   expectRed: object,                 `outcome` and/or payload keys the red verdict must carry (the intended arm)
  *   redScenario: { git?: boolean, setup?: Function, args: string[] | Function },
  *   greenScenario: { git?: boolean, setup?: Function, args: string[] | Function },
- *   input?: (dir: string, args: string[]) => object,  builds the gate's input; default `{ projectDir: dir, args }`
- *                                      (a gate that takes a ProjectContext passes `{ ctx, args }`, #6878)
+ *   input?: (dir: string, args: string[]) => object,  builds the gate's input; default `{ ctx: resolveProjectContext(dir), args }`
+ *                                      (resolved after `setup`, as the dispatcher resolves the project a command runs in)
  * }} spec
  */
 function gateControl(spec) {

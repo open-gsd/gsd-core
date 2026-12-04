@@ -24,6 +24,7 @@ const { createTempProject, cleanup } = require('./helpers.cjs');
 const { withFsFailure } = require('./helpers/fs-failure.cjs');
 const { readStaticFrontendEvidence, hasStaticFrontendEvidence } = require('../gsd-core/bin/lib/ui-frontend-evidence.cjs');
 const { evaluateUiPlanGate } = require('../gsd-core/bin/lib/gate-ui-plan.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const dirs = [];
 afterEach(() => { while (dirs.length > 0) cleanup(dirs.pop()); });
@@ -139,7 +140,7 @@ describe('ui-plan-gate reports unreadable frontend evidence as outcome unreadabl
 
   test('a frontend phase, no UI-SPEC, unreadable package.json -> unreadable (block policy kept: false)', () => {
     const dir = frontendProject({ uiSpec: false });
-    const verdict = failManifest(() => evaluateUiPlanGate({ projectDir: dir, args: ['1'] }));
+    const verdict = failManifest(() => evaluateUiPlanGate({ ctx: resolveProjectContext(dir), args: ['1'] }));
     assert.equal(verdict.outcome, 'unreadable');
     assert.equal(verdict.payload.hasFrontendEvidence, false);
     assert.equal(verdict.payload.block, false);
@@ -147,14 +148,14 @@ describe('ui-plan-gate reports unreadable frontend evidence as outcome unreadabl
   });
 
   test('control: the same project with a readable manifest blocks on the evidence it found', () => {
-    const verdict = evaluateUiPlanGate({ projectDir: frontendProject({ uiSpec: false }), args: ['1'] });
+    const verdict = evaluateUiPlanGate({ ctx: resolveProjectContext(frontendProject({ uiSpec: false })), args: ['1'] });
     assert.equal(verdict.outcome, 'block');
     assert.equal(verdict.payload.hasFrontendEvidence, true);
   });
 
   test('a UI-SPEC present: unreadable evidence cannot flip the verdict, so it is a pass', () => {
     const dir = frontendProject({ uiSpec: true });
-    const verdict = failManifest(() => evaluateUiPlanGate({ projectDir: dir, args: ['1'] }));
+    const verdict = failManifest(() => evaluateUiPlanGate({ ctx: resolveProjectContext(dir), args: ['1'] }));
     assert.equal(verdict.outcome, 'pass');
     assert.equal(verdict.payload.readError, undefined);
   });
@@ -164,7 +165,7 @@ describe('ui-plan-gate reports unreadable frontend evidence as outcome unreadabl
     write(dir, '.planning/ROADMAP.md', ['# Roadmap', '', '### Phase 1: Database migration', '**Goal**: Move the tables', ''].join('\n'));
     write(dir, 'package.json', '{"dependencies":{"react":"^18.0.0"}}');
     write(dir, '.planning/phases/01-db/01-01-PLAN.md', '# p\n');
-    const verdict = failManifest(() => evaluateUiPlanGate({ projectDir: dir, args: ['1'] }));
+    const verdict = failManifest(() => evaluateUiPlanGate({ ctx: resolveProjectContext(dir), args: ['1'] }));
     assert.equal(verdict.outcome, 'pass');
   });
 });

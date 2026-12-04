@@ -31,6 +31,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 import verificationMod = require('./verification.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { scopeToPhase } = phaseIdMod;
 const { planningDir, isPhaseSpecFile, findPhaseSpecIn } = planningWorkspace;
@@ -52,7 +53,8 @@ export function computeContextDrift(contextEffectiveMs: number, entries: Context
   return entries.filter((e) => e.effectiveMs < contextEffectiveMs).map((e) => e.file);
 }
 
-function buildContextDriftMessage(staleArtifacts: string[], phaseArg: string, projectDir: string): string {
+function buildContextDriftMessage(staleArtifacts: string[], phaseArg: string, ctx: ProjectContext): string {
+  const projectDir = ctx.projectRoot;
   const parts = [`CONTEXT.md decisions are newer than: ${staleArtifacts.join(', ')}.`];
   if (staleArtifacts.some((f) => f.endsWith('-RESEARCH.md'))) {
     parts.push(`Regenerate research: ${runtimeCommand(projectDir, `plan-phase ${phaseArg} --research`)}.`);
@@ -76,7 +78,8 @@ function contextDriftPayload(
   return build(false, { block: false, skipped: true, reason, stale_artifacts: [], message });
 }
 
-function runContextDriftGate(cwd: string, phaseArg: string): GateVerdict {
+function runContextDriftGate(ctx: ProjectContext, phaseArg: string): GateVerdict {
+  const cwd = ctx.projectRoot;
   const pDir = planningDir(cwd);
   const phasesDir = path.join(pDir, 'phases');
   // `none`: a documented "nothing to compare" (no CONTEXT.md, no upstream artifact).
@@ -98,7 +101,7 @@ function runContextDriftGate(cwd: string, phaseArg: string): GateVerdict {
 
   // Same phase-directory resolution rule the schema-drift gate uses (#1571, #2528):
   // matchPhaseDirs, never a naive substring test.
-  const phaseDir = resolvePhaseDirByToken(cwd, phasesDir, phaseArg);
+  const phaseDir = resolvePhaseDirByToken(ctx, phasesDir, phaseArg);
   if (!phaseDir) {
     return unresolvable();
   }
@@ -141,9 +144,9 @@ function runContextDriftGate(cwd: string, phaseArg: string): GateVerdict {
 
   // Through the quiet gate-config reader (workstream config first, then the project root's; a
   // missing or malformed config is "key absent", nothing is printed).
-  const action = readWorkflowConfigValue(cwd, 'workflow.context_drift_action').value === 'block' ? 'block' : 'warn';
+  const action = readWorkflowConfigValue(ctx, 'workflow.context_drift_action').value === 'block' ? 'block' : 'warn';
   const block = staleArtifacts.length > 0 && action === 'block';
-  const message = staleArtifacts.length > 0 ? buildContextDriftMessage(staleArtifacts, phaseArg, cwd) : '';
+  const message = staleArtifacts.length > 0 ? buildContextDriftMessage(staleArtifacts, phaseArg, ctx) : '';
 
   return gateVerdict(block ? 'block' : (staleArtifacts.length > 0 ? 'advisory' : 'pass'), block, {
     block,
@@ -155,10 +158,12 @@ function runContextDriftGate(cwd: string, phaseArg: string): GateVerdict {
 }
 
 export function evaluateContextDriftGate(input: {
-  projectDir: string;
+  ctx: ProjectContext;
   args: readonly string[];
   env?: NodeJS.ProcessEnv;
 }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateContextDriftGate');
+  const ctx = input.ctx;
   const phaseArg = input.args[0] || '';
   if (!phaseArg) {
     // UNKNOWN: the pre-move `error('Usage…')` named no reason, and the reason is observable (#5219).
@@ -169,7 +174,7 @@ export function evaluateContextDriftGate(input: {
   // yields the non-blocking payload; the exit status says "could not look" (#5170) rather than
   // a clean exit 0.
   try {
-    return runContextDriftGate(input.projectDir, phaseArg);
+    return runContextDriftGate(ctx, phaseArg);
   } catch (err) {
     return contextDriftPayload(gateUnreadable, 'exception: ' + (err instanceof Error ? err.message : String(err)));
   }

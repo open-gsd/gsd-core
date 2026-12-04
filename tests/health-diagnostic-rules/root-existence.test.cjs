@@ -34,6 +34,7 @@ const { RULES } = rootExistence;
 
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 function planningDirOf(cwd) {
   return path.join(cwd, '.planning');
@@ -94,7 +95,7 @@ describe('E002 — PROJECT.md not found', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('E002').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -115,7 +116,7 @@ describe('E002 — PROJECT.md not found', () => {
     t.after(() => cleanup(cwd));
     writeProject(cwd, '# My Project\n\n## What This Is\n\ntext\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E002').check(snapshot), []);
   });
 });
@@ -128,7 +129,7 @@ describe('E003 — ROADMAP.md not found', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('E003').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -150,7 +151,7 @@ describe('E003 — ROADMAP.md not found', () => {
     writeState(cwd, '---\nmilestone: v1.0\n---\n');
     writeRoadmap(cwd, '## v1.0 Current 🚧\n\n### Phase 1: Foo\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E003').check(snapshot), []);
   });
 
@@ -165,7 +166,7 @@ describe('E003 — ROADMAP.md not found', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'ROADMAP.md'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('E003').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].code, 'E003');
@@ -180,7 +181,7 @@ describe('E004 — STATE.md not found', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('E004').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -201,7 +202,7 @@ describe('E004 — STATE.md not found', () => {
     t.after(() => cleanup(cwd));
     writeState(cwd, '---\nmilestone: v1.0\n---\n\n## Current Position\n\nPhase: 1 of 2\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E004').check(snapshot), []);
   });
 
@@ -216,7 +217,7 @@ describe('E004 — STATE.md not found', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'STATE.md'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('E004').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].code, 'E004');
@@ -231,7 +232,7 @@ describe('W001 — PROJECT.md missing section', () => {
     t.after(() => cleanup(cwd));
     writeProject(cwd, '# My Project\n\nno sections at all\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W001').check(snapshot);
 
     assert.equal(diagnostics.length, 3);
@@ -262,7 +263,7 @@ describe('W001 — PROJECT.md missing section', () => {
       ['# My Project', '', '## What This Is', '', '## Core Value', ''].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W001').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -286,7 +287,7 @@ describe('W001 — PROJECT.md missing section', () => {
       ].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W001').check(snapshot), []);
   });
 
@@ -295,7 +296,7 @@ describe('W001 — PROJECT.md missing section', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W001').check(snapshot), []);
     // E002 covers the absence case instead.
     assert.equal(ruleFor('E002').check(snapshot).length, 1);

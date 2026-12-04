@@ -50,6 +50,8 @@ const {
 } = require('../gsd-core/bin/lib/planning-command-router.cjs');
 
 const planningInspectLib = require('../gsd-core/bin/lib/planning-inspect.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   buildPlanningInspect,
   INSPECT_DIAGNOSTIC,
@@ -57,6 +59,34 @@ const {
   PROVENANCE,
   AGREEMENT,
 } = planningInspectLib;
+
+// ─── The root-taking exports reject a value that is not a ProjectContext (#6936) ──
+// The shared contract suite (tests/library-root-contract.test.cjs) pins the same rows across modules; they are
+// repeated here because this file is the Stryker surface for planning-inspect, and a guard no test of the shard
+// rejects through is a statement the mutation run removes and a verb string it blanks unnoticed.
+
+describe('every planning-inspect export that takes the project root rejects a value that is not a ProjectContext', () => {
+  const rootTakers = {
+    buildPlanningInspect: (root) => planningInspectLib.buildPlanningInspect(root),
+    cmdPlanningInspect: (root) => planningInspectLib.cmdPlanningInspect(root, true),
+  };
+  const namesTheFunction = (name) => (err) =>
+    err instanceof TypeError && err.message.startsWith(`${name}: a ProjectContext is required`);
+
+  for (const [name, call] of Object.entries(rootTakers)) {
+    test(`${name} throws a TypeError naming it for a string root`, () => {
+      assert.throws(() => call('/repo'), namesTheFunction(name));
+    });
+
+    test(`${name} throws a TypeError naming it for an object without a worktreeRoot`, () => {
+      assert.throws(() => call({ projectRoot: '/repo' }), namesTheFunction(name));
+    });
+
+    test(`${name} throws a TypeError naming it for null`, () => {
+      assert.throws(() => call(null), namesTheFunction(name));
+    });
+  }
+});
 
 // ─── Shared fs fixture helpers (planning-inspect only) ────────────────────────
 
@@ -354,8 +384,8 @@ describe('planning-command-router', () => {
     const calls = [];
     return {
       calls,
-      cmdPlanningInspect(cwd, raw) {
-        calls.push({ cwd, raw });
+      cmdPlanningInspect(ctx, raw) {
+        calls.push({ ctx, raw });
       },
     };
   }
@@ -364,25 +394,31 @@ describe('planning-command-router', () => {
     assert.deepStrictEqual(PLANNING_SUBCOMMANDS, ['inspect']);
   });
 
-  test('dispatches "planning inspect" and forwards cwd/raw verbatim', () => {
+  test('dispatches "planning inspect" and forwards ctx/raw verbatim', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'inspect'], cwd: '/some/cwd', raw: true, error, _planningInspect: mod });
+    const ctx = stubProjectContext('/some/cwd');
+    routePlanningCommand({ args: ['planning', 'inspect'], ctx, raw: true, error, _planningInspect: mod });
     assert.deepStrictEqual(error.calls, []);
-    assert.deepStrictEqual(mod.calls, [{ cwd: '/some/cwd', raw: true }]);
+    assert.strictEqual(mod.calls.length, 1);
+    assert.strictEqual(mod.calls[0].ctx, ctx, 'the very context object is forwarded, not rebuilt');
+    assert.strictEqual(mod.calls[0].raw, true);
   });
 
-  test('forwards a falsy raw and a different cwd verbatim (not defaulted)', () => {
+  test('forwards a falsy raw and a different ctx verbatim (not defaulted)', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'inspect'], cwd: '/other', raw: false, error, _planningInspect: mod });
-    assert.deepStrictEqual(mod.calls, [{ cwd: '/other', raw: false }]);
+    const ctx = stubProjectContext('/other');
+    routePlanningCommand({ args: ['planning', 'inspect'], ctx, raw: false, error, _planningInspect: mod });
+    assert.strictEqual(mod.calls.length, 1);
+    assert.strictEqual(mod.calls[0].ctx, ctx);
+    assert.strictEqual(mod.calls[0].raw, false);
   });
 
   test('a missing subcommand yields sdk_unknown_command and never calls the mock', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning'], cwd: '/x', raw: false, error, _planningInspect: mod });
+    routePlanningCommand({ args: ['planning'], ctx: stubProjectContext('/x'), raw: false, error, _planningInspect: mod });
     assert.strictEqual(error.calls.length, 1);
     assert.strictEqual(error.calls[0].reason, 'sdk_unknown_command');
     assert.strictEqual(error.calls[0].message, 'Unknown planning subcommand. Available: inspect');
@@ -392,7 +428,7 @@ describe('planning-command-router', () => {
   test('an unknown subcommand yields sdk_unknown_command and never calls the mock', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'bogus'], cwd: '/x', raw: false, error, _planningInspect: mod });
+    routePlanningCommand({ args: ['planning', 'bogus'], ctx: stubProjectContext('/x'), raw: false, error, _planningInspect: mod });
     assert.strictEqual(error.calls.length, 1);
     assert.strictEqual(error.calls[0].reason, 'sdk_unknown_command');
     assert.deepStrictEqual(mod.calls, []);
@@ -401,7 +437,7 @@ describe('planning-command-router', () => {
   test('a stray positional argument is a usage error naming the offender, never dispatched', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'inspect', 'extra'], cwd: '/x', raw: false, error, _planningInspect: mod });
+    routePlanningCommand({ args: ['planning', 'inspect', 'extra'], ctx: stubProjectContext('/x'), raw: false, error, _planningInspect: mod });
     assert.strictEqual(error.calls.length, 1);
     assert.strictEqual(error.calls[0].reason, 'usage');
     assert.strictEqual(
@@ -414,7 +450,7 @@ describe('planning-command-router', () => {
   test('an unknown flag is a usage error naming it as a flag, never dispatched', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'inspect', '--nope'], cwd: '/x', raw: false, error, _planningInspect: mod });
+    routePlanningCommand({ args: ['planning', 'inspect', '--nope'], ctx: stubProjectContext('/x'), raw: false, error, _planningInspect: mod });
     assert.strictEqual(error.calls.length, 1);
     assert.strictEqual(error.calls[0].reason, 'usage');
     assert.strictEqual(
@@ -431,7 +467,7 @@ describe('planning-command-router', () => {
     const cwd = mkCwd();
     t.after(() => cleanup(cwd));
     const error = mockError();
-    routePlanningCommand({ args: ['planning', 'inspect'], cwd, raw: true, error });
+    routePlanningCommand({ args: ['planning', 'inspect'], ctx: resolveProjectContext(cwd), raw: true, error });
     assert.deepStrictEqual(error.calls, []);
   });
 });
@@ -445,7 +481,7 @@ describe('planning-inspect — planning root absent', () => {
     const cwd = mkCwd();
     t.after(() => cleanup(cwd));
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.strictEqual(result.schema_version, 1);
     assert.strictEqual(result.generated_from.planning_root, null);
@@ -526,7 +562,7 @@ describe('planning-inspect — healthy two-phase project', () => {
     t.after(() => cleanup(cwd));
     buildHealthy(cwd);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.strictEqual(result.phases.length, 2);
     assert.strictEqual(result.milestone.version, 'v1.0');
@@ -631,7 +667,7 @@ describe('planning-inspect — task provenance/agreement variety, checkpoint, or
     t.after(() => cleanup(cwd));
     build(cwd);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.deepStrictEqual(result.orphan_phase_dirs, ['99-orphan']);
     assert.strictEqual(result.phases.length, 1);
@@ -726,7 +762,7 @@ describe('planning-inspect — percent withheld, unreadable plan/summary, comple
     t.after(() => cleanup(cwd));
     build(cwd);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     const [foo, bar] = result.phases;
     assert.deepStrictEqual(foo.goal, { value: 'Ship the foo module.', scope: 'complete' });
@@ -779,7 +815,7 @@ describe('planning-inspect — UAT unreadable, UAT items, requirements unreadabl
     const p1 = phaseDirOf(cwd, '01-foo');
     fs.mkdirSync(path.join(p1, '1-UAT.md'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(result.phases[0].uat, { unresolved: [], scope: 'truncated' });
     assert.strictEqual(result.phases[0].scope, 'truncated');
     const codes = diagnosticCodes(result);
@@ -815,7 +851,7 @@ describe('planning-inspect — UAT unreadable, UAT items, requirements unreadabl
       '',
     ].join('\n'));
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(result.phases[0].uat, {
       scope: 'complete',
       unresolved: [{ test: 1, name: 'Sign up flow', expected: 'user can sign up', result: 'pending', category: 'pending' }],
@@ -829,7 +865,7 @@ describe('planning-inspect — UAT unreadable, UAT items, requirements unreadabl
     writeFile(cwd, '.planning/ROADMAP.md', ['## v1.0 Current 🚧', '', '## Phases', ''].join('\n'));
     fs.mkdirSync(path.join(cwd, '.planning/REQUIREMENTS.md'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(result.requirements, []);
     assert.ok(diagnosticCodes(result).includes(INSPECT_DIAGNOSTIC.REQUIREMENTS_UNREADABLE));
     assert.strictEqual(diagnosticCodes(result).includes(INSPECT_DIAGNOSTIC.REQUIREMENTS_ABSENT), false);
@@ -851,7 +887,7 @@ describe('planning-inspect — UAT unreadable, UAT items, requirements unreadabl
     t.after(() => cleanup(outside));
     fs.symlinkSync(outside, path.join(p1, '1-01-PLAN.md'));
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     const [plan] = result.phases[0].plans;
     assert.strictEqual(plan.scope, 'unreadable');
     assert.strictEqual(plan.objective, null);
@@ -943,7 +979,7 @@ describe('planning-inspect — published vocabularies', () => {
     t.after(() => cleanup(root));
     const cwd = `${root}${path.sep}a\\b`;
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.strictEqual(result.generated_from.cwd, cwd.split('\\').join('/'));
     assert.strictEqual(result.generated_from.cwd.includes('\\'), false);
@@ -960,7 +996,7 @@ describe('planning-inspect — verification row (#5118)', () => {
     writeReport(cwd, '03-baz', 'human_needed');
     fs.mkdirSync(phaseDirOf(cwd, '04-qux'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.deepStrictEqual(
       result.phases.map((p) => [p.dir, p.verification.status, p.verification.route]),
@@ -981,7 +1017,7 @@ describe('planning-inspect — verification row (#5118)', () => {
     writeReport(cwd, '02-bar', 'bogus-two');
     writeReport(cwd, '03-baz', 'passed');
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     const [one, two, three] = result.phases.map((p) => p.verification);
     assert.strictEqual(one.status, null);
@@ -1002,9 +1038,9 @@ describe('planning-inspect — verification row (#5118)', () => {
     mkPlanningProject(cwd, [[1, 'Foo'], [2, 'Bar']]);
     writeReport(cwd, '01-foo', 'bogus-one');
     writeReport(cwd, '02-bar', 'bogus-two');
-    const firstMessage = buildPlanningInspect(cwd).phases[0].verification.next_action;
+    const firstMessage = buildPlanningInspect(resolveProjectContext(cwd)).phases[0].verification.next_action;
 
-    const { stdout, stderr, thrown } = captureCommandIo(t, () => planningInspectLib.cmdPlanningInspect(cwd, false));
+    const { stdout, stderr, thrown } = captureCommandIo(t, () => planningInspectLib.cmdPlanningInspect(resolveProjectContext(cwd), false));
 
     assert.ok(thrown, 'the command must fail');
     assert.strictEqual(thrown.name, 'ExitError');
@@ -1019,11 +1055,11 @@ describe('planning-inspect — verification row (#5118)', () => {
     mkPlanningProject(cwd, [[1, 'Foo']]);
     writeReport(cwd, '01-foo', 'passed');
 
-    const { stdout, stderr, thrown } = captureCommandIo(t, () => planningInspectLib.cmdPlanningInspect(cwd, false));
+    const { stdout, stderr, thrown } = captureCommandIo(t, () => planningInspectLib.cmdPlanningInspect(resolveProjectContext(cwd), false));
 
     assert.strictEqual(thrown, null);
     assert.strictEqual(stderr, '');
-    assert.deepStrictEqual(JSON.parse(stdout), JSON.parse(JSON.stringify(buildPlanningInspect(cwd))));
+    assert.deepStrictEqual(JSON.parse(stdout), JSON.parse(JSON.stringify(buildPlanningInspect(resolveProjectContext(cwd)))));
   });
 });
 
@@ -1040,7 +1076,7 @@ describe('planning-inspect — containment (#5118)', () => {
     writeAbs(path.join(escaped, '1-UAT.md'), '# UAT\n\n## Tests\n\n### 1. Secret\nexpected: SECRET EXPECTED\nresult: pending\n');
     fs.symlinkSync(outside, path.join(cwd, '.planning', 'phases'), 'junction');
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     const [row] = result.phases;
     assert.strictEqual(row.dir, '01-foo');
@@ -1070,7 +1106,7 @@ describe('planning-inspect — containment (#5118)', () => {
     fs.mkdirSync(phaseDirOf(cwd, '01-foo'), { recursive: true });
     fs.symlinkSync(outside, path.join(phaseDirOf(cwd, '01-foo'), '1-VERIFICATION.md'));
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.deepStrictEqual(
       [result.phases[0].verification.status, result.phases[0].verification.route],
@@ -1089,7 +1125,7 @@ describe('planning-inspect — containment (#5118)', () => {
     t.after(() => cleanup(outside));
     fs.symlinkSync(outside, path.join(cwd, '.planning', 'REQUIREMENTS.md'));
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.deepStrictEqual(result.requirements, []);
     assert.deepStrictEqual(diagnosticRows(result, cwd).filter((r) => r[0].startsWith('requirements_')), [
@@ -1108,7 +1144,7 @@ describe('planning-inspect — containment (#5118)', () => {
       return original.call(fs, target, ...rest);
     });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     mocked.mock.restore();
 
     assert.deepStrictEqual(diagnosticRows(result, cwd).filter((r) => r[0].startsWith('requirements_')), [
@@ -1126,7 +1162,7 @@ describe('planning-inspect — containment (#5118)', () => {
       return original.call(fs, target, ...rest);
     });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     mocked.mock.restore();
 
     assert.deepStrictEqual(diagnosticRows(result, cwd).filter((r) => r[0].startsWith('requirements_')), [
@@ -1142,7 +1178,7 @@ describe('planning-inspect — degraded-read diagnostics, verbatim', () => {
     mkPlanningProject(cwd, [[1, 'Foo']]);
     writeAbs(path.join(phaseDirOf(cwd, '01-foo'), '1-UAT.md'), ['# UAT: Phase 1', '', '## Tests', '', '### 1. Sign up flow', 'expected: user can sign up', ''].join('\n'));
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.deepStrictEqual(result.phases[0].uat, { unresolved: [], scope: 'truncated' });
     assert.deepStrictEqual(diagnosticRows(result, cwd), [
@@ -1160,7 +1196,7 @@ describe('planning-inspect — degraded-read diagnostics, verbatim', () => {
     writeFile(cwd, '.planning/STATE.md', frontmatterDoc(["gsd_state_version: '1.0'", 'status: planning', 'milestone: v1.0'], []));
     fs.mkdirSync(phaseDirOf(cwd, '01-foo'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
 
     assert.deepStrictEqual(result.phases.map((p) => [p.dir, p.goal, p.dependencies]), [
       ['01-foo', { value: null, scope: 'unreadable' }, { value: [], scope: 'unreadable' }],
@@ -1230,7 +1266,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     // phase-plan-index's node set — never blocked.
     writeHaltPlan(dir, '1-PLAN-08-legacy.md', ['depends_on: [1-01]']);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     const [phase] = result.phases;
 
     assert.deepStrictEqual(haltRows(phase), [
@@ -1258,7 +1294,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltSummary(dir, '1-01-SUMMARY.md', ['status: halted']);
     writeHaltPlan(dir, '1-02-PLAN.md', ['depends_on: [1-01]']);
 
-    const [phase] = buildPlanningInspect(cwd).phases;
+    const [phase] = buildPlanningInspect(resolveProjectContext(cwd)).phases;
     assert.deepStrictEqual(haltRows(phase), [
       ['1-01', true, true, []],
       ['1-02', false, false, []],
@@ -1274,7 +1310,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltSummary(dir, '01-06-SUMMARY.md', ['status: halted']);
     writeHaltPlan(dir, '01-07-PLAN.md', ['wave: 2', 'depends_on: [01-06]']);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     const [phase] = result.phases;
     // hasSummary keeps its older filename rule (false here); halted, like
     // summary_count and phase-plan-index, pairs by canonical id.
@@ -1298,7 +1334,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '1-03-PLAN.md', ['wave: 1']);
     writeHaltSummary(dir, '1-03-SUMMARY.md', ['status: halted']);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(haltRows(result.phases[0]), [
       ['1-01', true, false, []],
       ['1-02', false, false, []],
@@ -1317,7 +1353,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '01-06-scaffolding-PLAN.md', ['wave: 1']);
     fs.mkdirSync(path.join(dir, '01-06-SUMMARY.md'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(haltRows(result.phases[0]), [['01-06-scaffolding', false, false, []]]);
     assert.deepStrictEqual(
       diagnosticRows(result, cwd).filter(([code]) => code === INSPECT_DIAGNOSTIC.SUMMARY_UNREADABLE),
@@ -1339,7 +1375,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '1-02-PLAN.md', ['wave: 1']);
     writeHaltSummary(dir, '1-02-SUMMARY.md', ['status: halted']);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(haltRows(result.phases[0]), [
       ['1-01', true, false, []],
       ['1-02', true, true, []],
@@ -1356,7 +1392,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltSummary(dir, '1-01-SUMMARY.md', ['status: halted']);
     writeHaltPlan(dir, '1-02-PLAN.md', ['depends_on: [1-01]']);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     const [phase] = result.phases;
     assert.deepStrictEqual(haltRows(phase), [
       ['1-01', false, true, []],
@@ -1374,7 +1410,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '1-02-PLAN.md', ['depends_on: [1-01]']);
     writeHaltPlan(dir, '1-03-PLAN.md', ['wave: 1']);
 
-    const [phase] = buildPlanningInspect(cwd).phases;
+    const [phase] = buildPlanningInspect(resolveProjectContext(cwd)).phases;
     // computeHaltPropagation's #2830 defect-1 rule: a plan the DAG cannot
     // order is never reported runnable-by-omission.
     assert.deepStrictEqual(haltRows(phase), [
@@ -1405,7 +1441,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(p2, '2-02-PLAN.md', ['wave: 1']);
     writeHaltSummary(p2, '2-02-SUMMARY.md', ['status: HALTED']);
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(result.phases.map((p) => [p.dir, p.plan_count, p.summary_count, p.halted_count]), [
       ['01-foo', 3, 2, 1],
       ['02-bar', 2, 2, 2],
@@ -1432,7 +1468,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltSummary(dir, 'y-03-SUMMARY.md', ['status: halted']);
     writeHaltPlan(dir, 'y-04-PLAN.md', ['depends_on: ["03"]']);
 
-    const byId = new Map(buildPlanningInspect(cwd).phases[0].plans.map((p) => [p.id, p]));
+    const byId = new Map(buildPlanningInspect(resolveProjectContext(cwd)).phases[0].plans.map((p) => [p.id, p]));
     assert.strictEqual(byId.get('x-01').halted, true);
     assert.deepStrictEqual(byId.get('x-02').blocked_by, []);
     assert.deepStrictEqual(byId.get('y-04').blocked_by, ['y-03']);
@@ -1449,7 +1485,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, 'plans/PLAN-01-01.md', ['wave: 1']);
     writeHaltPlan(dir, '01-02-PLAN.md', ['depends_on: [01-01]']);
 
-    const byId = new Map(buildPlanningInspect(cwd).phases[0].plans.map((p) => [p.id, p]));
+    const byId = new Map(buildPlanningInspect(resolveProjectContext(cwd)).phases[0].plans.map((p) => [p.id, p]));
     assert.deepStrictEqual(byId.get('01-02').blocked_by, ['z-01-01']);
   });
 
@@ -1465,7 +1501,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, 'B-01-01-PLAN.md', ['wave: 1']);
     writeHaltPlan(dir, '01-02-PLAN.md', ['depends_on: [01-01]']);
 
-    const byId = new Map(buildPlanningInspect(cwd).phases[0].plans.map((p) => [p.id, p]));
+    const byId = new Map(buildPlanningInspect(resolveProjectContext(cwd)).phases[0].plans.map((p) => [p.id, p]));
     assert.deepStrictEqual(byId.get('01-02').blocked_by, ['a-01-01']);
   });
 
@@ -1477,7 +1513,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '01-06-beta-PLAN.md', ['wave: 1']);
     fs.mkdirSync(path.join(dir, '01-06-SUMMARY.md'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(
       diagnosticRows(result, cwd).filter(([code]) => code === INSPECT_DIAGNOSTIC.SUMMARY_UNREADABLE),
       [['summary_unreadable', '01-06-SUMMARY.md', 'Summary file could not be read; whether this plan halted is unknown.']],
@@ -1494,7 +1530,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '01-06-scaffolding-PLAN.md', ['wave: 1']);
     fs.mkdirSync(path.join(dir, '01-06-SUMMARY.md'), { recursive: true });
 
-    const result = buildPlanningInspect(cwd);
+    const result = buildPlanningInspect(resolveProjectContext(cwd));
     assert.deepStrictEqual(
       diagnosticRows(result, cwd).filter(([code]) => code === INSPECT_DIAGNOSTIC.SUMMARY_UNREADABLE),
       [['summary_unreadable', '01-06-SUMMARY.md', 'Summary file could not be read; file provenance for this plan is unknown.']],
@@ -1511,7 +1547,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
     writeHaltPlan(dir, '01-06-PLAN.md', ['wave: 1']);
     writeHaltSummary(dir, '01-06-review-SUMMARY.md', ['status: halted']);
 
-    const [phase] = buildPlanningInspect(cwd).phases;
+    const [phase] = buildPlanningInspect(resolveProjectContext(cwd)).phases;
     assert.deepStrictEqual(haltRows(phase), [['01-06', false, false, []]]);
     assert.strictEqual(phase.summary_count, 0);
     assert.strictEqual(phase.halted_count, 0);
@@ -1535,7 +1571,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
         }
         return original.call(fs, target, ...rest);
       });
-      const result = buildPlanningInspect(cwd);
+      const result = buildPlanningInspect(resolveProjectContext(cwd));
       mocked.mock.restore();
       const [phase] = result.phases;
       return {
@@ -1577,7 +1613,7 @@ describe('planning-inspect — halted plans (#5823)', () => {
         }
         return original.call(fs, target, ...rest);
       });
-      const result = buildPlanningInspect(cwd);
+      const result = buildPlanningInspect(resolveProjectContext(cwd));
       mocked.mock.restore();
       const [phase] = result.phases;
       return { opens, counts: [phase.summary_count, phase.halted_count] };

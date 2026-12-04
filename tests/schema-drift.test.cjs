@@ -361,7 +361,7 @@ describe('verify schema-drift CLI command', () => {
     // the schema-drift gate is a gate module, the router formats its result).
     const { spawnSync } = require('node:child_process');
     const routerPath = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'check-command-router.cjs');
-    const script = `require(${JSON.stringify(routerPath)}).routeCheckCommand({ args: ['check', 'verify-schema-drift', '01-setup'], cwd: ${JSON.stringify(tmpDir)}, raw: false, env: {} });`;
+    const script = `require(${JSON.stringify(routerPath)}).routeCheckCommand({ args: ['check', 'verify-schema-drift', '01-setup'], ctx: require(${JSON.stringify(path.join(path.dirname(routerPath), 'project-context.cjs'))}).resolveProjectContext(${JSON.stringify(tmpDir)}), raw: false, env: {} });`;
     const r = spawnSync(process.execPath, ['-e', script], {
       cwd: tmpDir,
       encoding: 'utf-8',

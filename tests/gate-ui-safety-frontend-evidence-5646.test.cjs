@@ -19,6 +19,7 @@ const { cleanup, createTempDir } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { computeUiSafetyGate } = require('../gsd-core/bin/lib/gate-ui-safety.cjs');
 const { computeUiPlanGate } = require('../gsd-core/bin/lib/check-command-router.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const GIT_ENV = {
   ...process.env,
@@ -78,7 +79,7 @@ const BROKEN_PACKAGE = { 'package.json': '{ not json' };
 describe('ui-safety-gate requires static frontend evidence, as ui-plan-gate does (#5646)', () => {
   test('a Python-only phase with an .html fixture does not block (#5646)', () => {
     const dir = project({ phaseFiles: { ...HTML_FIXTURE, 'src/app.py': PY } });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.frontend, true);
     assert.equal(r.hasUiFiles, true);
     assert.equal(r.hasUiSpec, false);
@@ -88,7 +89,7 @@ describe('ui-safety-gate requires static frontend evidence, as ui-plan-gate does
 
   test('a Python file under a ui/ directory does not block (#5646)', () => {
     const dir = project({ phaseFiles: UI_DIR_PY });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasUiFiles, true);
     assert.equal(r.hasFrontendEvidence, false);
     assert.equal(r.block, false);
@@ -96,42 +97,42 @@ describe('ui-safety-gate requires static frontend evidence, as ui-plan-gate does
 
   test('a component-framework file still blocks (#5646)', () => {
     const dir = project({ phaseFiles: TSX_COMPONENT });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasFrontendEvidence, true);
     assert.equal(r.block, true);
   });
 
   test('a UI-framework dependency still blocks (#5646)', () => {
     const dir = project({ rootFiles: REACT_PACKAGE, phaseFiles: HTML_FIXTURE });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasFrontendEvidence, true);
     assert.equal(r.block, true);
   });
 
   test('native UI evidence still blocks (#5646)', () => {
     const dir = project({ rootFiles: SWIFTUI, phaseFiles: { 'Sources/theme.css': 'a { color: red }\n' } });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasFrontendEvidence, true);
     assert.equal(r.block, true);
   });
 
   test('no UI files changed does not block even with evidence in the tree (#5646)', () => {
     const dir = project({ rootFiles: REACT_PACKAGE, phaseFiles: { 'src/app.py': PY } });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasUiFiles, false);
     assert.equal(r.block, false);
   });
 
   test('a non-frontend phase never blocks (#5646)', () => {
     const dir = project({ goal: BACKEND_GOAL, phaseFiles: TSX_COMPONENT });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.frontend, false);
     assert.equal(r.block, false);
   });
 
   test('unreadable frontend evidence without a UI-SPEC is reported, not passed (#5646)', () => {
     const dir = project({ rootFiles: BROKEN_PACKAGE, phaseFiles: HTML_FIXTURE });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasFrontendEvidence, false);
     assert.equal(r.block, false);
     assert.equal(typeof r.readError, 'string', 'the verdict must say the evidence could not be read');
@@ -139,7 +140,7 @@ describe('ui-safety-gate requires static frontend evidence, as ui-plan-gate does
 
   test('a UI-SPEC clears unreadable evidence (#5646)', () => {
     const dir = project({ rootFiles: BROKEN_PACKAGE, phaseFiles: HTML_FIXTURE, uiSpec: true });
-    const r = computeUiSafetyGate(dir, '1');
+    const r = computeUiSafetyGate(resolveProjectContext(dir), '1');
     assert.equal(r.hasUiSpec, true);
     assert.equal(r.block, false);
     assert.equal(r.readError, undefined);
@@ -156,8 +157,8 @@ describe('ui-safety-gate requires static frontend evidence, as ui-plan-gate does
     ];
     for (const spec of cases) {
       const dir = project(spec);
-      const plan = computeUiPlanGate(dir, '1');
-      const safety = computeUiSafetyGate(dir, '1');
+      const plan = computeUiPlanGate(resolveProjectContext(dir), '1');
+      const safety = computeUiSafetyGate(resolveProjectContext(dir), '1');
       const label = JSON.stringify(Object.keys({ ...spec.rootFiles, ...spec.phaseFiles }));
       assert.equal(safety.hasUiFiles, true, `every case changes a UI-pattern file: ${label}`);
       assert.equal(safety.hasFrontendEvidence, plan.hasFrontendEvidence, `evidence differs for ${label}`);

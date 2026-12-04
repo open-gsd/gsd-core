@@ -15,6 +15,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import capabilityActivationMod = require('./capability-activation.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { resolveConfigKey } = capabilityActivationMod;
 
 /**
@@ -22,7 +23,9 @@ const { resolveConfigKey } = capabilityActivationMod;
  * QUIET: a malformed config.json is "key absent" with nothing written to stderr (the pre-#5139
  * gate readers printed nothing either); `config-get` keeps its one-time parse warning.
  */
-export function readWorkflowConfigValue(projectDir: string, dotKey: string): { found: boolean; value: unknown } {
+export function readWorkflowConfigValue(ctx: ProjectContext, dotKey: string): { found: boolean; value: unknown } {
+  requireProjectContext(ctx, 'readWorkflowConfigValue');
+  const projectDir = ctx.projectRoot;
   return resolveConfigKey(dotKey, { config: {}, cwd: projectDir, registry: {}, quiet: true });
 }
 
@@ -31,8 +34,9 @@ export function readWorkflowConfigValue(projectDir: string, dotKey: string): { f
  * A boolean is taken as written; the strings `'true'`/`'false'` (any case) are coerced; anything
  * else — including an absent key or an unreadable config — leaves the gate ENABLED.
  */
-export function isDecisionCoverageGateEnabled(projectDir: string): boolean {
-  const resolved = readWorkflowConfigValue(projectDir, 'workflow.context_coverage_gate');
+export function isDecisionCoverageGateEnabled(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'isDecisionCoverageGateEnabled');
+  const resolved = readWorkflowConfigValue(ctx, 'workflow.context_coverage_gate');
   const value = resolved.found ? resolved.value : undefined;
   if (typeof value === 'boolean') return value;
   if (typeof value === 'string') {

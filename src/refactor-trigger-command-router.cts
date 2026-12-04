@@ -58,10 +58,11 @@ import planningWorkspaceMod = require('./planning-workspace.cjs');
 // deferred into the handlers.
 import type * as ComplexityTriggerModule from './complexity-trigger.cjs';
 import type { AnalyzedFile, Candidate, Evaluation, Proposal } from './complexity-trigger.cjs';
+// ADR-4908: the context type comes through a gate module that re-exports it (lint forbids importing project-context in a router).
+import type { ProjectContext } from './gate-codebase-drift.cjs';
 import type * as GitBaseBranchModule from './git-base-branch.cjs';
 import type * as BrokenWindowsModule from './broken-windows.cjs';
 import type { Ledger, WindowEntry } from './broken-windows.cjs';
-import { contextForRoot } from './project-context.cjs';
 
 const { output } = io;
 const { makeInvalidArgs } = commandRoutingHub;
@@ -90,7 +91,8 @@ const _defaultCore: CoreModule = { output };
 
 interface RouteRefactorTriggerCommandOptions {
   args: string[];
-  cwd: string;
+  /** The resolved ProjectContext (ADR-4908). */
+  ctx: ProjectContext;
   raw: boolean;
   error: (message: string, reason?: string) => void;
   /** Test seam: inject a mock complexity-trigger module. Defaults to the real module. */
@@ -214,9 +216,8 @@ interface ResolvedPhase {
  * exist), so callers report REFACTOR_INVALID_PHASE, never
  * REFACTOR_GIT_UNAVAILABLE, for this case.
  */
-function resolvePhaseDirForArg(cwd: string, phaseArg: string): ResolvedPhase | null {
-  const rootCtx = contextForRoot(cwd);
-  const search = findPhaseInternal(rootCtx, phaseArg, undefined, phaseDirectoryOptions(rootCtx));
+function resolvePhaseDirForArg(ctx: ProjectContext, phaseArg: string): ResolvedPhase | null {
+  const search = findPhaseInternal(ctx, phaseArg, undefined, phaseDirectoryOptions(ctx));
   if (!search || search.found !== true) return null;
   return { phaseDir: search.directory, padded: search.phase_number };
 }
@@ -241,7 +242,8 @@ function resolvePhaseDirForArg(cwd: string, phaseArg: string): ResolvedPhase | n
  * propagated — so callers can keep using their existing null-means-skip
  * convention (`REASON.REFACTOR_FILE_UNREADABLE`) uniformly.
  */
-function resolveConfinedPath(cwd: string, relFile: string): string | null {
+function resolveConfinedPath(ctx: ProjectContext, relFile: string): string | null {
+  const cwd = ctx.projectRoot;
   const root = path.resolve(cwd);
   // ADR-4650 decision 6: lexical family — resolving the symlink here would
   // undo the refuse-don't-resolve posture documented above; `lstatSync` below
@@ -260,7 +262,8 @@ function artifactFileName(padded: string, complexity: ComplexityModule): string 
   return `${padded}${complexity.PROPOSAL_SUFFIX}`;
 }
 
-function artifactAbsPath(cwd: string, phaseDir: string, padded: string, complexity: ComplexityModule): string {
+function artifactAbsPath(ctx: ProjectContext, phaseDir: string, padded: string, complexity: ComplexityModule): string {
+  const cwd = ctx.projectRoot;
   return path.join(cwd, phaseDir, artifactFileName(padded, complexity));
 }
 
@@ -301,10 +304,11 @@ function writeTextAtomic(filePath: string, content: string): void {
  * object — refactor-trigger is first-party, so the overlay/consent machinery
  * has nothing to add here and this avoids the extra indirection.
  */
-function readEvalConfig(cwd: string): { threshold: unknown; jumpDelta: unknown; strict: boolean; windowsEnforce: boolean } {
+function readEvalConfig(ctx: ProjectContext): { threshold: unknown; jumpDelta: unknown; strict: boolean; windowsEnforce: boolean } {
+  const cwd = ctx.projectRoot;
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const registry = require('./capability-registry.cjs') as Record<string, unknown>;
-  const config = loadConfig(contextForRoot(cwd));
+  const config = loadConfig(ctx);
   const threshold = resolveConfigKey('refactor.complexity_threshold', { config, cwd, registry }).value;
   const jumpDelta = resolveConfigKey('refactor.complexity_jump_delta', { config, cwd, registry }).value;
   const strict = resolveConfigKey('refactor.trigger_strict', { config, cwd, registry }).value;
@@ -355,12 +359,13 @@ function strictNotEnforcingWarning(
 
 // ─── Broken-windows integration (strict mode; OPTIONAL) ─────────────────────
 
-function windowsLedgerPath(cwd: string, windows: WindowsModule): string {
+function windowsLedgerPath(ctx: ProjectContext, windows: WindowsModule): string {
+  const cwd = ctx.projectRoot;
   return path.join(cwd, '.planning', windows.LEDGER_FILE_NAME);
 }
 
-function readLedgerOrEmpty(cwd: string, windows: WindowsModule): Ledger | null {
-  const ledgerPath = windowsLedgerPath(cwd, windows);
+function readLedgerOrEmpty(ctx: ProjectContext, windows: WindowsModule): Ledger | null {
+  const ledgerPath = windowsLedgerPath(ctx, windows);
   try {
     const raw = fs.readFileSync(ledgerPath, 'utf8');
     return windows.parseLedger(raw);
@@ -391,7 +396,7 @@ function findOpenDeviationEntry(ledger: Ledger, phase: string, file: string, lin
  * error, never throws.
  */
 function loadWindowsOrDegrade(
-  cwd: string,
+  ctx: ProjectContext,
   windowsOverride: WindowsModule | undefined,
 ): { ok: true; windows: WindowsModule; ledger: Ledger } | { ok: false; note: string } {
   let windows: WindowsModule;
@@ -401,7 +406,7 @@ function loadWindowsOrDegrade(
   } catch {
     return { ok: false, note: 'broken-windows capability unavailable — proposal recorded locally only' };
   }
-  const ledger = readLedgerOrEmpty(cwd, windows);
+  const ledger = readLedgerOrEmpty(ctx, windows);
   if (ledger === null) {
     return { ok: false, note: 'broken-windows ledger unreadable — proposal recorded locally only' };
   }
@@ -416,7 +421,8 @@ function loadWindowsOrDegrade(
  * compiled module, never through the injectable `windowsOverride` seam:
  * the lock is infrastructure, not a parser stand-in.
  */
-function withLedgerLock<T>(cwd: string, fn: () => T): T {
+function withLedgerLock<T>(ctx: ProjectContext, fn: () => T): T {
+  const cwd = ctx.projectRoot;
   let lockMod: {
     withLedgerLock: (cwd: string, fn: () => T) => T;
   };
@@ -446,7 +452,7 @@ function withLedgerLock<T>(cwd: string, fn: () => T): T {
  * file/line) and does not append a second one.
  */
 function recordStrictWindow(
-  cwd: string,
+  ctx: ProjectContext,
   padded: string,
   target: Candidate,
   windowsOverride: WindowsModule | undefined,
@@ -461,19 +467,19 @@ function recordStrictWindow(
   // refusal degrades to `{ recorded: false, note }` like every other
   // failure, it never throws out of this function.
   try {
-    return withLedgerLock(cwd, () => recordStrictWindowLocked(cwd, padded, target, windowsOverride));
+    return withLedgerLock(ctx, () => recordStrictWindowLocked(ctx, padded, target, windowsOverride));
   } catch (e) {
     return { recorded: false, note: `failed to record broken-windows entry: ${e instanceof Error ? e.message : String(e)}` };
   }
 }
 
 function recordStrictWindowLocked(
-  cwd: string,
+  ctx: ProjectContext,
   padded: string,
   target: Candidate,
   windowsOverride: WindowsModule | undefined,
 ): { recorded: boolean; note?: string } {
-  const loaded = loadWindowsOrDegrade(cwd, windowsOverride);
+  const loaded = loadWindowsOrDegrade(ctx, windowsOverride);
   if (!loaded.ok) return { recorded: false, note: loaded.note };
   const { windows, ledger } = loaded;
 
@@ -492,7 +498,7 @@ function recordStrictWindowLocked(
       { kind: 'deviation', phase: padded, file: target.file, line: target.startLine, description },
       { now },
     );
-    writeTextAtomic(windowsLedgerPath(cwd, windows), windows.renderLedger(result.ledger));
+    writeTextAtomic(windowsLedgerPath(ctx, windows), windows.renderLedger(result.ledger));
     return { recorded: true };
   } catch (e) {
     return { recorded: false, note: `failed to record broken-windows entry: ${e instanceof Error ? e.message : String(e)}` };
@@ -507,7 +513,7 @@ function recordStrictWindowLocked(
  * `accept`/`decline` never tell a user "it failed" without saying why.
  */
 function resolveLedgerWindow(
-  cwd: string,
+  ctx: ProjectContext,
   padded: string,
   file: string,
   line: number,
@@ -520,14 +526,14 @@ function resolveLedgerWindow(
   // lose its own write to this one). Same degrade contract: the lock's
   // typed refusal degrades, never throws.
   try {
-    return withLedgerLock(cwd, () => resolveLedgerWindowLocked(cwd, padded, file, line, kind, reasonText, windowsOverride));
+    return withLedgerLock(ctx, () => resolveLedgerWindowLocked(ctx, padded, file, line, kind, reasonText, windowsOverride));
   } catch (e) {
     return { resolved: false, note: `failed to resolve broken-windows entry: ${e instanceof Error ? e.message : String(e)}` };
   }
 }
 
 function resolveLedgerWindowLocked(
-  cwd: string,
+  ctx: ProjectContext,
   padded: string,
   file: string,
   line: number,
@@ -535,7 +541,7 @@ function resolveLedgerWindowLocked(
   reasonText: string,
   windowsOverride: WindowsModule | undefined,
 ): { resolved: boolean; note?: string } {
-  const loaded = loadWindowsOrDegrade(cwd, windowsOverride);
+  const loaded = loadWindowsOrDegrade(ctx, windowsOverride);
   if (!loaded.ok) return { resolved: false, note: loaded.note };
   const { windows, ledger } = loaded;
 
@@ -548,7 +554,7 @@ function resolveLedgerWindowLocked(
     const updated = kind === 'accept'
       ? windows.markFixed(ledger, entry.id, { now })
       : windows.markWaived(ledger, entry.id, reasonText || 'declined', { now });
-    writeTextAtomic(windowsLedgerPath(cwd, windows), windows.renderLedger(updated));
+    writeTextAtomic(windowsLedgerPath(ctx, windows), windows.renderLedger(updated));
     return { resolved: true };
   } catch (e) {
     return { resolved: false, note: `failed to resolve broken-windows entry: ${e instanceof Error ? e.message : String(e)}` };
@@ -570,7 +576,7 @@ const EVALUATE_USAGE = 'Usage: gsd-tools refactor evaluate --phase <N> [--since 
  * function missing" prune rule.
  */
 function analyzeTouchedFiles(
-  cwd: string,
+  ctx: ProjectContext,
   touched: string[],
   complexity: ComplexityModule,
 ): { analyzed: AnalyzedFile[]; successfullyAnalyzedFiles: string[] } {
@@ -578,7 +584,7 @@ function analyzeTouchedFiles(
   const successfullyAnalyzedFiles: string[] = [];
   for (const relFile of touched) {
     if (!complexity.isAnalyzablePath(relFile)) continue;
-    const confined = resolveConfinedPath(cwd, relFile);
+    const confined = resolveConfinedPath(ctx, relFile);
     if (confined === null) {
       analyzed.push({ file: relFile, ok: false, reason: complexity.REASON.REFACTOR_FILE_UNREADABLE });
       continue;
@@ -602,7 +608,7 @@ function analyzeTouchedFiles(
 }
 
 interface FinalizeEvaluationOptions {
-  cwd: string;
+  ctx: ProjectContext;
   phaseDir: string;
   padded: string;
   planningDirPath: string;
@@ -625,7 +631,7 @@ interface FinalizeEvaluationOptions {
  */
 function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unknown> {
   const {
-    cwd, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
+    ctx, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
     baselineRead, analyzed, successfullyAnalyzedFiles, windowsOverride,
   } = opts;
 
@@ -650,7 +656,7 @@ function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unk
       reason: target.reasons.join(','),
       candidates: evaluation.candidates,
     };
-    artifactPath = artifactAbsPath(cwd, phaseDir, padded, complexity);
+    artifactPath = artifactAbsPath(ctx, phaseDir, padded, complexity);
     try {
       writeTextAtomic(artifactPath, complexity.renderProposal(proposal));
       artifactWritten = true;
@@ -672,7 +678,7 @@ function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unk
   let ledgerNote: string | undefined;
   const warnings: Array<{ reason: string; message: string }> = [];
   if (evalConfig.strict && evaluation.verdict === complexity.VERDICT.TRIGGERED && evaluation.target) {
-    const strictResult = recordStrictWindow(cwd, padded, evaluation.target, windowsOverride);
+    const strictResult = recordStrictWindow(ctx, padded, evaluation.target, windowsOverride);
     ledgerRecorded = strictResult.recorded;
     ledgerNote = strictResult.note;
 
@@ -703,19 +709,20 @@ function finalizeEvaluation(opts: FinalizeEvaluationOptions): Record<string, unk
 
 function handleEvaluate(
   args: string[],
-  cwd: string,
+  ctx: ProjectContext,
   raw: boolean,
   c: CoreModule,
   complexity: ComplexityModule,
   git: GitModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
+  const cwd = ctx.projectRoot;
   const rest = args.slice(2);
   const phaseCheck = requirePhaseArg(rest, complexity, EVALUATE_USAGE);
   if (!phaseCheck.ok) return phaseCheck.result;
 
   // Step 3: resolve PHASE_DIR + anchor (phaseStartCommit, or --since override).
-  const resolved = resolvePhaseDirForArg(cwd, phaseCheck.phase);
+  const resolved = resolvePhaseDirForArg(ctx, phaseCheck.phase);
   if (resolved === null) {
     c.output({ verdict: complexity.VERDICT.SKIPPED, reason: complexity.REASON.REFACTOR_INVALID_PHASE, phase: phaseCheck.phase }, raw);
     return undefined;
@@ -743,12 +750,12 @@ function handleEvaluate(
   }
 
   // Step 5: filter, read, and classify each touched file.
-  const { analyzed, successfullyAnalyzedFiles } = analyzeTouchedFiles(cwd, touched, complexity);
+  const { analyzed, successfullyAnalyzedFiles } = analyzeTouchedFiles(ctx, touched, complexity);
 
   // Step 6.
   const planningDirPath = planningDir(cwd);
   const baselineRead = complexity.readBaseline(planningDirPath);
-  const evalConfig = readEvalConfig(cwd);
+  const evalConfig = readEvalConfig(ctx);
   const evaluation: Evaluation = complexity.evaluateCandidates({
     analyzed,
     baseline: baselineRead.baseline,
@@ -758,7 +765,7 @@ function handleEvaluate(
 
   // Steps 7-9: artifact write, baseline persistence, strict-mode ledger.
   const result = finalizeEvaluation({
-    cwd, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
+    ctx, phaseDir, padded, planningDirPath, complexity, evaluation, evalConfig,
     baselineRead, analyzed, successfullyAnalyzedFiles, windowsOverride,
   });
 
@@ -771,9 +778,10 @@ function handleEvaluate(
 const STATUS_USAGE = 'Usage: gsd-tools refactor status [--phase <N>] [--raw]';
 
 function scanProposals(
-  cwd: string,
+  ctx: ProjectContext,
   complexity: ComplexityModule,
 ): Array<{ phase: string; target_file: string; target_function: string; status: string; score: number }> {
+  const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningDir(cwd), 'phases');
   const results: Array<{ phase: string; target_file: string; target_function: string; status: string; score: number }> = [];
   // #1953 (phase-enumeration-drift guard): phase-directory enumeration has one
@@ -814,11 +822,11 @@ function scanProposals(
   return results;
 }
 
-function handleStatus(args: string[], cwd: string, raw: boolean, c: CoreModule, complexity: ComplexityModule): unknown {
+function handleStatus(args: string[], ctx: ProjectContext, raw: boolean, c: CoreModule, complexity: ComplexityModule): unknown {
   const rest = args.slice(2);
   const phaseFlag = readFlag(rest, '--phase');
   if (!phaseFlag.present) {
-    c.output({ proposals: scanProposals(cwd, complexity) }, raw);
+    c.output({ proposals: scanProposals(ctx, complexity) }, raw);
     return undefined;
   }
 
@@ -831,12 +839,12 @@ function handleStatus(args: string[], cwd: string, raw: boolean, c: CoreModule, 
     );
   }
 
-  const resolved = resolvePhaseDirForArg(cwd, trimmed);
+  const resolved = resolvePhaseDirForArg(ctx, trimmed);
   if (resolved === null) {
     c.output({ found: false, phase: trimmed }, raw);
     return undefined;
   }
-  const artifactPath = artifactAbsPath(cwd, resolved.phaseDir, resolved.padded, complexity);
+  const artifactPath = artifactAbsPath(ctx, resolved.phaseDir, resolved.padded, complexity);
   let text: string;
   try {
     text = fs.readFileSync(artifactPath, 'utf8');
@@ -865,8 +873,8 @@ function handleStatus(args: string[], cwd: string, raw: boolean, c: CoreModule, 
  * renamed) — reanchorBaseline always needs *a* number, and the proposal's
  * last-known score is the least-surprising fallback.
  */
-function measureCurrentScore(cwd: string, proposal: Proposal, complexity: ComplexityModule): number {
-  const confined = resolveConfinedPath(cwd, proposal.target_file);
+function measureCurrentScore(ctx: ProjectContext, proposal: Proposal, complexity: ComplexityModule): number {
+  const confined = resolveConfinedPath(ctx, proposal.target_file);
   if (confined === null) return proposal.score;
   let source: string;
   try {
@@ -889,12 +897,13 @@ function dispositionUsage(kind: 'accept' | 'decline'): string {
 function handleDisposition(
   kind: 'accept' | 'decline',
   args: string[],
-  cwd: string,
+  ctx: ProjectContext,
   raw: boolean,
   c: CoreModule,
   complexity: ComplexityModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
+  const cwd = ctx.projectRoot;
   const rest = args.slice(2);
   const usage = dispositionUsage(kind);
 
@@ -911,7 +920,7 @@ function handleDisposition(
     reasonText = reasonFlag.value;
   }
 
-  const resolved = resolvePhaseDirForArg(cwd, phaseCheck.phase);
+  const resolved = resolvePhaseDirForArg(ctx, phaseCheck.phase);
   if (resolved === null) {
     return makeInvalidArgs(
       'phase',
@@ -919,7 +928,7 @@ function handleDisposition(
       complexity.REASON.REFACTOR_ARTIFACT_NOT_FOUND,
     );
   }
-  const artifactPath = artifactAbsPath(cwd, resolved.phaseDir, resolved.padded, complexity);
+  const artifactPath = artifactAbsPath(ctx, resolved.phaseDir, resolved.padded, complexity);
   let text: string;
   try {
     text = fs.readFileSync(artifactPath, 'utf8');
@@ -948,7 +957,7 @@ function handleDisposition(
 
   const key = candidateKey(proposal.target_file, proposal.target_function);
   const now = new Date().toISOString();
-  const liveScore = measureCurrentScore(cwd, proposal, complexity);
+  const liveScore = measureCurrentScore(ctx, proposal, complexity);
   const targetCandidate = proposal.candidates.find(
     (cand) => cand.file === proposal.target_file && cand.name === proposal.target_function,
   ) ?? proposal.candidates[0] ?? null;
@@ -967,7 +976,7 @@ function handleDisposition(
   const baselineWrite = complexity.writeBaseline(planningDirPath, nextBaselineValue);
 
   const ledgerResult = resolveLedgerWindow(
-    cwd,
+    ctx,
     resolved.padded,
     proposal.target_file,
     targetCandidate ? targetCandidate.startLine : -1,
@@ -1000,12 +1009,13 @@ function handleDisposition(
  * `_complexity` test seam) and hands it to `run`.
  */
 function withActiveComplexity(
-  cwd: string,
+  ctx: ProjectContext,
   raw: boolean,
   c: CoreModule,
   complexityOverride: ComplexityModule | undefined,
   run: (complexity: ComplexityModule) => unknown,
 ): unknown {
+  const cwd = ctx.projectRoot;
   if (!isCapabilityActive(CAPABILITY_ID, cwd)) {
     c.output(disabledResponse(), raw);
     return undefined;
@@ -1015,7 +1025,7 @@ function withActiveComplexity(
   return run(complexity);
 }
 
-function routeRefactorTriggerCommand({ args, cwd, raw, error, _complexity, _git, _windows, _core }: RouteRefactorTriggerCommandOptions): void {
+function routeRefactorTriggerCommand({ args, ctx, raw, error, _complexity, _git, _windows, _core }: RouteRefactorTriggerCommandOptions): void {
   const c: CoreModule = _core ?? _defaultCore;
 
   routeHubCommandFamily({
@@ -1024,25 +1034,25 @@ function routeRefactorTriggerCommand({ args, cwd, raw, error, _complexity, _git,
     // Alphabetical for a stable unknown-subcommand message, matching intel/graphify.
     subcommands: ['accept', 'decline', 'evaluate', 'status'],
     handlers: {
-      evaluate: () => withActiveComplexity(cwd, raw, c, _complexity, (complexity) => {
+      evaluate: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const git: GitModule = _git ?? (require('./git-base-branch.cjs') as GitModule);
-        return handleEvaluate(args, cwd, raw, c, complexity, git, _windows);
+        return handleEvaluate(args, ctx, raw, c, complexity, git, _windows);
       }),
-      status: () => withActiveComplexity(cwd, raw, c, _complexity, (complexity) => handleStatus(args, cwd, raw, c, complexity)),
+      status: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => handleStatus(args, ctx, raw, c, complexity)),
       accept: () => withActiveComplexity(
-        cwd, raw, c, _complexity,
-        (complexity) => handleDisposition('accept', args, cwd, raw, c, complexity, _windows),
+        ctx, raw, c, _complexity,
+        (complexity) => handleDisposition('accept', args, ctx, raw, c, complexity, _windows),
       ),
       decline: () => withActiveComplexity(
-        cwd, raw, c, _complexity,
-        (complexity) => handleDisposition('decline', args, cwd, raw, c, complexity, _windows),
+        ctx, raw, c, _complexity,
+        (complexity) => handleDisposition('decline', args, ctx, raw, c, complexity, _windows),
       ),
     },
     unknownMessage: (subcommand: string, available: string[]) =>
       `Unknown refactor subcommand. Available: ${available.join(', ')}`,
     error,
-    cwd,
+    cwd: ctx.projectRoot,
     raw,
   });
 }
