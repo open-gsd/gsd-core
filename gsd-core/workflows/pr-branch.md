@@ -448,7 +448,8 @@ $UNMERGED_PATHS
 UNMERGED_PATHS_EOF
 
   # A conflict, failed pick or failed commit: unwind and halt, or the checkout is stranded
-  # mid-pick. Nothing staged (a planning-only pick) skips the commit.
+  # mid-pick. Nothing staged (a planning-only pick) skips the commit. A failure that did not halt would let the
+  # marker pass a commit that was never picked, and it would drop out of every later PR.
   if [ -n "${PICK_FAILED:-}" ] || [ -n "$(git diff --name-only --diff-filter=U)" ] || { ! git diff --cached --quiet && ! git commit -q -C "$HASH"; }; then
     echo "Conflict outside the .planning/ filter, or a failed pick or commit, while picking $HASH:" >&2
     git diff --name-only --diff-filter=U >&2
