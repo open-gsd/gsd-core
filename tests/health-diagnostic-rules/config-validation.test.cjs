@@ -902,6 +902,8 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostics[0].code, 'W034');
     assert.equal(diagnostics[0].severity, SEVERITY.WARNING);
     assert.equal(diagnostics[0].remedy.action, REMEDY_ACTION.ADVISE);
+    assert.deepEqual(diagnostics[0].remedy.args.shown, ['.planning/state.json', '.planning/workstreams/ws1/state.json']);
+    assert.equal(diagnostics[0].remedy.args.more, 0);
     const tracked = runAdvisedThenListTracked(cwd, diagnostics[0]);
     assert.ok(!tracked.some((rel) => rel.endsWith('state.json')), `the remedy untracked every copy: ${tracked}`);
     assert.ok(fs.existsSync(path.join(cwd, '.planning', 'state.json')), 'the file stays on disk');
@@ -926,7 +928,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(diagnostic.code, 'W034');
     assert.equal(diagnostic.severity, SEVERITY.WARNING);
     assert.equal(diagnostic.remedy.action, REMEDY_ACTION.ADVISE);
-    assert.deepEqual(configValidation.w034Listing(['.planning/a\nb/state.json']).shown, ['.planning/a\\nb/state.json'], 'the newline reaches the listing escaped');
+    assert.deepEqual(diagnostic.remedy.args.shown, ['.planning/a\\nb/state.json'], 'the newline reaches the listing escaped');
     assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', '.planning/a\nb/STATE.md'], 'the advised command untracks the newline-named path');
   });
 
@@ -1080,7 +1082,7 @@ describe('W034 — derived state.json still tracked by git', () => {
   test('W034 listing escapes format characters, cuts a long name and caps the list', () => {
     const rlo = String.fromCodePoint(0x202e);
 
-    assert.deepEqual(configValidation.w034Listing([`.planning/a${rlo}b/state.json`, '.planning/x`y/state.json']).shown[0], '.planning/a\\u{202e}b/state.json');
+    assert.deepEqual(configValidation.w034Listing([`.planning/a${rlo}b/state.json`]).shown[0], '.planning/a\\u{202e}b/state.json');
 
     const long = `.planning/${'n'.repeat(300)}/state.json`;
     assert.deepEqual(configValidation.w034Listing([long]).shown, [`${[...long].slice(0, 120).join('')}…`]);
