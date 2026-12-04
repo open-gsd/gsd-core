@@ -18,7 +18,10 @@ const { openWorkYamlFields } = require('../scripts/static-checks/text-contracts/
 const { seedWorkstream } = require('./fixtures/index.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, withHome } = require('./helpers/isolated-env.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS } = require('../gsd-core/bin/lib/milestone.cjs');
+const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and on stderr (#5482)', () => {
@@ -96,8 +99,6 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
 const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
-// Fixture DATA for G19c: a predicate timeout that a `sleep 5` gate outlives, so the real shell times out.
-const SHORT_PREDICATE_TIMEOUT_FIXTURE_SECONDS = 0.2;
 const EXIT3 = { kind: 'command-exit-zero', exitCode: 3, signal: null };
 
 const SHELL_ROOT_NAME = 'r$(touch pwned)';
@@ -399,21 +400,28 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     ]);
   });
 
-  test('G19c a gate that outlives its predicate timeout refuses the close even under onError skip', () => {
-    // A real shell: `sleep` outlives the short predicate timeout, so the gate times out in the close path.
-    writeGateCap(home, { onError: 'skip', predicate: { kind: 'command-exit-zero', command: 'sleep 5', timeout: SHORT_PREDICATE_TIMEOUT_FIXTURE_SECONDS } });
-    const err = refusal(complete());
-    assert.deepEqual(err.blocked.map((b) => [b.cap_id, b.reason, b.details.timedOut]), [['open-work', 'predicate_blocked', true], ['open-work', 'predicate_blocked', true]]);
-    assert.equal(archived(), false);
+  test('G19e a refused close prints exactly one --json-errors line even when a gate also warns (ADR-2619)', () => {
+    const blocking = { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' };
+    writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }, blocking] });
+    const r = complete();
+    refusal(r);
+    assert.equal(splitLines(r.error.trim()).length, 1, r.error);
   });
 
+  // In-process through the injected clock (the first read sets the deadline, the later ones read `elapsed`): limit-1, limit and limit+1 of the aggregate budget.
   test('G19d a gate that starts after the aggregate budget is spent is unevaluable and refuses under onError halt', (t) => {
-    // The command runs in this process: Date.now jumps past the 300 s budget on every call inside findBlockingShipGates after its first (the deadline read).
-    const real = Date.now;
-    let n = 0;
-    t.mock.method(Date, 'now', () => real() + (new Error().stack.includes('findBlockingShipGates') && ++n > 1 ? 400000 : 0));
+    withHome(t, home);
     writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0' }, onError: 'halt' });
-    assert.deepEqual(refusal(complete()).blocked.map((b) => [b.cap_id, b.reason]), [['open-work', 'unevaluable'], ['open-work', 'unevaluable']]);
+    const phasesDir = path.join(tmpDir, '.planning', 'phases');
+    const reasonsAt = (elapsed) => {
+      let reads = 0;
+      const clock = () => (reads++ === 0 ? 0 : elapsed);
+      return findBlockingShipGates(stubProjectContext(tmpDir), phasesDir, ['01-foundation'], SCOPE.COMPLETE, 'v1.0', clock).blocked.map((b) => b.reason);
+    };
+    assert.deepEqual(
+      [SHIP_GATE_RUN_BUDGET_MS - 1, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_RUN_BUDGET_MS + 1].map(reasonsAt),
+      [[], [], ['unevaluable']],
+    );
   });
 
   test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks (in-process, injected seam)', () => {

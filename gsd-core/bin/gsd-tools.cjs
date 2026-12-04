@@ -3966,7 +3966,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // new-milestone never inherits un-archived dirs. --no-archive-phases opts out.
             const archivePhases = !parsed['no-archive-phases'];
             const force = parsed.force;
-            // #2118: --dry-run prints a preview plan without mutating.
+            // #2118: --dry-run prints a preview plan and archives nothing; it still runs the blocking ship:pre gates (#5482).
             const dryRun = parsed['dry-run'];
             // #2142: quick-task archival is opt-in (default OFF) — unlike
             // --no-archive-phases' inverted shape, absence of this flag means
