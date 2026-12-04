@@ -205,6 +205,11 @@ describe('firstUnprovenMarker', () => {
       for (const quoted of [`${'a'.repeat(length)}@`, `@${'a'.repeat(length)}`, `@${'a'.repeat(length)}@`]) assert.equal(first(`echo "${quoted}"`), expected, `${length} bytes in ${quoted.slice(0, 2)}`);
     }
   });
+  // A name that gives bytes to the next path run would make the closing-quote miss try every split (the runner's timeout fails the test).
+  const BACKTRACK_TIMEOUT_MS = 5_000; // far above the linear scan, far below the exponential one
+  test('a quoted word of many unbraced placeholders that ends in a refused byte is refused', { timeout: BACKTRACK_TIMEOUT_MS }, () => {
+    assert.equal(firstUnprovenMarker(`echo "${'$GSD_MARK'.repeat(40)} *"`, NAMES), 'GSD_MARK');
+  });
   test('200 placeholders in one quoted word are cut, 201 are refused', () => {
     for (const [count, expected] of [[199, undefined], [200, undefined], [201, 'GSD_MARK']]) {
       assert.equal(first(`echo "${'@'.repeat(count)}"`), expected, `${count} placeholders`);
