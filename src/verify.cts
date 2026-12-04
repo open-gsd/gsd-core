@@ -117,11 +117,13 @@ interface SummaryVerification {
  *   stays a pure-filesystem check with no subprocess cost.
  */
 function verifySummaryCore(
-  cwd: string,
+  ctx: ProjectContext,
   summaryPath: string,
   checkFileCount?: number,
   opts?: { checkCommits?: boolean; worktreeRoot?: string },
 ): SummaryVerification {
+  requireProjectContext(ctx, 'verifySummaryCore');
+  const cwd = ctx.projectRoot;
   // #5859: init emits absolute paths (#2376); resolve keeps a relative path cwd-anchored.
   const fullPath = path.resolve(cwd, summaryPath);
   const checkCount = checkFileCount || 2;
@@ -296,7 +298,7 @@ function cmdVerifySummary(
   if (!summaryPath) {
     error('summary-path required');
   }
-  const result = verifySummaryCore(ctx.projectRoot, summaryPath, checkFileCount, { worktreeRoot: ctx.worktreeRoot });
+  const result = verifySummaryCore(ctx, summaryPath, checkFileCount, { worktreeRoot: ctx.worktreeRoot });
   output(result, raw, result.passed ? 'passed' : 'failed');
 }
 
@@ -1777,7 +1779,9 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
   );
 }
 
-function cmdVerifyPhaseCompleteness(cwd: string, phase: string, raw: boolean): void {
+function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyPhaseCompleteness');
+  const cwd = ctx.projectRoot;
   if (!phase) {
     error('phase required');
   }
@@ -1845,7 +1849,9 @@ function stripLineSuffix(ref: string): string {
   return ref.replace(/:\d+(?:-\d+)?$/, '');
 }
 
-function cmdVerifyReferences(cwd: string, filePath: string, raw: boolean): void {
+function cmdVerifyReferences(ctx: ProjectContext, filePath: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyReferences');
+  const cwd = ctx.projectRoot;
   if (!filePath) {
     error('file path required');
   }
@@ -1949,7 +1955,9 @@ function cmdVerifyCommits(ctx: ProjectContext, hashes: string[], raw: boolean): 
   );
 }
 
-function cmdVerifyArtifacts(cwd: string, planFilePath: string, raw: boolean): void {
+function cmdVerifyArtifacts(ctx: ProjectContext, planFilePath: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyArtifacts');
+  const cwd = ctx.projectRoot;
   if (!planFilePath) {
     error('plan file path required');
   }
@@ -2109,7 +2117,9 @@ function collectPromisedFilesAtOrAfterWave(phaseDir: string, minWave: number): {
   return { files: promised, unreadable };
 }
 
-function cmdVerifyKeyLinks(cwd: string, planFilePath: string, raw: boolean): void {
+function cmdVerifyKeyLinks(ctx: ProjectContext, planFilePath: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyKeyLinks');
+  const cwd = ctx.projectRoot;
   if (!planFilePath) {
     error('plan file path required');
   }
@@ -2398,7 +2408,9 @@ function diagnosticToIssueEntry(diagnostic: HealthDiagnostic, slash: (name: stri
   };
 }
 
-function cmdValidateConsistency(cwd: string, raw: boolean): void {
+function cmdValidateConsistency(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdValidateConsistency');
+  const cwd = ctx.projectRoot;
   const planBase = planningDir(cwd);
   const roadmapPath = path.join(planBase, 'ROADMAP.md');
   const errors: string[] = [];
@@ -2600,7 +2612,9 @@ function cmdValidateHealth(
   return result;
 }
 
-function cmdValidateAgents(cwd: string, raw: boolean): void {
+function cmdValidateAgents(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdValidateAgents');
+  const cwd = ctx.projectRoot;
   const runtime = resolveRuntime(cwd);
   const agentStatus = checkAgentsInstalled(runtime, cwd);
   const expected = Object.keys(MODEL_PROFILES);

@@ -36,7 +36,6 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { gitChildEnv, gitIn, refOf } = require('./helpers/isolated-env.cjs');
 const {
   extractBashBlockContaining,
@@ -361,12 +360,14 @@ describe('#1146: git.base-branch resolver', () => {
 
 const gitBaseBranch = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'git-base-branch.cjs'));
 const { createTempGitProject, createTempDir } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('#1268 gitWorktreeInfoInternal: relocation to git-base-branch', () => {
   test('gitWorktreeInfoInternal(createTempGitProject()) returns {inside:true, worktreeRoot:<non-empty string>}', (t) => {
     const dir = createTempGitProject('gsd-wt-info-');
     t.after(() => cleanup(dir));
-    const result = gitBaseBranch.gitWorktreeInfoInternal(dir);
+    const result = gitBaseBranch.gitWorktreeInfoInternal(resolveProjectContext(dir));
     // `git rev-parse --show-toplevel` reports the resolved (symlink-free) path,
     // which on macOS differs from the mkdtemp path (/var → /private/var). Pin the
     // exact value rather than "a non-empty string": a resolver that returned the
@@ -390,7 +391,7 @@ describe('#1268 gitWorktreeInfoInternal: relocation to git-base-branch', () => {
   test('gitWorktreeInfoInternal(createTempDir()) returns {inside:false, worktreeRoot:null} for a non-git dir', (t) => {
     const dir = createTempDir('gsd-wt-info-nongit-');
     t.after(() => cleanup(dir));
-    const result = gitBaseBranch.gitWorktreeInfoInternal(dir);
+    const result = gitBaseBranch.gitWorktreeInfoInternal(resolveProjectContext(dir));
     assert.strictEqual(result.inside, false, 'inside must be false for a non-git dir');
     assert.strictEqual(result.worktreeRoot, null, 'worktreeRoot must be null for a non-git dir');
   });
@@ -421,7 +422,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
     // skipped naturally (loadConfig's real-fs read misses cleanly).
     const faultyGit = makeFaultyGit({ faults: [{ kind: 'timeout' }] });
 
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics(dir, { execGit: faultyGit });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(resolveProjectContext(dir), { execGit: faultyGit });
 
     assert.strictEqual(result.branch, 'main');
     assert.strictEqual(result.verified, false);
@@ -434,7 +435,7 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
     // completed "no answer" from git, not a failure (timedOut:false, error:null).
     const faultyGit = makeFaultyGit();
 
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics(dir, { execGit: faultyGit });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(resolveProjectContext(dir), { execGit: faultyGit });
 
     assert.strictEqual(result.branch, 'main');
     assert.strictEqual(result.verified, true);
@@ -444,11 +445,11 @@ describe('#3057 B4: resolveBaseBranchDiagnostics — verified vs unverified last
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3057-b4-compat-'));
     t.after(() => cleanup(dir));
     assert.strictEqual(
-      gitBaseBranch.resolveBaseBranch(dir, { execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }) }),
+      gitBaseBranch.resolveBaseBranch(resolveProjectContext(dir), { execGit: makeFaultyGit({ faults: [{ kind: 'timeout' }] }) }),
       'main',
     );
     assert.strictEqual(
-      gitBaseBranch.resolveBaseBranch(dir, { execGit: makeFaultyGit() }),
+      gitBaseBranch.resolveBaseBranch(resolveProjectContext(dir), { execGit: makeFaultyGit() }),
       'main',
     );
   });
@@ -629,7 +630,7 @@ function writeProtectedBranchWarningScript(prefix, bash) {
 
 describe('#3552: configured protected branches', () => {
   const configuredLoad = (requestedCtx) => {
-    assert.strictEqual(requestedCtx.projectRoot, require('node:path').resolve('/repo'));
+    assert.strictEqual(requestedCtx.projectRoot, '/repo');
     return {
       base_branch: 'main',
       protected_branches: ['develop', 'next', 'develop'],
@@ -637,10 +638,10 @@ describe('#3552: configured protected branches', () => {
   };
 
   test('#3552 configured match and unrelated branch produce opposite results', () => {
-    const match = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'develop', {
+    const match = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'develop', {
       loadConfig: configuredLoad,
     });
-    const control = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'topic/3552', {
+    const control = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'topic/3552', {
       loadConfig: configuredLoad,
     });
 
@@ -659,8 +660,8 @@ describe('#3552: configured protected branches', () => {
 
   test('#3552 absent list retains resolved-base protection and unrelated control', () => {
     const deps = { loadConfig: () => ({ base_branch: 'main' }) };
-    const base = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'main', deps);
-    const control = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'topic/3552', deps);
+    const base = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'main', deps);
+    const control = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'topic/3552', deps);
 
     assert.deepStrictEqual(base.protectedBranches, ['main']);
     assert.strictEqual(base.isProtected, true);
@@ -676,7 +677,7 @@ describe('#3552: configured protected branches', () => {
     // reintroduced through a different door (#3648 review Blocker 3).
     for (const protectedBranches of [['develop', 42], ['develop', '   '], ['develop', null]]) {
       const loadConfig = () => ({ base_branch: 'main', protected_branches: protectedBranches });
-      const configuredName = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'develop', { loadConfig });
+      const configuredName = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'develop', { loadConfig });
 
       assert.strictEqual(configuredName.isProtected, true,
         `'develop' must stay protected alongside a bad sibling: ${JSON.stringify(protectedBranches)}`);
@@ -688,7 +689,7 @@ describe('#3552: configured protected branches', () => {
 
   test('#3552 a non-array value contributes no names and is reported', () => {
     const loadConfig = () => ({ base_branch: 'main', protected_branches: 'develop' });
-    const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'develop', { loadConfig });
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'develop', { loadConfig });
 
     assert.strictEqual(status.isProtected, false,
       'a bare string is not a list of branch names — it must not protect');
@@ -700,7 +701,7 @@ describe('#3552: configured protected branches', () => {
     // Must disagree with every case above — otherwise the reject channel is
     // reporting unconditionally and proves nothing.
     const loadConfig = () => ({ base_branch: 'main', protected_branches: ['develop'] });
-    const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'develop', { loadConfig });
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'develop', { loadConfig });
 
     assert.strictEqual(status.isProtected, true);
     assert.deepStrictEqual(status.rejectedProtectedBranches, []);
@@ -708,7 +709,7 @@ describe('#3552: configured protected branches', () => {
 
   test('#3552 an empty list is well-formed, not malformed', () => {
     const loadConfig = () => ({ base_branch: 'main', protected_branches: [] });
-    const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'main', { loadConfig });
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'main', { loadConfig });
 
     assert.deepStrictEqual(status.protectedBranches, ['main']);
     assert.deepStrictEqual(status.rejectedProtectedBranches, [],
@@ -984,7 +985,7 @@ describe('#3552: configured protected branches', () => {
       { git: 'not-an-object', base_branch: 'flat', protected_branches: ['bogus'] },
     ];
     for (const fixture of cases) {
-      const seam = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'develop', {
+      const seam = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'develop', {
         readFile: () => JSON.stringify(fixture),
       });
       assert.strictEqual(
@@ -1134,7 +1135,7 @@ describe('#3552: configured protected branches', () => {
 describe('#3819: allow_default_branch_commits escape hatch', () => {
   test('#3819 allow_default_branch_commits:true + currentBranch on base branch → not protected', () => {
     const loadConfig = () => ({ base_branch: 'main', allow_default_branch_commits: true });
-    const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'main', { loadConfig });
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'main', { loadConfig });
 
     assert.strictEqual(status.isProtected, false,
       'the escape hatch must exempt the base branch from auto-included protection');
@@ -1149,8 +1150,8 @@ describe('#3819: allow_default_branch_commits escape hatch', () => {
       allow_default_branch_commits: true,
       protected_branches: ['develop'],
     });
-    const onBase = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'main', { loadConfig });
-    const onExplicit = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'develop', { loadConfig });
+    const onBase = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'main', { loadConfig });
+    const onExplicit = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'develop', { loadConfig });
 
     assert.strictEqual(onBase.isProtected, false,
       'the base branch escapes protection even though an explicit list is also configured');
@@ -1162,7 +1163,7 @@ describe('#3819: allow_default_branch_commits escape hatch', () => {
 
   test('#3819 negative control: allow_default_branch_commits absent → base-branch protection unchanged', () => {
     const loadConfig = () => ({ base_branch: 'main' });
-    const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'main', { loadConfig });
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'main', { loadConfig });
 
     assert.strictEqual(status.allowDefaultBranchCommits, false,
       'default must be false/off when the key is not set at all');
@@ -1172,7 +1173,7 @@ describe('#3819: allow_default_branch_commits escape hatch', () => {
 
   test('#3819 allow_default_branch_commits:false explicitly → same as absent', () => {
     const loadConfig = () => ({ base_branch: 'main', allow_default_branch_commits: false });
-    const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'main', { loadConfig });
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'main', { loadConfig });
 
     assert.strictEqual(status.allowDefaultBranchCommits, false);
     assert.strictEqual(status.isProtected, true,
@@ -1556,7 +1557,7 @@ describe('#3648 property: config-set validation and resolver filtering must agre
       fc.property(
         fc.oneof(fc.array(entry(), { maxLength: 6 }), withHoles(), entry()),
         (configured) => {
-          const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'topic/x', {
+          const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'topic/x', {
             loadConfig: () => ({ base_branch: 'main', protected_branches: configured }),
           });
 
@@ -1594,7 +1595,7 @@ describe('#3648 property: config-set validation and resolver filtering must agre
     // Control: `base_branch` DOES keep flat-then-nested, because it has a legacy
     // flat spelling #3760's refusal path can leave behind. Without this, the
     // assertion above could pass against a loader that lost flat support wholesale.
-    const seam = gitBaseBranch.resolveProtectedBranchStatus(dir, 'develop', {
+    const seam = gitBaseBranch.resolveProtectedBranchStatus(resolveProjectContext(dir), 'develop', {
       readFile: () => JSON.stringify({
         git: 'not-an-object', base_branch: 'release', protected_branches: ['bogus'],
       }),
@@ -1610,7 +1611,7 @@ describe('#3648 property: config-set validation and resolver filtering must agre
       fc.property(
         fc.array(entry(), { maxLength: 6 }),
         (configured) => {
-          const status = gitBaseBranch.resolveProtectedBranchStatus('/repo', 'topic/x', {
+          const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext('/repo'), 'topic/x', {
             loadConfig: () => ({ base_branch: 'main', protected_branches: configured }),
           });
 
@@ -1782,7 +1783,7 @@ describe('#3648 Major 1: readEffectiveGitConfig readFile seam — config present
 
   /** Drive the seam with raw config text, recording the paths requested. */
   function readWith(raw, seenPaths) {
-    return gitBaseBranch.resolveProtectedBranchStatus(CWD, 'some-topic-branch', {
+    return gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext(CWD), 'some-topic-branch', {
       execGit: makeFaultyGit(),
       readFile: (requested) => { if (seenPaths) seenPaths.push(requested); return raw; },
     });
@@ -1859,7 +1860,7 @@ describe('#3648 Major 1: readEffectiveGitConfig readFile seam — config present
   });
 
   test('loadConfig wins when both seams are supplied — readFile is the test-only path', () => {
-    const status = gitBaseBranch.resolveProtectedBranchStatus(CWD, 'from-loader', {
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext(CWD), 'from-loader', {
       execGit: makeFaultyGit(),
       readFile: () => '{"git":{"base_branch":"from-readfile"}}',
       loadConfig: () => ({ base_branch: 'from-loader' }),
@@ -1912,26 +1913,26 @@ function throwingGit(message) {
 
 describe('#3057 W3: trySymbolicRef — tier-2 output that resolves to nothing', () => {
   test('stdout is exactly "origin/" → null (prefix strip leaves an empty name)', () => {
-    assert.strictEqual(gitBaseBranch.trySymbolicRef('/x', constGit({ stdout: 'origin/' })), null);
-    assert.strictEqual(gitBaseBranch.trySymbolicRef('/x', constGit({ stdout: 'origin/\n' })), null);
+    assert.strictEqual(gitBaseBranch.trySymbolicRef(stubProjectContext('/x'), constGit({ stdout: 'origin/' })), null);
+    assert.strictEqual(gitBaseBranch.trySymbolicRef(stubProjectContext('/x'), constGit({ stdout: 'origin/\n' })), null);
   });
 
   test('only ONE leading "origin/" is stripped — slashes inside the name survive', () => {
     assert.strictEqual(
-      gitBaseBranch.trySymbolicRef('/x', constGit({ stdout: 'origin/feature/long-name\n' })),
+      gitBaseBranch.trySymbolicRef(stubProjectContext('/x'), constGit({ stdout: 'origin/feature/long-name\n' })),
       'feature/long-name');
     assert.strictEqual(
-      gitBaseBranch.trySymbolicRef('/x', constGit({ stdout: 'origin/origin/main\n' })),
+      gitBaseBranch.trySymbolicRef(stubProjectContext('/x'), constGit({ stdout: 'origin/origin/main\n' })),
       'origin/main');
   });
 
   test('execGit THROWS → null (catch arm; makeFaultyGit cannot reach this)', () => {
-    assert.strictEqual(gitBaseBranch.trySymbolicRef('/x', throwingGit('symbolic-ref exploded')), null);
+    assert.strictEqual(gitBaseBranch.trySymbolicRef(stubProjectContext('/x'), throwingGit('symbolic-ref exploded')), null);
   });
 
   test('the tier-2 subprocess is bounded (argv + timeout are pinned)', () => {
     const seen = [];
-    gitBaseBranch.trySymbolicRef('/some/cwd', (args, opts) => {
+    gitBaseBranch.trySymbolicRef(stubProjectContext('/some/cwd'), (args, opts) => {
       seen.push({ args, opts });
       return gitResult({ stdout: 'origin/main\n' });
     });
@@ -1954,12 +1955,12 @@ describe('#3057 W3: tryRemoteShow — tier-3 output that is present but not auth
 
   test('stdout has no "HEAD branch:" line → null', () => {
     assert.strictEqual(
-      gitBaseBranch.tryRemoteShow('/x', constGit({ stdout: REMOTE_SHOW_NO_HEAD })), null);
+      gitBaseBranch.tryRemoteShow(stubProjectContext('/x'), constGit({ stdout: REMOTE_SHOW_NO_HEAD })), null);
   });
 
   test('"HEAD branch:" with no value on the line → null (no capture, no guess)', () => {
     assert.strictEqual(
-      gitBaseBranch.tryRemoteShow('/x', constGit({ stdout: '  HEAD branch: \n' })), null);
+      gitBaseBranch.tryRemoteShow(stubProjectContext('/x'), constGit({ stdout: '  HEAD branch: \n' })), null);
   });
 
   test('"HEAD branch: (unknown)" → null — the documented offline-remote case', () => {
@@ -1967,11 +1968,11 @@ describe('#3057 W3: tryRemoteShow — tier-3 output that is present but not auth
     // verbatim would hand a literal branch named "(unknown)" to five workflows;
     // returning null lets tier 4 answer instead.
     assert.strictEqual(
-      gitBaseBranch.tryRemoteShow('/x', constGit({ stdout: '  HEAD branch: (unknown)\n' })), null);
+      gitBaseBranch.tryRemoteShow(stubProjectContext('/x'), constGit({ stdout: '  HEAD branch: (unknown)\n' })), null);
   });
 
   test('execGit THROWS → null (catch arm)', () => {
-    assert.strictEqual(gitBaseBranch.tryRemoteShow('/x', throwingGit('remote show exploded')), null);
+    assert.strictEqual(gitBaseBranch.tryRemoteShow(stubProjectContext('/x'), throwingGit('remote show exploded')), null);
   });
 
   test('positive control: the HEAD branch line is found mid-output and returned verbatim', () => {
@@ -1983,12 +1984,12 @@ describe('#3057 W3: tryRemoteShow — tier-3 output that is present but not auth
       '    master tracked',
       '',
     ].join('\n');
-    assert.strictEqual(gitBaseBranch.tryRemoteShow('/x', constGit({ stdout })), 'master');
+    assert.strictEqual(gitBaseBranch.tryRemoteShow(stubProjectContext('/x'), constGit({ stdout })), 'master');
   });
 
   test('the tier-3 subprocess is bounded (argv + timeout are pinned)', () => {
     const seen = [];
-    gitBaseBranch.tryRemoteShow('/some/cwd', (args, opts) => {
+    gitBaseBranch.tryRemoteShow(stubProjectContext('/some/cwd'), (args, opts) => {
       seen.push({ args, opts });
       return gitResult({ stdout: '  HEAD branch: main\n' });
     });
@@ -2007,41 +2008,41 @@ describe('#3057 W3: tryLocalBranch — non-empty stdout that names neither main 
     // main/master checks are false, and the FINAL `return null` executes.
     // Deleting that line makes this function return `undefined`, which
     // strictEqual(null) catches.
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '\n' })), null);
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '\n' })), null);
   });
 
   test('stdout is exactly "" → null via the EARLY guard (a different arm)', () => {
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '' })), null);
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '' })), null);
   });
 
   // Boundary trio over the number of branch lines `git branch --list main master`
   // can emit: 0 (below the smallest useful listing), 1, and 2 (the maximum this
   // argv can produce).
   test('0 branch lines → null', () => {
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '\n' })), null);
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '\n' })), null);
   });
 
   test('1 branch line → that branch', () => {
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '  main\n' })), 'main');
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '  master\n' })), 'master');
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '* master\n' })), 'master',
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '  main\n' })), 'main');
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '  master\n' })), 'master');
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '* master\n' })), 'master',
       'the checked-out marker "* " must be stripped before matching');
   });
 
   test('2 branch lines → "main" wins the tie-break', () => {
     assert.strictEqual(
-      gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '  main\n  master\n' })), 'main');
+      gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '  main\n  master\n' })), 'main');
     assert.strictEqual(
-      gitBaseBranch.tryLocalBranch('/x', constGit({ stdout: '* master\n  main\n' })), 'main');
+      gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), constGit({ stdout: '* master\n  main\n' })), 'main');
   });
 
   test('execGit THROWS → null (catch arm)', () => {
-    assert.strictEqual(gitBaseBranch.tryLocalBranch('/x', throwingGit('branch --list exploded')), null);
+    assert.strictEqual(gitBaseBranch.tryLocalBranch(stubProjectContext('/x'), throwingGit('branch --list exploded')), null);
   });
 
   test('the tier-4 subprocess is bounded (argv + timeout are pinned)', () => {
     const seen = [];
-    gitBaseBranch.tryLocalBranch('/some/cwd', (args, opts) => {
+    gitBaseBranch.tryLocalBranch(stubProjectContext('/some/cwd'), (args, opts) => {
       seen.push({ args, opts });
       return gitResult({ stdout: '  main\n' });
     });
@@ -2082,7 +2083,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
     const git = makeFaultyGit({
       passthrough: tieredPassthrough({ symref: 'from-symref', remote: 'from-remote', local: 'master' }),
     });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', { ...NO_CONFIG, execGit: git });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), { ...NO_CONFIG, execGit: git });
     assert.deepStrictEqual(result, { branch: 'from-symref', verified: true });
     assert.deepStrictEqual(git.calls.map((c) => c.args[0]), ['symbolic-ref'],
       'a tier-2 hit must stop the ladder before `remote show` and `branch --list`');
@@ -2092,7 +2093,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
     const git = makeFaultyGit({
       passthrough: tieredPassthrough({ symref: null, remote: 'from-remote', local: 'master' }),
     });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', { ...NO_CONFIG, execGit: git });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), { ...NO_CONFIG, execGit: git });
     assert.deepStrictEqual(result, { branch: 'from-remote', verified: true });
     assert.deepStrictEqual(git.calls.map((c) => c.args[0]), ['symbolic-ref', 'remote'],
       'a tier-3 hit must stop the ladder before `branch --list`');
@@ -2102,7 +2103,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
     const git = makeFaultyGit({
       passthrough: tieredPassthrough({ symref: null, remote: null, local: 'master' }),
     });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', { ...NO_CONFIG, execGit: git });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), { ...NO_CONFIG, execGit: git });
     assert.deepStrictEqual(result, { branch: 'master', verified: true });
     assert.deepStrictEqual(git.calls.map((c) => c.args[0]), ['symbolic-ref', 'remote', 'branch']);
   });
@@ -2111,7 +2112,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
     const git = makeFaultyGit({
       passthrough: tieredPassthrough({ symref: 'from-symref', remote: 'from-remote', local: 'master' }),
     });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', {
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), {
       readFile: () => '{"git":{"base_branch":"from-config"}}',
       execGit: git,
     });
@@ -2124,7 +2125,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
     // call returns exitCode 127 with `error` set and `timedOut:false`, which is
     // the `r.error` disjunct of the failure detector rather than `r.timedOut`.
     const git = makeFaultyGit({ faults: [{ kind: 'spawnFail' }] });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', { ...NO_CONFIG, execGit: git });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), { ...NO_CONFIG, execGit: git });
     assert.deepStrictEqual(result, { branch: 'main', verified: false });
     assert.deepStrictEqual(git.calls.map((c) => c.args[0]), ['symbolic-ref', 'remote', 'branch'],
       'all three tiers must still be attempted before the unverified default');
@@ -2136,7 +2137,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
       faults: [{ kind: 'spawnFail', when: ['branch', '--list'] }],
       passthrough: tieredPassthrough({ symref: null, remote: null, local: null }),
     });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', { ...NO_CONFIG, execGit: git });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), { ...NO_CONFIG, execGit: git });
     assert.deepStrictEqual(result, { branch: 'main', verified: false });
   });
 
@@ -2148,7 +2149,7 @@ describe('#3057 W3: resolveBaseBranchDiagnostics — which tier actually answere
     const git = makeFaultyGit({
       passthrough: tieredPassthrough({ symref: null, remote: null, local: null }),
     });
-    const result = gitBaseBranch.resolveBaseBranchDiagnostics('/x', { ...NO_CONFIG, execGit: git });
+    const result = gitBaseBranch.resolveBaseBranchDiagnostics(stubProjectContext('/x'), { ...NO_CONFIG, execGit: git });
     assert.deepStrictEqual(result, { branch: 'main', verified: true });
   });
 });
@@ -2163,14 +2164,14 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
     gitOrThrow(['init', '--bare'], { cwd: dir, timeoutMs: GIT_TIMEOUT_MS });
 
     assert.deepStrictEqual(
-      gitBaseBranch.gitWorktreeInfoInternal(dir),
+      gitBaseBranch.gitWorktreeInfoInternal(resolveProjectContext(dir)),
       { inside: false, worktreeRoot: null });
   });
 
   test('is-inside-work-tree prints "false" with exit 0 → no second git call is made', () => {
     const git = makeFaultyGit({ passthrough: () => gitResult({ stdout: 'false\n' }) });
     assert.deepStrictEqual(
-      gitBaseBranch.gitWorktreeInfoInternal('/x', { execGit: git }),
+      gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
       { inside: false, worktreeRoot: null });
     assert.deepStrictEqual(git.calls.map((c) => c.args), [['rev-parse', '--is-inside-work-tree']],
       '--show-toplevel must not be queried once we know there is no work tree');
@@ -2189,7 +2190,7 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
       passthrough: () => gitResult({ stdout: 'true\n' }),
     });
     assert.deepStrictEqual(
-      gitBaseBranch.gitWorktreeInfoInternal('/x', { execGit: git }),
+      gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
       { inside: true, worktreeRoot: null });
     assert.deepStrictEqual(git.calls.map((c) => c.args[1]),
       ['--is-inside-work-tree', '--show-toplevel']);
@@ -2200,7 +2201,7 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
       passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '   \n' : 'true\n' }),
     });
     assert.deepStrictEqual(
-      gitBaseBranch.gitWorktreeInfoInternal('/x', { execGit: git }),
+      gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
       { inside: true, worktreeRoot: null });
   });
 
@@ -2209,13 +2210,13 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
       passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '  /repo/root  \n' : 'true\n' }),
     });
     assert.deepStrictEqual(
-      gitBaseBranch.gitWorktreeInfoInternal('/x', { execGit: git }),
+      gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: git }),
       { inside: true, worktreeRoot: '/repo/root' });
   });
 
   test('execGit THROWS → {inside:false, worktreeRoot:null} (catch arm)', () => {
     assert.deepStrictEqual(
-      gitBaseBranch.gitWorktreeInfoInternal('/x', { execGit: throwingGit('git is gone') }),
+      gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/x'), { execGit: throwingGit('git is gone') }),
       { inside: false, worktreeRoot: null });
   });
 
@@ -2223,7 +2224,7 @@ describe('#3057 W3: gitWorktreeInfoInternal — no work tree, and git failing mi
     const git = makeFaultyGit({
       passthrough: (args) => gitResult({ stdout: args[1] === '--show-toplevel' ? '/repo/root\n' : 'true\n' }),
     });
-    gitBaseBranch.gitWorktreeInfoInternal('/some/cwd', { execGit: git });
+    gitBaseBranch.gitWorktreeInfoInternal(stubProjectContext('/some/cwd'), { execGit: git });
     assert.deepStrictEqual(git.calls, [
       { args: ['rev-parse', '--is-inside-work-tree'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },
       { args: ['rev-parse', '--show-toplevel'], opts: { cwd: '/some/cwd', timeout: WORKTREE_INFO_TIMEOUT_MS } },

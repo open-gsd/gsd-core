@@ -187,10 +187,9 @@ function validateKnownConfigKeyPath(keyPath: string): void {
  * disagree about which keys they accept or about the error text.
  */
 function assertKnownConfigKey(ctx: ProjectContext, kp: string): void {
-  const cwd = ctx.projectRoot;
   validateKnownConfigKeyPath(kp);
 
-  if (!isValidConfigKey(kp, cwd)) {
+  if (!isValidConfigKey(kp, ctx)) {
     error(`Unknown config key: "${kp}". Valid keys: ${[...VALID_CONFIG_KEYS].sort().join(', ')}, agent_skills.<agent-type>, features.<feature_name>, phase_commit_docs.<phase-id>`, ERROR_REASON.CONFIG_INVALID_KEY);
   }
 }
@@ -522,13 +521,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * family).
  */
 function hasChildConfigKeys(ctx: ProjectContext, keyPath: string): boolean {
-  const cwd = ctx.projectRoot;
   const childPrefix = `${keyPath}.`;
   for (const known of VALID_CONFIG_KEYS) {
     if (known.startsWith(childPrefix)) return true;
   }
   if (DYNAMIC_KEY_PATTERNS.some((family) => family['topLevel'] === keyPath)) return true;
-  return Object.keys(getCapabilityConfigSchema(cwd)).some((known) => known.startsWith(childPrefix));
+  return Object.keys(getCapabilityConfigSchema(ctx)).some((known) => known.startsWith(childPrefix));
 }
 
 /**
@@ -559,7 +557,6 @@ function isConfigSection(ctx: ProjectContext, keyPath: string): boolean {
  * of the result either way.
  */
 function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, unknown>, prefix = ''): Record<string, unknown> {
-  const cwd = ctx.projectRoot;
   const checked: Record<string, unknown> = {};
   for (const key of Object.keys(choices)) {
     const kp = prefix ? `${prefix}.${key}` : key;
@@ -587,11 +584,11 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
     }
     const value = choices[key];
 
-    if (isPlainObject(value) && (!isValidConfigKey(kp, cwd) || hasChildConfigKeys(ctx, kp))) {
+    if (isPlainObject(value) && (!isValidConfigKey(kp, ctx) || hasChildConfigKeys(ctx, kp))) {
       // A non-empty section has its name checked through its leaves. An empty
       // one has no leaves, so its name is checked here: config-set refuses
       // `bogus '{}'` as an unknown key, and so does this.
-      if (Object.keys(value).length === 0 && !isValidConfigKey(kp, cwd) && !isConfigSection(ctx, kp)) {
+      if (Object.keys(value).length === 0 && !isValidConfigKey(kp, ctx) && !isConfigSection(ctx, kp)) {
         assertKnownConfigKey(ctx, kp);
       }
       const section = validateNewProjectChoices(ctx, value, kp);
@@ -602,7 +599,7 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
 
     // A section given a value that is not an object. config-set would call
     // the name unknown, which misdescribes a real section; say what is wrong.
-    if (!isValidConfigKey(kp, cwd) && isConfigSection(ctx, kp)) {
+    if (!isValidConfigKey(kp, ctx) && isConfigSection(ctx, kp)) {
       error(
         `Invalid choice "${kp}" for config-new-project: it is a section, so its value must be an object of settings, e.g. {"workflow":{"research":true}}.`,
         ERROR_REASON.CONFIG_INVALID_KEY,
@@ -1189,7 +1186,6 @@ function normalizeSecretReadExemptEntry(entry: unknown): string | null {
  * to persist, so it is refused through `error()` instead.
  */
 function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unknown, val: string): unknown {
-  const cwd = ctx.projectRoot;
   // #1581: project_code is an identifier, and config-set stores it as the text
   // typed. Through config-set this never fires; it holds a JSON choice (#5268)
   // to the type config-set stores, rather than writing a number readers cast
@@ -1403,7 +1399,7 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   // Generic capability-registry validation (#1628). Capability-owned keys declare
   // their type/values in the registry but most lack a hardcoded guard, so out-of-
   // domain values (including JSON array/object coercion) were stored silently.
-  const capDef = getCapabilityConfigSchema(cwd)[kp] as { type?: string; values?: unknown[] } | undefined;
+  const capDef = getCapabilityConfigSchema(ctx)[kp] as { type?: string; values?: unknown[] } | undefined;
   if (capDef && typeof capDef.type === 'string') {
     switch (capDef.type) {
       case 'enum':
@@ -1495,7 +1491,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     const rootVal = resolveInheritedValue(ctx, kp);
     if (rootVal.found) { emitConfigValue(kp, rootVal.value, raw); return; }
     if (defaultValue !== undefined) { emitConfigValue(kp, parseConfigArgValue(defaultValue), raw, defaultValue); return; }
-    const sd = resolveSchemaDefault(cwd, kp);
+    const sd = resolveSchemaDefault(ctx, kp);
     if (sd.found) { emitConfigValue(kp, sd.value, raw); return; }
     error(message, reason);
   };
