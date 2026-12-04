@@ -89,7 +89,7 @@ describe('#5181 tdd-test-files matcher properties', () => {
 
     test('every seeded path is a hit exactly when the router says it is a test file', () => {
       fc.assert(fc.property(seededPaths, (files) => {
-        for (const entry of fs.readdirSync(dir)) if (entry !== '.git') fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+        for (const entry of fs.readdirSync(dir)) if (entry !== '.git') cleanup(path.join(dir, entry));
         for (const rel of files) {
           const abs = path.join(dir, rel);
           fs.mkdirSync(path.dirname(abs), { recursive: true });
