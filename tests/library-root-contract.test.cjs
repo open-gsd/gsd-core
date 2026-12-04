@@ -361,6 +361,7 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
         const unparseable = [];
         for (const [name, value] of Object.entries(exported)) {
           if (typeof value !== 'function') continue;
+          if (/^\s*class\b/.test(Function.prototype.toString.call(value))) continue; // a class is a type, not a root-taking function
           const params = parameterNames(value);
           if (params === null) {
             unparseable.push(name);

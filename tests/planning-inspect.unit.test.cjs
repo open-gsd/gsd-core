@@ -384,8 +384,8 @@ describe('planning-command-router', () => {
     const calls = [];
     return {
       calls,
-      cmdPlanningInspect(cwd, raw) {
-        calls.push({ cwd, raw });
+      cmdPlanningInspect(ctx, raw) {
+        calls.push({ ctx, raw });
       },
     };
   }
@@ -394,19 +394,25 @@ describe('planning-command-router', () => {
     assert.deepStrictEqual(PLANNING_SUBCOMMANDS, ['inspect']);
   });
 
-  test('dispatches "planning inspect" and forwards cwd/raw verbatim', () => {
+  test('dispatches "planning inspect" and forwards ctx/raw verbatim', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'inspect'], ctx: stubProjectContext('/some/cwd'), raw: true, error, _planningInspect: mod });
+    const ctx = stubProjectContext('/some/cwd');
+    routePlanningCommand({ args: ['planning', 'inspect'], ctx, raw: true, error, _planningInspect: mod });
     assert.deepStrictEqual(error.calls, []);
-    assert.deepStrictEqual(mod.calls, [{ cwd: '/some/cwd', raw: true }]);
+    assert.strictEqual(mod.calls.length, 1);
+    assert.strictEqual(mod.calls[0].ctx, ctx, 'the very context object is forwarded, not rebuilt');
+    assert.strictEqual(mod.calls[0].raw, true);
   });
 
-  test('forwards a falsy raw and a different cwd verbatim (not defaulted)', () => {
+  test('forwards a falsy raw and a different ctx verbatim (not defaulted)', () => {
     const error = mockError();
     const mod = mockInspect();
-    routePlanningCommand({ args: ['planning', 'inspect'], ctx: stubProjectContext('/other'), raw: false, error, _planningInspect: mod });
-    assert.deepStrictEqual(mod.calls, [{ cwd: '/other', raw: false }]);
+    const ctx = stubProjectContext('/other');
+    routePlanningCommand({ args: ['planning', 'inspect'], ctx, raw: false, error, _planningInspect: mod });
+    assert.strictEqual(mod.calls.length, 1);
+    assert.strictEqual(mod.calls[0].ctx, ctx);
+    assert.strictEqual(mod.calls[0].raw, false);
   });
 
   test('a missing subcommand yields sdk_unknown_command and never calls the mock', () => {
