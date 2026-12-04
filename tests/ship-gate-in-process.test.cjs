@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup, runGsdTools } = require('./helpers.cjs');
-const { UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
+const { REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -307,14 +307,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   });
 
   // One row per consumer that parses its argument as shell again: the gate is unevaluable before any shell runs.
-  for (const [consumer, command] of [
-    ['eval', 'eval "test -e \\"${GSD_GATE_PHASE_DIR}/BLOCKER\\""'],
-    ['sh -c', 'sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER"'],
-    ['bash -c', 'bash -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER"'],
-    ['trap', 'trap "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER" EXIT'],
-    ['xargs sh -c', 'echo x | xargs sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER"'],
-    ['find -exec sh -c', 'find . -prune -exec sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER" \\;'],
-  ]) {
+  for (const [consumer, command] of REPARSING_CONSUMERS) {
     test(`G22d ${consumer} re-parses the placeholder: the gate is unevaluable for every phase`, (t) => {
       withHome(t, home);
       writeGateCap(home, { command });
