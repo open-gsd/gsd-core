@@ -322,6 +322,8 @@ const SHELL_INVOKER_RE = /^(?:.*\/)?(?:ba|da|k|z|a|c|tc|fi|ya)?sh$/;
 // A modifier that takes its OWN flags (`sudo -u alice bash -c …`) is in
 // FLAGGED_MODIFIERS: the search skips its flag/value pairs by taking the
 // first later word that names a shell, so no option grammar is modelled.
+// The command word of a token: its bare name without the opener of a backtick command substitution.
+const commandWord = (t) => bareCommandName(t).replace(/^`/, '');
 const FLAGGED_MODIFIERS = new Set(['sudo', 'doas', 'su', 'nice', 'ionice', 'setsid', 'timeout', 'stdbuf', 'chroot']);
 const NON_COMMAND_PREFIX = new Set([
   'then', 'else', 'do', '$', '-', '*', '&&', '||',
@@ -350,10 +352,10 @@ const shellDashCPayloads = (str) => {
     // line the search-anywhere version got wrong.
     let gi = group.findIndex((t) => !skippable(t));
     // A modifier with its own flags (`sudo -u alice bash -c …`): the invoker is the first later word that names a shell.
-    if (gi !== -1 && FLAGGED_MODIFIERS.has(bareCommandName(group[gi]))) {
-      gi = group.findIndex((t, k) => k > gi && SHELL_INVOKER_RE.test(bareCommandName(t).replace(/^`/, '')));
+    if (gi !== -1 && FLAGGED_MODIFIERS.has(commandWord(group[gi]))) {
+      gi = group.findIndex((t, k) => k > gi && SHELL_INVOKER_RE.test(commandWord(t)));
     }
-    if (gi !== -1 && SHELL_INVOKER_RE.test(bareCommandName(group[gi]).replace(/^`/, ''))) {
+    if (gi !== -1 && SHELL_INVOKER_RE.test(commandWord(group[gi]))) {
       const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]{0,20}c$/.test(t.value));
       const payload = ci !== -1 ? group.slice(ci + 1).find((t) => !t.redir) : undefined;
       if (payload) payloads.push(payload.value);
