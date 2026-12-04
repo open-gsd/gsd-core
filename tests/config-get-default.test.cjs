@@ -1976,7 +1976,7 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
     }
 
     function runtimeValue(alias) {
-      return readPath(loadConfig(tmpDir, { persist: false }), alias.resolvedAt);
+      return readPath(loadConfig(stubProjectContext(tmpDir), { persist: false }), alias.resolvedAt);
     }
 
     test('the table names 21 aliases, each with a distinct flat and nested spelling', () => {
@@ -2080,7 +2080,7 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
       // does not compile with a nested alias.
       const sections = new Set([...VALID_CONFIG_KEYS].filter((k) => k.includes('.')).map((k) => k.split('.')[0]));
       writeConfig({});
-      const published = Object.keys(loadConfig(tmpDir, { persist: false }));
+      const published = Object.keys(loadConfig(stubProjectContext(tmpDir), { persist: false }));
       const spellings = new Set();
       for (const k of VALID_CONFIG_KEYS) {
         if (k.split('.').length <= 2) spellings.add(k);
@@ -2098,7 +2098,7 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
       // A section the loader passes through raw echoes whatever is written
       // into it; a value found there is an echo, not a read.
       writeConfig(Object.fromEntries([...sections].map((section) => [section, { probe_5470: 1 }])));
-      const loaded = loadConfig(tmpDir, { persist: false });
+      const loaded = loadConfig(stubProjectContext(tmpDir), { persist: false });
       const echoed = new Set([...sections].filter((section) => readPath(loaded, `${section}.probe_5470`) === 1));
       assert.ok(echoed.has('planning'), 'positive control: the raw planning section is detected as an echo');
 
@@ -2107,14 +2107,14 @@ describe('#6029 acceptance: /gsd-code-review resolve_depth in a project with no 
       // unseen. A boolean counts only where it changed the value from the
       // empty config's.
       writeConfig({});
-      const baseline = loadConfig(tmpDir, { persist: false });
+      const baseline = loadConfig(stubProjectContext(tmpDir), { persist: false });
       const readersOf = new Map();
       for (const spelling of spellings) {
         const [head, tail] = spelling.split('.');
         for (const probe of [SENTINEL, 5470.5, true, false]) {
           if (tail === undefined && sections.has(head) && typeof probe !== 'boolean') continue; // a section, not a setting
           writeConfig(tail === undefined ? { [head]: probe } : { [head]: { [tail]: probe } });
-          for (const at of pathsHolding(loadConfig(tmpDir, { persist: false }), probe)) {
+          for (const at of pathsHolding(loadConfig(stubProjectContext(tmpDir), { persist: false }), probe)) {
             if (at.includes('.') && echoed.has(at.split('.')[0])) continue;
             if (typeof probe === 'boolean' && readPath(baseline, at) === probe) continue;
             if (!readersOf.has(at)) readersOf.set(at, new Set());

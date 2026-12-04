@@ -1,0 +1,14 @@
+{
+  "argv": [
+    "query",
+    "check.predicate",
+    "--predicate",
+    "{\"kind\":\"command-exit-zero\",\"command\":\"test \\\"$GSD_GATE_PHASE_NUMBER\\\" = 07\"}",
+    "--phase-number",
+    "07"
+  ],
+  "fixture": "pred",
+  "stdout": "{\n  \"block\": false,\n  \"message\": \"command exited 0\",\n  \"details\": {\n    \"kind\": \"command-exit-zero\",\n    \"exitCode\": 0\n  }\n}",
+  "stderr": "",
+  "exitCode": 0
+}

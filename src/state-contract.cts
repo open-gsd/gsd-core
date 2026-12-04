@@ -138,12 +138,14 @@ interface Owners {
   isSentinelPhaseId: typeof import('./phase-id.cjs')['isSentinelPhaseId'];
   parsePhaseFromProse: typeof import('./phase-id.cjs')['parsePhaseFromProse'];
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
-  getMilestoneInfo: typeof import('./roadmap-parser.cjs')['getMilestoneInfo'];
+  /** Takes the project root string this module is handed; resolves the context for the milestone reader. */
+  getMilestoneInfo: (cwd: string) => ReturnType<typeof import('./roadmap-parser.cjs')['getMilestoneInfo']>;
   collectSection: typeof import('./markdown-sectionizer.cjs')['collectSection'];
   stateFieldValue: typeof import('./state-document.cjs')['stateFieldValue'];
   extractFrontmatter: typeof import('./frontmatter.cjs')['extractFrontmatter'];
   stripFrontmatter: typeof import('./frontmatter.cjs')['stripFrontmatter'];
-  classifyProject: typeof import('./smart-entry.cjs')['classifyProject'];
+  /** Takes the project root string this module is handed; resolves the context for the classifier. */
+  classifyProject: (cwd: string) => ReturnType<typeof import('./smart-entry.cjs')['classifyProject']>;
 }
 
 let _owners: Owners | null = null;
@@ -167,6 +169,7 @@ function owners(): Owners {
   const stateDocumentMod = require('./state-document.cjs') as typeof import('./state-document.cjs');
   const frontmatterMod = require('./frontmatter.cjs') as typeof import('./frontmatter.cjs');
   const smartEntryMod = require('./smart-entry.cjs') as typeof import('./smart-entry.cjs');
+  const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
     planningPaths: planningWorkspaceMod.planningPaths,
@@ -176,12 +179,12 @@ function owners(): Owners {
     isSentinelPhaseId: phaseIdMod.isSentinelPhaseId,
     parsePhaseFromProse: phaseIdMod.parsePhaseFromProse,
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
-    getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
+    getMilestoneInfo: (cwd: string) => roadmapParserMod.getMilestoneInfo(cwd ? projectContextMod.contextForRoot(cwd) : undefined),
     collectSection: markdownSectionizerMod.collectSection,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
     stripFrontmatter: frontmatterMod.stripFrontmatter,
-    classifyProject: smartEntryMod.classifyProject,
+    classifyProject: (cwd: string) => smartEntryMod.classifyProject(projectContextMod.resolveProjectContext(cwd)),
   };
   return _owners;
 }

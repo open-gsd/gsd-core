@@ -17,7 +17,7 @@ import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
@@ -607,7 +607,7 @@ function findBlockingShipGates(cwd: string, phasesDir: string, phaseDirs: string
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     const window = milestoneWindow(cwd, roadmap, version);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(cwd))) {
-      const found = phaseLocatorMod.findPhaseInternal(cwd, id);
+      const found = phaseLocatorMod.findPhaseInternal(contextForRoot(cwd), id);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
   }
@@ -628,7 +628,7 @@ function findBlockingShipGates(cwd: string, phasesDir: string, phaseDirs: string
         if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase, reason: 'unevaluable', gate_message: detail, details: null });
         else warnings.push({ kind: 'skipped_phase', cap_id: hook.capId, phase, detail });
       };
-      // gate-args reads a `--`-prefixed value as the next flag, so the gate would run with an empty GSD_PHASE_NUMBER.
+      // gate-args reads a `--`-prefixed value as the next flag, so the gate would run with an empty GSD_GATE_PHASE_NUMBER.
       if (phase.startsWith('--')) {
         failGate(`phase token "${phase}" starts with "--" and cannot be passed as a flag value`);
         continue;
@@ -763,7 +763,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // `platformEnsureDir(archiveDir)` below — a refused run (scope not COMPLETE,
   // no --force) must be a true no-op on disk, and creating the archive
   // directory first left an empty directory behind even on refusal.
-  const isDirInMilestone = getMilestonePhaseFilter(cwd, version, undefined, undefined, phaseDirectoryOptions(cwd));
+  const isDirInMilestone = getMilestonePhaseFilter(ctx, version, undefined, undefined, phaseDirectoryOptions(ctx));
   if (isDirInMilestone.missingExplicitVersion) {
     error(`no phases found for milestone ${version} in ROADMAP.md`);
   }
@@ -879,7 +879,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // properly-scaffolded bracket phase reads as disk_status: 'no_directory'
       // — turning a real bracket project's own phases into false "ROADMAP
       // lists N unstarted phase(s)" failures on `milestone complete`.
-      const directoryContext = phaseDirectoryOptions(cwd, undefined, scopedContent);
+      const directoryContext = phaseDirectoryOptions(ctx, undefined, scopedContent);
       const { regex: phasePattern, phaseNumGroup } = buildPhaseHeadingScanRegex(
         PHASE_HEADING_BASELINE.ANY_BRACKET, phaseConvention, directoryContext,
       );
@@ -904,7 +904,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
         // the #1445 /^999/ progress filters). (#1580)
         // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this local check already covered both 0 and 999; now delegates to the single canonical owner.
         if (isSentinelPhaseId(phaseNum)) continue;
-        const lookup = resolvePhaseDirectoryLookup(cwd, phaseNum, undefined, directoryContext);
+        const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);
         // A phase has disk_status: 'no_directory' when no phase directory
         // with a matching token exists on disk. Use the same matchPhaseDirs
         // owner that roadmap.analyze uses to avoid false positives on decimal
@@ -971,7 +971,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // --dry-run preview) refuses to act on a non-COMPLETE (non-answer) scope;
   // see the guard built from `milestonePhaseScope` further down.
   const { value: milestonePhaseDirs, scope: milestonePhaseScope } = listMilestonePhaseDirs(phasesDir, {
-    cwd,
+    ctx,
     versionOverride: version,
     phaseIdConvention: phaseConvention,
   });
@@ -1574,7 +1574,7 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
  * survives a milestone switch; nothing is deleted.
  *
  * Archive-version precedence (#2288): an explicit `archiveVersionOverride` wins
- * first, then a live `getMilestoneInfo(cwd)` read (which itself defaults to a
+ * first, then a live `getMilestoneInfo(ctx)` read (which itself defaults to a
  * version like `v1.0` when ROADMAP/STATE is absent), and only a dated fallback
  * label if no safe version label is resolvable at all. The override is validated
  * by the caller (`cmdPhasesClear`); the live-read value is re-validated here
@@ -1603,7 +1603,7 @@ function archivePhaseDirectories(cwd: string, phasesDir: string, dirs: ReadonlyA
       // enough to act on destructively. On any other scope, treat the version
       // as unavailable so control falls through to the dated-label fallback,
       // same as an unreadable ROADMAP/STATE.
-      const info = getMilestoneInfo(cwd);
+      const info = getMilestoneInfo(contextForRoot(cwd));
       const liveVersion = info.scope === SCOPE.COMPLETE ? (info.value?.version ?? null) : null;
       // Defense in depth (#2288 security): getMilestoneInfo reads STATE.md's
       // `milestone:` field, which is unvalidated file content. Only accept it

@@ -41,6 +41,7 @@ const { runGsdTools, createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const CAP_PATH = path.join(ROOT, 'capabilities', 'claude-orchestration', 'capability.json');
@@ -901,7 +902,7 @@ describe('#2686 — Workflow backend model threading', () => {
       );
       // The inline path reads exactly this. Deriving BOTH sides from the resolver
       // (rather than hardcoding either) is what makes this a parity assertion.
-      const inlineModel = modelResolver2686.resolveModelInternal(dir, 'gsd-executor');
+      const inlineModel = modelResolver2686.resolveModelInternal(stubProjectContext(dir), 'gsd-executor');
       assert.equal(inlineModel, 'opus', 'precondition: the override must resolve');
 
       const res = emit2686({ executorModel: inlineModel });

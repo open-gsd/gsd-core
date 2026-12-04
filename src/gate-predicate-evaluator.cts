@@ -28,7 +28,6 @@
 
 import path from 'node:path';
 import { capCodeUnits } from './code-unit-cap.cjs';
-import { escapeRegex } from './pattern.cjs';
 import { firstUnprovenMarker } from './token-scanner.cjs';
 
 // ─── Public constants ─────────────────────────────────────────────────────────
@@ -45,17 +44,8 @@ const COMMAND_MAX_LENGTH = 4096;
 /** Predicate kinds this evaluator recognises (extensible — add to KIND_TABLE). */
 const EVALUATOR_KINDS = Object.freeze(['command-exit-zero', 'artifact-frontmatter-equals']);
 
-/** The env name behind each PredicateContext key: the one place a placeholder name meets its value. */
-const ENV_CONTEXT_KEYS = Object.freeze({ GSD_PHASE_NUMBER: 'phaseNumber', GSD_PHASE_DIR: 'phaseDir', GSD_PHASE_REQ_IDS: 'phaseReqIds' } as const);
-
-/** Placeholders a declared command expands from the gate shell environment, in addition to its own vars. */
-const INTERPOLATION_VAR_NAMES = Object.freeze(Object.keys(ENV_CONTEXT_KEYS));
-
-/** The prefix of every GSD environment name. */
-const ENV_PREFIX = 'GSD_';
-
-/** The pre-#5482 spellings. They collide with ordinary shell variables, so a command that uses one is refused. */
-const LEGACY_VAR_NAMES = Object.freeze(INTERPOLATION_VAR_NAMES.map((name) => name.slice(ENV_PREFIX.length)));
+/** The names of the three phase-context environment values: the placeholders a gate command may expand. */
+const PHASE_ENV_NAMES = Object.freeze(['GSD_GATE_PHASE_NUMBER', 'GSD_GATE_PHASE_DIR', 'GSD_GATE_PHASE_REQ_IDS']);
 
 // ─── Types (internal; runtime API is the `export =` block) ────────────────────
 
@@ -76,7 +66,6 @@ interface BoundedShellResult {
 }
 
 interface PredicateDeps {
-  /** `env` holds GSD_PHASE_NUMBER, GSD_PHASE_DIR and GSD_PHASE_REQ_IDS: the shell expands `${GSD_PHASE_*}` from it, so a value never becomes command text. */
   runBoundedShell(opts: { command: string; cwd: string; timeoutMs: number; env: Record<string, string> }): BoundedShellResult;
   /** All distinct matches for the artifact, in any order; `[]` when absent. Entries must be realpaths: the evaluator dedupes by string, so a symlink to one file counts once only if both names resolve to the same path. */
   findPhaseArtifact(phaseDir: string, artifactSuffix: string): string[];
@@ -91,34 +80,32 @@ interface PredicateResult {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-// Only the braced spelling was ever a GSD placeholder; a bare `$PHASE_DIR` is the gate's own shell variable.
-const LEGACY_PLACEHOLDER_RE = new RegExp(`\\$\\{(${LEGACY_VAR_NAMES.map(escapeRegex).join('|')})\\}`);
+/** Retired GSD spellings collide with shell expansion and must never reach the shell. */
+const LEGACY_CONTEXT_PLACEHOLDER_RE = /\$(?:\{[#!]?)?PHASE_(NUMBER|DIR|REQ_IDS)\b/;
 
-/**
- * Throw when the command uses a pre-#5482 placeholder (`${PHASE_DIR}`), in any quoting form: GSD no
- * longer sets it, so the shell would expand an empty or foreign value. The message names the replacement.
- */
-function assertNoLegacyPlaceholder(command: string): void {
-  const name = LEGACY_PLACEHOLDER_RE.exec(command)?.[1];
-  if (name !== undefined) {
-    const message = `gate command uses \${${name}}, which GSD no longer sets: write "\${${ENV_PREFIX}${name}}" (double-quoted); sh expands it from the environment`;
-    throw Object.assign(new Error(message), { reason: 'legacy-placeholder', placeholder: name });
+/** Refusal of a retired spelling: names the variable it found and the one to use instead. */
+class LegacyContextPlaceholderError extends Error {
+  readonly retired: string;
+  readonly replacement: string;
+  constructor(suffix: string) {
+    super(`command-exit-zero predicate no longer accepts $PHASE_${suffix} (including braced and parameter-expansion forms); use "$GSD_GATE_PHASE_${suffix}" (phase context is passed as environment data)`);
+    this.name = 'LegacyContextPlaceholderError';
+    this.retired = `PHASE_${suffix}`;
+    this.replacement = `GSD_GATE_PHASE_${suffix}`;
   }
 }
 
 /**
- * Throw unless every placeholder is provably in plain double quotes. Where `sh` does not expand it, the gate
- * would test the literal text `${GSD_PHASE_DIR}` and pass on a path that does not exist; unquoted, the value
- * splits into words. The throw is the gate's existing "unevaluable" path (a `usage` failure). The check is a
- * conservative refusal (`firstUnprovenMarker`, the shared shell scanner, which lists the refused forms), so it
- * also refuses some correct commands: move the refused part into a script and pass the placeholder as its argument (`sh check.sh "${GSD_PHASE_DIR}"`). A double-quoted placeholder in
- * a position outside the allow rule of token-scanner.cts (`allowedPosition`) is refused too: the value could run as code there.
- * A copy of the value (`d="${X}"; ... $d`) is refused wherever it stands, so every later use is the double-quoted placeholder itself.
+ * Throw unless every phase placeholder is provably in plain double quotes in a position the allow rule of
+ * token-scanner.cts (`allowedPosition`) accepts: unquoted, the value splits into words; as an assignment to
+ * `PS4` or a prefix of a command, it can run as code. The check is a conservative refusal (`firstUnprovenMarker`),
+ * so it also refuses some correct commands: pass the placeholder to a script as its argument (`sh check.sh "$GSD_GATE_PHASE_DIR"`).
+ * The throw is the gate's existing "unevaluable" path (a `usage` failure).
  */
 function assertEveryPlaceholderDoubleQuoted(command: string): void {
-  const name = firstUnprovenMarker(command, INTERPOLATION_VAR_NAMES);
+  const name = firstUnprovenMarker(command, PHASE_ENV_NAMES);
   if (name !== undefined) {
-    const message = `gate command uses \${${name}} in a position this check does not allow: write "\${${name}}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command (docs/reference/gate-predicates.md, "Allowed positions"); or pass it to a script as an argument: sh check.sh "\${${name}}"; docs/reference/gate-predicates.md ("Phase environment values") lists the allowed positions and the rewrites`;
+    const message = `gate command uses $${name} in a position this check does not allow: write "$${name}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command; or pass it to a script as an argument: sh check.sh "$${name}" (docs/reference/gate-predicates.md, "Allowed positions")`;
     throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name });
   }
 }
@@ -164,10 +151,19 @@ function evaluateCommandExitZero(
     timeoutMs = Math.floor(rawTimeout * 1000);
   }
 
-  // GSD pastes nothing into the command text: every value reaches `sh` as an environment value (unset => '').
-  const env = Object.fromEntries(Object.entries(ENV_CONTEXT_KEYS).map(([name, key]) => [name, ctx[key] ?? '']));
-  assertNoLegacyPlaceholder(command);
+  const legacyPlaceholder = LEGACY_CONTEXT_PLACEHOLDER_RE.exec(command);
+  if (legacyPlaceholder) {
+    throw new LegacyContextPlaceholderError(legacyPlaceholder[1]);
+  }
+
+  // Only the capability-authored command is shell code. Context reaches the child
+  // as environment data; even shell metacharacters in a value cannot rewrite it.
   assertEveryPlaceholderDoubleQuoted(command);
+  const env = {
+    GSD_GATE_PHASE_NUMBER: ctx.phaseNumber ?? '',
+    GSD_GATE_PHASE_DIR: ctx.phaseDir ?? '',
+    GSD_GATE_PHASE_REQ_IDS: ctx.phaseReqIds ?? '',
+  };
   const res = deps.runBoundedShell({ command, cwd: ctx.cwd, timeoutMs, env });
   const hasStderr = isNonEmptyString(res.stderr);
 
@@ -324,11 +320,13 @@ function evaluatePredicate(predicate: unknown, context: unknown, deps: unknown):
 }
 
 export = {
+  LEGACY_CONTEXT_PLACEHOLDER_RE,
+  LegacyContextPlaceholderError,
   evaluatePredicate,
   evaluateCommandExitZero,
   COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS,
   COMMAND_MAX_OUTPUT_CHARS,
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
-  INTERPOLATION_VAR_NAMES,
+  PHASE_ENV_NAMES,
 };

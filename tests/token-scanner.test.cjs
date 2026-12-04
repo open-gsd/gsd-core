@@ -179,7 +179,7 @@ describe('firstUnprovenMarker', () => {
       'echo "@" > out', 'echo "@" 2>&1', 'echo "@"; echo x', 'echo x && echo "@"', 'echo "@" || true', 'echo "@"\necho x >&2', 'echo "@" &> out', 'echo "@" & echo x',
     ]) assert.equal(first(ok), undefined, ok);
   });
-  // Bash evaluates the value of these names (`PS4="${GSD_PHASE_DIR}"; set -x` runs it as code), so an assignment takes the placeholder only for a lowercase name.
+  // Bash evaluates the value of these names (`PS4="${GSD_GATE_PHASE_DIR}"; set -x` runs it as code), so an assignment takes the placeholder only for a lowercase name.
   test('an assignment of a placeholder to a name that bash or a child reads is refused', () => {
     // man bash, "Shell Variables" and the variables the shell reads from its environment, plus the loader and runtime names a prefix assignment hands to a command. `histchars` is lowercase too, but only an interactive shell reads it.
     const SPECIAL = ['PS1', 'PS2', 'PS3', 'PS4', 'PROMPT_COMMAND', 'PROMPT_DIRTRIM', 'BASH_ENV', 'ENV', 'IFS', 'PATH', 'CDPATH', 'SHELLOPTS', 'BASHOPTS', 'GLOBIGNORE', 'FIGNORE',
@@ -253,7 +253,7 @@ describe('firstUnprovenMarker', () => {
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
   });
   test('a placeholder that is not a plain double-quoted word is refused: bare, single-quoted, escaped, inside a larger expansion', () => {
-    for (const bad of ['echo @', "echo '@'", "echo 'a' @", 'echo "a"@', "echo '$GSD_MARK'", 'echo $GSD_MARK', 'echo "$GSD_MARK"', 'echo "${x:-@}"', 'echo "@${x}"',
+    for (const bad of ['echo @', "echo '@'", "echo 'a' @", 'echo "a"@', "echo '$GSD_MARK'", 'echo $GSD_MARK', 'echo "${x:-@}"', 'echo "@${x}"',
       'echo \\@', 'echo "\\@"', 'echo "$$GSD_MARK"', 'echo "${!GSD_MARK}"', 'echo "${#GSD_MARK}"', 'echo "${y:@}"', 'echo "${arr[@]}"', 'echo "${y/@/x}"']) {
       assert.equal(first(bad), 'GSD_MARK', bad);
     }

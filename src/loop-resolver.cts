@@ -37,7 +37,7 @@ const { output: coreOutput, error: coreError } = ioMod;
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, contextForRoot } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -540,7 +540,7 @@ function resolveActiveHooksForPoint(
   // pre-existing (unchanged by this consolidation), not introduced here.
   let config: Record<string, unknown>;
   try {
-    config = loadConfig(cwd);
+    config = loadConfig(contextForRoot(cwd));
   } catch {
     config = {};
   }

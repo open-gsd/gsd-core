@@ -9,6 +9,7 @@ const spell = (template, name) => template.replaceAll('@', `\${${name}}`).replac
 const ALLOWED = [
   'echo "@"',
   'echo "@/x" "@"',
+  'echo "%" "%/x"',
   'echo "@" "@"',
   'grep -c x /dev/null; echo "@"',
   'eval true && echo "@"',
@@ -23,15 +24,15 @@ const ALLOWED = [
 // spelling when the value is hostile: `words` (the value splits or globs) or `code` (the value runs as a command). The
 // two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes.
 const PAIRS = [
-  { hazard: 'words', refused: 'for id in $GSD_PHASE_REQ_IDS; do :; done', rewrite: 'sh check.sh "${GSD_PHASE_REQ_IDS}"' },
-  { hazard: 'words', refused: 'sh -c \'test -d $GSD_PHASE_DIR\'', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
-  { hazard: 'code', refused: 'sh -c "test -d ${GSD_PHASE_DIR}"', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
-  { hazard: 'code', refused: 'eval "test -d \\"${GSD_PHASE_DIR}\\""', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
-  { hazard: 'code', refused: 'trap "rm ${GSD_PHASE_DIR}" EXIT', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
-  { hazard: 'words', refused: 'echo "${GSD_PHASE_DIR}" | xargs ls', rewrite: 'ls "${GSD_PHASE_DIR}"' },
+  { hazard: 'words', refused: 'for id in $GSD_GATE_PHASE_REQ_IDS; do :; done', rewrite: 'sh check.sh "${GSD_GATE_PHASE_REQ_IDS}"' },
+  { hazard: 'words', refused: 'sh -c \'test -d $GSD_GATE_PHASE_DIR\'', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
+  { hazard: 'code', refused: 'sh -c "test -d ${GSD_GATE_PHASE_DIR}"', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
+  { hazard: 'code', refused: 'eval "test -d \\"${GSD_GATE_PHASE_DIR}\\""', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
+  { hazard: 'code', refused: 'trap "rm ${GSD_GATE_PHASE_DIR}" EXIT', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
+  { hazard: 'words', refused: 'echo "${GSD_GATE_PHASE_DIR}" | xargs ls', rewrite: 'ls "${GSD_GATE_PHASE_DIR}"' },
   // Correct commands that the check cannot prove: no hazard, so only the unit test runs them.
-  { hazard: 'none', refused: 'test -d "${GSD_PHASE_DIR}" # exists', rewrite: 'test -d "${GSD_PHASE_DIR}"' },
-  { hazard: 'none', refused: 'test -z "$(ls -A "${GSD_PHASE_DIR}")"', rewrite: 'sh check.sh "${GSD_PHASE_DIR}"' },
+  { hazard: 'none', refused: 'test -d "${GSD_GATE_PHASE_DIR}" # exists', rewrite: 'test -d "${GSD_GATE_PHASE_DIR}"' },
+  { hazard: 'none', refused: 'test -z "$(ls -A "${GSD_GATE_PHASE_DIR}")"', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
 ];
 
 module.exports = { spell, ALLOWED, PAIRS };
