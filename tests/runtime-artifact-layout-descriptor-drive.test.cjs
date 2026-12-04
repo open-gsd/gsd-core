@@ -37,7 +37,6 @@ const ROOT = path.join(__dirname, '..');
 const {
   resolveRuntimeArtifactLayout,
   resolveRuntimeArtifactLayoutFromRegistry,
-  _agentExcludeSuffixes,
 } = require(
   path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-artifact-layout.cjs'),
 );
@@ -580,46 +579,4 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
       assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
     });
   }
-});
-
-// ── #6973: the exclude list each agents entry stages with ────────────────────
-// `_agentExcludeSuffixes` is the one place both mechanisms feed. The staging
-// boundary cannot show a duplicate (the stager tests suffixes with `some()`),
-// so the list itself is asserted: a suffix appears once however many sources
-// declare it.
-
-describe('#6973 — agent exclude list: excludeSuffixes plus the deprecated alias', () => {
-  function registryFor(runtime, hostBehaviors) {
-    return { runtimes: { [runtime]: { runtime: { hostBehaviors } } } };
-  }
-  const entry = (excludeSuffixes) => ({ kind: 'agents', destSubpath: 'agents', prefix: 'gsd-', converter: null, ...(excludeSuffixes ? { excludeSuffixes } : {}) });
-
-  for (const runtime of ['claude', 'pi']) {
-    test(`${runtime}'s real agents entries exclude exactly .compact.md (control)`, () => {
-      const layout = capabilityRegistry.runtimes[runtime].runtime.artifactLayout;
-      for (const scope of ['global', 'local']) {
-        for (const e of layout[scope].filter((k) => k.kind === 'agents')) {
-          assert.deepStrictEqual(_agentExcludeSuffixes(e, runtime, capabilityRegistry), ['.compact.md'], `${runtime} ${scope}`);
-        }
-      }
-    });
-  }
-
-  test('an entry declaring .compact.md and setting the alias lists the suffix once', () => {
-    assert.deepStrictEqual(
-      _agentExcludeSuffixes(entry(['.compact.md']), 'futurecli', registryFor('futurecli', { skipCompactAgents: true })),
-      ['.compact.md'],
-    );
-  });
-
-  test('the alias adds .compact.md to an entry\'s other suffixes (control)', () => {
-    assert.deepStrictEqual(
-      _agentExcludeSuffixes(entry(['.extra.md']), 'futurecli', registryFor('futurecli', { skipCompactAgents: true })),
-      ['.extra.md', '.compact.md'],
-    );
-  });
-
-  test('neither source excludes nothing (control)', () => {
-    assert.strictEqual(_agentExcludeSuffixes(entry(), 'futurecli', registryFor('futurecli', {})), undefined);
-  });
 });

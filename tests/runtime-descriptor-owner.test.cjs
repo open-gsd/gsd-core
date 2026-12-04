@@ -308,7 +308,7 @@ describe('descriptor-declared install behaviors replaced the name tests', () => 
     assert.deepEqual(declares('skipCompactAgents'), []);
   });
 
-    test('single-host behaviors are declared by their one host', () => {
+  test('single-host behaviors are declared by their one host', () => {
     assert.deepEqual(declares('opencodePathPrefix'), ['opencode']);
     assert.deepEqual(declares('rewritesClaudeOnlyForms'), ['opencode']);
     assert.deepEqual(declares('requiresSubagentPair'), ['kimi']);
