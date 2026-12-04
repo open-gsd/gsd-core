@@ -60,7 +60,7 @@ function withProject(planFiles, commits, fn) {
 }
 
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
-// The seal of the RG history of repo `repo` written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
+// The seal of the RG history of the repo in `d` written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
 const sealEntryAt = (d, red, green, tip = git(d, 'rev-parse', 'HEAD')) => ({ red, green, tip, tree: git(d, 'rev-parse', `${tip}^{tree}`), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
 const gitSealEntry = (d) => sealEntryAt(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD'));
 // A seal whose caller passes an ordered RED/GREEN pair on the tip, with the tree and plan git and the plan file show: only the reachability of RED can make the row fail.
