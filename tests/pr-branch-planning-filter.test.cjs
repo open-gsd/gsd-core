@@ -83,6 +83,7 @@ const {
   otherPlanningPaths,
 } = require('./helpers/pr-branch-filter.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const CONFIG_DEFAULTS_MANIFEST_PATH = path.join(
@@ -692,7 +693,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
           path.join(dir, '.planning', 'config.json'),
           JSON.stringify({ pr_strict: true }),
         );
-        const config = loadConfig(dir);
+        const config = loadConfig(stubProjectContext(dir));
         assert.strictEqual(config.pr_strict, true);
       } finally {
         teardown();
@@ -703,7 +704,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       const dir = trackDir(createTempProject());
       try {
         fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({}));
-        const config = loadConfig(dir);
+        const config = loadConfig(stubProjectContext(dir));
         assert.strictEqual(config.pr_strict, false);
       } finally {
         teardown();
