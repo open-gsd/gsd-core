@@ -18,6 +18,7 @@ const loader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { planningDir, planningRoot } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const hook = require('../hooks/lib/config-read.js');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function withEnv(env, run) {
   const keys = Object.keys(env);
@@ -67,7 +68,7 @@ describe('loader layer path helpers', () => {
 describe('loader claudeSettingsLayers', () => {
   test('lists project local, project shared, then the user file, highest precedence first', () => {
     const user = path.join(os.tmpdir(), 'gsd-user-claude');
-    assert.deepEqual(loader.claudeSettingsLayers(CWD, user), [
+    assert.deepEqual(loader.claudeSettingsLayers(stubProjectContext(CWD), user), [
       { scope: 'projectLocal', file: path.join(CWD, '.claude', 'settings.local.json') },
       { scope: 'project', file: path.join(CWD, '.claude', 'settings.json') },
       { scope: 'user', file: path.join(user, 'settings.json') },
@@ -75,7 +76,7 @@ describe('loader claudeSettingsLayers', () => {
   });
 
   test('a null user dir drops the user layer', () => {
-    assert.deepEqual(loader.claudeSettingsLayers(CWD, null).map((layer) => layer.scope), ['projectLocal', 'project']);
+    assert.deepEqual(loader.claudeSettingsLayers(stubProjectContext(CWD), null).map((layer) => layer.scope), ['projectLocal', 'project']);
   });
 });
 
@@ -94,10 +95,10 @@ describe('loader readConfigFilesQuiet', () => {
     const cwd = project({ 'config.json': '{"a":1,"b":1}', [path.join('workstreams', 'ws1', 'config.json')]: '{"b":2}' });
     try {
       withEnv(NO_SCOPE, () => {
-        const read = loader.readConfigFilesQuiet(cwd, 'ws1');
+        const read = loader.readConfigFilesQuiet(stubProjectContext(cwd), 'ws1');
         assert.deepEqual(read.config, { a: 1, b: 2 });
         assert.equal(read.configError, undefined);
-        assert.deepEqual(loader.readConfigFilesQuiet(cwd, null).config, { a: 1, b: 1 });
+        assert.deepEqual(loader.readConfigFilesQuiet(stubProjectContext(cwd), null).config, { a: 1, b: 1 });
       });
     } finally {
       cleanup(cwd);
@@ -108,7 +109,7 @@ describe('loader readConfigFilesQuiet', () => {
     const cwd = project({ 'config.json': '{"a":1}', [path.join('workstreams', 'ws1', 'config.json')]: '{ not json' });
     try {
       withEnv(NO_SCOPE, () => {
-        const read = loader.readConfigFilesQuiet(cwd, 'ws1');
+        const read = loader.readConfigFilesQuiet(stubProjectContext(cwd), 'ws1');
         assert.deepEqual(read.config, { a: 1 });
         assert.equal(read.configError.path, path.join(cwd, '.planning', 'workstreams', 'ws1', 'config.json'));
       });
@@ -121,7 +122,7 @@ describe('loader readConfigFilesQuiet', () => {
     const cwd = project({ 'config.json': '[1,2]' });
     try {
       withEnv(NO_SCOPE, () => {
-        const read = loader.readConfigFilesQuiet(cwd, null);
+        const read = loader.readConfigFilesQuiet(stubProjectContext(cwd), null);
         assert.equal(read.config, null);
         assert.equal(read.configError.message, 'configuration must be a JSON object');
       });
@@ -183,7 +184,7 @@ describe('property: the hook-side and loader helpers agree for any input', () =>
         fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify(root));
         fs.writeFileSync(path.join(cwd, '.planning', 'workstreams', 'ws1', 'config.json'), JSON.stringify(scoped));
         withEnv(NO_SCOPE, () => {
-          assert.deepEqual(loader.readConfigFilesQuiet(cwd, 'ws1').config, { ...root, ...scoped });
+          assert.deepEqual(loader.readConfigFilesQuiet(stubProjectContext(cwd), 'ws1').config, { ...root, ...scoped });
         });
       } finally {
         cleanup(cwd);

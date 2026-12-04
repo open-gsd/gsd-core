@@ -46,6 +46,7 @@ const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { normalizePhaseReqIds } = require('../gsd-core/bin/lib/gap-checker.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // A safe prefix that always ends in '-', contains no whitespace, commas,
 // brackets, quotes, parens, or dots (those are stripped/split by the
@@ -1020,14 +1021,14 @@ describe('#4014 matrix row 15: unreadable-vs-empty identity is consistent across
         `gap-checker surface: got phase_dir_scope=${gapResult.phase_dir_scope}`);
 
       // Surface 2: roadmap analyze.
-      const analyzeOutput = captureFd1(() => roadmapLib.cmdRoadmapAnalyze(tmpDir, false));
+      const analyzeOutput = captureFd1(() => roadmapLib.cmdRoadmapAnalyze(stubProjectContext(tmpDir), false));
       const phase3 = analyzeOutput.phases.find((p) => p.number === '3');
       assert.ok(phase3, `phase 3 must appear in analyze output; got: ${JSON.stringify(analyzeOutput.phases)}`);
       assert.strictEqual(phase3.context_scope, 'unreadable',
         `roadmap analyze surface: got context_scope=${phase3.context_scope}`);
 
       // Surface 3: one init bundle (cmdInitPlanPhase).
-      const initOutput = captureFd1(() => initMod.cmdInitPlanPhase(tmpDir, '03', false));
+      const initOutput = captureFd1(() => initMod.cmdInitPlanPhase(stubProjectContext(tmpDir), '03', false));
       assert.strictEqual(initOutput.context_scope, 'unreadable',
         `init surface: got context_scope=${initOutput.context_scope}`);
 

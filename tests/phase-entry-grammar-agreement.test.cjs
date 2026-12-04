@@ -26,6 +26,7 @@ const { computeMigrationPlan } = require('../gsd-core/bin/lib/roadmap-upgrade.cj
 const { checklistBulletExtent, getRoadmapPhaseInternal } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 const { buildStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const SEED = 5763;
 const WRITER_SEED = 5764;
@@ -305,7 +306,7 @@ function writers() {
             path.join(planning, 'ROADMAP.md'),
             ['## v1.0: First Milestone', '', render(form, '1'), render(form, '2'), '', '### Phase 1: Foo', '', '### Phase 2: Bar', ''].join('\n'),
           );
-          const edits = computeMigrationPlan(dir).roadmapEdits;
+          const edits = computeMigrationPlan(stubProjectContext(dir)).roadmapEdits;
           const problems = [];
           for (const id of ['1', '2']) {
             const edit = edits.find((e) => e.from === render(form, id));
@@ -524,7 +525,7 @@ describe('the remaining bullet readers accept every form the grammar accepts (#5
   test('the bullet-only phase lookup finds each form, including the `__` wrapper', () => {
     for (const template of forms) {
       writeProject(dir, ['# Roadmap', '', template.replace('{ID}', '36'), ''].join('\n'));
-      const found = getRoadmapPhaseInternal(dir, '36');
+      const found = getRoadmapPhaseInternal(stubProjectContext(dir), '36');
       assert.ok(found && found.found, `lookup for ${JSON.stringify(template)}`);
       assert.equal(found.phase_name, 'Name');
     }

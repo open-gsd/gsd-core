@@ -26,6 +26,7 @@ const { cleanup } = require('./helpers.cjs');
 // ─── Module under test ────────────────────────────────────────────────────────
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const {
   loadConfig,
   _setFederatedRegistryForTests,
@@ -76,7 +77,7 @@ describe('REAL REGISTRY: capability config keys are surfaced by federated overla
     const tmpDir = mkTemp();
     // Write an empty config to trigger the try-branch (federated overlay path)
     writeConfig(tmpDir, {});
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
 
     // The result must be an object
     assert.ok(typeof result === 'object' && result !== null, 'loadConfig must return an object');
@@ -109,7 +110,7 @@ describe('REAL REGISTRY: capability config keys are surfaced by federated overla
   test('loadConfig with a real config.json returns expected values plus capability defaults', () => {
     const tmpDir = mkTemp();
     writeConfig(tmpDir, { model_profile: 'balanced', research: true });
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
 
     assert.strictEqual(result['model_profile'], 'balanced', 'model_profile from config');
     assert.strictEqual(result['research'], true, 'research from config');
@@ -139,7 +140,7 @@ describe('FIXTURE federated key: key not in central schema', () => {
       },
     });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
 
     // mytool is not in the central schema, so the overlay should surface it
     // The key 'mytool.enabled' is dotted → result should have result.mytool.enabled = true
@@ -169,7 +170,7 @@ describe('FIXTURE federated key: key not in central schema', () => {
       },
     });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
     // Top-level key: result['mytool_flag'] = false (the default)
     // BUT: only added if NOT already present in _baseConfig
     // 'mytool_flag' is not in the central schema, so it should be added
@@ -198,7 +199,7 @@ describe('FIXTURE federated key: user config sets the key', () => {
       },
     });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
     // The user set mytool_flag=true, which matches the type (boolean), so user value wins
     assert.strictEqual(result['mytool_flag'], true, 'User-supplied true should override default false');
   });
@@ -219,7 +220,7 @@ describe('FIXTURE federated key: user config sets the key', () => {
       },
     });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
     // Wrong type → fallback to default (false)
     assert.strictEqual(result['mytool_flag'], false, 'Should fall back to default on type mismatch');
   });
@@ -244,7 +245,7 @@ describe('FIX 1: nested user config drives federated overlay in loadConfig', () 
       },
     });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
     const myToolSection = result['mytool'];
     assert.ok(typeof myToolSection === 'object' && myToolSection !== null,
       'mytool section must be in result');
@@ -277,7 +278,7 @@ describe('FIX 2: overlay applied on the no-config path', () => {
       },
     });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
     // The overlay must be applied on the no-config path: mytool.enabled should be false (the default)
     const myToolSection = result['mytool'];
     assert.ok(
@@ -298,7 +299,7 @@ describe('FIX 2: overlay applied on the no-config path', () => {
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases'), { recursive: true });
     // No config.json
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
     assert.ok(typeof result === 'object' && result !== null, 'result must be an object');
 
     const workflowSection = result['workflow'];
@@ -337,7 +338,7 @@ describe('FIX 3: federated key present in config.json → no unknown-key warning
     };
 
     try {
-      const result = loadConfig(tmpDir);
+      const result = loadConfig(stubProjectContext(tmpDir));
       // mytool.enabled is in the federated registry → KNOWN_TOP_LEVEL should include 'mytool'
       // → no "unknown config key(s)" warning for 'mytool'
       const stderrOutput = stderrChunks.join('');
@@ -380,7 +381,7 @@ describe('MALFORMED registry: loadConfig does not throw', () => {
 
     let result;
     assert.doesNotThrow(() => {
-      result = loadConfig(tmpDir);
+      result = loadConfig(stubProjectContext(tmpDir));
     }, 'loadConfig must not throw even with all-malformed configSchema');
 
     assert.ok(typeof result === 'object' && result !== null, 'result must be an object');
@@ -402,7 +403,7 @@ describe('MALFORMED registry: loadConfig does not throw', () => {
 
     let result;
     assert.doesNotThrow(() => {
-      result = loadConfig(tmpDir);
+      result = loadConfig(stubProjectContext(tmpDir));
     }, 'loadConfig must not throw with non-object configSchema');
 
     assert.ok(typeof result === 'object' && result !== null, 'result must be an object');
@@ -420,7 +421,7 @@ describe('MALFORMED registry: loadConfig does not throw', () => {
 
     let result;
     assert.doesNotThrow(() => {
-      result = loadConfig(tmpDir);
+      result = loadConfig(stubProjectContext(tmpDir));
     }, 'loadConfig must not throw even if registry access throws');
 
     assert.ok(typeof result === 'object' && result !== null, 'result must still be an object');
@@ -495,11 +496,11 @@ describe('ADR-1244 D2: overlay config-key federation (cwd-aware, real loader)', 
 
   test('loadConfig federates the overlay key default only for the installing project', () => {
     writeConfig(withOverlay, {});
-    const cfg = loadConfig(withOverlay);
+    const cfg = loadConfig(stubProjectContext(withOverlay));
     assert.strictEqual(cfg.workflow && cfg.workflow.overlay_demo_gate, true, 'overlay default federates in its project');
 
     writeConfig(withoutOverlay, {});
-    const other = loadConfig(withoutOverlay);
+    const other = loadConfig(stubProjectContext(withoutOverlay));
     assert.strictEqual(
       other.workflow ? other.workflow.overlay_demo_gate : undefined,
       undefined,
@@ -529,7 +530,7 @@ describe('ADR-1244 D2: overlay config-key federation (cwd-aware, real loader)', 
     // The unconsented project: key is unknown + does not federate.
     assert.equal(configSchema.isValidConfigKey(KEY, noConsent), false, 'unconsented project ledger does NOT make the key valid');
     writeConfig(noConsent, {});
-    const cfg = loadConfig(noConsent);
+    const cfg = loadConfig(stubProjectContext(noConsent));
     assert.strictEqual(
       cfg.workflow ? cfg.workflow.overlay_demo_gate : undefined,
       undefined,

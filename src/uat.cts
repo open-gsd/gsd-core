@@ -47,7 +47,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, type ProjectContext, contextForRoot } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -164,7 +164,8 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
   // #3804: the guard AND the scan use the cross-workstream enumeration —
   // a project whose only phases live in workstream milestone trees is a
   // fully-populated audit, not a broken install.
-  const archivedDirs = getAllArchivedPhaseDirs(cwd);
+  const rootCtx = contextForRoot(cwd);
+  const archivedDirs = getAllArchivedPhaseDirs(rootCtx);
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }
@@ -190,7 +191,7 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
     // #3185 (ADR-3180 Decision 1): routed through the canonical owner
     // instead of a hand-rolled readdirSync + isDirInMilestone filter, which
     // also never excluded sentinels, unlike the owner.
-    const dirs = listMilestonePhaseDirs(phasesDir, { cwd }).value;
+    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx }).value;
     for (const dir of dirs) {
       scanTargets.push({ dir, phaseDir: path.join(phasesDir, dir) });
     }
@@ -452,7 +453,7 @@ function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {
     error('UAT session is already complete; no pending checkpoint to render');
   }
 
-  const config = loadConfig(ctx.projectRoot);
+  const config = loadConfig(ctx);
   const responseLanguage = typeof config.response_language === 'string' ? config.response_language : undefined;
   const checkpoint = buildCheckpoint(currentTest as Required<Omit<CurrentTest, 'complete'>> & { complete: false }, responseLanguage);
   output({
@@ -829,7 +830,7 @@ function cmdUatCompleteSession(
   // "did the session complete", and `committed:false` + `reason` answers the commit. cmdCommit's own order
   // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
   // commit; otherwise cmdCommit below reports the skip itself.
-  const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx.projectRoot), [relPath]).resolved;
+  const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx), [relPath]).resolved;
   const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, ctx.projectRoot, [relPath], undefined) : null;
   if (refusal) {
     process.stderr.write(`${refusal.message}\n`);

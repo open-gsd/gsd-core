@@ -237,7 +237,8 @@ function buildBeforeProviderRequestHandler({ tier = 'sonnet' } = {}) {
     try {
       const effectiveCwd = (ctx && ctx.cwd) || process.cwd();
       const { loadConfig } = require(path.join(GSD_CORE, 'bin', 'lib', 'config-loader.cjs'));
-      const config = loadConfig(effectiveCwd);
+      const { contextForRoot } = require(path.join(GSD_CORE, 'bin', 'lib', 'project-context.cjs'));
+      const config = loadConfig(contextForRoot(effectiveCwd));
       const overrides = (config && config.model_profile_overrides) || undefined;
 
       // #2460: FAIL-OPEN when the user has not explicitly configured

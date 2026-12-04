@@ -168,7 +168,7 @@ function cmdWorkstreamCreate(ctx: ProjectContext, name: string | null | undefine
         existingWsName = slugged;
       } else {
         try {
-          const milestone = getMilestoneInfo(cwd).value;
+          const milestone = getMilestoneInfo(ctx).value;
           existingWsName = generateSlugInternal(milestone?.name ?? null) || 'default';
         } catch {
           existingWsName = 'default';

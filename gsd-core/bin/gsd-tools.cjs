@@ -1009,8 +1009,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     routeAgentCommand({ args, raw });
   }
 
-  function routeSmartEntry({ args, cwd, raw, error }) {
-    smartEntryMod.runSmartEntry(cwd, args, raw);
+  function routeSmartEntry({ args, raw, error, ctx }) {
+    smartEntryMod.runSmartEntry(ctx, args, raw);
   }
 
   function routeCheck({ args, cwd, raw, error, ctx }) {
@@ -1686,7 +1686,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * Lanes run SEQUENTIALLY (the workflow loops and calls `invoke` once per lane) because the
    * original legs did — parallel invocation trips provider rate limits.
    */
-  async function routeReviewLane({ args, cwd, raw, error }) {
+  async function routeReviewLane({ args, cwd, raw, error, ctx }) {
     const cp = require('node:child_process');
     const fsx = require('node:fs');
     const os = require('node:os');
@@ -1739,7 +1739,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // not the config — using the wrapper directly silently resolves every key to undefined, which
     // reads exactly like "nothing configured" and drops every model override without an error.
     let resolved = {};
-    try { resolved = (cfgLoader.loadConfigResolved(cwd) || {}).config || {}; } catch { resolved = {}; }
+    try { resolved = (cfgLoader.loadConfigResolved(ctx) || {}).config || {}; } catch { resolved = {}; }
     const configGet = (key) => {
       let cur = resolved;
       for (const part of String(key).split('.')) {
@@ -2036,10 +2036,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Reuse the exact effort-aware, per-lane plan `plan` builds above (DISP-03: "planned
       // through the existing `review-lane plan` interface") rather than the interpreter's
       // simpler default plan callback, which does not resolve per-host effort.
-      const planFn = (lane, ctx) => {
+      const planFn = (lane, laneCtx) => {
         const effort = effortFor(lane.slug);
         return resolveLanePlan({
-          lane, configGet: ctx.configGet, runDir: ctx.runDir, repoRoot: ctx.repoRoot,
+          lane, configGet: laneCtx.configGet, runDir: laneCtx.runDir, repoRoot: laneCtx.repoRoot,
           effortArgs: effort.argv, effortValue: effort.value,
         });
       };
@@ -3852,7 +3852,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeAgentSkills({ args, cwd, raw, error }) {
+  function routeAgentSkills({ args, raw, error, ctx }) {
     // --json emits typed IR { agent_type, block, skills_count } for test assertions
           // (#455). Default (no flag) outputs raw XML so workflow shell expansions work.
           // #5122: `--skills-only` is the agent's own self-load, asking for configured
@@ -3860,11 +3860,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // The agent type is the first free word, whichever side of the flags it sits on.
           const agentSkillsSpec = specFor('agent-skills');
           const agentSkillsFlags = parseNamedArgsOrExit(args, agentSkillsSpec, error);
-          init.cmdAgentSkills(cwd, positionalWords(args, agentSkillsSpec)[0], raw, agentSkillsFlags.json, agentSkillsFlags['skills-only']);
+          init.cmdAgentSkills(ctx, positionalWords(args, agentSkillsSpec)[0], raw, agentSkillsFlags.json, agentSkillsFlags['skills-only']);
   }
 
-  function routeSkillManifest({ args, cwd, raw, error }) {
-    init.cmdSkillManifest(cwd, args, raw);
+  function routeSkillManifest({ args, raw, error, ctx }) {
+    init.cmdSkillManifest(ctx, args, raw);
   }
 
   function routeHistoryDigest({ args, cwd, raw, error }) {
@@ -3884,7 +3884,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           });
   }
 
-  function routeAssumptionDelta({ args, cwd, raw, error }) {
+  function routeAssumptionDelta({ args, cwd, raw, error, ctx }) {
     // #1561 — advisory architecture checkpoint. `scan <phase>` reads the
           // phase section via the same resolver as roadmap.get-phase and runs the
           // deterministic detectAssumptionDelta, emitting the typed IR as JSON.
@@ -3919,7 +3919,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             // (ADR-3889 failure class (c), #3909). Exit stays 0: this is an
             // ADR-2980 degraded result carried in the payload, and ADR-3889 P8
             // pins the gsd-tools exit projection at v1.
-            const section = roadmap.getRoadmapPhaseWithFallback(cwd, phaseNum);
+            const section = roadmap.getRoadmapPhaseWithFallback(ctx, phaseNum);
             if (typeof section !== 'string' || section.trim() === '') {
               output({ skipped: true, reason: 'phase_unresolved' }, raw);
               return;

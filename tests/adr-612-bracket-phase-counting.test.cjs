@@ -37,6 +37,7 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const phaseIdHelpers = require('../gsd-core/bin/lib/phase-id.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 let tmpDir;
 
@@ -944,7 +945,7 @@ describe('#612 PR-2: a hyphenated heading token forms no qualified key', () => {
   /** The disk-side filter's own acceptance vector, read straight off the module. */
   const acceptance = () => {
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     return Object.fromEntries(DIRS.map(d => [d, !!f(d)]));
   };
 
@@ -980,7 +981,7 @@ describe('#612 PR-2: a hyphenated heading token forms no qualified key', () => {
 **Goal:** a
 `, 'bracket', ['GSD.02-01-one', 'GSD.01-01-old-one']);
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(f('GSD.02-01-one'), true, 'the canonical qualified key still resolves');
     assert.equal(f('GSD.01-01-old-one'), false, 'and still scopes out the foreign milestone');
   });
@@ -1106,7 +1107,7 @@ describe('#612 PR-2 REGRESSION: a version-less bracket milestone scopes correctl
 
   const accepts = () => {
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     return Object.fromEntries(DIRS.map(d => [d, !!f(d)]));
   };
 
@@ -1186,7 +1187,7 @@ describe('#612 PR-2 B1 FOLLOW-UP: mixed heading shapes and boundary heading leve
 
   const acceptsFor = (dirs) => {
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     return Object.fromEntries(dirs.map((d) => [d, !!f(d)]));
   };
 
@@ -1587,7 +1588,7 @@ describe('#612 PR-2 B2 round-2: the bracket boundary is a CONTENT discriminator,
 **Goal:** c
 `, 'bracket', dirs);
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(!!f('GSD.02-01-one'), true);
     assert.equal(!!f('GSD.02-05.03-sub'), true, 'the dotted sub-phase heading must not be excluded as a boundary');
     assert.equal(!!f('GSD.03-01-later'), false);
@@ -1705,7 +1706,7 @@ Docs for authors:
     assert.equal(fenceCount % 2, 0, 'pinned an ODD (unbalanced) fence count before this fix');
     const headings = ms.tokenizeHeadings(scope).map((h) => h.text);
     assert.ok(headings.some((t) => /GSD\.02.*01: One/.test(t)), 'real headings must survive tokenization, not collapse to just "Roadmap"');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.notEqual(f.phaseCount, 0, 'pinned 0 (pass-all degrade) before this fix');
     assert.deepEqual(
       Object.fromEntries(dirs.map((d) => [d, !!f(d)])),
@@ -1814,7 +1815,7 @@ describe('#612 PR-2 B3: bracket boundaries engage even when CURRENT is version-b
 
   const acceptsFor = (dirs) => {
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     return Object.fromEntries(dirs.map((d) => [d, !!f(d)]));
   };
 
@@ -1968,7 +1969,7 @@ Phases are listed under their milestone.
 **Goal:** c
 `, 'bracket', dirs.map((d, i) => [d, i !== 2]));
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(!!f('GSD.01-01-old-one'), false, 'the prior milestone must still be excluded — the child rule must not re-admit a genuine sibling');
     assert.equal(readTotal(), 2);
   });
@@ -2041,7 +2042,7 @@ Phases are listed under their milestone.
       tmpDir,
     );
     assert.equal(scope, roadmap, 'pinned a truncated scope (bytes [11,124) dropped) before this fix');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(f.phaseCount, 2, 'pinned phaseCount 1 before this fix');
     assert.equal(!!f('GSD.02-01-one'), true, 'pinned false before this fix — a real dir of the CURRENT milestone');
     assert.equal(!!f('GSD.02-02-two'), true);
@@ -2179,7 +2180,7 @@ Some prose about the prior milestone.
 `, 'bracket', dirs);
     assert.equal(readTotal(), 2, 'pinned 3 before this fix — the immediate-next-heading-only check rejected [GSD.01] Setup as a boundary because its FIRST child (### Notes) is not bracket-shaped, even though its SECOND child (### [GSD.01] 01: Old) is');
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(!!f('GSD.01-01-old'), false, 'pinned true before this fix — the leaked heading\'s qualified key wrongly admitted the prior milestone\'s own directory');
     assert.equal(!!f('GSD.02-01-one'), true);
     assert.equal(!!f('GSD.02-02-two'), true);
@@ -2287,7 +2288,7 @@ Prose about the convention.
 `, 'bracket', dirs);
     assert.equal(readTotal(), 2);
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(!!f('GSD.01-01-old'), false, 'the colon-less heading forms no qualified key either, so the childless-degrade leak is inert');
   });
 
@@ -2311,7 +2312,7 @@ Prose about the convention.
 `, 'bracket', dirs);
     assert.equal(readTotal(), 2);
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.equal(!!f('GSD.01-01-old'), false, 'a bracket bullet never forms a qualified key (BULLET_PHASE_LINE_PATTERN needs a literal **Phase )');
   });
 
@@ -2582,7 +2583,7 @@ Authoring guide:
 **Goal:** d
 `, 'bracket', dirs);
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    const f = rp.getMilestonePhaseFilter(tmpDir);
+    const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.deepEqual(Object.fromEntries(dirs.map((d) => [d, !!f(d)])), {
       'GSD.01-01-old': false,
       'GSD.02-01-one': true,

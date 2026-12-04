@@ -14,6 +14,7 @@ const { parseJsonc } = require('../gsd-core/bin/lib/settings-jsonc.cjs');
 const { isDeepStrictEqual } = require('node:util');
 const declaredDefaults = require('../gsd-core/bin/shared/config-defaults.manifest.json');
 const { VALID_CONFIG_KEYS, getCapabilityConfigSchema } = require('../gsd-core/bin/lib/config-schema.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 function withLayers(run) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-config-value-'));
@@ -513,7 +514,7 @@ describe('Config Value Resolution Module (#5096)', () => {
       });
       let assembled;
       captureConfigDiagnostics(() => {
-        assembled = loadConfigResolved(cwd, { persist: false }).config;
+        assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
       });
       assert.equal(assembled.workflow?.research, undefined);
       assert.equal(assembled.research, undefined);
@@ -554,11 +555,11 @@ describe('Config Value Resolution Module (#5096)', () => {
             else sentinels[field] = `sentinel-${section}-${field}`;
           }
           writeLayer(cwd, source, {});
-          const empty = loadConfigResolved(cwd, { persist: false }).config;
+          const empty = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
           writeLayer(cwd, source, { [section]: sentinels });
-          const configured = loadConfigResolved(cwd, { persist: false }).config;
+          const configured = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
           writeLayer(cwd, source, { [section]: null });
-          const blocked = loadConfigResolved(cwd, { persist: false }).config;
+          const blocked = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
           return { source, empty, configured, blocked };
         }),
       );
@@ -589,7 +590,7 @@ describe('Config Value Resolution Module (#5096)', () => {
     let defaults;
     withLayers((cwd) => {
       writeLayer(cwd, 'root', {});
-      defaults = loadConfigResolved(cwd, { persist: false }).config;
+      defaults = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
     });
     const sentinel = (alias) => {
       const current = readResolvedAlias(defaults, alias);
@@ -606,7 +607,7 @@ describe('Config Value Resolution Module (#5096)', () => {
       const values = Object.fromEntries(aliases.map((alias) => [alias.key, sentinel(alias)]));
       withLayers((cwd) => {
         writeLayer(cwd, 'root', { [section]: null, ...values });
-        const assembled = loadConfigResolved(cwd, { persist: false }).config;
+        const assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
         for (const alias of aliases) {
           assert.deepEqual(readResolvedAlias(assembled, alias), values[alias.key], `${section}: ${alias.key} at ${alias.resolvedAt}`);
           // C1's public per-key API accepts declared keys, not every legacy
@@ -622,9 +623,9 @@ describe('Config Value Resolution Module (#5096)', () => {
   test('a blocked review section keeps only its explicit flat field', () => {
     withLayers((cwd) => {
       writeLayer(cwd, 'root', { review: null, max_prompt_tokens: 5000 });
-      assert.deepEqual(loadConfigResolved(cwd, { persist: false }).config.review, { max_prompt_tokens: 5000 });
+      assert.deepEqual(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.review, { max_prompt_tokens: 5000 });
       writeLayer(cwd, 'root', { review: null });
-      assert.equal(Object.hasOwn(loadConfigResolved(cwd, { persist: false }).config, 'review'), false);
+      assert.equal(Object.hasOwn(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config, 'review'), false);
     });
   });
 
@@ -635,11 +636,11 @@ describe('Config Value Resolution Module (#5096)', () => {
       for (const [section, keys] of Object.entries(BLOCKED_SECTION_PROJECTIONS)) {
         withLayers((cwd) => {
           writeLayer(cwd, source, {});
-          const empty = loadConfigResolved(cwd, { persist: false }).config;
+          const empty = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
           writeLayer(cwd, source, { [section]: {} });
-          const object = loadConfigResolved(cwd, { persist: false }).config;
+          const object = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
           writeLayer(cwd, source, { [section]: null });
-          const blocked = loadConfigResolved(cwd, { persist: false }).config;
+          const blocked = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
           // This secondary check pins the declared policy on both loader shapes;
           // the sentinel test above independently discovers its required keys.
           const disappeared = Object.keys(empty).filter((key) => !Object.hasOwn(blocked, key));
@@ -669,7 +670,7 @@ describe('Config Value Resolution Module (#5096)', () => {
   test('planner null keeps the assembled watchdog fail-safe while raw resolution stays absent', () => {
     withLayers((cwd) => {
       writeLayer(cwd, 'root', { planner: null });
-      const assembled = loadConfigResolved(cwd, { persist: false }).config;
+      const assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
       assert.equal(assembled.planner_stall_detection_enabled, true);
       assert.deepEqual(resolveConfigValue('planner.stall_detection_enabled', { cwd }), {
         found: false, value: undefined, layer: null, reason: 'not_configured',
@@ -685,7 +686,7 @@ describe('Config Value Resolution Module (#5096)', () => {
         let assembled;
         let resolution;
         captureConfigDiagnostics(() => {
-          assembled = loadConfigResolved(cwd, { persist: false }).config.workflow?.research;
+          assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.workflow?.research;
           resolution = resolveConfigValue('workflow.research', { cwd });
         });
         // Only an object parent lets the root file's leaf through; every other parent blocks all defaults.
@@ -708,7 +709,7 @@ describe('Config Value Resolution Module (#5096)', () => {
         let assembled;
         let resolution;
         captureConfigDiagnostics(() => {
-          assembled = loadConfigResolved(cwd, { persist: false }).config.research;
+          assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.research;
           resolution = resolveConfigValue('workflow.research', { cwd });
         });
         assert.equal(resolution.found, true, `root workflow=${JSON.stringify(parent)}`);
@@ -717,7 +718,7 @@ describe('Config Value Resolution Module (#5096)', () => {
         const opposite = !assembled;
         writeLayer(cwd, 'workstream', { workflow: { research: opposite } });
         captureConfigDiagnostics(() => {
-          assembled = loadConfigResolved(cwd, { persist: false }).config.research;
+          assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.research;
           resolution = resolveConfigValue('workflow.research', { cwd });
         });
         assert.equal(assembled, opposite);
@@ -729,21 +730,21 @@ describe('Config Value Resolution Module (#5096)', () => {
   test('parallelization stays outside the barrier: loader default, resolver found:false', () => {
     withLayers((cwd) => {
       writeLayer(cwd, 'root', {});
-      const fallback = loadConfigResolved(cwd, { persist: false }).config.parallelization;
+      const fallback = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.parallelization;
       writeLayer(cwd, 'root', { parallelization: null });
-      assert.equal(loadConfigResolved(cwd, { persist: false }).config.parallelization, fallback);
+      assert.equal(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.parallelization, fallback);
       assert.deepEqual(resolveConfigValue('parallelization.enabled', { cwd }), {
         found: false, value: undefined, layer: null, reason: 'not_configured',
       });
       // A boolean is the legitimate flat spelling, which is why the key cannot be a barrier section.
       for (const flag of [true, false]) {
         writeLayer(cwd, 'root', { parallelization: flag });
-        assert.equal(loadConfigResolved(cwd, { persist: false }).config.parallelization, flag);
+        assert.equal(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.parallelization, flag);
       }
       // `parallelization.enabled` is not an eligible resolver key, so it reads as not configured
       // in every state, even when the object spelling is set. Eligibility is not widened here.
       writeLayer(cwd, 'root', { parallelization: { enabled: false } });
-      assert.equal(loadConfigResolved(cwd, { persist: false }).config.parallelization, false);
+      assert.equal(loadConfigResolved(stubProjectContext(cwd), { persist: false }).config.parallelization, false);
       assert.deepEqual(resolveConfigValue('parallelization.enabled', { cwd }), {
         found: false, value: undefined, layer: null, reason: 'not_configured',
       });
@@ -759,7 +760,7 @@ describe('Config Value Resolution Module (#5096)', () => {
         writeLayer(cwd, 'root', { [section]: null, [key]: value });
         let assembled;
         captureConfigDiagnostics(() => {
-          assembled = loadConfigResolved(cwd, { persist: false }).config;
+          assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false }).config;
         });
         assert.equal(Object.hasOwn(assembled, key), false, `${section}: ${key}`);
       });
@@ -773,7 +774,7 @@ describe('Config Value Resolution Module (#5096)', () => {
       writeLayer(cwd, 'global-defaults', { workflow: null, research_before_questions: true });
       let assembled;
       captureConfigDiagnostics(() => {
-        assembled = loadConfigResolved(cwd, { persist: false });
+        assembled = loadConfigResolved(stubProjectContext(cwd), { persist: false });
       });
       assert.equal(assembled.source, 'global-defaults');
       assert.equal(assembled.config.research_before_questions, true);
@@ -832,7 +833,7 @@ describe('Config Value Resolution Module (#5096)', () => {
       assert.equal(result.value, 'client');
       // `root` names the active project's own config, as the loader's `source` does.
       assert.equal(result.layer, 'root');
-      assert.equal(loadConfigResolved(cwd, { persist: false }).source, 'root');
+      assert.equal(loadConfigResolved(stubProjectContext(cwd), { persist: false }).source, 'root');
     });
   });
 

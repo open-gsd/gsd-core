@@ -29,6 +29,7 @@ import agentInstallCheck = require('./agent-install-check.cjs');
 const { checkAgentsInstalled } = agentInstallCheck;
 import { resolveRuntime } from './runtime-slash.cjs';
 import { platformReadSync } from './shell-command-projection.cjs';
+import { contextForRoot } from './project-context.cjs';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -271,9 +272,10 @@ function detectMonorepoWorkspaces(cwd: string): string[] {
  * node gsd-tools.cjs docs-init --raw
  */
 function cmdDocsInit(cwd: string, raw: boolean): void {
-  const config = loadConfig(cwd);
+  const rootCtx = contextForRoot(cwd);
+  const config = loadConfig(rootCtx);
   const result: Record<string, unknown> = {
-    doc_writer_model: resolveModelInternal(cwd, 'gsd-doc-writer'),
+    doc_writer_model: resolveModelInternal(rootCtx, 'gsd-doc-writer'),
     commit_docs: (config.commit_docs === undefined ? false : config.commit_docs),
     existing_docs: scanExistingDocs(cwd),
     project_type: detectProjectType(cwd),

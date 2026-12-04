@@ -36,6 +36,7 @@ import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapModule = require('./roadmap.cjs');
+import { contextForRoot } from './project-context.cjs';
 const { getRoadmapPhaseWithFallback } = roadmapModule;
 
 /**
@@ -90,7 +91,8 @@ export function unresolvableProbeVerdict(readError: string): UnreadableVerdict {
 export function resolvePhaseDir(projectDir: string, phase: string): Evidence<string> {
   let result: ReturnType<typeof findPhaseInternal> | string;
   try {
-    result = findPhaseInternal(projectDir, phase, undefined, phaseDirectoryOptions(projectDir));
+    const rootCtx = contextForRoot(projectDir);
+    result = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   } catch (err) {
     return evidenceFromError<string>(err, `phase ${phase}`);
   }
@@ -123,14 +125,16 @@ export function resolvePhaseDirByToken(
   cwd: string,
   phasesDir: string,
   phaseArg: string,
-  directoryContext: PhaseDirectoryContext = phaseDirectoryOptions(cwd),
+  directoryContext?: PhaseDirectoryContext,
 ): string | null {
-  const lookup = resolvePhaseDirectoryLookup(cwd, phaseArg, undefined, directoryContext);
+  const rootCtx = contextForRoot(cwd);
+  const dirCtx = directoryContext ?? phaseDirectoryOptions(rootCtx);
+  const lookup = resolvePhaseDirectoryLookup(rootCtx, phaseArg, undefined, dirCtx);
   const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
   const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.
   // Bracket is the only opt-in grammar; all other conventions remain legacy.
-  const matched = matchPhaseDirsForLookup(dirNames, lookup, undefined, directoryContext).matches[0];
+  const matched = matchPhaseDirsForLookup(dirNames, lookup, undefined, dirCtx).matches[0];
   if (matched) return path.join(phasesDir, matched);
   const contained = tryWithinRoot(phaseArg, phasesDir);
   if (contained !== null && statEvidence(contained).kind === 'found') return contained;
@@ -176,7 +180,7 @@ export interface RoadmapPhaseLookup {
 export function lookupRoadmapPhase(projectDir: string, phase: string): RoadmapPhaseLookup {
   let section: string | null;
   try {
-    section = getRoadmapPhaseWithFallback(projectDir, phase);
+    section = getRoadmapPhaseWithFallback(contextForRoot(projectDir), phase);
   } catch (err) {
     const failure = evidenceFromError<string>(err, 'ROADMAP.md');
     if (failure.kind === 'unreadable') {

@@ -474,8 +474,21 @@ function acquireLock(lockPath: string, opts?: { maxAttempts?: number; waitForFre
       return { path: lockPath, token, dev, ino };
     } catch (err) {
       // EEXIST → held (fall through to the steal decision). Any other error here is the create failing
-      // for a real reason OR a write/close failure we already cleaned up → bail out.
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return null;
+      // for a real reason OR a write/close failure we already cleaned up → bail out, except EPERM / EBUSY
+      // (below), which wait and retry whichever step raised them.
+      const code = (err as NodeJS.ErrnoException).code;
+      // #6953: EPERM / EBUSY are the other face of "held": on Windows an exclusive create against a lockfile its
+      // holder is deleting (delete-pending, or an AV scanner holding it open) fails with these instead of EEXIST,
+      // so a genuine two-writer race refused the loser at once. They are the same two codes withPlanningLock
+      // retries. They take the `blocked` disposition: waitForFresh backs off and retries within the bounded
+      // budget; the fail-fast caller still returns null. A persistent EPERM (a real ACL deny maps to it on
+      // Windows) therefore costs the bounded wait before the same null. Every other code stays fatal (#3987: a
+      // real EACCES / EROFS / ENOSPC is never laundered into "held").
+      if (code === 'EPERM' || code === 'EBUSY') {
+        if (blocked(attempt) === 'retry') continue;
+        return null;
+      }
+      if (code !== 'EEXIST') return null;
     }
     // Held — decide whether to steal.
     let st: fs.BigIntStats;

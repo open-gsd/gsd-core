@@ -48,7 +48,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 import verificationMod = require('./verification.cjs');
 const { reportStatusOf, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1006,7 +1006,7 @@ function listAuditPhaseTargets(planDir: string, cwd: string): { targets: AuditPh
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
-    for (const archived of getAllArchivedPhaseDirs(cwd)) {
+    for (const archived of getAllArchivedPhaseDirs(contextForRoot(cwd))) {
       targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone });
     }
   } catch {

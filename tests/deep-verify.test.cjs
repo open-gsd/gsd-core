@@ -30,6 +30,7 @@ const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -281,7 +282,7 @@ describe('deep-verify: config key acceptance and coercion', () => {
         path.join(tmpDir, '.planning', 'config.json'),
         `{"workflow":{"deep_verify":${value},"deep_verify_all_phases":${value}}}`,
       );
-      const cfg = loadConfig(tmpDir);
+      const cfg = loadConfig(stubProjectContext(tmpDir));
       assert.strictEqual(cfg.workflow?.deep_verify, false, `${label} must resolve to the slice default`);
       assert.strictEqual(cfg.workflow?.deep_verify_all_phases, false, `${label} must resolve to the slice default`);
 
@@ -296,7 +297,7 @@ describe('deep-verify: config key acceptance and coercion', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
 
-    const cfg = loadConfig(tmpDir);
+    const cfg = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(cfg.workflow?.deep_verify, false);
     assert.strictEqual(cfg.workflow?.deep_verify_all_phases, false);
   });
@@ -319,7 +320,7 @@ describe('deep-verify: config key acceptance and coercion', () => {
         ),
         (value) => {
           fs.writeFileSync(configPath, JSON.stringify({ workflow: { deep_verify: value, deep_verify_all_phases: value } }));
-          const cfg = loadConfig(tmpDir);
+          const cfg = loadConfig(stubProjectContext(tmpDir));
           if (cfg.workflow?.deep_verify !== false) return false;
           const r = resolveLoopHooks({
             point: POINT, registry: realRegistry, config: cfg, cwd: tmpDir, capabilityStatesById: ACTIVE,

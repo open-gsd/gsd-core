@@ -45,6 +45,7 @@ const validate = require('../gsd-core/bin/lib/validate.cjs');
 const coreUtils = require('../gsd-core/bin/lib/core-utils.cjs');
 const { getMilestonePhaseFilter } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // The shared digit-width corpus. `absorbed` is stated independently of the
 // implementation (it is the LOCKED POLICY, not a mirror of the regex): a
@@ -311,7 +312,7 @@ describe('#2232 continuation-grammar parity — roadmap isDirInMilestone (hyphen
         '### Phase 14: 2026 Photos And Performance',
         '**Goal:** the year-leading slug case',
       ]);
-      const filter = getMilestonePhaseFilter(tmpDir);
+      const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
 
       // When the segment is NOT absorbed, the dir's token is "14" → matches
       // roadmap Phase 14. When it IS absorbed (width 2), the token is "14-02",
@@ -350,7 +351,7 @@ describe('#2232 continuation-grammar parity — roadmap isDirInMilestone (hyphen
       '### Phase 10: Autonomy',
       '**Goal:** the 24/7 name',
     ]);
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     // Token "10-24" — not a roadmap id, so out of milestone scope…
     assert.strictEqual(filter('10-24-7-autonomy'), false);
     // …exactly like the other member of the family, and unlike the plain form.
@@ -537,7 +538,7 @@ describe('#2528 grammar edges without production consumers', () => {
         '**Goal:** the shape under test',
       ].join('\n'));
 
-      const filter = getMilestonePhaseFilter(tmpDir);
+      const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
       assert.strictEqual(filter('12-01-foo'), false, 'plain numeric: unchanged');
       assert.strictEqual(filter('12A-01-foo'), false, 'letter-suffixed: now agrees');
       assert.strictEqual(filter('12A-foo'), true, 'the phase itself still windows');

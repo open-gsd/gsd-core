@@ -9260,7 +9260,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 /**
  * Set up a minimal project with a phase directory and ROADMAP so that
- * findPhaseInternal(cwd, phaseNum) can resolve it.
+ * findPhaseInternal(ctx, phaseNum) can resolve it.
  * Returns { tmpDir, phaseDir }.
  */
 function setupProject(phaseSlug = '01-feature') {
@@ -12078,7 +12078,7 @@ describe('#4906 Phase 2: cmdPhaseComplete Plans-line seam migration (site 1)', (
       if (fd === 2) return Buffer.isBuffer(args[0]) ? args[0].length : Buffer.byteLength(String(args[0]));
       return origWriteSync.call(fs, fd, ...args);
     });
-    roadmapMod.cmdRoadmapUpdatePlanProgress(rmTmp, '10', false);
+    roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(rmTmp), '10', false);
     void captured;
     const [roadmapSiteLine] = fs.readFileSync(path.join(planningDir, 'ROADMAP.md'), 'utf-8')
       .split(/\r?\n/)
@@ -17094,7 +17094,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
         fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), '# Roadmap\n');
         const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
         // Exercise the production context: no injected identity hints.
-        const locate = id => locator.findPhaseInternal(cwd, id);
+        const locate = id => locator.findPhaseInternal(stubProjectContext(cwd), id);
         assert.equal(locate('SETUP').directory, short);
         assert.equal(locate('SETUP-2').directory, long);
         cleanup(path.join(cwd, short));
@@ -17123,7 +17123,7 @@ describe('custom phase add-then-resolve regressions (#5186)', () => {
       }
       const bracketDir = path.join(cwd, '.planning', 'phases', 'GSD.02-05-setup');
       fs.mkdirSync(bracketDir, { recursive: true });
-      const located = require('../gsd-core/bin/lib/phase-locator.cjs').findPhaseInternal(cwd, 'GSD.02-05', 'bracket');
+      const located = require('../gsd-core/bin/lib/phase-locator.cjs').findPhaseInternal(stubProjectContext(cwd), 'GSD.02-05', 'bracket');
       assert.equal(located.directory, '.planning/phases/GSD.02-05-setup');
       // An explicit bracket lookup shapes the result with the bracket grammar
       // (#4304), even when the project's naming is custom.

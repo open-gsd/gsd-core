@@ -114,6 +114,23 @@ test('resolveExternalJobSettings reads nested config values (config key now func
     assert.strictEqual(s.artifactDir, 'Artifacts/hpc', 'artifact_dir from config');
 });
 
+test('resolveExternalJobSettings hands the config loader a resolved ProjectContext when no config is passed (the production path of submit and poll)', (t) => {
+    // Production callers pass only `cwd`; the adapter loads the config through the config loader inside a catch that
+    // turns any throw into `{}`. The later layers re-read the config file themselves, so a configured value cannot tell a
+    // thrown load from a successful one: record the argument the loader receives instead.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-slurm-config-'));
+    t.after(() => cleanup(dir));
+    const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+    const received = [];
+    t.mock.method(configLoader, 'loadConfig', (arg) => { received.push(arg); return {}; });
+    resolveExternalJobSettings({ cwd: dir, env: {}, registry: fakeRegistry() });
+    assert.strictEqual(received.length, 1, 'the adapter loads the config once');
+    assert.notStrictEqual(typeof received[0], 'string', 'a string root is rejected by the loader');
+    assert.strictEqual(received[0].projectRoot, path.resolve(dir));
+    assert.strictEqual(typeof received[0].worktreeRoot, 'string');
+    assert.strictEqual(typeof received[0].provenance, 'object');
+});
+
 test('resolveExternalJobSettings: env override beats config (precedence env > config > default)', () => {
     const config = { external_job: { submit_timeout_ms: 45000, poll_timeout_ms: 9000 } };
     const env = {

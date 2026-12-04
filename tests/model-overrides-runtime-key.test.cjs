@@ -26,6 +26,7 @@ const {
 } = require('../gsd-core/bin/lib/model-resolver.cjs');
 const { createTempDir, cleanup, scrubConfigLocationEnv, runGsdTools } = require('./helpers.cjs');
 const { createHermeticRoot, setEnvForTest, withHome } = require('./helpers/isolated-env.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const AGENT = 'gsd-planner';
 const LIGHT_AGENT = 'gsd-codebase-mapper';
@@ -61,62 +62,62 @@ const TWO_RUNTIMES = { claude: 'opus', codex: 'gpt-6-astra' };
 describe('#4669 string entries are unchanged', () => {
   test('a string entry resolves unchanged on claude', (t) => {
     const root = setup(t, { model_overrides: { [AGENT]: 'opus' } }, 'claude');
-    assert.equal(resolveModelInternal(root, AGENT), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'opus');
   });
 
   test('a string entry is runtime-invariant (same value on codex and claude)', (t) => {
     const config = { model_overrides: { [AGENT]: 'gpt-6-astra' } };
-    assert.equal(resolveModelInternal(setup(t, config, 'claude'), AGENT), 'gpt-6-astra');
-    assert.equal(resolveModelInternal(setup(t, config, 'codex'), AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(setup(t, config, 'claude')), AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(setup(t, config, 'codex')), AGENT), 'gpt-6-astra');
   });
 
   test('absent, null and empty model_overrides are no-ops', (t) => {
-    const bare = resolveModelInternal(setup(t, {}, 'claude'), AGENT);
-    assert.equal(resolveModelInternal(setup(t, { model_overrides: null }, 'claude'), AGENT), bare);
-    assert.equal(resolveModelInternal(setup(t, { model_overrides: {} }, 'claude'), AGENT), bare);
+    const bare = resolveModelInternal(stubProjectContext(setup(t, {}, 'claude')), AGENT);
+    assert.equal(resolveModelInternal(stubProjectContext(setup(t, { model_overrides: null }, 'claude')), AGENT), bare);
+    assert.equal(resolveModelInternal(stubProjectContext(setup(t, { model_overrides: {} }, 'claude')), AGENT), bare);
   });
 });
 
 describe('#4669 a runtime-keyed entry selects by the active runtime', () => {
   test('selects the claude key on claude', (t) => {
     const root = setup(t, { model_overrides: { [AGENT]: TWO_RUNTIMES } }, 'claude');
-    assert.equal(resolveModelInternal(root, AGENT), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'opus');
   });
 
   test('selects the codex key on codex', (t) => {
     const root = setup(t, { model_overrides: { [AGENT]: TWO_RUNTIMES } }, 'codex');
-    assert.equal(resolveModelInternal(root, AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'gpt-6-astra');
   });
 
   test('the active runtime beats a raw config.runtime that names the other host', (t) => {
     const root = setup(t, { runtime: 'claude', model_overrides: { [AGENT]: TWO_RUNTIMES } }, 'codex');
-    assert.equal(resolveModelInternal(root, AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'gpt-6-astra');
   });
 
   test('selection follows config.runtime when GSD_RUNTIME is unset', (t) => {
     const root = setup(t, { runtime: 'codex', model_overrides: { [AGENT]: TWO_RUNTIMES } }, undefined);
-    assert.equal(resolveModelInternal(root, AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'gpt-6-astra');
   });
 
   test('a selected full Claude id maps exactly like the string form does', (t) => {
     const asString = resolveModelInternal(
-      setup(t, { model_overrides: { [AGENT]: 'claude-opus-4-8' } }, 'claude'), AGENT);
+      stubProjectContext(setup(t, { model_overrides: { [AGENT]: 'claude-opus-4-8' } }, 'claude')), AGENT);
     const asObject = resolveModelInternal(
-      setup(t, { model_overrides: { [AGENT]: { claude: 'claude-opus-4-8' } } }, 'claude'), AGENT);
+      stubProjectContext(setup(t, { model_overrides: { [AGENT]: { claude: 'claude-opus-4-8' } } }, 'claude')), AGENT);
     assert.equal(asObject, asString);
   });
 
   test('an agent id with Unicode and spaces selects normally', (t) => {
     const agent = 'gsd-ünï cödé agent';
     const root = setup(t, { model_overrides: { [agent]: TWO_RUNTIMES } }, 'codex');
-    assert.equal(resolveModelInternal(root, agent), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), agent), 'gpt-6-astra');
   });
 
   test('a CRLF config file selects the same value', (t) => {
     const root = setup(t, {}, 'codex');
     const text = JSON.stringify({ model_overrides: { [AGENT]: TWO_RUNTIMES } }, null, 2).replace(/\n/g, '\r\n');
     fs.writeFileSync(path.join(root, '.planning', 'config.json'), text);
-    assert.equal(resolveModelInternal(root, AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'gpt-6-astra');
   });
 });
 
@@ -125,16 +126,16 @@ describe('#4669 a runtime-keyed entry with nothing for the active runtime falls 
     const config = { model_overrides: { [AGENT]: { codex: 'gpt-6-astra' } } };
     const root = setup(t, config, 'claude');
     const bare = setup(t, withoutEntry(config, AGENT), 'claude');
-    assert.equal(resolveModelInternal(root, AGENT), resolveModelInternal(bare, AGENT));
-    assert.notEqual(resolveModelInternal(root, AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), resolveModelInternal(stubProjectContext(bare), AGENT));
+    assert.notEqual(resolveModelInternal(stubProjectContext(root), AGENT), 'gpt-6-astra');
   });
 
   test('a claude-only pin does not leak to codex', (t) => {
     const config = { model_overrides: { [AGENT]: { claude: 'fable' } } };
     const root = setup(t, config, 'codex');
     const bare = setup(t, withoutEntry(config, AGENT), 'codex');
-    assert.equal(resolveModelInternal(root, AGENT), resolveModelInternal(bare, AGENT));
-    assert.notEqual(resolveModelInternal(root, AGENT), 'fable');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), resolveModelInternal(stubProjectContext(bare), AGENT));
+    assert.notEqual(resolveModelInternal(stubProjectContext(root), AGENT), 'fable');
   });
 
   for (const [label, value] of [
@@ -149,7 +150,7 @@ describe('#4669 a runtime-keyed entry with nothing for the active runtime falls 
       const config = { model_overrides: { [AGENT]: { claude: value } } };
       const root = setup(t, config, 'claude');
       const bare = setup(t, withoutEntry(config, AGENT), 'claude');
-      assert.equal(resolveModelInternal(root, AGENT), resolveModelInternal(bare, AGENT));
+      assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), resolveModelInternal(stubProjectContext(bare), AGENT));
     });
   }
 });
@@ -167,7 +168,7 @@ describe('#4669 hostile keys', () => {
     const root = setup(t, config, 'claude');
     const bare = setup(t, {}, 'claude');
     for (const agent of ['toString', 'constructor', '__proto__']) {
-      assert.equal(resolveModelInternal(root, agent), resolveModelInternal(bare, agent), agent);
+      assert.equal(resolveModelInternal(stubProjectContext(root), agent), resolveModelInternal(stubProjectContext(bare), agent), agent);
       assert.equal(resolveModelOverride({ model_overrides: {} }, agent), null, agent);
     }
   });
@@ -201,9 +202,9 @@ describe('#4669 junk that is not a runtime-keyed object keeps its legacy behavio
 describe('#4669 the tier report and the escalation reader follow the same selection', () => {
   test('resolveTierInternal reports the tier of the selected value', (t) => {
     const asString = resolveTierInternal(
-      setup(t, { model_overrides: { [AGENT]: 'opus' } }, 'claude'), AGENT);
+      stubProjectContext(setup(t, { model_overrides: { [AGENT]: 'opus' } }, 'claude')), AGENT);
     const asObject = resolveTierInternal(
-      setup(t, { model_overrides: { [AGENT]: TWO_RUNTIMES } }, 'claude'), AGENT);
+      stubProjectContext(setup(t, { model_overrides: { [AGENT]: TWO_RUNTIMES } }, 'claude')), AGENT);
     assert.equal(asObject, asString);
     assert.equal(asObject, 'opus');
   });
@@ -212,7 +213,7 @@ describe('#4669 the tier report and the escalation reader follow the same select
     const config = { model_overrides: { [AGENT]: { codex: 'gpt-6-astra' } } };
     const root = setup(t, config, 'claude');
     const bare = setup(t, withoutEntry(config, AGENT), 'claude');
-    assert.equal(resolveTierInternal(root, AGENT), resolveTierInternal(bare, AGENT));
+    assert.equal(resolveTierInternal(stubProjectContext(root), AGENT), resolveTierInternal(stubProjectContext(bare), AGENT));
   });
 
   test('resolveModelForTier honours a selected entry on an escalated attempt', (t) => {
@@ -227,7 +228,7 @@ describe('#4669 the tier report and the escalation reader follow the same select
       dynamic_routing: routing,
       model_overrides: { [LIGHT_AGENT]: { claude: 'haiku', codex: 'gpt-6-astra' } },
     }, 'claude');
-    assert.equal(resolveModelForTier(pinned, LIGHT_AGENT, 1), 'haiku', 'the override beats the escalated tier');
+    assert.equal(resolveModelForTier(stubProjectContext(pinned), LIGHT_AGENT, 1), 'haiku', 'the override beats the escalated tier');
   });
 
   test('resolveModelForTier escalates normally when the entry names only another runtime', (t) => {
@@ -242,7 +243,7 @@ describe('#4669 the tier report and the escalation reader follow the same select
       model_overrides: { [LIGHT_AGENT]: { codex: 'gpt-6-astra' } },
     };
     const root = setup(t, config, 'claude');
-    assert.equal(resolveModelForTier(root, LIGHT_AGENT, 1), 'sonnet');
+    assert.equal(resolveModelForTier(stubProjectContext(root), LIGHT_AGENT, 1), 'sonnet');
   });
 
   test('resolveModelOverride agrees with resolveModelInternal about whether an object entry applies', (t) => {
@@ -262,8 +263,8 @@ describe('#4669 the CLI persists and resolves the object form', () => {
     assert.ok(set.success, `config-set failed: ${set.error}`);
     const stored = JSON.parse(fs.readFileSync(path.join(root, '.planning', 'config.json'), 'utf8'));
     assert.deepEqual(stored.model_overrides[AGENT], TWO_RUNTIMES);
-    assert.equal(resolveModelInternal(root, AGENT), 'gpt-6-astra');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'gpt-6-astra');
     setEnvForTest(t, { GSD_RUNTIME: 'claude' });
-    assert.equal(resolveModelInternal(root, AGENT), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(root), AGENT), 'opus');
   });
 });
