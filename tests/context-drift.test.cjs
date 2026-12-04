@@ -12,11 +12,12 @@ const { runNode, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs
 // #5219 (ADR-5057 §4 arm C): the context-drift gate is its own module; the check router formats its result.
 const GATE_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'gate-context-drift.cjs');
 const ROUTER_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'check-command-router.cjs');
+const PROJECT_CONTEXT_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs');
 const { computeContextDrift } = require(GATE_PATH);
 
 /** A child-process statement running the router's `check verify-context-drift <phase>` for `cwd`. */
 function routeContextDriftStatement(cwd, phase) {
-  return `require(${JSON.stringify(ROUTER_PATH)}).routeCheckCommand({ args: ['check', 'verify-context-drift', ${JSON.stringify(phase)}], cwd: ${JSON.stringify(cwd)}, raw: false });`;
+  return `require(${JSON.stringify(ROUTER_PATH)}).routeCheckCommand({ args: ['check', 'verify-context-drift', ${JSON.stringify(phase)}], ctx: require(${JSON.stringify(PROJECT_CONTEXT_PATH)}).resolveProjectContext(${JSON.stringify(cwd)}), raw: false });`;
 }
 
 describe('computeContextDrift', () => {
