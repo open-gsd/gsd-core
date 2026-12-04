@@ -34,6 +34,7 @@ const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.c
 const PROPERTY_SEED = 5354;
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const evidence = require('../gsd-core/bin/lib/gate-evidence.cjs');
 const { acquireLock, releaseLock } = require('../gsd-core/bin/lib/capability-lock.cjs');
 const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
@@ -248,7 +249,6 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'a sealed scoped squash followed by fix(01-01): typo still passes', setup: (d, b) => { sealThenSquash(d, b, 'feat(01-01): phase one'); commit(d, 'typo.txt', 'fix(01-01): typo'); }, expect: PASS },
     { name: 'a sealed plan squashed with a test(01-01): squash title still passes', setup: (d, b) => sealThenSquash(d, b, 'test(01-01): phase one'), expect: PASS },
     { name: 'a sealed plan squashed with a later test(01-01): commit still passes', setup: (d, b) => { sealThenSquash(d, b, 'feat(01-01): phase one'); commit(d, 'after.txt', 'test(01-01): add case'); }, expect: PASS },
-    { name: 'a plan with a test(01-01): commit after its feat(01-01): commit seals the ordered pair, so the squash still passes', subjects: [...RG, 'test(01-01): add case'], setup: (d, b) => sealThenSquash(d, b, 'feat(01-01): phase one'), expect: PASS },
     // The squash is told by the seal's RED no longer being reachable: a reachable one, or none sealed, credits nothing.
     { name: 'a seal whose RED is still reachable credits nothing: live commits that lack GREEN fail', subjects: ['test(01-01): red'], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(git(d, 'rev-parse', 'HEAD'), sha('b'))), expect: { status: 'FAIL', missing: ['GREEN'] } },
     { name: 'a plan without a live RED whose seal names reachable commits credits nothing', subjects: ['chore: x'], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(git(d, 'rev-parse', 'HEAD'), git(d, 'rev-parse', 'HEAD~1'))), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
@@ -417,9 +417,8 @@ describe('#5354 tdd review checkpoint seal', () => {
   test('a HEAD listing that overflows its byte cap is a failure, not "squashed" (#5354)', (t) => {
     const { dir, base } = fixture(RG, { refs: true });
     squash(dir, base);
-    const real = shell.execGit;
-    // Only the HEAD listing sets its own `maxBuffer`; git reports an overflow as a failed call.
-    t.mock.method(shell, 'execGit', (args, opts) => (opts?.maxBuffer ? { ...GIT_NO_ANSWER, error: Object.assign(new Error('maxBuffer exceeded'), { code: 'ENOBUFS' }) } : real(args, opts)));
+    // Git reports a byte-cap overflow as a failed call; only the listing of HEAD's commits not in the ids hits it.
+    failGit(t, (args) => args[0] === 'log' && args.includes('HEAD') && args.includes('--not'), { ...GIT_NO_ANSWER, error: Object.assign(new Error('maxBuffer exceeded'), { code: 'ENOBUFS' }) });
     const r = run(dir);
     assert.equal(r.payload.rows[0].status, 'FAIL');
     assert.equal(r.payload.violations, 1);
@@ -533,6 +532,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(plans['01-02'], undefined);
   });
 
+  test('--record seals the first test(01-01): commit and the feat(01-01): commit when a later test(01-01): commit follows the feat', () => {
+    const { dir } = fixture([...RG, 'test(01-01): add case']);
+    run(dir, '--record');
+    const entry = JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01'];
+    assert.equal(entry.red, git(dir, 'rev-parse', 'HEAD~2'));
+    assert.equal(entry.green, git(dir, 'rev-parse', 'HEAD~1'));
+  });
+
   test('--record keeps seal entries of other plans', () => {
     const { dir } = fixture(RG);
     w(dir, SEAL, JSON.stringify({ plans: { '01-99': { red: sha('b'), green: sha('c') } } }));
@@ -624,8 +631,8 @@ describe('#5354 tdd review checkpoint seal', () => {
     });
   }
   const isSeal = (f) => f.endsWith(SEAL_FILE);
-  // The write-time check is the one `writeSeal` makes itself; the reads it makes through `readSeal` come first.
-  const atWrite = () => { const stack = new Error().stack; return stack.includes('writeSeal') && !stack.includes('readSeal'); };
+  // The write-time examination of the seal is `lstatEvidence`, the evidence seam only `writeSeal` calls: the reads go through other seams.
+  const examineSeal = (t, answer) => t.mock.method(evidence, 'lstatEvidence', answer);
   const FAULTS = [
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
@@ -653,8 +660,8 @@ describe('#5354 tdd review checkpoint seal', () => {
       },
     },
     { name: '--record reports unreadable when the seal cannot be examined (lstat fails, not ENOENT)', fault: (t) => failFs(t, 'lstatSync', isSeal, 'EACCES', 'denied'), source: (dir) => path.join(dir, SEAL) },
-    { name: '--record refuses a seal path that became a directory between the read and the write', fault: (t, dir) => { const real = fs.lstatSync; t.mock.method(fs, 'lstatSync', (f, ...rest) => (isSeal(String(f)) && atWrite() ? real(dir) : real(f, ...rest))); } },
-    { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => failFs(t, 'lstatSync', (f) => isSeal(f) && atWrite(), 'EACCES', 'denied') },
+    { name: '--record refuses a seal path that became a directory between the read and the write', fault: (t, dir) => examineSeal(t, () => evidence.evidenceFound(fs.lstatSync(dir))) },
+    { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => examineSeal(t, () => evidence.evidenceUnreadable('denied', SEAL_FILE)) },
     { name: 'a close() failure on the seal is reported unreadable, not thrown', args: [], prior: sealOf(sha('a'), sha('b')), fault: (t) => { const real = fs.closeSync; t.mock.method(fs, 'closeSync', (fd, ...rest) => { real(fd, ...rest); throw Object.assign(new Error('close failed'), { code: 'EIO' }); }); }, source: (dir) => path.join(dir, SEAL) },
   ];
   for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {
