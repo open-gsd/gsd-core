@@ -140,6 +140,9 @@ Module owning phase-directory search and location: active-phase discovery agains
 `SEAM.phase-locator-milestone-enum.owns=listMilestonePhaseDirs(phasesDir, opts) is the single canonical owner of milestone-scoped phase-directory enumeration (ADR-3180 Decision 1, Phase 3, #3185)`
 `SEAM.phase-locator-milestone-enum.enforced-by=test:tests/phase-locator.test.cjs`
 
+`SEAM.phase-locator-foreign-prefix-guard.owns=guardedFindPhase(ctx, phase, projectCode, phaseNaming) is the single owner of the #2056 foreign-prefix guard over findPhaseInternal, used by init and the milestone ship gate token map (#5482)`
+`SEAM.phase-locator-foreign-prefix-guard.enforced-by=test:tests/phase-locator.test.cjs`
+
 Since #3882 (ADR-3473 §8.2) the module also owns **`listAllPhaseDirs(phasesDir, { includeSentinels, phaseIdConvention })`** — the OTHER axis, the physical directory set with sentinel inclusion **stated rather than implied**. `includeSentinels` is required with no default, so sentinel inclusion cannot be obtained by omission; §8.2's *"a caller that wants sentinels asks for them explicitly"* is enforced at compile time, not documented against. It mirrors the owner's absent-vs-unreadable handling and returns the same `{ value, scope }` shape, so the discriminator survives. This is what the lookup-index callers (`cmdRoadmapAnalyze`'s `_phaseDirNames`, `cmdInitMilestoneOp`'s `diskPhaseDirs`) now call instead of hand-rolling a `readdirSync`, and what `buildAllPhaseDirNamesField` (Planning Snapshot Module) delegates to — that function was a near-duplicate of this combination differing only in sort order, and now re-applies its own lexicographic sort over the owner's result because W007's output order is observable. Exactly one `readdirSync` over the phases directory remains across the two modules.
 
 ### Dispatch Isolation Vocabulary Module
