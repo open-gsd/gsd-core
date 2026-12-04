@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
@@ -31,7 +32,7 @@ function kept(names) {
       probe: 'for _b in ${BACKUP_FILES[@]+"${BACKUP_FILES[@]}"}; do echo "${_b##*/}"; done',
     });
     assert.strictEqual(r.status, 0, r.stderr);
-    return r.stdout.split('\n').filter(Boolean).sort();
+    return splitLines(r.stdout).filter(Boolean).sort();
   } finally { cleanup(dir); }
 }
 

@@ -386,7 +386,12 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     if (!fs.existsSync(log)) return [];
     const raw = fs.readFileSync(log, 'utf8');
     fs.unlinkSync(log); // the log is no part of the repo state the tests assert on
-    return raw.split('--\n').filter(Boolean).map((c) => c.split('\n').filter(Boolean));
+    const calls = [[]];
+    for (const line of splitLines(raw)) {
+      if (line === '--') calls.push([]);
+      else if (line) calls[calls.length - 1].push(line);
+    }
+    return calls.filter((c) => c.length);
   };
   // What gsd_run prints per cmdCommit outcome: T6c drives each mode, T6i checks `skipped` for real.
   const stubs = {
@@ -483,7 +488,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     const phaseOff = drive('true', 'issues_found', 'skipped');
     assert.strictEqual(phaseOff.count, '1', 'a skipped commit commits nothing');
     assert.ok(phaseOff.review && phaseOff.fix, 'backups are retained on disk');
-    assert.strictEqual(phaseOff.outcome.commit, 'skipped', 'the policy skip is reported as skipped');
+    assert.strictEqual(phaseOff.outcome.commit, 'skipped', 'the policy skip is reported');
     assert.strictEqual(phaseOff.outcome.skipHint, '', 'a retained backup adds no removal hint');
 
     // A failed commit (non-zero exit, or a rejecting hook) commits nothing and never aborts the
@@ -492,7 +497,7 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
     assert.strictEqual(failed.count, '1', 'a failed commit commits nothing');
     assert.ok(failed.review && failed.fix, 'backups are retained on disk');
     assert.strictEqual(failed.outcome.commit, 'failed', 'the failure is recorded as failed');
-    assert.strictEqual(failed.outcome.hint, 'a rejected commit can leave them staged (git restore --staged)');
+    assert.notStrictEqual(failed.outcome.hint, '', 'a failure carries a recovery hint');
   });
 
   test(

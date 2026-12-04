@@ -2173,7 +2173,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // `skipped: true` is explicit so agent prompts can match on a first-class
   // success signal rather than inferring "skip" from "committed is missing"
   // and improvising raw git fallbacks (#3678).
-  // A removal-only commit (--files-removed) still names its phase dir: resolve the tier from both lists.
+  // A removal-only commit (--files-removed) still names its phase dir: resolve the tier from
+  // both lists.
   const commitDocsPolicy = commitDocsPolicyFor(ctx, config, declaredPaths(files, filesRemoved));
   if (!commitDocsPolicy.resolved) {
     const result = {

@@ -624,10 +624,10 @@ if [ "$AUTO_MODE" = "true" ]; then
       skipped)
         echo "Note: commit skipped by the commit_docs policy (per-phase override or" \
           "gitignored .planning); iteration backups not committed:" \
-          "${COMMIT_BACKUPS[*]}${BACKUP_SKIP_HINT}" ;;
+          "$(printf '%q ' "${COMMIT_BACKUPS[@]}")${BACKUP_SKIP_HINT}" ;;
       ''|*[!0-9a-f]*)
         echo "Warning: iteration backup commit failed (${BACKUP_COMMIT:-no output});" \
-          "${BACKUP_HINT}: ${COMMIT_BACKUPS[*]}" ;;
+          "${BACKUP_HINT}: $(printf '%q ' "${COMMIT_BACKUPS[@]}")" ;;
     esac
   fi
 fi
