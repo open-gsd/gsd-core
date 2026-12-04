@@ -955,21 +955,25 @@ function getRegistry(): RegistryLike {
 
 /**
  * Agent filename suffixes an agents kind skips at staging: the entry's own
- * `excludeSuffixes`, plus `.compact.md` when the runtime declares
- * `hostBehaviors.skipCompactAgents` (#4782, #5169: claude never selects a
- * compact variant, since init.cts's persona fallback is gated
- * `runtime !== 'claude'`, and each twin shares its canonical's `name:`).
- * #6887: that skip lived only in the install copy loop (`_copyStaged`), so
- * applySurface, which copies every staged file, wrote the twins back. Excluding
- * here gives the install plan, the standalone agents installer and applySurface
- * one agent set. `undefined` when there is nothing to exclude, so a runtime
- * that declares neither stages exactly what it staged before. A suffix both
- * sources name is listed twice, which the stager's `some` test ignores.
+ * `excludeSuffixes`. Claude and pi declare `[".compact.md"]` there (#4782,
+ * #5569, #6973: claude never selects a compact variant, since init.cts's
+ * persona fallback is gated `runtime !== 'claude'`, and each twin shares its
+ * canonical's `name:`). #6887: the skip once lived only in the install copy
+ * loop (`_copyStaged`), so applySurface, which copies every staged file, wrote
+ * the twins back. Excluding here gives the install plan, the standalone agents
+ * installer and applySurface one agent set. `undefined` when there is nothing
+ * to exclude, so a runtime that declares none stages every agent.
+ *
+ * DEPRECATED ALIAS (#6973): `hostBehaviors.skipCompactAgents === true` still
+ * adds `.compact.md` for one release, so an out-of-tree descriptor that sets
+ * the flag keeps its agent set; the key is then removed. No shipped descriptor
+ * sets it. The list is a set, so an entry that declares `.compact.md` and also
+ * sets the flag lists the suffix once.
  */
 function agentExcludeSuffixes(entry: ArtifactKindDescriptor, runtime: string, registry: RegistryLike): string[] | undefined {
-  const suffixes = [...(entry.excludeSuffixes ?? [])];
-  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true) suffixes.push('.compact.md');
-  return suffixes.length > 0 ? suffixes : undefined;
+  const suffixes = new Set(entry.excludeSuffixes ?? []);
+  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true) suffixes.add('.compact.md');
+  return suffixes.size > 0 ? [...suffixes] : undefined;
 }
 
 /**
@@ -1441,4 +1445,4 @@ function resolveAdvertisedNewProject(runtime: string, scope: InstallScope): Adve
 }
 
 // getInstallExports removed in ADR-1508 / #1511 Phase 2 (last upward .cts→install.js dep).
-export = { resolveRuntimeArtifactLayout, resolveRuntimeArtifactLayoutFromRegistry, findInstallSourceRoot, resolveTriggerSurface, resolveAdvertisedNewProject, isNamespacedByDir, composeCommandFilename };
+export = { resolveRuntimeArtifactLayout, resolveRuntimeArtifactLayoutFromRegistry, findInstallSourceRoot, resolveTriggerSurface, resolveAdvertisedNewProject, isNamespacedByDir, composeCommandFilename, _agentExcludeSuffixes: agentExcludeSuffixes };
