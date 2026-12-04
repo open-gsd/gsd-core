@@ -36,9 +36,11 @@ const T6_GIT_OPTS = { timeoutMs: GIT_TIMEOUT_MS, env: T6_GIT_ENV };
 // The fence is POSIX bash: bash on PATH and not win32 (same gate as the property test).
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
-// zsh runs the same POSIX fence, so win32 skips first. The macOS lane provides zsh: a Linux host
-// without it announces a named skip; under CI or GSD_REQUIRE_BASH_TOOLS it fails the file at load.
-const ZSH_SKIP = BASH_SKIP || createSkipUnless()('zsh');
+// zsh runs the same POSIX fence, so win32 skips first. Only the macOS lane provides zsh (the Linux
+// CI image has none), so other hosts skip by platform; on darwin a missing zsh fails the file at load.
+const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
+  ? 'zsh behavior tests run on the macOS lane'
+  : createSkipUnless()('zsh'));
 
 // The cleanup fence's own outcome variables, printed after it runs: tests read these typed values
 // instead of matching the prose the fence echoes. Unset variables read as UNSET.
