@@ -75,4 +75,11 @@ describe('PR template links (#5427)', () => {
       );
     }
   });
+
+  test('boundary: a scheme is up to 65 characters; a longer prefix is a relative path', () => {
+    for (const n of [64, 65]) {
+      assert.deepEqual(kinds(`[t](${'a'.repeat(n)}:x)`), []);
+    }
+    assert.deepEqual(kinds(`[t](${'a'.repeat(66)}:x)`), [['relative', `${'a'.repeat(66)}:x`]]);
+  });
 });
