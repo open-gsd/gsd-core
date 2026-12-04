@@ -203,7 +203,7 @@ export function extractPlanDesignatedSections(planContent: string | null | undef
 }
 
 export interface TrackerResolveDeps {
-  loadCapabilities?: (cwd: string) => CapabilityLike[];
+  loadCapabilities?: (ctx: ProjectContext) => CapabilityLike[];
   resolveTaskContentFn?: typeof resolveTaskContent;
   /** Test seam: monotonic-ish clock for the aggregate budget. */
   now?: () => number;
@@ -221,7 +221,6 @@ const unreadable = (reason: string, span: string): Observed<never> => ({ kind: '
  */
 export function resolveTrackerBodies(ctx: ProjectContext, planContents: string[], deps: TrackerResolveDeps = {}): Observed<{ bodies: string[]; missingResolver: { span: string; reason: string } | null }> {
   requireProjectContext(ctx, 'resolveTrackerBodies');
-  const projectDir = ctx.projectRoot;
   let missingResolver: { span: string; reason: string } | null = null;
   let capabilities: CapabilityLike[] | null = null;
   const seen = new Map<string, string[]>();
@@ -246,7 +245,7 @@ export function resolveTrackerBodies(ctx: ProjectContext, planContents: string[]
       }
       if (capabilities === null) {
         try {
-          capabilities = (deps.loadCapabilities ?? loadResolverCapabilities)(projectDir);
+          capabilities = (deps.loadCapabilities ?? loadResolverCapabilities)(ctx);
         } catch (err) {
           return unreadable(`capability registry unreadable: ${err instanceof Error ? err.message : String(err)}`, trackerId);
         }

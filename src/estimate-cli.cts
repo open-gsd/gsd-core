@@ -34,6 +34,7 @@ import configValueResolver = require('./config-value-resolver.cjs');
 import phaseLocator = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { output, error, ERROR_REASON } = io;
 const { planningDir } = planningWorkspace;
@@ -87,7 +88,9 @@ function defaultBudget(): number {
  * validate rather than assume. An out-of-shape value falls back to the default
  * instead of propagating NaN into the comparison.
  */
-export function readSmartZoneBudget(cwd: string): number {
+export function readSmartZoneBudget(ctx: ProjectContext): number {
+  requireProjectContext(ctx, 'readSmartZoneBudget');
+  const cwd = ctx.projectRoot;
   try {
     // #6030: the resolver owns the layers, so a budget set in the root config is honored under a
     // workstream like any other key (the global file supplies only the loader's own key set). A
@@ -105,7 +108,9 @@ export function readSmartZoneBudget(cwd: string): number {
 }
 
 /** Read and defensively parse the calibration history. Never throws. */
-export function readCalibrationSamples(cwd: string): ReturnType<typeof estimation.parseCalibrationDocument> {
+export function readCalibrationSamples(ctx: ProjectContext): ReturnType<typeof estimation.parseCalibrationDocument> {
+  requireProjectContext(ctx, 'readCalibrationSamples');
+  const cwd = ctx.projectRoot;
   let raw: string;
   try {
     raw = fs.readFileSync(path.join(planningDir(cwd), CALIBRATION_FILENAME), 'utf-8');
@@ -165,11 +170,12 @@ export function parseTokensFlag(args: string[]): number {
  * Exit status is 0 whether or not the estimate is over budget; `over_budget`
  * in the payload is the signal.
  */
-export function cmdEstimateCheck(cwd: string, args: string[], raw: boolean): void {
+export function cmdEstimateCheck(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdEstimateCheck');
   const inputTokens = parseTokensFlag(args);
   const preCalibrated = args.includes('--calibrated');
-  const budget = readSmartZoneBudget(cwd);
-  const calibration = estimation.computeCalibration(readCalibrationSamples(cwd));
+  const budget = readSmartZoneBudget(ctx);
+  const calibration = estimation.computeCalibration(readCalibrationSamples(ctx));
   // `--calibrated` says the caller already applied the factor. Without it we
   // would apply the correction a SECOND time and compare factor^2 against the
   // budget — with the [0.5, 3.0] clamp that is anywhere from 4x under to 9x
@@ -241,7 +247,9 @@ export class PhasesUnreadableError extends Error {
  * unreadable phases directory is no longer indistinguishable from a real
  * empty one.
  */
-export function collectCalibrationSamples(cwd: string): estimation.CalibrationSample[] {
+export function collectCalibrationSamples(ctx: ProjectContext): estimation.CalibrationSample[] {
+  requireProjectContext(ctx, 'collectCalibrationSamples');
+  const cwd = ctx.projectRoot;
   const phasesRoot = path.join(planningDir(cwd), 'phases');
   const { value: phases, scope } = listMilestonePhaseDirs(phasesRoot);
   if (scope === SCOPE.UNREADABLE) {
@@ -311,10 +319,12 @@ export function collectCalibrationSamples(cwd: string): estimation.CalibrationSa
  * closes the loop (#1952 AC4): extract-learnings invokes it, and the planner's
  * next estimate reads the result.
  */
-export function cmdEstimateCalibrate(cwd: string, _args: string[], raw: boolean): void {
+export function cmdEstimateCalibrate(ctx: ProjectContext, _args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdEstimateCalibrate');
+  const cwd = ctx.projectRoot;
   let samples: estimation.CalibrationSample[];
   try {
-    samples = collectCalibrationSamples(cwd);
+    samples = collectCalibrationSamples(ctx);
   } catch (err) {
     if (err instanceof PhasesUnreadableError) {
       // #3882/ADR-3473 §8.5: refuse rather than silently rebuild the
@@ -368,8 +378,9 @@ export function cmdEstimateCalibrate(cwd: string, _args: string[], raw: boolean)
  * `estimate-calibration` — report the current correction factor and the
  * history behind it.
  */
-export function cmdEstimateCalibration(cwd: string, _args: string[], raw: boolean): void {
-  const calibration = estimation.computeCalibration(readCalibrationSamples(cwd));
+export function cmdEstimateCalibration(ctx: ProjectContext, _args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdEstimateCalibration');
+  const calibration = estimation.computeCalibration(readCalibrationSamples(ctx));
 
   output({
     factor: calibration.factor,

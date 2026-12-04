@@ -243,12 +243,163 @@ const CASES = [
   })),
 ];
 
+// #6937: the remaining library functions. One row per exported function that took a string root:
+// [module, export name, root parameter position, accepts an absent root, name the guard reports (when it differs)].
+// Every row is exercised for the guard only: it throws before the function reads anything, so the other arguments are placeholders.
+const MODULES_6937 = Object.fromEntries([
+  ["audit", "audit"],
+  ["brokenWindows", "broken-windows"],
+  ["capabilityState", "capability-state"],
+  ["capabilityWriter", "capability-writer"],
+  ["commands", "commands"],
+  ["configSchemaDefaults", "config-schema-defaults"],
+  ["configSchema", "config-schema"],
+  ["coreUtils", "core-utils"],
+  ["coverage", "coverage"],
+  ["docs", "docs"],
+  ["estimateCli", "estimate-cli"],
+  ["frontmatter", "frontmatter"],
+  ["gitBaseBranch", "git-base-branch"],
+  ["graphify", "graphify"],
+  ["gsd2Import", "gsd2-import"],
+  ["init", "init"],
+  ["loopResolver", "loop-resolver"],
+  ["milestoneReleaseTags", "milestone-release-tags"],
+  ["normalizeTestCommand", "normalize-test-command"],
+  ["profileOutput", "profile-output"],
+  ["quickBatch", "quick-batch"],
+  ["researchStore", "research-store"],
+  ["roadmapParser", "roadmap-parser"],
+  ["taskContentResolution", "task-content-resolution"],
+  ["teamsStatus", "teams-status"],
+  ["template", "template"],
+  ["uat", "uat"],
+  ["uiFrontendEvidence", "ui-frontend-evidence"],
+  ["verify", "verify"],
+].map(([key, file]) => [key, require(`../gsd-core/bin/lib/${file}.cjs`)]));
+
+const ROWS_6937 = [
+  ['audit', 'listAuditPhaseTargets', 1, false],
+  ['brokenWindows', 'withLedgerLock', 0, false],
+  ['brokenWindows', 'cmdWindowsStatus', 0, false],
+  ['brokenWindows', 'cmdWindowsAppend', 0, false],
+  ['brokenWindows', 'cmdWindowsWaive', 0, false],
+  ['brokenWindows', 'cmdWindowsMarkFixed', 0, false],
+  ['capabilityState', 'resolveCapabilityRuntimeState', 0, false],
+  ['capabilityState', 'cmdCapabilityState', 0, false],
+  ['capabilityState', 'isCapabilityActive', 1, false],
+  ['capabilityWriter', 'setCapabilityState', 0, false],
+  ['capabilityWriter', 'cmdCapabilitySet', 0, false],
+  ['commands', 'cmdListTodos', 0, false],
+  ['commands', 'cmdListSeeds', 0, false],
+  ['commands', 'cmdVerifyPathExists', 0, false],
+  ['commands', 'cmdHistoryDigest', 0, false],
+  ['commands', 'cmdResolveModel', 0, false],
+  ['commands', 'cmdResolveGranularity', 0, false],
+  ['commands', 'cmdResolveExecution', 0, false],
+  ['commands', 'effortSurfaceForHost', 0, false],
+  ['commands', 'cmdEffortSync', 0, false],
+  ['commands', 'cmdSummaryExtract', 0, false],
+  ['commands', 'cmdProgressRender', 0, false],
+  ['commands', 'cmdTodoMatchPhase', 0, false],
+  ['commands', 'cmdTodoComplete', 0, false],
+  ['commands', 'cmdScaffold', 0, false],
+  ['configSchemaDefaults', 'resolveSchemaDefault', 0, false],
+  ['configSchema', 'getCapabilityConfigSchema', 0, true, '_capabilityConfigSchema'],
+  ['configSchema', 'isCapabilityConfigKey', 1, true],
+  ['configSchema', 'isValidConfigKey', 1, true],
+  ['coreUtils', 'detectSubRepos', 0, false],
+  ['coreUtils', 'pathExistsInternal', 0, false],
+  ['coverage', 'cmdClassify', 0, false],
+  ['docs', 'detectMonorepoWorkspaces', 0, false],
+  ['docs', 'cmdDocsInit', 0, false],
+  ['estimateCli', 'readSmartZoneBudget', 0, false],
+  ['estimateCli', 'readCalibrationSamples', 0, false],
+  ['estimateCli', 'cmdEstimateCheck', 0, false],
+  ['estimateCli', 'collectCalibrationSamples', 0, false],
+  ['estimateCli', 'cmdEstimateCalibrate', 0, false],
+  ['estimateCli', 'cmdEstimateCalibration', 0, false],
+  ['frontmatter', 'cmdFrontmatterGet', 0, false],
+  ['frontmatter', 'cmdFrontmatterSet', 0, false],
+  ['frontmatter', 'cmdFrontmatterMerge', 0, false],
+  ['frontmatter', 'cmdFrontmatterValidate', 0, false],
+  ['gitBaseBranch', 'trySymbolicRef', 0, false],
+  ['gitBaseBranch', 'tryRemoteShow', 0, false],
+  ['gitBaseBranch', 'tryLocalBranch', 0, false],
+  ['gitBaseBranch', 'resolveBaseBranchDiagnostics', 0, false],
+  ['gitBaseBranch', 'resolveBaseBranch', 0, false],
+  ['gitBaseBranch', 'resolveProtectedBranchStatus', 0, false],
+  ['gitBaseBranch', 'gitWorktreeInfoInternal', 0, false],
+  ['gitBaseBranch', 'phaseStartCommit', 0, false],
+  ['gitBaseBranch', 'changedFilesSince', 0, false],
+  ['graphify', 'execGraphify', 0, false],
+  ['graphify', 'graphifyQuery', 0, false],
+  ['graphify', 'graphifyDiff', 0, false],
+  ['graphify', 'graphifyBuild', 0, false],
+  ['graphify', 'writeSnapshot', 0, false],
+  ['gsd2Import', 'cmdFromGsd2', 1, false],
+  ['init', 'renderPendingTodosMarkdown', 1, true],
+  ['init', 'buildAgentSkillsBlock', 2, false],
+  ['loopResolver', 'resolveActiveHooksForPoint', 0, false],
+  ['loopResolver', 'cmdLoopRenderHooks', 0, false],
+  ['milestoneReleaseTags', 'preflightReleaseTags', 0, false],
+  ['milestoneReleaseTags', 'createReleaseTags', 0, false],
+  ['milestoneReleaseTags', 'cmdMilestoneReleaseTags', 0, false],
+  ['normalizeTestCommand', 'normalizeTestCommand', 1, false],
+  ['normalizeTestCommand', 'cmdNormalizeTestCommand', 0, false],
+  ['normalizeTestCommand', 'resolvePackageManagerCommand', 1, false],
+  ['normalizeTestCommand', 'cmdResolvePackageManager', 0, false],
+  ['profileOutput', 'cmdWriteProfile', 0, false],
+  ['profileOutput', 'cmdGenerateDevPreferences', 0, false],
+  ['profileOutput', 'cmdGenerateClaudeProfile', 0, false],
+  ['profileOutput', 'cmdGenerateClaudeMd', 0, false],
+  ['quickBatch', 'allocateQuickIds', 0, false],
+  ['quickBatch', 'parseTaskListFromFile', 0, false],
+  ['quickBatch', 'loadBatch', 0, false],
+  ['researchStore', 'resolveStorePath', 0, false],
+  ['researchStore', 'putResearch', 0, false],
+  ['researchStore', 'getResearch', 0, false],
+  ['roadmapParser', 'extractCurrentMilestoneScoped', 1, true],
+  ['roadmapParser', 'extractCurrentMilestone', 1, true],
+  ['roadmapParser', 'maskArchivedDetails', 1, false],
+  ['roadmapParser', 'currentMilestoneRawRanges', 1, true],
+  ['roadmapParser', 'activeScope', 1, true],
+  ['roadmapParser', 'activeScopeStart', 1, true],
+  ['roadmapParser', 'readCurrentMilestone', 1, true],
+  ['roadmapParser', 'editCurrentMilestone', 1, true],
+  ['taskContentResolution', 'loadResolverCapabilities', 0, false],
+  ['teamsStatus', 'cmdTeamsStatus', 0, false],
+  ['template', 'cmdTemplateSelect', 0, false],
+  ['template', 'cmdTemplateFill', 0, false],
+  ['uat', 'cmdAuditUat', 0, false],
+  ['uiFrontendEvidence', 'readStaticFrontendEvidence', 0, false],
+  ['uiFrontendEvidence', 'hasStaticFrontendEvidence', 0, false],
+  ['verify', 'verifySummaryCore', 0, false],
+  ['verify', 'cmdVerifyPhaseCompleteness', 0, false],
+  ['verify', 'cmdVerifyReferences', 0, false],
+  ['verify', 'cmdVerifyArtifacts', 0, false],
+  ['verify', 'cmdVerifyKeyLinks', 0, false],
+  ['verify', 'cmdValidateConsistency', 0, false],
+  ['verify', 'cmdValidateAgents', 0, false],
+];
+
+for (const [moduleName, name, rootIndex, optional, verb] of ROWS_6937) {
+  CASES.push({
+    module: moduleName, name, verb, optional, safe: false, rootIndex,
+    run: (root) => {
+      const args = Array(rootIndex).fill("placeholder");
+      args.push(root);
+      return MODULES_6937[moduleName][name](...args);
+    },
+  });
+}
+
 const MODULES = {
   state, phase, milestone, lock, contract, store, workstream, inventory,
   checkRouter, checkAutoMode, decisionSupport, gapChecker, gateApiCoverage, gateConfig, gateContextDrift, gateDecisionPlan, gateDecisionVerify,
   gateEvaluationScope, gateGapPlanPost, gatePhaseContext, gatePredicate, gateProhibition, gateSchemaDrift, gateTddRed,
   gateTddReview, gateUiPlan, gateUiSafety, gateVerifyPaths, gateVerifyDirections, healthDiagnostic, planningInspect,
-  planningSnapshot, verification,
+  planningSnapshot, verification, ...MODULES_6937,
 };
 
 const NOT_CONTEXTS = [
@@ -355,7 +506,10 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       return parts.map((p) => p.replace(/=[\s\S]*$/, '').replace(/^\s*\.\.\./, '').trim()).filter((p) => p.length > 0);
     }
 
-    for (const [moduleName, exported] of Object.entries(MODULES)) {
+    // loop-resolver re-exports capability-activation's `_resolveActivationValue` and `_resolvePointGate`, which keep the optional string root (an in-memory resolution has no project).
+    // gsd2-import keeps `buildPreview(…, projectDir)`: the `--path` import target is a directory per call, not the context root.
+    const PARITY_EXEMPT = new Set(['loopResolver', 'gsd2Import']);
+    for (const [moduleName, exported] of Object.entries(MODULES).filter(([key]) => !PARITY_EXEMPT.has(key))) {
       test(`${moduleName}: every exported function names its root ctx, never cwd`, () => {
         const offenders = [];
         const unparseable = [];
