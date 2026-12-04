@@ -39,6 +39,7 @@ import planDocumentMod = require('./plan-document.cjs');
 const { parsePlanDocument } = planDocumentMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import taskContentResolutionMod = require('./task-content-resolution.cjs');
+import { contextForRoot } from './project-context.cjs';
 const {
   resolveTaskContent,
   splitTrackerId,
@@ -323,7 +324,7 @@ export function buildVerifyMessage(notHonored: UncoveredItem[]): string {
  */
 export function phaseCommitMessages(projectDir: string, phaseDir: string): string {
   const scope = resolveEvaluationScope(
-    projectDir,
+    contextForRoot(projectDir),
     { kind: 'phase', phase: '', phaseDir },
     { includeBody: true, includeFiles: false },
   );

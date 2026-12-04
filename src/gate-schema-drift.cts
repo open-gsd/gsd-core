@@ -30,6 +30,7 @@ import { resolvePhaseDirByToken } from './gate-phase-context.cjs';
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-document.cjs is an export= CommonJS module
 import planDocumentMod = require('./plan-document.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir } = planningWorkspace;
 const { parsePlanDocument } = planDocumentMod;
@@ -48,7 +49,8 @@ function schemaDriftUnreadable(message: string, detail?: { file: string; reason:
   });
 }
 
-function runSchemaDriftGate(cwd: string, phaseArg: string, skipFlag: boolean): GateVerdict {
+function runSchemaDriftGate(ctx: ProjectContext, phaseArg: string, skipFlag: boolean): GateVerdict {
+  const cwd = ctx.projectRoot;
   const pDir = planningDir(cwd);
   const phasesDir = path.join(pDir, 'phases');
   // An ABSENT phases directory is the documented "nothing to check" (`none`); one that cannot be
@@ -71,7 +73,7 @@ function runSchemaDriftGate(cwd: string, phaseArg: string, skipFlag: boolean): G
   // matching "11-expansion"), making the drift gate inspect the wrong phase.
   // This shares the one selection rule with find-phase / verify
   // phase-completeness rather than restating it. (#1571, #2528)
-  const phaseDir = resolvePhaseDirByToken(cwd, phasesDir, phaseArg);
+  const phaseDir = resolvePhaseDirByToken(ctx, phasesDir, phaseArg);
 
   if (!phaseDir) {
     // An unresolvable phase is "could not look" (#5170): there is no phase directory to evaluate.
@@ -135,7 +137,7 @@ function runSchemaDriftGate(cwd: string, phaseArg: string, skipFlag: boolean): G
 
   // #5164: the phase's own commits from the evaluation-scope resolver (ADR-5057 §4) — the former
   // `git log --all -50` let a commit on ANY branch, from ANY phase, put a schema push in the log.
-  const phaseScope = resolveEvaluationScope(cwd, { kind: 'phase', phase: phaseArg, phaseDir }, { includeFiles: false });
+  const phaseScope = resolveEvaluationScope(ctx, { kind: 'phase', phase: phaseArg, phaseDir }, { includeFiles: false });
   if (phaseScope.commits.length > 0) {
     // Subjects only, as the `git log --oneline` it replaces: a quoted push command in a commit BODY must not change the verdict.
     executionLog += '\n' + phaseScope.commits.map((c) => `${c.sha.slice(0, 7)} ${c.subject}`).join('\n');
@@ -162,10 +164,12 @@ function runSchemaDriftGate(cwd: string, phaseArg: string, skipFlag: boolean): G
 }
 
 export function evaluateSchemaDriftGate(input: {
-  projectDir: string;
+  ctx: ProjectContext
   args: readonly string[];
   env?: NodeJS.ProcessEnv;
 }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateSchemaDriftGate');
+  const ctx = input.ctx;
   const phaseArg = input.args[0] || '';
   if (!phaseArg) {
     // UNKNOWN: the pre-move `error('Usage…')` named no reason, and the reason is observable (#5219).
@@ -175,7 +179,7 @@ export function evaluateSchemaDriftGate(input: {
 
   // Non-blocking contract: a throw anywhere yields a non-blocking payload, never a crash.
   try {
-    return runSchemaDriftGate(input.projectDir, phaseArg, skipFlag);
+    return runSchemaDriftGate(ctx, phaseArg, skipFlag);
   } catch (err) {
     // #5170: a gate that threw did not evaluate drift. The payload stays non-blocking (the contract
     // above), but the exit status says "could not look" (UNAVAILABLE) instead of a clean exit 0.

@@ -704,4 +704,59 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       assert.deepEqual(crlf.phases, lf.phases);
     });
   });
+
+  describe('the planning snapshot, a gate and the verification digest read the context root (#6936)', () => {
+    let project;
+    let other;
+    let projectCtx;
+
+    before(() => {
+      project = createTempProject('gsd-6936-contract-');
+      other = createTempProject('gsd-6936-contract-other-');
+      projectCtx = resolveProjectContext(project);
+      for (const dir of [project, other]) {
+        fs.writeFileSync(
+          path.join(dir, '.planning', 'ROADMAP.md'),
+          '# Roadmap\n\n## Phases\n\n- [ ] **Phase 1: One** - first\n',
+        );
+        fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      }
+      fs.writeFileSync(path.join(project, 'src', 'a.js'), 'one\n');
+    });
+
+    after(() => {
+      cleanup(project);
+      cleanup(other);
+    });
+
+    test('the planning snapshot names the context root', () => {
+      assert.equal(planningSnapshot.buildPlanningSnapshot(projectCtx).cwd, project);
+      assert.equal(planningSnapshot.buildPlanningSnapshot(resolveProjectContext(other)).cwd, other);
+    });
+
+    test('a gate reads the project under the context root: a project with no UI spec passes, with the frontend flag off', () => {
+      const verdict = gateUiPlan.evaluateUiPlanGate({ ctx: projectCtx, args: ['1'] });
+      assert.equal(verdict.outcome, 'pass');
+      assert.equal(verdict.block, false);
+      assert.equal(verdict.payload.frontend, false);
+      assert.equal(verdict.payload.hasUiSpec, false);
+    });
+
+    test('the verification digest is a function of the covered files under the context root', () => {
+      const first = verification.computeCoveredDigest(projectCtx, ['src/a.js']);
+      assert.equal(typeof first, 'string');
+      assert.equal(verification.computeCoveredDigest(projectCtx, ['src/a.js']), first, 'the same tree gives the same digest');
+      fs.writeFileSync(path.join(project, 'src', 'a.js'), 'two\n');
+      assert.notEqual(verification.computeCoveredDigest(projectCtx, ['src/a.js']), first, 'a changed file changes the digest');
+      assert.equal(
+        verification.computeCoveredDigest(resolveProjectContext(other), ['src/a.js']),
+        null,
+        'a file that exists only under the first root is not covered under the second',
+      );
+    });
+
+    test('the shared planning roots list the planning directory under the context root', () => {
+      assert.deepEqual(verification.sharedPlanningRoots(projectCtx), ['.planning']);
+    });
+  });
 });

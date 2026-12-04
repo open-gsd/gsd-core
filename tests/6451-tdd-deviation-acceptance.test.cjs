@@ -24,6 +24,7 @@ const { createTempGitProject, cleanup } = require('./helpers.cjs');
 
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const WORKFLOW_STEP = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'verify-phase-goal.md');
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
@@ -60,7 +61,7 @@ function withProject(planFiles, commits, fn) {
 const plan = (planNo) => `---\nphase: 1\nplan: ${planNo}\ntype: tdd\n---\n# Plan\n`;
 
 function review(dir) {
-  const result = evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1'] });
+  const result = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
   assert.equal(result.failure, undefined, 'not a usage failure');
   // The `unreadable` verdict lives on the GateVerdict wrapper; surface it beside the payload fields.
   return { ...result.payload, outcome: result.outcome };

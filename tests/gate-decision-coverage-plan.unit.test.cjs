@@ -28,6 +28,7 @@ const { tempRootAliases, canonicalizeTempPaths } = require('./helpers/path-compa
 
 const gate = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function w(dir, rel, content) {
   const p = path.join(dir, rel);
@@ -468,7 +469,7 @@ function run(c) {
       writes.push({ stream: 'stderr', chunk: String(chunk) });
       return true;
     };
-    result = gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: c.args(dir) });
+    result = gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: c.args(dir) });
   } finally {
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
@@ -518,7 +519,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
       w(dir, '.planning/phases/01-x/01-01-PLAN.md', plan);
       const calls = [];
       const deps = { loadCapabilities: () => [], resolveTaskContentFn: (i) => { calls.push(i); return stub(i); } };
-      return fn(() => gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps }), calls);
+      return fn(() => gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps }), calls);
     } finally { cleanup(dir); }
   }
 
@@ -587,7 +588,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     try {
       w(dir, '.planning/phases/01-x/01-CONTEXT.md', CONTEXT);
       plans.forEach((p, i) => w(dir, `.planning/phases/01-x/01-0${i + 1}-PLAN.md`, p));
-      return gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps });
+      return gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps });
     } finally { cleanup(dir); }
   }
 
@@ -661,7 +662,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     w(dir, '.planning/phases/01-x/01-CONTEXT.md', ctx2);
     w(dir, '.planning/phases/01-x/01-01-PLAN.md', ['---', 'phase: 1', '---', '<objective>Honor D-02</objective>', ''].join('\n'));
     w(dir, '.planning/phases/01-x/01-02-PLAN.md', trackerPlan(STUB_ONLY));
-    const r = gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps: stubDeps(resolved('D-01: do it')) });
+    const r = gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps: stubDeps(resolved('D-01: do it')) });
     assert.equal(r.payload.total, 2);
     assert.equal(r.payload.covered, 2);
     assert.equal(r.payload.passed, true);

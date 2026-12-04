@@ -30,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { requirePlanningArtifactPath } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext, contextForRoot } from './project-context.cjs';
 import type { ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -521,7 +521,8 @@ interface ContainmentRoots {
  * an admissible containment root.
  */
 
-function enumeratePlanningScopes(projectRoot: string, realRoot: string | null): PlanningScope[] {
+function enumeratePlanningScopes(ctx: ProjectContext, realRoot: string | null): PlanningScope[] {
+  const projectRoot = ctx.projectRoot;
   const BAD_SEGMENT = /[/\\]|\.\./;
   const listDirs = (dirAbs: string): string[] => {
     try {
@@ -597,14 +598,15 @@ function enumeratePlanningScopes(projectRoot: string, realRoot: string | null): 
   return scopes;
 }
 
-function resolveContainmentRoots(projectRoot: string): ContainmentRoots {
+function resolveContainmentRoots(ctx: ProjectContext): ContainmentRoots {
+  const projectRoot = ctx.projectRoot;
   let realRoot: string | null;
   try {
     realRoot = fs.realpathSync(projectRoot);
   } catch {
     realRoot = null;
   }
-  return { realRoot, planningScopes: enumeratePlanningScopes(projectRoot, realRoot) };
+  return { realRoot, planningScopes: enumeratePlanningScopes(ctx, realRoot) };
 }
 
 function bestPlanningScopeForRel(rel: string, planningScopes: readonly PlanningScope[]): PlanningScope | null {
@@ -680,8 +682,9 @@ type PhaseArtifactPathsResult =
   | { ok: true; paths: string[]; scope: Scope; mappedPhaseDir: string | null }
   | { ok: false; reason: string };
 
-function phaseArtifactPaths(phaseDir: string, projectRoot: string): PhaseArtifactPathsResult {
-  const roots = resolveContainmentRoots(projectRoot);
+function phaseArtifactPaths(phaseDir: string, ctx: ProjectContext): PhaseArtifactPathsResult {
+  const projectRoot = ctx.projectRoot;
+  const roots = resolveContainmentRoots(ctx);
   if (roots.realRoot === null) {
     return { ok: false, reason: `project root is unreadable: ${projectRoot}` };
   }
@@ -781,7 +784,9 @@ const KNOWN_FINGERPRINT_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3, 4]);
  * under the project root (unit fixtures at a bare tmpdir) contributes no
  * extra root.
  */
-function sharedPlanningRoots(projectRoot: string, phaseDir?: string | null): string[] {
+function sharedPlanningRoots(ctx: ProjectContext, phaseDir?: string | null): string[] {
+  requireProjectContext(ctx, 'sharedPlanningRoots');
+  const projectRoot = ctx.projectRoot;
   const roots = ['.planning'];
   if (phaseDir) {
     const phasesDir = path.dirname(path.resolve(phaseDir));
@@ -842,11 +847,11 @@ function isSharedPlanningDoc(rel: string, roots: readonly string[] = ['.planning
  * seam for every caller that has no artifact-derivation step of its own.
  */
 function sharedRootsFor(
-  projectRoot: string,
+  ctx: ProjectContext,
   phaseDir: string | null | undefined,
   mappedPhaseDir: string | null,
 ): string[] {
-  const roots = sharedPlanningRoots(projectRoot, phaseDir);
+  const roots = sharedPlanningRoots(ctx, phaseDir);
   if (mappedPhaseDir) {
     const phasesDir = path.posix.dirname(mappedPhaseDir);
     const planningDir = path.posix.dirname(phasesDir);
@@ -931,11 +936,12 @@ type CoveredDigestDerivation =
   | { ok: false; reason: string };
 
 function deriveCoveredDigest(
-  projectRoot: string,
+  ctx: ProjectContext,
   coveredFiles: readonly string[],
   version: number = FINGERPRINT_VERSION,
   opts: { phaseDir?: string | null } = {},
 ): CoveredDigestDerivation {
+  const projectRoot = ctx.projectRoot;
   // #4623: `version` selects the input shape to hash under — the CURRENT
   // one for a fresh fingerprint (the CLI verb), or the STORED one when
   // `readVerificationStatus` recomputes against a report's own digest.
@@ -959,14 +965,14 @@ function deriveCoveredDigest(
   let declared = canonicalizeCoveredFiles(coveredFiles, { version });
   let artifactMappedPhaseDir: string | null = null;
   if (version >= 3 && opts.phaseDir) {
-    const artifacts = phaseArtifactPaths(opts.phaseDir, projectRoot);
+    const artifacts = phaseArtifactPaths(opts.phaseDir, ctx);
     if (!artifacts.ok) return { ok: false, reason: artifacts.reason };
     artifactMappedPhaseDir = artifacts.mappedPhaseDir;
     declared = canonicalizeCoveredFiles([...declared, ...artifacts.paths], { version });
   }
   if (declared.length === 0) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
 
-  const sharedRoots = version >= 2 ? sharedRootsFor(projectRoot, opts.phaseDir, artifactMappedPhaseDir) : [];
+  const sharedRoots = version >= 2 ? sharedRootsFor(ctx, opts.phaseDir, artifactMappedPhaseDir) : [];
   let hashed = 0;
 
   // Canonicalize the roots ONCE — every candidate's realpath is checked
@@ -978,7 +984,7 @@ function deriveCoveredDigest(
   // containmentEnforcingVerificationFs, confined to `.planning/`, a proper
   // SUBSET of `projectRoot`) would reject the root itself and fail every
   // lookup regardless of whether the covered files are legitimate.
-  const roots = resolveContainmentRoots(projectRoot);
+  const roots = resolveContainmentRoots(ctx);
   if (roots.realRoot === null) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
 
   const parts: string[] = [];
@@ -1075,12 +1081,13 @@ function deriveCoveredDigest(
  * exactly as the pre-#5095 single-function shape did.
  */
 function computeCoveredDigest(
-  projectRoot: string,
+  ctx: ProjectContext,
   coveredFiles: readonly string[],
   version: number = FINGERPRINT_VERSION,
   opts: { phaseDir?: string | null } = {},
 ): string | null {
-  const result = deriveCoveredDigest(projectRoot, coveredFiles, version, opts);
+  requireProjectContext(ctx, 'computeCoveredDigest');
+  const result = deriveCoveredDigest(ctx, coveredFiles, version, opts);
   return result.ok ? result.digest : null;
 }
 
@@ -1227,7 +1234,7 @@ function defaultPhaseCleanCommitTimesMs(
  * (project-root-relative) resolve.
  */
 function coveredFilesMovedSinceReport(
-  projectRoot: string,
+  ctx: ProjectContext,
   phaseDir: string,
   reportPath: string,
   coveredFiles: readonly string[],
@@ -1235,7 +1242,8 @@ function coveredFilesMovedSinceReport(
   fsImpl: FsLike,
   resolver: PhaseCleanCommitTimesFn,
 ): string[] {
-  const sharedRoots = version >= 2 ? sharedRootsFor(projectRoot, phaseDir, null) : [];
+  const projectRoot = ctx.projectRoot;
+  const sharedRoots = version >= 2 ? sharedRootsFor(ctx, phaseDir, null) : [];
   const files = canonicalizeCoveredFiles(coveredFiles, { version })
     .filter((f) => !isVerificationReportPath(f) && !isSharedPlanningDoc(f, sharedRoots));
   if (files.length === 0) return [];
@@ -2077,10 +2085,10 @@ function readVerificationStatus(
       // live-directory re-scan (`uncoveredCurrentArtifacts`) is redundant
       // for v3+ and is not run.
       isStale =
-        computeCoveredDigest(projectRoot, coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
+        computeCoveredDigest(contextForRoot(projectRoot), coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
       if (isStale) {
         const moved = coveredFilesMovedSinceReport(
-          projectRoot, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
+          contextForRoot(projectRoot), phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
         );
         if (moved.length > 0) staleDetail = { uncovered: [], moved, digestMoved: true };
       }
@@ -2088,12 +2096,12 @@ function readVerificationStatus(
       // v1/v2: unchanged — the digest alone cannot see a plan/summary that
       // was never declared, so the live-directory re-scan still runs.
       const digestMoved =
-        computeCoveredDigest(projectRoot, coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
+        computeCoveredDigest(contextForRoot(projectRoot), coveredFilesVal, storedVersion, { phaseDir }) !== coveredDigestVal;
       const uncovered = uncoveredCurrentArtifacts(phaseDir, coveredFilesVal);
       isStale = digestMoved || uncovered === null || uncovered.length > 0;
       const moved = digestMoved
         ? coveredFilesMovedSinceReport(
-          projectRoot, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
+          contextForRoot(projectRoot), phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
         )
         : [];
       if ((uncovered !== null && uncovered.length > 0) || moved.length > 0) {
@@ -2593,7 +2601,6 @@ function cmdVerificationFingerprint(
     error('at least one covered file required for verification.fingerprint');
     return;
   }
-  const projectRoot = ctx.projectRoot;
   // canonicalizeCoveredFiles here is for `deriveCoveredDigest`'s
   // `coveredFiles` argument — it canonicalizes internally too (it must, for
   // callers like readVerificationStatus that pass raw, un-canonicalized
@@ -2609,7 +2616,7 @@ function cmdVerificationFingerprint(
   // different phase directory and disagree. An artifact-resolution failure
   // fails the WHOLE command (fail closed: the emitter cannot vouch for a set
   // it could not fully see).
-  const derivation = deriveCoveredDigest(projectRoot, declaredCanonical, FINGERPRINT_VERSION, { phaseDir });
+  const derivation = deriveCoveredDigest(ctx, declaredCanonical, FINGERPRINT_VERSION, { phaseDir });
   if (!derivation.ok) {
     error(`could not compute fingerprint — ${derivation.reason}`);
     return;
@@ -2632,10 +2639,10 @@ function cmdVerificationFingerprint(
     // artifacts never reaches this branch — the union above already supplied
     // evidence — so this error is reachable only when every declared path is
     // a shared planning doc AND the phase has no plans/summaries of its own.
-    const sharedRoots = sharedRootsFor(projectRoot, phaseDir, derivation.mappedPhaseDir);
+    const sharedRoots = sharedRootsFor(ctx, phaseDir, derivation.mappedPhaseDir);
     if (
       unionSorted.every((f) => isSharedPlanningDoc(f, sharedRoots)) &&
-      computeCoveredDigest(projectRoot, unionSorted, 1) !== null
+      computeCoveredDigest(ctx, unionSorted, 1) !== null
     ) {
       error(
         `could not compute fingerprint — every covered file is a repo-wide planning document (direct children of ${sharedRoots.join(', ')} never enter the digest); declare the phase's own artifacts and implementation files`,

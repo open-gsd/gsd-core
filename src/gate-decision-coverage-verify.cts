@@ -23,6 +23,7 @@ import {
   resolveTrackerBodies,
 } from './decision-coverage-support.cjs';
 import type { UncoveredItem, TrackerResolveDeps } from './decision-coverage-support.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 /**
  * The verdict when CONTEXT.md or a shipped artifact could not be read. The gate stays advisory
@@ -47,22 +48,25 @@ function contextMissingSkip(): GateResult {
   return gateVerdict('skip', false, { skipped: true, blocking: false, reason: 'CONTEXT.md missing', total: 0, honored: 0, not_honored: [], message: 'No CONTEXT.md - nothing to check.' });
 }
 
-export function evaluateDecisionCoverageVerify(input: { projectDir: string; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
-  const { projectDir, args } = input;
+export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateDecisionCoverageVerify');
+  const ctx = input.ctx;
+  const projectDir = ctx.projectRoot;
+  const { args } = input;
   let phaseDir = '';
   if (args[0]) {
-    const resolved = resolveContainedPath(args[0], projectDir);
+    const resolved = resolveContainedPath(args[0], ctx);
     if (isGateUsageFailure(resolved)) return resolved;
     phaseDir = resolved;
   }
   let contextPath = '';
   if (args[1]) {
-    const resolved = resolveContainedPath(args[1], projectDir);
+    const resolved = resolveContainedPath(args[1], ctx);
     if (isGateUsageFailure(resolved)) return resolved;
     contextPath = resolved;
   }
 
-  if (!isDecisionCoverageGateEnabled(projectDir)) {
+  if (!isDecisionCoverageGateEnabled(ctx)) {
     return gateVerdict('skip', false, { skipped: true, blocking: false, reason: 'workflow.context_coverage_gate is false', total: 0, honored: 0, not_honored: [], message: 'Decision coverage gate disabled by config.' });
   }
   // No context argument is the only up-front skip: an absent file is `none` and an unreadable one is
