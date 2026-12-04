@@ -118,10 +118,10 @@ export function commitIsGone(reach: CommitReachability | null, historyComplete: 
   return reach === 'unreachable' && historyComplete();
 }
 
-/** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. */
+/** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. CRLF counts as LF: a Windows checkout with `core.autocrlf` rewrites a squashed-in plan, and the seal was recorded from the LF form. */
 export function planDigest(planPath: string): string | null {
   const text = readTextEvidence(planPath);
-  return text.kind === 'found' ? createHash('sha256').update(text.value).digest('hex') : null;
+  return text.kind === 'found' ? createHash('sha256').update(text.value.replace(/\r\n/g, '\n')).digest('hex') : null;
 }
 
 /**
