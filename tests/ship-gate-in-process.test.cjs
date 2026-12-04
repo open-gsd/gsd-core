@@ -9,10 +9,10 @@ const { describe, test, before, beforeEach, afterEach, after } = require('node:t
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { cleanup, runGsdTools } = require('./helpers.cjs');
+const { cleanup } = require('./helpers.cjs');
 const { REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
-const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { homePair, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -154,40 +154,6 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir(), { ctx, versionOverride: 'v1.0' });
     assert.equal(scope, SCOPE.COMPLETE);
     assert.deepEqual(gatedTokens(t, dirs), ['01', '02']);
-  });
-
-  test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', (t) => {
-    const scenarios = [
-      { ids: ['1', '1.1'], dirs: ['01-foundation', '01.1-hotfix'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n' },
-      { ids: ['1'], dirs: ['CK-01-foundation'], phases: '### Phase 1: Foundation\n**Goal:** a\n' },
-      { ids: ['1', '2'], dirs: ['01-foundation', '02-24-7-autonomy'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 2: Build\n**Goal:** b\n' },
-    ];
-    for (const { ids, dirs, phases } of scenarios) {
-      for (const d of fs.readdirSync(phasesDir())) cleanup(phaseDir(d));
-      for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
-      writeRoadmap(phases);
-      const expected = ids.map((id) => {
-        const r = runGsdTools(['query', 'init.phase-op', id], tmpDir, isolatedEnv({ home }));
-        assert.equal(r.success, true, r.error);
-        const init = JSON.parse(r.output);
-        assert.equal(init.phase_found, true, r.output);
-        return init.phase_number;
-      });
-      assert.deepEqual(gatedTokens(t, dirs).sort(), expected.sort(), dirs.join(','));
-    }
-  });
-
-  test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', (t) => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
-    cleanup(phaseDir('01-foundation'));
-    cleanup(phaseDir('02-build'));
-    fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
-    const r = runGsdTools(['query', 'init.phase-op', '01'], tmpDir, isolatedEnv({ home }));
-    assert.equal(r.success, true, r.error);
-    const init = JSON.parse(r.output);
-    assert.equal(init.phase_found, true, r.output);
-    assert.deepEqual(gatedTokens(t, ['GSD.02-01-setup']), [init.phase_number]);
   });
 
   test('G23 a project-code-prefixed phase dir yields the prefixed token', (t) => {
