@@ -538,6 +538,13 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
     assert.equal(status(p.root, p.viaLink).status, 'passed');
   });
 
+  test('resolve-file through the link names the report in the caller\'s spelling', { skip: SYMLINK_SKIP }, (t) => {
+    const p = linkedArchive(t);
+    const res = runGsdTools(['query', 'verification.resolve-file', p.viaLink, '--raw'], p.root);
+    assert.equal(res.success, true, res.error);
+    assert.equal(path.dirname(res.output.trimEnd()), p.viaLink);
+  });
+
   test('a covered source byte changed after the move: stale, moved_files names only that file', { skip: SYMLINK_SKIP }, (t) => {
     const p = linkedArchive(t);
     editLater(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');

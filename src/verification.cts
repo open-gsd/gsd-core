@@ -2456,8 +2456,9 @@ function isPhaseComplete(
  * #6811: the phase directory a verb was given, spelled under
  * `ctx.projectRoot`. The root comes from the process working directory,
  * which the OS reports with links resolved (`/private/var/...` on macOS),
- * or from `--cwd` or `--project-dir` as typed; an absolute argument keeps whatever spelling the
- * caller used (`/var/...`, a symlinked checkout path). Code that relates the
+ * or from `--cwd` or `--project-dir` as typed; an absolute argument keeps
+ * whatever spelling the caller used (`/var/...`, a symlinked checkout path).
+ * Code that relates the
  * phase directory to the root with `path.relative` would then see it outside
  * the project. Only the root prefix is re-spelled: the nearest ancestor of
  * the argument whose realpath is the root's realpath is replaced by
@@ -2679,7 +2680,9 @@ function cmdVerificationResolveFile(ctx: ProjectContext, phaseDirArg: string | u
     error('phase directory required for verification.resolve-file');
     return;
   }
-  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
+  // Not phaseDirUnderRoot: this verb relates nothing to the root, and the path
+  // it prints keeps the caller's spelling (#4187 parity with status).
+  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
   if (isPhaseDirNotFound(defaultFsImpl, phaseDir)) {
     output(
       {
