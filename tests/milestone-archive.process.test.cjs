@@ -329,6 +329,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     fs.writeFileSync(path.join(roots['r (x)'], '.planning', 'phases', '01-foundation', '01-OPEN-WORK.md'), '---\nstatus: open\n---\n');
     writeGateCap(home, { predicate: { kind: 'artifact-frontmatter-equals', artifact: 'OPEN-WORK.md', field: 'status', equals: 'closed' } });
     refusal(completeIn(roots['r (x)']));
+    // Control: only an evaluated predicate passes once the artifact reads closed (an unevaluable one refuses too, onError halt).
+    for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(roots['r (x)'], '.planning', 'phases', d, `${d.slice(0, 2)}-OPEN-WORK.md`), '---\nstatus: closed\n---\n');
+    const closed = completeIn(roots['r (x)']);
+    assert.equal(closed.success, true, closed.error);
   });
 
   test('G25 --archive-quick with a refusal leaves quick tasks and the planning tree untouched', () => {
