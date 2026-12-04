@@ -20,7 +20,7 @@ const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv, withHome } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS } = require('../gsd-core/bin/lib/milestone.cjs');
+const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -405,7 +405,18 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }, blocking] });
     const r = complete();
     refusal(r);
-    assert.equal(splitLines(r.error.trim()).length, 1, r.error);
+    parseJson(r.error.trim(), r.error);
+  });
+
+  test('G19f a refused close for a capability that failed to load prints exactly one --json-errors line', () => {
+    writeGateCap(home, { command: 'exit 3' });
+    const manifest = path.join(home, '.gsd', 'capabilities', 'open-work', 'capability.json');
+    const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
+    cap.engines = { gsd: '>=999.0.0' };
+    fs.writeFileSync(manifest, JSON.stringify(cap));
+    const r = complete();
+    assert.deepEqual(refusal(r).blocked.map((b) => b.reason), [SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED]);
+    parseJson(r.error.trim(), r.error);
   });
 
   // In-process through the injected clock (the first read sets the deadline, the later ones read `elapsed`): limit-1, limit and limit+1 of the aggregate budget.
