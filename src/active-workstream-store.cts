@@ -546,7 +546,11 @@ function initWorkstreamKey(session: string | undefined): string | null {
 /** How long an `init --ws` entry counts: longer than one execute-phase run, yet it expires within a day; every `init --ws` of the same name restarts it. */
 const INIT_WORKSTREAM_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
-/** How long a carry file stays after its newest entry (a future-dated one included, so a clock step back drops nothing). Until then an expired entry reads as "the workstream cannot be established" (the guard allows), not as "no carry". */
+/**
+ * How long a carry file stays after its newest entry (a future-dated one included, so a
+ * clock step back drops nothing). Until then an expired entry reads as "the workstream
+ * cannot be established" (the guard allows), not as "no carry".
+ */
 const INIT_WORKSTREAM_PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** A carry keeps the newest INIT_WORKSTREAM_MAX_ENTRIES entries. */
@@ -558,7 +562,12 @@ const INIT_WORKSTREAM_SWEEP_MAX = 64;
 /** The longest name a carry records: a workstream directory name (255 bytes; the charset is ASCII). */
 const INIT_WORKSTREAM_NAME_MAX_BYTES = 255;
 
-/** The read cap, above which a file is not a carry: every entry at its longest (name, space, the longest text of a Number, 25 bytes as in `-0.0000012345678901234567`, newline). The writer keeps at most INIT_WORKSTREAM_MAX_ENTRIES entries, each with a name that passes the name rule within INIT_WORKSTREAM_NAME_MAX_BYTES, so a file it writes stays within this cap. */
+/**
+ * The read cap, above which a file is not a carry: every entry at its longest (name, space,
+ * the longest text of a Number, 25 bytes as in `-0.0000012345678901234567`, newline). The
+ * writer keeps at most INIT_WORKSTREAM_MAX_ENTRIES entries, each with a name that passes the
+ * name rule within INIT_WORKSTREAM_NAME_MAX_BYTES, so a file it writes stays within this cap.
+ */
 const INIT_WORKSTREAM_MAX_BYTES = INIT_WORKSTREAM_MAX_ENTRIES * (INIT_WORKSTREAM_NAME_MAX_BYTES + 1 + 25 + 1);
 
 interface InitWorkstreamEntry { name: string; at: number }
@@ -603,7 +612,12 @@ function readCarry(file: string): InitWorkstreamEntry[] | null {
   return entries;
 }
 
-/** Removes this project's carry files with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort, one entry at a time). `init` calls it where the guard applies, so a session that never runs `init --ws` again still sweeps. */
+/**
+ * Removes this project's carry files with no readable entry newer than
+ * INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort,
+ * one entry at a time). `init` calls it where the guard applies, so a session that never
+ * runs `init --ws` again still sweeps.
+ */
 function pruneInitWorkstreams(root: string, now: number): void {
   try {
     const ctx = contextForRoot(root);
@@ -619,7 +633,13 @@ function pruneInitWorkstreams(root: string, now: number): void {
   } catch { /* pruning is cleanup only */ }
 }
 
-/** Records `name` for `session` at `now` beside the session's other entries (those older than INIT_WORKSTREAM_PRUNE_AGE_MS go; an expired one stays, so a lapse remains visible); sweeps this project's old carries first; false when nothing was recorded (no session id, an invalid name, one longer than INIT_WORKSTREAM_NAME_MAX_BYTES, or a carry lock that cannot be taken). */
+/**
+ * Records `name` for `session` at `now` beside the session's other entries (those older than
+ * INIT_WORKSTREAM_PRUNE_AGE_MS go; an expired one stays, so a lapse remains visible); sweeps
+ * this project's old carries first; false when nothing was recorded (no session id, an
+ * invalid name, one longer than INIT_WORKSTREAM_NAME_MAX_BYTES, or a carry lock that cannot
+ * be taken).
+ */
 function recordInitWorkstream(root: string, session: string | undefined, name: string, now: number): boolean {
   const ctx = contextForRoot(root);
   pruneInitWorkstreams(root, now); // before any early return: an init without a session id still sweeps
@@ -642,7 +662,13 @@ function recordInitWorkstream(root: string, session: string | undefined, name: s
   }
 }
 
-/** The workstream names `session` recorded, oldest first; null when nothing is at the carry path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or oversized file, no parseable entry, a future-dated entry, or any entry older than INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream cannot be established). */
+/**
+ * The workstream names `session` recorded, oldest first; null when nothing is at the carry
+ * path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or
+ * oversized file, no parseable entry, a future-dated entry, or any entry older than
+ * INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream
+ * cannot be established).
+ */
 function peekInitWorkstream(root: string, session: string | undefined, now: number): string[] | null {
   const ctx = contextForRoot(root);
   const key = initWorkstreamKey(session);

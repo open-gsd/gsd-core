@@ -105,7 +105,9 @@ function checkAgentModel(data, { clock } = {}) {
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
     const carried = store.peekInitWorkstream(root, session, now);
-    // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with no parseable entry): the run it stands for may still dispatch, so the workstream `init` used cannot be established, as with no session id.
+    // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with
+    // no parseable entry): the run it stands for may still dispatch, so the workstream `init`
+    // used cannot be established, as with no session id.
     if (carried && carried.length === 0) return ALLOW;
     const expected = [];
     for (const args of [...(carried || []).map((ws) => ['--ws', ws]), []]) {
@@ -119,7 +121,9 @@ function checkAgentModel(data, { clock } = {}) {
     // An omitted model is denied too: no stock agent pins a model in its frontmatter, so the subagent
     // would inherit the orchestrator's model, which is the drift #5328 reports.
     // tool_input.model is model-authored and the expected model comes from repo config: verdict() passes both through
-    // sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach additionalContext. (No product name here: this file installs to every runtime, and the full tree scan test of tests/install.test.cjs reads it.)
+    // sanitizeModelForMessage (model-id charset plus `[` `]`, capped) before they reach
+    // additionalContext. (No product name here: this file installs to every runtime, and the
+    // full tree scan test of tests/install.test.cjs reads it.)
     const passed = typeof toolInput.model === 'string' ? toolInput.model : '';
     if (passed && expected.some((m) => esc.modelFamily(m) === esc.modelFamily(passed))) return ALLOW;
     if (passed) {

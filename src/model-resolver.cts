@@ -1002,7 +1002,7 @@ function sanitizeProviderEscalation(raw: unknown): string[] {
  * `applicable` is the caller's policy decision (only a quota-exceeded
  * classification should consult this ladder). It is a parameter rather than a
  * class check here so this module takes no dependency on the failure
- * classifier (CONTEXT.md's Model Resolver Module entry lists its imports).
+ * classifier.
  *
  * Attempt 0 — and every non-applicable call — stays on the source model.
  * `exhausted` reports that the ladder is spent so the caller can fail loudly

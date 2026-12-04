@@ -520,7 +520,7 @@ describe('#2481 — ADR-443 mechanism callers, as they actually exist', () => {
     const step = quotaRecovery.slice(
       quotaRecovery.indexOf('- **`ESCALATED == "true"`**'), quotaRecovery.indexOf('- **`EXHAUSTED == "true"`**'),
     );
-    assert.match(step, /sleep "\$RETRY_AFTER"[\s\S]*`resolve-execution`[\s\S]*re-dispatch/);
+    assert.match(step, /sleep "\$RETRY_AFTER"[\s\S]{0,400}`resolve-execution`[\s\S]{0,400}re-dispatch/);
   });
 
   /**
