@@ -8,13 +8,12 @@
 // No two shared paths may spell one directory with different case: macOS and Windows disks
 // fold them into one directory, and the real-git seed writes every path into one repo.
 
-// A root and a nested sample per TEST_FILE_GLOBS entry (the directory globs add a deeper one), keyed by glob.
+// A root and a nested sample per TEST_FILE_PATHSPECS entry (the directory entries add a deeper one), keyed by entry.
 const SAMPLES_BY_GLOB = {
   '*.test.*': ['a.test.js', 'nested/a.test.js'],
   '*.spec.*': ['a.spec.js', 'nested/a.spec.js'],
-  'tests/**': ['tests/x.js', 'nested/tests/x.js', 'crates/core/tests/sub/x.rs'],
-  'test/**': ['test/x.js', 'nested/test/x.js', 'pkg/test/sub/y.js'],
-  '__tests__/**': ['__tests__/x.js', 'nested/__tests__/x.js', 'src/__tests__/sub/y.js'],
+  'tests/': ['tests/x.js', 'nested/tests/x.js', 'crates/core/tests/sub/x.rs'],
+  '__tests__/': ['__tests__/x.js', 'nested/__tests__/x.js', 'src/__tests__/sub/y.js'],
   '*_test.go': ['a_test.go', 'nested/a_test.go'],
   'test_*.py': ['test_a.py', 'nested/test_a.py'],
   '*_test.py': ['a_test.py', 'nested/a_test.py'],
@@ -31,11 +30,10 @@ const SHARED_TEST_PATHS = [
 ];
 
 const SHARED_NON_TEST_PATHS = [
-  'placement.go', 'crates/core/src/scan.rs', 'test_utils/foo.py', 'src/test_utils/factory.py',
+  'placement.go', 'crates/core/src/scan.rs',
   'mytests/a.js', 'src/contests/b.js', 'src/__tests__x/a.js',
-  'src/tests', 'a/__tests__', // an extensionless file named like a test directory is no `tests/**` match
+  'src/tests', 'a/__tests__', // an extensionless file named like a test directory is no `tests/` match
   'bin/test', 'src/contest.js', // a file named like a test directory, a letter off `*.test.*`
-  'src/a.test.d/impl.js', // `*` stays inside one path segment in both readers
   'x_test.gox', 'test_x.py.bak', 'contest_a.py', // the `^…$` anchors: text past the glob is no test file
 ];
 

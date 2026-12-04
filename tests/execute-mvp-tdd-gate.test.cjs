@@ -212,14 +212,14 @@ describe('#5766: the RED-commit pathspec and the router agree on letter case', (
 
   test('the gate pathspecs fold case with git\'s own magic on every entry', () => {
     for (const spec of workflowPathspecs()) {
-      assert.match(spec, /^:\(glob,icase\)/, `${spec} must be case-insensitive`);
+      assert.match(spec, /^:\(icase\)/, `${spec} must be case-insensitive`);
     }
   });
 });
 
 describe('#5106: test-file conventions are one definition', () => {
   const { isBehaviorAddingTaskContent } = require('../gsd-core/bin/lib/task-command-router.cjs');
-  const { TEST_FILE_GLOBS, TEST_FILE_PATHSPECS } = require('../gsd-core/bin/lib/tdd-test-files.cjs');
+  const { TEST_FILE_PATHSPECS, TEST_FILE_GIT_PATHSPECS, isTestFilePath } = require('../gsd-core/bin/lib/tdd-test-files.cjs');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
   const task = (...files) => `<task tdd="true"><behavior>It does the thing</behavior><files>\n${files.map(f => `- ${f}`).join('\n')}\n</files></task>`;
@@ -247,17 +247,20 @@ describe('#5106: test-file conventions are one definition', () => {
     const line = splitLines(src).find(l => l.includes('check evaluation-scope') && l.includes('--commits-only') && l.includes('--pathspec'));
     assert.ok(line, 'execute-phase.md has no RED-commit evaluation-scope line');
     const workflowSpecs = [...line.matchAll(/--pathspec "([^"]{1,80})"/g)].map(m => m[1]);
-    assert.deepEqual([...workflowSpecs].sort(), [...TEST_FILE_PATHSPECS].sort(),
-      'the workflow pathspec list and TEST_FILE_PATHSPECS must be the same set');
-    // Every glob has a root and a nested sample; the property and real-git rows read them.
-    assert.deepEqual(Object.keys(SAMPLES_BY_GLOB).sort(), [...TEST_FILE_GLOBS].sort(),
-      'one sample entry per TEST_FILE_GLOBS entry, keyed by glob');
-    for (const [glob, paths] of Object.entries(SAMPLES_BY_GLOB)) {
-      // `tests/x.js` is the root form of a directory glob
-      const rootSlashes = glob.endsWith('/**') ? 1 : 0;
-      const slashes = paths.map(p => p.split('/').length - 1);
-      assert.ok(slashes.includes(rootSlashes), `${glob} needs a root sample`);
-      assert.ok(slashes.some(n => n > rootSlashes), `${glob} needs a nested sample`);
+    assert.deepEqual([...workflowSpecs].sort(), [...TEST_FILE_GIT_PATHSPECS].sort(),
+      'the workflow pathspec list and TEST_FILE_GIT_PATHSPECS must be the same set');
+    const bare = workflowSpecs.map(s => s.replace(/^:\(icase\)/, ''));
+    assert.deepEqual(bare.filter(s => TEST_FILE_PATHSPECS.includes(s)).sort(), [...TEST_FILE_PATHSPECS].sort(),
+      'behind the :(icase) magic the workflow list holds every TEST_FILE_PATHSPECS entry');
+    // #5181: git anchors a spec that does not start with `*` at the root, so each has a nested twin.
+    assert.deepEqual(bare.filter(s => !TEST_FILE_PATHSPECS.includes(s)).sort(),
+      ['*/__tests__/*', '*/test_*.py', '*/tests/*'], 'the only other entries are the nested twins');
+    assert.deepEqual(Object.keys(SAMPLES_BY_GLOB).sort(), [...TEST_FILE_PATHSPECS].sort(), 'one sample entry per TEST_FILE_PATHSPECS entry');
+    // And every entry means the same thing to the router: a path built from the spec is a test file.
+    for (const spec of TEST_FILE_PATHSPECS) {
+      const sample = spec.endsWith('/') ? `${spec}x.js` : spec.replace(/\*/g, 'sample');
+      assert.equal(isTestFilePath(sample), true, `${spec} (as ${sample}) must be recognised as a test file`);
     }
+    assert.equal(isTestFilePath('placement.go'), false);
   });
 });

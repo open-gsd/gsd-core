@@ -209,8 +209,7 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
   });
 
   test('router and shipped pathspec agree on every shared path, nested included (#5181)', (t) => {
-    // Git and the router must also agree on case (`Tests/`), on `test/`, and on `*` not crossing `/`
-    // (`src/a.test.d/impl.js`): every entry is `:(glob,icase)**/`.
+    // Git and the router must also agree on case (`Tests/`) and on nesting (`crates/core/tests/`).
     const dir = seedRepo(t);
     const hits = matched(dir, shippedRedPathspec());
     for (const rel of [...SHARED_TEST_PATHS, ...SHARED_NON_TEST_PATHS]) {

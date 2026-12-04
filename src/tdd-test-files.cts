@@ -7,26 +7,18 @@
  * listing only `placement_test.go` was classified behavior-adding — the gate then asked for a RED
  * commit for the task that IS the RED commit.
  *
- * `TEST_FILE_GLOBS` is the list; `TEST_FILE_PATHSPECS` is its git spelling, which the workflow passes
- * to `evaluation-scope --pathspec`. `isTestFilePath` evaluates the same list for a task's `<files>`,
- * ignoring letter case (`Foo.TEST.js` is a test file); the pathspecs carry git's `icase` magic for
- * that reason, or the gate would miss a RED commit made only of such files (#5766).
- * A test pins the workflow's pathspec flags to the derived array, so the two cannot drift apart.
+ * `TEST_FILE_PATHSPECS` is the list in git-pathspec spelling; `isTestFilePath` evaluates it for a task's `<files>`,
+ * ignoring letter case (`Tests/foo.rs` and `Foo.TEST.js` are test files). `TEST_FILE_GIT_PATHSPECS` is what the
+ * workflow passes to `evaluation-scope --pathspec`: the same list behind git's `:(icase)` magic (a plain git pathspec
+ * is case-sensitive, #5766), plus a nested twin of each root-anchored entry (#5181).
+ * A test pins the workflow's pathspec flags to this array, so the two cannot drift apart again.
  */
 
-/**
- * The bare names of the shared list. Each is the `<name>` of a git pathspec spelled
- * `:(glob,icase)**\/<name>`: `**\/` matches at any depth (root included), `*` stays inside one
- * path segment, and `icase` matches case-insensitively, so git reads each entry the way
- * `isTestFilePath` does. A `/**` tail names a directory; any other entry is a file glob matched
- * against the basename.
- */
-export const TEST_FILE_GLOBS = [
-  '*.test.*', '*.spec.*', 'tests/**', 'test/**', '__tests__/**',
+/** Git-pathspec spelling. A trailing `/` is a directory, anything else a basename glob. */
+export const TEST_FILE_PATHSPECS = [
+  '*.test.*', '*.spec.*', 'tests/', '__tests__/',
   '*_test.go', 'test_*.py', '*_test.py', '*_test.exs', '*_spec.rb', '*_test.rb',
 ] as const;
-
-const DIRECTORY_TAIL = '/**';
 
 /**
  * A pathspec behind git's magic, spelled in one place: `:(icase)tests/`, or `:(icase,glob)**\/tests/**` when a caller
@@ -36,26 +28,31 @@ export function gitPathspec(spec: string, magic: readonly string[] = ['icase']):
   return `:(${magic.join(',')})${spec}`;
 }
 
-/** Git-pathspec spelling of {@link TEST_FILE_GLOBS}, as the workflow passes it. */
-export const TEST_FILE_PATHSPECS: readonly string[] =
-  TEST_FILE_GLOBS.map((glob) => gitPathspec(`**/${glob}`, ['glob', 'icase']));
+/**
+ * Git reads a spec that does not start with `*` as a prefix of the repo root, so `tests/`, `__tests__/` and `test_*.py`
+ * miss `crates/core/tests/x_test.rs` (#5181). Those entries get a nested twin: `*` crosses `/` in a plain pathspec,
+ * and a directory spec becomes `*\/tests/*` because a trailing `/` matches no file.
+ */
+const nestedTwin = (spec: string): string => `*/${spec.endsWith('/') ? `${spec}*` : spec}`;
 
-/** Directory names a `<files>` entry may sit under, from the directory globs above. */
-const TEST_DIRECTORY_NAMES: ReadonlySet<string> = new Set(
-  TEST_FILE_GLOBS.filter((glob) => glob.endsWith(DIRECTORY_TAIL)).map(
-    (glob) => glob.slice(0, -DIRECTORY_TAIL.length),
-  ),
-);
+/** The list as the gate hands it to git: case-insensitive, at the root and nested, matching what `isTestFilePath` decides. */
+export const TEST_FILE_GIT_PATHSPECS: readonly string[] = TEST_FILE_PATHSPECS.flatMap((spec) =>
+  (spec.startsWith('*') ? [spec] : [spec, nestedTwin(spec)]).map((s) => gitPathspec(s)));
+
+/** Directory names a `<files>` entry may sit under. `test/` is the singular spelling many projects use. */
+const TEST_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
+  ...TEST_FILE_PATHSPECS.filter((spec) => spec.endsWith('/')).map((spec) => spec.slice(0, -1)),
+  'test',
+]);
 
 function escapeRegex(text: string): string {
   return text.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** A basename glob where `*` is any run of non-separator characters. */
-const FILE_GLOBS: readonly RegExp[] = TEST_FILE_GLOBS
-  .filter((glob) => !glob.endsWith(DIRECTORY_TAIL))
-  .map((glob) => glob.split('*').map(escapeRegex).join('[^/]*'))
-  .map((source) => new RegExp(`^${source}$`, 'i'));
+const FILE_GLOBS: readonly RegExp[] = TEST_FILE_PATHSPECS
+  .filter((spec) => !spec.endsWith('/'))
+  .map((spec) => new RegExp(`^${spec.split('*').map(escapeRegex).join('[^/]*')}$`, 'i'));
 
 /** True when `file` (either separator) is a test file by the shared convention list. */
 export function isTestFilePath(file: string): boolean {

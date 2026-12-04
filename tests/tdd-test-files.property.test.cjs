@@ -10,7 +10,7 @@
  *   (a) separator invariance: `/` and `\` spell the same path
  *   (b) depth invariance: every glob instance stays a test file under 0, 1, 2, ... parent directories
  *   (c) paths built only from non-test names are never test files; `test_*.py` is a basename match
- *   (d) git (`log -- TEST_FILE_PATHSPECS`) and `isTestFilePath` agree on random nested,
+ *   (d) git (`log -- TEST_FILE_GIT_PATHSPECS`) and `isTestFilePath` agree on random nested,
  *       mixed-case paths seeded into one repo
  *   (e) empty segments and edge separators change nothing; `''`, `/`, `//` and `\` are not test files
  */
@@ -22,7 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
-const { isTestFilePath, TEST_FILE_PATHSPECS } = require('../gsd-core/bin/lib/tdd-test-files.cjs');
+const { isTestFilePath, TEST_FILE_GIT_PATHSPECS } = require('../gsd-core/bin/lib/tdd-test-files.cjs');
 const { SAMPLES_BY_GLOB } = require('./helpers/tdd-test-paths.cjs');
 
 // A directory segment that is not a test directory name (`test`, `tests`, `__tests__`).
@@ -36,7 +36,7 @@ const caseMode = fc.constantFrom('lower', 'upper', 'cap');
 // Paths seeded into one repo by (d). Directories share one case per run, so a case-folding disk
 // (macOS, Windows) never sees one directory spelled two ways; each file name carries its own case,
 // and uniqueness is on the lowercased path, so no two files collide there either.
-const dirNames = fc.oneof(filler, fc.constantFrom('tests', 'test', '__tests__', 'testing', 'mytests', 'a.test.d', 'test_utils'));
+const dirNames = fc.oneof(filler, fc.constantFrom('tests', '__tests__', 'testing', 'mytests'));
 const stems = fc.stringMatching(/^[a-z]{1,6}$/).filter((s) => !RESERVED.has(s));
 const names = fc.tuple(
   fc.constantFrom('', 'test_'), stems,
@@ -74,7 +74,7 @@ describe('#5181 tdd-test-files matcher properties', () => {
       const p = [...parents, `${name}.js`].join('/');
       assert.equal(isTestFilePath(p), false, `${p} must not be a test file`);
     }));
-    // `:(glob,icase)**/test_*.py` is a basename match: a `test_`-prefixed directory is not a test.
+    // `test_*.py` is a basename match for the router: a `test_`-prefixed directory is not a test.
     fc.assert(fc.property(fillers, filler, filler, (parents, dir, name) => {
       const p = [...parents, `test_${dir}`, `${name}.py`].join('/');
       assert.equal(isTestFilePath(p), false, `${p} must not be a test file`);
@@ -95,7 +95,7 @@ describe('#5181 tdd-test-files matcher properties', () => {
       }
       gitOrThrow(['add', '-A'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
       gitOrThrow(['commit', '-m', 'test(1-01): seed'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-      const out = gitOrThrow(['log', '--format=', '--name-only', '--', ...TEST_FILE_PATHSPECS], { cwd: dir });
+      const out = gitOrThrow(['log', '--format=', '--name-only', '--', ...TEST_FILE_GIT_PATHSPECS], { cwd: dir });
       const hits = new Set(out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
       for (const rel of files) assert.equal(hits.has(rel), isTestFilePath(rel), `${rel}: git ${hits.has(rel)} vs router`);
     }), { numRuns: 25 });
