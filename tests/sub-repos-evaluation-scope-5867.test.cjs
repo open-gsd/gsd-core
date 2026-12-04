@@ -16,6 +16,7 @@ const path = require('node:path');
 
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
   resolveEvaluationScope,
@@ -576,7 +577,7 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     const ws = makeWorkspace(['api', 'web']);
     commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
     const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
-    const tree = gitOrThrow(['rev-parse', `${inWeb}^{tree}`], { cwd: ws.repos.web.dir, env: { ...process.env, ...IDENTITY } }).trim();
+    const tree = gitOrThrow(['rev-parse', `${inWeb}^{tree}`], { cwd: ws.repos.web.dir, env: isolatedEnv({ home: ws.repos.web.dir, override: IDENTITY }) }).trim();
     assert.equal(peeledObject(ws.root, inWeb, 'commit'), inWeb);
     assert.equal(peeledObject(ws.root, inWeb, 'tree'), tree);
     assert.equal(peeledObject(ws.root, tree, 'commit'), null);
