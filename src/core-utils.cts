@@ -584,6 +584,9 @@ function planRowPattern(planId: string, opts: { anchored?: boolean; anyState?: b
 /** Files whose presence marks `.planning/<name>/` as a project directory (see `isStateJsonPublishPath`). */
 const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams']);
 
+// the layout owner's planning directory, relative to the project root (`.planning`)
+const PLANNING_DIR_REL = toPosixPath(planningWorkspace.planningDir('.', null, null));
+
 /**
  * The one list of shapes `publishStateContract` writes:
  * `.planning[/<project>][/workstreams/<ws>]/state.json`. Each entry carries the git pathspec
@@ -619,12 +622,12 @@ function isStateJsonPublishPath(cwd: string, rel: string): boolean {
   const scope = STATE_JSON_SCOPES.find((s) => s.matcher.test(posix));
   if (!scope) return false;
   if (!scope.project) return true;
-  const project = posix.split('/')[1];
+  const project = posix.split('/')[PLANNING_DIR_REL.split('/').length];
   // `.planning/workstreams/state.json` and `.planning/phases/state.json` sit in directories GSD itself owns: never a project
   // (their own `workstreams`/`phases` child would otherwise make them look like one)
   if (!scope.workstream && (project === 'workstreams' || project === 'phases')) return false;
   return PLANNING_PROJECT_MARKERS.some((x) =>
-    fs.existsSync(path.join(cwd, '.planning', project, x)));
+    fs.existsSync(path.join(cwd, PLANNING_DIR_REL, project, x)));
 }
 
 /**

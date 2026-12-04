@@ -2461,6 +2461,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
+  // A probe git cannot answer (non-zero exit, timeout) leaves empty stdout, so nothing is carried: the half-done migration stays
+  // staged and the next boundary finishes it (`untrackTrackedStateJson`), the same fail-safe as a failed `stagedCount` below.
   const migrationStaged = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],

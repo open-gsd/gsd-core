@@ -735,6 +735,14 @@ describe('state.json never dirties the tree (#5505)', () => {
     });
   }
 
+  // The carry's own `:(glob)` probe must not read a parent's GIT_LITERAL_PATHSPECS as plain names, or the migration stays staged beside the commit.
+  test('aParentsLiteralPathspecsSettingStillCarriesTheMigrationIntoAScopedCommit', (t) => {
+    const { tmpDir, rel } = boundary(t, { preTracked: true });
+    setEnvForTest(t, { GIT_LITERAL_PATHSPECS: '1' });
+    finalScopedCommit(tmpDir, rel);
+    assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
+  });
+
   // A `.planning/<dir>/` that is no project matches the migration's pathspecs too: a staged state.json removal or rule-file edit there is the user's.
   test('aStagedStateJsonRemovalUnderANonProjectPlanningDirIsNotCarriedIntoAScopedCommit', (t) => {
     const { tmpDir, rel } = boundary(t, { preTracked: true });
@@ -1618,12 +1626,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
 
     test('aParentsLiteralPathspecsSettingDoesNotHideTheTrackedCopy', (t) => {
       const tmpDir = trackedProject(t);
-      const before = process.env.GIT_LITERAL_PATHSPECS;
-      process.env.GIT_LITERAL_PATHSPECS = '1';
-      t.after(() => {
-        if (before === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
-        else process.env.GIT_LITERAL_PATHSPECS = before;
-      });
+      setEnvForTest(t, { GIT_LITERAL_PATHSPECS: '1' });
       assert.deepStrictEqual(buildStateJsonTracked(stubProjectContext(tmpDir)).value, ['.planning/state.json']);
     });
 
