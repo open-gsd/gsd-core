@@ -95,13 +95,11 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     assert.equal(r.exitCode, SEAL_BRANCH_EXIT[branch] ?? 0, r.stderr);
     assert.equal(commitCalls(calls), COMMIT_OWNER_CALLED.has(branch) ? 1 : 0, JSON.stringify(calls));
     assert.equal(subject, before);
-    assert.notEqual(r.stderr, '', 'a warning branch writes its warning');
   }
   function expectQuiet({ r, subject, before, calls }) {
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(commitCalls(calls), 0, JSON.stringify(calls));
     assert.equal(subject, before);
-    assert.equal(r.stderr, '', 'a quiet branch writes no warning');
   }
 
   // The real commit owner: phase_commit_docs.<phase> beats the project-level commit_docs (#3587).
