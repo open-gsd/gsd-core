@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup, createTempProject } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── #2573: state_head commit provenance on the write seam ───────────────────
 
@@ -40,7 +41,7 @@ describe('syncStateFrontmatter — state_head commit provenance (#2573)', () => 
     const dir = track(mkGit('gsd-2573-'));
     const head = runGit(['rev-parse', 'HEAD'], { cwd: dir }).stdout.trim();
 
-    const synced = syncStateFrontmatter(MINIMAL_STATE, dir);
+    const synced = syncStateFrontmatter(MINIMAL_STATE, stubProjectContext(dir));
     const fm = extractFrontmatter(synced);
 
     assert.strictEqual(fm.state_head, head,
@@ -53,7 +54,7 @@ describe('syncStateFrontmatter — state_head commit provenance (#2573)', () => 
     const dir = track(createTempProject('gsd-2573-nogit-'));
 
     let synced;
-    assert.doesNotThrow(() => { synced = syncStateFrontmatter(MINIMAL_STATE, dir); },
+    assert.doesNotThrow(() => { synced = syncStateFrontmatter(MINIMAL_STATE, stubProjectContext(dir)); },
       'a non-git project must not throw');
     const fm = extractFrontmatter(synced);
 
@@ -86,7 +87,7 @@ describe('syncStateFrontmatter — state_head commit provenance (#2573)', () => 
     const dir = track(createTempProject('gsd-2573-stale-stamp-'));
 
     let synced;
-    assert.doesNotThrow(() => { synced = syncStateFrontmatter(STAMPED_STATE, dir); },
+    assert.doesNotThrow(() => { synced = syncStateFrontmatter(STAMPED_STATE, stubProjectContext(dir)); },
       'a non-git project must not throw even with a pre-existing stamp');
     const fm = extractFrontmatter(synced);
 
@@ -100,12 +101,12 @@ describe('syncStateFrontmatter — state_head commit provenance (#2573)', () => 
     // commit", never "STATE's content is accurate". Pinning it here so nobody
     // later builds a gate on the derived commit distance.
     const dir = track(mkGit('gsd-2573-restamp-'));
-    const first = extractFrontmatter(syncStateFrontmatter(MINIMAL_STATE, dir)).state_head;
+    const first = extractFrontmatter(syncStateFrontmatter(MINIMAL_STATE, stubProjectContext(dir))).state_head;
 
     fs.writeFileSync(path.join(dir, 'unrelated.txt'), 'change\n');
     runGit(['add', '-A'], { cwd: dir });
     runGit(['commit', '-m', 'unrelated'], { cwd: dir });
-    const second = extractFrontmatter(syncStateFrontmatter(MINIMAL_STATE, dir)).state_head;
+    const second = extractFrontmatter(syncStateFrontmatter(MINIMAL_STATE, stubProjectContext(dir))).state_head;
 
     const head = runGit(['rev-parse', 'HEAD'], { cwd: dir }).stdout.trim();
     assert.notStrictEqual(second, first, 'a new commit must produce a new state_head');
@@ -134,7 +135,7 @@ describe('syncStateFrontmatter — state_head commit provenance (#2573)', () => 
     ].join('\n');
 
     const dir = track(createTempProject('gsd-2622-b1-'));
-    const fm = extractFrontmatter(syncStateFrontmatter(STATE_WITH_ACTIVITY, dir));
+    const fm = extractFrontmatter(syncStateFrontmatter(STATE_WITH_ACTIVITY, stubProjectContext(dir)));
 
     assert.strictEqual(fm.last_activity, '2026-01-15',
       'a body-absent last_activity must carry forward, not be dropped by the state_head narrowing');
@@ -182,7 +183,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
   test('(a) total function — never throws for arbitrary input', () => {
     fc.assert(
       fc.property(fc.anything(), (value) => {
-        readStateHeadFreshness(repo, value);
+        readStateHeadFreshness(stubProjectContext(repo), value);
         return true;
       }),
     );
@@ -191,7 +192,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
   test('(b) fence — non-hex input never yields a stamp', () => {
     fc.assert(
       fc.property(fc.string(), (s) => {
-        const r = readStateHeadFreshness(repo, s);
+        const r = readStateHeadFreshness(stubProjectContext(repo), s);
         if (HEX_RE.test(s.trim())) return true; // valid shape: out of scope here
         return r.state_head === null && r.commits_behind === null && r.commit_stale === null;
       }),
@@ -201,7 +202,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
   test('(c) tri-state integrity — unknown never reads as known-fresh', () => {
     fc.assert(
       fc.property(fc.string(), (s) => {
-        const r = readStateHeadFreshness(repo, s);
+        const r = readStateHeadFreshness(stubProjectContext(repo), s);
         const validTri = r.commit_stale === null || r.commit_stale === true || r.commit_stale === false;
         const unknownIsNull = r.commits_behind === null ? r.commit_stale === null : true;
         const agreement = typeof r.commits_behind === 'number'
@@ -218,7 +219,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
         fc.constantFrom('--all', '-n', '--not', '--output=/tmp/pwn', '--help', '-- --all'),
         fc.string(),
         (flag, tail) => {
-          const r = readStateHeadFreshness(repo, `${flag}${tail}`);
+          const r = readStateHeadFreshness(stubProjectContext(repo), `${flag}${tail}`);
           return r.state_head === null && r.commits_behind === null && r.commit_stale === null;
         },
       ),
@@ -244,14 +245,14 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
     const tip = g(['rev-parse', 'HEAD']).trim();
     g(['reset', '--hard', '-q', base]);
 
-    const r = readStateHeadFreshness(d, tip);
+    const r = readStateHeadFreshness(stubProjectContext(d), tip);
     assert.strictEqual(r.commits_behind, null, 'a non-ancestor stamp has no meaningful distance');
     assert.strictEqual(r.commit_stale, null, 'unknown must NOT report as false ("known fresh")');
   });
 
   test('(e) a real HEAD sha always resolves to zero commits behind', () => {
     const head = runGit(['rev-parse', 'HEAD'], { cwd: repo }).stdout.trim();
-    const r = readStateHeadFreshness(repo, head);
+    const r = readStateHeadFreshness(stubProjectContext(repo), head);
     assert.strictEqual(r.commits_behind, 0);
     assert.strictEqual(r.commit_stale, false);
     assert.strictEqual(r.state_head, head.slice(0, 7));
@@ -281,7 +282,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
     const project = path.join(outer, 'nested-project');
     fs.mkdirSync(path.join(project, '.planning'), { recursive: true });
 
-    const r = readStateHeadFreshness(project, outerHead);
+    const r = readStateHeadFreshness(stubProjectContext(project), outerHead);
     assert.strictEqual(r.commit_stale, null,
       'a stamp resolved against an ancestor repo is UNKNOWN — it must not report false ("known fresh")');
     assert.strictEqual(r.commits_behind, null,
@@ -326,7 +327,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
     fs.writeFileSync(path.join(child, 'app.js'), 'let a = 1;\n');
     gc(['add', '-A']); gc(['commit', '-q', '-m', 'child']);
 
-    const r = readStateHeadFreshness(outer, outerHead);
+    const r = readStateHeadFreshness(stubProjectContext(outer), outerHead);
     assert.strictEqual(r.commit_stale, null,
       'a sub_repos workspace cannot substantiate a freshness claim from the outer ' +
       'HEAD — it must report unknown, never false ("known fresh")');
@@ -353,7 +354,7 @@ const HEX_RE = /^[0-9a-f]{4,40}$/i;
     g(['add', '-A']); g(['commit', '-q', '-m', 'base']);
     const head = g(['rev-parse', 'HEAD']).trim();
 
-    const r = readStateHeadFreshness(dir, head);
+    const r = readStateHeadFreshness(stubProjectContext(dir), head);
     assert.strictEqual(r.commit_stale, false,
       'an empty sub_repos list is a normal single-repo project — it must resolve');
     assert.strictEqual(r.commits_behind, 0);

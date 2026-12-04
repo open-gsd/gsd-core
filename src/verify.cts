@@ -2543,7 +2543,7 @@ function cmdValidateHealth(
       try {
         const stateContent = fs.readFileSync(statePath, 'utf-8');
         const fm = extractFrontmatter(stateContent) as Record<string, unknown>;
-        const freshness = readStateHeadFreshness(cwd, fm['state_head']);
+        const freshness = readStateHeadFreshness(ctx, fm['state_head']);
         if (
           freshness.commits_behind !== null &&
           freshness.commits_behind >= STATE_HEAD_ADVISORY_COMMITS

@@ -40,6 +40,11 @@ function statePathOf(dir) {
   return path.join(dir, '.planning', 'STATE.md');
 }
 
+/** Remove one file if it exists (the lock file a test planted or a claim left behind). */
+function removeFile(file) {
+  if (fs.existsSync(file)) fs.unlinkSync(file);
+}
+
 /**
  * One row per exported function that took a string root. `root` is the value under test, `dir` a real
  * project. `optional` rows accept `undefined` (an absent root); `safe` rows run end to end on an empty
@@ -150,27 +155,64 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
   });
 
   describe('parity: no exported function of these modules takes a root-named parameter', () => {
-    const ROOT_PARAMS = new Set(['cwd', 'projectDir', 'baseDir', 'projectRoot', 'rootDir']);
+    const ROOT_PARAMS = new Set(['cwd', 'projectDir', 'baseDir', 'projectRoot', 'rootDir', 'root', 'repoRoot', 'startDir']);
 
+    /** The parameter names of a compiled function, method shorthand or arrow; null when the text is not one of those. */
     function parameterNames(fn) {
-      const match = /^(?:async\s+)?function\s*[\w$]*\s*\(([^)]*)\)/.exec(Function.prototype.toString.call(fn));
-      if (match === null) return null;
-      return match[1]
-        .split(',')
-        .map((part) => part.replace(/=.*$/, '').replace(/^\s*\.\.\./, '').trim())
-        .filter((part) => part.length > 0);
+      const source = Function.prototype.toString.call(fn).replace(/^\s*async\s+/, '');
+      let rest = source.replace(/^function\s*\*?\s*[\w$]*\s*/, '');
+      if (rest.startsWith('class')) return null;
+      if (!rest.startsWith('(')) {
+        const arrow = /^([\w$]+)\s*=>/.exec(rest);
+        if (arrow) return [arrow[1]];
+        const method = /^[\w$]+\s*(?=\()/.exec(rest);
+        if (!method) return null;
+        rest = rest.slice(method[0].length);
+      }
+      let depth = 0;
+      let end = -1;
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '(') depth++;
+        else if (rest[i] === ')') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end < 0) return null;
+      const parts = [];
+      let nesting = 0;
+      let current = '';
+      for (const ch of rest.slice(1, end)) {
+        if ('([{'.includes(ch)) nesting++;
+        if (')]}'.includes(ch)) nesting--;
+        if (ch === ',' && nesting === 0) {
+          parts.push(current);
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      parts.push(current);
+      return parts.map((p) => p.replace(/=[\s\S]*$/, '').replace(/^\s*\.\.\./, '').trim()).filter((p) => p.length > 0);
     }
 
     for (const [moduleName, exported] of Object.entries(MODULES)) {
       test(`${moduleName}: every exported function names its root ctx, never cwd`, () => {
         const offenders = [];
+        const unparseable = [];
         for (const [name, value] of Object.entries(exported)) {
           if (typeof value !== 'function') continue;
           const params = parameterNames(value);
-          if (params === null) continue;
-          const roots = params.filter((p) => ROOT_PARAMS.has(p));
-          if (roots.length > 0) offenders.push(`${name}(${params.join(', ')})`);
+          if (params === null) {
+            unparseable.push(name);
+            continue;
+          }
+          if (params.some((p) => ROOT_PARAMS.has(p))) offenders.push(`${name}(${params.join(', ')})`);
         }
+        assert.deepEqual(unparseable, [], 'the parity scan must be able to read every exported function');
         assert.deepEqual(offenders, [], 'these exports still take a hand-resolved string root');
       });
     }
@@ -182,6 +224,47 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
         if (params === null || params[c.rootIndex] !== 'ctx') wrong.push(`${c.name}: ${params && params[c.rootIndex]}`);
       }
       assert.deepEqual(wrong, []);
+    });
+  });
+
+  describe('a context-driven write persists through the state seams', () => {
+    let project;
+    let projectCtx;
+
+    before(() => {
+      project = createTempProject('gsd-6933-write-');
+      projectCtx = resolveProjectContext(project);
+      fs.writeFileSync(
+        statePathOf(project),
+        '# Project State\n\n## Current Position\n\nPhase: 1 of 1 (Foundation)\nStatus: In progress\n\n## Session\n\nStopped at: nothing\n',
+      );
+    });
+
+    after(() => {
+      cleanup(project);
+    });
+
+    test('readModifyWriteStateMd writes the transform and the frontmatter, and a no-op transform writes nothing', () => {
+      const wrote = state.readModifyWriteStateMd(
+        statePathOf(project),
+        (content) => content.replace('Stopped at: nothing', 'Stopped at: six-nine'),
+        projectCtx,
+      );
+      assert.equal(wrote, true);
+      const written = fs.readFileSync(statePathOf(project), 'utf8');
+      assert.ok(written.includes('Stopped at: six-nine'), 'the transform reached STATE.md');
+      assert.ok(written.startsWith('---'), 'the write seam derived the frontmatter from the context root');
+      assert.equal(state.readModifyWriteStateMd(statePathOf(project), (content) => content, projectCtx), false);
+    });
+
+    test('publishStateContract writes state.json at the contract version', () => {
+      assert.deepEqual(contract.publishStateContract(projectCtx, { now: () => 0 }), {
+        published: true,
+        reason: contract.PUBLISH_REASON.PUBLISHED,
+      });
+      const published = JSON.parse(fs.readFileSync(path.join(project, '.planning', 'state.json'), 'utf8'));
+      assert.equal(published.contract, contract.STATE_CONTRACT_VERSION);
+      assert.equal(published.flavor, contract.STATE_CONTRACT_FLAVOR);
     });
   });
 
@@ -255,7 +338,7 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
         assert.equal(result.current_commit, null);
         assert.equal(result.commit_stale, null);
       } finally {
-        if (before === null) fs.rmSync(configPath, { force: true });
+        if (before === null) removeFile(configPath);
         else fs.writeFileSync(configPath, before);
       }
     });
@@ -300,7 +383,7 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
         assert.equal(conflict.locked_session, 'another-session');
         assert.equal(conflict.phase, 'B');
       } finally {
-        fs.rmSync(lockPathOf(), { force: true });
+        removeFile(lockPathOf());
       }
     });
 
@@ -312,7 +395,7 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
         assert.equal(lock.checkMilestoneConflictForPhase(projectCtx, 'B', T + ttl), null);
         assert.equal(lock.checkMilestoneConflictForPhase(projectCtx, 'B', T + ttl + 1), null);
       } finally {
-        fs.rmSync(lockPathOf(), { force: true });
+        removeFile(lockPathOf());
       }
     });
 
@@ -328,7 +411,7 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
             assert.equal(lock.claimMilestonePhase(projectCtx, claimed, T), null);
             assert.equal(lock.releaseMilestonePhase(projectCtx, released), normalize(claimed) === normalize(released));
           } finally {
-            fs.rmSync(lockPathOf(), { force: true });
+            removeFile(lockPathOf());
           }
         }),
         { numRuns: 40, seed: 6933 },
@@ -383,7 +466,7 @@ describe('#6933 the state, phase, milestone-lock and state-contract exports take
         });
         assert.equal(fs.existsSync(path.join(bare, '.planning')), false);
       } finally {
-        fs.rmSync(bare, { recursive: true, force: true });
+        cleanup(bare);
       }
     });
 

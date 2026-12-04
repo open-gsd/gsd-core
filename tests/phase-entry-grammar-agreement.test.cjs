@@ -508,7 +508,7 @@ describe('the remaining bullet readers accept every form the grammar accepts (#5
     for (const template of forms) {
       const entry = (id) => template.replace('{ID}', id);
       writeProject(dir, ['# Roadmap', '', '## Phases', '', entry('1'), entry('2').replace('[ ]', '[x]'), ''].join('\n'), { state: '---\nmilestone: v1.0\n---\n# State\n' });
-      const phases = buildStateContract(dir).phases.map((p) => p.number);
+      const phases = buildStateContract(stubProjectContext(dir)).phases.map((p) => p.number);
       assert.deepEqual(phases, ['1', '2'], `phases for ${JSON.stringify(entry('1'))}`);
     }
   });

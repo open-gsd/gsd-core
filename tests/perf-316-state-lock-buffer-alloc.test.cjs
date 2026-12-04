@@ -155,9 +155,19 @@ try {
   const priorContent = fs.existsSync(workerData.statePath)
     ? fs.readFileSync(workerData.statePath, 'utf8')
     : '';
+  // #6933: writeStateMd takes the ProjectContext; the worker builds the resolved shape for its temp project.
+  const projectContext = {
+    projectRoot: workerData.tmpDir,
+    planningRoot: workerData.tmpDir + '/.planning',
+    worktreeRoot: workerData.tmpDir,
+    repoRoot: workerData.tmpDir,
+    gitCommonDir: null,
+    isLinkedWorktree: false,
+    provenance: { source: 'test-stub', layout: 'standard', reason: 'stub', degraded: false, warnings: [] },
+  };
   writeStateMd(workerData.statePath, workerData.content, rebuildStateTransaction({
     snapshot: extractFrontmatter(priorContent, workerData.statePath),
-  }), workerData.tmpDir);
+  }), projectContext);
 } catch (e) {
   callErr = (e && e.message) ? e.message : String(e);
 }
