@@ -45,8 +45,10 @@ child. Quote their shell expansion so each value is passed as literal data:
 For example, `node checks/pre-ship.js "$GSD_GATE_PHASE_DIR"` passes the directory
 as one argument even if its name contains spaces, quotes, backticks or `$(...)`.
 GSD never rewrites the command text. Missing phase values are empty strings and
-override any inherited variables with these names. Other variables (`${HOME}`,
-`$VAR`, etc.) remain available through the inherited environment.
+override any inherited variables with these names. A gate command that holds a
+phase variable may not hold another variable (`${HOME}`, `$VAR`): the check
+refuses the text (see "Allowed positions" in the reference). Read such a variable
+inside a script that the command runs.
 
 Existing manifests using `${PHASE_NUMBER}`, `${PHASE_DIR}` or `${PHASE_REQ_IDS}`
 or bare `$PHASE_*` expansions must migrate. Parameter expansions such as
@@ -73,7 +75,7 @@ config key with `when`:
       "check": {
         "predicate": {
           "kind": "command-exit-zero",
-          "command": "node \"${GSD_CAP_DIR}/checks/pre-ship.js\" \"$GSD_GATE_PHASE_DIR\"",
+          "command": "sh checks/pre-ship.sh \"$GSD_GATE_PHASE_DIR\"",
           "timeout": 30
         }
       },
@@ -143,7 +145,7 @@ gsd_run loop render-hooks ship:pre --raw
 A blocking `ship:pre` predicate gate (except `security` and `broken-windows`,
 which `ship.md` enforces itself) also guards the milestone close:
 `milestone complete --confirm` re-checks it once per milestone phase when the phases are readable (with
-`${GSD_PHASE_NUMBER}`/`${GSD_PHASE_DIR}` set to that phase) and refuses while it
+`$GSD_GATE_PHASE_NUMBER`/`$GSD_GATE_PHASE_DIR` set to that phase) and refuses while it
 blocks; when they cannot be read, only an `onError: halt` gate refuses (one
 block) and the others warn. `--force` does not bypass it, and `--dry-run` runs it
 too: `would_refuse` lists every gate the close would refuse on, and
