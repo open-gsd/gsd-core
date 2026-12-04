@@ -251,13 +251,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'a sealed scoped squash followed by fix(01-01): typo still passes', setup: (d, b) => { sealThenSquash(d, b, 'feat(01-01): phase one'); commit(d, 'typo.txt', 'fix(01-01): typo'); }, expect: PASS },
     { name: 'a sealed plan squashed with a test(01-01): squash title still passes', setup: (d, b) => sealThenSquash(d, b, 'test(01-01): phase one'), expect: PASS },
     { name: 'a sealed plan squashed with a later test(01-01): commit still passes', setup: (d, b) => { sealThenSquash(d, b, 'feat(01-01): phase one'); commit(d, 'after.txt', 'test(01-01): add case'); }, expect: PASS },
+    { name: 'a plan with a test(01-01): commit after its feat(01-01): commit seals the ordered pair, so the squash still passes', subjects: [...RG, 'test(01-01): add case'], setup: (d, b) => sealThenSquash(d, b, 'feat(01-01): phase one'), expect: PASS },
     // The squash is told by the seal's RED no longer being reachable: a reachable one, or none sealed, credits nothing.
     { name: 'a seal whose RED is still reachable credits nothing: live commits that lack GREEN fail', subjects: ['test(01-01): red'], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(git(d, 'rev-parse', 'HEAD'), sha('b'))), expect: { status: 'FAIL', missing: ['GREEN'] } },
     { name: 'a plan without a live RED whose seal names reachable commits credits nothing', subjects: ['chore: x'], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(git(d, 'rev-parse', 'HEAD'), git(d, 'rev-parse', 'HEAD~1'))), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
     { name: 'a scoped squash title without a seal fails (live plan commit, nothing sealed)', opts: { refs: true }, setup: (d, b) => squash(d, b, 'feat(01-01): squashed'), expect: { status: 'FAIL', missing: ['RED'] } },
     // No seal, task commits gone: not evaluable, never a failure.
     { name: 'no record and no reachable commits but a SUMMARY is not evaluable, not a failure', opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { ...SQUASHED, outcome: 'advisory' } },
-    // A hash git does not know cannot be told from a forged one, so it is no squash evidence: the plan fails (D-r113, the maintainer's Major 2).
+    // A hash git does not know cannot be told from a forged one, so it is no squash evidence: the plan fails.
     { name: 'fabricated SUMMARY ids (no such object) fail: a hash git never saw is no squash evidence', subjects: ['chore: x'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL' } },
     // The SUMMARY id grammar (extractTaskCommitRefs): 7 to 40 lowercase hex in backticks, CRLF lines allowed.
     { name: 'a 7-char SUMMARY id of a squashed-away commit is not evaluable', opts: { refs: true }, setup: (d, b) => squashWithSummary(abbreviated(d, b))(d, b), expect: SQUASHED },
@@ -498,7 +499,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     ['unknown flag', ['1', '--bogus'], { code: 'usage' }],
     ['malformed assignment', ['1', '--record=1'], { code: 'usage' }],
     ['double-equals assignment', ['1', '--record==1'], { code: 'usage' }],
-    ['empty phase', [''], { code: 'sdk_missing_arg' }],
+    ['(control) empty phase, refused on origin/next too', [''], { code: 'sdk_missing_arg' }],
     ['whitespace phase', ['  '], { outcome: 'skip' }],
     ['shell metacharacters', ['1;$(touch pwned)'], { outcome: 'pass' }],
   ];
