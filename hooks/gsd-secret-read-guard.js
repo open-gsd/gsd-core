@@ -5902,7 +5902,7 @@ function compoundRanges(tokens, maxSeg, heads) {
 // command that defines a function or re-reads text, whose bodies run with every call's stdin (`f() { xargs cat; };
 // printf .env | f`), every segment gets all of those stdins together instead, the first unseen one winning.
 function groupStdins(ctx, tokens, heads, rereads, rereadText) {
-  const { bySeg, maxSeg } = ctx;
+  const { maxSeg } = ctx;
   const reach = new Map();
   let next = null; // built at the first stdin spread
   const unreached = (k) => {
