@@ -2058,7 +2058,7 @@ const KNOWN_HOST_BEHAVIORS = new Set([
  * - `skipCompactAgents` (#6973): superseded by `excludeSuffixes: [".compact.md"]`
  *   on the runtime's `artifactLayout` agents entries, which claude and pi
  *   declare. `agentExcludeSuffixes` (`src/runtime-artifact-layout.cts`) still
- *   reads the flag for one release; removal is tracked by #FOLLOWUP.
+ *   reads the flag for one release; removal is tracked by #6997.
  */
 const DEPRECATED_HOST_BEHAVIORS = new Set([
   'skipCompactAgents',
