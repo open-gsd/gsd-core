@@ -5,10 +5,10 @@
  * the CLI cases are in tests/milestone-archive.process.test.cjs.
  */
 
-const { describe, test, before, beforeEach, after } = require('node:test');
+const { describe, test, before, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { writeGateCap, buildGateProject, restoreGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
+const { writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { withHome } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -28,11 +28,12 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   // Fault injection through the `deps` parameter (CONTRIBUTING.md): the stub is the bounded shell seam.
   const stubDeps = (runBoundedShell) => ({ ...buildPredicateDeps(), runBoundedShell });
 
-  before(() => {
-    project = buildGateProject();
+  before(() => { project = buildGateProject(); });
+  beforeEach(() => {
+    restoreGateProject(project);
     ({ tmpDir, home } = project);
   });
-  beforeEach(() => restoreGateProject(project));
+  afterEach(() => releaseGateProject(project));
   after(() => disposeGateProject(project));
 
   // Through the injected clock (the first read sets the deadline, the later ones read `elapsed`): limit-1, limit and limit+1 of the aggregate budget.

@@ -6,13 +6,13 @@
  * spawns the CLI, so they live apart from the in-process suites tests/milestone-archive.test.cjs and tests/ship-gate-in-process.test.cjs.
  */
 
-const { describe, test, before, beforeEach, after } = require('node:test');
+const { describe, test, before, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup, runGsdTools, TOOLS_PATH } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
+const { GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { openWorkYamlFields } = require('../scripts/static-checks/text-contracts/lib/audit-milestone-open-work-step.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
@@ -51,6 +51,7 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
 
   before(() => { project = buildGateProject(); });
   beforeEach(() => restoreGateProject(project));
+  afterEach(() => releaseGateProject(project));
   after(() => disposeGateProject(project));
 
   test('a skip gate that cannot be evaluated warns once per phase', () => {
@@ -139,8 +140,9 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   let rootsDir;
   let outside;
   const roots = {};
-  before(() => {
-    project = buildGateProject();
+  before(() => { project = buildGateProject(); });
+  beforeEach(() => {
+    restoreGateProject(project);
     ({ tmpDir, home } = project);
     rootsDir = createTempDir('gsd-5482-root-');
     outside = createTempDir('gsd-5482-outside-');
@@ -149,12 +151,12 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
       fs.cpSync(project.template, roots[name], { recursive: true });
     }
   });
-  beforeEach(() => restoreGateProject(project));
-  after(() => {
-    disposeGateProject(project);
+  afterEach(() => {
+    releaseGateProject(project);
     cleanup(rootsDir);
     cleanup(outside);
   });
+  after(() => disposeGateProject(project));
 
   test('G1 blocking predicate exit 3 refuses with typed reason and mutates nothing', () => {
     writeGateCap(home, { command: 'if test "${GSD_GATE_PHASE_NUMBER}" = 01; then echo 2 open items >&2; exit 3; fi' });
