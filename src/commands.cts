@@ -2488,10 +2488,13 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // a failed probe counts as "paths outside" (NaN never equals).
   const stagedCount = (relative: '--relative' | ''): number => {
     const r = execGit(['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '-z', '--no-renames', ...(relative ? [relative] : [])], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
-    return r.exitCode === 0 ? r.stdout.split('\0').filter(Boolean).length : Number.NaN;
+    if (r.exitCode === 0) return r.stdout.split('\0').filter(Boolean).length;
+    process.stderr.write(`warning: could not count the staged paths (${(r.stderr || 'git timed out').trim()}); the staged state.json migration stays staged for the next boundary.\n`);
+    return Number.NaN;
   };
   const nothingOutsideCwd = migrationStaged.length === 0 || stagedCount('') === stagedCount('--relative');
-  const carried = nothingOutsideCwd && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
+  // a call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's
+  const carried = stagedPaths.length > 0 && nothingOutsideCwd && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
   stagedPaths.push(...carried.filter((p) => !stagedPaths.includes(p)));
 
   // #4208: caller-declared removals -- see stageDeclaredRemovals.

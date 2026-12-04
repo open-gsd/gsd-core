@@ -54,7 +54,7 @@ const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
-const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
+const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -1624,16 +1624,33 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       });
     }
 
-    // A probe git cannot answer carries nothing: the migration stays staged beside the scoped commit, not half-committed.
-    test('aMigrationListingThatFailsIsNotCarriedIntoAScopedCommit', (t) => {
+    // The two probes of the carry (the migration listing and the whole-index count) fail alike: nothing is carried and the discarded input is reported.
+    for (const [label, failing] of [
+      ['migrationListing', (args) => args.includes('--name-status')],
+      ['stagedCount', (args) => args.includes('--name-only') && args.includes('diff.relative=false')],
+    ]) {
+      test(`aCarryProbeThatFailsIsNotCarriedIntoAScopedCommit:${label}`, (t) => {
+        const tmpDir = trackedProject(t);
+        fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
+        git(tmpDir, 'add', '--', '.planning/STATE.md');
+        git(tmpDir, 'commit', '-q', '-m', 'state');
+        publishStateContract(stubProjectContext(tmpDir));
+        fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
+        interceptGit(t, (args) => (failing(args) ? failedGit('fatal: bad object') : undefined));
+        const c = runGsdToolsCaptured(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
+        assert.strictEqual(c.exitCode, 0, c.stderr);
+        assert.deepStrictEqual(committedPaths(tmpDir), ['.planning/STATE.md']);
+        assert.ok(stagedPaths(tmpDir).includes('.planning/state.json'), 'the removal stays staged');
+        assert.notStrictEqual(c.stderr, '', 'the discarded input is reported, not dropped silently');
+      });
+    }
+
+    // Every named file skipped: the call has nothing of its own to commit, so the staged migration is no commit of it.
+    test('aCallWhoseNamedFilesAreAllSkippedDoesNotCommitTheStagedMigration', (t) => {
       const tmpDir = trackedProject(t);
-      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
-      git(tmpDir, 'add', '--', '.planning/STATE.md');
-      git(tmpDir, 'commit', '-q', '-m', 'state');
       publishStateContract(stubProjectContext(tmpDir));
-      fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
-      interceptGit(t, (args) => (args.includes('--name-status') ? failedGit('fatal: bad object') : undefined));
-      assert.deepStrictEqual(commitStateMd(tmpDir), ['.planning/STATE.md']);
+      const out = JSON.parse(runGsdToolsCaptured(['commit', 'docs: none', '--files', '.planning/missing.md'], tmpDir).stdout);
+      assert.deepStrictEqual([out.committed, out.reason], [false, 'nothing_to_commit']);
       assert.ok(stagedPaths(tmpDir).includes('.planning/state.json'), 'the removal stays staged');
     });
 
