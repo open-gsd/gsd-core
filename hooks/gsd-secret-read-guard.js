@@ -3423,6 +3423,13 @@ function tokenize(str, reading) {
       if (zshBraceIsSeparator(str, i, tokens, hasWord)) {
         sep(ch); // a `}` flushes the word it ends
       } else {
+        // #6142: a brace in a word is zsh's brace expansion, so the word's groups are tracked as below.
+        if (ch === '{') {
+          braceOpen = true;
+          braceDepth++;
+        } else if (braceDepth > 0) {
+          braceDepth--;
+        }
         hasWord = true;
         buf += ch;
       }
@@ -4823,9 +4830,15 @@ function scanDebuggerSpawn(command) {
 function scanBashByGrammar(command) {
   if (!spanSeen) return null;
   budgetHeld = true;
+  braceWordSeen = false;
+  braceZshSeen = false;
   try {
     const hit = scanByGrammar((c) => findSecretRead(c, 0), command);
     if (hit !== null) return hit;
+    if (braceWordSeen) {
+      const braced = scanBracesByGrammar(command);
+      if (braced !== null) return braced;
+    }
     const spawn = scanByGrammar(findDebuggerCliSpawnEitherWay, command);
     return spawn === null ? null : { code: 'debugger-cli-spawn', text: spawn };
   } catch (e) {
@@ -4833,6 +4846,21 @@ function scanBashByGrammar(command) {
     throw e;
   } finally {
     budgetHeld = false;
+  }
+}
+
+// #6142: the grammar scan's secret scan again with each brace word made into its words, as bash makes them,
+// then as zsh does when a group it reads apart was met (braceZshSeen): scanBashReading's order, so a word
+// only the grammar scan reads (a `case` arm in `$( )`) is read as the counting scans read one.
+function scanBracesByGrammar(command) {
+  bracesSpliced = 'bash';
+  try {
+    const bash = scanByGrammar((c) => findSecretRead(c, 0), command);
+    if (bash !== null || !braceZshSeen) return bash;
+    bracesSpliced = 'zsh';
+    return scanByGrammar((c) => findSecretRead(c, 0), command);
+  } finally {
+    bracesSpliced = false;
   }
 }
 
