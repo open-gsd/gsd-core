@@ -4855,17 +4855,24 @@ const LEADING_RESERVED = new Set(['!', 'if', 'elif', 'then', 'else', 'do', 'whil
 const RUNS_AGAIN_BASES = new Set(['for', 'while', 'until', 'select', 'function', 'trap', 'eval', 'source', '.']);
 const DEFINING_BASES = new Set(['function', 'eval', 'source', '.']);
 
-// The command each segment runs, past leading reserved words: { reserved, cmd } with `reserved` the segment's leading
-// reserved words, or its first word when it has none, and `cmd` resolveCommand's reading of what follows them; null
-// for a segment with no words.
+// The command each segment runs, past leading reserved words: { reserved, cmd, words } with `reserved` the segment's
+// leading reserved words, or its first word when it has none, `cmd` resolveCommand's reading of what follows them, and
+// `words` its commandWords; null for a segment with no words.
 function segmentHeads(bySeg, maxSeg) {
   const heads = [];
   for (let s = 0; s <= maxSeg; s++) {
     const words = commandWords(bySeg.get(s) || []);
+    if (words.length === 0) {
+      heads.push(null);
+      continue;
+    }
+    const reserved = [words[0].text];
     let k = 0;
-    while (k < words.length && LEADING_RESERVED.has(words[k].text)) k++;
-    const reserved = words.slice(0, Math.max(k, 1)).map((w) => w.text);
-    heads.push(words.length === 0 ? null : { reserved, cmd: resolveCommand(words.slice(k)) });
+    while (k < words.length && LEADING_RESERVED.has(words[k].text)) {
+      if (k > 0) reserved.push(words[k].text);
+      k++;
+    }
+    heads.push({ reserved, cmd: resolveCommand(k === 0 ? words : words.slice(k)), words });
   }
   return heads;
 }
@@ -4910,9 +4917,11 @@ const LIST_SEPS = new Set([';', '\n', '&&', '||', '&']);
 function scanSegments(command, depth, reading, unseenAt, joined) {
   const { tokens, nested, unreadable } = tokenizeCharged(command, reading, true);
   if (!homeMaySet && tokens.some((t) => t.kind === 'word' && t.text.includes('HOME'))) homeMaySet = true;
+  // Where each segment's list ends, read only when an unseen word lies past the start.
   const segEnd = new Map();
   let open = [];
-  for (const t of tokens) {
+  for (let k = 0; unseenAt > 0 && k < tokens.length; k++) {
+    const t = tokens[k];
     if (t.kind !== 'sep') continue;
     open.push(t.seg);
     if (!LIST_SEPS.has(t.text)) continue;
@@ -4927,9 +4936,11 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
   const bySeg = new Map();
   const heredocsBySeg = new Map();
   const sepAfter = new Map();
+  const writtenInto = new Set();
   let maxSeg = 0;
   for (const t of tokens) {
     if (t.seg > maxSeg) maxSeg = t.seg;
+    if (t.procsub !== undefined && t.text.startsWith('>(')) writtenInto.add(t.procsub);
     if (t.kind === 'sep') {
       sepAfter.set(t.seg, t.text);
     } else if (t.kind === 'heredoc') {
@@ -4955,17 +4966,26 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
   }
 
   const inheritedStdin = xargsStdinFrom;
-  const ctx = { bySeg, sepAfter, maxSeg, piped: new Map(), compoundOut: new Map(), functions: functionNames(tokens, heads), ...pipeLinks(bySeg, sepAfter, maxSeg) };
-  ctx.compounds = compoundRanges(tokens, bySeg, maxSeg, heads);
+  const ctx = { bySeg, sepAfter, maxSeg, piped: new Map(), compoundOut: new Map(), own: new Map(), functions: functionNames(tokens, heads), ...pipeLinks(bySeg, sepAfter, maxSeg) };
+  ctx.compounds = compoundRanges(tokens, maxSeg, heads);
   // What a stage with no redirect or pipe of its own reads: what the scan inherits, or a group's, loop's or exec's.
-  ctx.ambient = mergedStdin([inheritedStdin, ...ctx.compounds.ranges.map((r) => ownStdin(r.redirectSeg, bySeg))]);
+  const ambient = [inheritedStdin];
+  for (const r of ctx.compounds.ranges) {
+    const own = ownStdin(r.redirectSeg, ctx);
+    if (own !== null) ambient.push(own);
+  }
+  ctx.ambient = mergedStdin(ambient);
   const groupStdin = groupStdins(ctx, tokens, heads, rereads, joined);
 
   // A `$( )` or `<( )` body runs with the stdin of the command it is in, which one is not known here, so with every
-  // segment's together; a `>( )` body reads what its command writes into it, which is not rendered.
-  const nestedStdin = mergedStdin([inheritedStdin,
-    ...Array.from({ length: maxSeg + 1 }, (_, s) => ownStdin(s, bySeg) || pipedStdin(s, ctx))]);
-  const writtenInto = new Set(tokens.filter((t) => t.procsub !== undefined && t.text.startsWith('>(')).map((t) => t.procsub));
+  // segment's together; a `>( )` body reads what its command writes into it, which is not rendered. Only built when
+  // there is a body to give it to.
+  const segmentStdins = [inheritedStdin];
+  for (let s = 0; nested.length > 0 && s <= maxSeg; s++) {
+    const stdin = ownStdin(s, ctx) || pipedStdin(s, ctx);
+    if (stdin !== null) segmentStdins.push(stdin);
+  }
+  const nestedStdin = mergedStdin(segmentStdins);
   for (const sub of nested) {
     xargsStdinFrom = writtenInto.has(sub) ? unseenStdin('>( )') : nestedStdin;
     const hit = findSecretRead(sub, depth + 1);
@@ -5550,16 +5570,20 @@ const expandedText = (w) => (w.substituted && !EXPANDS_RE.test(w.text) ? `${w.te
 // The stdin of segment `s`: its own redirects, else a pipe into it, else `fallback` (what an enclosing group, loop,
 // `exec`, shell or function gives it).
 function segmentStdin(s, ctx, fallback) {
-  const own = ownStdin(s, ctx.bySeg);
+  const own = ownStdin(s, ctx);
   if (own !== null) return own;
   const piped = pipedStdin(s, ctx);
   return piped !== null ? piped : fallback;
 }
 
 // What segment `s`'s own redirects give fd 0: an input redirect (unseen), or its here-strings and heredoc bodies.
-function ownStdin(s, bySeg) {
-  const redirected = stdinRedirect(bySeg.get(s) || []);
-  return redirected !== null ? unseenStdin(redirected) : segmentFeeds(s, bySeg);
+// Memoized per scan in ctx.own: the groups, the nested bodies and each segment all ask for it.
+function ownStdin(s, ctx) {
+  if (ctx.own.has(s)) return ctx.own.get(s);
+  const redirected = stdinRedirect(ctx.bySeg.get(s) || []);
+  const own = redirected !== null ? unseenStdin(redirected) : segmentFeeds(s, ctx.bySeg);
+  ctx.own.set(s, own);
+  return own;
 }
 
 // The texts segment `s`'s here-strings and heredocs feed fd 0, null for none, unseen when one holds an expansion
@@ -5619,7 +5643,7 @@ function upstreamOutput(prevSeg, s, ctx) {
 function stageWrites(seg, ctx, compoundIn) {
   const out = stageOutput(seg, ctx);
   if (out !== PASSES_STDIN && out !== FILTER) return out || NO_TEXTS;
-  const input = ownStdin(seg, ctx.bySeg) || pipedStdin(seg, ctx) || compoundIn || ctx.ambient;
+  const input = ownStdin(seg, ctx) || pipedStdin(seg, ctx) || compoundIn || ctx.ambient;
   if (out === PASSES_STDIN) return input || NO_TEXTS;
   if (input === null || (input.unseen === null && input.texts.length === 0)) return NO_TEXTS;
   return unseenStdin(stageCommandWords(seg, ctx).base);
@@ -5660,7 +5684,7 @@ function pipeLinks(bySeg, sepAfter, maxSeg) {
 function compoundOutput(range, ctx) {
   if (ctx.compoundOut.has(range)) return ctx.compoundOut.get(range);
   chargeScan(XARGS_WORD_WORK * (range.to - range.from + 1));
-  const compoundIn = mergedStdin([ownStdin(range.redirectSeg, ctx.bySeg), pipedStdin(range.from, ctx)]);
+  const compoundIn = mergedStdin([ownStdin(range.redirectSeg, ctx), pipedStdin(range.from, ctx)]);
   const outs = [];
   const staged = [];
   for (let k = range.from; k <= range.to; k++) {
@@ -5826,7 +5850,7 @@ function execReach(words) {
 // each reaches and the one that carries its redirect; `groupByEnd` and `blockByClose` find a group or block by the
 // segment its closer ends or is; `unsure` when the matching is not certain (a `case`, whose patterns end in `)`, a
 // closer with no opener, an opener left open).
-function compoundRanges(tokens, bySeg, maxSeg, heads) {
+function compoundRanges(tokens, maxSeg, heads) {
   const ranges = [];
   const groupByEnd = new Map();
   const blockByClose = new Map();
@@ -5849,8 +5873,8 @@ function compoundRanges(tokens, bySeg, maxSeg, heads) {
   }
   const blocks = [];
   for (let s = 0; s <= maxSeg; s++) {
-    const first = commandWords(bySeg.get(s) || [])[0];
-    if (!first) continue;
+    if (heads[s] === null) continue;
+    const first = heads[s].words[0];
     if (OPENING_WORDS.has(first.text)) {
       blocks.push(s);
     } else if (CLOSING_WORDS.has(first.text)) {
@@ -5859,7 +5883,7 @@ function compoundRanges(tokens, bySeg, maxSeg, heads) {
       ranges.push(range);
       if (range.from !== -1) blockByClose.set(s, range);
     } else {
-      const reach = execReach(commandWords(bySeg.get(s) || []));
+      const reach = execReach(heads[s].words);
       if (reach === 'after') ranges.push({ from: s + 1, to: maxSeg, redirectSeg: s, exec: true });
       else if (reach === 'all') ranges.push({ from: 0, to: maxSeg, redirectSeg: s, exec: true });
     }
@@ -5876,7 +5900,7 @@ function compoundRanges(tokens, bySeg, maxSeg, heads) {
 function groupStdins(ctx, tokens, heads, rereads, rereadText) {
   const { bySeg, maxSeg } = ctx;
   const reach = new Map();
-  const next = Array.from({ length: maxSeg + 2 }, (_, k) => k);
+  let next = null; // built at the first stdin spread
   const unreached = (k) => {
     while (next[k] !== k) {
       next[k] = next[next[k]];
@@ -5886,6 +5910,7 @@ function groupStdins(ctx, tokens, heads, rereads, rereadText) {
   };
   const spread = (from, to, stdin) => {
     if (stdin === null) return;
+    if (next === null) next = Array.from({ length: maxSeg + 2 }, (_, k) => k);
     for (let k = unreached(from); k <= to; k = unreached(k)) {
       reach.set(k, stdin);
       next[k] = k + 1;
@@ -5897,13 +5922,16 @@ function groupStdins(ctx, tokens, heads, rereads, rereadText) {
     return reach;
   }
   if (definesFunction(tokens) || rereads) {
-    spread(0, maxSeg, mergedStdin(Array.from({ length: maxSeg + 1 }, (_, s) => ownStdin(s, bySeg) || pipedStdin(s, ctx))));
+    spread(0, maxSeg, mergedStdin(Array.from({ length: maxSeg + 1 }, (_, s) => ownStdin(s, ctx) || pipedStdin(s, ctx))));
     return reach;
   }
   const { ranges, unsure } = ctx.compounds;
-  const carried = ranges.map((r) => ({
-    ...r, stdin: mergedStdin([ownStdin(r.redirectSeg, bySeg), r.exec || r.from === -1 ? null : pipedStdin(r.from, ctx)]),
-  }));
+  // Only a range that carries a stdin reaches anything: spread and overlapping skip the others.
+  const carried = [];
+  for (const r of ranges) {
+    const stdin = mergedStdin([ownStdin(r.redirectSeg, ctx), r.exec || r.from === -1 ? null : pipedStdin(r.from, ctx)]);
+    if (stdin !== null) carried.push({ ...r, stdin });
+  }
   if (unsure || overlapping(carried)) {
     spread(0, maxSeg, mergedStdin(carried.map((r) => r.stdin)));
     return reach;
@@ -5921,10 +5949,12 @@ function overlapping(ranges) {
 }
 
 // Several stdins as one, failing closed: the first one the guard cannot read, else all their texts, and the first
-// `unjoined` among them (sequenceJoins); null for none.
+// `unjoined` among them (sequenceJoins); null for none. A single one is returned as it is, not copied: each body a
+// scan reaches merges what it inherits, and a copy there is quadratic in the bodies (38,000 `$(cat <<X)` spans).
 function mergedStdin(stdins) {
   const given = stdins.filter((stdin) => stdin !== null);
   if (given.length === 0) return null;
+  if (given.length === 1) return given[0];
   return given.find((stdin) => stdin.unseen !== null) || {
     texts: given.flatMap((stdin) => stdin.texts), unseen: null, unjoined: (given.find((stdin) => stdin.unjoined) || {}).unjoined,
   };
