@@ -39,7 +39,7 @@ const { publishStateContract } = stateContract;
 import phaseIdMod = require('./phase-id.cjs');
 const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE_HEADING_BASELINE, extractPhaseToken } = phaseIdMod;
 import { escapeRegex } from './pattern.cjs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- gate-predicate-evaluator.cjs is an export= CommonJS module
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5482 gate-predicate-evaluator.cjs is an export= CommonJS module
 import gatePredicateEvaluator = require('./gate-predicate-evaluator.cjs');
 import {
   loadReleaseMapFile,
