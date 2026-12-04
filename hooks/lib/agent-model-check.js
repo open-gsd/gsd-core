@@ -53,11 +53,12 @@ function baselineFor(store, root, type, session, args) {
       for (const k of outranking) delete process.env[k];
       process.env.CLAUDE_CODE_SESSION_ID = session;
     }
-    store.applyResolvedWorkstreamEnv(store.resolveActiveWorkstream(root, args, process.env, { getStored: store.peekActiveWorkstream }), process.env);
+    const ctx = require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root);
+    store.applyResolvedWorkstreamEnv(store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream }), process.env);
     const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
     // Only where the guard applies under this candidate's workstream (model-escalation guardApplies, shared with `init --ws`).
     if (!require('../../gsd-core/bin/lib/model-escalation.cjs').guardApplies(root)) return undefined;
-    const expected = resolver.resolveModelInternal(root, type, { persist: false });
+    const expected = resolver.resolveModelInternal(ctx, type, { persist: false });
     return expected && expected !== 'inherit' ? expected : null;
   } finally {
     for (const [k, v] of Object.entries(saved)) {

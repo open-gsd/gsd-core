@@ -14,7 +14,7 @@ import path from 'node:path';
 import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
 import { realClock, type Clock } from './clock.cjs';
 import { platformWriteSync, readBoundedRegularFile } from './shell-command-projection.cjs';
-import { guardRecordRoot } from './project-context.cjs';
+import { guardRecordRoot, contextForRoot } from './project-context.cjs';
 import { CLAUDE_AGENT_ALIASES, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isConfigSection } from './configuration.cjs';
@@ -99,7 +99,7 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
 export function guardApplies(root: string): boolean {
   const { mode, skip } = readGuardMode(root);
   return !skip && mode !== false &&
-    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(root, { persist: false })));
+    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(contextForRoot(root), { persist: false })));
 }
 
 function canonical(p: string): string {

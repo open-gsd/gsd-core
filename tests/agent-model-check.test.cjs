@@ -23,6 +23,7 @@ const {
   mkProject, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
 } = require('./helpers/agent-isolation-guard-fixtures.cjs');
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
+const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () => {
@@ -612,9 +613,9 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   function pointSessionAt(t, name) {
     const store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
     setEnvForTest(t, { CLAUDE_CODE_SESSION_ID: 'sess-ws' });
-    store.setActiveWorkstream(project, name);
+    store.setActiveWorkstream(contextForRoot(project), name);
     // Made while the project exists: its path keys the pointer file, and the project is removed before this clear runs.
-    const pointer = store.createSessionScopedPointerAdapter(project);
+    const pointer = store.createSessionScopedPointerAdapter(contextForRoot(project));
     setEnvForTest(t, { CLAUDE_CODE_SESSION_ID: undefined });
     t.after(() => pointer.clear());
   }
@@ -642,7 +643,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   const carryStore = () => require('../gsd-core/bin/lib/active-workstream-store.cjs');
   function clearCarries(t, ...sessions) {
     // Made while the project exists: its path keys the carry files, and the project is removed before these clears run.
-    const adapters = sessions.map((s) => carryStore().createSessionScopedPointerAdapter(project, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${s}`));
+    const adapters = sessions.map((s) => carryStore().createSessionScopedPointerAdapter(contextForRoot(project), `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${s}`));
     t.after(() => adapters.forEach((a) => a.clear()));
   }
   function setupCarry(t, rootConfig, ...sessions) {
@@ -725,14 +726,14 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(evaluate(inSession('haiku', 'sess-ws')).action, 'allow', 'the unflagged init left the carry');
     succeeded(initQuick('fresh', false));
     assert.equal(carryStore().peekInitWorkstream(project, 'fresh', PIN), null);
-    assert.equal(carryStore().createSessionScopedPointerAdapter(project, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}fresh`).read(), null, 'no carry file');
+    assert.equal(carryStore().createSessionScopedPointerAdapter(contextForRoot(project), `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}fresh`).read(), null, 'no carry file');
   });
 
   test('init --ws naming no workstream directory records no carry; an existing workstream still does', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-ws', 'sess-nope');
     const r = runGsdTools(['query', 'init.quick', 't', '--ws=nope'], project, { ...PINNED, GSD_WORKSTREAM: '', CLAUDE_CODE_SESSION_ID: 'sess-nope' });
     assert.ok(r.success, r.error);
-    assert.equal(carryStore().createSessionScopedPointerAdapter(project, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}sess-nope`).read(), null, 'no carry file');
+    assert.equal(carryStore().createSessionScopedPointerAdapter(contextForRoot(project), `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}sess-nope`).read(), null, 'no carry file');
     succeeded(initQuick('sess-ws'));
     assert.deepEqual(carryStore().peekInitWorkstream(project, 'sess-ws', PIN), ['alpha']);
   });
@@ -766,7 +767,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
 
   test('an invalid carried name allows', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-bad');
-    const carry = carryStore().createSessionScopedPointerAdapter(project,
+    const carry = carryStore().createSessionScopedPointerAdapter(contextForRoot(project),
       `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}sess-bad`);
     carry.write(`../x ${PIN}`);
     assert.equal(evaluate(inSession('sonnet', 'sess-bad')).action, 'allow');
@@ -812,7 +813,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
   test('a forged carry (no valid entry, or an entry the resolver cannot use) allows instead of failing the dispatch', (t) => {
     setupCarry(t, ISSUE_CONFIG, 'sess-bad');
     writeConfig(project, JSON.stringify({ ...ISSUE_CONFIG, hooks: { agent_model_guard: 'deny' } }));
-    const carry = carryStore().createSessionScopedPointerAdapter(project, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}sess-bad`);
+    const carry = carryStore().createSessionScopedPointerAdapter(contextForRoot(project), `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}sess-bad`);
     for (const text of ['garbage', `alpha\n../x ${PIN}`, `alpha ${PIN}\n../x ${PIN}`]) {
       carry.write(text);
       assert.equal(evaluate(inSession('sonnet', 'sess-bad')).action, 'allow', text.slice(0, 40));
@@ -854,7 +855,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const sessions = ['sw-minus', 'sw-at', 'sw-plus'];
     for (const config of [ISSUE_CONFIG, { ...ISSUE_CONFIG, hooks: { agent_model_guard: false } }, { ...ISSUE_CONFIG, runtime: 'codex' }]) {
       setupCarry(t, config, 'sess-ws', ...sessions);
-      const adapter = (s) => carryStore().createSessionScopedPointerAdapter(project, `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${s}`);
+      const adapter = (s) => carryStore().createSessionScopedPointerAdapter(contextForRoot(project), `${carryStore().INIT_WORKSTREAM_KEY_PREFIX}${s}`);
       adapter('sw-minus').write(`alpha ${PIN - P + 1}`);
       adapter('sw-at').write(`alpha ${PIN - P}`);
       adapter('sw-plus').write(`alpha ${PIN - P - 1}`);

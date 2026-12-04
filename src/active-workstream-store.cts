@@ -20,6 +20,7 @@ import lockMod = require('./capability-lock.cjs');
 import unusableInputMod = require('./unusable-input.cjs');
 import { splitLines } from './text-lines.cjs';
 import { probeTty, platformWriteSync, platformReadSync, platformEnsureDir, readBoundedRegularFile } from './shell-command-projection.cjs';
+import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 import {
   isValidActiveWorkstreamName,
   validateActiveWorkstreamName,
@@ -54,8 +55,8 @@ const WORKSTREAM_SESSION_ENV_KEYS: ReadonlyArray<string> = [
 let cachedControllingTtyToken: string | null = null;
 let didProbeControllingTtyToken = false;
 
-function planningRoot(cwd: string): string {
-  return path.join(cwd, '.planning');
+function planningRoot(ctx: ProjectContext): string {
+  return path.join(ctx.projectRoot, '.planning');
 }
 
 function validateWorkstreamName(name: string | null | undefined): boolean {
@@ -125,15 +126,15 @@ interface SessionScopedWorkstreamFile {
   filePath: string;
 }
 
-function getSessionScopedWorkstreamFile(cwd: string, fixedSessionKey?: string | null): SessionScopedWorkstreamFile | null {
+function getSessionScopedWorkstreamFile(ctx: ProjectContext, fixedSessionKey?: string | null): SessionScopedWorkstreamFile | null {
   const sessionKey = fixedSessionKey || getWorkstreamSessionKey();
   if (!sessionKey) return null;
 
   let planningAbs: string;
   try {
-    planningAbs = fs.realpathSync.native(planningRoot(cwd));
+    planningAbs = fs.realpathSync.native(planningRoot(ctx));
   } catch {
-    planningAbs = path.resolve(planningRoot(cwd));
+    planningAbs = path.resolve(planningRoot(ctx));
   }
   const projectId = crypto
     .createHash('sha1')
@@ -155,8 +156,9 @@ interface WorkstreamPointerAdapter {
   clear(): void;
 }
 
-function createSharedPointerAdapter(cwd: string): WorkstreamPointerAdapter {
-  const filePath = path.join(planningRoot(cwd), 'active-workstream');
+function createSharedPointerAdapter(ctx: ProjectContext): WorkstreamPointerAdapter {
+  requireProjectContext(ctx, 'createSharedPointerAdapter');
+  const filePath = path.join(planningRoot(ctx), 'active-workstream');
   return {
     read(): string | null {
       const raw = platformReadSync(filePath);
@@ -171,8 +173,9 @@ function createSharedPointerAdapter(cwd: string): WorkstreamPointerAdapter {
   };
 }
 
-function createSessionScopedPointerAdapter(cwd: string, fixedSessionKey?: string | null): WorkstreamPointerAdapter | null {
-  const scoped = getSessionScopedWorkstreamFile(cwd, fixedSessionKey);
+function createSessionScopedPointerAdapter(ctx: ProjectContext, fixedSessionKey?: string | null): WorkstreamPointerAdapter | null {
+  requireProjectContext(ctx, 'createSessionScopedPointerAdapter');
+  const scoped = getSessionScopedWorkstreamFile(ctx, fixedSessionKey);
   if (!scoped) return null;
 
   return {
@@ -219,10 +222,11 @@ interface ActiveWorkstreamAdapters {
 interface ActiveWorkstreamOpts {
   activeWorkstreamAdapter?: WorkstreamPointerAdapter;
   activeWorkstreamAdapters?: ActiveWorkstreamAdapters;
-  getStored?: (dir: string) => string | null;
+  getStored?: (ctx: ProjectContext) => string | null;
 }
 
-function pickActiveWorkstreamAdapter(cwd: string, opts: ActiveWorkstreamOpts = {}): WorkstreamPointerAdapter | null {
+function pickActiveWorkstreamAdapter(ctx: ProjectContext, opts: ActiveWorkstreamOpts = {}): WorkstreamPointerAdapter | null {
+  requireProjectContext(ctx, 'pickActiveWorkstreamAdapter');
   if (opts.activeWorkstreamAdapter) {
     return opts.activeWorkstreamAdapter;
   }
@@ -232,13 +236,13 @@ function pickActiveWorkstreamAdapter(cwd: string, opts: ActiveWorkstreamOpts = {
     if (opts.activeWorkstreamAdapters && opts.activeWorkstreamAdapters.session) {
       return opts.activeWorkstreamAdapters.session;
     }
-    return createSessionScopedPointerAdapter(cwd, sessionKey);
+    return createSessionScopedPointerAdapter(ctx, sessionKey);
   }
 
   if (opts.activeWorkstreamAdapters && opts.activeWorkstreamAdapters.shared) {
     return opts.activeWorkstreamAdapters.shared;
   }
-  return createSharedPointerAdapter(cwd);
+  return createSharedPointerAdapter(ctx);
 }
 
 /**
@@ -258,7 +262,8 @@ function pickActiveWorkstreamAdapter(cwd: string, opts: ActiveWorkstreamOpts = {
  * with its own (even stale/invalid) pointer never falls through — that is
  * the isolation guarantee and it must not be weakened by inheritance.
  */
-function pickActiveWorkstreamAdapterChain(cwd: string, opts: ActiveWorkstreamOpts = {}): WorkstreamPointerAdapter[] {
+function pickActiveWorkstreamAdapterChain(ctx: ProjectContext, opts: ActiveWorkstreamOpts = {}): WorkstreamPointerAdapter[] {
+  requireProjectContext(ctx, 'pickActiveWorkstreamAdapterChain');
   if (opts.activeWorkstreamAdapter) {
     return [opts.activeWorkstreamAdapter];
   }
@@ -279,16 +284,16 @@ function pickActiveWorkstreamAdapterChain(cwd: string, opts: ActiveWorkstreamOpt
   if (!sessionKey) {
     const shared = injected
       ? (injected.shared ?? createMemoryPointerAdapter(null))
-      : createSharedPointerAdapter(cwd);
+      : createSharedPointerAdapter(ctx);
     return [shared];
   }
 
   const session = injected
     ? (injected.session ?? createMemoryPointerAdapter(null))
-    : createSessionScopedPointerAdapter(cwd, sessionKey);
+    : createSessionScopedPointerAdapter(ctx, sessionKey);
   const shared = injected
     ? (injected.shared ?? createMemoryPointerAdapter(null))
-    : createSharedPointerAdapter(cwd);
+    : createSharedPointerAdapter(ctx);
 
   return session ? [session, shared] : [shared];
 }
@@ -299,9 +304,9 @@ function pickActiveWorkstreamAdapterChain(cwd: string, opts: ActiveWorkstreamOpt
  * fallback arms (and diagnoseUnresolvedActiveWorkstream, #3579 item 1) share
  * one definition of "resolvable" instead of re-deriving the same two checks.
  */
-function resolvesToExistingWorkstream(cwd: string, name: string | null): name is string {
+function resolvesToExistingWorkstream(ctx: ProjectContext, name: string | null): name is string {
   if (!name || !validateWorkstreamName(name)) return false;
-  return fs.existsSync(path.join(planningRoot(cwd), 'workstreams', name));
+  return fs.existsSync(path.join(planningRoot(ctx), 'workstreams', name));
 }
 
 /**
@@ -316,13 +321,13 @@ function resolvesToExistingWorkstream(cwd: string, name: string | null): name is
  * so a pointer-less session's read can never delete the shared marker that
  * other sessions/scopes still depend on.
  */
-function resolveFromChain(cwd: string, chain: WorkstreamPointerAdapter[], selfHeal: boolean): string | null {
+function resolveFromChain(ctx: ProjectContext, chain: WorkstreamPointerAdapter[], selfHeal: boolean): string | null {
   if (chain.length === 0) return null;
   const [owned, ...fallbacks] = chain;
 
   const ownedName = owned.read();
   if (ownedName) {
-    if (!resolvesToExistingWorkstream(cwd, ownedName)) {
+    if (!resolvesToExistingWorkstream(ctx, ownedName)) {
       if (selfHeal) owned.clear();
       return null;
     }
@@ -331,7 +336,7 @@ function resolveFromChain(cwd: string, chain: WorkstreamPointerAdapter[], selfHe
 
   for (const adapter of fallbacks) {
     const name = adapter.read();
-    if (resolvesToExistingWorkstream(cwd, name)) return name;
+    if (resolvesToExistingWorkstream(ctx, name)) return name;
   }
 
   return null;
@@ -357,14 +362,15 @@ function resolveFromChain(cwd: string, chain: WorkstreamPointerAdapter[], selfHe
  * resolution predicate above.
  */
 function diagnoseUnresolvedActiveWorkstream(
-  cwd: string,
+  ctx: ProjectContext,
   opts: ActiveWorkstreamOpts = {},
 ): { present: boolean; value: string | null; reason: 'invalid_name' | 'missing_workstream_dir' | null } {
-  const chain = pickActiveWorkstreamAdapterChain(cwd, opts);
+  requireProjectContext(ctx, 'diagnoseUnresolvedActiveWorkstream');
+  const chain = pickActiveWorkstreamAdapterChain(ctx, opts);
   for (const adapter of chain) {
     const raw = adapter.read();
     if (!raw) continue;
-    if (resolvesToExistingWorkstream(cwd, raw)) continue;
+    if (resolvesToExistingWorkstream(ctx, raw)) continue;
     return {
       present: true,
       value: raw,
@@ -374,9 +380,10 @@ function diagnoseUnresolvedActiveWorkstream(
   return { present: false, value: null, reason: null };
 }
 
-function getActiveWorkstream(cwd: string, opts: ActiveWorkstreamOpts = {}): string | null {
-  const chain = pickActiveWorkstreamAdapterChain(cwd, opts);
-  return resolveFromChain(cwd, chain, true);
+function getActiveWorkstream(ctx: ProjectContext, opts: ActiveWorkstreamOpts = {}): string | null {
+  requireProjectContext(ctx, 'getActiveWorkstream');
+  const chain = pickActiveWorkstreamAdapterChain(ctx, opts);
+  return resolveFromChain(ctx, chain, true);
 }
 
 /**
@@ -391,13 +398,15 @@ function getActiveWorkstream(cwd: string, opts: ActiveWorkstreamOpts = {}): stri
  * caller decides what "unresolvable" means for its own render, and the
  * pointer file is left exactly as it was for whatever created it to fix.
  */
-function peekActiveWorkstream(cwd: string, opts: ActiveWorkstreamOpts = {}): string | null {
-  const chain = pickActiveWorkstreamAdapterChain(cwd, opts);
-  return resolveFromChain(cwd, chain, false);
+function peekActiveWorkstream(ctx: ProjectContext, opts: ActiveWorkstreamOpts = {}): string | null {
+  requireProjectContext(ctx, 'peekActiveWorkstream');
+  const chain = pickActiveWorkstreamAdapterChain(ctx, opts);
+  return resolveFromChain(ctx, chain, false);
 }
 
-function setActiveWorkstream(cwd: string, name: string | null | undefined, opts: ActiveWorkstreamOpts = {}): void {
-  const adapter = pickActiveWorkstreamAdapter(cwd, opts);
+function setActiveWorkstream(ctx: ProjectContext, name: string | null | undefined, opts: ActiveWorkstreamOpts = {}): void {
+  requireProjectContext(ctx, 'setActiveWorkstream');
+  const adapter = pickActiveWorkstreamAdapter(ctx, opts);
   if (!adapter) return;
 
   if (!name) {
@@ -408,13 +417,14 @@ function setActiveWorkstream(cwd: string, name: string | null | undefined, opts:
     throw new Error('Invalid workstream name: must be alphanumeric, hyphens, underscores, or dots');
   }
 
-  const wsDir = path.join(planningRoot(cwd), 'workstreams', name);
+  const wsDir = path.join(planningRoot(ctx), 'workstreams', name);
   platformEnsureDir(wsDir);
   adapter.write(name);
 }
 
-function clearActiveWorkstream(cwd: string, opts: ActiveWorkstreamOpts = {}): void {
-  const adapter = pickActiveWorkstreamAdapter(cwd, opts);
+function clearActiveWorkstream(ctx: ProjectContext, opts: ActiveWorkstreamOpts = {}): void {
+  requireProjectContext(ctx, 'clearActiveWorkstream');
+  const adapter = pickActiveWorkstreamAdapter(ctx, opts);
   if (!adapter) return;
   adapter.clear();
 }
@@ -462,22 +472,23 @@ interface ResolvedWorkstream {
   args: string[];
 }
 
-function workstreamDirectoryExists(cwd: string, name: string): boolean {
+function workstreamDirectoryExists(ctx: ProjectContext, name: string): boolean {
   try {
-    return fs.readdirSync(path.join(planningRoot(cwd), 'workstreams')).includes(name);
+    return fs.readdirSync(path.join(planningRoot(ctx), 'workstreams')).includes(name);
   } catch {
     return false;
   }
 }
 
 function resolveActiveWorkstream(
-  cwd: string,
+  ctx: ProjectContext,
   args: string[],
   env: NodeJS.ProcessEnv = process.env,
   deps: ActiveWorkstreamOpts = {}
 ): ResolvedWorkstream {
+  requireProjectContext(ctx, 'resolveActiveWorkstream');
   const parsed = parseCliWorkstream(args);
-  const getStored = deps.getStored || ((dir: string) => getActiveWorkstream(dir, deps));
+  const getStored = deps.getStored || ((resolved: ProjectContext) => getActiveWorkstream(resolved, deps));
 
   let ws: string | null = null;
   let source = 'none';
@@ -489,7 +500,7 @@ function resolveActiveWorkstream(
     ws = env['GSD_WORKSTREAM'].trim();
     source = 'env';
   } else {
-    ws = getStored(cwd) || null;
+    ws = getStored(ctx) || null;
     source = ws ? 'store' : 'none';
   }
 
@@ -501,7 +512,7 @@ function resolveActiveWorkstream(
   // pointer) unless a directory of that name already exists (grandfathered).
   // Grandfathering compares the directory listing exactly, so a case-insensitive
   // filesystem (macOS, Windows) cannot let `NONE` through on the strength of `none`.
-  if (ws && isReservedWorkstreamName(ws) && !workstreamDirectoryExists(cwd, ws)) {
+  if (ws && isReservedWorkstreamName(ws) && !workstreamDirectoryExists(ctx, ws)) {
     throw new Error(reservedWorkstreamNameMessage(ws, source));
   }
 
@@ -590,9 +601,10 @@ function readCarry(file: string): InitWorkstreamEntry[] | null {
 }
 
 /** Removes this project's carry files with no readable entry newer than INIT_WORKSTREAM_PRUNE_AGE_MS, an empty, unreadable or oversized one included (best effort, one entry at a time). `init` calls it where the guard applies, so a session that never runs `init --ws` again still sweeps. */
-function pruneInitWorkstreams(cwd: string, now: number): void {
+function pruneInitWorkstreams(root: string, now: number): void {
   try {
-    const { dirPath } = getSessionScopedWorkstreamFile(cwd, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
+    const ctx = contextForRoot(root);
+    const { dirPath } = getSessionScopedWorkstreamFile(ctx, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
     for (const f of fs.readdirSync(dirPath)) {
       if (!f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) || f.includes('.tmp.')) continue; // a writer's temp (openExclusiveTempSync) is no carry
       const file = path.join(dirPath, f);
@@ -604,11 +616,12 @@ function pruneInitWorkstreams(cwd: string, now: number): void {
 }
 
 /** Records `name` for `session` at `now` beside the session's other entries (those older than INIT_WORKSTREAM_PRUNE_AGE_MS go; an expired one stays, so a lapse remains visible); sweeps this project's old carries first; false when nothing was recorded (no session id, an invalid name, one longer than INIT_WORKSTREAM_NAME_MAX_BYTES, or a carry lock that cannot be taken). */
-function recordInitWorkstream(cwd: string, session: string | undefined, name: string, now: number): boolean {
-  pruneInitWorkstreams(cwd, now); // before any early return: an init without a session id still sweeps
+function recordInitWorkstream(root: string, session: string | undefined, name: string, now: number): boolean {
+  const ctx = contextForRoot(root);
+  pruneInitWorkstreams(root, now); // before any early return: an init without a session id still sweeps
   const key = initWorkstreamKey(session);
-  const scoped = key ? getSessionScopedWorkstreamFile(cwd, key) : null;
-  const adapter = key ? createSessionScopedPointerAdapter(cwd, key) : null;
+  const scoped = key ? getSessionScopedWorkstreamFile(ctx, key) : null;
+  const adapter = key ? createSessionScopedPointerAdapter(ctx, key) : null;
   const { value } = validateActiveWorkstreamName(name);
   const recordable = (n: string | null): n is string => n !== null && validateWorkstreamName(n) && n.length <= INIT_WORKSTREAM_NAME_MAX_BYTES;
   if (!scoped || !adapter || !recordable(value)) return false;
@@ -626,9 +639,10 @@ function recordInitWorkstream(cwd: string, session: string | undefined, name: st
 }
 
 /** The workstream names `session` recorded, oldest first; null when nothing is at the carry path; [] when something is and cannot be trusted: a link, a non-regular, unreadable or oversized file, no parseable entry, a future-dated entry, or any entry older than INIT_WORKSTREAM_MAX_AGE_MS (the run it stands for may still dispatch, so the workstream cannot be established). */
-function peekInitWorkstream(cwd: string, session: string | undefined, now: number): string[] | null {
+function peekInitWorkstream(root: string, session: string | undefined, now: number): string[] | null {
+  const ctx = contextForRoot(root);
   const key = initWorkstreamKey(session);
-  const scoped = key ? getSessionScopedWorkstreamFile(cwd, key) : null;
+  const scoped = key ? getSessionScopedWorkstreamFile(ctx, key) : null;
   const entries = scoped ? readCarry(scoped.filePath) : null;
   if (entries === null) return null;
   return entries.length > 0 && entries.every((e) => withinAge(e.at, now, INIT_WORKSTREAM_MAX_AGE_MS)) ? entries.map((e) => e.name) : [];
