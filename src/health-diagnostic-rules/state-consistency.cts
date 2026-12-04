@@ -70,7 +70,7 @@ const { STATE_MD_LINE_TARGET } = stateMdSchemaMod;
 
 /**
  * W024's real check (`verify.cts:1709-1729`) calls
- * `readStateHeadFreshness(cwd, fm['state_head'])`, which shells out to `git
+ * `readStateHeadFreshness(ctx, fm['state_head'])`, which shells out to `git
  * log` to count commits between the frontmatter's `state_head` and the
  * current HEAD. That is ambient I/O (git history), not `.planning/` content —
  * confirmed against `src/planning-snapshot.cts`'s full 15-field

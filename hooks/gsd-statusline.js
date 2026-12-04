@@ -67,6 +67,9 @@ const {
 // precedence itself fully reused (untouched); only the store tier's *write*
 // side effect is removed.
 const { resolveActiveWorkstream, peekActiveWorkstream } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+// #6935: the store takes the ProjectContext; the hook walks up from the session's directory itself, so each directory
+// it probes is handed over as exactly that root (no ancestor walk, no main-checkout fallback).
+const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
 const { listAvailableWorkstreams, planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 
 // --- Per-session pause marker (#6797, ADR-4962 Decisions 1, 2, 4, 7) --------------------------------
@@ -705,7 +708,7 @@ function readGsdState(dir, opts = {}) {
     if (listAvailableWorkstreams(current).length > 0) {
       let resolvedWs = null;
       try {
-        resolvedWs = resolveActiveWorkstream(current, [], process.env, { getStored: peekActiveWorkstream }).ws;
+        resolvedWs = resolveActiveWorkstream(contextForRoot(current), [], process.env, { getStored: peekActiveWorkstream }).ws;
       } catch (e) {
         resolvedWs = null;
       }

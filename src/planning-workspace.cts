@@ -27,7 +27,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
-import { projectRootOf, type RootInput } from './root-input.cjs';
+import { projectRootOf, contextOfRootInput, type RootInput } from './root-input.cjs';
 const {
   createSharedPointerAdapter,
   createSessionScopedPointerAdapter,
@@ -633,21 +633,20 @@ function createPlanningWorkspace(rootInput: RootInput, opts: WorkstreamAdapterOp
     },
     activeWorkstream: {
       get() {
-        return getStoredActiveWorkstream(cwd, opts);
+        return getStoredActiveWorkstream(contextOfRootInput(rootInput), opts);
       },
       set(name: string) {
-        setStoredActiveWorkstream(cwd, name, opts);
+        setStoredActiveWorkstream(contextOfRootInput(rootInput), name, opts);
       },
       clear() {
-        clearStoredActiveWorkstream(cwd, opts);
+        clearStoredActiveWorkstream(contextOfRootInput(rootInput), opts);
       },
     },
   };
 }
 
 function getActiveWorkstream(rootInput: RootInput): string | null {
-  const cwd = projectRootOf(rootInput);
-  return getStoredActiveWorkstream(cwd);
+  return getStoredActiveWorkstream(contextOfRootInput(rootInput));
 }
 
 // #3579 root-cause fix: read-only sibling of getActiveWorkstream, thin
@@ -662,13 +661,11 @@ function getActiveWorkstream(rootInput: RootInput): string | null {
 // still happens — exactly once, wherever the real consuming call site invokes
 // getActiveWorkstream — this sibling just avoids triggering it prematurely.
 function peekActiveWorkstream(rootInput: RootInput): string | null {
-  const cwd = projectRootOf(rootInput);
-  return peekStoredActiveWorkstream(cwd);
+  return peekStoredActiveWorkstream(contextOfRootInput(rootInput));
 }
 
 function setActiveWorkstream(rootInput: RootInput, name: string): void {
-  const cwd = projectRootOf(rootInput);
-  setStoredActiveWorkstream(cwd, name);
+  setStoredActiveWorkstream(contextOfRootInput(rootInput), name);
 }
 
 // #3579 item 1: read-only diagnostic sibling of getActiveWorkstream, thin
@@ -681,8 +678,7 @@ function diagnoseUnresolvedActiveWorkstream(rootInput: RootInput): {
   value: string | null;
   reason: 'invalid_name' | 'missing_workstream_dir' | null;
 } {
-  const cwd = projectRootOf(rootInput);
-  return diagnoseUnresolvedStoredActiveWorkstream(cwd);
+  return diagnoseUnresolvedStoredActiveWorkstream(contextOfRootInput(rootInput));
 }
 
 // #3579 item 1: human-readable clause for diagnoseUnresolvedActiveWorkstream's

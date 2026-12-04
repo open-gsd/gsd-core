@@ -2582,7 +2582,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
         readModifyWriteStateMd(
           stateMdPath,
           (current) => substituteCrossRefs(current, 'STATE.md', stateEdits),
-          cwd,
+          ctx,
           { resync: false },
         );
         writeInFlight.delete(stateMdPath);

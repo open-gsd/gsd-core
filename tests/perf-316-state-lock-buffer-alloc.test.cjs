@@ -61,6 +61,8 @@ const STATE_TRANSITION_CJS_PATH = path.join(
 const FRONTMATTER_CJS_PATH = path.join(
   __dirname, '..', 'gsd-core', 'bin', 'lib', 'frontmatter.cjs'
 );
+// #6933: writeStateMd takes the ProjectContext; the worker builds it with the shared test stub.
+const PROJECT_CONTEXT_STUB_PATH = path.join(__dirname, 'helpers', 'project-context-stub.cjs');
 
 const MINIMAL_STATE_MD = [
   '# Project State',
@@ -155,9 +157,12 @@ try {
   const priorContent = fs.existsSync(workerData.statePath)
     ? fs.readFileSync(workerData.statePath, 'utf8')
     : '';
+  // #6933: writeStateMd takes the ProjectContext, built here for the worker's temp project.
+  const { stubProjectContext } = require(workerData.projectContextStubPath);
+  const projectContext = stubProjectContext(workerData.tmpDir);
   writeStateMd(workerData.statePath, workerData.content, rebuildStateTransaction({
     snapshot: extractFrontmatter(priorContent, workerData.statePath),
-  }), workerData.tmpDir);
+  }), projectContext);
 } catch (e) {
   callErr = (e && e.message) ? e.message : String(e);
 }
@@ -277,6 +282,7 @@ describe('perf #316: acquireStateLock hoists sleep buffer — exactly one SAB pe
               stateCjsPath: STATE_CJS_PATH,
               stateTransitionCjsPath: STATE_TRANSITION_CJS_PATH,
               frontmatterCjsPath: FRONTMATTER_CJS_PATH,
+              projectContextStubPath: PROJECT_CONTEXT_STUB_PATH,
               statePath,
               content: MINIMAL_STATE_MD,
               tmpDir,

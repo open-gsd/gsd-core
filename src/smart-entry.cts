@@ -583,7 +583,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
   // readStateHeadFreshness so the tri-state and the hash fence stay identical
   // to validate.health's W024 — one derivation, two surfaces.
   const stateHeadRaw = stateFieldValue(fm, body, 'state_head', 'State Head').value;
-  const freshness = readStateHeadFreshness(cwd, stateHeadRaw);
+  const freshness = readStateHeadFreshness(ctx, stateHeadRaw);
 
   return {
     current_phase: phaseTokenFromState(currentPhaseRaw),
