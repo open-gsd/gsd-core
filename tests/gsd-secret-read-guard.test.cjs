@@ -6738,6 +6738,10 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     '{ printf %s .e | cat; printf %s nv; } | xargs cat',
     // ... and a name one output holds is still read where the join is not built (blocked at the parent too).
     `{ echo .env; ${"echo '\\t'; ".repeat(7)}} | xargs sh -c 'echo hi'`,
+    // ... and so is one an echo or printf names whose output the guard cannot render, under a shell whose `-c` script
+    // takes no word (#6408 Major 1 of the fifth review).
+    "printf '%d\\n' .env | xargs sh -c 'echo hi'",
+    "echo $X .env | xargs sh -c 'echo hi'",
     // echo or printf is read as it prints, through a `cat` or `tee` that passes its stdin on, and behind `builtin`.
     "echo -e '\\x2eenv' | cat | xargs cat",
     "printf '.env\\n' | tee | xargs cat",
@@ -6911,6 +6915,9 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     // #6408 Major 1: lines that join to no protected name, and an unbuilt join under a command that takes no word.
     '{ echo .e; echo nv; } | xargs cat',
     `{ ${"echo '\\t'; ".repeat(7)}} | xargs sh -c 'echo hi'`,
+    // ... and an echo or printf it cannot render that names no protected file (Major 1 of the fifth review).
+    "printf '%d\\n' notes | xargs sh -c 'echo hi'",
+    "echo $X notes | xargs sh -c 'echo hi'",
     '{ printf %s .e; false && printf %s x; printf %s nv; } | xargs echo',
     // `()` or `case` in an operand defines no function and opens no case.
     "echo '()'; xargs cat; exec < list",
