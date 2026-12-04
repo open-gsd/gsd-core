@@ -479,6 +479,17 @@ describe('evaluatePredicate — message trimming', () => {
     );
   });
 
+  // The ship gate cuts a command to the time left of its budget: the message names that cut, not 0s.
+  test('a timeout under one second is worded in milliseconds, one of exactly 1000 ms in seconds', () => {
+    const timedOut = (timeout) => evaluatePredicate(
+      { kind: 'command-exit-zero', command: 'x', timeout },
+      baseCtx,
+      { runBoundedShell: fakeShell({ timedOut: true, exitCode: null, stderr: '' }).run },
+    ).message;
+    assert.equal(timedOut(0.999), 'command timed out after 999ms: x');
+    assert.equal(timedOut(1), 'command timed out after 1s: x');
+  });
+
   test('timeout with empty stderr keeps the HEAD of a long command (program name survives)', () => {
     const command = 'myprog --flag ' + 'a'.repeat(COMMAND_MAX_OUTPUT_CHARS) + ' TAILEND';
     const res = run({ timedOut: true, exitCode: null, stderr: '' }, command);

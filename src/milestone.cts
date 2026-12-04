@@ -52,9 +52,8 @@ import {
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const {
   getMilestonePhaseFilter,
-  extractCurrentMilestone,
   getMilestoneInfo,
-  sliceMilestoneWindow,
+  milestoneWindow,
   classifyMilestoneScalar,
   readStateMilestoneScalar,
   sameMilestoneVersion,
@@ -575,11 +574,6 @@ const SHIP_MD_OWNED_GATE_CAPS: ReadonlySet<string> = new Set(['security', 'broke
 // Aggregate wall-clock budget for all gate runs (one per gate and phase) of one close; a run that starts after it is unevaluable,
 // and a command that starts before it is cut to the time left. 300 s holds 10 runs at the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS.
 const SHIP_GATE_RUN_BUDGET_MS = 300_000;
-
-// One window per version, shared by the unstarted-phase guard and the gate token map (ADR-3180 Decision 4(c)).
-function milestoneWindow(ctx: ProjectContext, roadmap: string, version: string): string {
-  return sliceMilestoneWindow(roadmap, version) ?? extractCurrentMilestone(roadmap, ctx);
-}
 
 /**
  * #5482: engine backstop for the one-way door. Re-runs every blocking ship:pre

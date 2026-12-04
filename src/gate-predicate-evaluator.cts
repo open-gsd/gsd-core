@@ -168,7 +168,7 @@ function evaluateCommandExitZero(
   const hasStderr = isNonEmptyString(res.stderr);
 
   if (res.timedOut) {
-    const prefix = `command timed out after ${Math.round(timeoutMs / 1000)}s: `;
+    const prefix = `command timed out after ${timeoutMs < 1000 ? `${timeoutMs}ms` : `${Math.round(timeoutMs / 1000)}s`}: `;
     return {
       block: true,
       // The command's head (program name, leading args) identifies it; only stderr is tail-capped.
