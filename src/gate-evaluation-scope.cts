@@ -613,8 +613,8 @@ function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): Evi
   // `named` holds one entry per distinct commit, however many spellings of it `ids` carries.
   if (times.size < named.length) return evidenceUnreadable('git could not answer');
   const since = Math.min(...times.values());
-  // A git before 2.37 has no `--since-as-filter`: it lists the whole history (the byte cap and the 10 s timeout limit that read;
-  // test: the `[negative]` "a HEAD listing git cannot deliver" test, git 2.36.9) and the same window is applied here, on the committer time of each record.
+  // A git before 2.37 has no `--since-as-filter`: it lists the whole history (the byte cap and the timeout limit that read)
+  // and the same window is applied here, on the committer time of each record.
   const filtered = sinceAsFilterSupported(git(['--version']));
   const listing = listingGit(['log', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...(filtered ? [`--since-as-filter=@${since}`] : []), 'HEAD', '--not', ...ids, '--']);
   const onHead = new Set(parseHeadLog(listing, filtered ? undefined : since).map((c) => c.subject));
