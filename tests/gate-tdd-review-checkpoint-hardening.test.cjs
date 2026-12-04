@@ -33,6 +33,7 @@ const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.c
 // CONTRIBUTING: property tests pin the seed and bound the run count.
 const PROPERTY_SEED = 5354;
 
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { acquireLock, releaseLock } = require('../gsd-core/bin/lib/capability-lock.cjs');
 const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
@@ -60,7 +61,7 @@ function withProject(planFiles, commits, fn) {
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
 
 function review(dir) {
-  const result = evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1'] });
+  const result = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
   assert.equal(result.failure, undefined, 'not a usage failure');
   return result.payload;
 }
@@ -89,7 +90,7 @@ function squash(dir, base, subject = 'feat: squashed') {
   git(dir, 'commit', '-q', '-m', subject);
 }
 
-const run = (dir, ...args) => evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1', ...args] });
+const run = (dir, ...args) => evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1', ...args] });
 
 describe('H1 type: tdd detection equals the old regex in its pathological forms', () => {
   const CASES = [
@@ -508,7 +509,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     test(`check tdd.review-checkpoint negative input: ${name}`, (t) => {
       const { dir } = fixture(RG);
       const spy = t.mock.method(shell, 'execGit');
-      const r = evaluateTddReviewCheckpoint({ projectDir: dir, args });
+      const r = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args });
       assert.equal(want.code ? r.failure.code : r.outcome, want.code || want.outcome);
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
       assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, 'no argument reached a shell');

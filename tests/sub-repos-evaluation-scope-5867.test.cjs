@@ -27,6 +27,7 @@ const {
   peeledObject,
   subjectsOccurOnHead: subjectsOccurEvidence,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.io',
@@ -72,7 +73,7 @@ function commit(repo, rel, message, time) {
   return repo.git('rev-parse', 'HEAD');
 }
 
-const planScope = (ws, options = {}) => resolveEvaluationScope(ws.root, { kind: 'plan', planId: '01-01' }, options);
+const planScope = (ws, options = {}) => resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'plan', planId: '01-01' }, options);
 
 describe('#5867 plan unit across planning.sub_repos', () => {
   test('[regression] the reproduction resolves the commit of a configured sub-repo', () => {
@@ -153,7 +154,7 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     const ws = makeWorkspace(['api', 'web']);
     const a = commit(ws.repos.api, 'a.js', 'fix(quick-260101-abc): a', 1_700_000_000);
     const w = commit(ws.repos.web, 'w.js', 'fix(quick-260101-abc): w', 1_700_000_100);
-    const scope = resolveEvaluationScope(ws.root, { kind: 'quick', id: 'quick-260101-abc' }, { commitsOnly: true });
+    const scope = resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'quick', id: 'quick-260101-abc' }, { commitsOnly: true });
     assert.deepEqual(scope.commits.map((c) => c.sha), [w, a]);
   });
 
@@ -402,7 +403,7 @@ describe('#5867 phase unit across planning.sub_repos', () => {
     const rows = shas.map((sha, i) => `${i + 1}. **Task ${i + 1}: work** - \`${sha}\``).join('\n');
     write(ws.root, `${PHASE_DIR}/01-01-SUMMARY.md`, `# Summary\n\n## Task Commits\n\n${rows}\n\n## Next\n`);
   }
-  const phaseScope = (ws, options = {}) => resolveEvaluationScope(ws.root, { kind: 'phase', phase: '1' }, options);
+  const phaseScope = (ws, options = {}) => resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'phase', phase: '1' }, options);
 
   test('[happy] task commits listed from two sub-repos resolve to one workspace-relative union', () => {
     const ws = makeWorkspace(['api', 'web']);
@@ -510,7 +511,7 @@ describe('#5867 phase unit across planning.sub_repos', () => {
     assert.equal(scope.source, 'phase-range');
     assert.equal(scope.reason, 'no-summary:no-phase-start-anchor');
     assert.deepEqual(scope.files, []);
-    const verdict = evaluateEvaluationScope({ projectDir: ws.root, args: ['--phase', '1'] });
+    const verdict = evaluateEvaluationScope({ ctx: resolveProjectContext(ws.root), args: ['--phase', '1'] });
     assert.equal(verdict.outcome, 'advisory');
   });
 
@@ -528,7 +529,7 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
   test('[regression] the verb resolves (outcome pass-shaped, not unavailable) for a sub_repos workspace', () => {
     const ws = makeWorkspace(['app']);
     const sha = commit(ws.repos.app, 'src/thing.js', 'feat(01-01): add thing', 1_700_000_000);
-    const result = evaluateEvaluationScope({ projectDir: ws.root, args: ['--plan', '01-01', '--commits-only'] });
+    const result = evaluateEvaluationScope({ ctx: resolveProjectContext(ws.root), args: ['--plan', '01-01', '--commits-only'] });
     assert.notEqual(result.outcome, 'unreadable');
     assert.equal(result.payload.status, 'resolved');
     assert.deepEqual(result.payload.commits.map((c) => c.sha), [sha]);
@@ -539,8 +540,8 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
     const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
     commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_200);
-    assert.equal(commitIsAncestor(ws.root, red, green), true);
-    assert.equal(commitIsAncestor(ws.root, green, red), false);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, green), true);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), green, red), false);
   });
 
   test('[negative] a timeout in one repo is never read as "no" because a clone listed after it answered false', () => {
@@ -555,22 +556,22 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
       ? { exitCode: 1, stdout: '', stderr: '', timedOut: true }
       : execGit(args, opts));
     // The clone holds both commits and would say "no" (green is not an ancestor of red).
-    assert.equal(commitIsAncestor(ws.root, green, red), false);
-    assert.equal(commitIsAncestor(ws.root, green, red, timingOutInApi), null);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), green, red), false);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), green, red, timingOutInApi), null);
   });
 
   test('[negative] commitIsAncestor is null when no sub-repo knows the commits', () => {
     const ws = makeWorkspace(['api']);
     const known = commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.equal(commitIsAncestor(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', known), null);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', known), null);
   });
 
   test('[happy] commitIsKnown finds a commit only the second sub-repo holds, and says false when none does', () => {
     const ws = makeWorkspace(['api', 'web']);
     commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
     const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
-    assert.deepEqual(commitIsKnown(ws.root, inWeb), { kind: 'found', value: true });
-    assert.deepEqual(commitIsKnown(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), { kind: 'found', value: false });
+    assert.deepEqual(commitIsKnown(resolveProjectContext(ws.root), inWeb), { kind: 'found', value: true });
+    assert.deepEqual(commitIsKnown(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), { kind: 'found', value: false });
   });
 
   test('[happy] peeledObject names the commit and tree of a commit only the second sub-repo holds; none when none holds it, unreadable when the argument is unsafe', () => {
@@ -578,36 +579,36 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
     const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
     const tree = gitOrThrow(['rev-parse', `${inWeb}^{tree}`], { cwd: ws.repos.web.dir, env: isolatedEnv({ home: ws.repos.web.dir, override: IDENTITY }) }).trim();
-    assert.deepEqual(peeledObject(ws.root, inWeb, 'commit'), { kind: 'found', value: inWeb });
-    assert.deepEqual(peeledObject(ws.root, inWeb, 'tree'), { kind: 'found', value: tree });
-    assert.equal(peeledObject(ws.root, tree, 'commit').kind, 'none');
-    assert.equal(peeledObject(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'tree').kind, 'none');
-    assert.equal(peeledObject(ws.root, '--all', 'commit').kind, 'unreadable');
+    assert.deepEqual(peeledObject(resolveProjectContext(ws.root), inWeb, 'commit'), { kind: 'found', value: inWeb });
+    assert.deepEqual(peeledObject(resolveProjectContext(ws.root), inWeb, 'tree'), { kind: 'found', value: tree });
+    assert.equal(peeledObject(resolveProjectContext(ws.root), tree, 'commit').kind, 'none');
+    assert.equal(peeledObject(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'tree').kind, 'none');
+    assert.equal(peeledObject(resolveProjectContext(ws.root), '--all', 'commit').kind, 'unreadable');
     // `holder` picks the repo: HEAD of the repo that holds `inWeb`, not of the first repo of the walk.
-    assert.deepEqual(peeledObject(ws.root, 'HEAD', 'commit', inWeb), { kind: 'found', value: inWeb });
-    assert.equal(peeledObject(ws.root, 'HEAD', 'commit', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef').kind, 'none');
+    assert.deepEqual(peeledObject(resolveProjectContext(ws.root), 'HEAD', 'commit', inWeb), { kind: 'found', value: inWeb });
+    assert.equal(peeledObject(resolveProjectContext(ws.root), 'HEAD', 'commit', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef').kind, 'none');
   });
 
   test('[negative] commitIsKnown is unreadable for an unsafe argument and for an unreadable sub_repos entry, never false', () => {
     const ws = makeWorkspace(['api']);
     const sha = commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.equal(commitIsKnown(ws.root, '--all').kind, 'unreadable');
+    assert.equal(commitIsKnown(resolveProjectContext(ws.root), '--all').kind, 'unreadable');
     // One repo says "no" and the other cannot answer: not a "no".
     write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['api', 'ghost'] } }));
-    assert.equal(commitIsKnown(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef').kind, 'unreadable');
+    assert.equal(commitIsKnown(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef').kind, 'unreadable');
     for (const bad of [[1], ['../outside']]) {
       write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: bad } }));
-      assert.equal(commitIsKnown(ws.root, sha).kind, 'unreadable', JSON.stringify(bad));
+      assert.equal(commitIsKnown(resolveProjectContext(ws.root), sha).kind, 'unreadable', JSON.stringify(bad));
     }
   });
 
   test('[negative] commitHistoryComplete is true for complete sub-repos and false for an unreadable sub_repos entry', () => {
     const ws = makeWorkspace(['api']);
     commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.equal(commitHistoryComplete(ws.root), true);
+    assert.equal(commitHistoryComplete(resolveProjectContext(ws.root)), true);
     for (const bad of [[1], ['../outside'], ['ghost']]) {
       write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: bad } }));
-      assert.equal(commitHistoryComplete(ws.root), false, JSON.stringify(bad));
+      assert.equal(commitHistoryComplete(resolveProjectContext(ws.root)), false, JSON.stringify(bad));
     }
   });
 
@@ -624,9 +625,9 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     ws.repos.app.git('checkout', '-q', '-b', 'side');
     const side = commit(ws.repos.app, 'a.js', 'feat(01-01): add a', 1_700_000_100);
     ws.repos.app.git('checkout', '-q', 'main');
-    assert.equal(subjectsOccurOnHead(ws.root, [side]), false);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), [side]), false);
     commit(ws.repos.app, 'a2.js', 'feat(01-01): add a', 1_700_000_200);
-    assert.equal(subjectsOccurOnHead(ws.root, [side]), true);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), [side]), true);
   });
 
   test('[boundary] subjectsOccurOnHead reads ids that span two sub-repos per repo and is null for an id no repo holds', () => {
@@ -639,12 +640,12 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
       repo.git('checkout', '-q', 'main');
       return side;
     });
-    assert.equal(subjectsOccurOnHead(ws.root, sides), false);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides), false);
     commit(ws.repos.a, 'a2.js', 'feat(01-01): add a', 1_700_000_300);
-    assert.equal(subjectsOccurOnHead(ws.root, sides), false, 'a twin in one repo does not cover the other');
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides), false, 'a twin in one repo does not cover the other');
     commit(ws.repos.b, 'b2.js', 'feat(01-01): add b', 1_700_000_300);
-    assert.equal(subjectsOccurOnHead(ws.root, sides), true);
-    assert.equal(subjectsOccurOnHead(ws.root, [sides[0], 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef']), null);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides), true);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), [sides[0], 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef']), null);
   });
 
   test('[boundary] subjectsOccurOnHead: a subject gone in one repo is false even when another repo cannot answer; true plus unanswered is null', () => {
@@ -664,9 +665,9 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
       return silent ? { ...result, stdout: '' } : result;
     };
     // Repo a lost its subject, repo b cannot answer.
-    assert.equal(subjectsOccurOnHead(ws.root, sides, unansweredIn('b')), false);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides, unansweredIn('b')), false);
     // Repo a kept its subject, repo b cannot answer.
     commit(ws.repos.a, 'a2.js', 'feat(01-01): add a', 1_700_000_300);
-    assert.equal(subjectsOccurOnHead(ws.root, sides, unansweredIn('b')), null);
+    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides, unansweredIn('b')), null);
   });
 });

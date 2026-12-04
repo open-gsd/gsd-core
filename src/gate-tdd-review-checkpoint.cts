@@ -36,6 +36,7 @@ import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, isFull
 import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, summaryCommitsAllUnreachable, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module (#5354)
 import frontmatterMod = require('./frontmatter.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { frontmatterKeyHasValue, extractFrontmatter, rawFrontmatterMapping } = frontmatterMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module (#5354)
 import configFileReadMod = require('./config-file-read.cjs');
@@ -126,8 +127,8 @@ interface PlanCommit {
  * (`pathspecs: ['.']`, as the old `git log -- .` lookup did) — with the sha the ordering check needs.
  * An unresolvable scope (git unavailable, an id that is not `<phase>-<plan>`) is "no commits".
  */
-function planCommits(projectDir: string, planId: string): PlanCommit[] {
-  const scope = resolveEvaluationScope(projectDir, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
+function planCommits(ctx: ProjectContext, planId: string): PlanCommit[] {
+  const scope = resolveEvaluationScope(ctx, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
   const commits: PlanCommit[] = [];
   for (const commit of scope.commits) {
     const kind = /^([a-z]+)\(/.exec(commit.subject)?.[1];
@@ -145,11 +146,11 @@ const shasOfKind = (commits: readonly PlanCommit[], kind: string): string[] =>
  * The pair as soon as one is in order (`--record` seals exactly that pair); `null` when git could not answer for a pair and
  * none was in order (an environment fault is not a violation, so the caller keeps the credit); else `false`.
  */
-function orderedPair(projectDir: string, reds: readonly string[], greens: readonly string[]): LiveEvidence | null | false {
+function orderedPair(ctx: ProjectContext, reds: readonly string[], greens: readonly string[]): LiveEvidence | null | false {
   let unanswered = false;
   for (const red of reds) {
     for (const green of greens) {
-      const redIsAncestor = commitIsAncestor(projectDir, red, green);
+      const redIsAncestor = commitIsAncestor(ctx, red, green);
       if (redIsAncestor === true) return { red, green };
       if (redIsAncestor === null) unanswered = true;
     }
@@ -203,7 +204,7 @@ type LiveEvidence = Pick<SealEntry, 'red' | 'green'>;
 
 /** One TDD plan's row, plus the evidence `--record` seals when it passes. */
 function planRow(
-  projectDir: string,
+  ctx: ProjectContext,
   phaseDir: string,
   planPath: string,
   seal: SealPlans,
@@ -211,20 +212,20 @@ function planRow(
   historyComplete: () => boolean,
 ): { row: TddPlanRow; evidence?: LiveEvidence | SealEntry } {
   const planId = path.basename(planPath, '-PLAN.md');
-  const commits = planCommits(projectDir, planId);
+  const commits = planCommits(ctx, planId);
   const reds = shasOfKind(commits, 'test');
   // #5354: the seal stands in once the plan was squashed away (`sealCredit`: its commits exist, are in order and match the tip, the
   // tree and the plan file, and RED is off HEAD). A live `test(<plan>):` commit proves nothing, since a squash may carry that title or
   // be followed by one. A seal that does not check out credits nothing. It credits RED and GREEN together.
   const entry = Object.hasOwn(seal, planId) ? seal[planId] : undefined;
-  const sealed = sealCredit(projectDir, planPath, entry, historyComplete);
+  const sealed = sealCredit(ctx, planPath, entry, historyComplete);
   const red = reds.length > 0 || sealed !== undefined;
   const refactor = commits.some((c) => c.kind === 'refactor');
 
   // #5275: with a RED present, a GREEN counts only when it descends from a RED. Without one there is
   // nothing to order against and the plan is already missing RED, so a GREEN commit stays credited.
   const inOrder = (greens: readonly string[]): boolean =>
-    greens.length > 0 && (reds.length === 0 || orderedPair(projectDir, reds, greens) !== false);
+    greens.length > 0 && (reds.length === 0 || orderedPair(ctx, reds, greens) !== false);
 
   const ownGreens = greenShas(commits);
   const ownOk = inOrder(ownGreens);
@@ -235,7 +236,7 @@ function planRow(
   // on its own commits alone.
   const dependentGreens = ownOk
     ? []
-    : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(projectDir, id)) }));
+    : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(ctx, id)) }));
   const greenFrom = dependentGreens.filter((d) => inOrder(d.greens)).map((d) => d.id);
   // A sealed GREEN needs no `inOrder` check against a live RED: `sealCredit` already proved the sealed RED precedes the sealed GREEN, which precedes the tip.
   const green = ownOk || greenFrom.length > 0 || sealed !== undefined;
@@ -251,7 +252,7 @@ function planRow(
   const notEvaluableReason: NotEvaluableReason | undefined = !squashedAway ? undefined
     : entry !== undefined
       ? (sealedPair && !historyComplete() ? TDD_ROW_REASON.SEALED_SHALLOW_HISTORY : undefined)
-      : (summaryCommitsAllUnreachable(projectDir, phaseDir, planPath, historyComplete) ? TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE : undefined);
+      : (summaryCommitsAllUnreachable(ctx, phaseDir, planPath, historyComplete) ? TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE : undefined);
   // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
   // missing commit keeps the exact shape it always had (`missing` already says why).
   const verdict: TddRowVerdict = notEvaluableReason !== undefined ? { status: 'NotEvaluable', missing, reason: notEvaluableReason }
@@ -261,7 +262,7 @@ function planRow(
   // reachable, and sealing it would make the next run read the plan as not squashed and drop the seal's GREEN.
   // It seals a RED and GREEN pair that git confirmed in order, so the seal never holds a pair `sealCredit` would refuse.
   const sealGreens = ownOk ? ownGreens : (dependentGreens.find((d) => inOrder(d.greens))?.greens ?? []);
-  const pair = orderedPair(projectDir, reds, sealGreens);
+  const pair = orderedPair(ctx, reds, sealGreens);
   const sealEvidence = sealed ?? (pair && isFullSha(pair.red) && isFullSha(pair.green) ? pair : undefined);
 
   // Key order (status, missing, reason, greenFrom) is part of the payload contract.
@@ -273,8 +274,9 @@ function planRow(
   };
 }
 
-export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: readonly string[] }): GateResult {
-  const { projectDir } = input;
+export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateTddReviewCheckpoint');
+  const ctx = input.ctx;
   const phase = input.args[0] || '';
   if (!phase) {
     return gateUsageFailure(
@@ -295,7 +297,7 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
   // #5170 (ADR-5057 §4): an ABSENT phase directory is `none` (no plans, the skip below); anything
   // that exists but cannot be read is `unreadable` and the verdict says so — an unreadable plan is
   // never "not a TDD plan".
-  const located = resolvePhaseDir(projectDir, phase);
+  const located = resolvePhaseDir(ctx, phase);
   if (located.kind === 'unreadable') {
     return unreadableReview(phase, 0, [{ source: `phase ${phase}`, reason: located.reason }]);
   }
@@ -394,17 +396,17 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
   const evidence = Object.create(null) as Record<string, SealEntry>;
   // One shallow-clone probe per run: history completeness is the same for every plan.
   let complete: boolean | undefined;
-  const historyComplete = (): boolean => complete ??= commitHistoryComplete(projectDir);
+  const historyComplete = (): boolean => complete ??= commitHistoryComplete(ctx);
   for (const planPath of tddPlanFiles) {
-    const { row, evidence: sealEvidence } = planRow(projectDir, phaseDir, planPath, seal, dependents, historyComplete);
+    const { row, evidence: sealEvidence } = planRow(ctx, phaseDir, planPath, seal, dependents, historyComplete);
     rows.push(row.status === 'FAIL' && acceptedDeviations.has(row.planId) ? { ...row, deviationAccepted: true as const } : row);
     if (!sealEvidence || !parsed.data.record) continue;
     if ('tip' in sealEvidence) {
       evidence[row.planId] = sealEvidence;
       continue;
     }
-    const tip = peeledObject(projectDir, 'HEAD', 'commit', sealEvidence.green);
-    const tree = tip.kind === 'found' ? peeledObject(projectDir, tip.value, 'tree') : tip;
+    const tip = peeledObject(ctx, 'HEAD', 'commit', sealEvidence.green);
+    const tree = tip.kind === 'found' ? peeledObject(ctx, tip.value, 'tree') : tip;
     const plan = planDigest(planPath);
     if (tip.kind !== 'found' || tree.kind !== 'found' || plan === null) {
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it` }]);
@@ -459,7 +461,7 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
   // #5354: --record seals every passing plan's evidence so it survives a squash merge.
   if (phaseDir && Object.keys(evidence).length > 0 && parsed.data.record) {
     // The write is the gate's only one: the phase directory must realpath inside the project (or its own `.planning`) first, so a symlinked phase directory cannot redirect it.
-    const contained = resolveContainedPath(phaseDir, projectDir);
+    const contained = resolveContainedPath(phaseDir, ctx);
     if (isGateUsageFailure(contained)) {
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: contained.failure.message }], { rows, violations, table });
     }

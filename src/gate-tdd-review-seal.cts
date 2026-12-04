@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { evidenceFound, evidenceNone, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, readTextEvidence, type Evidence } from './gate-evidence.cjs';
 import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
+import type { ProjectContext } from './project-context.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 import { normalizeEol } from './text-lines.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module (#5354)
@@ -103,10 +104,10 @@ export type CommitReachability = 'reachable' | 'unreachable' | 'missing';
  * answers it, and `missing` when that answer is `null` and git does not know the object. `null` means git could
  * not answer (a timeout, no git, an unsafe argument): not a "no".
  */
-export function commitReachability(projectDir: string, sha: string, of: string): CommitReachability | null {
-  const ancestor = commitIsAncestor(projectDir, sha, of);
+export function commitReachability(ctx: ProjectContext, sha: string, of: string): CommitReachability | null {
+  const ancestor = commitIsAncestor(ctx, sha, of);
   if (ancestor !== null) return ancestor ? 'reachable' : 'unreachable';
-  const known = commitIsKnown(projectDir, sha);
+  const known = commitIsKnown(ctx, sha);
   return known.kind === 'found' && !known.value ? 'missing' : null;
 }
 
@@ -137,13 +138,13 @@ export function planDigest(planPath: string): string | null {
  * and the plan file must match what `--record` saw, and RED must be off HEAD (a commit that is on HEAD was not squashed).
  * A hash git does not know is no credit: only a shallow clone may lack them, and the caller reports that as `NotEvaluable`.
  */
-export function sealCredit(projectDir: string, planPath: string, entry: Partial<SealEntry> | undefined, historyComplete: () => boolean): SealEntry | undefined {
+export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial<SealEntry> | undefined, historyComplete: () => boolean): SealEntry | undefined {
   if (entry === undefined) return undefined;
   const { red, green, tip, tree, plan } = entry;
   if (!isFullSha(red) || !isFullSha(green) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string' || red === green) return undefined;
-  if (!commitIsGone(commitReachability(projectDir, red, 'HEAD'), historyComplete)) return undefined;
-  const ordered = commitIsAncestor(projectDir, red, green) === true && commitIsAncestor(projectDir, green, tip) === true;
-  const peeled = ordered ? peeledObject(projectDir, tip, 'tree') : evidenceNone();
+  if (!commitIsGone(commitReachability(ctx, red, 'HEAD'), historyComplete)) return undefined;
+  const ordered = commitIsAncestor(ctx, red, green) === true && commitIsAncestor(ctx, green, tip) === true;
+  const peeled = ordered ? peeledObject(ctx, tip, 'tree') : evidenceNone();
   return peeled.kind === 'found' && peeled.value === tree && planDigest(planPath) === plan ? { red, green, tip, tree, plan } : undefined;
 }
 
@@ -161,7 +162,7 @@ export function sealCredit(projectDir: string, planPath: string, entry: Partial<
  * a rebase or amend rewrote the plan; it was not squashed. Squash evidence for a plan whose task subjects
  * survive is the seal (`--record` before the squash), which `planRow` reads first.
  */
-export function summaryCommitsAllUnreachable(projectDir: string, phaseDir: string, planPath: string, historyComplete: () => boolean): boolean {
+export function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: string, planPath: string, historyComplete: () => boolean): boolean {
   const rel = toPosixPath(path.relative(phaseDir, planPath));
   for (const candidate of summaryCandidates(rel)) {
     const summary = readBoundedText(path.join(phaseDir, candidate));
@@ -172,10 +173,10 @@ export function summaryCommitsAllUnreachable(projectDir: string, phaseDir: strin
     if (refs.length === 0 || refs.length > SUMMARY_REFS_MAX) return false;
     // Stop at the first ref that is not gone (reachable, unknown, or git could not answer): the plan is then an ordinary failure.
     for (const id of refs) {
-      if (!commitIsGone(commitReachability(projectDir, id, 'HEAD'), historyComplete)) return false;
+      if (!commitIsGone(commitReachability(ctx, id, 'HEAD'), historyComplete)) return false;
     }
     // Squashed only when some subject is gone from HEAD; a failed lookup (null) leans to FAIL, like rewritten.
-    const occurs = subjectsOccurOnHead(projectDir, refs);
+    const occurs = subjectsOccurOnHead(ctx, refs);
     return occurs.kind === 'found' && !occurs.value;
   }
   return false;
