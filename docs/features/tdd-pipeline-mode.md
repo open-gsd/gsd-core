@@ -73,8 +73,8 @@ two together): `*.test.*`, `*.spec.*`, `tests/` or `test/` and `__tests__/` dire
 `*_test.go`, `test_*.py`, `*_test.py`, `*_test.exs`, `*_spec.rb` and `*_test.rb`. The gate also
 matches a nested twin of each root-anchored entry (`tests/`, `__tests__/`, `test_*.py`), as the
 router does (#5181). Letter case is ignored on both sides: the router folds case itself and the
-gate passes the list behind git's `:(icase)` pathspec magic, so a RED commit made only of `Tests/foo.rs` or `Foo.TEST.js` is
-found (#5766).
+gate passes the list behind git's `:(icase)` pathspec magic, so a RED commit made only of
+`Tests/foo.rs` or `Foo.TEST.js` is found (#5766).
 
 The upstream parsers (`tap-parser` and `saxes`) ship as reproducible bundles,
 including license notices, so installed runtimes need no `node_modules`.
