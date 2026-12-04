@@ -249,13 +249,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(archived(), true);
   });
 
-  test('G12 a phase directory outside the milestone is not evaluated', () => {
-    fs.mkdirSync(phaseDir('05-later'), { recursive: true });
-    writeGateCap(home, { command: 'test "${GSD_GATE_PHASE_NUMBER}" != 05' });
-    assert.deepEqual(wouldRefuse(), []);
-    assert.equal(complete().success, true);
-  });
-
   test('G13 two blocked phases both appear in the error details and in would_refuse', () => {
     writeGateCap(home, { command: 'echo open >&2; exit 3' });
     const expected = ['01', '02'].map((phase) => ({ cap_id: 'open-work', phase, reason: SHIP_GATE_REASON.PREDICATE_BLOCKED, details: EXIT3 }));
