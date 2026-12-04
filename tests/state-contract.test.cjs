@@ -496,7 +496,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     return warnings.find((w) => w.code === 'W034');
   };
   // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
-  const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(cwd))[0].remedy.args;
+  const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(stubProjectContext(cwd)))[0].remedy.args;
   // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for the default mode.
   const finalScopedCommit = (tmpDir, rel, files = ['--files', `${rel}/STATE.md`]) => {
     editStateMd(tmpDir, rel);
@@ -1578,7 +1578,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
     test('aStagedRemovalListingGitCannotAnswerIsUnreadableNotEmpty', (t) => {
       const outside = createTempDir('gsd-5505-nogit-');
       t.after(() => cleanup(outside));
-      const listing = listStagedStateJsonRemovals(outside);
+      const listing = listStagedStateJsonRemovals(stubProjectContext(outside));
       assert.deepStrictEqual([listing.value, listing.scope], [[], SCOPE.UNREADABLE]);
     });
 
@@ -1599,7 +1599,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       publishStateContract(stubProjectContext(tmpDir));
       assert.strictEqual(fs.readFileSync(target, 'utf8'), '', 'the link target is untouched');
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
-      assert.deepStrictEqual(buildStateJsonTracked(tmpDir).value, ['.planning/state.json'], 'W034 still names it');
+      assert.deepStrictEqual(buildStateJsonTracked(stubProjectContext(tmpDir)).value, ['.planning/state.json'], 'W034 still names it');
       // control: a plain rule file takes the migration
       fs.unlinkSync(rulePathOf(tmpDir));
       publishStateContract(stubProjectContext(tmpDir));

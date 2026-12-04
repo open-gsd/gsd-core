@@ -724,7 +724,8 @@ function buildPlanningTrackedField(ctx: ProjectContext): { value: { tracked: boo
 }
 
 /** Tracked copies of the derived state.json (#5505); a listing git cannot answer is UNREADABLE, not empty. */
-function buildStateJsonTracked(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+function buildStateJsonTracked(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+  const cwd = ctx.projectRoot;
   try {
     const r = execGit(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
@@ -739,7 +740,8 @@ function buildStateJsonTracked(cwd: string, timeout: number = PLANNING_TRACKED_G
  * Publish paths whose removal from the index is staged (#5505): what a migration that stopped after `git rm --cached`
  * leaves behind. Listed beside `buildStateJsonTracked` so both read the one pathspec list; a listing git cannot answer is UNREADABLE, not empty.
  */
-function listStagedStateJsonRemovals(cwd: string, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+function listStagedStateJsonRemovals(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+  const cwd = ctx.projectRoot;
   try {
     const r = execGit(['diff', '--cached', '--name-only', '-z', '--diff-filter=D', '--relative', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
@@ -1422,7 +1424,7 @@ function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } 
     // project root that `.planning` is read from. Callers holding a context pass `ctx.repoRoot`.
     worktreeHealth: buildWorktreeHealthField(opts.repoRoot ?? cwd),
     planningTracked: buildPlanningTrackedField(ctx),
-    stateJsonTracked: buildStateJsonTracked(cwd),
+    stateJsonTracked: buildStateJsonTracked(ctx),
     projectSections: buildProjectSectionsField(ctx),
     statePhaseTokens: stateFields.statePhaseTokens,
     stateStatus: stateFields.stateStatus,

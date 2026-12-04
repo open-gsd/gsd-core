@@ -441,10 +441,11 @@ export function buildStateContract(ctx: ProjectContext, deps?: StateContractDeps
  * are idempotent, so rerunning is a no-op. `cmdCommit` carries the staged removals and rules into the
  * next scoped commit. A staged-removal listing git cannot answer ends the call: nothing to do.
  */
-function untrackTrackedStateJson(cwd: string): void {
+function untrackTrackedStateJson(ctx: ProjectContext): void {
+  const cwd = ctx.projectRoot;
   const git = (args: string[]) => owners().execGit(['--literal-pathspecs', ...args], { cwd, timeout: owners().GIT_PROBE_TIMEOUT_MS });
-  const tracked = owners().buildStateJsonTracked(cwd, owners().GIT_PROBE_TIMEOUT_MS).value;
-  const removals = owners().listStagedStateJsonRemovals(cwd, owners().GIT_PROBE_TIMEOUT_MS);
+  const tracked = owners().buildStateJsonTracked(ctx, owners().GIT_PROBE_TIMEOUT_MS).value;
+  const removals = owners().listStagedStateJsonRemovals(ctx, owners().GIT_PROBE_TIMEOUT_MS);
   // Without the staged list there is no way to tell a half-done migration from the user's own `git rm --cached`.
   if (removals.scope === owners().SCOPE.UNREADABLE) return;
   const halfDone = removals.value;
@@ -498,7 +499,7 @@ function excludeWhenGitOwns(ctx: ProjectContext, stateDir: string): void {
   const cwd = ctx.projectRoot;
   const commitDocs = owners().loadConfig(ctx, { persist: false, quiet: true })['commit_docs'];
   if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().isGitIgnored(ctx, '.planning')).resolved) return;
-  if (owners().excludeFromGit(cwd, stateDir, 'state.json')) untrackTrackedStateJson(cwd);
+  if (owners().excludeFromGit(cwd, stateDir, 'state.json')) untrackTrackedStateJson(ctx);
 }
 
 /**
