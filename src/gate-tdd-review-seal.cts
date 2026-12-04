@@ -34,7 +34,9 @@ export const REPO_TEXT_MAX_BYTES = 64 * 1024;
  * - each id costs at most R `git merge-base` and, when git does not know it, R `git rev-parse --verify`, plus one `git rev-parse --show-toplevel`
  *   per walk when `planning.sub_repos` is set; the loop stops at the first id that is not gone, so at most (2 * R + 2) * SUMMARY_REFS_MAX;
  * - one `git rev-parse --is-shallow-repository` per repo, at most once per run (the caller's `historyComplete` memo);
- * - when every id exists, per repo holding ids: one `git log --no-walk` over its ids, one for their commit times, one `git --version` and one `git log` over HEAD; plus, when R is above 1, two `git rev-parse --show-toplevel` and up to R * the number of ids `git rev-parse --verify` probes that find each id's repo.
+ * - when every id exists, per repo holding ids: one `git log --no-walk` over its ids, one for their commit times,
+ *   one `git --version` and one `git log` over HEAD; plus, when R is above 1, two `git rev-parse --show-toplevel`
+ *   and up to R * the number of ids `git rev-parse --verify` probes that find each id's repo.
  */
 export const SUMMARY_REFS_MAX = 64;
 
@@ -119,7 +121,11 @@ export function commitIsGone(reach: CommitReachability | null, historyComplete: 
   return reach === 'unreachable' && historyComplete();
 }
 
-/** The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. CRLF counts as LF: a Windows checkout with `core.autocrlf` rewrites a squashed-in plan, and the seal was recorded from the LF form. */
+/**
+ * The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans
+ * unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. CRLF counts as LF: a Windows
+ * checkout with `core.autocrlf` rewrites a squashed-in plan, and the seal was recorded from the LF form.
+ */
 export function planDigest(planPath: string): string | null {
   const text = readTextEvidence(planPath);
   return text.kind === 'found' ? createHash('sha256').update(normalizeEol(text.value)).digest('hex') : null;
