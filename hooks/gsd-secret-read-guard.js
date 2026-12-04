@@ -5418,6 +5418,17 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
     }
   }
 
+  // The operands of the command piped in are judged as the words xargs reads, as next judges them, before any check
+  // below can return (#6408 Major 1 of the fifth review): `printf '%d\n' .env | xargs sh -c 'echo hi'` stays blocked
+  // although the guard does not render that printf and the script takes no word. With `-a` the pipe is not xargs's.
+  const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
+  const prevCmd = argFile === null && (op === '|' || op === '|&') && prevSeg >= 0
+    ? resolveCommand((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word')) : null;
+  if (prevCmd) {
+    const piped = judgeStdinWords(prevCmd.operands);
+    if (piped) return piped;
+  }
+
   // #6282: words from a source the guard cannot read (an arg file, `< list`, a printf it does not render) may name
   // a secret the sub-command then reads, so they are denied unless the sub-command takes none of them. So are words
   // split at a `-d` delimiter it cannot decode.
@@ -5475,14 +5486,7 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
     return { code: 'xargs-input-unseen', text: stdin.unjoined };
   };
 
-  const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
-  if (op !== '|' && op !== '|&') return lastChecks();
-  if (prevSeg < 0) return lastChecks();
-
-  const prevCmd = resolveCommand((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word'));
   if (!prevCmd) return lastChecks();
-  const piped = judgeStdinWords(prevCmd.operands);
-  if (piped) return piped;
   const filledPiped = filledReplaceRead(subIsShell ? [] : subOperands, replaceStr, prevCmd.operands);
   if (filledPiped) return filledPiped;
   return lastChecks();
