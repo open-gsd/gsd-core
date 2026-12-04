@@ -105,8 +105,10 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   };
   const writeRoadmap = (phases) => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
 
-  // Default deps: the gate command runs in a real shell, no stub.
-  const blockedAt = (dirs) => findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), dirs, SCOPE.COMPLETE, 'v1.0').blocked;
+  // Default deps run no shell here: the artifact predicate reads files; a command gate passes a stub.
+  const blockedAt = (dirs, deps) => findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), dirs, SCOPE.COMPLETE, 'v1.0', undefined, deps).blocked;
+  // The stub shell exits with the code the gate command names (`exit N`), so no process spawns.
+  const exitsWithNamedCode = stubDeps((opts) => ({ exitCode: Number(/exit (\d+)/.exec(opts.command)[1]), stdout: '', stderr: '', signal: null, timedOut: false }));
 
   test('G9 several gates: an advisory pass then a blocking failure still blocks', (t) => {
     withHome(t, home);
@@ -114,7 +116,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
       { check: { predicate: { kind: 'command-exit-zero', command: 'exit 0' } }, blocking: false, onError: 'skip' },
       { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' },
     ] });
-    assert.deepEqual(blockedAt(['01-foundation']).map((b) => b.reason), [SHIP_GATE_REASON.PREDICATE_BLOCKED]);
+    assert.deepEqual(blockedAt(['01-foundation'], exitsWithNamedCode).map((b) => b.reason), [SHIP_GATE_REASON.PREDICATE_BLOCKED]);
   });
 
   test('G10 artifact-frontmatter-equals resolves against each phase dir', (t) => {
