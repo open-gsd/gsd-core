@@ -19,6 +19,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const GATE_PATH = require.resolve('../gsd-core/bin/lib/gate-api-coverage-verify-pre.cjs');
 const LOCATOR_PATH = require.resolve('../gsd-core/bin/lib/phase-locator.cjs');
@@ -64,7 +65,7 @@ describe('api-coverage.verify-pre refuses a resolved phase dir outside .planning
     test(`a resolver answering ${JSON.stringify(directory)} -> the escape arm, nothing evaluated`, () => {
       withProject((dir) => {
         const gate = loadGateWith(() => ({ directory, phase_number: '01' }));
-        const result = gate.evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['01-x'] });
+        const result = gate.evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['01-x'] });
         assert.equal(result.outcome, 'block');
         assert.equal(result.block, true);
         assert.deepStrictEqual(result.payload, ESCAPE_PAYLOAD);
@@ -76,7 +77,7 @@ describe('api-coverage.verify-pre refuses a resolved phase dir outside .planning
   test('control: a resolved dir under .planning/phases is NOT refused by that arm', () => {
     withProject((dir) => {
       const gate = loadGateWith(() => ({ directory: '.planning/phases/01-x', phase_number: '01' }));
-      const result = gate.evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['01-x'] });
+      const result = gate.evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['01-x'] });
       assert.notEqual(result.payload.message, ESCAPE_PAYLOAD.message);
       assert.equal(result.payload.scope_unavailable, true, 'an empty phase reaches the scope-empty arm');
     });
@@ -85,7 +86,7 @@ describe('api-coverage.verify-pre refuses a resolved phase dir outside .planning
   test('control: a resolved dir under .planning/milestones is NOT refused by that arm', () => {
     withProject((dir) => {
       const gate = loadGateWith(() => ({ directory: '.planning/milestones/v1.0-phases/01-x', phase_number: '01' }));
-      const result = gate.evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['01-x'] });
+      const result = gate.evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['01-x'] });
       assert.notEqual(result.payload.message, ESCAPE_PAYLOAD.message);
     });
   });
@@ -94,7 +95,7 @@ describe('api-coverage.verify-pre refuses a resolved phase dir outside .planning
     withProject((dir) => {
       loadGateWith(() => ({ directory: 'src', phase_number: '01' }));
       const real = require(GATE_PATH);
-      const result = real.evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['99-missing'] });
+      const result = real.evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['99-missing'] });
       assert.equal(result.payload.phase_lookup_failed, true, 'the real resolver found no such phase');
     });
   });

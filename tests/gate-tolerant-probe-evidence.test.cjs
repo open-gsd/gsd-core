@@ -25,6 +25,7 @@ const { runGapAnalysis } = require('../gsd-core/bin/lib/gap-checker.cjs');
 const { evaluateApiCoverageVerifyPre } = require('../gsd-core/bin/lib/gate-api-coverage-verify-pre.cjs');
 const { evaluateDecisionCoveragePlan } = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
 const { evaluateDecisionCoverageVerify } = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const PHASE = '.planning/phases/01-x';
 const DECISIONS = ['<decisions>', '- **D-01:** Use PostgreSQL for the primary datastore layer', '</decisions>', ''].join('\n');
@@ -53,11 +54,11 @@ describe('gap-analysis: every read is typed evidence', () => {
   test('[control] a project whose files all read is advisory with no `unreadable` field', () => {
     const dir = cleanProject();
     try {
-      const verdict = evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE, 'REQ-01'] });
+      const verdict = evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE, 'REQ-01'] });
       assert.equal(verdict.outcome, 'advisory');
       assert.equal(verdict.payload.passed, true);
       assert.equal('unreadable' in verdict.payload, false);
-      assert.equal('unreadable' in runGapAnalysis(dir, PHASE, { phaseReqIds: 'REQ-01' }), false);
+      assert.equal('unreadable' in runGapAnalysis(resolveProjectContext(dir), PHASE, { phaseReqIds: 'REQ-01' }), false);
     } finally { cleanup(dir); }
   });
 
@@ -65,7 +66,7 @@ describe('gap-analysis: every read is typed evidence', () => {
     const dir = createTempProject('gate-tolerant-');
     try {
       mkdir(dir, PHASE);
-      const verdict = evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE] });
+      const verdict = evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE] });
       assert.equal(verdict.outcome, 'advisory');
       assert.equal(verdict.payload.passed, true);
     } finally { cleanup(dir); }
@@ -76,7 +77,7 @@ describe('gap-analysis: every read is typed evidence', () => {
     try {
       cleanup(path.join(dir, '.planning/REQUIREMENTS.md'));
       mkdir(dir, '.planning/REQUIREMENTS.md'); // a directory where the file belongs: EISDIR
-      const verdict = evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE, 'REQ-01'] });
+      const verdict = evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE, 'REQ-01'] });
       assert.equal(verdict.outcome, 'unreadable');
       assert.equal(verdict.block, false);
       assert.equal(verdict.payload.passed, false);
@@ -90,7 +91,7 @@ describe('gap-analysis: every read is typed evidence', () => {
     try {
       cleanup(path.join(dir, PHASE, '01-CONTEXT.md'));
       mkdir(dir, `${PHASE}/01-CONTEXT.md`);
-      const verdict = evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE, 'REQ-01'] });
+      const verdict = evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE, 'REQ-01'] });
       assert.equal(verdict.outcome, 'unreadable');
       assert.deepEqual(verdict.payload.unreadable.map((u) => path.basename(u.span)), ['01-CONTEXT.md']);
     } finally { cleanup(dir); }
@@ -100,7 +101,7 @@ describe('gap-analysis: every read is typed evidence', () => {
     const dir = cleanProject();
     try {
       const verdict = withFsFailure('readFileSync', (p) => p.endsWith('01-01-PLAN.md'), 'EACCES', () =>
-        evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE, 'REQ-01'] }));
+        evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE, 'REQ-01'] }));
       assert.equal(verdict.outcome, 'unreadable');
       assert.deepEqual(verdict.payload.unreadable.map((u) => [path.basename(u.span), u.reason]), [['01-01-PLAN.md', 'EACCES']]);
     } finally { cleanup(dir); }
@@ -110,11 +111,11 @@ describe('gap-analysis: every read is typed evidence', () => {
     const dir = cleanProject();
     try {
       write(dir, '.planning/config.json', '{ not json');
-      const result = runGapAnalysis(dir, PHASE, { phaseReqIds: 'REQ-01' });
+      const result = runGapAnalysis(resolveProjectContext(dir), PHASE, { phaseReqIds: 'REQ-01' });
       assert.equal(result.enabled, true);
       assert.equal(result.counts.total, 2);
       assert.deepEqual(result.unreadable.map((u) => path.basename(u.span)), ['config.json']);
-      assert.equal(evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE, 'REQ-01'] }).outcome, 'unreadable');
+      assert.equal(evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE, 'REQ-01'] }).outcome, 'unreadable');
     } finally { cleanup(dir); }
   });
 
@@ -122,7 +123,7 @@ describe('gap-analysis: every read is typed evidence', () => {
     const dir = cleanProject();
     try {
       write(dir, '.planning/config.json', '{"workflow":{"post_planning_gaps":false}}');
-      const verdict = evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE] });
+      const verdict = evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE] });
       assert.equal(verdict.outcome, 'advisory');
       assert.equal(verdict.payload.enabled, false);
     } finally { cleanup(dir); }
@@ -198,7 +199,7 @@ describe('api-coverage.verify-pre: the phases-tree probe is evidence', () => {
     const dir = createTempProject('gate-tolerant-');
     try {
       cleanup(path.join(dir, '.planning', 'phases'));
-      const verdict = evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['01-x'] });
+      const verdict = evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['01-x'] });
       assert.equal(verdict.outcome, 'pass');
       assert.equal(verdict.payload.coverage_present, false);
     } finally { cleanup(dir); }
@@ -209,7 +210,7 @@ describe('api-coverage.verify-pre: the phases-tree probe is evidence', () => {
     try {
       mkdir(dir, '.planning/phases/01-x');
       const verdict = withFsFailure('statSync', (p) => p.endsWith(path.join('.planning', 'phases')), 'EACCES', () =>
-        evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['01-x'] }));
+        evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['01-x'] }));
       assert.equal(verdict.outcome, 'unreadable');
       assert.equal(verdict.block, true);
       assert.equal(verdict.payload.read_error, 'EACCES');
@@ -221,7 +222,7 @@ describe('api-coverage.verify-pre: the phases-tree probe is evidence', () => {
     try {
       mkdir(dir, '.planning/phases/01-x');
       const verdict = withFsFailure('statSync', (p) => p.endsWith(path.join('phases', '01-x')), 'EACCES', () =>
-        evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['01-x'] }));
+        evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['01-x'] }));
       assert.equal(verdict.outcome, 'unreadable');
       assert.equal(verdict.block, true);
     } finally { cleanup(dir); }
@@ -234,10 +235,10 @@ describe('decision-coverage: the CONTEXT.md probe is evidence', () => {
     try {
       mkdir(dir, PHASE);
       const context = `${PHASE}/01-CONTEXT.md`;
-      const plan = evaluateDecisionCoveragePlan({ projectDir: dir, args: [PHASE, context] });
+      const plan = evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: [PHASE, context] });
       assert.equal(plan.outcome, 'skip');
       assert.equal(plan.payload.reason, 'CONTEXT.md missing');
-      const verify = evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE, context] });
+      const verify = evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE, context] });
       assert.equal(verify.outcome, 'skip');
       assert.equal(verify.payload.reason, 'CONTEXT.md missing');
     } finally { cleanup(dir); }
@@ -248,7 +249,7 @@ describe('decision-coverage: the CONTEXT.md probe is evidence', () => {
     try {
       write(dir, `${PHASE}/01-CONTEXT.md`, DECISIONS);
       const verdict = withFsFailure('statSync', (p) => p.endsWith('01-CONTEXT.md'), 'EACCES', () =>
-        evaluateDecisionCoveragePlan({ projectDir: dir, args: [PHASE, `${PHASE}/01-CONTEXT.md`] }));
+        evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: [PHASE, `${PHASE}/01-CONTEXT.md`] }));
       assert.equal(verdict.outcome, 'unreadable');
       assert.equal(verdict.block, true);
       assert.notEqual(verdict.payload.reason, 'CONTEXT.md missing');
@@ -259,7 +260,7 @@ describe('decision-coverage: the CONTEXT.md probe is evidence', () => {
     const dir = createTempProject('gate-tolerant-');
     try {
       mkdir(dir, `${PHASE}/01-CONTEXT.md`);
-      const verdict = evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE, `${PHASE}/01-CONTEXT.md`] });
+      const verdict = evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE, `${PHASE}/01-CONTEXT.md`] });
       assert.equal(verdict.outcome, 'unreadable');
       assert.equal(verdict.block, false);
     } finally { cleanup(dir); }
@@ -270,7 +271,7 @@ describe('decision-coverage: the CONTEXT.md probe is evidence', () => {
     try {
       write(dir, `${PHASE}/01-CONTEXT.md`, DECISIONS);
       const verdict = withFsFailure('readFileSync', (p) => p.endsWith('01-CONTEXT.md'), 'EACCES', () =>
-        evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE, `${PHASE}/01-CONTEXT.md`] }));
+        evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE, `${PHASE}/01-CONTEXT.md`] }));
       assert.equal(verdict.outcome, 'unreadable');
     } finally { cleanup(dir); }
   });

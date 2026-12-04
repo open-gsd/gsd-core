@@ -53,6 +53,7 @@ const { MODEL_PROFILES } = require('../../gsd-core/bin/lib/model-profiles.cjs');
 const EXPECTED_AGENTS = Object.keys(MODEL_PROFILES);
 
 const { RULES } = require('../../gsd-core/bin/lib/health-diagnostic-rules/agent-install.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 const rule = RULES.find((r) => r.code === 'W010');
 
 // ─── Fixture helpers (copied verbatim from tests/planning-snapshot.test.cjs's
@@ -100,7 +101,7 @@ describe('agent-install rule (W010)', () => {
     createCompleteAgentsDir(agentsDir);
     withAgentsDirOverride(t, agentsDir);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snapshot.agentInstall.scope, SCOPE.COMPLETE);
     assert.deepStrictEqual(rule.check(snapshot), []);
   });
@@ -112,7 +113,7 @@ describe('agent-install rule (W010)', () => {
     withAgentsDirOverride(t, agentsDir);
     // agentsDir deliberately never created.
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snapshot.agentInstall.scope, SCOPE.COMPLETE);
     assert.strictEqual(snapshot.agentInstall.value.installed_agents.length, 0);
 
@@ -150,7 +151,7 @@ describe('agent-install rule (W010)', () => {
     writeManifest(agentsDir, manifestFiles);
     withAgentsDirOverride(t, agentsDir);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snapshot.agentInstall.value.missing_agents.length, 0);
     assert.deepStrictEqual(snapshot.agentInstall.value.incomplete_agents, [incompleteAgent]);
 
@@ -186,7 +187,7 @@ describe('agent-install rule (W010)', () => {
     writeManifest(agentsDir, manifestFiles);
     withAgentsDirOverride(t, agentsDir);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snapshot.agentInstall.value.missing_agents, [missingAgent]);
     assert.deepStrictEqual(snapshot.agentInstall.value.incomplete_agents, [incompleteAgent]);
 
@@ -219,7 +220,7 @@ describe('agent-install rule (W010)', () => {
     writeManifest(agentsDir, manifestFiles);
     withAgentsDirOverride(t, agentsDir);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snapshot.agentInstall.value.missing_agents, [missingAgent]);
     assert.deepStrictEqual(snapshot.agentInstall.value.incomplete_agents, []);
 

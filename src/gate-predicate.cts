@@ -33,6 +33,7 @@ import { tryWithinRoot } from './security.cjs';
 import gatePredicateEval = require('./gate-predicate-evaluator.cjs');
 const { evaluatePredicate } = gatePredicateEval;
 import { execTool, platformReadSync } from './shell-command-projection.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 /**
  * Production subprocess binding for the gate-predicate evaluator. Wraps the
@@ -118,10 +119,12 @@ export function buildPredicateDeps() {
 }
 
 export function evaluateCheckPredicate(
-  input: { projectDir: string; args: readonly string[] },
+  input: { ctx: ProjectContext; args: readonly string[] },
   deps: ReturnType<typeof buildPredicateDeps> = buildPredicateDeps(),
 ): GateResult {
-  const { projectDir } = input;
+  requireProjectContext(input.ctx, 'evaluateCheckPredicate');
+  const ctx = input.ctx;
+  const projectDir = ctx.projectRoot;
   const flags = parsePredicateFlags(input.args);
   const predicateJson = flags['predicate'];
   if (!predicateJson) {
@@ -139,11 +142,11 @@ export function evaluateCheckPredicate(
   const rawPhaseDir = flags['phase-dir'];
   let resolvedPhaseDir: string | undefined = rawPhaseDir;
   if (typeof rawPhaseDir === 'string' && rawPhaseDir !== '') {
-    const resolved = resolveContainedPath(rawPhaseDir, projectDir);
+    const resolved = resolveContainedPath(rawPhaseDir, ctx);
     if (isGateUsageFailure(resolved)) return resolved;
     resolvedPhaseDir = resolved;
   }
-  const ctx = {
+  const predicateCtx = {
     cwd: projectDir,
     phaseNumber: flags['phase-number'],
     phaseDir: resolvedPhaseDir,
@@ -151,7 +154,7 @@ export function evaluateCheckPredicate(
   };
   let result;
   try {
-    result = evaluatePredicate(predicate, ctx, deps);
+    result = evaluatePredicate(predicate, predicateCtx, deps);
   } catch (e) {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `gate predicate evaluation failed: ${(e as Error).message}`);
   }
