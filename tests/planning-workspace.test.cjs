@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cleanup, toPosixPath } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 
 const planningWorkspaceDirect = require('../gsd-core/bin/lib/planning-workspace.cjs');
@@ -1063,7 +1064,7 @@ describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () 
         if (scope.project) process.env.GSD_PROJECT = scope.project; else delete process.env.GSD_PROJECT;
         assert.equal(
           commitDocsOptedOut(tmp, scope.ws, scope.project),
-          !loadConfig(tmp, { persist: false, quiet: true }).commit_docs,
+          !loadConfig(stubProjectContext(tmp), { persist: false, quiet: true }).commit_docs,
         );
       });
     }

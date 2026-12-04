@@ -10,6 +10,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
@@ -51,7 +52,7 @@ describe('isGitIgnored (#5505)', () => {
       t.after(() => { cleanup(tmpDir); cleanup(other); });
       fs.appendFileSync(excludeFile(cwdIgnores ? tmpDir : other), '.planning\n');
       stubEnv(t, 'GIT_DIR', path.join(other, '.git'));
-      assert.strictEqual(isGitIgnored(tmpDir, '.planning'), expected);
+      assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), expected);
     });
   }
 
@@ -70,8 +71,8 @@ describe('isGitIgnored (#5505)', () => {
       if (ignored) fs.appendFileSync(excludeFile(tmpDir), '.planning\n');
       const explicit = config.commit_docs ?? config.planning?.commit_docs;
       // an explicit value wins as written (no ignore probe); otherwise the resolver decides
-      const expected = explicit !== undefined ? explicit : resolveCommitDocsTiers(undefined, CONFIG_DEFAULTS.commit_docs, () => isGitIgnored(tmpDir, '.planning/')).resolved;
-      assert.strictEqual(loadConfig(tmpDir, { persist: false, quiet: true }).commit_docs, expected);
+      const expected = explicit !== undefined ? explicit : resolveCommitDocsTiers(undefined, CONFIG_DEFAULTS.commit_docs, () => isGitIgnored(stubProjectContext(tmpDir), '.planning/')).resolved;
+      assert.strictEqual(loadConfig(stubProjectContext(tmpDir), { persist: false, quiet: true }).commit_docs, expected);
     });
   }
 
@@ -85,8 +86,8 @@ describe('isGitIgnored (#5505)', () => {
       timeouts += 1;
       return { status: null, signal: 'SIGTERM', stdout: '', stderr: '', output: null, pid: 0, error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
     });
-    assert.strictEqual(isGitIgnored(tmpDir, '.planning'), false); // fail open
+    assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), false); // fail open
     assert.strictEqual(timeouts, 1);
-    assert.strictEqual(isGitIgnored(tmpDir, '.planning'), true); // the real answer is read, not a cached guess
+    assert.strictEqual(isGitIgnored(stubProjectContext(tmpDir), '.planning'), true); // the real answer is read, not a cached guess
   });
 });

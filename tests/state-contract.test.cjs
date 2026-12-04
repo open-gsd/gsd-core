@@ -50,6 +50,7 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
@@ -1359,7 +1360,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         if (shape.noOwnConfig) fs.mkdirSync(wsDir, { recursive: true });
         else put(path.join(wsDir, 'config.json'), shape.own, shape.ownRaw);
       }
-      const expected = resolveCommitDocsPolicy(loadConfig(tmpDir, { persist: false }), null, () => isGitIgnored(tmpDir, '.planning')).resolved;
+      const expected = resolveCommitDocsPolicy(loadConfig(stubProjectContext(tmpDir), { persist: false }), null, () => isGitIgnored(stubProjectContext(tmpDir), '.planning')).resolved;
       const before = excludeSize(tmpDir);
       publishStateContract(tmpDir);
       // With no workstream directory the publisher writes no state.json and so no entry.
@@ -1482,9 +1483,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
         shape.build({ planning: planningDirOf(tmpDir), home, name });
         const written = [];
         t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
-        loadConfigResolved(tmpDir, { persist: false, quiet: true });
+        loadConfigResolved(stubProjectContext(tmpDir), { persist: false, quiet: true });
         assert.deepStrictEqual(written, []);
-        loadConfigResolved(tmpDir, { persist: false });
+        loadConfigResolved(stubProjectContext(tmpDir), { persist: false });
         assert.ok(written.length > 0, 'the same read, loud, warns');
       });
     }

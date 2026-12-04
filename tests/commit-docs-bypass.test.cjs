@@ -1313,9 +1313,9 @@ describe('#3587 per-phase commit_docs override', () => {
             fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify(cfg));
           }
           if (ignored) fs.appendFileSync(excludeFile(cwd), '.planning\n');
-          const config = loadConfig(cwd, { persist: false });
-          const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(cwd, '.planning')).resolved;
-          assert.deepStrictEqual(loadConfig(cwd, { persist: false, quiet: true }).commit_docs, config.commit_docs);
+          const config = loadConfig(stubProjectContext(cwd), { persist: false });
+          const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(stubProjectContext(cwd), '.planning')).resolved;
+          assert.deepStrictEqual(loadConfig(stubProjectContext(cwd), { persist: false, quiet: true }).commit_docs, config.commit_docs);
           const before = excludeSize(cwd);
           assert.strictEqual(publishStateContract(cwd).published, true);
           assert.strictEqual(excludeSize(cwd) > before, Boolean(expected));
