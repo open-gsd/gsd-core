@@ -394,12 +394,36 @@ for (const [moduleName, name, rootIndex, optional, verb] of ROWS_6937) {
   });
 }
 
+// #6898: the closing PR of the 2c-3 program removes the transitional string form of the planning-workspace helpers.
+// One row per exported helper that took a RootInput: [module, export name, root parameter position, accepts an absent root].
+const MODULES_6898 = {
+  planningWorkspace: require('../gsd-core/bin/lib/planning-workspace.cjs'),
+};
+
+const ROWS_6898 = [
+  'planningDir', 'planningRoot', 'projectConfigPath', 'rootConfigPath', 'readScopedConfigValue', 'worktreesOptedOut',
+  'resolvePhaseIdConvention', 'listAvailableWorkstreams', 'todosDir', 'debugDir', 'planningPaths', 'withPlanningLock',
+  'createPlanningWorkspace', 'getActiveWorkstream', 'peekActiveWorkstream', 'setActiveWorkstream',
+  'diagnoseUnresolvedActiveWorkstream',
+].map((name) => ['planningWorkspace', name, 0, false]);
+
+for (const [moduleName, name, rootIndex, optional, verb] of ROWS_6898) {
+  CASES.push({
+    module: moduleName, name, verb, optional, safe: false, rootIndex,
+    run: (root) => {
+      const args = Array(rootIndex).fill('placeholder');
+      args.push(root);
+      return MODULES_6898[moduleName][name](...args);
+    },
+  });
+}
+
 const MODULES = {
   state, phase, milestone, lock, contract, store, workstream, inventory,
   checkRouter, checkAutoMode, decisionSupport, gapChecker, gateApiCoverage, gateConfig, gateContextDrift, gateDecisionPlan, gateDecisionVerify,
   gateEvaluationScope, gateGapPlanPost, gatePhaseContext, gatePredicate, gateProhibition, gateSchemaDrift, gateTddRed,
   gateTddReview, gateUiPlan, gateUiSafety, gateVerifyPaths, gateVerifyDirections, healthDiagnostic, planningInspect,
-  planningSnapshot, verification, ...MODULES_6937,
+  planningSnapshot, verification, ...MODULES_6937, ...MODULES_6898,
 };
 
 const NOT_CONTEXTS = [
