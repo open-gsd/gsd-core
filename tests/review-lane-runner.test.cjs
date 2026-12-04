@@ -867,7 +867,7 @@ describe('#5491 — antigravity proves it read each plan', () => {
     assert.ok(d.spawns.some((s) => s.argv.some((a) => a.includes('READ-CHECK <plan id>:'))));
   });
 
-  test('a prompt that names no plan header is not asked for READ-CHECK lines (#6286 Nit 2)', async () => {
+  test('a prompt that names no plan header is not asked for READ-CHECK lines (#6286 Nit 2) (control)', async () => {
     const d = deps({
       files: { ...SESSION, [PROMPT]: 'Review this diff.\n```\n#### .planning/p/12.6-01-PLAN.md\n```\n' },
       spawn: (_bin, argv) => { d.spawns.push({ argv }); return { status: 0, stdout: 'Looks fine. see src/a.ts:3', stderr: '' }; },
@@ -878,7 +878,7 @@ describe('#5491 — antigravity proves it read each plan', () => {
     assert.equal(r.readCheck, undefined);
   });
 
-  test('a prompt that names no plan, with no readable agy session, is not stamped (#6286 round 5 Minor 1)', async () => {
+  test('a prompt that names no plan, with no readable agy session, is not stamped (#6286 round 5 Minor 1) (control)', async () => {
     // No SESSION: the conversation cache is missing, so compaction is 'unknown'. With no plan named
     // there was nothing to restate, so there is nothing to check.
     const p = plan('antigravity');
@@ -1003,7 +1003,7 @@ describe('#5491 — antigravity proves it read each plan', () => {
     });
   });
 
-  test('other lanes are not checked', async () => {
+  test('other lanes are not checked (control)', async () => {
     const p = plan('cursor');
     const d = deps({ files: laneFiles(), spawn: () => ({ status: 0, stdout: 'Looks fine. see src/a.ts:3', stderr: '' }) });
     const r = await runLane(p, d, { repoRoot: ROOT });
