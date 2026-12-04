@@ -35,6 +35,7 @@ const assert = require('node:assert/strict');
 
 const core = require('../gsd-core/bin/lib/phase-id.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const B = core.PHASE_HEADING_BASELINE;
 
 // ─── Base spellings, transcribed by hand from d04592de ─────────────────────
@@ -628,7 +629,7 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
       try {
         const content = fs.readFileSync(
           path.join(d, '.planning', 'workstreams', 'foo', 'ROADMAP.md'), 'utf-8');
-        windows.push(withWs(null, () => extractCurrentMilestone(content, d, 'foo')));
+        windows.push(withWs(null, () => extractCurrentMilestone(content, resolveProjectContext(d), 'foo')));
       } finally { cleanupDir(); }
     }
     assert.equal(windows[0], windows[1],
@@ -646,7 +647,7 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
     try {
       const content = fs.readFileSync(
         path.join(d, '.planning', 'workstreams', 'foo', 'ROADMAP.md'), 'utf-8');
-      assert.ok(scopedToGsd02(withWs(null, () => extractCurrentMilestone(content, d, 'foo'))));
+      assert.ok(scopedToGsd02(withWs(null, () => extractCurrentMilestone(content, resolveProjectContext(d), 'foo'))));
     } finally { cleanupDir(); }
   });
 
@@ -656,8 +657,8 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
     try {
       const content = fs.readFileSync(
         path.join(d, '.planning', 'workstreams', 'foo', 'ROADMAP.md'), 'utf-8');
-      const viaArg = withWs(null, () => extractCurrentMilestone(content, d, 'foo'));
-      const viaEnv = withWs('foo', () => extractCurrentMilestone(content, d, undefined));
+      const viaArg = withWs(null, () => extractCurrentMilestone(content, resolveProjectContext(d), 'foo'));
+      const viaEnv = withWs('foo', () => extractCurrentMilestone(content, resolveProjectContext(d), undefined));
       assert.equal(viaArg, viaEnv, 'arg-driven and env-driven reads must agree');
       assert.ok(scopedToGsd02(viaArg), 'both must take the workstream\'s own bracket scoping');
     } finally { cleanupDir(); }

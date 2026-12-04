@@ -29,6 +29,7 @@ const {
 
 const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { routeGraphifyCommand } = require('../gsd-core/bin/lib/graphify-command-router.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -100,7 +101,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query', 'myterm'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0, 'error must not be called');
     assert.strictEqual(calls.length, 1, 'exactly one graphify fn called');
@@ -113,7 +114,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query', 'myterm', '--budget', '5'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0, 'error must not be called');
     assert.strictEqual(calls.length, 1);
@@ -129,7 +130,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 1, 'error must be called once');
     assert.ok(
@@ -146,8 +147,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     const ctx = { projectRoot: CWD, worktreeRoot: CWD };
     routeGraphifyCommand({
-      args: ['graphify', 'status'],
-      cwd: CWD, raw: RAW, error: errFn, ctx, _graphify: mock,
+      args: ['graphify', 'status'], raw: RAW, error: errFn, ctx, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0);
     assert.strictEqual(calls.length, 1);
@@ -160,7 +160,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'diff'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0);
     assert.strictEqual(calls.length, 1);
@@ -173,7 +173,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'build'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0);
     assert.strictEqual(calls.length, 1);
@@ -189,7 +189,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'build', 'snapshot'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0);
     assert.strictEqual(calls.length, 1);
@@ -205,7 +205,7 @@ describe('graphify router: precise unit tests (recording mock)', () => {
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'bogus'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 1, 'error must be called once');
     assert.ok(
@@ -656,7 +656,7 @@ describe('bug #974: --budget missing value → usage error (unit, recording mock
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query', 'myterm', '--budget'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 1,
       `error must be called exactly once; got ${errFn.calls.length} calls`);
@@ -676,7 +676,7 @@ describe('bug #974: --budget missing value → usage error (unit, recording mock
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query', 'myterm', '--budget', 'foo'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 1,
       `error must be called exactly once; got ${errFn.calls.length} calls`);
@@ -692,7 +692,7 @@ describe('bug #974: --budget missing value → usage error (unit, recording mock
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query', 'myterm', '--budget', '0'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0,
       `error must NOT be called for --budget 0; got: ${JSON.stringify(errFn.calls)}`);
@@ -709,7 +709,7 @@ describe('bug #974: --budget missing value → usage error (unit, recording mock
     const errFn = makeErrorRecorder();
     routeGraphifyCommand({
       args: ['graphify', 'query', 'myterm', '--budget', '500'],
-      cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+      ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
     });
     assert.strictEqual(errFn.calls.length, 0,
       `error must NOT be called for --budget 500; got: ${JSON.stringify(errFn.calls)}`);
@@ -838,7 +838,7 @@ describe('bug #974: budget arg parser property tests', () => {
           const errFn = makeErrorRecorder();
           routeGraphifyCommand({
             args: ['graphify', 'query', 'myterm', '--budget', badValue],
-            cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+            ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
           });
           assert.strictEqual(errFn.calls.length, 1,
             `--budget "${badValue}" (NaN) must produce exactly one error call`);
@@ -864,7 +864,7 @@ describe('bug #974: budget arg parser property tests', () => {
       const errFn = makeErrorRecorder();
       routeGraphifyCommand({
         args: ['graphify', 'query', term, '--budget'],
-        cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+        ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
       });
       assert.strictEqual(errFn.calls.length, 1,
         `--budget as last arg: term=${JSON.stringify(term)}: must produce exactly one error call; got ${errFn.calls.length}`);
@@ -883,7 +883,7 @@ describe('bug #974: budget arg parser property tests', () => {
           const errFn = makeErrorRecorder();
           routeGraphifyCommand({
             args: ['graphify', 'query', 'myterm', '--budget', String(n)],
-            cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+            ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
           });
           assert.strictEqual(errFn.calls.length, 0,
             `--budget ${n} (valid positive integer) must not produce an error`);
@@ -911,7 +911,7 @@ describe('bug #974: budget arg parser property tests', () => {
       const errFn = makeErrorRecorder();
       routeGraphifyCommand({
         args: ['graphify', 'query', term],
-        cwd: CWD, raw: RAW, error: errFn, _graphify: mock,
+        ctx: resolveProjectContext(CWD), raw: RAW, error: errFn, _graphify: mock,
       });
       assert.strictEqual(errFn.calls.length, 0,
         `no --budget flag must not produce an error for term "${term}"`);
