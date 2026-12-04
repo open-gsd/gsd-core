@@ -243,8 +243,8 @@ if [ "$TDD_MODE" = "true" ]; then
     # zero-pad tolerant (#4003, #4619, #4748), this branch only. A padded literal grep
     # hard-halted on a correct unpadded RED commit.
     # #4379: this pathspec IS the gate's definition of "a test file". It was
-    # JS/TS-only, so Go tripped on every task; and `**/` never matches a
-    # root-level path, so a root `foo.test.js` was invisible too. Bare globs
+    # JS/TS-only, so Go tripped on every task; and a plain `**/` pathspec never
+    # matches a root-level path, so a root `foo.test.js` was invisible too. Bare globs
     # match at every depth; `tests/`, `__tests__/` and `test_*.py` are root-anchored in git,
     # so each has a nested twin (#5181). NOT widened to ordinary source — that would make
     # the gate pass on any in-scope commit. Trade-offs and the Rust gap:
