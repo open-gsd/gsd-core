@@ -10,6 +10,7 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
 const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
@@ -407,6 +408,12 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
       assert.equal(probe(0, '_lk git x'), 'rc=0');
       assert.equal(probe(1, 'LK_OK=1 _lk git x'), 'rc=1');
       assert.equal(probe(1, '_lk git x'), 'rc=1 FAILED');
+    });
+    // The workflow text runs in the user's shell, which may be zsh: the helpers use no bash-only syntax.
+    const zsh = spawnSync('zsh', ['-c', 'exit 0'], { timeout: 10000 });
+    test('the same helpers run under zsh', { skip: zsh.error ? 'zsh is not installed' : false }, () => {
+      const script = `${helpers()}\ngsd_run() { shift 3; echo out; return 1; }\nLOOKUP_FAILED=\nLK_OK=1 _lkv V git x; echo "rc=$? V=$V"\n_lkv W git x; echo "rc=$? \${LOOKUP_FAILED:+FAILED}"`;
+      assert.equal(spawnSync('zsh', ['-c', script], { encoding: 'utf8', timeout: 30000 }).stdout.trim(), 'rc=1 V=out\nrc=1 FAILED');
     });
   });
 
