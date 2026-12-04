@@ -247,6 +247,43 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     refusal(complete());
   });
 
+  // The token a gate gets as GSD_GATE_PHASE_NUMBER per dir against the phase_number `init.phase-op` hands ship.md for its roadmap id.
+  const gateTokens = (dirs) => {
+    writeGateCap(home, { command: 'printf %s "${GSD_GATE_PHASE_NUMBER}" > "${GSD_GATE_PHASE_DIR}/token"; exit 3' });
+    refusal(complete());
+    return dirs.map((d) => fs.readFileSync(path.join(phaseDir(d), 'token'), 'utf-8'));
+  };
+  const initPhaseNumber = (id) => {
+    const r = runGsdToolsProcess(`query init.phase-op ${id}`, tmpDir, env());
+    assert.equal(r.success, true, r.error);
+    const init = parseJson(r.output, r.output);
+    assert.equal(init.phase_found, true, r.output);
+    return init.phase_number;
+  };
+
+  test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', () => {
+    const scenarios = [
+      { ids: ['1', '1.1'], dirs: ['01-foundation', '01.1-hotfix'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n' },
+      { ids: ['1'], dirs: ['CK-01-foundation'], phases: '### Phase 1: Foundation\n**Goal:** a\n' },
+      { ids: ['1', '2'], dirs: ['01-foundation', '02-24-7-autonomy'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 2: Build\n**Goal:** b\n' },
+    ];
+    for (const { ids, dirs, phases } of scenarios) {
+      for (const d of fs.readdirSync(path.dirname(phaseDir('x')))) cleanup(phaseDir(d));
+      for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
+      assert.deepEqual(gateTokens(dirs).sort(), ids.map(initPhaseNumber).sort(), dirs.join(','));
+    }
+  });
+
+  test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
+    cleanup(phaseDir('01-foundation'));
+    cleanup(phaseDir('02-build'));
+    fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
+    assert.deepEqual(gateTokens(['GSD.02-01-setup']), [initPhaseNumber('01')]);
+  });
+
   test('G22 a double-quoted placeholder in a plain gate command reaches the shell as data: the hostile phase dir name runs no command', () => {
     // relative marker: a path separator or ':' in a dir name is invalid on Windows
     fs.mkdirSync(phaseDir('03-$(touch pwned)'), { recursive: true });
