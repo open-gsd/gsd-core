@@ -26,6 +26,7 @@ const { cleanup } = require('./helpers.cjs');
 const { mergeFederatedConfig } = require('../gsd-core/bin/lib/federated-config.cjs');
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const {
   loadConfig,
   _setFederatedRegistryForTests,
@@ -185,7 +186,7 @@ describe('[happy] loadConfig after capability removal — base keys survive', ()
       },
     });
 
-    const resultWith = loadConfig(tmpDir);
+    const resultWith = loadConfig(stubProjectContext(tmpDir));
     assert.ok(
       typeof resultWith['mytool'] === 'object' && resultWith['mytool'] !== null,
       'mytool section must exist when cap-x is installed',
@@ -200,7 +201,7 @@ describe('[happy] loadConfig after capability removal — base keys survive', ()
     _resetFederatedRegistryForTests();
     _setFederatedRegistryForTests({ configSchema: {} });
 
-    const resultWithout = loadConfig(tmpDir);
+    const resultWithout = loadConfig(stubProjectContext(tmpDir));
     // Central base-config key must still be present
     assert.ok(
       Object.prototype.hasOwnProperty.call(resultWithout, 'model_profile'),
@@ -228,12 +229,12 @@ describe('[happy] loadConfig after capability removal — base keys survive', ()
         'extra.flag': boolSlice('cap-extra', true),
       },
     });
-    const before = loadConfig(tmpDir);
+    const before = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(before['model_profile'], 'fast', 'model_profile from user config before removal');
     assert.strictEqual(before['research'], false, 'research from user config before removal');
 
     _setFederatedRegistryForTests({ configSchema: {} });
-    const after = loadConfig(tmpDir);
+    const after = loadConfig(stubProjectContext(tmpDir));
 
     // Central keys from user's config.json must be unchanged
     assert.strictEqual(after['model_profile'], 'fast', 'model_profile must survive capability removal');
@@ -295,7 +296,7 @@ describe('[BVA] orphaned user value is silently dropped after capability removal
     // Capability removed: inject empty registry
     _setFederatedRegistryForTests({ configSchema: {} });
 
-    const result = loadConfig(tmpDir);
+    const result = loadConfig(stubProjectContext(tmpDir));
 
     // The orphaned capability key must NOT be surfaced in the resolved config object.
     // loadConfig extracts only known/central/federated keys into _baseConfig — any key

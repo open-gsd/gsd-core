@@ -1122,7 +1122,7 @@ function cmdRoadmapMilestoneScope(ctx: ProjectContext, raw: boolean): void {
   // as fallback.
   let phaseIdConvention: string | undefined | null;
   try {
-    const cfg = loadConfigForScope(cwd);
+    const cfg = loadConfigForScope(ctx);
     phaseIdConvention = cfg['phase_id_convention'] as string | undefined | null;
   } catch {
     phaseIdConvention = undefined;
