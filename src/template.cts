@@ -27,7 +27,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { reconstructFrontmatter } = frontmatter;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -109,11 +109,10 @@ function cmdTemplateSelect(ctx: ProjectContext, planPath: string | null | undefi
 function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | undefined, options: TemplateFillOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdTemplateFill');
   const cwd = ctx.projectRoot;
-  const rootCtx = contextForRoot(cwd);
   if (!templateType) { error('template type required: summary, plan, or verification'); }
   if (!options.phase) { error('--phase required'); }
 
-  const phaseInfo = findPhaseInternal(rootCtx, options.phase, undefined, phaseDirectoryOptions(rootCtx));
+  const phaseInfo = findPhaseInternal(ctx, options.phase, undefined, phaseDirectoryOptions(ctx));
   if (!phaseInfo || !phaseInfo.found) { output({ error: 'Phase not found', phase: options.phase }, raw, undefined); return; }
 
   const padded = normalizePhaseName(options.phase);

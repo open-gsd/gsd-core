@@ -233,14 +233,14 @@ function readWorkflowSettingsSources(opts: {
  * both `detect-backend` and `resolve-wave-dispatch` pass to the pure detection
  * seam. `--agent-sdk-version` / GSD_AGENT_SDK_VERSION are ignored (#4747).
  */
-function resolveDetectionArgs(args: string[], ctx?: ProjectContext): { runtimeId: string; hostIntegration: { dispatch: { nested: boolean; background: boolean } }; workflowAvailability: unknown } {
-  const cwd = ctx?.projectRoot;
+function resolveDetectionArgs(args: string[], ctx: ProjectContext): { runtimeId: string; hostIntegration: { dispatch: { nested: boolean; background: boolean } }; workflowAvailability: unknown } {
+  const cwd = ctx.projectRoot;
   // #2590: the old fallback chain was `--runtime > GSD_RUNTIME > 'unknown'`,
   // diverging from the canonical `GSD_RUNTIME > config.runtime > 'claude'` used
   // by runtime-slash.resolveRuntime — so ANY manual invocation without
   // --runtime reported `runtime_not_claude` on a perfectly ordinary Claude
   // project. Delegate to the canonical resolver instead of re-deriving it.
-  const runtimeId = argValue(args, '--runtime') || runtimeSlash.resolveRuntime(cwd || null);
+  const runtimeId = argValue(args, '--runtime') || runtimeSlash.resolveRuntime(cwd);
   let home: string | undefined;
   try { home = os.homedir(); } catch { home = undefined; }
   // Test-only seam so CLI tests do not read the host's real managed settings; ignored outside GSD_TEST_MODE.
@@ -250,7 +250,7 @@ function resolveDetectionArgs(args: string[], ctx?: ProjectContext): { runtimeId
   const testManagedDir = typeof injectedManagedDir === 'string' && injectedManagedDir.length > 0 ? injectedManagedDir : undefined;
   const workflowAvailability = core.resolveWorkflowAvailability({
     env: { CLAUDE_CODE_DISABLE_WORKFLOWS: shellProjection.envGet(process.env, 'CLAUDE_CODE_DISABLE_WORKFLOWS') },
-    sources: readWorkflowSettingsSources({ cwd: cwd || process.cwd(), env: process.env, platform: process.platform, homedir: home, ...(testManagedDir ? { managedDir: testManagedDir } : {}) }),
+    sources: readWorkflowSettingsSources({ cwd, env: process.env, platform: process.platform, homedir: home, ...(testManagedDir ? { managedDir: testManagedDir } : {}) }),
   });
   const noNested = args.includes('--no-nested-dispatch');
   const hostIntegration = noNested ? { dispatch: { nested: false, background: true } } : CAPABLE_HOST;

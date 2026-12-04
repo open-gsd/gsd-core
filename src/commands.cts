@@ -477,7 +477,7 @@ function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
   const allPhaseDirs: Array<{ name: string; fullPath: string; milestone: string | null }> = [];
 
   // Add archived phases first (oldest milestones first)
-  const archived = getArchivedPhaseDirs(contextForRoot(cwd)) as ArchivedPhaseDir[];
+  const archived = getArchivedPhaseDirs(ctx) as ArchivedPhaseDir[];
   for (const a of archived) {
     allPhaseDirs.push({ name: a.name, fullPath: a.fullPath, milestone: a.milestone });
   }
@@ -583,13 +583,11 @@ function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
 
 function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw: boolean, fallbackAgent?: string): void {
   requireProjectContext(ctx, 'cmdResolveModel');
-  const cwd = ctx.projectRoot;
   if (!agentType) {
     error('agent-type required');
   }
-  const rootCtx = contextForRoot(cwd);
 
-  const config = loadConfig(rootCtx);
+  const config = loadConfig(ctx);
   const profile = (config['model_profile'] as string) || 'balanced';
 
   // #6213: a hinted executor with no model_overrides entry and no catalog tier would otherwise
@@ -610,9 +608,9 @@ function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw
     appliedFallback = fallbackAgent;
   }
 
-  const model = resolveModelInternal(rootCtx, resolveAs);
+  const model = resolveModelInternal(ctx, resolveAs);
   // The effort belongs to the hinted agent, not to the fallback role whose model it borrows.
-  const effort = resolveEffortInternal(rootCtx, agentType);
+  const effort = resolveEffortInternal(ctx, agentType);
 
   // Own-property guard: agentType is an unvalidated CLI positional, so a
   // prototype-chain value ("toString", "constructor") would otherwise return
@@ -623,7 +621,7 @@ function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw
   // every `--pick model` / `--pick profile` / `--raw` consumer is unaffected. It
   // exists because the model id is deliberately blank under resolve_model_ids:"omit",
   // which leaves a tier-sensitive guard with nothing to read.
-  const tier = resolveTierInternal(rootCtx, resolveAs);
+  const tier = resolveTierInternal(ctx, resolveAs);
   const result = agentModels
     ? { model, profile, effort, tier }
     : { model, profile, effort, tier, unknown_agent: true };
@@ -632,12 +630,11 @@ function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw
 
 function cmdResolveGranularity(ctx: ProjectContext, phaseType: string | undefined, raw: boolean, override?: string): void {
   requireProjectContext(ctx, 'cmdResolveGranularity');
-  const cwd = ctx.projectRoot;
   if (!phaseType) {
     error('phase-type required');
   }
   assertValidGranularityOverride(override, error);
-  const granularity = resolveGranularityInternal(contextForRoot(cwd), phaseType, override);
+  const granularity = resolveGranularityInternal(ctx, phaseType, override);
   const result = (VALID_PHASE_TYPES).has(phaseType)
     ? { granularity, phase_type: phaseType }
     : { granularity, phase_type: phaseType, unknown_phase_type: true };
@@ -656,22 +653,20 @@ function cmdResolveGranularity(ctx: ProjectContext, phaseType: string | undefine
  */
 function cmdResolveExecution(ctx: ProjectContext, agentType: string | undefined, raw: boolean, opts?: { effortOverride?: string; fastModeOverride?: boolean; attempt?: number; failureClass?: string; host?: string }): void {
   requireProjectContext(ctx, 'cmdResolveExecution');
-  const cwd = ctx.projectRoot;
   if (!agentType) {
     error('agent-type required');
   }
-  const rootCtx = contextForRoot(cwd);
 
   opts = opts || {};
-  const config = loadConfig(rootCtx);
+  const config = loadConfig(ctx);
   const profile = (config['model_profile'] as string) || 'balanced';
   // #2068: resolve the model per-attempt so dynamic_routing ESCALATES the MODEL
   // (heavy tier) alongside effort. The FIRST-spawn tier now comes from
   // resolveModelInternal's own dynamic_routing step (#4505), so the absent-attempt
   // branch below reaches it too — this gate is only about escalation.
   let model = (opts.attempt !== undefined && opts.attempt !== null)
-    ? resolveModelForTier(rootCtx, agentType, opts.attempt)
-    : resolveModelInternal(rootCtx, agentType);
+    ? resolveModelForTier(ctx, agentType, opts.attempt)
+    : resolveModelInternal(ctx, agentType);
 
   // #2296: when the caller reports WHY the previous attempt failed, consult the
   // provider-escalation ladder. Only a quota/rate-limit class warrants it — a
@@ -681,7 +676,7 @@ function cmdResolveExecution(ctx: ProjectContext, agentType: string | undefined,
   let escalation: Record<string, unknown> | undefined;
   if (opts.failureClass !== undefined) {
     const applicable = opts.failureClass === AGENT_FAILURE_CLASSES.QUOTA_EXCEEDED;
-    const resolved = resolveProviderEscalation(rootCtx, agentType, opts.attempt, applicable);
+    const resolved = resolveProviderEscalation(ctx, agentType, opts.attempt, applicable);
     if (resolved.escalated) model = resolved.to;
     escalation = { class: opts.failureClass, ...resolved };
   }
@@ -693,10 +688,10 @@ function cmdResolveExecution(ctx: ProjectContext, agentType: string | undefined,
   if (typeof opts.fastModeOverride === 'boolean') fastModeOpts['override'] = opts.fastModeOverride;
 
   const effort = (opts.attempt !== undefined && opts.attempt !== null)
-    ? resolveEffortForTier(rootCtx, agentType, opts.attempt)
-    : resolveEffortInternal(rootCtx, agentType, effortOpts);
+    ? resolveEffortForTier(ctx, agentType, opts.attempt)
+    : resolveEffortInternal(ctx, agentType, effortOpts);
 
-  const fastMode = resolveFastModeInternal(rootCtx, agentType, fastModeOpts);
+  const fastMode = resolveFastModeInternal(ctx, agentType, fastModeOpts);
 
   const runtime = (config['runtime'] as string) || 'claude';
   // #3007: pass the resolved model so the per-model advertised-effort ceiling
@@ -801,8 +796,6 @@ function cmdResolveExecution(ctx: ProjectContext, agentType: string | undefined,
  */
 function effortSurfaceForHost(ctx: ProjectContext, host: string): string {
   requireProjectContext(ctx, 'effortSurfaceForHost');
-  const cwd = ctx.projectRoot;
-  void cwd;
   try {
     // Mirrors the lazy-require pattern from runtime-slash.cts §runtimeSlash —
     // capability-registry.cjs is generated and carries no type declarations.
@@ -948,7 +941,7 @@ function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: bool
   opts = opts || {};
   const dryRun = opts.dryRun !== false;
 
-  const config = loadConfig(contextForRoot(cwd));
+  const config = loadConfig(ctx);
   const runtime = opts.runtime || (config['runtime'] as string) || 'claude';
 
   // ADR-2313 D7 (#3243) — Codex gets its own `.toml` sync path (strip a stale
@@ -2071,6 +2064,7 @@ function commitRefusal(
   files: string[] | undefined,
   filesRemoved: string[] | undefined,
 ): { reason: 'not_git_repo' | 'outside_worktree'; message: string; skipped?: false } | null {
+  requireProjectContext(ctx, 'commitRefusal');
   const cwd = ctx.projectRoot;
   if (ctx.provenance.reason === 'not_git_repo') {
     return { reason: 'not_git_repo', message: `commit refused: ${cwd} is not inside a git repository` };
@@ -2338,7 +2332,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
               resolveBaseBranch: (ctx: ProjectContext) => string;
             };
             /* eslint-enable @typescript-eslint/no-require-imports */
-            const resolvedBase = gitBaseBranch.resolveBaseBranch(ctx);
+            // git and the base-branch config read run in the worktree root here, as before this took a context.
+            const resolvedBase = gitBaseBranch.resolveBaseBranch(contextForRoot(cwd));
             if (resolvedBase && resolvedBase !== currentBranch.stdout.trim()) {
               createBlockReason =
                 `the current branch "${currentBranch.stdout.trim()}" is not the ` +
@@ -3573,16 +3568,15 @@ async function cmdWebsearch(query: string | undefined, options: WebsearchOptions
 function cmdProgressRender(ctx: ProjectContext, format: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdProgressRender');
   const cwd = ctx.projectRoot;
-  const rootCtx = contextForRoot(cwd);
   const phasesDir = planningPaths(cwd).phases;
-  const milestone = getMilestoneInfo(rootCtx).value;
+  const milestone = getMilestoneInfo(ctx).value;
   const phaseIdConvention = resolvePhaseIdConvention(cwd);
   const milestoneDisplay = phaseIdConvention === 'bracket'
-    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(rootCtx).project_code)
+    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(ctx).project_code)
     : null;
   const milestoneVersion = milestoneDisplay ?? milestone?.version ?? null;
 
-  const directoryContext = phaseDirectoryOptions(rootCtx);
+  const directoryContext = phaseDirectoryOptions(ctx);
   const phases: PhaseProgress[] = [];
   let totalPlans = 0;
   let totalSummaries = 0;
@@ -3597,7 +3591,7 @@ function cmdProgressRender(ctx: ProjectContext, format: string | undefined, raw:
     // directly with neither, which is why `query progress` listed 999.*
     // backlog directories as current-milestone phases (#3167).
     const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      ctx: rootCtx,
+      ctx: ctx,
       phaseIdConvention,
     });
     phaseScope = scope;
@@ -3705,7 +3699,6 @@ function cmdProgressRender(ctx: ProjectContext, format: string | undefined, raw:
 function cmdTodoMatchPhase(ctx: ProjectContext, phase: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdTodoMatchPhase');
   const cwd = ctx.projectRoot;
-  const rootCtx = contextForRoot(cwd);
   if (!phase) { error('phase required for todo match-phase'); }
 
   // #4256: root-scoped todos read — see cmdListTodos.
@@ -3745,7 +3738,7 @@ function cmdTodoMatchPhase(ctx: ProjectContext, phase: string | undefined, raw: 
   }
 
   // Load phase goal/name from ROADMAP
-  const phaseInfo = getRoadmapPhaseInternal(rootCtx, phase) as Record<string, unknown> | null;
+  const phaseInfo = getRoadmapPhaseInternal(ctx, phase) as Record<string, unknown> | null;
   const phaseName = phaseInfo ? ((phaseInfo['phase_name'] as string) || '') : '';
   const phaseGoal = phaseInfo ? ((phaseInfo['goal'] as string) || '') : '';
   const phaseSection = phaseInfo ? ((phaseInfo['section'] as string) || '') : '';
@@ -3760,7 +3753,7 @@ function cmdTodoMatchPhase(ctx: ProjectContext, phase: string | undefined, raw: 
   );
 
   // Find phase directory to get expected file paths
-  const phaseInfoDisk = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null;
+  const phaseInfoDisk = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx)) as Record<string, unknown> | null;
   const phasePlans: string[] = [];
   if (phaseInfoDisk && phaseInfoDisk['found']) {
     try {
@@ -3986,8 +3979,7 @@ function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions
   // Find phase directory
   let phaseInfo: Record<string, unknown> | null = null;
   if (phase && type !== 'phase-dir') {
-    const rootCtx = contextForRoot(cwd);
-    phaseInfo = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null;
+    phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx)) as Record<string, unknown> | null;
   }
   const phaseDir = phaseInfo ? path.join(cwd, phaseInfo['directory'] as string) : null;
 
@@ -4020,12 +4012,11 @@ function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions
       }
       const slug = generateSlugInternal(name);
       // #3287: apply project_code prefix to stay consistent with phase.add/phase.insert
-      const rootCtx = contextForRoot(cwd);
-      const scaffoldConfig = phaseDirectoryOptions(rootCtx, undefined, '');
+      const scaffoldConfig = phaseDirectoryOptions(ctx, undefined, '');
       const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)
         ? fs.readFileSync(roadmapPath, 'utf8') : '';
-      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(rootCtx, [{
+      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
         id: phase, slug: slug || '',
         directoryId: scaffoldConfig.phaseNaming === 'custom' && isCustomPhaseId(phase) ? phase : padded,
       }], {...scaffoldConfig, roadmap}, false);

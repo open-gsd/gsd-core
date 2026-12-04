@@ -47,7 +47,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -166,8 +166,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   // #3804: the guard AND the scan use the cross-workstream enumeration —
   // a project whose only phases live in workstream milestone trees is a
   // fully-populated audit, not a broken install.
-  const rootCtx = contextForRoot(cwd);
-  const archivedDirs = getAllArchivedPhaseDirs(rootCtx);
+  const archivedDirs = getAllArchivedPhaseDirs(ctx);
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }
@@ -193,7 +192,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     // #3185 (ADR-3180 Decision 1): routed through the canonical owner
     // instead of a hand-rolled readdirSync + isDirInMilestone filter, which
     // also never excluded sentinels, unlike the owner.
-    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx }).value;
+    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: ctx }).value;
     for (const dir of dirs) {
       scanTargets.push({ dir, phaseDir: path.join(phasesDir, dir) });
     }

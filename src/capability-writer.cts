@@ -56,7 +56,7 @@ import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
 import { runtimeCommand } from './runtime-slash.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -351,7 +351,7 @@ function setCapabilityState(
 
   // ── Config writes (once, batched) ─────────────────────────────────────────
   if (pendingGateWrites.length > 0) {
-    setConfigValues(contextForRoot(cwd), pendingGateWrites);
+    setConfigValues(ctx, pendingGateWrites);
   }
 
   // State-only callers preserve the existing direct-write behavior. A caller

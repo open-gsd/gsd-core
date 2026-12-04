@@ -305,6 +305,13 @@ const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput } = io;
 const { resolveProjectContext, legacyDispatchCwd, contextForRoot } = require('./lib/project-context.cjs');
 
+// The commands in SKIP_ROOT_RESOLUTION keep the invoking directory as their root (#2844): a library function that takes a
+// context for them gets the context of that directory, the resolved one only when the two name the same root. #6898 deletes this
+// together with the dispatcher remap.
+function rootCtxFor(cwd, ctx) {
+  return path.resolve(cwd) === ctx.projectRoot ? ctx : contextForRoot(cwd);
+}
+
 // #1754: CLI skew detection — warn (stderr, non-blocking) if this gsd-tools.cjs
 // is NOT the project-local install while a project-local install exists. Catches
 // the shadowing scenario from #1748 (stale global canary shadowing project-local).
@@ -964,7 +971,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (!researchStore.isValidResearchKey(key)) {
         error('research-store: <key> must be a 64-char sha256 hex (use research-plan to obtain keys)', ERROR_REASON.USAGE);
       }
-      const result = researchStore.getResearch(ctx, key, { homeDir });
+      const result = researchStore.getResearch(rootCtxFor(cwd, ctx), key, { homeDir });
       output(result, raw);
     } else {
       const key = args[2];
@@ -975,7 +982,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         error('research-store: <key> must be a 64-char sha256 hex (use research-plan to obtain keys)', ERROR_REASON.USAGE);
       }
       const { content, source, provider, confidence, kind } = parsed;
-      const entry = researchStore.putResearch(ctx, key, { content, source, provider, confidence, kind }, { homeDir });
+      const entry = researchStore.putResearch(rootCtxFor(cwd, ctx), key, { content, source, provider, confidence, kind }, { homeDir });
       output(entry, raw);
     }
   }
@@ -998,7 +1005,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
     const { ecosystem = '', config: planConfig = {}, questions } = planInput;
     const homeDir = process.env.HOME || require('os').homedir();
-    const plan = researchProvider.planResearch({ questions, ecosystem, config: planConfig, ctx, homeDir });
+    const plan = researchProvider.planResearch({ questions, ecosystem, config: planConfig, ctx: rootCtxFor(cwd, ctx), homeDir });
     output(plan, raw);
   }
 
@@ -1327,7 +1334,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const subcommand = args[1];
           if (subcommand === 'select') {
             parseNamedArgsOrExit(args, specFor('template.select'), error);
-            template.cmdTemplateSelect(ctx, args[2], raw);
+            template.cmdTemplateSelect(rootCtxFor(cwd, ctx), args[2], raw);
           } else if (subcommand === 'fill') {
             const templateType = args[2];
             const { phase, plan, name, type, wave, fields: fieldsRaw } = parseNamedArgsOrExit(args, specFor('template.fill'), error);
@@ -1338,7 +1345,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               if (!result.ok) error(result.error);
               fields = result.value;
             }
-            template.cmdTemplateFill(ctx, templateType, {
+            template.cmdTemplateFill(rootCtxFor(cwd, ctx), templateType, {
               phase, plan, name, fields,
               type: type || 'execute',
               wave: wave || '1',
@@ -1388,14 +1395,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (fmGetWords.length > fmGetAllowed) {
               error(`unexpected positional argument ${formatDiagnosticToken(fmGetWords[fmGetAllowed])}`, ERROR_REASON.USAGE);
             }
-            frontmatter.cmdFrontmatterGet(ctx, file, fmGetParsed.field ?? fmGetWords[0], raw);
+            frontmatter.cmdFrontmatterGet(rootCtxFor(cwd, ctx), file, fmGetParsed.field ?? fmGetWords[0], raw);
           } else if (subcommand === 'set') {
             const { field, value } = parseNamedArgsOrExit(args, specFor('frontmatter.set'), error);
-            frontmatter.cmdFrontmatterSet(ctx, file, field, value !== null ? value : undefined, raw);
+            frontmatter.cmdFrontmatterSet(rootCtxFor(cwd, ctx), file, field, value !== null ? value : undefined, raw);
           } else if (subcommand === 'merge') {
-            frontmatter.cmdFrontmatterMerge(ctx, file, parseNamedArgsOrExit(args, specFor('frontmatter.merge'), error).data, raw);
+            frontmatter.cmdFrontmatterMerge(rootCtxFor(cwd, ctx), file, parseNamedArgsOrExit(args, specFor('frontmatter.merge'), error).data, raw);
           } else if (subcommand === 'validate') {
-            frontmatter.cmdFrontmatterValidate(ctx, file, parseNamedArgsOrExit(args, specFor('frontmatter.validate'), error).schema, raw);
+            frontmatter.cmdFrontmatterValidate(rootCtxFor(cwd, ctx), file, parseNamedArgsOrExit(args, specFor('frontmatter.validate'), error).schema, raw);
           } else {
             error('Unknown frontmatter subcommand. Available: get, set, merge, validate', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
@@ -1525,7 +1532,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeVerifyPathExists({ args, cwd, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('verify-path-exists'), error);
-    commands.cmdVerifyPathExists(ctx, args[1], raw);
+    commands.cmdVerifyPathExists(rootCtxFor(cwd, ctx), args[1], raw);
   }
 
   function routeQuickTasksMigrate({ args, cwd, raw, ctx }) {
