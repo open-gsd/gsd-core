@@ -675,12 +675,22 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.writeFileSync(path.join(ws('ws4'), 'config.json'), '{"commit_docs": 0}\n'); // the commit policy reads every falsy value as off
     fs.writeFileSync(path.join(ws('ws5'), 'config.json'), '{"commit_docs": null}\n');
     fs.writeFileSync(path.join(ws('ws6'), 'config.json'), '{"commit_docs": ""}\n');
+    // The project-and-workstream shape `planningDir(cwd, ws, project)` builds: the path-to-scope parse must split it the same way.
+    for (const [name, config] of [['pWsOut', '{"commit_docs": false}\n'], ['pWsIn', '{"commit_docs": true}\n']]) {
+      const dir = path.join(project('pA'), 'workstreams', name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'STATE.md'), STATE_MD);
+      fs.writeFileSync(path.join(dir, 'state.json'), '{}\n');
+      fs.writeFileSync(path.join(dir, 'config.json'), config);
+    }
     git(tmpDir, 'add', '-A');
     git(tmpDir, 'commit', '-q', '-m', 'seed');
     assert.ok(runGsdTools([...BEGIN, '--ws', 'ws1'], tmpDir).success);
     assert.ok(!isTracked(tmpDir, '.planning/workstreams/ws1/state.json'), 'the active scope migrates');
     assert.ok(!isTracked(tmpDir, '.planning/workstreams/ws7/state.json'), 'a sibling with no opt-out migrates too');
     assert.ok(!isTracked(tmpDir, '.planning/pC/state.json'), 'a project sibling with no opt-out migrates');
+    assert.ok(isTracked(tmpDir, '.planning/pA/workstreams/pWsOut/state.json'), 'a project-and-workstream copy answers for its own scope');
+    assert.ok(!isTracked(tmpDir, '.planning/pA/workstreams/pWsIn/state.json'), 'a project-and-workstream copy with no opt-out migrates');
     for (const rel of ['workstreams/ws2', 'workstreams/ws3', 'workstreams/ws8', 'pB', 'workstreams/ws4', 'workstreams/ws5', 'workstreams/ws6', 'pA']) {
       assert.ok(isTracked(tmpDir, `.planning/${rel}/state.json`), `${rel} keeps its copy tracked`);
     }
