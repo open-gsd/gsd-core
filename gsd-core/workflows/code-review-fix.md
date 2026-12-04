@@ -113,7 +113,7 @@ Verify that REVIEW.md exists:
 ```bash
 if [ ! -f "${REVIEW_PATH}" ]; then
   echo "Error: No REVIEW.md found for Phase ${PHASE_ARG}. Run /gsd:code-review ${PHASE_ARG} first."
-  # #5019: spent lane evidence goes before the exit (same fence as cleanup_iteration_backups)
+  # #5019: spent lane evidence goes before the exit
   gsd_run lane-evidence-clear "$REVIEW_PATH" || true
   exit 1
 fi
@@ -340,9 +340,9 @@ if [ "$AUTO_MODE" = "true" ]; then
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
     # (This overwrites REVIEW_PATH with latest review state)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
-    B=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
+    LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
     EXTERNAL_EVIDENCE_BLOCK=""
-    [ -n "$B" ] && EXTERNAL_EVIDENCE_BLOCK="$B"$'\n\n'
+    [ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\n\n'
     Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
 ${EXTERNAL_EVIDENCE_BLOCK}<config>
 depth: ${REVIEW_DEPTH}
