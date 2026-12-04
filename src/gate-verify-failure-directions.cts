@@ -18,15 +18,18 @@ import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir, unresolvableProbeVerdict as unresolvable } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verifyCommandGroundingMod = require('./verify-command-grounding.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { probePhaseFailingDirections } = verifyCommandGroundingMod;
 
-export function evaluateVerifyFailureDirections(input: { projectDir: string; args: readonly string[] }): GateResult {
+export function evaluateVerifyFailureDirections(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateVerifyFailureDirections');
+  const ctx = input.ctx;
   const phase = input.args[0] || '';
   if (!phase) {
     return unresolvable('verify-failure-directions requires a phase argument: check verify-failure-directions <phase>');
   }
 
-  const located = resolvePhaseDir(input.projectDir, phase);
+  const located = resolvePhaseDir(ctx, phase);
   if (located.kind === 'unreadable') {
     return unresolvable(`could not read the phase directory for phase ${phase}: ${located.reason}`);
   }

@@ -463,7 +463,7 @@ describe('project-context CLI: workspace and verb', () => {
       mkProject(a, aHasFile);
       const phaseDir = path.join(a, '.planning', 'phases', PHASE);
       fs.mkdirSync(phaseDir, { recursive: true }); // the digest enumerates the phase's own artifacts
-      const digest = verification.computeCoveredDigest(b, ['src/a.txt'], 4, { phaseDir });
+      const digest = verification.computeCoveredDigest(resolveProjectContext(b), ['src/a.txt'], 4, { phaseDir });
       assert.equal(typeof digest, 'string', 'fixture digest must compute over project B');
       write(
         path.join(phaseDir, `${PHASE}-VERIFICATION.md`),
@@ -509,8 +509,8 @@ describe('project-context CLI: workspace and verb', () => {
       const fromInside = runGsdTools(args, p);
       assert.equal(fromElsewhere.success, true, fromElsewhere.error);
       assert.equal(fromInside.success, true, fromInside.error);
-      const expected = verification.computeCoveredDigest(p, ['src/a.txt'], 4, { phaseDir });
-      const wrongRoot = verification.computeCoveredDigest(elsewhere, ['src/a.txt'], 4, { phaseDir });
+      const expected = verification.computeCoveredDigest(resolveProjectContext(p), ['src/a.txt'], 4, { phaseDir });
+      const wrongRoot = verification.computeCoveredDigest(resolveProjectContext(elsewhere), ['src/a.txt'], 4, { phaseDir });
       assert.notEqual(expected, wrongRoot);
       assert.equal(JSON.parse(fromElsewhere.output).covered_digest, expected);
       assert.equal(JSON.parse(fromInside.output).covered_digest, expected);
@@ -1354,6 +1354,92 @@ describe('project-context CLI: workspace and verb', () => {
       const dir = mkRepo(mkTmp(t), { planning: true });
       const result = phaseLocator.listMilestonePhaseDirs(path.join(dir, '.planning', 'phases'), { ctx: stubProjectContext(dir) });
       assert.deepEqual(result.value, []);
+    });
+  });
+}
+
+// ─── #6934 (Phase 2c-3e of #6898): the config family takes the ProjectContext ───
+
+{
+  const libDir = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  const config = require(path.join(libDir, 'config.cjs'));
+  const configLoader = require(path.join(libDir, 'config-loader.cjs'));
+  const configuration = require(path.join(libDir, 'configuration.cjs'));
+  const modelResolver = require(path.join(libDir, 'model-resolver.cjs'));
+
+  const CONFIG_FAMILY = [
+    ...['setConfigValue', 'setConfigValues'].map((v) => [v, config]),
+    ...['isGitIgnored', 'readConfigFilesQuiet', 'claudeSettingsLayers', 'loadConfigResolved', 'loadConfig'].map((v) => [v, configLoader]),
+    ['migrateOnDisk', configuration],
+    ...[
+      'resolveTierInternal', 'resolveModelInternal', 'resolveGranularityInternal', 'resolveModelForTier',
+      'resolveProviderEscalation', 'resolveEffortInternal', 'resolveFastModeInternal', 'resolveEffortForTier',
+    ].map((v) => [v, modelResolver]),
+  ];
+
+  describe('#6934 the config family takes a ProjectContext, not a string root', () => {
+    for (const [fn, mod] of CONFIG_FAMILY) {
+      test(`${fn} rejects a string root with a TypeError naming the function`, (t) => {
+        const dir = mkRepo(mkTmp(t), { planning: true });
+        assert.throws(
+          () => mod[fn](dir),
+          (err) => err instanceof TypeError && err.message.includes(fn),
+        );
+      });
+
+      test(`${fn} rejects an absent context with a TypeError naming the function`, () => {
+        assert.throws(
+          () => mod[fn](undefined),
+          (err) => err instanceof TypeError && err.message.includes(fn),
+        );
+      });
+    }
+
+    test('loadConfig with a resolved context returns the project config (positive control)', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({ model_profile: 'quality' }));
+      assert.equal(configLoader.loadConfig(stubProjectContext(dir)).model_profile, 'quality');
+    });
+
+    test('loadConfig with a resolved context on a project without a config returns the defaults', (t) => {
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const dir = mkRepo(mkTmp(t), { planning: true });
+      const cfg = configLoader.loadConfig(stubProjectContext(dir));
+      assert.equal(typeof cfg.model_profile, 'string');
+    });
+
+    // configuration.cts may not require project-context.cjs (#3571 install layout), so migrateOnDisk inlines the
+    // guard. Two surfaces share one contract: they must accept and reject exactly the same inputs.
+    describe('migrateOnDisk\'s inlined guard agrees with requireProjectContext', () => {
+      const { requireProjectContext } = require(path.join(libDir, 'project-context.cjs'));
+      const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+      const good = stubProjectContext('/tmp/gsd-6934-parity');
+      const INPUTS = [
+        ['undefined', undefined],
+        ['null', null],
+        ['a string', '/tmp/gsd-6934-parity'],
+        ['a number', 7],
+        ['an empty object', {}],
+        ['only projectRoot', { projectRoot: '/tmp/x' }],
+        ['no worktreeRoot', { projectRoot: '/tmp/x', provenance: {} }],
+        ['no projectRoot', { worktreeRoot: '/tmp/x', provenance: {} }],
+        ['null provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x', provenance: null }],
+        ['absent provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x' }],
+        ['string provenance', { projectRoot: '/tmp/x', worktreeRoot: '/tmp/x', provenance: 'x' }],
+        ['numeric roots', { projectRoot: 1, worktreeRoot: 2, provenance: {} }],
+        ['a resolved context', good],
+      ];
+      const rejects = (fn) => {
+        try { fn(); return false; } catch (err) { return err instanceof TypeError && err.message.includes('a ProjectContext is required'); }
+      };
+      for (const [label, input] of INPUTS) {
+        test(`both agree for ${label}`, () => {
+          const owner = rejects(() => requireProjectContext(input, 'migrateOnDisk'));
+          const inlined = rejects(() => configuration.migrateOnDisk(input, '/nonexistent/gsd-6934-parity/config.json'));
+          assert.equal(inlined, owner);
+        });
+      }
     });
   });
 }
