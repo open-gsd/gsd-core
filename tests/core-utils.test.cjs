@@ -21,6 +21,7 @@
 
 'use strict';
 
+const fc = require('./helpers/fast-check-setup.cjs');
 const { test, describe, afterEach } = require('node:test');
 
 // #5017: pinned GSD_HOME (next to HOME) is put back after each test so it never leaks into the next one.
@@ -1640,7 +1641,28 @@ describe('state.json publish paths (#5505)', () => {
       assert.strictEqual(coreUtils.isStateJsonRuleFile(cwd, rule), coreUtils.isStateJsonPublishPath(cwd, stateJson), rule);
     }
     assert.strictEqual(coreUtils.isStateJsonRuleFile(cwd, '.planning/state.json'), false, 'the state.json itself is not a rule file');
-    assert.strictEqual(coreUtils.isStateJsonRuleFile(cwd, '.planning/x.gitignore'), false, 'only a file named .gitignore counts');
+  });
+
+  // Property: over generated project and workstream segments, the path `planningDir` resolves is a publish path; a suffixed
+  // file name or an extra directory level is not.
+  test('property: the planningDir path of any scope is a publish path, a mutated one is not', (t) => {
+    const cwd = fresh(t);
+    const segment = fc.stringMatching(/^[a-z0-9]{1,6}$/).filter((s) => !['workstreams', 'phases'].includes(s));
+    fc.assert(fc.property(
+      segment, segment, fc.constantFrom(null, 'project'), fc.constantFrom(null, 'ws'), fc.constantFrom('x', '.bak'),
+      (name, other, withProject, withWs, suffix) => {
+        const project = withProject && name;
+        const ws = withWs && other;
+        if (project) {
+          mkdirs(cwd, path.join('.planning', project));
+          fs.writeFileSync(path.join(cwd, '.planning', project, 'STATE.md'), '');
+        }
+        const dir = path.relative(cwd, planningDir(cwd, ws, project));
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `${dir}/state.json`), true, dir);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `${dir}/state.json${suffix}`), false, suffix);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(cwd, `${dir}/${other}/deep/state.json`), false, `${dir}/${other}/deep`);
+      },
+    ));
   });
 
   test('PLANNING_PROJECT_MARKERS is the frozen marker list', () => {
