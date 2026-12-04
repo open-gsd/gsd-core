@@ -42,7 +42,7 @@ describe('ship:pre command gate treats the phase directory name as data (#5482)'
     const dir = path.join(tmpDir, '.planning', 'phases', name);
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'OPEN_WORK'), '');
-    const r = runGsdTools('milestone complete v1.0 --name MVP --dry-run', tmpDir, isolatedEnv({ home }));
+    const r = runGsdTools('milestone complete v1.0 --name MVP --dry-run --check-gates', tmpDir, isolatedEnv({ home }));
     assert.equal(r.success, true, r.error);
     const out = JSON.parse(r.output);
     assert.ok(Array.isArray(out.would_refuse), `dry-run JSON lacks would_refuse: ${r.output}`);

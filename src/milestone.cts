@@ -95,6 +95,8 @@ interface MilestoneCompleteOptions {
   force?: boolean;
   archivePhases?: boolean;
   dryRun?: boolean;
+  // #5482: with --dry-run, also run the blocking ship:pre gate commands (third-party shell). Plain --dry-run runs none and stays read-only.
+  checkGates?: boolean;
   // #3726: explicit mutation opt-in. `milestone complete` is a one-way door
   // (ROADMAP/REQUIREMENTS archived, every phase directory in the milestone
   // MOVED, STATE.md rewritten) that used to run unconditionally on first
@@ -1075,8 +1077,11 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     : null;
 
   // #5482: re-check blocking ship:pre predicate gates before the first write;
-  // --force never bypasses (#3726 AC4), --dry-run previews instead of refusing.
-  const { blocked: gateBlocks, warnings: gateWarnings } = findBlockingShipGates(ctx, phasesDir, milestonePhaseDirs, milestonePhaseScope, version);
+  // --force never bypasses (#3726 AC4), --dry-run --check-gates previews instead of refusing; plain --dry-run runs no gate command.
+  const gatesRun = !options.dryRun || options.checkGates === true;
+  const { blocked: gateBlocks, warnings: gateWarnings } = gatesRun
+    ? findBlockingShipGates(ctx, phasesDir, milestonePhaseDirs, milestonePhaseScope, version)
+    : { blocked: [], warnings: [] };
   if (gateBlocks.length > 0 && !options.dryRun) {
     const list = gateBlocks
       .map((b) => `${formatDiagnosticToken(b.cap_id)} (phase ${formatDiagnosticToken(b.phase)}): ${formatDiagnosticToken(b.gate_message)}`)
@@ -1090,7 +1095,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // After the refusal: under --json-errors a refused close prints exactly one JSON line (ADR-2619).
   for (const w of gateWarnings) process.stderr.write(renderShipGateWarning(w));
 
-  // #2118: --dry-run preview — compute what WOULD happen without archiving. #5482: it still runs the blocking ship:pre gate commands above.
+  // #2118: --dry-run preview — compute what WOULD happen without archiving. #5482: only --check-gates runs the blocking ship:pre gate commands above.
   // The stats above are read-only; all mutations start at the archive section below.
   if (options.dryRun) {
     const phaseDirsToArchive: string[] = [];
@@ -1111,10 +1116,12 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     const quickDirsToArchive: string[] = options.archiveQuick ? listQuickTaskDirsForArchive(ctx).map((d) => d.name) : [];
     const dryRunResult = {
       dry_run: true,
-      // #5482: what --confirm would refuse with MILESTONE_GATE_BLOCKED ([] when nothing blocks).
-      would_refuse: gateBlocks,
-      // Typed warnings: a gate skipped WITHOUT refusing (so `would_refuse: []` with warnings is not 'no open work').
-      gate_warnings: gateWarnings,
+      // #5482, --check-gates only (absent otherwise, so no gate result reads as "no open work"): what --confirm would refuse with MILESTONE_GATE_BLOCKED ([] when nothing blocks).
+      ...(gatesRun ? {
+        would_refuse: gateBlocks,
+        // Typed warnings: a gate skipped WITHOUT refusing (so `would_refuse: []` with warnings is not 'no open work').
+        gate_warnings: gateWarnings,
+      } : {}),
       version,
       name: milestoneName,
       stats: { phases: phaseCount, plans: totalPlans, tasks: totalTasks },
