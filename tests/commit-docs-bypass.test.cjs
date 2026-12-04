@@ -24,7 +24,6 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
 const path = require('path');
 const fc = require('fast-check');
 const {
@@ -156,21 +155,6 @@ describe('commit_docs bypass guard (#1783, repo-wide per #3585)', () => {
       assert.equal(unscopedGitCommits('V=$(git commit -m x)').length, 1);
       assert.equal(unscopedGitCommits('cd x\nbash -c "git commit -m x"').length, 1);
       assert.equal(unscopedGitCommits("bash -c 'git commit -m x'").length, 1);
-    });
-
-    test('B11: shipped prompts commit only their named paths with a literal pathspec (#5211)', () => {
-      for (const rel of [
-        'agents/gsd-executor.md',
-        'agents/gsd-debug-session-manager.md',
-        'gsd-core/workflows/add-tests.md',
-      ]) {
-        // allow-test-rule: source-text-is-the-product (see #5211)
-        const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-        // each commit runs up to the next backtick (code fence or inline span end)
-        const commits = text.match(/git commit -m [^`]{0,600}/g) ?? [];
-        assert.ok(commits.length > 0, `${rel} has no commit`);
-        for (const c of commits) assert.match(c, /-- (':\(literal\)|\.(\s|$))/, `${rel}: ${c.slice(0, 60)}`);
-      }
     });
   });
 

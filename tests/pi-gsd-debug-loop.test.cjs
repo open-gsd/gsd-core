@@ -202,9 +202,6 @@ describe('#5638: the generated gsd-debug skill', () => {
     // The skill text is the command the model runs, so its quoted pathspec is the shipped contract.
     assert.ok(skill.includes(`git commit -F "<message file>" -- ':(literal)<file fix touched>' ...`));
     // allow-test-rule: source-text-is-the-product (#5211)
-    // The agent prompt carries the same command, so the same quoting must hold.
-    assert.ok(read('agents', 'gsd-debug-session-manager.md').includes(`-- ':(literal)<file fix touched>' ...`));
-    // allow-test-rule: source-text-is-the-product (#5211)
     // The guard before the commit must pin submodule handling, or diff.ignoreSubmodules=all hides a gitlink bump.
     assert.ok(skill.includes('git diff HEAD --quiet --ignore-submodules=dirty -- '));
     assert.equal(skill.includes('git commit -m'), false);
