@@ -25,8 +25,8 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
 
   test('_lkv keeps its output and sets LOOKUP_FAILED for a status outside LK_OK', { skip: missing ? 'zsh is not installed' : false }, () => {
     const helpers = lookupHelperLines().join('\n');
-    const script = `${helpers}\ngsd_run() { shift 3; echo out; return 1; }\nLOOKUP_FAILED=\nLK_OK=1 _lkv V git x; echo "rc=$? V=$V \${LOOKUP_FAILED:+FAILED}"\n_lkv W git x; echo "rc=$? \${LOOKUP_FAILED:+FAILED}"`;
-    assert.equal(zsh(script).stdout.trim(), 'rc=1 V=out \nrc=1 FAILED');
+    const script = `${helpers}\ngsd_run() { shift 3; echo out; return 1; }\nLOOKUP_FAILED=\nLK_OK=1 _lkv V git x; printf '{"okRc":%s,"v":"%s","okFailed":"%s",' $? "$V" "\${LOOKUP_FAILED:+FAILED}"\n_lkv W git x; printf '"badRc":%s,"badFailed":"%s"}' $? "\${LOOKUP_FAILED:+FAILED}"`;
+    assert.deepEqual(JSON.parse(zsh(script).stdout), { okRc: 1, v: 'out', okFailed: '', badRc: 1, badFailed: 'FAILED' });
   });
 
   // The later edit makes one path differ on main, so only a loop that really reads the NUL path list answers UNMERGED.
@@ -36,8 +36,8 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
       commitRound(dir, 1);
       assert.equal(publish(dir).status, 0);
       squashMerge(dir, { later });
-      const script = `TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${prMergedFns()}\npr_merged feature-pr && echo MERGED || echo UNMERGED`;
-      assert.equal(zsh(script, { cwd: dir, env: gitChildEnv(dir) }).stdout.trim(), verdict);
+      const script = `TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${prMergedFns()}\npr_merged feature-pr`;
+      assert.equal(zsh(script, { cwd: dir, env: gitChildEnv(dir) }).exitCode, verdict === 'MERGED' ? 0 : 1);
     });
   }
 });
