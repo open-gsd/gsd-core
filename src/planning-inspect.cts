@@ -43,7 +43,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningSnapshotMod = require('./planning-snapshot.cjs');
 const { buildPlanningSnapshot, worstScope } = planningSnapshotMod;
@@ -1255,7 +1255,8 @@ function extractDependencyTokens(sectionBody: string, phaseIdConvention: string 
  * sibling phase whose TITLE merely mentions this phase's number is never
  * hijacked.
  */
-function findPhaseRoadmapSection(cwd: string, roadmapText: string, phaseId: string, directoryContext: phaseIdMod.PhaseDirectoryContext): string | null {
+function findPhaseRoadmapSection(ctx: ProjectContext, roadmapText: string, phaseId: string, directoryContext: phaseIdMod.PhaseDirectoryContext): string | null {
+  const cwd = ctx.projectRoot;
   const scoped = extractCurrentMilestone(roadmapText, cwd);
   const headingRe = new RegExp(
     `^(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${phaseMarkdownRegexSource(phaseId, directoryContext)}(?=[\\s:(]|$)`,
@@ -1287,7 +1288,7 @@ function findPhaseRoadmapSection(cwd: string, roadmapText: string, phaseId: stri
  * "found vs missing vs unreadable" distinction singular.
  */
 function buildPhaseGoalAndDependencies(
-  cwd: string,
+  ctx: ProjectContext,
   roadmapDoc: { text: string | null; readable: boolean },
   phaseId: string | null,
   phaseDirLabel: string,
@@ -1317,7 +1318,7 @@ function buildPhaseGoalAndDependencies(
       dependencies: { value: [], scope: SCOPE.UNSCOPED },
     };
   }
-  const sectionBody = findPhaseRoadmapSection(cwd, roadmapDoc.text, phaseId, directoryContext);
+  const sectionBody = findPhaseRoadmapSection(ctx, roadmapDoc.text, phaseId, directoryContext);
   if (sectionBody === null) {
     diagnostics.push({
       code: INSPECT_DIAGNOSTIC.ROADMAP_UNSCOPED,
@@ -1337,8 +1338,9 @@ function buildPhaseGoalAndDependencies(
 
 // ─── Entry points ─────────────────────────────────────────────────────────────
 
-function buildPlanningInspect(cwd: string): Record<string, unknown> {
-  return buildPlanningInspectResult(cwd).payload;
+function buildPlanningInspect(ctx: ProjectContext): Record<string, unknown> {
+  requireProjectContext(ctx, 'buildPlanningInspect');
+  return buildPlanningInspectResult(ctx).payload;
 }
 
 /**
@@ -1348,10 +1350,11 @@ function buildPlanningInspect(cwd: string): Record<string, unknown> {
  * inspect` fails with it instead of printing an answer computed over a
  * report the owner refused.
  */
-function buildPlanningInspectResult(cwd: string): {
+function buildPlanningInspectResult(ctx: ProjectContext): {
   payload: Record<string, unknown>;
   statusError: VerificationStatusErrorT | null;
 } {
+  const cwd = ctx.projectRoot;
   let statusError: VerificationStatusErrorT | null = null;
   const diagnostics: Diagnostic[] = [];
   const paths = planningPaths(cwd);
@@ -1365,7 +1368,7 @@ function buildPlanningInspectResult(cwd: string): {
     });
   }
 
-  const snapshot = buildPlanningSnapshot(cwd);
+  const snapshot = buildPlanningSnapshot(ctx);
   const directoryContext = snapshot.directoryContext;
 
   if (snapshot.milestone.scope !== SCOPE.COMPLETE) {
@@ -1468,7 +1471,7 @@ function buildPlanningInspectResult(cwd: string): {
     const owner = custom && phaseIdMod.customPhaseDirectoryParts(phase.dir, custom);
     const phaseId = owner ? owner.id : token ? token[1] : null;
     const { goal, dependencies } = buildPhaseGoalAndDependencies(
-      cwd,
+      ctx,
       roadmapDoc,
       phaseId,
       phase.dir,
@@ -1606,8 +1609,9 @@ function buildPlanningInspectResult(cwd: string): {
  * returned as `@file:<path>`, which `gsd-tools`' `resolveAtFileOutput` resolves
  * transparently on stdout. Bypassing `output()` would lose that for free.
  */
-function cmdPlanningInspect(cwd: string, raw: boolean): void {
-  const { payload, statusError } = buildPlanningInspectResult(cwd);
+function cmdPlanningInspect(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdPlanningInspect');
+  const { payload, statusError } = buildPlanningInspectResult(ctx);
   // #5118: a read-only aggregate over a refused report prints nothing and
   // fails with the error's own reason (`verification_status_invalid`).
   if (statusError) failOnVerificationStatusError(statusError);

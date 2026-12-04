@@ -18,6 +18,7 @@ const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 
 const gate = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function write(dir, rel, content) {
   const p = path.join(dir, rel);
@@ -50,7 +51,7 @@ function review(scenario, phaseArg = '1') {
   const dir = createTempGitProject('gate-4867-');
   try {
     scenario(dir);
-    const result = gate.evaluateTddReviewCheckpoint({ projectDir: dir, args: [phaseArg] });
+    const result = gate.evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: [phaseArg] });
     return result.payload;
   } finally {
     cleanup(dir);
