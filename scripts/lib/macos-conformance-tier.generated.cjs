@@ -166,6 +166,7 @@ module.exports = {
   "tests/kimi-config-toml-symlink.test.cjs",
   "tests/kimi-upgrades.test.cjs",
   "tests/launcher-homes-derivation.test.cjs",
+  "tests/library-root-contract.test.cjs",
   "tests/lint-docs-command-form.test.cjs",
   "tests/lint-frontmatter-scalar-broad-grep.test.cjs",
   "tests/lint-retired-runtime-name.test.cjs",
