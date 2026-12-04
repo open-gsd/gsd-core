@@ -445,6 +445,18 @@ describe('#5491 runReadCheck', () => {
     const { exists, readFile } = deps(files);
     assert.throws(() => runReadCheck(GOOD, PROMPT, '/repo', { exists, readFile }), /readPlanBounded/);
   });
+
+  test('a plan `#### ` line with a long whitespace run is read at 1x and 4x its length (#6286 round 7 Major 1)', () => {
+    // Through runReadCheck, not planFacts alone: the per-line trim of each `#### ` line is in readPlan.
+    // 4n stays under MAX_PLAN_BYTES.
+    const fn = `(lib, n) => lib.runReadCheck('review', '/prompt.md', '/repo', {
+      exists: () => true,
+      readFile: () => '#### p/x-01-PLAN.md\\n',
+      readPlanBounded: () => '#### ' + ' '.repeat(n) + 'x',
+    }).missing`;
+    const { answers, summary } = atOneAndFourTimes(fn, 250000);
+    assert.deepEqual(answers, [['x-01'], ['x-01']], summary);
+  });
 });
 
 describe('#5491 runReadCheck reads only bounded regular files inside the repo (#6286 Minor 1)', () => {
