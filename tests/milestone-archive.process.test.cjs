@@ -21,18 +21,28 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
-describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and on stderr (#5482)', () => {
+describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and writes stderr only then (#5482)', () => {
   let project;
   const phaseDir = (name) => path.join(project.tmpDir, '.planning', 'phases', name);
   const completeRaw = () => runNode(
     [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--confirm'],
     { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
   );
-  // The real close writes one `warning: ship:pre ...` stderr line per gate_warnings entry (the entries themselves are asserted in-process in tests/ship-gate-in-process.test.cjs).
+  // The typed count: the dry-run JSON lists each gate warning as an entry. The real close writes the same warnings to stderr; it is asserted only as empty or not (ADR-456: stderr text is not asserted).
+  const warningCount = () => {
+    const { stdout } = runNode(
+      [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run'],
+      { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
+    );
+    const out = JSON.parse(stdout);
+    assert.ok(Array.isArray(out.gate_warnings), `gate_warnings is no array: ${stdout.slice(0, 500)}`);
+    return out.gate_warnings.length;
+  };
   const closesWithWarnings = (warnings) => {
+    assert.equal(warningCount(), warnings);
     const r = completeRaw();
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr.split('\n').filter((l) => l.startsWith('warning: ship:pre ')).length, warnings, r.stderr);
+    assert.equal(r.stderr !== '', warnings > 0, r.stderr);
   };
   const closes = (writeCap, warnings) => {
     writeGateCap(project.home, writeCap);
