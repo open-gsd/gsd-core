@@ -583,6 +583,9 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     assert.equal(peeledObject(ws.root, tree, 'commit'), null);
     assert.equal(peeledObject(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'tree'), null);
     assert.equal(peeledObject(ws.root, '--all', 'commit'), null);
+    // `holder` picks the repo: HEAD of the repo that holds `inWeb`, not of the first repo of the walk.
+    assert.equal(peeledObject(ws.root, 'HEAD', 'commit', inWeb), inWeb);
+    assert.equal(peeledObject(ws.root, 'HEAD', 'commit', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), null);
   });
 
   test('[negative] commitIsKnown is null for an unsafe argument and for an unreadable sub_repos entry, never false', () => {
