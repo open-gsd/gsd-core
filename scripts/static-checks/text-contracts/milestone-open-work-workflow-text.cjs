@@ -63,6 +63,7 @@ function auditReport(md) {
 }
 
 module.exports = {
+  WOULD_REFUSE_FIELDS,
   id: 'milestone-open-work-workflow-text',
   issue: '#5482',
   check(ctx) {

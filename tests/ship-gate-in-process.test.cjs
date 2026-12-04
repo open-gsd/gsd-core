@@ -48,23 +48,38 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     };
     assert.deepEqual(
       [SHIP_GATE_RUN_BUDGET_MS - 1, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_RUN_BUDGET_MS + 1].map(reasonsAt),
-      [[], [], ['unevaluable']],
+      [[], [], [SHIP_GATE_REASON.UNEVALUABLE]],
     );
   });
 
   test('G19h a running gate is bounded by the time left of the aggregate budget, whatever its own timeout', (t) => {
     withHome(t, home);
-    const LEFT_MS = 1000;
-    const seenFor = (timeout) => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    // The timeout (seconds) that reaches the shell seam for a declared timeout (undefined: the default) and the time left.
+    const seamSeconds = (timeout, leftMs) => {
       writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0', ...(timeout === undefined ? {} : { timeout }) }, onError: 'halt' });
       const seen = [];
       let reads = 0;
-      const clock = () => (reads++ === 0 ? 0 : SHIP_GATE_RUN_BUDGET_MS - LEFT_MS);
-      const deps = stubDeps((opts) => { seen.push(opts.timeoutMs); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; });
+      const clock = () => (reads++ === 0 ? 0 : SHIP_GATE_RUN_BUDGET_MS - leftMs);
+      const deps = stubDeps((opts) => { seen.push(opts.timeoutMs / 1000); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; });
       findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', clock, deps);
-      return seen;
+      return seen[0];
     };
-    assert.deepEqual([600, undefined].map(seenFor), [[LEFT_MS], [LEFT_MS]]);
+    // Limit-1, limit and limit+1: own timeout 2 s against 2000 ms left.
+    assert.deepEqual([1.999, 2, 2.001].map((own) => seamSeconds(own, 2000)), [1.999, 2, 2]);
+    assert.equal(seamSeconds(undefined, 1000), 1);
+    fc.assert(fc.property(fc.integer({ min: 1, max: 600 }), fc.integer({ min: 1, max: 300_000 }), (own, leftMs) => {
+      assert.equal(seamSeconds(own, leftMs), Math.min(own, leftMs / 1000));
+    }), { numRuns: 25 });
+  });
+
+  test('G19i a non-numeric predicate timeout is refused by the evaluator, not replaced by the default', (t) => {
+    withHome(t, home);
+    writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0', timeout: '30' }, onError: 'halt' });
+    const ran = [];
+    const deps = stubDeps((opts) => { ran.push(opts); return TIMED_OUT; });
+    const { blocked } = findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', undefined, deps);
+    assert.deepEqual([blocked.map((b) => b.reason), ran.length], [[SHIP_GATE_REASON.UNEVALUABLE], 0]);
   });
 
   test('G19g a gate that times out blocks the close whatever its onError (skip included)', (t) => {
