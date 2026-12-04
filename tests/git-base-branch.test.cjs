@@ -618,7 +618,7 @@ function writeProtectedBranchWarningScript(prefix, bash) {
 
 describe('#3552: configured protected branches', () => {
   const configuredLoad = (requestedCtx) => {
-    assert.strictEqual(requestedCtx.projectRoot, require('node:path').resolve('/repo'));
+    assert.strictEqual(requestedCtx.projectRoot, '/repo');
     return {
       base_branch: 'main',
       protected_branches: ['develop', 'next', 'develop'],
@@ -1771,7 +1771,7 @@ describe('#3648 Major 1: readEffectiveGitConfig readFile seam — config present
 
   /** Drive the seam with raw config text, recording the paths requested. */
   function readWith(raw, seenPaths) {
-    return gitBaseBranch.resolveProtectedBranchStatus(resolveProjectContext(CWD), 'some-topic-branch', {
+    return gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext(CWD), 'some-topic-branch', {
       execGit: makeFaultyGit(),
       readFile: (requested) => { if (seenPaths) seenPaths.push(requested); return raw; },
     });
@@ -1848,7 +1848,7 @@ describe('#3648 Major 1: readEffectiveGitConfig readFile seam — config present
   });
 
   test('loadConfig wins when both seams are supplied — readFile is the test-only path', () => {
-    const status = gitBaseBranch.resolveProtectedBranchStatus(resolveProjectContext(CWD), 'from-loader', {
+    const status = gitBaseBranch.resolveProtectedBranchStatus(stubProjectContext(CWD), 'from-loader', {
       execGit: makeFaultyGit(),
       readFile: () => '{"git":{"base_branch":"from-readfile"}}',
       loadConfig: () => ({ base_branch: 'from-loader' }),
