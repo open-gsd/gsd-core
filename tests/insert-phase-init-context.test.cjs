@@ -98,7 +98,7 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
   });
 
   test('a --ws whose value does not parse is refused before init.phase-op runs', () => {
-    for (const args of ['--insert 72 Fix it --ws -x', '--insert 72 Fix it --ws $(touch MARKER)', '--insert 72 Fix it --ws']) {
+    for (const args of ['--insert 72 Fix it --ws -x', '--insert 72 Fix it --ws $(touch MARKER)', '--insert 72 Fix it --ws', '--insert 72 --ws= Fix it']) {
       const { res, argv, pwned } = runInit(args);
       assert.equal(res.exitCode, 1, args);
       assert.equal(argv, undefined, args);
