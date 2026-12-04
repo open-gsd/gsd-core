@@ -3474,6 +3474,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cleanup } = require('./helpers.cjs');
+const { runGsdToolsCaptured } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
