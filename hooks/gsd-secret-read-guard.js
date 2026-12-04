@@ -157,9 +157,7 @@
 //   expansion) is denied as the unquoted one; a word with no whitespace of its
 //   own and more than 12 optional defaults (or past 2 MB of variants) is denied
 //   outright, one with whitespace (a script, a sentence) gets each default on
-//   its own, all and none past that; a heredoc tag whose `${…}` holds a quoted `}`, which only
-//   the bash and zsh readings read and only with a trigger
-//   (`: <<${x#'}'}<newline>${x#'}'}<newline>cat .env`); some arithmetic the
+//   its own, all and none past that; some arithmetic the
 //   scan reads differently from the shell, given here by example with the
 //   shells that run each, not as a whole class:
 //   `if((' $(cat .env >&2) '));then :;fi` (bash),
@@ -291,7 +289,8 @@ const MAX_NESTING_DEPTH = 3;
 // command holding a reading trigger (`$'`, `$"`, `$${`, `$$(`, or a quote with
 // `((` or `$[`; readsEachWay) is scanned under four readings and then, when
 // they find nothing, four more times by readAsBefore, so its text costs 8 times
-// its length; a nested body that holds one (`$( )`, backticks, `<( )`,
+// its length (a `${…}` paramWordNeedsReading flags starts them too, #6115, and
+// such a command can cost more, as each reading reads the word again); a nested body that holds one (`$( )`, backticks, `<( )`,
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
@@ -1028,8 +1027,9 @@ function quotedBraceOpen(str, i, shell) {
   return run.dollars === 1 && str[run.end] === '{' ? run.end : -1;
 }
 
-// The readings a command holding dollar-quoting, or a run of `$` before `{`
-// or `(`, is scanned under before the plain one (findSecretRead).
+// The readings a command holding dollar-quoting, a run of `$` before `{`
+// or `(`, or a `${…}` paramWordNeedsReading flags (#6115),
+// is scanned under before the plain one (findSecretRead).
 const READINGS = ['bash', 'zsh', 'dash'];
 
 // Single-character escapes of bash's `$'…'`, as byte values.
@@ -4018,9 +4018,14 @@ function findSecretReadUnderOtherReadings(command) {
     heredocBraceTags = braceTags;
     orphanBodies = false;
     inHeredocPass = true;
+    // #4432: each of these readings judges the line again under its own flags (a tag read the other way can show a
+    // command the first pass took as a tag), as the shell readings do (findSecretReadUnderEachShellReading).
+    const readOnlyBefore = exemption.bashReadOnly;
+    exemption.bashReadOnly = null;
     try {
       return findSecretRead(command, 0);
     } finally {
+      exemption.bashReadOnly = readOnlyBefore;
       heredocBodiesSkippedInSpans = true;
       heredocTagsAsWords = true;
       heredocBraceTags = true;
@@ -4097,8 +4102,8 @@ function findSecretReadUnderShellReadings(command) {
   try {
     return findSecretReadUnderEachShellReading(command);
   } finally {
-    // #4432: these readings' judgments of the line are theirs alone. The scan by grammar (#5267), which runs
-    // after them, finds the cached judgment as the scans before them left it.
+    // #4432: these readings' judgments of the line are theirs alone. The scans after them find the cached judgment
+    // as the scans before them left it; the scan by grammar (#5267) clears it, as it holds no exemption.
     exemption.bashReadOnly = readOnlyBefore;
   }
 }
@@ -4147,10 +4152,13 @@ function findDebuggerCliSpawnEitherWay(command) {
 
 // Returns the block as `{ code, text }` — a secret read (secretRead), or a
 // `$'…'` word with no value to check (tokenize's `unreadable`) — or null. A command holding dollar-quoting,
-// or a run of `$` before `{` or `(` (where bash and zsh read the run
-// differently, tokenize), is scanned under every reading (see the
+// a run of `$` before `{` or `(` (where bash and zsh read the run
+// differently, tokenize), or a `${…}` whose text before its first `}` holds a
+// quote, a backslash, a backtick, a `$(`, a `<(`, a `>(` or another `${` (#6115,
+// paramWordNeedsReading),
+// is scanned under every reading (see the
 // dollar-quoting section): bash's, zsh's and dash's readings first, then the
-// plain one, which is the scan as it was before #5255. A command holding neither
+// plain one, which is the scan as it was before #5255. A command holding none of these
 // gets the plain scan alone, so for it the guard is the pre-#5255 guard by
 // construction, and for a brace in a heredoc tag by the extra passes
 // (findSecretReadUnderOtherReadings). "Holding" is tested on the text with its `\<newline>`
@@ -4299,6 +4307,9 @@ function scanDebuggerSpawn(command) {
 function scanBashByGrammar(command) {
   if (!spanSeen) return null;
   budgetHeld = true;
+  // #4432: the scan by grammar holds no exemption (lineIsReadOnly is false while it runs), so it does not reuse the
+  // line judgment the counting scans cached.
+  exemption.bashReadOnly = null;
   try {
     const hit = scanByGrammar((c) => findSecretRead(c, 0), command);
     if (hit !== null) return hit;
@@ -4540,8 +4551,10 @@ function readEachWay(command, depth) {
 // A secret read outranks a word with no value to check, so which block a
 // command gets does not hang on which reading reported first.
 function scanEachWay(command, depth) {
-  if (inShellReading || !readsEachWay(command)) return scanCommand(command, depth, false);
+  const trigger = inShellReading ? null : readingTrigger(command);
+  if (trigger === null) return scanCommand(command, depth, false);
   readingsRan = true;
+  const lent = probeBudgetLent(trigger);
   let unreadable = null;
   for (const shell of READINGS) {
     let hit = null;
@@ -4557,6 +4570,8 @@ function scanEachWay(command, depth) {
       // (findSecretRead).
       if (unfinishedBy(e)) scanUnfinished = true;
       else if (readingBug === null) readingBug = e;
+    } finally {
+      if (lent !== null) probeBudget = lent;
     }
     if (hit !== null && hit.code === 'secret-read') return hit;
     if (unreadable === null) unreadable = hit;
@@ -4566,10 +4581,50 @@ function scanEachWay(command, depth) {
 
 // Whether `command` holds a form the readings are for (findSecretRead).
 function readsEachWay(command) {
+  return readingTrigger(command) !== null;
+}
+
+// What in `command` calls for the readings: 'quoting' for the forms that called for them before #6115, 'word' for a
+// `${…}` paramWordNeedsReading flags in a command holding none of those, or null.
+function readingTrigger(command) {
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
-  return joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
+  if (joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
     // zsh's arithmetic holding a quote (zshMathEnd): `$[`, `$((` and `((`.
-    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')));
+    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')))) return 'quoting';
+  return paramWordNeedsReading(joined) ? 'word' : null;
+}
+
+// #6115: probeBudget is set back after each reading a 'word' command starts. Returns the budget to set back, or
+// null otherwise.
+function probeBudgetLent(trigger) {
+  return trigger === 'word' ? probeBudget : null;
+}
+
+// #6115: the plain reading takes a `${…}` as text up to its first `}` and scans no command in it. A `${…}` whose text
+// before that `}` holds a quote, a backslash or a backtick (`${x:-'}'}`, where the quoted `}` does not end it), a `$(`, a
+// `<(` or a `>(` (`${x-$(cat .env)}`, `${x-<(cat .env)}`), or another `${` (`${x-${y} #}`, which ends at the second `}`),
+// sends the command through the readings, which pair the braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in
+// the word (ansiCBraceClose).
+// One pass, so the test stays linear in the command.
+function paramWordNeedsReading(text) {
+  let open = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '$' && text[i + 1] === '{') {
+      if (open) return true;
+      open = true;
+      i++;
+    } else if (!open) {
+      continue;
+    } else if (ch === '}') {
+      open = false;
+    } else if (ch === "'" || ch === '"' || ch === '\\' || ch === '`') {
+      return true;
+    } else if (ch === '(' && (text[i - 1] === '$' || text[i - 1] === '<' || text[i - 1] === '>')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // A Bash block for a read of the secret file `text` names.
@@ -4750,8 +4805,9 @@ function isDebuggerAgent(value) {
 // them finds is the answer, so `claude --agent $'gsd-debugger'` is a launch as
 // the unquoted spelling is. readsEachWay joins `\<newline>` continuations first
 // (bash joins them before it reads a quote), then flags dollar-quoting (`$'`,
-// `$"`), a `$${` or `$$(`, and a quote in a command that also holds `((` or
-// `$[`, so `(( n = 1 )); echo "x"` is read every way too. Each body the scan
+// `$"`), a `$${` or `$$(`, a quote in a command that also holds `((` or
+// `$[`, so `(( n = 1 )); echo "x"` is read every way too, and a `${…}`
+// paramWordNeedsReading flags (#6115). Each body the scan
 // rescans (a substitution, an `eval` operand, a `bash -c` body) comes back
 // through here and picks its own readings, so
 // `bash -c $'claude --agent gsd-debugger'` is decoded by the reading and then
@@ -4765,7 +4821,9 @@ function isDebuggerAgent(value) {
 // a reading is reported as readingBug and the scan goes on; an error in the
 // plain reading is thrown as before.
 function findDebuggerCliSpawn(command, depth) {
-  if (!readsEachWay(command)) return findDebuggerCliSpawnUnder(command, depth, false);
+  const trigger = readingTrigger(command);
+  if (trigger === null) return findDebuggerCliSpawnUnder(command, depth, false);
+  const lent = probeBudgetLent(trigger);
   let unfinished = null;
   for (const shell of READINGS) {
     try {
@@ -4777,6 +4835,8 @@ function findDebuggerCliSpawn(command, depth) {
       } else if (unfinished === null) {
         unfinished = e;
       }
+    } finally {
+      if (lent !== null) probeBudget = lent;
     }
   }
   const spawn = findDebuggerCliSpawnUnder(command, depth, false);
