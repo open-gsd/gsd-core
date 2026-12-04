@@ -135,7 +135,7 @@ describe('loader readConfigFilesQuiet', () => {
 describe('hook-side helpers agree with the loader', () => {
   test('projectConfigPath matches the loader for an unscoped project', () => {
     withEnv(NO_SCOPE, () => {
-      assert.equal(hook.projectConfigPath(stubProjectContext(CWD)), loader.projectConfigPath(stubProjectContext(CWD)));
+      assert.equal(hook.projectConfigPath(CWD), loader.projectConfigPath(stubProjectContext(CWD)));
     });
   });
 

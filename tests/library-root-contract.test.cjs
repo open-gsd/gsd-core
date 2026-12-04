@@ -533,12 +533,19 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
     // loop-resolver re-exports capability-activation's `_resolveActivationValue` and `_resolvePointGate`, which keep the optional string root (an in-memory resolution has no project).
     // gsd2-import keeps `buildPreview(…, projectDir)`: the `--path` import target is a directory per call, not the context root.
     const PARITY_EXEMPT = new Set(['loopResolver', 'gsd2Import']);
+    // planning-workspace's pure directory forms (#6898) take the directory a caller already holds: a hook, a resolver leaf or a
+    // sibling-planning lookup names one directory per call and has no project context. Each carries its context twin above.
+    const DIRECTORY_FORMS = new Set([
+      'planningDirFrom', 'planningRootFrom', 'projectConfigPathFrom', 'rootConfigPathFrom', 'readScopedConfigValueFrom',
+      'worktreesOptedOutFrom', 'resolvePhaseIdConventionFrom', 'listAvailableWorkstreamsFrom', 'planningPathsFrom',
+    ]);
     for (const [moduleName, exported] of Object.entries(MODULES).filter(([key]) => !PARITY_EXEMPT.has(key))) {
       test(`${moduleName}: every exported function names its root ctx, never cwd`, () => {
         const offenders = [];
         const unparseable = [];
         for (const [name, value] of Object.entries(exported)) {
           if (typeof value !== 'function') continue;
+          if (moduleName === 'planningWorkspace' && DIRECTORY_FORMS.has(name)) continue;
           if (/^\s*class\b/.test(Function.prototype.toString.call(value))) continue; // a class is a type, not a root-taking function
           const params = parameterNames(value);
           if (params === null) {
@@ -624,7 +631,7 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       cleanup(project);
     });
 
-    test('the active-workstream pointer round-trips through the context, and a string through planning-workspace reads the same pointer', () => {
+    test('the active-workstream pointer round-trips through the context, and planning-workspace reads the same pointer', () => {
       assert.equal(store.peekActiveWorkstream(projectCtx), null);
       store.setActiveWorkstream(projectCtx, 'alpha');
       try {
@@ -634,7 +641,6 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
           store.resolveActiveWorkstream(projectCtx, [], {}, { getStored: store.peekActiveWorkstream }).ws,
           'alpha',
         );
-        assert.equal(planningWorkspace.getActiveWorkstream(project), 'alpha', 'the transitional string input names the same root');
         assert.equal(planningWorkspace.getActiveWorkstream(projectCtx), 'alpha');
       } finally {
         store.clearActiveWorkstream(projectCtx);
@@ -673,7 +679,7 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       store.setActiveWorkstream(linkedCtx, 'alpha');
       try {
         assert.equal(store.peekActiveWorkstream(linkedCtx), 'alpha');
-        assert.equal(planningWorkspace.getActiveWorkstream(linkedProject), 'alpha');
+        assert.equal(planningWorkspace.getActiveWorkstream(linkedCtx), 'alpha');
       } finally {
         store.clearActiveWorkstream(linkedCtx);
       }

@@ -245,9 +245,11 @@ describe('#5759 a FIFO config.json must not hang any command that reads it', { s
     'const pw = require(process.argv[1]);',
     'const rs = require(process.argv[2]);',
     'const cwd = process.argv[3];',
+    'const p = require("node:path");',
+    'const ctx = require(p.join(p.dirname(process.argv[1]), "project-context.cjs")).resolveProjectContext(cwd, { explicit: cwd });',
     'process.stdout.write(JSON.stringify({',
-    '  optedOut: pw.worktreesOptedOut(cwd),',
-    '  convention: pw.resolvePhaseIdConvention(cwd),',
+    '  optedOut: pw.worktreesOptedOut(ctx),',
+    '  convention: pw.resolvePhaseIdConvention(ctx),',
     '  runtime: rs.resolveRuntime(cwd),',
     '}));',
   ].join('\n');

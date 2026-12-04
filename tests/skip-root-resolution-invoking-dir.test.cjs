@@ -69,7 +69,9 @@ describe('project-scoped commands and the workstream pointer use the project roo
       assert.equal(fs.existsSync(path.join(sub, '.planning')), false, 'no .planning is created in the subdirectory');
       const got = runGsdTools(['research-store', 'get', KEY], sub);
       assert.ok(got.success, got.error);
-      assert.equal(JSON.parse(got.output).content, 'x');
+      const result = JSON.parse(got.output);
+      assert.equal(result.hit, true);
+      assert.equal(result.entry.content, 'x');
     } finally {
       cleanup(dir);
     }
