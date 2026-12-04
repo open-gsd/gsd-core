@@ -7,10 +7,12 @@
 
 const { describe, test, before, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
+const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
-const { withHome } = require('./helpers/isolated-env.cjs');
+const { withHome, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -88,6 +90,72 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const { blocked, warnings } = findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', undefined, stubDeps(() => TIMED_OUT));
     assert.deepEqual(blocked.map((b) => [b.phase, b.reason, b.details.timedOut]), [['01', SHIP_GATE_REASON.PREDICATE_BLOCKED, true]]);
     assert.deepEqual(warnings, []);
+  });
+
+  // The phase token each gated dir carries: a stubbed gate that always blocks reports it as `phase`.
+  const gatedTokens = (t, dirs) => {
+    withHome(t, home);
+    writeGateCap(home, { command: 'exit 3' });
+    const blocks = stubDeps(() => ({ exitCode: 3, stdout: '', stderr: '', signal: null, timedOut: false }));
+    return findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), dirs, SCOPE.COMPLETE, 'v1.0', undefined, blocks).blocked.map((b) => b.phase);
+  };
+  const writeRoadmap = (phases) => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
+
+  test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', (t) => {
+    const scenarios = [
+      { ids: ['1', '1.1'], dirs: ['01-foundation', '01.1-hotfix'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n' },
+      { ids: ['1'], dirs: ['CK-01-foundation'], phases: '### Phase 1: Foundation\n**Goal:** a\n' },
+      { ids: ['1', '2'], dirs: ['01-foundation', '02-24-7-autonomy'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 2: Build\n**Goal:** b\n' },
+    ];
+    for (const { ids, dirs, phases } of scenarios) {
+      for (const d of fs.readdirSync(phasesDir())) cleanup(phaseDir(d));
+      for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
+      writeRoadmap(phases);
+      const expected = ids.map((id) => {
+        const r = runGsdTools(['query', 'init.phase-op', id], tmpDir, isolatedEnv({ home }));
+        assert.equal(r.success, true, r.error);
+        const init = JSON.parse(r.output);
+        assert.equal(init.phase_found, true, r.output);
+        return init.phase_number;
+      });
+      assert.deepEqual(gatedTokens(t, dirs).sort(), expected.sort(), dirs.join(','));
+    }
+  });
+
+  test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
+    cleanup(phaseDir('01-foundation'));
+    cleanup(phaseDir('02-build'));
+    fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
+    const r = runGsdTools(['query', 'init.phase-op', '01'], tmpDir, isolatedEnv({ home }));
+    assert.equal(r.success, true, r.error);
+    const init = JSON.parse(r.output);
+    assert.equal(init.phase_found, true, r.output);
+    assert.deepEqual(gatedTokens(t, ['GSD.02-01-setup']), [init.phase_number]);
+  });
+
+  test('G23 a project-code-prefixed phase dir yields the prefixed token', (t) => {
+    cleanup(phaseDir('01-foundation'));
+    fs.mkdirSync(phaseDir('CK-01-foundation'), { recursive: true });
+    assert.deepEqual(gatedTokens(t, ['CK-01-foundation', '02-build']), ['CK-01', '02']);
+  });
+
+  test('G24 a dir with no phase token falls back to its whole name as the token', (t) => {
+    writeRoadmap('### Phase 1: Foundation\n**Goal:** Setup\n');
+    fs.mkdirSync(phaseDir('notes'), { recursive: true });
+    assert.deepEqual(gatedTokens(t, ['notes']), ['notes']);
+  });
+
+  test('G30 the gate token map reads the current-milestone window of a free-form ROADMAP', (t) => {
+    // Free-form ROADMAP (no versioned milestone): the window comes from extractCurrentMilestone.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n### Phase 1: A\n**Goal:** a\n\n### Phase 2: B\n**Goal:** b\n\n### Phase 3: C\n**Goal:** c\n');
+    cleanup(phaseDir('01-foundation'));
+    cleanup(phaseDir('02-build'));
+    fs.mkdirSync(phaseDir('01-a'), { recursive: true });
+    fs.mkdirSync(phaseDir('02-24-7-autonomy'), { recursive: true });
+    assert.deepEqual(gatedTokens(t, ['01-a', '02-24-7-autonomy']), ['01', '02']);
   });
 
   test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks', () => {

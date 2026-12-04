@@ -434,42 +434,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     });
   }
 
-  test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', () => {
-    const scenarios = [
-      { ids: ['1', '1.1'], dirs: ['01-foundation', '01.1-hotfix'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n' },
-      { ids: ['1'], dirs: ['CK-01-foundation'], phases: '### Phase 1: Foundation\n**Goal:** a\n' },
-      { ids: ['1', '2'], dirs: ['01-foundation', '02-24-7-autonomy'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 2: Build\n**Goal:** b\n' },
-    ];
-    writeGateCap(home, { command: 'echo "${GSD_GATE_PHASE_NUMBER}" >&2; exit 3' });
-    for (const { ids, dirs, phases } of scenarios) {
-      for (const d of fs.readdirSync(path.join(tmpDir, '.planning', 'phases'))) cleanup(phaseDir(d));
-      for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
-      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
-      const expected = ids.map((id) => {
-        const r = runGsdToolsProcess(['query', 'init.phase-op', id], tmpDir, env());
-        assert.equal(r.success, true, r.error);
-        const init = parseJson(r.output, r.output);
-        assert.equal(init.phase_found, true, r.output);
-        return init.phase_number;
-      });
-      assert.deepEqual(wouldRefuse().map((b) => b.phase).sort(), expected.sort(), dirs.join(','));
-    }
-  });
-
-  test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', () => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
-    cleanup(phaseDir('01-foundation'));
-    cleanup(phaseDir('02-build'));
-    fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
-    writeGateCap(home, { command: 'exit 3' });
-    const r = runGsdToolsProcess(['query', 'init.phase-op', '01'], tmpDir, env());
-    assert.equal(r.success, true, r.error);
-    const init = parseJson(r.output, r.output);
-    assert.equal(init.phase_found, true, r.output);
-    assert.deepEqual(wouldRefuse().map((b) => b.phase), [init.phase_number]);
-  });
-
   test('G22b a double-quoted placeholder in a plain gate command: every phase runs the gate and a hostile project root runs no command', () => {
     const root = hostileRoots[SHELL_ROOT_NAME];
     for (const d of ['01-foundation', '02-build']) fs.writeFileSync(path.join(root, '.planning', 'phases', d, 'OPEN_WORK'), '');
@@ -500,34 +464,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     const blocked = gateResult('', roots['r (x)']).blocked;
     assert.ok(blocked.length > 0);
     for (const b of blocked) assert.equal(b.reason, SHIP_GATE_REASON.PREDICATE_BLOCKED);
-  });
-
-  test('G30 the gate token map reads the current-milestone window of a free-form ROADMAP', () => {
-    // Free-form ROADMAP (no versioned milestone): the window comes from extractCurrentMilestone.
-    // --force skips the unstarted-phase guard, so only the token map is exercised.
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
-      '# Roadmap\n\n### Phase 1: A\n**Goal:** a\n\n### Phase 2: B\n**Goal:** b\n\n### Phase 3: C\n**Goal:** c\n');
-    cleanup(phaseDir('01-foundation'));
-    cleanup(phaseDir('02-build'));
-    fs.mkdirSync(phaseDir('01-a'), { recursive: true });
-    fs.mkdirSync(phaseDir('02-24-7-autonomy'), { recursive: true });
-    writeGateCap(home, { command: 'exit 3' });
-    assert.deepEqual(refusal(complete('--force')).blocked.map((b) => b.phase), ['01', '02']);
-  });
-
-  test('G23 a project-code-prefixed phase dir yields the prefixed token', () => {
-    cleanup(phaseDir('01-foundation'));
-    fs.mkdirSync(phaseDir('CK-01-foundation'), { recursive: true });
-    writeGateCap(home, { command: 'echo "${GSD_GATE_PHASE_NUMBER}" >&2; exit 3' });
-    assert.deepEqual(wouldRefuse().map((b) => b.phase), ['CK-01', '02']);
-  });
-
-  test('G24 a dir with no phase token falls back to its whole name as the token', () => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
-      '# Roadmap\n\n## v1.0 MVP\n\nNotes.\n\n## v2.0 Next\n\n### Phase 1: Foundation\n**Goal:** Setup\n');
-    fs.mkdirSync(phaseDir('notes'), { recursive: true });
-    writeGateCap(home, { command: 'test "${GSD_GATE_PHASE_NUMBER}" != notes' });
-    assert.ok(refusal(complete('--force')).blocked.some((b) => b.phase === 'notes'));
   });
 
   test('G25 --archive-quick with a refusal leaves quick tasks and the planning tree untouched', () => {
