@@ -543,22 +543,8 @@ export function commitHistoryComplete(projectDir: string): boolean {
  * it does not; `unreadable` when git could not answer for one (a timeout, no git, an unsafe argument): not a "no".
  */
 export function commitIsKnown(projectDir: string, sha: string): Evidence<boolean> {
-  if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
-  try {
-    let unanswered = false;
-    for (const git of commitGits(projectDir, execGitSeam)) {
-      try {
-        if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) !== null) return evidenceFound(true);
-      } catch (error) {
-        if (!(error instanceof ScopeUnreadable)) throw error;
-        unanswered = true;
-      }
-    }
-    return unanswered ? evidenceUnreadable('git could not answer') : evidenceFound(false);
-  } catch (error) {
-    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
-    throw error;
-  }
+  const peeled = peeledObject(projectDir, sha, 'commit');
+  return peeled.kind === 'unreadable' ? peeled : evidenceFound(peeled.kind === 'found');
 }
 
 /**
@@ -593,15 +579,9 @@ export function peeledObject(projectDir: string, rev: string, kind: 'commit' | '
  * not answer (a timeout, no git, an unsafe or unknown id): not a "no".
  */
 export function subjectsOccurOnHead(projectDir: string, ids: readonly string[], execGit?: HistoryGitRunner): Evidence<boolean> {
-  const answer = subjectsOccurOrNull(projectDir, ids, execGit);
-  return answer === null ? evidenceUnreadable('git could not answer') : evidenceFound(answer);
-}
-
-/** `subjectsOccurOnHead` with `null` for "git could not answer", the form its per-repo helper `subjectsOccurIn` shares. */
-function subjectsOccurOrNull(projectDir: string, ids: readonly string[], execGit?: HistoryGitRunner): boolean | null {
-  if (ids.length === 0 || !ids.every(isSafeRefArgument)) return null;
+  if (ids.length === 0 || !ids.every(isSafeRefArgument)) return evidenceUnreadable('git could not answer');
   const runner: HistoryGitRunner = execGit ?? execGitSeam;
-  // The HEAD listing sets its own `maxBuffer` (an overflow fails the git call, so the answer is `null`); the shared `makeGit` and `GitRunner` keep their form.
+  // The HEAD listing sets its own `maxBuffer` (an overflow fails the git call, so the answer is `unreadable`); the shared `makeGit` and `GitRunner` keep their form.
   try {
     // Each id is read in the first repo of the walk of `commitIsAncestor` that holds it; the two lists run the same repos in the same order.
     const gits = commitGits(projectDir, runner);
@@ -609,20 +589,21 @@ function subjectsOccurOrNull(projectDir: string, ids: readonly string[], execGit
     const groups = new Map<number, string[]>();
     for (const id of ids) {
       const holder = gits.length === 1 ? 0 : gits.findIndex((g) => gitOrNo(g, ['rev-parse', '--verify', '--quiet', `${id}^{commit}`]) !== null);
-      if (holder < 0) return null;
+      if (holder < 0) return evidenceUnreadable('git could not answer');
       groups.set(holder, [...(groups.get(holder) ?? []), id]);
     }
     // A subject gone in any repo is a squash; one repo that cannot answer leaves the answer open.
     const answers = [...groups].map(([holder, held]) => subjectsOccurIn(gits[holder], listingGits[holder], held));
-    return answers.includes(false) ? false : answers.includes(null) ? null : true;
+    const gone = answers.find((a) => a.kind === 'found' && !a.value);
+    return gone ?? answers.find((a) => a.kind !== 'found') ?? evidenceFound(true);
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return null;
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
     throw error;
   }
 }
 
 /** `subjectsOccurOnHead` for ids that one repo holds: `git` and `listingGit` run in that repo. */
-function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): boolean | null {
+function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): Evidence<boolean> {
   // `--` ends each id list, so an id that names a working-tree file is still read as a revision.
   const named = parseHeadLog(git(['log', '--no-walk=unsorted', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...ids, '--']));
   // The listing keeps commits whose committer time is not before the earliest author or committer time of the ids.
@@ -630,14 +611,14 @@ function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): boo
   // still listed.
   const times = earliestTimes(git, ids);
   // `named` holds one entry per distinct commit, however many spellings of it `ids` carries.
-  if (times.size < named.length) return null;
+  if (times.size < named.length) return evidenceUnreadable('git could not answer');
   const since = Math.min(...times.values());
   // A git before 2.37 has no `--since-as-filter`: it lists the whole history (the byte cap and the 10 s timeout limit that read;
   // test: the `[negative]` "a HEAD listing git cannot deliver" test, git 2.36.9) and the same window is applied here, on the committer time of each record.
   const filtered = sinceAsFilterSupported(git(['--version']));
   const listing = listingGit(['log', NO_SHOW_SIGNATURE, HEAD_LOG_FORMAT, ...(filtered ? [`--since-as-filter=@${since}`] : []), 'HEAD', '--not', ...ids, '--']);
   const onHead = new Set(parseHeadLog(listing, filtered ? undefined : since).map((c) => c.subject));
-  return named.every((c) => onHead.has(c.subject));
+  return evidenceFound(named.every((c) => onHead.has(c.subject)));
 }
 
 /** First git release with `log --since-as-filter` (#5354). */
