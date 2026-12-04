@@ -40,6 +40,7 @@ const { output, ERROR_REASON } = ioMod;
 const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
+import { contextForRoot } from './project-context.cjs';
 const { loadConfig } = configLoaderMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -173,7 +174,7 @@ function normalizeRepoPath(raw: string): string | null {
 }
 
 function readSubRepos(cwd: string): Set<string> {
-  const config = loadConfig(cwd);
+  const config = loadConfig(contextForRoot(cwd));
   const raw = config['sub_repos'];
   const out = new Set<string>();
   if (!Array.isArray(raw)) return out;
