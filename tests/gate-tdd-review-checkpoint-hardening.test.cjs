@@ -62,6 +62,8 @@ function withProject(planFiles, commits, fn) {
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
 // The seal of the RG history of repo `repo` written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
 const gitSealEntry = (d) => ({ red: git(d, 'rev-parse', 'HEAD~1'), green: git(d, 'rev-parse', 'HEAD'), tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
+// A seal whose caller passes an ordered RED/GREEN pair on the tip, with the tree and plan git and the plan file show: only the reachability of RED can make the row fail.
+const writeSealOf = (d, red, green) => w(d, SEAL, JSON.stringify({ plans: { '01-01': { red, green, tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') } } }));
 const writeGitSeal = (d, tamper = (e) => e, repo = d) => w(d, SEAL, JSON.stringify({ plans: { '01-01': tamper(gitSealEntry(repo), repo) } }));
 
 function review(dir) {
@@ -250,8 +252,8 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'a sealed plan squashed with a test(01-01): squash title still passes', setup: (d, b) => sealThenSquash(d, b, 'test(01-01): phase one'), expect: PASS },
     { name: 'a sealed plan squashed with a later test(01-01): commit still passes', setup: (d, b) => { sealThenSquash(d, b, 'feat(01-01): phase one'); commit(d, 'after.txt', 'test(01-01): add case'); }, expect: PASS },
     // The squash is told by the seal's RED no longer being reachable: a reachable one, or none sealed, credits nothing.
-    { name: 'a seal whose RED is still reachable credits nothing: live commits that lack GREEN fail', subjects: ['test(01-01): red'], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(git(d, 'rev-parse', 'HEAD'), sha('b'))), expect: { status: 'FAIL', missing: ['GREEN'] } },
-    { name: 'a plan without a live RED whose seal names reachable commits credits nothing', subjects: ['chore: x'], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(git(d, 'rev-parse', 'HEAD'), git(d, 'rev-parse', 'HEAD~1'))), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    { name: 'a seal whose RED is still reachable credits nothing: live commits that lack GREEN fail', subjects: ['test(01-01): red'], opts: { summary: false }, setup: (d) => writeSealOf(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD')), expect: { status: 'FAIL', missing: ['GREEN'] } },
+    { name: 'a plan without a live RED whose seal names reachable commits credits nothing', subjects: ['chore: x'], opts: { summary: false }, setup: (d) => writeSealOf(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD')), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
     { name: 'a scoped squash title without a seal fails (live plan commit, nothing sealed)', opts: { refs: true }, setup: (d, b) => squash(d, b, 'feat(01-01): squashed'), expect: { status: 'FAIL', missing: ['RED'] } },
     // No seal, task commits gone: not evaluable, never a failure.
     { name: 'no record and no reachable commits but a SUMMARY is not evaluable, not a failure', opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { ...SQUASHED, outcome: 'advisory' } },
@@ -326,7 +328,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf(sha('a'), sha('a'))); git(d, 'add', '-A'); git(d, 'commit', '-m', 'docs: seal'); return shallowClone(d, '-equal', 'merged'); },
       expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
     },
-    { name: 'a shallow clone does not read an absent seal RED as squashed: a live RED without GREEN still fails', subjects: ['test(01-01): red'], setup: (d) => { const clone = shallowClone(d); w(clone, SEAL, sealOf(sha('a'), sha('b'))); return clone; }, expect: { status: 'FAIL', missing: ['GREEN'] } },
+    { name: 'a shallow clone does not read an absent seal RED as squashed: a live RED without GREEN still fails', subjects: ['test(01-01): red'], setup: (d) => { const clone = shallowClone(d); writeSealOf(clone, sha('a'), sha('b')); return clone; }, expect: { status: 'FAIL', missing: ['GREEN'] } },
     { name: 'a sealed squashed plan in a shallow clone is not evaluable, not a failure', setup: (d, b) => { sealThenSquash(d, b); return shallowClone(d, '-sealed', 'merged'); }, expect: { status: 'NotEvaluable', reason: TDD_ROW_REASON.SEALED_SHALLOW_HISTORY, block: false } },
     { name: 'a shallow clone cannot tell squashed from un-squashed: an un-squashed skipper still FAILs', subjects: ['docs(01-01): notes'], opts: { refs: true }, setup: (d) => shallowClone(d), expect: { status: 'FAIL', block: true } },
     {
