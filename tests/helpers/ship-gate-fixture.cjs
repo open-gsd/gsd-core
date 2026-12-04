@@ -10,13 +10,16 @@ const { seedWorkstream } = require('../fixtures/index.cjs');
 
 const GATE_ROADMAP = '# Roadmap v1.0 MVP\n\n### Phase 1: Foundation\n**Goal:** Setup\n\n### Phase 2: Build\n**Goal:** Build\n';
 
-function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates }) {
+// An engines range no build satisfies: the capability fails to load.
+const UNLOADABLE_ENGINES = '>=999.0.0';
+
+function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates, engines = '>=0.0.0' }) {
   const capDir = path.join(home, '.gsd', 'capabilities', 'open-work');
   fs.mkdirSync(capDir, { recursive: true });
   fs.writeFileSync(path.join(capDir, 'capability.json'), JSON.stringify({
     id: 'open-work', role: 'feature', version: '1.0.0', title: 'Open Work',
     description: '#5482 engine backstop fixture', tier: 'standard', requires: [],
-    engines: { gsd: '>=0.0.0' }, runtimeCompat: { supported: ['*'], unsupported: [] },
+    engines: { gsd: engines }, runtimeCompat: { supported: ['*'], unsupported: [] },
     skills: [], agents: [], hooks: [], config: {}, steps: [], contributions: [],
     gates: (gates ?? [{ check: { predicate: predicate ?? { kind: 'command-exit-zero', command } }, blocking, onError }])
       .map((g) => ({ point: 'ship:pre', ...g })),
@@ -72,4 +75,4 @@ function symlinkDirOrSkip(t, target, linkPath) {
   }
 }
 
-module.exports = { symlinkDirOrSkip, GATE_ROADMAP, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
+module.exports = { symlinkDirOrSkip, GATE_ROADMAP, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, disposeGateProject, seedUnreadableAlphaWorkstream };
