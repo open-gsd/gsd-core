@@ -576,16 +576,6 @@ const SHIP_MD_OWNED_GATE_CAPS: ReadonlySet<string> = new Set(['security', 'broke
 // and a command that starts before it is cut to the time left. 300 s holds 10 runs at the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS.
 const SHIP_GATE_RUN_BUDGET_MS = 300_000;
 
-// Cut a command-exit-zero predicate's timeout (default or declared, seconds) to the time left; other kinds pass through.
-function commandTimeoutSeconds(predicate: unknown, leftMs: number): unknown {
-  const p = predicate as { kind?: unknown; timeout?: unknown } | null;
-  if (p === null || typeof p !== 'object' || p.kind !== 'command-exit-zero') return predicate;
-  // A non-number timeout goes on to the evaluator, which refuses it.
-  if (p.timeout !== undefined && typeof p.timeout !== 'number') return predicate;
-  const own = p.timeout ?? gatePredicateEvaluator.COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS / 1000;
-  return { ...p, timeout: Math.min(own, Math.max(leftMs, 1) / 1000) };
-}
-
 // One window per version, shared by the unstarted-phase guard and the gate token map (ADR-3180 Decision 4(c)).
 function milestoneWindow(ctx: ProjectContext, roadmap: string, version: string): string {
   return sliceMilestoneWindow(roadmap, version) ?? extractCurrentMilestone(roadmap, ctx);
@@ -663,7 +653,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         continue;
       }
       // A running command gets at most the time left, so one slow gate cannot overrun the budget.
-      const gatePredicate = commandTimeoutSeconds(predicate, deadline - now());
+      const gatePredicate = gatePredicateEvaluator.capCommandTimeout(predicate, deadline - now());
       const result = evaluateCheckPredicate({
         ctx,
         args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],

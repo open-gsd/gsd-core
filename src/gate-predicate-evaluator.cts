@@ -274,6 +274,16 @@ const KIND_TABLE: Record<string, (p: Record<string, unknown>, ctx: PredicateCont
   'artifact-frontmatter-equals': evaluateArtifactFrontmatterEquals,
 };
 
+// Cut a command-exit-zero predicate's timeout (default or declared, seconds) to the time left; other kinds pass through.
+function capCommandTimeout(predicate: unknown, leftMs: number): unknown {
+  const p = predicate as { kind?: unknown; timeout?: unknown } | null;
+  if (p === null || typeof p !== 'object' || p.kind !== 'command-exit-zero') return predicate;
+  // A non-number timeout goes on to the evaluator, which refuses it.
+  if (p.timeout !== undefined && typeof p.timeout !== 'number') return predicate;
+  const own = p.timeout ?? COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS / 1000;
+  return { ...p, timeout: Math.min(own, Math.max(leftMs, 1) / 1000) };
+}
+
 // ─── Public entry point ───────────────────────────────────────────────────────
 
 /**
@@ -324,6 +334,7 @@ export = {
   LegacyContextPlaceholderError,
   evaluatePredicate,
   evaluateCommandExitZero,
+  capCommandTimeout,
   COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS,
   COMMAND_MAX_OUTPUT_CHARS,
   COMMAND_MAX_LENGTH,
