@@ -61,9 +61,10 @@ function withProject(planFiles, commits, fn) {
 
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
 // The seal of the RG history of repo `repo` written from git's own answers, never from the gate's `--record` output (CONTRIBUTING.md: a fixture may not come from the gate's writer).
-const gitSealEntry = (d) => ({ red: git(d, 'rev-parse', 'HEAD~1'), green: git(d, 'rev-parse', 'HEAD'), tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
+const sealEntryAt = (d, red, green, tip = git(d, 'rev-parse', 'HEAD')) => ({ red, green, tip, tree: git(d, 'rev-parse', `${tip}^{tree}`), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') });
+const gitSealEntry = (d) => sealEntryAt(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD'));
 // A seal whose caller passes an ordered RED/GREEN pair on the tip, with the tree and plan git and the plan file show: only the reachability of RED can make the row fail.
-const writeSealOf = (d, red, green) => w(d, SEAL, JSON.stringify({ plans: { '01-01': { red, green, tip: git(d, 'rev-parse', 'HEAD'), tree: git(d, 'rev-parse', 'HEAD^{tree}'), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') } } }));
+const writeSealOf = (d, red, green) => w(d, SEAL, JSON.stringify({ plans: { '01-01': sealEntryAt(d, red, green) } }));
 const writeGitSeal = (d, tamper = (e) => e, repo = d) => w(d, SEAL, JSON.stringify({ plans: { '01-01': tamper(gitSealEntry(repo), repo) } }));
 
 function review(dir) {
@@ -810,7 +811,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     // The valid seal is written from git's own answer, in the documented shape (plans.<id>.{red,green} full SHAs),
     // not read back from the gate's `--record`: the gate's writer is not the source of its own negative fixtures.
     const [redSha, greenSha] = git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n');
-    const valid = { plans: { '01-01': { red: redSha, green: greenSha, tip: greenSha, tree: git(dir, 'rev-parse', `${greenSha}^{tree}`), plan: createHash('sha256').update(plan('type: tdd')).digest('hex') } } };
+    const valid = { plans: { '01-01': sealEntryAt(dir, redSha, greenSha, greenSha) } };
     const validText = `${JSON.stringify(valid, null, 2)}\n`;
     fs.mkdirSync(path.join(dir, PHASE), { recursive: true });
     fs.writeFileSync(path.join(dir, SEAL), validText);
