@@ -147,8 +147,8 @@ which `ship.md` enforces itself) also guards the milestone close:
 `milestone complete --confirm` re-checks it once per milestone phase when the phases are readable (with
 `$GSD_GATE_PHASE_NUMBER`/`$GSD_GATE_PHASE_DIR` set to that phase) and refuses while it
 blocks; when they cannot be read, only an `onError: halt` gate refuses (one
-block) and the others warn. `--force` does not bypass it, and `--dry-run` runs it
-too: `would_refuse` lists every gate the close would refuse on, and
+block) and the others warn. `--force` does not bypass it, and `--dry-run --check-gates`
+runs it too (plain `--dry-run` runs no gate command): `would_refuse` lists every gate the close would refuse on, and
 `gate_warnings` lists gates skipped without refusing, so an empty `would_refuse`
 with a non-empty `gate_warnings` is not "no open work". Your command therefore
 runs again at close, once per phase, so keep it read-only and idempotent.

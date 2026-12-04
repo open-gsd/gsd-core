@@ -224,6 +224,7 @@
 - [v1.23.0 Features](#v1230-features)
   - [Review-Prompt Capability Contributions](#3997-review-prompt-capability-contributions)
   - [Advisor Pre-filter](#4795-advisor-pre-filter)
+  - [Milestone Close Ship-Gate Refusal](#5482-milestone-close-ship-gate-refusal)
 
 ---
 
@@ -4740,6 +4741,21 @@ See [ADR-3997](adr/3997-review-prompt-capability-contributions.md), the [capabil
 **Cost and limits:** Each consult sends the full session transcript to the advisor model, billed at the advisor's rate, so the key is off by default. The advisor is a single session-wide model (per-agent control is tracked upstream in anthropics/claude-code#73072) and may share a family with the executor, so the answer is an early warning rather than decorrelated review. The Claude Code advisor is an experimental host feature; GSD takes no dependency on its interface beyond the tool being present.
 
 See [ADR-4795](adr/4795-advisor-prefilter-in-review-pipeline.md), [Enable the advisor pre-filter](how-to/enable-the-advisor-prefilter.md) and the [advisor caveats](../gsd-core/references/model-profiles.md).
+
+---
+
+### 5482. Milestone Close Ship-Gate Refusal
+
+**Command:** `gsd-tools milestone complete <version> --confirm`, `--dry-run --check-gates`; `/gsd-complete-milestone`, `/gsd-audit-milestone`
+
+**Purpose:** A milestone close cannot be undone, so it re-checks every blocking `ship:pre` predicate gate before it writes anything.
+
+**Requirements:**
+- REQ-SHIPGATE-01: `--confirm` runs each active capability's blocking `ship:pre` gate once per milestone phase and refuses with `milestone_gate_blocked` while one blocks; `--force` does not bypass it.
+- REQ-SHIPGATE-02: Plain `--dry-run` runs no gate command and reports no gate result; `--dry-run --check-gates` runs the gates and reports `would_refuse` and `gate_warnings`.
+- REQ-SHIPGATE-03: `/gsd-complete-milestone` (preflight) and `/gsd-audit-milestone` (step 5.6) pass `--check-gates`.
+
+See [CLI tools](CLI-TOOLS.md) and [json-errors](json-errors.md).
 
 ---
 

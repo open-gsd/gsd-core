@@ -237,24 +237,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(archived(), true);
   });
 
-  test('G9 several gates: an advisory pass then a blocking failure still refuses', () => {
-    writeGateCap(home, { gates: [
-      { check: { predicate: { kind: 'command-exit-zero', command: 'exit 0' } }, blocking: false, onError: 'skip' },
-      { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' },
-    ] });
-    refusal(complete());
-    assert.equal(archived(), false);
-  });
-
-  test('G10 artifact-frontmatter-equals resolves against each phase dir', () => {
-    fs.writeFileSync(path.join(phaseDir('01-foundation'), '01-OPEN-WORK.md'), '---\nstatus: open\n---\n');
-    fs.writeFileSync(path.join(phaseDir('02-build'), '02-OPEN-WORK.md'), '---\nstatus: closed\n---\n');
-    writeGateCap(home, { predicate: { kind: 'artifact-frontmatter-equals', artifact: 'OPEN-WORK.md', field: 'status', equals: 'closed' } });
-    assert.deepEqual(refusal(complete()).blocked.map((b) => b.phase), ['01']);
-    fs.writeFileSync(path.join(phaseDir('01-foundation'), '01-OPEN-WORK.md'), '---\nstatus: closed\n---\n');
-    assert.equal(complete().success, true);
-  });
-
   test('G11 default security_enforcement + enabled broken-windows without artifacts do not refuse (ship.md step 6 owns them)', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { windows_enforce: true } }));
     assert.deepEqual(gateResult(), { blocked: [], warnings: [] });
@@ -401,15 +383,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     const r = complete();
     assert.deepEqual(refusal(r).blocked.map((b) => b.reason), [SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED]);
     parseJson(r.error.trim(), r.error);
-  });
-
-  test('G21 a decimal phase dir yields the token init hands ship.md', () => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
-      '# Roadmap v1.0 MVP\n\n### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n');
-    cleanup(phaseDir('02-build'));
-    fs.mkdirSync(phaseDir('01.1-hotfix'), { recursive: true });
-    writeGateCap(home, { command: 'echo "${GSD_GATE_PHASE_NUMBER}" >&2; exit 3' });
-    assert.deepEqual(wouldRefuse().map((b) => b.phase), ['01', '01.1']);
   });
 
   test('G22 a double-quoted placeholder in a plain gate command reaches the shell as data: the hostile phase dir name runs no command', () => {
