@@ -30,6 +30,7 @@ const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -331,7 +332,7 @@ describe('live-dom-uat: config key acceptance and coercion', () => {
         `{"workflow":{"live_dom_uat":${value}}}`,
       );
 
-      const cfg = loadConfig(tmpDir);
+      const cfg = loadConfig(stubProjectContext(tmpDir));
       assert.strictEqual(cfg.workflow?.live_dom_uat, false,
         `${label} must resolve to the slice default, not survive as a truthy value`);
 
@@ -350,7 +351,7 @@ describe('live-dom-uat: config key acceptance and coercion', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
 
-    const cfg = loadConfig(tmpDir);
+    const cfg = loadConfig(stubProjectContext(tmpDir));
     assert.strictEqual(cfg.workflow?.live_dom_uat, false,
       'with no config written at all, the slice default is what the loop sees');
   });
@@ -373,7 +374,7 @@ describe('live-dom-uat: config key acceptance and coercion', () => {
         ),
         (value) => {
           fs.writeFileSync(configPath, JSON.stringify({ workflow: { live_dom_uat: value } }));
-          const cfg = loadConfig(tmpDir);
+          const cfg = loadConfig(stubProjectContext(tmpDir));
           if (cfg.workflow?.live_dom_uat !== false) return false;
           const r = resolveLoopHooks({
             point: POINT,

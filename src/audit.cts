@@ -48,6 +48,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 import verificationMod = require('./verification.cjs');
 const { reportStatusOf, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
+import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1005,7 +1006,7 @@ function listAuditPhaseTargets(planDir: string, cwd: string): { targets: AuditPh
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
-    for (const archived of getAllArchivedPhaseDirs(cwd)) {
+    for (const archived of getAllArchivedPhaseDirs(contextForRoot(cwd))) {
       targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone });
     }
   } catch {
@@ -1345,7 +1346,9 @@ function scanDeferredItems(planDir: string, cwd: string): ScanOutcome<DeferredIt
  * @param cwd - Project root directory
  * @returns Structured audit result
  */
-function auditOpenArtifacts(cwd: string): AuditResult {
+function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
+  requireProjectContext(ctx, 'auditOpenArtifacts');
+  const cwd = ctx.projectRoot;
   const planDir = planningDir(cwd);
 
   const debugSessions = (() => {
@@ -1683,7 +1686,9 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
   }
 }
 
-function cmdAuditAcknowledge(cwd: string, args: string[], raw: boolean): void {
+function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdAuditAcknowledge');
+  const cwd = ctx.projectRoot;
   // args already has the family + subcommand tokens stripped by the caller
   // (audit-command-router.cts:147 passes `hubArgs.slice(2)`), so validation
   // begins at index 0 — there is no positional this handler owns itself.
