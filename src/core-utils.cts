@@ -605,6 +605,8 @@ const STATE_JSON_SCOPES = [false, true].flatMap((project) =>
   }));
 const STATE_JSON_PATHSPECS = STATE_JSON_SCOPES.map((scope) => scope.pathspec);
 const STATE_JSON_IGNORE_PATHSPECS = STATE_JSON_SCOPES.map((scope) => scope.ignorePathspec);
+// The pathspecs above are `:(glob)` magic; an inherited GIT_LITERAL_PATHSPECS=1 (a parent ran `git --literal-pathspecs`) would match them as plain names, so every git call that passes them sets this env.
+const STATE_JSON_GIT_ENV = Object.freeze({ GIT_LITERAL_PATHSPECS: '0' });
 
 /**
  * True when `rel` (a path relative to `cwd`) is a file `publishStateContract` writes (see
@@ -650,6 +652,7 @@ export = {
   isStateJsonRuleFile,
   STATE_JSON_PATHSPECS,
   STATE_JSON_IGNORE_PATHSPECS,
+  STATE_JSON_GIT_ENV,
   PLANNING_PROJECT_MARKERS,
   normalizeLineEndings,
   detectSubRepos,

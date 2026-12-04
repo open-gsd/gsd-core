@@ -29,7 +29,7 @@ const { loadConfig, isGitIgnored, resolveCommitDocsTiers } = configLoaderMod;
 import { GIT_PROBE_TIMEOUT_MS, ruleFileChange } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
-const { toPosixPath, generateSlugInternal, extractOneLinerFromBody, isStateJsonPublishPath, isStateJsonRuleFile, STATE_JSON_PATHSPECS, STATE_JSON_IGNORE_PATHSPECS } = coreUtilsMod;
+const { toPosixPath, generateSlugInternal, extractOneLinerFromBody, isStateJsonPublishPath, isStateJsonRuleFile, STATE_JSON_PATHSPECS, STATE_JSON_IGNORE_PATHSPECS, STATE_JSON_GIT_ENV } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const {
@@ -2464,7 +2464,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const migrationStaged = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
-        { cwd, timeout: GIT_PROBE_TIMEOUT_MS },
+        { cwd, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
       ).stdout.split('\0').filter(Boolean)
         // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
         .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(cwd, x) ? [x] : []))

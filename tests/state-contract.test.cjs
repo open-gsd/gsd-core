@@ -1579,7 +1579,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const outside = createTempDir('gsd-5505-nogit-');
       t.after(() => cleanup(outside));
       const listing = listStagedStateJsonRemovals(stubProjectContext(outside));
-      assert.deepStrictEqual([listing.value, listing.scope], [[], SCOPE.UNREADABLE]);
+      assert.deepStrictEqual([listing.value, listing.scope, listing.reason], [[], SCOPE.UNREADABLE, 'not_a_git_repo']);
     });
 
     test('aStagedRemovalPairedWithAStagedAddOfTheSameBytesIsStillListed', (t) => {
@@ -1590,6 +1590,36 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       git(tmpDir, 'rm', '--cached', '-q', '--', '.planning/state.json');
       git(tmpDir, 'add', '-f', '--', '.planning/workstreams/ws1/state.json');
       assert.deepStrictEqual(listStagedStateJsonRemovals(stubProjectContext(tmpDir)).value, ['.planning/state.json']);
+    });
+
+    // Without the staged list a half-done migration cannot be told from the user's own `git rm --cached`: the call ends.
+    for (const [label, result] of [
+      ['exits1', failedGit('fatal: bad object')],
+      ['timesOut', { ...failedGit(''), status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }],
+    ]) {
+      test(`aStagedRemovalListingThatFailsLeavesTheCopyTrackedAndNothingStaged:${label}`, (t) => {
+        const tmpDir = trackedProject(t);
+        let failList = true;
+        interceptGit(t, (args) => (failList && args.includes('--diff-filter=D') ? result : undefined));
+        publishStateContract(stubProjectContext(tmpDir));
+        assert.ok(isTracked(tmpDir), 'the copy stays tracked');
+        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+        // control: once git answers, the migration runs
+        failList = false;
+        publishStateContract(stubProjectContext(tmpDir));
+        assert.ok(!isTracked(tmpDir));
+      });
+    }
+
+    test('aParentsLiteralPathspecsSettingDoesNotHideTheTrackedCopy', (t) => {
+      const tmpDir = trackedProject(t);
+      const before = process.env.GIT_LITERAL_PATHSPECS;
+      process.env.GIT_LITERAL_PATHSPECS = '1';
+      t.after(() => {
+        if (before === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+        else process.env.GIT_LITERAL_PATHSPECS = before;
+      });
+      assert.deepStrictEqual(buildStateJsonTracked(stubProjectContext(tmpDir)).value, ['.planning/state.json']);
     });
 
     test('aRuleProbeGitCannotAnswerIsUnsafeNotAbsent', (t) => {
