@@ -167,6 +167,14 @@ test('readGuardMode reads the config file that rootConfigPath names', (t) => {
   assert.deepEqual(readGuardMode(root), { skip: true }, 'the owner names .planning/config.json, which is absent');
 });
 
+test('modelFamily bounds its suffix and digit-run quantifiers (ADR-3212 section 5): a longer one is its own id', () => {
+  const { modelFamily } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  assert.equal(modelFamily('sonnet[' + 'x'.repeat(200) + ']'), 'sonnet');
+  assert.equal(modelFamily('sonnet[' + 'x'.repeat(201) + ']'), 'sonnet[' + 'x'.repeat(201) + ']');
+  assert.equal(modelFamily('claude-' + '1-'.repeat(8) + 'sonnet'), 'sonnet');
+  assert.equal(modelFamily('claude-' + '1-'.repeat(9) + 'sonnet'), 'claude-' + '1-'.repeat(9) + 'sonnet');
+});
+
 test('modelFamily escapes catalog tier names', (t) => {
   const { CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-catalog.cjs');
   const mod = require.resolve('../gsd-core/bin/lib/model-escalation.cjs');
