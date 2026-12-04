@@ -490,13 +490,18 @@ describe('state contract — call-site wiring (integration, real CLI)', () => {
 // #5505: state.json is a derived cache — publishing it must never dirty the tree.
 describe('state.json never dirties the tree (#5505)', () => {
   const w034 = (cwd) => {
-    const { output } = runGsdTools(['validate', 'health'], cwd);
-    const { warnings } = JSON.parse(output);
-    assert.ok(Array.isArray(warnings), output);
+    const result = runGsdTools(['validate', 'health'], cwd);
+    const { warnings } = commitResult(result);
+    assert.ok(Array.isArray(warnings), result.output);
     return warnings.find((w) => w.code === 'W034');
   };
   // The same rule in-process: the CLI output flattens the remedy to prose, the diagnostic keeps typed `remedy.args`.
   const w034Remedy = (cwd) => RULES.find((r) => r.code === 'W034').check(buildPlanningSnapshot(stubProjectContext(cwd)))[0].remedy.args;
+  // The CLI's JSON result; a run that printed none fails with its raw output, not with a SyntaxError.
+  const commitResult = (c) => {
+    assert.ok(c.output.trim().startsWith('{'), `no JSON result: ${c.error || c.output}`);
+    return JSON.parse(c.output);
+  };
   // The user's final commit of one STATE.md edit; `--files` defaults to that file, pass `[]` for the default mode.
   const finalScopedCommit = (tmpDir, rel, files = ['--files', `${rel}/STATE.md`]) => {
     editStateMd(tmpDir, rel);
@@ -821,7 +826,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     cleanup(path.join(tmpDir, '.planning', 'config.json'));
     assert.ok(runGsdTools(['config-new-project', '{}'], tmpDir, homeSandboxEnv(tmpDir)).success);
     const c = runGsdTools(['commit', 'chore: add project config', '--files', '.planning/config.json', '.planning/.gitignore'], tmpDir);
-    assert.ok(c.success && JSON.parse(c.output).committed, `config commit: ${c.error || c.output}`);
+    assert.ok(c.success && commitResult(c).committed, `config commit: ${c.error || c.output}`);
     const cloneRoot = createTempDir('gsd-clone-');
     t.after(() => cleanup(cloneRoot));
     const clone = path.join(cloneRoot, 'clone');
@@ -869,7 +874,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: mixed', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
     assert.ok(c.success, `commit must not abort on the ignored path: ${c.error}`);
-    const out = JSON.parse(c.output);
+    const out = commitResult(c);
     assert.strictEqual(out.committed, true);
     assert.deepStrictEqual(out.skipped_files, [`${rel}/state.json`]);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
@@ -896,7 +901,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       const given = spell(`${rel}/state.json`, tmpDir);
       if (given === null) return t.skip(SYMLINK_SKIP);
       const c = runGsdTools(['commit', 'docs: spelling', '--files', given, `${rel}/STATE.md`], tmpDir);
-      const out = JSON.parse(c.output);
+      const out = commitResult(c);
       assert.strictEqual(out.committed, true, c.output);
       assert.deepStrictEqual(out.skipped_files, [given]);
       assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
@@ -913,7 +918,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     cleanup(link);
     if (!canSymlink(outside, link, 'file')) return t.skip(SYMLINK_SKIP);
     editStateMd(tmpDir, rel);
-    const out = JSON.parse(runGsdTools(['commit', 'docs: link', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir).output);
+    const out = commitResult(runGsdTools(['commit', 'docs: link', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir));
     assert.strictEqual(out.committed, true, JSON.stringify(out));
     assert.deepStrictEqual(out.skipped_files, [`${rel}/state.json`]);
   });
@@ -923,7 +928,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: ws', '--files', `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
     assert.ok(c.success, `commit must not abort on the ignored path: ${c.error}`);
-    assert.deepStrictEqual(JSON.parse(c.output).skipped_files, [`${rel}/state.json`]);
+    assert.deepStrictEqual(commitResult(c).skipped_files, [`${rel}/state.json`]);
   });
 
   test('commitFilesStillFailsClosedOnAnIgnoredUntrackedPathThatIsNotTheDerivedStateJson', (t) => {
@@ -931,7 +936,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.appendFileSync(path.join(tmpDir, '.gitignore'), '*.log\n');
     fs.writeFileSync(path.join(tmpDir, rel, 'secret.log'), 'x\n');
     const c = runGsdTools(['commit', 'docs: y', '--files', `${rel}/secret.log`], tmpDir);
-    const out = JSON.parse(c.output);
+    const out = commitResult(c);
     assert.strictEqual(out.committed, false, 'naming an ignored file must not silently succeed');
     assert.strictEqual(out.reason, 'staging_failed');
     assert.strictEqual(out.skipped_files, undefined);
@@ -942,7 +947,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     fs.mkdirSync(path.join(tmpDir, '.planning', 'intel'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, '.planning', 'intel', 'state.json'), '{}\n');
     fs.appendFileSync(excludeFile(tmpDir), '.planning/intel/\n');
-    const out = JSON.parse(runGsdTools(['commit', 'docs: z', '--files', '.planning/intel/state.json'], tmpDir).output);
+    const out = commitResult(runGsdTools(['commit', 'docs: z', '--files', '.planning/intel/state.json'], tmpDir));
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'staging_failed');
     assert.strictEqual(out.skipped_files, undefined);
@@ -957,7 +962,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     git(tmpDir, 'check-ignore', '--no-index', '-q', '--', `${rel}/state.json`);
     const c = runGsdTools(['commit', 'docs: n', '--files', `${rel}/state.json`], tmpDir);
     assert.ok(c.success, `tracked-and-ignored state.json must stage: ${c.error}`);
-    const out = JSON.parse(c.output);
+    const out = commitResult(c);
     assert.strictEqual(out.committed, true);
     assert.strictEqual(out.skipped_files, undefined);
     assert.strictEqual(git(tmpDir, 'show', `HEAD:${rel}/state.json`), '{}\n\n', 'the edit committed; the file stays tracked');
@@ -976,7 +981,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       const { tmpDir, rel } = boundary(t);
       editStateMd(tmpDir, rel);
       const c = runGsdTools(['commit', 'docs: odd', '--files', value, `${rel}/state.json`, `${rel}/STATE.md`], tmpDir);
-      const out = JSON.parse(c.output);
+      const out = commitResult(c);
       assert.strictEqual(out.committed, true, c.output);
       assert.ok(out.skipped_files.includes(`${rel}/state.json`), c.output);
       assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`]);
@@ -1016,7 +1021,7 @@ describe('state.json never dirties the tree (#5505)', () => {
       // A second dirty file tells the default scope from a commit scoped to STATE.md.
       fs.writeFileSync(path.join(tmpDir, rel, 'extra.md'), 'x\n');
       const c = runGsdTools(['commit', 'docs: no list', ...argv(rel)], tmpDir);
-      assert.strictEqual(JSON.parse(c.output).committed, true, c.output);
+      assert.strictEqual(commitResult(c).committed, true, c.output);
       assert.deepStrictEqual(committedPaths(tmpDir), [`${rel}/STATE.md`, `${rel}/extra.md`]);
       assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
     });
@@ -1025,7 +1030,7 @@ describe('state.json never dirties the tree (#5505)', () => {
   test('commitFilesWithAnEmptyValueFailsClosedAndStagesNothing', (t) => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
-    const out = JSON.parse(runGsdTools(['commit', 'docs: empty', '--files', '', `${rel}/STATE.md`], tmpDir).output);
+    const out = commitResult(runGsdTools(['commit', 'docs: empty', '--files', '', `${rel}/STATE.md`], tmpDir));
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'staging_failed');
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
@@ -1036,7 +1041,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: slash', '--files', '/', `${rel}/STATE.md`, '--json-errors'], tmpDir);
     assert.strictEqual(c.success, false);
-    const out = JSON.parse(c.error.trim().split('\n').pop());
+    const out = commitResult({ output: c.error.trim().split('\n').pop(), error: c.error });
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'outside_worktree');
     assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
@@ -1046,7 +1051,7 @@ describe('state.json never dirties the tree (#5505)', () => {
     const { tmpDir, rel } = boundary(t);
     editStateMd(tmpDir, rel);
     const c = runGsdTools(['commit', 'docs: twice', '--files', `${rel}/state.json`, '--files', `${rel}/STATE.md`], tmpDir);
-    const out = JSON.parse(c.output);
+    const out = commitResult(c);
     assert.strictEqual(out.committed, true, c.output);
     assert.deepStrictEqual(out.skipped_files, [`${rel}/state.json`]);
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
@@ -1060,7 +1065,7 @@ describe('state.json never dirties the tree (#5505)', () => {
 
   test('commitFilesOfOnlyTheIgnoredUntrackedStateJsonCommitsNothingAndReportsItSkipped', (t) => {
     const { tmpDir, rel } = boundary(t);
-    const out = JSON.parse(runGsdTools(['commit', 'docs: only', '--files', `${rel}/state.json`], tmpDir).output);
+    const out = commitResult(runGsdTools(['commit', 'docs: only', '--files', `${rel}/state.json`], tmpDir));
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'nothing_to_commit');
     assert.deepStrictEqual(out.skipped_files, [`${rel}/state.json`]);

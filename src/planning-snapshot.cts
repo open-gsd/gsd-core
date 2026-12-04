@@ -723,11 +723,11 @@ function buildPlanningTrackedField(ctx: ProjectContext): { value: { tracked: boo
   }
 }
 
-/** Tracked copies of the derived state.json (#5505); a listing git cannot answer is UNREADABLE, not empty. */
-function buildStateJsonTracked(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+/** The publish paths a `-z` git listing over the state.json pathspecs names (#5505); a listing git cannot answer is UNREADABLE, not empty. */
+function listStateJsonPaths(ctx: ProjectContext, args: string[], timeout: number): { value: string[]; scope: Scope; reason: string } {
   const cwd = ctx.projectRoot;
   try {
-    const r = execGit(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout, env: STATE_JSON_GIT_ENV });
+    const r = execGit([...args, '--', ...STATE_JSON_PATHSPECS], { cwd, timeout, env: STATE_JSON_GIT_ENV });
     if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: classifyLsFilesFailure(cwd, timeout) };
     return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
@@ -736,20 +736,17 @@ function buildStateJsonTracked(ctx: ProjectContext, timeout: number = PLANNING_T
   }
 }
 
+/** Tracked copies of the derived state.json (#5505). */
+function buildStateJsonTracked(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
+  return listStateJsonPaths(ctx, ['ls-files', '-z'], timeout);
+}
+
 /**
  * Publish paths whose removal from the index is staged (#5505): what a migration that stopped after `git rm --cached`
- * leaves behind. Listed beside `buildStateJsonTracked` so both read the one pathspec list; a listing git cannot answer is UNREADABLE, not empty.
+ * leaves behind. Listed beside `buildStateJsonTracked`, which shares its pathspec list, failure reasons and filter.
  */
 function listStagedStateJsonRemovals(ctx: ProjectContext, timeout: number = PLANNING_TRACKED_GIT_TIMEOUT_MS): { value: string[]; scope: Scope; reason: string } {
-  const cwd = ctx.projectRoot;
-  try {
-    const r = execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=D', '--relative', '--', ...STATE_JSON_PATHSPECS], { cwd, timeout, env: STATE_JSON_GIT_ENV });
-    if (r.timedOut) return { value: [], scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
-    if (r.exitCode !== 0) return { value: [], scope: SCOPE.UNREADABLE, reason: classifyLsFilesFailure(cwd, timeout) };
-    return { value: r.stdout.split('\0').filter((f) => f && isStateJsonPublishPath(cwd, f)), scope: SCOPE.COMPLETE, reason: 'ok' };
-  } catch {
-    return { value: [], scope: SCOPE.UNREADABLE, reason: 'exception' };
-  }
+  return listStateJsonPaths(ctx, ['diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=D', '--relative'], timeout);
 }
 
 // ─── Phase 11 (#3309) "Rule table organization" builders ────────────────────
