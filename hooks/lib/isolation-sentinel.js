@@ -301,7 +301,6 @@ function sentinelPath(cwd) {
  */
 function resolveSentinelRoot(cwd) {
   try {
-    // guardRecordRoot's first answer, given here so that it needs no runtime build.
     if (fs.existsSync(path.join(cwd, '.planning'))) {
       return cwd;
     }
@@ -316,8 +315,8 @@ function resolveSentinelRoot(cwd) {
     ensureRuntimeBuild();
     // #6043 (ADR-4908): the dispatcher resolves non-skip commands through the
     // same seam, so the reader looks where the writer wrote.
-    const { guardRecordRoot } = require('../../gsd-core/bin/lib/project-context.cjs');
-    return guardRecordRoot(cwd);
+    const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
+    return resolveProjectContext(cwd).projectRoot;
   } catch {
     return cwd;
   }

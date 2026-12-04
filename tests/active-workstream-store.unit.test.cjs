@@ -1574,7 +1574,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   const {
     recordInitWorkstream, peekInitWorkstream, INIT_WORKSTREAM_KEY_PREFIX: PREFIX,
     INIT_WORKSTREAM_MAX_AGE_MS: W, INIT_WORKSTREAM_PRUNE_AGE_MS: P,
-    INIT_WORKSTREAM_MAX_ENTRIES: E, INIT_WORKSTREAM_NAME_MAX_BYTES: N, INIT_WORKSTREAM_MAX_BYTES: B,
+    INIT_WORKSTREAM_MAX_ENTRIES: E, INIT_WORKSTREAM_NAME_MAX_BYTES: N, INIT_WORKSTREAM_MAX_BYTES: B, INIT_WORKSTREAM_SWEEP_MAX: S,
   } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
   const T = 1_000_000;
   let base;
@@ -1862,6 +1862,24 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     for (let i = 0; i < 8; i++) assert.equal(raw(`${PREFIX}old${i}`), null, `old${i} is pruned`);
   });
 
+  test('one sweep removes at most S expired carries: S-1 and S go, S+1 leave one', (t) => {
+    const session = path.basename(base);
+    const adapter = (i) => createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}old${i}`);
+    const cases = [[S - 1, 0], [S, 0], [S + 1, 1]];
+    t.after(() => {
+      for (let i = 0; i <= S; i++) adapter(i).clear();
+      createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}${session}`).clear();
+    });
+    for (const [n, remaining] of cases) {
+      for (let i = 0; i < n; i++) adapter(i).write(`alpha ${T}`);
+      assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
+      const left = Array.from({ length: n }, (_, i) => adapter(i).read()).filter((v) => v !== null).length;
+      assert.equal(left, remaining, `${n} expired carries`);
+      for (let i = 0; i < n; i++) adapter(i).clear();
+      createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}${session}`).clear(); // the record's own carry is fresh and would count in the next listing
+    }
+  });
+
   test('surrounding whitespace in the carry file parses to the same name and write time', (t) => {
     const session = path.basename(base);
     const file = carryFile(t, session);
@@ -1942,11 +1960,10 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}zold`).write(`alpha ${T}`);
     t.after(() => createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}zold`).clear());
     const realList = fs.readdirSync;
-    fs.readdirSync = (d, ...rest) => {
+    t.mock.method(fs, 'readdirSync', (d, ...rest) => {
       const names = realList(d, ...rest);
       return d === dir ? [`${PREFIX}0phantom`, ...names] : names;
-    };
-    t.after(() => { fs.readdirSync = realList; });
+    });
     assert.equal(recordInitWorkstream(base, session, 'beta', T + P), true);
     assert.equal(raw(`${PREFIX}zold`), null, 'a later expired carry is still pruned');
   });

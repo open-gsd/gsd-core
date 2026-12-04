@@ -115,6 +115,6 @@ function assertModelGuardPinnedOff(dir) {
 }
 
 module.exports = {
-  HOOK_PATH, runHook, mkProject, writeConfig, assertModelGuardPinnedOff,
+  runHook, mkProject, writeConfig, assertModelGuardPinnedOff,
   parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
 };

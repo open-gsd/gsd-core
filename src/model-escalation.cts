@@ -128,7 +128,7 @@ export function modelFamily(model: unknown): string {
 }
 
 /** The `.gsd/.gitignore` block of this writer; the directory checks and the merge are ensureToolOwnedGsdDir's (#5757). */
-const GSD_IGNORE_BLOCK = { marker: '# gsd-core model guard', rules: ['/model-escalation-*', '/.gitignore', '/.gitignore.tmp-*'] } as const;
+export const GSD_IGNORE_BLOCK = { marker: '# gsd-core model guard', rules: ['/model-escalation-*', '/.gitignore', '/.gitignore.tmp-*'] } as const;
 
 /**
  * Throws when the record cannot be written: a symlinked or redirected `.gsd`, or a symlinked `.gsd/.gitignore` (coded errors of

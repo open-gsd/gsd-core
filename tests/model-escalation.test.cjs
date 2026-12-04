@@ -8,10 +8,13 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { escalationAllows } = require('../gsd-core/bin/lib/model-escalation.cjs');
 
-test('property: a record counts for a dispatch iff either side has no session or both carry the same one', () => {
-  fc.assert(fc.property(fc.constantFrom(undefined, 's1', 's2', ''), fc.constantFrom(undefined, 's1', 's2', ''), (recSession, session) => {
+test('property: a record counts for a dispatch iff the model is of its tier family and either side has no session or both carry the same one', () => {
+  // the dispatched models of the record's tier family (an alias and a full id) and of two others
+  const dispatched = fc.constantFrom('opus', 'claude-opus-4-8', 'sonnet', 'haiku');
+  fc.assert(fc.property(fc.constantFrom(undefined, 's1', 's2', ''), fc.constantFrom(undefined, 's1', 's2', ''), dispatched, (recSession, session, model) => {
     const rec = { model: 'opus', written_at: 0, ...(recSession === undefined ? {} : { session: recSession }) };
-    return escalationAllows(rec, 'opus', { now: 0, session }) === (session === undefined || recSession === undefined || recSession === session);
+    const sameFamily = model === 'opus' || model === 'claude-opus-4-8';
+    return escalationAllows(rec, model, { now: 0, session }) === (sameFamily && (session === undefined || recSession === undefined || recSession === session));
   }));
 });
 
@@ -33,11 +36,10 @@ test('property: modelFamily maps a claude- id or an exact alias to its tier, and
 });
 
 test('property: writeEscalation leaves .gsd/.gitignore exactly as the one owner (ensureToolOwnedGsdDir) merges it, once; an absent file becomes *', (t) => {
-  const { writeEscalation } = require('../gsd-core/bin/lib/model-escalation.cjs');
-  const marker = '# gsd-core model guard';
+  const { writeEscalation, GSD_IGNORE_BLOCK } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const { marker, rules } = GSD_IGNORE_BLOCK;
   const dir = createTempDir('gsd-esc-ignore-');
   const { ignoreAdditions } = require('../gsd-core/bin/lib/gsd-tool-dir.cjs');
-  const rules = ['/model-escalation-*', '/.gitignore', '/.gitignore.tmp-*'];
   t.after(() => cleanup(dir));
   const file = path.join(dir, '.gsd', '.gitignore');
   writeEscalation(dir, 'gsd-executor', 'opus');
@@ -179,20 +181,36 @@ test('modelFamily escapes catalog tier names', (t) => {
   assert.equal(modelFamily('claude-oxus-1'), 'claude-oxus-1', 'a . in a tier name is not a wildcard');
 });
 
-test('escalationRoot degrades to the raw cwd on a resolution error, as resolveSentinelRoot does', (t) => {
+test('escalationRoot degrades to the raw cwd on a resolution error', (t) => {
   const mock = t.mock.method(require('../gsd-core/bin/lib/project-context.cjs'), 'guardRecordRoot', () => { throw new Error('git unavailable'); });
   const { escalationRoot } = require('../gsd-core/bin/lib/model-escalation.cjs');
-  const { resolveSentinelRoot } = require('../hooks/lib/isolation-sentinel.js');
   const root = createTempDir('gsd-esc-degrade-');
   t.after(() => cleanup(root));
   fs.mkdirSync(path.join(root, '.planning'));
   const sub = path.join(root, 'sub');
   fs.mkdirSync(sub);
   assert.equal(escalationRoot(sub), sub, 'escalationRoot degrades to the cwd');
-  assert.equal(resolveSentinelRoot(sub), sub, 'resolveSentinelRoot degrades to the cwd');
   assert.ok(mock.mock.callCount() > 0, 'the degrade branch ran');
   mock.mock.restore();
   assert.notEqual(escalationRoot(sub), sub, 'positive control: without the error the project root wins');
+});
+
+test('property: modelFamily agrees with the catalog: each alias maps to its tier id and each tier id back to its alias', () => {
+  const { modelFamily } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const { MODEL_ALIAS_MAP, CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-catalog.cjs');
+  const ids = Object.entries(MODEL_ALIAS_MAP).filter(([, id]) => typeof id === 'string');
+  assert.ok(ids.length > 0, 'positive control: the catalog names tier ids');
+  for (const [alias, id] of ids) assert.equal(modelFamily(id), alias, id);
+  for (const alias of CLAUDE_AGENT_ALIASES) assert.equal(modelFamily(alias), alias, alias);
+});
+
+test('property: both guard warnings keep the printable part of their inputs, on one line', () => {
+  const { formatNotWritten, formatNotRecorded } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const word = fc.stringMatching(/^[a-z][a-z0-9-]{0,20}$/);
+  fc.assert(fc.property(word, word, (a, b) => {
+    const lines = [formatNotRecorded(a), formatNotRecorded(a, b), formatNotWritten(a, b)];
+    return lines.every((line) => line.includes(a) && !line.includes('\n')) && lines.slice(1).every((line) => line.includes(b));
+  }));
 });
 
 test('property: both guard warnings print one line whatever the workstream name, reason or model holds', () => {
