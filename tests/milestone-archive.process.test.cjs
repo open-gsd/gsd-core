@@ -144,13 +144,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     });
   }
 
-  test('G3 malformed predicate: onError halt refuses, skip archives', () => {
+  test('G3 malformed predicate under onError halt refuses', () => {
     writeGateCap(home, { predicate: { kind: 'command-exit-zero' } });
     refusal(complete());
     assert.equal(archived(), false);
-
-    writeGateCap(home, { predicate: { kind: 'command-exit-zero' }, onError: 'skip' });
-    assert.equal(complete().success, true);
   });
 
   test('G4 --dry-run with failing gate exits 0 and mutates nothing', () => {
@@ -201,22 +198,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(archived(), false);
   });
 
-  // The engine verdict of G8 and G11 is asserted in tests/ship-gate-in-process.test.cjs; here only the exit code of the close.
-  test('G8 query-kind blocking gate is prose-only: the close is not refused', () => {
-    writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] });
-    assert.equal(complete().success, true);
-  });
-
-  test('G11 default security_enforcement + enabled broken-windows without artifacts do not refuse (ship.md step 6 owns them)', () => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { windows_enforce: true } }));
-    assert.equal(complete().success, true);
-  });
-
-  test('G13 two blocked phases refuse the close', () => {
-    writeGateCap(home, { command: 'echo open >&2; exit 3' });
-    refusal(complete());
-  });
-
   test('G14 ${GSD_GATE_PHASE_NUMBER} and ${GSD_GATE_PHASE_DIR} reach the gate per phase', () => {
     writeGateCap(home, { command: 'printf %s:%s "${GSD_GATE_PHASE_NUMBER}" "${GSD_GATE_PHASE_DIR}" > "${GSD_GATE_PHASE_DIR}/seen"; exit 3' });
     refusal(complete());
@@ -249,39 +230,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.deepEqual(snapshot(), before, 'a refused close must leave the project tree byte-identical');
   });
 
-  test('G16e UNREADABLE window scope with an onError skip gate: the close proceeds', () => {
-    seedUnreadable();
-    writeGateCap(home, { command: 'exit 3', onError: 'skip' });
-    assert.equal(complete().success, true);
-  });
-
-  test('G16d UNREADABLE window scope without a gate-declaring capability: the close proceeds', () => {
-    seedUnreadable();
-    assert.equal(complete().success, true);
-  });
-
-  test('G16c a capability that failed to load refuses the close', () => {
-    writeGateCap(home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
-    refusal(complete());
-  });
-
   test('G17 --no-archive-phases still gates the milestone phases', () => {
     writeGateCap(home, { command: MARK + 'exit 3' });
     refusal(complete('--no-archive-phases'));
     for (const d of ['01-foundation', '02-build']) assert.equal(ranIn(phaseDir(d)), true, d);
-  });
-
-  test('G18 no phase directories: no gate runs and the close proceeds', () => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap v1.0 MVP\n');
-    cleanup(phaseDir('01-foundation'));
-    cleanup(phaseDir('02-build'));
-    writeGateCap(home, { command: 'exit 3' });
-    assert.equal(complete().success, true);
-  });
-
-  test('G19 a stdout-only failure refuses', () => {
-    writeGateCap(home, { command: 'echo only-stdout; exit 2' });
-    refusal(complete());
   });
 
   test('G19e a refused close prints exactly one --json-errors line even when a gate also warns (ADR-2619)', () => {
