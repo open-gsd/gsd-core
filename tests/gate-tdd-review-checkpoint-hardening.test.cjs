@@ -502,8 +502,9 @@ describe('#5354 tdd review checkpoint seal', () => {
   for (const [name, args, want] of NEGATIVE_INPUT) {
     test(`check tdd.review-checkpoint negative input: ${name}`, (t) => {
       const { dir } = fixture(RG);
+      const ctx = resolveProjectContext(dir);
       const spy = t.mock.method(shell, 'execGit');
-      const r = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args });
+      const r = evaluateTddReviewCheckpoint({ ctx, args });
       assert.equal(want.code ? r.failure.code : r.outcome, want.code || want.outcome);
       assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
       assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, 'no argument reached a shell');
