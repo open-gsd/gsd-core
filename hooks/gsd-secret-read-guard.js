@@ -4845,7 +4845,18 @@ function unseenWordsAt(command, joined) {
 
 // #6282: the stdin of the segment the scan is in (segmentStdin), which an xargs there reads its words from, and the
 // shell, group or function it runs inherits (`sh -c 'xargs cat' < list`, `{ xargs cat; } <<< .env`); else null.
+// It is held lazily (lazyStdin): resolvedStdin builds it when an xargs reads it.
 let xargsStdinFrom = null;
+// A stdin built at its first read, then kept; resolvedStdin gives the stdin itself for either kind.
+const lazyStdin = (build) => ({ build, done: false, value: null });
+const resolvedStdin = (stdin) => {
+  if (stdin === null || stdin.build === undefined) return stdin;
+  if (!stdin.done) {
+    stdin.value = stdin.build();
+    stdin.done = true;
+  }
+  return stdin.value;
+};
 const NO_STDIN = { texts: [], unseen: null };
 const OPENING_WORDS = new Set(['while', 'until', 'for', 'select', 'if', 'case']);
 const CLOSING_WORDS = new Set(['done', 'fi', 'esac']);
@@ -4856,8 +4867,9 @@ const RUNS_AGAIN_BASES = new Set(['for', 'while', 'until', 'select', 'function',
 const DEFINING_BASES = new Set(['function', 'eval', 'source', '.']);
 
 // The command each segment runs, past leading reserved words: { reserved, cmd, words } with `reserved` the segment's
-// leading reserved words, or its first word when it has none, `cmd` resolveCommand's reading of what follows them, and
-// `words` its commandWords; null for a segment with no words.
+// leading reserved words, or its first word when it has none, `cmd` resolveCommand's reading of what follows them,
+// `words` its commandWords and `bare` whether it has no reserved word, so `cmd` is the segment's own reading; null for
+// a segment with no words.
 function segmentHeads(bySeg, maxSeg) {
   const heads = [];
   for (let s = 0; s <= maxSeg; s++) {
@@ -4872,7 +4884,7 @@ function segmentHeads(bySeg, maxSeg) {
       if (k > 0) reserved.push(words[k].text);
       k++;
     }
-    heads.push({ reserved, cmd: resolveCommand(k === 0 ? words : words.slice(k)), words });
+    heads.push({ reserved, cmd: resolveCommand(k === 0 ? words : words.slice(k)), words, bare: k === 0 });
   }
   return heads;
 }
@@ -4965,27 +4977,36 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     noSearchCarveOut = true;
   }
 
+  // The stdin model (#6282) is built at the first xargs that reads it, here or in a body or shell this scan reaches:
+  // most commands run no xargs, and every reading of a long one would build it for each of its segments.
   const inheritedStdin = xargsStdinFrom;
-  const ctx = { bySeg, sepAfter, maxSeg, piped: new Map(), compoundOut: new Map(), own: new Map(), functions: functionNames(tokens, heads), ...pipeLinks(bySeg, sepAfter, maxSeg) };
-  ctx.compounds = compoundRanges(tokens, maxSeg, heads);
-  // What a stage with no redirect or pipe of its own reads: what the scan inherits, or a group's, loop's or exec's.
-  const ambient = [inheritedStdin];
-  for (const r of ctx.compounds.ranges) {
-    const own = ownStdin(r.redirectSeg, ctx);
-    if (own !== null) ambient.push(own);
-  }
-  ctx.ambient = mergedStdin(ambient);
-  const groupStdin = groupStdins(ctx, tokens, heads, rereads, joined);
+  let model = null;
+  const stdinModel = () => {
+    if (model !== null) return model;
+    const ctx = { bySeg, sepAfter, maxSeg, piped: new Map(), compoundOut: new Map(), own: new Map(), functions: functionNames(tokens, heads), ...pipeLinks(bySeg, sepAfter, maxSeg) };
+    ctx.compounds = compoundRanges(tokens, maxSeg, heads);
+    // What a stage with no redirect or pipe of its own reads: what the scan inherits, or a group's, loop's or exec's.
+    const ambient = [resolvedStdin(inheritedStdin)];
+    for (const r of ctx.compounds.ranges) {
+      const own = ownStdin(r.redirectSeg, ctx);
+      if (own !== null) ambient.push(own);
+    }
+    ctx.ambient = mergedStdin(ambient);
+    model = { ctx, groupStdin: groupStdins(ctx, tokens, heads, rereads, joined) };
+    return model;
+  };
 
   // A `$( )` or `<( )` body runs with the stdin of the command it is in, which one is not known here, so with every
-  // segment's together; a `>( )` body reads what its command writes into it, which is not rendered. Only built when
-  // there is a body to give it to.
-  const segmentStdins = [inheritedStdin];
-  for (let s = 0; nested.length > 0 && s <= maxSeg; s++) {
-    const stdin = ownStdin(s, ctx) || pipedStdin(s, ctx);
-    if (stdin !== null) segmentStdins.push(stdin);
-  }
-  const nestedStdin = mergedStdin(segmentStdins);
+  // segment's together; a `>( )` body reads what its command writes into it, which is not rendered.
+  const nestedStdin = lazyStdin(() => {
+    const { ctx } = stdinModel();
+    const segmentStdins = [resolvedStdin(inheritedStdin)];
+    for (let s = 0; s <= maxSeg; s++) {
+      const stdin = ownStdin(s, ctx) || pipedStdin(s, ctx);
+      if (stdin !== null) segmentStdins.push(stdin);
+    }
+    return mergedStdin(segmentStdins);
+  });
   for (const sub of nested) {
     xargsStdinFrom = writtenInto.has(sub) ? unseenStdin('>( )') : nestedStdin;
     const hit = findSecretRead(sub, depth + 1);
@@ -4994,7 +5015,10 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
   for (let s = 0; s <= maxSeg; s++) {
     const segTokens = bySeg.get(s);
     if (!segTokens) continue;
-    xargsStdinFrom = segmentStdin(s, ctx, groupStdin.get(s) || inheritedStdin);
+    xargsStdinFrom = lazyStdin(() => {
+      const { ctx, groupStdin } = stdinModel();
+      return segmentStdin(s, ctx, groupStdin.get(s) || resolvedStdin(inheritedStdin));
+    });
     // A `(` right after the words (`grep .env @(-e*)`, `+(…)`, `!(…)`, `(…)`): an extglob may expand into options.
     noSearchCarveOut = unseenAt === 0 || (unseenAt > 0 && !(segEnd.get(s) <= unseenAt)) || sepAfter.get(s) === '(';
 
@@ -5017,7 +5041,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
     if (!words.length) continue;
 
-    const cmd = resolveCommand(words);
+    // The same words segmentHeads read: with no reserved word in front, its reading is this one.
+    const cmd = heads[s].bare ? heads[s].cmd : resolveCommand(words);
     if (!cmd) continue;
     const { base, operands } = cmd;
     const heredocs = heredocsBySeg.get(s) || [];
@@ -5432,7 +5457,7 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   // #6282: words from a source the guard cannot read (an arg file, `< list`, a printf it does not render) may name
   // a secret the sub-command then reads, so they are denied unless the sub-command takes none of them. So are words
   // split at a `-d` delimiter it cannot decode.
-  const stdin = xargsStdinFrom || NO_STDIN;
+  const stdin = resolvedStdin(xargsStdinFrom) || NO_STDIN;
   const split = delimiter === null ? null : xargsDelimiter(delimiter);
   let unseen = { code: 'xargs-input-unseen', text: argFile };
   // An undecodable delimiter counts only with texts to split: a pipe from a stage it cannot know gives none anyway.
