@@ -4145,11 +4145,10 @@ describe('regressions: #5267 — a `case` pattern paren does not close a substit
   // - The flattening happens inside V8 when a character is read from a string
   //   built by `+=`, with no builtin call to count, but each one copies the whole
   //   word. The second row bounds the bytes allocated at 8,192 a character: about
-  //   1,300 with the fix on Node 22 and 24 alike, about 4,400 on Node 24 with
-  //   #5492's per-segment scan state (the same at half the size), and about
-  //   43,800 with the flattening put back. Neither bound is a time. Both rows
-  //   also hold the verdict at the size cap, in process: a throw on either path,
-  //   which the hook would turn into an allow, still fails them.
+  //   1,300 with the fix on Node 22 and 24, 4,400 on Node 24 with #5492's scans
+  //   (the same at half the size), and 43,800 with the flattening put back.
+  //   Neither bound is a time. Both rows also hold the verdict at the size cap, in
+  //   process: a throw on either path, which the hook would turn into an allow, still fails them.
   const waitingCommand = () => {
     // 38,000 heredocs waiting for a body, then 72,000 probes, just under the
     // command-size cap.
