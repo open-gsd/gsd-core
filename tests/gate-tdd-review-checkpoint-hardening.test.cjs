@@ -349,12 +349,11 @@ describe('#5354 tdd review checkpoint seal', () => {
       setup: (d, b) => { writeGitSeal(d); fs.writeFileSync(path.join(d, SEAL), padTo(fs.readFileSync(path.join(d, SEAL), 'utf8'), size)); sealCommit(d); squash(d, b); },
       expect: status ? { status } : { outcome: 'unreadable' },
     })),
-    // The cap alone bounds the id lists of the three `git log` calls of the subject check, so the limit must pass through them with ids git knows.
-    ...[['limit-1', SUMMARY_REFS_MAX - 1, 'NotEvaluable'], ['limit', SUMMARY_REFS_MAX, 'NotEvaluable']].map(([label, count, status]) => ({
+    // The cap alone bounds the id lists of the three `git log` calls of the subject check, so the limit must pass through them and limit+1 must fail, with ids git knows (unknown ids fail without the cap).
+    ...[['limit-1', SUMMARY_REFS_MAX - 1, 'NotEvaluable'], ['limit', SUMMARY_REFS_MAX, 'NotEvaluable'], ['limit+1', SUMMARY_REFS_MAX + 1, 'FAIL']].map(([label, count, status]) => ({
       name: `SUMMARY with ${label} (${count}) real task commits that a squash dropped -> ${status}`,
       subjects: Array.from({ length: count }, (_, i) => `chore: task ${i + 1}`), opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { status },
     })),
-    { name: `SUMMARY with limit+1 (${SUMMARY_REFS_MAX + 1}) distinct task commits -> FAIL`, setup: squashWithSummary(Array.from({ length: SUMMARY_REFS_MAX + 1 }, (_, i) => (i + 1).toString(16).padStart(40, 'f'))), expect: { status: 'FAIL' } },
     { name: 'a duplicated SUMMARY hash counts once against the cap', setup: (d, b) => squashWithSummary(Array.from({ length: SUMMARY_REFS_MAX + 1 }, () => git(d, 'rev-parse', 'HEAD')))(d, b), expect: { status: 'NotEvaluable' } },
     // A seal binds to real commits: a hash git never saw (a hand-written seal) credits nothing, whatever its shape, and neither does a recorded seal that no longer fits the repo.
     ...[['39 hex', 'a'.repeat(39)], ['40 hex git does not know', 'a'.repeat(40)], ['41 hex', 'a'.repeat(41)], ['uppercase', 'A'.repeat(40)]].map(([label, hash]) => ({
