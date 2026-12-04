@@ -585,8 +585,8 @@ function commandTimeoutSeconds(predicate: unknown, leftMs: number): unknown {
 }
 
 // One window per version, shared by the unstarted-phase guard and the gate token map (ADR-3180 Decision 4(c)).
-function milestoneWindow(cwd: string, roadmap: string, version: string): string {
-  return sliceMilestoneWindow(roadmap, version) ?? extractCurrentMilestone(roadmap, cwd);
+function milestoneWindow(ctx: ProjectContext, roadmap: string, version: string): string {
+  return sliceMilestoneWindow(roadmap, version) ?? extractCurrentMilestone(roadmap, ctx);
 }
 
 /**
@@ -626,7 +626,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   if (gates.length > 0 && phaseDirs.length > 0) {
     const roadmapPath = planningPaths(cwd).roadmap;
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
-    const window = milestoneWindow(cwd, roadmap, version);
+    const window = milestoneWindow(ctx, roadmap, version);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(cwd))) {
       const found = phaseLocatorMod.findPhaseInternal(ctx, id);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
@@ -893,7 +893,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // free-form (no versioned milestones anywhere) shape, where both
       // windows converge to the same value regardless of which version drove
       // the lookup.
-      const scopedContent = milestoneWindow(cwd, roadmapContent, version);
+      const scopedContent = milestoneWindow(ctx, roadmapContent, version);
       // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned
       // by buildPhaseHeadingScanRegex (phase-id.cts) so this guard also
       // recognizes bracket-convention headings instead of hand-rolling a

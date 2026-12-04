@@ -793,7 +793,7 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     fs.writeFileSync(path.join(tmpDir, 'analysis.json'), JSON.stringify({ data_source: 'x', dimensions: {} }));
     const script = [
       'const m = require(process.argv[1]);',
-      'try { m.cmdGenerateClaudeProfile(process.cwd(), { output: "/dev/null", analysis: "analysis.json" }, true); process.stdout.write("\\nOK"); }',
+      'try { m.cmdGenerateClaudeProfile(require(require("node:path").join(require("node:path").dirname(process.argv[1]), "project-context.cjs")).resolveProjectContext(process.cwd()), { output: "/dev/null", analysis: "analysis.json" }, true); process.stdout.write("\\nOK"); }',
       'catch (e) { process.stdout.write("\\nERR " + e.message); }',
     ].join('\n');
     const r = runNode(['-e', script, path.join(LIB_DIR, 'profile-output.cjs')], {
@@ -1207,9 +1207,9 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
   // child: only a hang matters here, the reader's own degraded result is pinned where noted.
   const LIB_ROWS = [
     ['gap-checker readGate', 'gap-checker', 'm.runGapAnalysis(cwd, "1")'],
-    ['graphify resolveGraphLocation (graphifyQuery)', 'graphify', 'm.graphifyQuery(cwd, "x")'],
-    ['graphify graphifyBuild', 'graphify', 'm.graphifyBuild(cwd)'],
-    ['estimate-cli readSmartZoneBudget', 'estimate-cli', 'm.readSmartZoneBudget(cwd)'],
+    ['graphify resolveGraphLocation (graphifyQuery)', 'graphify', 'm.graphifyQuery(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "x")'],
+    ['graphify graphifyBuild', 'graphify', 'm.graphifyBuild(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
+    ['estimate-cli readSmartZoneBudget', 'estimate-cli', 'm.readSmartZoneBudget(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['cmdPhaseComplete auto-prune read', 'phase', 'm.cmdPhaseComplete(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "1", false)'],
     ['health-diagnostic repair (addNyquistKey)', 'health-diagnostic',
       'm.applyRepairs(cwd, [{ code: "W005", remedy: { action: "addNyquistKey", risk: "safe" } }], true, false)'],
@@ -1218,7 +1218,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
       'm.computeMigrationPlan(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { convention: "bracket" })'],
     ['capability-activation resolveConfigKey', 'capability-activation',
       'm.resolveConfigKey("security_enforcement", { config: {}, cwd, registry: {} })'],
-    ['capability-writer setCapabilityState', 'capability-writer', 'm.setCapabilityState(cwd, { id: "x", enabled: true })'],
+    ['capability-writer setCapabilityState', 'capability-writer', 'm.setCapabilityState(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { id: "x", enabled: true })'],
     ['configuration migrateOnDisk', 'configuration', 'm.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).contextForRoot(cwd), require("node:path").join(cwd, ".planning", "config.json"))'],
     ['project-context resolveProjectContext', 'project-context', 'm.resolveProjectContext(require("node:path").join(cwd, "sub", "dir"))'],
     ['planning-snapshot buildConfigField', 'planning-snapshot', 'm.buildPlanningSnapshot(cwd)'],

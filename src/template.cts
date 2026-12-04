@@ -27,7 +27,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { reconstructFrontmatter } = frontmatter;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -56,7 +56,9 @@ interface TemplateSelectResult {
 
 // ─── cmdTemplateSelect ────────────────────────────────────────────────────────
 
-function cmdTemplateSelect(cwd: string, planPath: string | null | undefined, raw: boolean): void {
+function cmdTemplateSelect(ctx: ProjectContext, planPath: string | null | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTemplateSelect');
+  const cwd = ctx.projectRoot;
   if (!planPath) {
     error('plan-path required');
   }
@@ -104,12 +106,13 @@ function cmdTemplateSelect(cwd: string, planPath: string | null | undefined, raw
 
 // ─── cmdTemplateFill ──────────────────────────────────────────────────────────
 
-function cmdTemplateFill(cwd: string, templateType: string | null | undefined, options: TemplateFillOptions, raw: boolean): void {
-  const rootCtx = contextForRoot(cwd);
+function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | undefined, options: TemplateFillOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTemplateFill');
+  const cwd = ctx.projectRoot;
   if (!templateType) { error('template type required: summary, plan, or verification'); }
   if (!options.phase) { error('--phase required'); }
 
-  const phaseInfo = findPhaseInternal(rootCtx, options.phase, undefined, phaseDirectoryOptions(rootCtx));
+  const phaseInfo = findPhaseInternal(ctx, options.phase, undefined, phaseDirectoryOptions(ctx));
   if (!phaseInfo || !phaseInfo.found) { output({ error: 'Phase not found', phase: options.phase }, raw, undefined); return; }
 
   const padded = normalizePhaseName(options.phase);

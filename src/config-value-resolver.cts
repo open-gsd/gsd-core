@@ -35,6 +35,7 @@ import planning = require('./planning-workspace.cjs');
 const { planningDir, planningRoot, resolveEnvWorkstream } = planning;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5096 CJS interop import, as in the sibling config modules
 import unusableInput = require('./unusable-input.cjs');
+import { contextForRoot } from './project-context.cjs';
 const { warnUnusableInput, UNUSABLE_REASON } = unusableInput;
 
 type ConfigFamily = 'A' | 'B';
@@ -235,7 +236,7 @@ function resolveConfigValue(
   const warn: typeof warnUnusableInput = opts.quiet === true ? () => false : warnUnusableInput;
   let cachedSchema: Record<string, unknown> | undefined;
   const capabilitySchema = (): Record<string, unknown> =>
-    cachedSchema ??= opts.configSchema ?? getCapabilityConfigSchema(opts.cwd);
+    cachedSchema ??= opts.configSchema ?? getCapabilityConfigSchema(contextForRoot(opts.cwd));
   const declaredFamily = keyFamily(key, capabilitySchema);
   const family = declaredFamily ?? (opts.allowUndeclared === true ? 'A' : null);
   const missing = (reason: ConfigReason): ConfigValueResolution => ({
@@ -275,7 +276,7 @@ function resolveConfigValue(
     if (data?.normalizations.some((normalization) => normalization.requiresFilesystem)) {
       const planningSection = data.parsed['planning'];
       if (!isConfigSection(planningSection) || !planningSection['sub_repos']) {
-        detected ??= detectSubRepos(opts.cwd);
+        detected ??= detectSubRepos(contextForRoot(opts.cwd));
         if (detected.length > 0) {
           const section = isConfigSection(planningSection) ? planningSection : {};
           section['sub_repos'] = detected;
@@ -310,7 +311,7 @@ function resolveConfigValue(
     }
   }
   if (family === 'A' && !blockedByParent) {
-    const schemaDefault = resolveSchemaDefault(opts.cwd, key, capabilitySchema);
+    const schemaDefault = resolveSchemaDefault(contextForRoot(opts.cwd), key, capabilitySchema);
     if (schemaDefault.found) entries.push({ layer: 'schema-default', value: schemaDefault.value, rank: layers.length });
     const builtin = ownValue(CONFIG_DEFAULTS, key);
     if (builtin.found) entries.push({ layer: 'builtin-default', value: builtin.value, rank: layers.length + 1 });

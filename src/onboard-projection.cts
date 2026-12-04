@@ -6,7 +6,7 @@ import coreUtils = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module
 import planningWorkspace = require('./planning-workspace.cjs');
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { pathExistsInternal, toPosixPath } = coreUtils;
 const { planningDir, planningRoot } = planningWorkspace;
@@ -135,8 +135,7 @@ function hasCodeFilesInternal(dir: string, depth = 0): boolean {
 
 function hasPackageFileInternal(ctx: ProjectContext): boolean {
   requireProjectContext(ctx, 'hasPackageFileInternal');
-  const cwd = ctx.projectRoot;
-  return PACKAGE_FILES.some((file) => pathExistsInternal(cwd, file));
+  return PACKAGE_FILES.some((file) => pathExistsInternal(ctx, file));
 }
 
 function listPlanningDocCandidates(ctx: ProjectContext): string[] {
