@@ -5322,14 +5322,14 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
           const r = transitionCore(content, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: count }, deps);
           if (total) {
             // the Total path: no refusal, and each plan line stays as written
-            return r.data?.error === undefined && lines.filter((l) => /^(Plan|Current Plan):/.test(l)).every((l) => r.content.split('\n').includes(l));
+            return r.data?.refused === undefined && lines.filter((l) => /^(Plan|Current Plan):/.test(l)).every((l) => r.content.split('\n').includes(l));
           }
           let want;
           if (!plan && !cur) want = ERROR_REASON.STATE_PLANS_NO_LINE;
           else if (!newPhase && (plan?.kind === 'NofX' || cur?.kind === 'NofX')) want = ERROR_REASON.STATE_PLANS_NO_LINE;
           else if (!newPhase && reads.length === 2 && reads[0].n !== reads[1].n) want = ERROR_REASON.AMBIGUOUS_PLAN_POSITION;
           else if (!newPhase && recorded > count) want = ERROR_REASON.PLANS_BELOW_POSITION;
-          if (r.data?.reason !== want) return false;
+          if (r.data?.refused?.reason !== want) return false;
           if (want !== undefined) return r.content === content && r.updated.length === 0;
           if (readRecordedPlanTotal(r.content) !== count) return false;
           const after = adv(r.content);
@@ -5337,6 +5337,38 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
         },
       ),
       { numRuns: 400 },
+    );
+  });
+
+  test('resolveCurrentPhaseId and the planned-phase same-phase test read the same recorded phase (recordedPhaseField parity)', () => {
+    // the oracle is the stated ladder: frontmatter, body Current Phase, section Phase
+    const { resolveCurrentPhaseId } = require('../gsd-core/bin/lib/state.cjs');
+    const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+    const phase = fc.option(fc.integer({ min: 1, max: 30 }), { nil: null });
+    const planLine = (content) => content.split('\n').find((l) => l.startsWith('Plan: '));
+    fc.assert(
+      fc.property(phase, phase, phase, fc.constantFrom('above', 'inside', 'no-section'), (fmPhase, bodyPhase, sectionPhase, where) => {
+        const section = where === 'no-section' ? ['Plan: 2 of 5', 'Status: Ready', ''] : [
+          '## Current Position', '',
+          ...(where === 'inside' && bodyPhase !== null ? [`Current Phase: ${bodyPhase}`] : []),
+          ...(sectionPhase !== null ? [`Phase: ${sectionPhase}`] : []),
+          'Plan: 2 of 5', 'Status: Ready', '',
+        ];
+        const content = [
+          ...(fmPhase !== null ? ['---', `current_phase: ${fmPhase}`, '---'] : []),
+          '# Project State', '',
+          ...(where !== 'inside' && bodyPhase !== null ? [`**Current Phase:** ${bodyPhase}`, ''] : []),
+          ...section,
+        ].join('\n');
+        const resolved = resolveCurrentPhaseId(extractFrontmatter(content), stripFrontmatter(content));
+        const expected = fmPhase ?? bodyPhase ?? (where === 'no-section' ? null : sectionPhase);
+        if (expected === null) return resolved === null;
+        const run = (n) => transitionCore(content, { kind: 'plannedPhase', phaseNumber: n, phaseName: 'Tbd', planCount: 6 }, deps);
+        return String(resolved) === String(expected)
+          && planLine(run(expected).content) === 'Plan: 2 of 6'
+          && planLine(run(expected + 1).content) === 'Plan: 0 of 6 in current phase';
+      }),
+      { numRuns: 300 },
     );
   });
 

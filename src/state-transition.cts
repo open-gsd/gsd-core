@@ -1827,7 +1827,7 @@ function readPlanValue(raw: string | null | undefined): PlanPosition | null {
   if (!bare) return null;
   const n = planNumberFrom(bare[1]);
   // `N of ?` (begin-phase without --plans) holds an unfilled total: a `?` or a lone capital letter (`N of M`, not `A/B`) is the slot, so no second " of" is written.
-  const unfilled = /^(\s+[Oo][Ff]\s+)(?:\?|[A-Z])(?=\s|$)/.exec(bare[2]);
+  const unfilled = /^(\s+of\s+)(?:\?|[A-Z])(?=\s|$)/.exec(bare[2]);
   if (unfilled) return { n, ofM: false, legacy: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, 1, bare[2].slice(unfilled[0].length)] };
   return { n, ofM: false, legacy: !/^\s+TBD\b/.test(bare[2]), m: null, slot: [`${bare[1]} of `, 1, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
 }
@@ -1869,15 +1869,23 @@ function planNumbers({ legacy, totalPos, planPos }: ReturnType<typeof readPlanLi
   // Hybrid: legacy field name, compound value, no readable Total Plans sibling (#3784).
   if (legacy?.ofM) return { current: legacy.n, total: legacy.m };
   if (planPos?.ofM) return { current: planPos.n, total: planPos.m };
-  // No branch for a bare `Plan: N` beside a `Total Plans in Phase: M` and no `Current Plan` (#3791
-  // review round 6, M2): `Plan` is body-only, so the shape has no schema row or forcing test; it is refused.
+  // No branch for a bare `Plan: N` paired with a `Total Plans in Phase: M`
+  // sibling and no `Current Plan` at all (#3791 review round 6, M2). A revision
+  // of this PR accepted it; base did not (its `else if (planField)` arm had no
+  // `of M` match and errored via NaN), and it is out of #3784's scope, which is
+  // the hybrid `Current Plan: N of M`. It cannot be given the schema-row +
+  // forcing-test coupling the other shapes have, either: `Plan` is body-only,
+  // `buildStateFrontmatter` never reads it into frontmatter, so there is no
+  // `current_*` key to hang a row on. An accepted shape with no schema row and
+  // no forcing test is exactly the drift this diff is otherwise built to
+  // prevent, so the shape is refused and named in the error instead.
   return { current: null, total: null };
 }
 
 /**
- * Read the recorded plan position out of a STATE.md document through the one plan-position grammar,
- * or `null` when no readable position is recorded (`Plan: 1 of ?`, `Total Plans in Phase: TBD`, no
- * field at all). #5786.
+ * Read the recorded plan position out of a STATE.md document through the one
+ * plan-position grammar, or `null` when no readable position is recorded
+ * (`Plan: 1 of ?`, `Total Plans in Phase: TBD`, no field at all). #5786.
  */
 export function readPlanPosition(content: string): { current: number; total: number } | null {
   const { current, total } = planNumbers(readPlanLines(content));
@@ -2826,7 +2834,7 @@ function plannedPhaseCore(
   const samePhase = phaseIdMod.phaseKeyFromProse(recordedPhase, intent.directoryContext, intent.phaseIdConvention) === phaseIdMod.phaseKeyFromToken(intent.phaseNumber, intent.directoryContext);
   // #5320: the plan lines advance-plan reads, from the same scope; a refusal writes nothing.
   const planned: ReturnType<typeof planLinesForPlanned> = intent.planCount == null || totalRecorded ? {} : planLinesForPlanned(content, intent.planCount, samePhase);
-  if (planned.error) return { content, updated: [], data: { error: true, ...planned.error } };
+  if (planned.error) return { content, updated: [], data: { refused: planned.error } };
   body = mutateCurrentPositionForAdvance(
     body,
     {
@@ -2840,8 +2848,8 @@ function plannedPhaseCore(
   if (body !== beforePos) updated.push('Current Position');
   // The plan lines are written once, on the first-match line advance-plan reads, wherever it sits.
   // The reader sees frontmatter lines too, the writer edits the body only: a line only the reader sees has no line to land on.
-  const frontmatterOnly = (name: string): StateTransitionResult => ({ content, updated: [], data: { error: true, reason: ERROR_REASON.STATE_PLANS_NO_LINE,
-    message: `state planned-phase: --plans cannot write \`${name}:\`, which only the frontmatter holds. Move the line into the body and retry.` } });
+  const frontmatterOnly = (name: string): StateTransitionResult => ({ content, updated: [], data: { refused: { reason: ERROR_REASON.STATE_PLANS_NO_LINE,
+    message: `state planned-phase: --plans cannot write \`${name}:\`, which only the frontmatter holds. Move the line into the body and retry.` } } });
   if (planned.plan !== undefined) {
     const written = stateReplaceField(body, 'Plan', planned.plan);
     if (written === null) return frontmatterOnly('Plan');

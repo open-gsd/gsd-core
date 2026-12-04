@@ -6788,10 +6788,8 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     }
     const result = transitionCore(content, intent, deps);
     // #5320: --plans cannot be recorded (no line to land on, or below the recorded plan position); exit before the write.
-    if (result.data?.['error']) {
-      // planLinesForPlanned refuses only with ERROR_REASON members.
-      error(String(result.data['message']), result.data['reason'] as typeof ERROR_REASON[keyof typeof ERROR_REASON]);
-    }
+    const refused = result.data?.['refused'] as { reason: typeof ERROR_REASON[keyof typeof ERROR_REASON]; message: string } | undefined;
+    if (refused) error(refused.message, refused.reason);
     precomputedUpdated = result.updated;
     if (resolvePhaseIdConvention(cwd) === 'bracket') {
       const display = phaseDisplayFor(cwd, phaseNumber as string | number);
