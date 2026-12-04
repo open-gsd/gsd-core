@@ -12,7 +12,7 @@ const path = require('node:path');
 const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
-const { withHome, isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -30,6 +30,8 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   const phaseDir = (name) => path.join(tmpDir, '.planning', 'phases', name);
   const phasesDir = () => path.join(tmpDir, '.planning', 'phases');
   // Fault injection through the `deps` parameter (CONTRIBUTING.md): the stub is the bounded shell seam.
+  // run-tests exports GSD_HOME, which the capability loader reads before HOME: unset it so the fixture home is the one scanned.
+  const withHome = (t, dir) => setEnvForTest(t, { ...homePair(dir), GSD_HOME: undefined });
   const stubDeps = (runBoundedShell) => ({ ...buildPredicateDeps(), runBoundedShell });
 
   before(() => { project = buildGateProject(); });
