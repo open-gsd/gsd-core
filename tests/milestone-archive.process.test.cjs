@@ -74,15 +74,15 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
     assert.equal(r.stderr.trim(), '');
   });
 
-  test('a capability that failed to load closes without a gate', () => {
+  test('a capability that failed to load refuses the close', () => {
     writeGateCap(project.home, { command: 'exit 3' });
     const manifest = path.join(project.home, '.gsd', 'capabilities', 'open-work', 'capability.json');
     const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
     cap.engines = { gsd: '>=999.0.0' };
     fs.writeFileSync(manifest, JSON.stringify(cap));
-    assert.equal(warningCount(), 1);
+    assert.equal(warningCount(), 0);
     const r = completeRaw();
-    assert.equal(r.exitCode, 0, r.stderr);
+    assert.notEqual(r.exitCode, 0);
     assert.notEqual(r.stderr.trim(), '');
   });
 
@@ -348,16 +348,16 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.equal(complete().success, true);
   });
 
-  test('G16c a capability that failed to load is reported in gate_warnings, so would_refuse [] is not read as clean', () => {
+  test('G16c a capability that failed to load refuses the close, so would_refuse [] is not read as clean', () => {
     writeGateCap(home, { command: 'exit 3' });
     const manifest = path.join(home, '.gsd', 'capabilities', 'open-work', 'capability.json');
     const cap = JSON.parse(fs.readFileSync(manifest, 'utf-8'));
     cap.engines = { gsd: '>=999.0.0' };
     fs.writeFileSync(manifest, JSON.stringify(cap));
     const { blocked, warnings } = gateResult();
-    assert.deepEqual(blocked, []);
-    assert.deepEqual(warnings, [{ kind: 'capability_load_failed', cap_id: 'open-work' }]);
-    assert.equal(complete().success, true);
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: 'capability_load_failed' }]);
+    assert.equal(complete().success, false);
   });
 
   // The audit maps each key of a gate_warnings entry to an open_work key; the contract milestone-open-work-workflow-text pins the workflow side.
