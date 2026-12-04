@@ -31,7 +31,7 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
   // The typed count: the dry-run JSON lists each gate warning as an entry. The real close writes the same warnings to stderr; it is asserted only as empty or not (ADR-456: stderr text is not asserted).
   const warningCount = () => {
     const { stdout } = runNode(
-      [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run'],
+      [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--dry-run', '--check-gates'],
       { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
     );
     const out = JSON.parse(stdout);
@@ -117,7 +117,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   const phaseDir = (name) => path.join(tmpDir, '.planning', 'phases', name);
   // Public boundary: the dry-run JSON carries the blocks (would_refuse) and the typed warnings (gate_warnings).
   const gateResult = (extra = '', cwd = tmpDir) => {
-    const r = runGsdToolsProcess(`milestone complete v1.0 --name MVP --dry-run ${extra}`, cwd, env());
+    const r = runGsdToolsProcess(`milestone complete v1.0 --name MVP --dry-run --check-gates ${extra}`, cwd, env());
     assert.equal(r.success, true, r.error);
     const out = parseJson(r.output, r.output);
     assert.ok(Array.isArray(out.would_refuse) && Array.isArray(out.gate_warnings), `dry-run JSON lacks would_refuse/gate_warnings arrays: ${r.output}`);
@@ -199,6 +199,19 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   test('G5 --dry-run with passing gate previews no refusal', () => {
     writeGateCap(home, { command: 'exit 0' });
     assert.deepEqual(wouldRefuse(), []);
+  });
+
+  test('G5b plain --dry-run runs no gate command and reports no gate result', () => {
+    const ran = path.join(home, 'gate-ran');
+    writeGateCap(home, { command: `touch ${ran}` });
+    const r = runGsdToolsProcess('milestone complete v1.0 --name MVP --dry-run', tmpDir, env());
+    assert.equal(r.success, true, r.error);
+    const out = parseJson(r.output, r.output);
+    assert.equal(fs.existsSync(ran), false, 'a plain dry-run must not run a gate command');
+    assert.equal(out.would_refuse, undefined, `a plain dry-run reports no gate result: ${r.output}`);
+    assert.equal(out.gate_warnings, undefined);
+    gateResult();
+    assert.equal(fs.existsSync(ran), true, '--check-gates runs the gate command');
   });
 
   test('G6 --force never bypasses a blocking gate (#3726 AC4)', () => {

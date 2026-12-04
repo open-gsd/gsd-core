@@ -15,7 +15,7 @@ const WOULD_REFUSE_FIELDS = ['cap_id', 'phase', 'reason', 'details', 'gate_messa
 // The keys of a skipped_phase gate_warnings entry that the audit maps to open_work keys, as one run of code spans of step 5.6.
 const WARNING_KEYS = ['cap_id', 'detail', 'kind', 'phase'];
 const MAPPING_SPANS = ['reason', 'kind', 'gate_message', 'detail', 'kind', 'details', 'null'];
-const PREFLIGHT = /milestone\.complete "v\[X\.Y\]" --dry-run(?!.{0,200}--release-map)/;
+const PREFLIGHT = /milestone\.complete "v\[X\.Y\]" --dry-run --check-gates(?!.{0,200}--release-map)/;
 
 function closePreflight(text) {
   const lines = splitLines(text);
@@ -42,7 +42,7 @@ function auditStep(md) {
   const missing = ['would_refuse', 'gaps_found', 'gaps.open_work', 'gate_warnings', ...WARNING_KEYS, ...fields].filter((token) => !spans.includes(token));
   if (missing.length > 0) return `step 5.6 does not name ${missing.join(', ')}`;
   if (!isDeepStrictEqual(fields, WOULD_REFUSE_FIELDS)) return `the open_work item of the step-6 YAML has ${fields.join(', ')}`;
-  if (extractFencedBlock(step, 'bash') !== 'gsd_run query milestone complete {version} --dry-run') return 'step 5.6 must run the close dry-run';
+  if (extractFencedBlock(step, 'bash') !== 'gsd_run query milestone complete {version} --dry-run --check-gates') return 'step 5.6 must run the close dry-run with --check-gates';
   const start = spans.indexOf('reason');
   if (!isDeepStrictEqual(spans.slice(start, start + MAPPING_SPANS.length), MAPPING_SPANS)) return `the mapping of a gate_warnings entry to open_work is not ${MAPPING_SPANS.join(', ')}`;
   return true;
