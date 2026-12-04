@@ -578,8 +578,9 @@ function milestoneWindow(cwd: string, roadmap: string, version: string): string 
  * generic arm uses, incl. project-root confinement). Returns every block; gate
  * output is untrusted, so callers render it via formatDiagnosticToken.
  */
-function findBlockingShipGates(cwd: string, phasesDir: string, phaseDirs: string[], scope: string, version: string): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
-  /* eslint-disable @typescript-eslint/no-require-imports -- lazy: loop-resolver pulls in the capability registry */
+function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
+  const cwd = ctx.projectRoot;
+  /* eslint-disable @typescript-eslint/no-require-imports -- #5482 lazy: loop-resolver pulls in the capability registry */
   const { resolveActiveHooksForPoint } = require('./loop-resolver.cjs') as typeof import('./loop-resolver.cjs');
   const { evaluateCheckPredicate } = require('./gate-predicate.cjs') as typeof import('./gate-predicate.cjs');
   const { isGateUsageFailure } = require('./gate-verdict.cjs') as typeof import('./gate-verdict.cjs');
@@ -607,7 +608,7 @@ function findBlockingShipGates(cwd: string, phasesDir: string, phaseDirs: string
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     const window = milestoneWindow(cwd, roadmap, version);
     for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(cwd))) {
-      const found = phaseLocatorMod.findPhaseInternal(contextForRoot(cwd), id);
+      const found = phaseLocatorMod.findPhaseInternal(ctx, id);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
   }
@@ -679,7 +680,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // the milestone with no confirmation. The prefix is an intentional
   // invocation-compatibility mechanism, not a permission boundary, so the
   // gate lives on the destructive command itself and covers every invocation
-  // path. --dry-run needs no confirmation (it mutates nothing and is the
+  // path. --dry-run needs no confirmation (it archives nothing and is the
   // recommended first step); --force does NOT imply it (see
   // MilestoneCompleteOptions.confirm).
   if (!options.dryRun && !options.confirm) {
@@ -1050,7 +1051,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
 
   // #5482: re-check blocking ship:pre predicate gates before the first write;
   // --force never bypasses (#3726 AC4), --dry-run previews instead of refusing.
-  const { blocked: gateBlocks, warnings: gateWarnings } = findBlockingShipGates(cwd, phasesDir, milestonePhaseDirs, milestonePhaseScope, version);
+  const { blocked: gateBlocks, warnings: gateWarnings } = findBlockingShipGates(ctx, phasesDir, milestonePhaseDirs, milestonePhaseScope, version);
   for (const w of gateWarnings) if (w.kind !== 'capability_load_failed') process.stderr.write(renderShipGateWarning(w));
   if (gateBlocks.length > 0 && !options.dryRun) {
     const list = gateBlocks
@@ -1063,7 +1064,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     );
   }
 
-  // #2118: --dry-run preview — compute what WOULD happen without mutating.
+  // #2118: --dry-run preview — compute what WOULD happen without archiving. #5482: it still runs the blocking ship:pre gate commands above.
   // The stats above are read-only; all mutations start at the archive section below.
   if (options.dryRun) {
     const phaseDirsToArchive: string[] = [];
