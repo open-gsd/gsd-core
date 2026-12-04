@@ -21,6 +21,7 @@ const BASE_TEMPLATE_LINES = [
   '> See [CONTRIBUTING.md → Documentation Updates]'
     + '(../../CONTRIBUTING.md#documentation-updates-update-the-relevant-docs).',
   '> **No draft PRs.** Draft PRs are automatically closed.'
+    + ' Only open a PR when your code is complete, tests pass, and the correct template is used.'
     + ' See [CONTRIBUTING.md](../CONTRIBUTING.md).',
   'See [CONTRIBUTING.md](../CONTRIBUTING.md) for the full process.',
 ];
