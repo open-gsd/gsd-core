@@ -37,7 +37,8 @@ const T6_GIT_OPTS = { timeoutMs: GIT_TIMEOUT_MS, env: T6_GIT_ENV };
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
 // zsh runs the same POSIX fence, so win32 skips first. Only the macOS lane provides zsh (the Linux
-// CI image has none), so other hosts skip by platform; on darwin a missing zsh fails the file at load.
+// CI image has none), so other hosts skip by platform; on darwin a missing zsh fails the file at
+// load.
 const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
   ? 'zsh behavior tests run on the macOS lane'
   : createSkipUnless()('zsh'));
