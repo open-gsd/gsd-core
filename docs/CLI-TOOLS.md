@@ -241,8 +241,8 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   `.planning/quick-batches/*/BATCH.json` has an item that is not `complete`, or whose manifest cannot be read (a
   FIFO, device or directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because
   a resumed batch treats a missing row as "not yet run"; and when the Quick Tasks section is not a table GSD can
-  address (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a
-  legacy table). A missing, empty, repeated or non-digit `--keep-recent-quick` value is a usage error.
+  address (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table). A missing, empty,
+  repeated or non-digit `--keep-recent-quick` value is a usage error.
 - **Output.** `{ pruned, cutoff_phase, keep_recent, sections: [{ section, entries_archived }], total_archived,
   archive_file }`; `--dry-run` reports `dry_run: true`, `entries_would_archive` and `total_would_archive` and writes
   nothing. With `--keep-recent-quick` the result also carries `keep_recent_quick` (the N applied, which is an
