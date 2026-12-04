@@ -60,10 +60,12 @@ function readIgnoreFile(file: string): string {
 /**
  * Ask git who decides about `<dir>/<filename>` today. 'ignored': a rule already hides it.
  * 'negated': the last matching rule is a `!` pattern, the user chose to track it (any
- * spelling or glob, git reads them all). 'open': no rule speaks.
+ * spelling or glob, git reads them all). 'open': no rule speaks. 'unknown': git failed or timed out
+ * (exit 0 matches, 1 matches nothing), so nothing may be decided from it.
  */
-function ignoreVerdict(dir: string, filename: string): 'ignored' | 'negated' | 'open' {
+function ignoreVerdict(dir: string, filename: string): 'ignored' | 'negated' | 'open' | 'unknown' {
   const r = execGit(['check-ignore', '--no-index', '-v', '--', filename], { cwd: dir, timeout: GIT_PROBE_TIMEOUT_MS });
+  if (r.timedOut || (r.exitCode !== 0 && r.exitCode !== 1)) return 'unknown';
   // `-v` prints the deciding rule as `<source>:<line>:<pattern>\t<path>` and exits 0 for a `!` rule too.
   const rule = /:\d+:([^\t]{0,4096})\t/.exec(String(r.stdout));
   if (!rule) return 'open';
@@ -164,8 +166,12 @@ export function inspectIgnoreRule(dir: string, filename: string, subpath = ''): 
     const existing = readIgnoreFile(path.join(dir, '.gitignore'));
     const present = splitLines(existing);
     // Git decides what a negation is: `!state.json`, an `info/exclude` line or a parent `.gitignore` all count, not only our literal spelling.
-    const state = present.includes(`!${line}`) ? 'negated' : present.includes(line) ? 'present' : subpath === '' && ignoreVerdict(dir, filename) === 'negated' ? 'negated' : 'absent';
-    return { state, line, existing };
+    if (present.includes(`!${line}`)) return { state: 'negated', line, existing };
+    if (present.includes(line)) return { state: 'present', line, existing };
+    const verdict = subpath === '' ? ignoreVerdict(dir, filename) : 'open';
+    // a failed probe cannot rule out a user's negation: the copy stays tracked
+    if (verdict === 'unknown') return { state: 'unsafe', line, existing };
+    return { state: verdict === 'negated' ? 'negated' : 'absent', line, existing };
   } catch {
     return { state: 'unsafe', line, existing: '' };
   }

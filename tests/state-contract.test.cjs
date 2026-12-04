@@ -56,7 +56,7 @@ const fc = require('fast-check');
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
-const { excludeFromGit, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { loadConfig, isGitIgnored, loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
@@ -1569,6 +1569,12 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       t.after(() => cleanup(outside));
       const listing = listStagedStateJsonRemovals(outside);
       assert.deepStrictEqual([listing.value, listing.scope], [[], 'unreadable']);
+    });
+
+    test('aRuleProbeGitCannotAnswerIsUnsafeNotAbsent', (t) => {
+      const outside = createTempDir('gsd-5505-nogit-probe-');
+      t.after(() => cleanup(outside));
+      assert.strictEqual(inspectIgnoreRule(outside, 'state.json').state, 'unsafe');
     });
 
     test('aSymlinkedRuleFileIsNeverWrittenThrough', (t) => {
