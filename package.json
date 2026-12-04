@@ -36,6 +36,8 @@
     "!scripts/lint-gate-evidence-drift.cjs",
     "!scripts/lint-gate-positive-control.cjs",
     "!scripts/static-checks/unscoped-git-commit.cjs",
+    "!scripts/static-checks/pasted-path-placeholder.cjs",
+    "!scripts/static-checks/wip-worktree-root-note.cjs",
     "pi",
     "vscode"
   ],
