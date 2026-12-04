@@ -14,6 +14,7 @@ const { withHome } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
 const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
@@ -54,22 +55,21 @@ describe('ship:pre gate engine in-process (#5482)', () => {
 
   test('G19h a running gate is bounded by the time left of the aggregate budget, whatever its own timeout', (t) => {
     withHome(t, home);
-    const fc = require('./helpers/fast-check-setup.cjs');
-    // The timeout (seconds) that reaches the shell seam for a declared timeout (undefined: the default) and the time left.
-    const seamSeconds = (timeout, leftMs) => {
+    // The timeout (ms) that reaches the shell seam for a declared timeout in seconds (undefined: the default) and the time left in ms.
+    const seamMs = (timeout, leftMs) => {
       writeGateCap(home, { predicate: { kind: 'command-exit-zero', command: 'exit 0', ...(timeout === undefined ? {} : { timeout }) }, onError: 'halt' });
       const seen = [];
       let reads = 0;
       const clock = () => (reads++ === 0 ? 0 : SHIP_GATE_RUN_BUDGET_MS - leftMs);
-      const deps = stubDeps((opts) => { seen.push(opts.timeoutMs / 1000); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; });
+      const deps = stubDeps((opts) => { seen.push(opts.timeoutMs); return { exitCode: 0, stdout: '', stderr: '', signal: null, timedOut: false }; });
       findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', clock, deps);
       return seen[0];
     };
     // Limit-1, limit and limit+1: own timeout 2 s against 2000 ms left.
-    assert.deepEqual([1.999, 2, 2.001].map((own) => seamSeconds(own, 2000)), [1.999, 2, 2]);
-    assert.equal(seamSeconds(undefined, 1000), 1);
+    assert.deepEqual([1.999, 2, 2.001].map((own) => seamMs(own, 2000)), [1999, 2000, 2000]);
+    assert.equal(seamMs(undefined, 1000), 1000);
     fc.assert(fc.property(fc.integer({ min: 1, max: 600 }), fc.integer({ min: 1, max: 300_000 }), (own, leftMs) => {
-      assert.equal(seamSeconds(own, leftMs), Math.min(own, leftMs / 1000));
+      assert.equal(seamMs(own, leftMs), Math.min(own * 1000, leftMs));
     }), { numRuns: 25 });
   });
 
