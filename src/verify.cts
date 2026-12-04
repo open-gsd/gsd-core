@@ -60,7 +60,7 @@ const { buildPlanningSnapshot } = planningSnapshotMod;
 import onboardProjectionMod = require('./onboard-projection.cjs');
 const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
@@ -2421,7 +2421,7 @@ function cmdValidateConsistency(cwd: string, raw: boolean): void {
   // verbatim — not a second, independently-drifting copy) plus the four new
   // C001-C004 rules, against the same `PlanningSnapshot` `validate.health`
   // builds.
-  const snapshot = buildPlanningSnapshot(cwd);
+  const snapshot = buildPlanningSnapshot(contextForRoot(cwd));
   const diagnostics = evaluateConsistencyRules(snapshot);
 
   // Every current C0NN/W006/W007 diagnostic is `SEVERITY.WARNING` (confirmed
@@ -2502,7 +2502,7 @@ function cmdValidateHealth(
   // function used to run inline (verify.cts, pre-migration) — see the
   // design doc's "Output-shape preservation" section for the exact
   // Diagnostic -> IssueEntry mapping contract this reproduces.
-  const snapshot = buildPlanningSnapshot(cwd, { repoRoot: ctx.repoRoot });
+  const snapshot = buildPlanningSnapshot(ctx, { repoRoot: ctx.repoRoot });
   const diagnostics = evaluateRules(snapshot);
   // #5118: an out-of-set verification report status is carried by the
   // snapshot (`verificationStatusError`) and reported as the W030 finding — a
@@ -2571,7 +2571,7 @@ function cmdValidateHealth(
   // alone now actually trigger `backfillMilestones` — the disclosed latent-
   // bug fix from `verify.cts:2504`'s previously-unreachable inner gate (see
   // design doc "Known limits").
-  const repairResult = applyRepairs(cwd, diagnostics, Boolean(options['repair']), Boolean(options['backfill']));
+  const repairResult = applyRepairs(ctx, diagnostics, Boolean(options['repair']), Boolean(options['backfill']));
   // The legacy `repairs_performed` shape never carried a `code` field —
   // strip it before it reaches JSON output.
   const repairActions = repairResult.details.map(({ code: _code, ...rest }) => rest);
