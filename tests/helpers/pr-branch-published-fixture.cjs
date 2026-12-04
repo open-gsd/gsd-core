@@ -269,6 +269,7 @@ module.exports = {
   probePrMerged,
   printedCmd,
   lookupHelperLines,
+  prMergedFns,
   markerOf,
   pendingOf,
   builtOf,
