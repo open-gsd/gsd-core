@@ -697,6 +697,39 @@ describe('gsd-secret-read-guard: an exempt file reached through an alternative (
   });
 });
 
+describe('gsd-secret-read-guard: a brace word in a construct only a later reading scans (#6142, #5267, #5523)', () => {
+  const read = { code: 'secret-read', path: '.env' };
+  // #5267's scan by bash 5's grammar reads a `case` arm the counting scans end the span before; its words are many
+  // words there too, as bash and zsh make them.
+  for (const cmd of [
+    'echo "$(case x in x) cat {.env,x};; esac)"',
+    'echo "$(case x in x) cat .e{n,x}v;; esac)"',
+    'echo "$(case x in x) cat {-..9}env;; esac)"',
+    'echo "$(case x in {x,y}) cat {x,.env};; esac)"',
+    'echo "$(case x in x) cat <<A;; esac)"\n"\nA\ncat {.env,x}',
+    // #5523's zsh grouping: `{cat …}` is a group zsh runs, and a brace inside its words is zsh's brace expansion.
+    '{cat {.env,x}}',
+    '{cat .e{n,x}v}',
+    '2>&1 {cat {.env,x}}',
+    '{ true } always {cat .e{n,x}v}',
+    'x (#i)y; cat {.env,x}',
+    "echo $$((1+'`cat {.env,x}`'))",
+  ]) {
+    test(`denies ${JSON.stringify(cmd)}`, () => assertBlocked(cmd, read));
+  }
+  test('a word past the budget in a case arm is denied as too complex', () => {
+    assertBlocked('echo "$(case x in x) cat {.env,x}{1..100};; esac)"', { code: 'glob-too-complex', path: '{.env,x}{1..100}' });
+  });
+  for (const cmd of [
+    'echo "$(case x in x) cat {README,x}.md;; esac)"',
+    `echo "$(case x in x) cat '{.env,x}';; esac)"`,
+    '{cat {README,x}.md}',
+    "x (#i)y; cat '{.env,x}'",
+  ]) {
+    test(`allows ${JSON.stringify(cmd)}`, () => assertAllowed(cmd));
+  }
+});
+
 describe('gsd-secret-read-guard: brace properties (#6142)', () => {
   const { scanBashCommand } = require(HOOK_PATH);
   const SECRET_NAMES = new Set(['.env', '.env.local', '.secrets', '.ENV', 'dir/.env', 'dir/.env.local', 'dir/.secrets', 'dir/.ENV']);
