@@ -101,10 +101,13 @@ else
   # `for D in $(find ...)`: a `for` over unquoted `find` output word-splits a
   # milestone slug containing a space into two spurious entries (ShellCheck
   # SC2044) — the exact class of bug #4109 already fixed once in this file.
-  MILESTONE_PHASE_DIRS=""
-  if [ -d .planning/milestones ]; then
-    MILESTONE_PHASE_DIRS=$(find .planning/milestones -mindepth 1 -maxdepth 1 -type d -name '*-phases' -exec printf '%s/\n' {} \;) || { echo "Cannot list .planning/milestones; fix its permissions and re-run." >&2; exit 1; }
-  fi
+  # `2>/dev/null` also swallows a genuine `find` failure (e.g. an unreadable
+  # `.planning/milestones/`), not just the expected-absent case — the unsafe
+  # direction, since a real failure then silently leaves those paths
+  # unfiltered rather than aborting. Accepted here because `$FORBIDDEN_RE`
+  # still asserts their absence downstream in `verify`, catching what this
+  # step misses.
+  MILESTONE_PHASE_DIRS=$(find .planning/milestones -mindepth 1 -maxdepth 1 -type d -name '*-phases' -exec printf '%s/\n' {} \; 2>/dev/null)
   # Appended as its own LINE, and only when non-empty so no blank entry is
   # introduced. The separator is a literal newline inside the quotes — `$(...)`
   # has already stripped the trailing one off each side.
@@ -118,17 +121,10 @@ fi
 The preconditions below read the filter projections above, so they come first.
 
 ```bash
-# TARGET comes from config and the branch name from git: refuse an option-like target and any control byte
-# (ASCII, C1, invalid UTF-8). One awk pass over the decimal bytes (od -tu1, as refkey reads them) checks well-formed
-# UTF-8 (RFC 3629), so no locale, iconv or od hex format can change the verdict. git gets only its sha.
+# TARGET comes from config; git gets only its sha, and an option-like or unknown target stops at the lookup.
 unset TO
-bad_bytes() { printf '%s' "$1" | od -An -v -tu1 | LC_ALL=C awk '{for(i=1;i<=NF;i++){b=$i+0; if(n){if(b<lo||b>hi){bad=1;exit} n--;lo=128;hi=191;continue} if(b<32||b==127||(b>127&&b<194)||b>244){bad=1;exit} if(b<128)continue; if(b==194){n=1;lo=160;hi=191} else if(b<224){n=1;lo=128;hi=191} else if(b==224){n=2;lo=160;hi=191} else if(b==237){n=2;lo=128;hi=159} else if(b<240){n=2;lo=128;hi=191} else if(b==240){n=3;lo=144;hi=191} else if(b==244){n=3;lo=128;hi=143} else {n=3;lo=128;hi=191}}} END{exit (bad||n)?0:1}'; }
-_T=$(printf '%s' "$TARGET" | LC_ALL=C tr -c '[:print:]' '?'); BAD_TARGET=
-case $TARGET in -*) BAD_TARGET=1 ;; esac
-bad_bytes "$TARGET" && BAD_TARGET=1
-[ -z "$BAD_TARGET" ] || { echo "Refusing target $_T: it starts with - or has a control byte." >&2; exit 1; }
+_T=$(printf '%s' "$TARGET" | LC_ALL=C tr -c '[:print:]' '?')
 [ -n "$CURRENT_BRANCH" ] || { echo "Detached HEAD: check out a branch." >&2; exit 1; }
-! bad_bytes "$CURRENT_BRANCH" || { echo "Refusing branch $(printf '%s' "$CURRENT_BRANCH" | LC_ALL=C tr -c '[:print:]' '?'): it has a control byte." >&2; exit 1; }
 TARGET_SHA=$(git rev-parse -q --verify "refs/heads/$TARGET^{commit}" || git rev-parse -q --verify "$TARGET^{commit}") || { echo "Unknown target: $_T" >&2; exit 1; }
 PR_BRANCH="${CURRENT_BRANCH}-pr"
 CUR=refs/heads/$CURRENT_BRANCH

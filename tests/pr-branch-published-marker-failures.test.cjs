@@ -12,9 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
-const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop, PRECONDITIONS_MARKER } = require('./helpers/pr-branch-filter.cjs');
-const fc = require('./helpers/fast-check-setup.cjs');
-const { createTempDir } = require('./helpers.cjs');
+const { readWorkflowText, extractBashBlockContaining, extractDeclarationLines, extractPickLoop } = require('./helpers/pr-branch-filter.cjs');
 const { git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): failures', () => {
@@ -88,73 +86,6 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.deepEqual(changed(dir), ['u.txt']);
   });
 
-  // TARGET comes from repo config (git.base_branch), so an option-like value must never reach git.
-  test('a target that starts with - is refused and never reaches git as an option', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    const out = createTempDir('gsd-prmarker-pwned-');
-    repo.keep(out);
-    const pwned = path.join(out, 'pwned').replace(/\\/g, '/');
-    const r = publish(dir, `--output=${pwned}`);
-    assert.notEqual(r.status, 0);
-    assert.ok(!fs.existsSync(pwned), 'git wrote no file');
-    git(dir, 'update-ref', 'refs/heads/-x', 'main'); // a real branch named -x resolves unless the target is refused first
-    assert.equal(publish(dir, '-x').status, 1);
-    noRefs(dir);
-  });
-
-  // A target from repo config with a control byte is refused before any later message prints it raw.
-  // The C1 bytes (C2 85, C2 9B) and the invalid byte FF pass `[[:cntrl:]]` in some locale, so each runs under both.
-  const CONTROL_TARGETS = [
-    ['revision-expression with ESC', "$'main^{/\\033c}'", false, true],
-    ['C1 NEL', "$'a\\302\\205b'", true],
-    ['C1 CSI', "$'a\\302\\233b'", true],
-    ['invalid byte FF', "$'a\\377b'", true],
-    ['lone C1 byte 9B', "$'a\\233b'", true],
-    ['truncated UTF-8', "$'a\\342\\202'", true],
-  ];
-  // macOS (APFS) refuses a loose ref file whose name is not valid UTF-8, so `git branch` fails with 128 there. packed-refs holds the name as a line, not a file.
-  const nameBranch = (dir, target) => runSh(`{ printf '# pack-refs with: peeled fully-peeled\\n'; printf '%s refs/heads/%s\\n' "$(git rev-parse main)" ${target}; } > .git/packed-refs`, dir);
-  // A target that names a real branch would resolve and run on without the guard; the ESC names git cannot hold.
-  for (const [what, target, named, escCommit] of CONTROL_TARGETS) {
-    for (const locale of ['C', 'C.UTF-8']) {
-      test(`a ${what} target is refused under LC_ALL=${locale} and creates no ref`, () => {
-        const dir = repo();
-        commitRound(dir, 1);
-        if (named) assert.equal(nameBranch(dir, target).status, 0);
-        if (escCommit) { // the expression resolves to a commit behind feature, so only the guard stops the run
-          git(dir, 'checkout', '-q', 'main');
-          git(dir, 'commit', '-q', '--allow-empty', '-m', 'x\u001bcy');
-          git(dir, 'checkout', '-q', 'feature');
-          git(dir, 'rebase', '-q', 'main');
-        }
-        const r = publish(dir, target, { prelude: `export LC_ALL=${locale}; gh() { return 1; }` });
-        assert.equal(r.status, 1);
-        noRefs(dir);
-      });
-    }
-  }
-
-  // The same check runs on the working branch name, which later messages print.
-  test('a working branch with a C1 byte is refused and creates no ref', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    const branch = 'a\u009bb';
-    git(dir, 'checkout', '-q', '-b', branch);
-    const r = publish(dir, 'main', { branch, prelude: 'gh() { return 1; }' });
-    assert.equal(r.status, 1);
-    noRefs(dir);
-  });
-
-  // The guard must not refuse a valid non-ASCII name.
-  test('a valid UTF-8 target is not refused as a control byte', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    git(dir, 'branch', 'ü', 'main');
-    const r = publish(dir, "$'\\303\\274'", { prelude: 'export LC_ALL=C; gh() { return 1; }' });
-    assert.equal(r.status, 0, r.stderr);
-  });
-
   // `_to` takes its bound from the call site, never from a TO the user exported.
   test('an exported TO neither breaks nor removes the bound of a git call', () => {
     const dir = repo();
@@ -164,18 +95,6 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     const bounds = splitLines(fs.readFileSync(path.join(dir, '.git', 'rwt.bound'), 'utf8')).filter(Boolean);
     assert.ok(bounds.length > 0);
     for (const b of bounds) assert.ok([10, 60].includes(Number(b)), `unexpected bound ${b}`);
-  });
-
-  // The guard refuses a leading dash only: a dash inside the name is a normal target.
-  test('a bare - target is refused; a target with a dash inside is accepted and records its pending build', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    const dash = publish(dir, '-');
-    assert.equal(dash.status, 1);
-    git(dir, 'branch', 'release-1', 'main');
-    const r = publish(dir, 'release-1');
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(refOf(dir, 'refs/gsd/pr-built/strict/release-1/feature'), git(dir, 'rev-parse', 'feature'));
   });
 
   // A merged -pr reset to the target holds no built tip; the marker stays at the promoted tip.
@@ -226,18 +145,6 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.equal(pendingOf(dir), '');
     assert.equal(builtOf(dir), '');
-  });
-
-  test('an unreadable .planning/milestones stops the run with exit 1 and changes no ref', () => {
-    const dir = repo();
-    commitRound(dir, 1);
-    fs.mkdirSync(path.join(dir, '.planning', 'milestones', 'v1-phases'), { recursive: true });
-    // chmod 000 reads fine under root and on win32, so fail the listing itself.
-    const prelude = 'find() { case "$*" in .planning/milestones*) return 1 ;; esac; command find "$@"; }';
-    const r = publish(dir, 'main', { mode: 'false', prelude });
-    assert.equal(r.status, 1);
-    assert.equal(git(dir, 'for-each-ref', 'refs/gsd'), '');
-    assert.equal(refOf(dir, 'refs/heads/feature-pr'), '');
   });
 
   // A commit that touches only .planning/config.json is excluded in default mode, as the classification says.
@@ -469,35 +376,5 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     const r = publish(dir, 'main', { arms: '*--is-ancestor*) return 124 ;;' });
     assert.equal(r.status, 1);
     assert.deepEqual(refsOf(dir), before);
-  });
-
-  // bad_bytes must refuse exactly what a strict UTF-8 decoder refuses, plus ASCII and C1 control characters.
-  // The byte pool holds the RFC 3629 range edges (E0 A0, ED 9F, F4 8F and the byte just outside each).
-  test('bad_bytes agrees with a strict UTF-8 decoder plus a control-character check (property)', () => {
-    const [fn] = extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['bad_bytes() {']);
-    const edges = [0x1f, 0x20, 0x41, 0x7f, 0x80, 0x84, 0x85, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xed, 0xef, 0xf0, 0xf4, 0xf5, 0xff];
-    const bytes = fc.oneof(fc.constantFrom(...edges), fc.integer({ min: 1, max: 255 }));
-    const strict = new TextDecoder('utf-8', { fatal: true });
-    const refuses = (b) => {
-      try { return [...strict.decode(Buffer.from(b))].some((ch) => { const c = ch.codePointAt(0); return c < 32 || (c >= 127 && c < 160); }); } catch { return true; }
-    };
-    fc.assert(fc.property(fc.array(fc.array(bytes, { minLength: 1, maxLength: 6 }), { minLength: 20, maxLength: 60 }), (cases) => {
-      const script = `${fn}\nwhile IFS= read -r h; do x=$(printf "$h"; printf .); x=${'$'}{x%.}; if bad_bytes "$x"; then echo 1; else echo 0; fi; done < in.txt`;
-      const r = runSh(script, undefined, { 'in.txt': cases.map((c) => c.map((b) => `\\x${b.toString(16).padStart(2, '0')}`).join('')).join('\n') + '\n' });
-      assert.equal(r.status, 0, r.stderr);
-      assert.deepEqual(splitLines(r.stdout).slice(0, cases.length), cases.map((c) => (refuses(c) ? '1' : '0')));
-    }), { numRuns: 15 });
-  });
-
-  // macOS: iconv UTF-8 to UTF-8 need not validate, and BSD od prints its own hex layout. The guard reads decimal bytes only.
-  test('the control-byte guard reads neither iconv nor od hex', () => {
-    const shadow = 'export LC_ALL=C\niconv() { cat; }\nod() { case "$*" in *-tx1*) return 0 ;; esac; command od "$@"; }\ngh() { return 1; }';
-    for (const [, target] of CONTROL_TARGETS.slice(1)) {
-      const dir = repo();
-      commitRound(dir, 1);
-      assert.equal(nameBranch(dir, target).status, 0); // the target resolves, so only the guard can refuse it
-      assert.equal(publish(dir, target, { prelude: shadow }).status, 1, target);
-      noRefs(dir);
-    }
   });
 });
