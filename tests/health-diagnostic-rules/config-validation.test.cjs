@@ -1011,10 +1011,11 @@ describe('W034 — derived state.json still tracked by git', () => {
   test('W034 message ends the listing with "and 1 more" when six paths are tracked', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-more-');
     t.after(() => cleanup(cwd));
-    trackStateJson(cwd, Array.from({ length: 6 }, (_, i) => `.planning/w${i}/state.json`));
+    const rels = Array.from({ length: 6 }, (_, i) => `.planning/workstreams/w${i}/state.json`);
+    trackStateJson(cwd, rels);
 
     const [diagnostic] = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
-    assert.ok(diagnostic.message.startsWith('Tracked by git: .planning/w0/state.json, .planning/w1/state.json, .planning/w2/state.json, .planning/w3/state.json, .planning/w4/state.json and 1 more. '), diagnostic.message);
+    assert.ok(diagnostic.message.startsWith(`Tracked by git: ${rels.slice(0, 5).join(', ')} and 1 more. `), diagnostic.message);
   });
 
   test('W034 name cap: 119 and 120 characters stay whole, 121 is cut with an ellipsis', () => {
