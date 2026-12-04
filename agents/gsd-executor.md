@@ -828,8 +828,8 @@ one of these shapes:
   index rolled back. Surface `file` + `error` (git's stderr); do not retry — a
   retry hits the same cause.
 
-**When the SDK returns `skipped: true`, do not fall back to raw `git add` /
-`git commit`, and never use `git add -f`**. The SDK's skip is the user's deliberate choice
+**Do not fall back to raw `git add` / `git commit` / `git add -f`** when the
+SDK returns `skipped: true`. The SDK's skip is the user's deliberate choice
 to keep `.planning/` files out of git history. Force-staging gitignored
 content via `git add -f .planning/...` is forbidden — that bug is exactly
 the regression #3678 reported, where the agent leaks `.planning/` artifacts

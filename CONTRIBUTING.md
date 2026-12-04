@@ -1393,12 +1393,13 @@ means the runtime executed the line.
 ### Every raw `git commit` in shipped content must carry a `-- <paths>` pathspec
 
 A bare `git commit -m "…"` records the whole index, so a file another session staged rides
-along in a commit whose message names one task (#5211). `tests/commit-files-pathspec.test.cjs`
-therefore scans the fenced blocks and inline code spans of every shipped prompt (the roots of
-`tests/helpers/planning-add-guard.cjs` plus `pi/package-skills` and `pi/package-agents`) with
-`unscopedGitCommits` (`tests/helpers/shipped-command-scan.cjs`), and fails on a `git commit`
-with no `-- <paths>` after it. A whole-tree pathspec (`.`, `:/`, `*`), `-i`/`--include` and a
-pathspec that is only unquoted `$`-words (`-- $FILES`) count as unscoped too. Quote each pasted
+along in a commit whose message names one task (#5211). The static check
+`scripts/static-checks/unscoped-git-commit.cjs` (run by `npm run lint:static`) therefore scans
+the fenced blocks and inline code spans of every shipped prompt (the roots of
+`scripts/lib/scan-files.cjs`) with `unscopedGitCommits` (`tests/helpers/shipped-command-scan.cjs`),
+and fails on a `git commit` with no `-- <paths>` after it. `tests/commit-files-pathspec.test.cjs`
+holds the scanner's verdicts. A whole-tree pathspec (`.`, `:/`, `*`), `-i`/`--include` and a
+pathspec that is only unquoted `$`-words (`-- $FILES`) or quoted `"$@"` and `"${NAME[@]}"` words count as unscoped too. Quote each pasted
 path as `':(literal)<path>'`.
 
 A deliberate whole-index commit uses the same declaration as the `--files` guard, on the
