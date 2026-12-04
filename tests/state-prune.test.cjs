@@ -1525,8 +1525,8 @@ describe('#6389: a phase-only state prune is unchanged (characterization)', () =
   let archiveWrites;
   const p = (f) => path.join(tmpDir, '.planning', f);
   beforeEach(() => {
-    // Resolved: the CLI anchors on process.cwd(), which the OS reports resolved (macOS /var -> /private/var), and the
-    // write hook below compares the seam's target with paths built from tmpDir.
+    // Resolved: the CLI resolves .planning through realpath (macOS /var -> /private/var), and the write hook below
+    // compares the seam's target with paths built from tmpDir.
     tmpDir = fs.realpathSync(createTempProject());
     mock.method(realClock, 'localToday', () => DAY);
     archiveWrites = [];
@@ -1688,7 +1688,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
   }
   beforeEach(() => {
-    // Resolved, as above: the seam's targets come from the resolved process.cwd() and are compared with these paths.
+    // Resolved, as above: the seam's targets come from the realpath'd .planning and are compared with these paths.
     tmpDir = fs.realpathSync(createTempProject());
     statePath = path.join(tmpDir, '.planning', 'STATE.md');
     archivePath = path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md');
