@@ -422,14 +422,13 @@ function loadWindowsOrDegrade(
  * the lock is infrastructure, not a parser stand-in.
  */
 function withLedgerLock<T>(ctx: ProjectContext, fn: () => T): T {
-  const cwd = ctx.projectRoot;
   let lockMod: {
-    withLedgerLock: (cwd: string, fn: () => T) => T;
+    withLedgerLock: (ctx: ProjectContext, fn: () => T) => T;
   };
   try {
     /* eslint-disable @typescript-eslint/no-require-imports */
     lockMod = require('./broken-windows.cjs') as {
-      withLedgerLock: (cwd: string, fn: () => T) => T;
+      withLedgerLock: (ctx: ProjectContext, fn: () => T) => T;
     };
     /* eslint-enable @typescript-eslint/no-require-imports */
   } catch {
@@ -441,7 +440,7 @@ function withLedgerLock<T>(ctx: ProjectContext, fn: () => T): T {
     // ceremony would only rewrite the note the degrade contract pins.
     return fn();
   }
-  return lockMod.withLedgerLock(cwd, fn);
+  return lockMod.withLedgerLock(ctx, fn);
 }
 
 /**
@@ -731,13 +730,13 @@ function handleEvaluate(
 
   const sinceFlag = readFlag(rest, '--since');
   const sinceOverride = sinceFlag.present && !sinceFlag.flagShaped ? sinceFlag.value.trim() : '';
-  const sinceRef = sinceOverride !== '' ? sinceOverride : git.phaseStartCommit(cwd, phaseDir);
+  const sinceRef = sinceOverride !== '' ? sinceOverride : git.phaseStartCommit(ctx, phaseDir);
   if (sinceRef === null) {
     c.output({ verdict: complexity.VERDICT.SKIPPED, reason: complexity.REASON.REFACTOR_GIT_UNAVAILABLE, phase: padded }, raw);
     return undefined;
   }
 
-  const touched = git.changedFilesSince(cwd, sinceRef);
+  const touched = git.changedFilesSince(ctx, sinceRef);
   if (touched === null) {
     c.output({ verdict: complexity.VERDICT.SKIPPED, reason: complexity.REASON.REFACTOR_GIT_UNAVAILABLE, phase: padded }, raw);
     return undefined;
@@ -1015,8 +1014,7 @@ function withActiveComplexity(
   complexityOverride: ComplexityModule | undefined,
   run: (complexity: ComplexityModule) => unknown,
 ): unknown {
-  const cwd = ctx.projectRoot;
-  if (!isCapabilityActive(CAPABILITY_ID, cwd)) {
+  if (!isCapabilityActive(CAPABILITY_ID, ctx)) {
     c.output(disabledResponse(), raw);
     return undefined;
   }

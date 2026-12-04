@@ -64,6 +64,7 @@ const { checkCodexModelPosture } = require('../gsd-core/bin/lib/agent-install-ch
 const { cmdEffortSync } = require('../gsd-core/bin/lib/commands.cjs');
 const { parseCodexAgentToml } = require('../gsd-core/bin/lib/codex-agent-toml.cjs');
 const { cleanup, captureFdSync } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -158,7 +159,7 @@ function findKeyLine(header, key) {
  */
 function runEffortSyncDryRun(codexHome) {
   const captured = captureFdSync(1, () =>
-    cmdEffortSync(codexHome, false, { dryRun: true, configDir: codexHome, runtime: 'codex' })
+    cmdEffortSync(resolveProjectContext(codexHome), false, { dryRun: true, configDir: codexHome, runtime: 'codex' })
   );
   return JSON.parse(captured);
 }

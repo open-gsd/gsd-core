@@ -222,7 +222,8 @@ function collectExistingQuickIds(quickDir: string): Set<string> {
  * dispatched directories. A corrupt/unreadable sibling manifest is skipped,
  * never allowed to block a DIFFERENT batch's allocation.
  */
-function collectExistingBatchQuickIds(cwd: string, used: Set<string>): void {
+function collectExistingBatchQuickIds(ctx: ProjectContext, used: Set<string>): void {
+  const cwd = ctx.projectRoot;
   const batchesDir = path.join(planningDir(cwd), 'quick-batches');
   let entries: string[];
   try {
@@ -263,7 +264,9 @@ function collectExistingBatchQuickIds(cwd: string, used: Set<string>): void {
  * `allocateQuickIds` calls with no intervening persistence can still overlap.
  * Exposed standalone for direct grammar-level testability (rows 7/13/14).
  */
-function allocateQuickIds(cwd: string, count: number, options: { clock?: Clock } = {}): Result<string[]> {
+function allocateQuickIds(ctx: ProjectContext, count: number, options: { clock?: Clock } = {}): Result<string[]> {
+  requireProjectContext(ctx, 'allocateQuickIds');
+  const cwd = ctx.projectRoot;
   if (!Number.isInteger(count) || count < 1) {
     return { ok: false, reason: `count must be a positive integer, got ${String(count)}` };
   }
@@ -272,7 +275,7 @@ function allocateQuickIds(cwd: string, count: number, options: { clock?: Clock }
     const ids = withPlanningLock(cwd, (): string[] => {
       const quickDir = quickDirFrom(planningDir(cwd));
       const used = collectExistingQuickIds(quickDir);
-      collectExistingBatchQuickIds(cwd, used);
+      collectExistingBatchQuickIds(ctx, used);
       const { dateStr, startBlock } = dateAndStartBlock(new Date(clock.now()));
       return allocateIdsGivenUsed(dateStr, startBlock, count, used);
     }, clock);
@@ -312,7 +315,9 @@ function parseTaskList(text: string): Result<QuickBatchTaskItem[]> {
  * root (`.planning/`) — traversal, symlink escape, and non-regular-file
  * targets (directory, socket, device, FIFO) are all rejected.
  */
-function parseTaskListFromFile(cwd: string, filePath: string): Result<QuickBatchTaskItem[]> {
+function parseTaskListFromFile(ctx: ProjectContext, filePath: string): Result<QuickBatchTaskItem[]> {
+  requireProjectContext(ctx, 'parseTaskListFromFile');
+  const cwd = ctx.projectRoot;
   const root = planningRoot(cwd);
   let safePath: string;
   try {
@@ -482,7 +487,8 @@ function computeWaves(items: WaveInputItem[]): Result<string[][]> {
 
 // ─── BATCH.json creation ────────────────────────────────────────────────────────
 
-function batchManifestPath(cwd: string, batchId: string): string {
+function batchManifestPath(ctx: ProjectContext, batchId: string): string {
+  const cwd = ctx.projectRoot;
   return path.join(planningDir(cwd), 'quick-batches', batchId, 'BATCH.json');
 }
 
@@ -512,7 +518,7 @@ function createBatch(
     return withPlanningLock(cwd, (): Result<{ batchId: string; manifestPath: string; manifest: QuickBatchManifest }> => {
       const quickDir = quickDirFrom(planningDir(cwd));
       const used = collectExistingQuickIds(quickDir);
-      collectExistingBatchQuickIds(cwd, used);
+      collectExistingBatchQuickIds(ctx, used);
 
       const { dateStr, startBlock } = dateAndStartBlock(new Date(clock.now()));
       const allocated = allocateIdsGivenUsed(dateStr, startBlock, itemsInput.length + 1, used);
@@ -557,7 +563,7 @@ function createBatch(
         items,
       };
 
-      const manifestPath = batchManifestPath(cwd, batchId);
+      const manifestPath = batchManifestPath(ctx, batchId);
       platformWriteSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 
       return { ok: true, value: { batchId, manifestPath, manifest } };
@@ -708,11 +714,12 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
  * a schema violation, an out-of-batch dependency reference, a dependency
  * cycle, or an item referencing a worktree path absent from disk.
  */
-function loadBatch(cwd: string, batchId: string): Result<QuickBatchManifest> {
+function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> {
+  requireProjectContext(ctx, 'loadBatch');
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
     return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
   }
-  const manifestPath = batchManifestPath(cwd, batchId);
+  const manifestPath = batchManifestPath(ctx, batchId);
   let raw: string;
   try {
     raw = fs.readFileSync(manifestPath, 'utf-8');
@@ -790,7 +797,7 @@ function completeQuickItem(
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(cwd, (): Result<{ appended: boolean; manifest: QuickBatchManifest; warnings: string[] }> => {
-      const loaded = loadBatch(cwd, batchId);
+      const loaded = loadBatch(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       const item = manifest.items.find((it) => it.quick_id === quickId);
@@ -818,7 +825,7 @@ function completeQuickItem(
       if (item.status !== 'complete') {
         item.status = 'complete';
         item.commit = fields.commit;
-        platformWriteSync(batchManifestPath(cwd, batchId), JSON.stringify(manifest, null, 2) + '\n');
+        platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
       }
 
       return { ok: true, value: { appended, manifest, warnings } };
@@ -877,7 +884,7 @@ function updateBatchItems(
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(cwd, (): Result<{ manifest: QuickBatchManifest }> => {
-      const loaded = loadBatch(cwd, batchId);
+      const loaded = loadBatch(ctx, batchId);
       if (!loaded.ok) return loaded;
       const manifest = loaded.value;
       const byId = new Map(manifest.items.map((it) => [it.quick_id, it]));
@@ -932,7 +939,7 @@ function updateBatchItems(
       });
       for (const it of manifest.items) it.wave = waveOf.get(it.quick_id) as number;
 
-      platformWriteSync(batchManifestPath(cwd, batchId), JSON.stringify(manifest, null, 2) + '\n');
+      platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
 
       return { ok: true, value: { manifest } };
     }, clock);
@@ -981,7 +988,7 @@ function resumeBatch(
   const clock = options.clock ?? realClock;
   try {
     return withPlanningLock(cwd, (): Result<{ eligible: string[]; transitions: QuickBatchTransition[]; manifest: QuickBatchManifest }> => {
-    const loaded = loadBatch(cwd, batchId);
+    const loaded = loadBatch(ctx, batchId);
     if (!loaded.ok) return loaded;
     const manifest = loaded.value;
 
@@ -1052,7 +1059,7 @@ function resumeBatch(
       .map((it) => it.quick_id);
 
     if (transitions.length > 0) {
-      platformWriteSync(batchManifestPath(cwd, batchId), JSON.stringify(manifest, null, 2) + '\n');
+      platformWriteSync(batchManifestPath(ctx, batchId), JSON.stringify(manifest, null, 2) + '\n');
     }
 
     return { ok: true, value: { eligible, transitions, manifest } };

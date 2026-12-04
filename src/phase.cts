@@ -19,7 +19,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProjectContext, requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
 import { execFileSync } from 'node:child_process';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
@@ -404,7 +404,7 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
       const found = bracketContext
         ? scanExistingBracketDecimalPhaseNumbers(
           phasesDir,
-          roadmapContent ? extractCurrentMilestone(roadmapContent, cwd) : '',
+          roadmapContent ? extractCurrentMilestone(roadmapContent, ctx) : '',
           normalized,
           bracketContext,
           bracketScanMeta,
@@ -479,7 +479,7 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
   if (!fs.existsSync(roadmapPath)) return null;
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
-  const milestoneContent = extractCurrentMilestone(rawContent, cwd);
+  const milestoneContent = extractCurrentMilestone(rawContent, ctx);
   const fullContent = stripShippedMilestones(rawContent);
   const convention = resolvePhaseIdConvention(cwd);
   // LABEL_ONLY preserves the legacy `Phase N:` reader while adding the
@@ -1607,9 +1607,9 @@ const spliceAfter = (raw: string, at: number, eol: string, line: string): string
  */
 function recordNewPhase(raw: string, ctx: ProjectContext, id: string | number, description: string, after?: string, label?: string): { content: string; entry: 'checklist' | 'progress_table' | 'none' } {
   const cwd = ctx.projectRoot;
-  const start = activeScopeStart(raw, cwd);
+  const start = activeScopeStart(raw, ctx);
   // End at the active milestone's section so a later planned milestone's checklist is never the target.
-  const end = currentMilestoneRawRanges(raw, cwd)?.primary.end;
+  const end = currentMilestoneRawRanges(raw, ctx)?.primary.end;
   const scope = raw.slice(start, end !== undefined && end > start ? end : undefined);
   let custom = false;
   try { custom = loadConfig(ctx).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
@@ -1635,7 +1635,7 @@ function recordNewPhase(raw: string, ctx: ProjectContext, id: string | number, d
   const last = bullets.at(-1);
   if (last) return { content: spliceAfter(raw, start + last.index + last[0].length, eol, entry), entry: kind };
   let wrote = false;
-  const archived = roadmapParserMod.maskArchivedDetails(raw, cwd);
+  const archived = roadmapParserMod.maskArchivedDetails(raw, ctx);
   const edited = editProgressTableSlice(archived.visible, (scoped: string) => {
     if (findPhaseTableHeader(scoped) === -1) return scoped;
     const cell: Record<string, string> = { Phase: `${id}. ${description}`, 'Plans Complete': '0/0', Status: 'Not started' };
@@ -1667,8 +1667,7 @@ function recordNewPhase(raw: string, ctx: ProjectContext, id: string | number, d
  * pre-existing non-bracket caller passes nothing and compiles byte-identically.
  */
 function phaseEntryInsertOffset(rawContent: string, ctx: ProjectContext, phaseIdConvention?: string | null): number {
-  const cwd = ctx.projectRoot;
-  const ranges = currentMilestoneRawRanges(rawContent, cwd, phaseIdConvention);
+  const ranges = currentMilestoneRawRanges(rawContent, ctx, phaseIdConvention);
   if (!ranges) {
     const legacy = rawContent.lastIndexOf('\n---');
     return legacy > 0 ? legacy : rawContent.length;
@@ -1954,7 +1953,7 @@ function collectSiblingWorktreePhaseNums(
           && siblingProject.trim() === bracketContext.project
           && milestoneToken(siblingVersion) === bracketContext.milestone
         ) {
-          addBracketRoadmapPhaseNumbers(extractCurrentMilestone(content, wt), used, bracketContext);
+          addBracketRoadmapPhaseNumbers(extractCurrentMilestone(content, contextForRoot(wt)), used, bracketContext);
         }
         continue;
       }
@@ -2092,8 +2091,7 @@ function assertBracketGeneratedIdentity(
  * Read-only readers keep calling `extractCurrentMilestone` and keep degrading.
  */
 function currentMilestoneWindowOrRefuse(rawContent: string, ctx: ProjectContext, command: string): string {
-  const cwd = ctx.projectRoot;
-  const { value, unresolvedMilestone, shippedMilestone } = extractCurrentMilestoneScoped(rawContent, cwd);
+  const { value, unresolvedMilestone, shippedMilestone } = extractCurrentMilestoneScoped(rawContent, ctx);
   if (shippedMilestone) {
     error(
       `${command}: STATE.md names milestone ${echoStateMilestone(shippedMilestone)}, which ROADMAP.md marks as already shipped, `
@@ -2132,8 +2130,7 @@ function assertBracketAddWindowLocated(
   context: BracketWriteContext,
   command: string,
 ): void {
-  const cwd = ctx.projectRoot;
-  const ranges = currentMilestoneRawRanges(rawContent, cwd, 'bracket');
+  const ranges = currentMilestoneRawRanges(rawContent, ctx, 'bracket');
   if (!ranges) return;
   const lineAt = (offset: number): string => {
     const end = rawContent.indexOf('\n', offset);
@@ -2397,7 +2394,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
         const id = bracketPhaseId(bracketContext, newPhaseId);
         const declared = new Set<number>();
         // rawContent includes earlier batch items, which become prerequisites.
-        addBracketRoadmapPhaseNumbers(extractCurrentMilestone(rawContent, cwd), declared);
+        addBracketRoadmapPhaseNumbers(extractCurrentMilestone(rawContent, ctx), declared);
         const dependsOn = dependsOnLine(newPhaseId, [...declared],
           (phase) => renderPhaseId(bracketPhaseId(bracketContext, phase)));
         phaseEntry =
@@ -2810,7 +2807,7 @@ function cmdPhaseInsert(
     );
     const targetPattern = buildPhaseHeadingRegex(afterPhaseEscaped, insertConvention);
     const bracketSectionRanges = bracketContext
-      ? currentMilestoneRawRanges(rawContent, cwd, 'bracket')
+      ? currentMilestoneRawRanges(rawContent, ctx, 'bracket')
       : null;
     const [targetPhase, targetSubphase] = normalizedAfter.split('.');
     const bracketTargetId = bracketContext
@@ -5000,7 +4997,6 @@ function planBracketRoadmapRemoval(
   mapping: BracketRenumberMapping[],
   ctx: ProjectContext,
 ): BracketRoadmapRemovalPlan {
-  const cwd = ctx.projectRoot;
   // #4304: scope the section deletion to the active
   // milestone's own ranges (the SAME primary+details discovery the
   // checklist-row deletion below already uses), computed from the
@@ -5009,7 +5005,7 @@ function planBracketRoadmapRemoval(
   // and the active one sharing the same bracket code (milestoneToken
   // folds e.g. v2.0 and v2.1 to one [CK.02]) let the shipped section's
   // own detail heading be deleted while the active one survives.
-  const preDeleteRanges = currentMilestoneRawRanges(originalContent, cwd, 'bracket');
+  const preDeleteRanges = currentMilestoneRawRanges(originalContent, ctx, 'bracket');
   // #4304: historical protection applies while SELECTING the section, not
   // only during the later per-line rewrite. A closed details archive can
   // sit inside the raw active-milestone range and carry the same folded
@@ -5070,7 +5066,7 @@ function planBracketRoadmapRemoval(
   }
   let content = deleteSection(originalContent, isTargetHeading, { endOffset: deletionEndOffset });
   let roadmapLinesRewritten = content === originalContent ? 0 : 1;
-  const ranges = currentMilestoneRawRanges(content, cwd, 'bracket');
+  const ranges = currentMilestoneRawRanges(content, ctx, 'bracket');
   // #4304: progress/table-row deletion is
   // scoped to the active milestone's OWN table content
   // (bracketMilestoneOwnTableEnd, narrower than `ranges` itself, see its
@@ -5519,7 +5515,7 @@ function cmdPhaseRemove(
   // scan finds). Both consumers below apply this exact mapping so they
   // cannot independently diverge on a decimal sub-phase identity.
   const preRemovalRanges = roadmapContentBeforeRemoval
-    ? currentMilestoneRawRanges(roadmapContentBeforeRemoval, cwd, 'bracket')
+    ? currentMilestoneRawRanges(roadmapContentBeforeRemoval, ctx, 'bracket')
     : null;
 
   // #4304: refuse before any mutation when the target's own
@@ -6743,17 +6739,16 @@ function formatRequirementsLineWarning(
  * do not pin one value, so this does not invent a vocabulary.
  */
 function auditArtifactWarnings(ctx: ProjectContext, phaseFullDir: string): string[] {
-  const cwd = ctx.projectRoot;
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: loop-resolver pulls in the capability registry
   const loopResolver = require('./loop-resolver.cjs') as {
     resolveActiveHooksForPoint: (
-      cwd: string,
+      ctx: ProjectContext,
       point: string,
     ) => { activeHooks: Array<{ capId: string; kind: string; onError?: string; produces?: string[]; ref?: { skill?: string } }> };
   };
   const out: string[] = [];
   const files = fs.readdirSync(phaseFullDir);
-  for (const hook of loopResolver.resolveActiveHooksForPoint(cwd, 'verify:post').activeHooks) {
+  for (const hook of loopResolver.resolveActiveHooksForPoint(ctx, 'verify:post').activeHooks) {
     if (hook.kind !== 'step' || hook.onError !== 'halt') continue;
     for (const artifact of hook.produces ?? []) {
       if (!/^[A-Z][A-Z0-9-]*\.md$/.test(artifact)) continue;
@@ -7006,7 +7001,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     const summaryNames = (phaseInfo['summaries'] as string[] | undefined) || [];
     for (const summaryName of summaryNames) {
       const v = verifyMod.verifySummaryCore(
-        cwd,
+        ctx,
         `${phaseDirRel}/${summaryName}`,
         Infinity,
         { checkCommits: false },
@@ -7171,7 +7166,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
 
         // #5165: pre-mutation read of the same checklist line, checked this time.
         const checkedBoxPattern = phaseEntrySplitRegExp(entryTailSrc, '', { state: 'checked' });
-        const originalMilestoneScope = extractCurrentMilestone(originalRoadmapContent, cwd);
+        const originalMilestoneScope = extractCurrentMilestone(originalRoadmapContent, ctx);
         phaseWasAlreadyComplete = originalMilestoneScope
           .split('\n')
           .some((line) => checkedBoxPattern.test(line));
@@ -7387,7 +7382,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           return s;
         };
 
-        roadmapContent = editCurrentMilestone(roadmapContent, cwd, mutateMilestonePhase);
+        roadmapContent = editCurrentMilestone(roadmapContent, ctx, mutateMilestonePhase);
 
         writes.push({
           filePath: roadmapPath,
@@ -7404,7 +7399,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         const reqPath = path.join(planningDir(cwd), 'REQUIREMENTS.md');
         if (fs.existsSync(reqPath)) {
           const phaseEsc = phaseMarkdownRegexSource(phaseNum, directoryContext);
-          const currentMilestoneRoadmap = extractCurrentMilestone(roadmapContent, cwd);
+          const currentMilestoneRoadmap = extractCurrentMilestone(roadmapContent, ctx);
           // #5007 (Phase 6 / ADR-4910 §8): this site captures the entire
           // section BODY through to the next heading (via its own
           // `[\s\S]*?` lookahead-to-next-heading structure) — neither shared
@@ -7805,7 +7800,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       const roadmapCompleteNums: string[] = [];
       if (roadmapContent !== null) {
         try {
-          const milestoneForComplete = extractCurrentMilestone(roadmapContent, cwd);
+          const milestoneForComplete = extractCurrentMilestone(roadmapContent, ctx);
           const completePattern = phaseEntryRegExp(
             `Phase\\s+(${phaseScanTokenSource(directoryContext, phaseConvention)})`,
             'gi',
@@ -7870,7 +7865,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
 
       if (roadmapContent !== null) {
         try {
-          const roadmapForPhases = extractCurrentMilestone(roadmapContent, cwd);
+          const roadmapForPhases = extractCurrentMilestone(roadmapContent, ctx);
           // #1591: match BOTH heading-style phases (`### Phase N:`) AND
           // checkbox-list items, INCLUDING the canonical bold form the roadmap
           // template emits (`- [ ] **Phase N: Name**`). When the active
@@ -7995,7 +7990,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       // already false, so the last-phase signal has no reachable regression.
       if (roadmapContent !== null) {
         try {
-          const milestoneScope = extractCurrentMilestone(roadmapContent, cwd);
+          const milestoneScope = extractCurrentMilestone(roadmapContent, ctx);
           // #4078: the separator class here mirrors stage 2's widened checkbox
           // branch (and #2199's BULLET_PHASE_LINE_PATTERN): em/en-dash/hyphen/colon.
           // Without it, this lowest-outstanding override was blind to dash-grammar
@@ -8114,7 +8109,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             // as its frontmatter twin below (postCompletionRoadmapScope), not the
             // whole file, so the two writers cannot disagree on which
             // `## Progress` table they count.
-            roadmapProvider: () => (roadmapContent !== null ? extractCurrentMilestone(roadmapContent, cwd) : null),
+            roadmapProvider: () => (roadmapContent !== null ? extractCurrentMilestone(roadmapContent, ctx) : null),
             sourcePath: statePath,
           },
         );
@@ -8159,7 +8154,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // completePhaseCore's own percent formula (state-transition.cts),
         // reused so the frontmatter and the body `Progress:` line agree.
         const postCompletionRoadmapScope = roadmapContent !== null
-          ? extractCurrentMilestone(roadmapContent, cwd)
+          ? extractCurrentMilestone(roadmapContent, ctx)
           : null;
         const postCompletionRoadmapProgress = postCompletionRoadmapScope !== null
           ? deriveProgressFromRoadmapForIntent(postCompletionRoadmapScope, storedMilestone)

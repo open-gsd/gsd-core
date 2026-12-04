@@ -73,7 +73,7 @@ import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
 import { findProgressSection } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -1637,7 +1637,9 @@ function readStateMilestoneScalar(stateRaw: string): string | null {
  *   expose it (its 20 callers are not the scope-axis consumers; V005's
  *   router site and `getMilestonePhaseFilter` resolve and thread it).
  */
-function extractCurrentMilestoneScoped(content: string, cwd?: string, ws?: string | null, phaseIdConvention?: string | null): { value: string; scope: Scope; unresolvedMilestone?: string; shippedMilestone?: string } {
+function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws?: string | null, phaseIdConvention?: string | null): { value: string; scope: Scope; unresolvedMilestone?: string; shippedMilestone?: string } {
+  if (ctx !== undefined) requireProjectContext(ctx, 'extractCurrentMilestoneScoped');
+  const cwd = ctx?.projectRoot;
   if (!cwd) {
     // Row 1: a deliberate unscoped read (no cwd supplied) is a real answer —
     // the caller asked for no scoping, so whole-document is COMPLETE.
@@ -2033,8 +2035,9 @@ function extractCurrentMilestoneScoped(content: string, cwd?: string, ws?: strin
  * stays `string`. `extractCurrentMilestoneScoped` is the real owner; callers
  * that need to branch on scope opt in to it directly.
  */
-function extractCurrentMilestone(content: string, cwd?: string, ws?: string | null): string {
-  return extractCurrentMilestoneScoped(content, cwd, ws).value;
+function extractCurrentMilestone(content: string, ctx?: ProjectContext, ws?: string | null): string {
+  if (ctx !== undefined) requireProjectContext(ctx, 'extractCurrentMilestone');
+  return extractCurrentMilestoneScoped(content, ctx, ws).value;
 }
 
 /**
@@ -2238,11 +2241,12 @@ function milestoneVersionAtOffset(content: string, offset: number): string | nul
  * archive ends (the caller declines); `activeRange` is the active milestone's
  * range in `visible` coordinates.
  */
-function maskArchivedDetails(content: string, cwd: string): { visible: string; restore: (edited: string) => string | null; hiddenInActive: string; ambiguous: boolean; activeRange: { start: number; end: number } | null } {
+function maskArchivedDetails(content: string, ctx: ProjectContext): { visible: string; restore: (edited: string) => string | null; hiddenInActive: string; ambiguous: boolean; activeRange: { start: number; end: number } | null } {
+  requireProjectContext(ctx, 'maskArchivedDetails');
   if (!/<details\b/i.test(content) && !MILESTONE_CLOSED_MARKER_PATTERN.test(content)) {
     return { visible: content, restore: (edited) => edited, hiddenInActive: '', ambiguous: false, activeRange: null };
   }
-  const resolved = currentMilestoneRawRanges(content, cwd);
+  const resolved = currentMilestoneRawRanges(content, ctx);
   // A stale STATE can name a milestone whose own heading is closed (all headings closed): nothing is active, so everything shipped stays masked.
   const ranges = resolved && !isClosedMilestoneHeading(content.slice(resolved.primary.start).split('\n', 1)[0]) ? resolved : null;
   const active = ranges ? [ranges.primary, ...(ranges.details ? [ranges.details] : [])] : [];
@@ -2450,7 +2454,6 @@ function findRoadmapBulletPhaseInContent(content: string, phaseNum: unknown, pha
 
 function getRoadmapPhaseInternal(ctx: ProjectContext, phaseNum: unknown): RoadmapPhaseResult | null {
   requireProjectContext(ctx, 'getRoadmapPhaseInternal');
-  const cwd = ctx.projectRoot;
   if (!phaseNum) return null;
   const normalizedPhase = stripProjectCodePrefix(phaseNum);
   // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
@@ -2469,7 +2472,7 @@ function getRoadmapPhaseInternal(ctx: ProjectContext, phaseNum: unknown): Roadma
     if (!fs.existsSync(roadmapPath)) return null;
     const roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw === null) throw new Error('missing');
-    const content = extractCurrentMilestone(roadmapRaw, cwd);
+    const content = extractCurrentMilestone(roadmapRaw, ctx);
     const fullContent = stripShippedMilestones(roadmapRaw);
 
     for (const source of roadmapPhaseLookupSources(phaseNum)) {
@@ -2882,7 +2885,6 @@ type MilestonePhaseFilter = ((dirName: string) => boolean) & {
  */
 function getMilestonePhaseFilter(ctx: ProjectContext, versionOverride?: string | null, phaseIdConvention?: string | null, ws?: string | null, context?: ReturnType<typeof phaseIdModule.phaseDirectoryContext>): MilestonePhaseFilter {
   requireProjectContext(ctx, 'getMilestonePhaseFilter');
-  const cwd = ctx.projectRoot;
   const milestonePhaseNums = new Set<string>();
   // #612: the milestone-QUALIFIED form (`{CODE}.{MM}-{PP}`) of each in-scope
   // bracket heading, kept in its OWN set — deliberately not in
@@ -2909,7 +2911,7 @@ function getMilestonePhaseFilter(ctx: ProjectContext, versionOverride?: string |
     const roadmapPath = path.join(planningDir(ctx, ws), 'ROADMAP.md');
     const roadmapContent = platformReadSync(roadmapPath);
     if (roadmapContent === null) throw new Error('missing');
-    const scopedResult = extractCurrentMilestoneScoped(roadmapContent, cwd, ws, phaseIdConvention);
+    const scopedResult = extractCurrentMilestoneScoped(roadmapContent, ctx, ws, phaseIdConvention);
     let roadmap = scopedResult.value;
     // Default: the filter's window IS extractCurrentMilestoneScoped's own
     // window (reused verbatim, not re-derived — ADR-3180 Decision 4c).
@@ -3160,9 +3162,11 @@ function getMilestonePhaseFilter(ctx: ProjectContext, versionOverride?: string |
  */
 function currentMilestoneRawRanges(
   content: string,
-  cwd?: string,
+  ctx?: ProjectContext,
   phaseIdConvention?: string | null,
 ): { primary: { start: number; end: number }; details: { start: number; end: number } | null } | null {
+  if (ctx !== undefined) requireProjectContext(ctx, 'currentMilestoneRawRanges');
+  const cwd = ctx?.projectRoot;
   if (!cwd) return null;
 
   let version: string | null = null;
@@ -3279,9 +3283,10 @@ const ACTIVE_SCOPE_PHASE_ENTRY_SRC = `(?:^#{2,4}[ \\t]+Phase\\b|${phaseEntryPref
  * An archive whose `</details>` is missing cannot be told from a wrapper, so
  * `start` stays 0 for it (documented fail-open).
  */
-function activeScope(content: string, cwd?: string): { start: number; end: number } {
+function activeScope(content: string, ctx?: ProjectContext): { start: number; end: number } {
+  if (ctx !== undefined) requireProjectContext(ctx, 'activeScope');
   const tags = bareDetailsTags(content);
-  const headingAt = currentMilestoneRawRanges(content, cwd)?.primary.start;
+  const headingAt = currentMilestoneRawRanges(content, ctx)?.primary.start;
   const open = headingAt !== undefined && !isClosedMilestoneHeading(content.slice(headingAt).split('\n', 1)[0]);
   let anchor: number;
   if (open) {
@@ -3306,13 +3311,14 @@ function activeScope(content: string, cwd?: string): { start: number; end: numbe
   return { start, end: below ? below.at : content.length };
 }
 
-function activeScopeStart(content: string, cwd?: string): number {
-  return activeScope(content, cwd).start;
+function activeScopeStart(content: string, ctx?: ProjectContext): number {
+  if (ctx !== undefined) requireProjectContext(ctx, 'activeScopeStart');
+  return activeScope(content, ctx).start;
 }
 
 /** [start,end) windows of the current milestone, document order; the whole ROADMAP when none resolves. */
-function currentMilestoneWindows(content: string, cwd: string | undefined): Array<{ start: number; end: number }> {
-  const ranges = currentMilestoneRawRanges(content, cwd);
+function currentMilestoneWindows(content: string, ctx: ProjectContext | undefined): Array<{ start: number; end: number }> {
+  const ranges = currentMilestoneRawRanges(content, ctx);
   if (!ranges) return [{ start: 0, end: content.length }];
   // `details` always starts at or after `primary.end` (see `currentMilestoneRawRanges`),
   // so this is document order: a "first window wins" caller means the primary one.
@@ -3323,8 +3329,9 @@ function currentMilestoneWindows(content: string, cwd: string | undefined): Arra
  * Read-only counterpart of `editCurrentMilestone`: the text of each window,
  * with closed-milestone `<details>` blocks hidden exactly as the writers see it.
  */
-function readCurrentMilestone(content: string, cwd: string | undefined): string[] {
-  return currentMilestoneWindows(content, cwd).map((w) => maskShippedBlocks(content.slice(w.start, w.end)).masked);
+function readCurrentMilestone(content: string, ctx: ProjectContext | undefined): string[] {
+  if (ctx !== undefined) requireProjectContext(ctx, 'readCurrentMilestone');
+  return currentMilestoneWindows(content, ctx).map((w) => maskShippedBlocks(content.slice(w.start, w.end)).masked);
 }
 
 /**
@@ -3336,8 +3343,9 @@ function readCurrentMilestone(content: string, cwd: string | undefined): string[
  * scoping for per-phase writers (`phase complete`, `roadmap
  * update-plan-progress` #5483), so neither cuts at the last `</details>`.
  */
-function editCurrentMilestone(content: string, cwd: string | undefined, edit: (text: string) => string): string {
-  const windows = currentMilestoneWindows(content, cwd);
+function editCurrentMilestone(content: string, ctx: ProjectContext | undefined, edit: (text: string) => string): string {
+  if (ctx !== undefined) requireProjectContext(ctx, 'editCurrentMilestone');
+  const windows = currentMilestoneWindows(content, ctx);
   const edited = windows.map((w) => editOutsideShippedBlocks(content.slice(w.start, w.end), edit));
   // Splice last-first so an earlier window's offsets are not shifted by a
   // length-changing mutation in a later window.
