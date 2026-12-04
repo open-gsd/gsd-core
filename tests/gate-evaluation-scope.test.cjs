@@ -27,7 +27,7 @@ const {
   qualifiedPlanSubjectPattern,
   isSafeRefArgument,
   isFullSha,
-  subjectsOccurOnHead,
+  subjectsOccurOnHead: subjectsOccurEvidence,
   parseGitVersion,
   remergeDiffSupported,
   sinceAsFilterSupported,
@@ -1702,6 +1702,13 @@ const isHeadListing = (args) => args.includes('HEAD');
 /** Wrap a runner: `onCall(args, run, opts)` answers each call (`run()` is the wrapped runner's answer). */
 function intercept(runner, onCall) {
   return (args, opts) => onCall(args, () => runner(args, opts), opts);
+}
+
+/** The boolean of `subjectsOccurOnHead`'s `found` evidence, `null` for `unreadable` (git could not answer). */
+function subjectsOccurOnHead(...args) {
+  const evidence = subjectsOccurEvidence(...args);
+  assert.notEqual(evidence.kind, 'none');
+  return evidence.kind === 'found' ? evidence.value : null;
 }
 
 describe('subjectsOccurOnHead (#5354)', () => {

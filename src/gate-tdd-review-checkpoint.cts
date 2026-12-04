@@ -399,12 +399,12 @@ export function evaluateTddReviewCheckpoint(input: { projectDir: string; args: r
       continue;
     }
     const tip = peeledObject(projectDir, 'HEAD', 'commit', sealEvidence.green);
-    const tree = tip === null ? null : peeledObject(projectDir, tip, 'tree');
+    const tree = tip.kind === 'found' ? peeledObject(projectDir, tip.value, 'tree') : tip;
     const plan = planDigest(planPath);
-    if (tip === null || tree === null || plan === null) {
+    if (tip.kind !== 'found' || tree.kind !== 'found' || plan === null) {
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it` }]);
     }
-    evidence[row.planId] = { ...sealEvidence, tip, tree, plan };
+    evidence[row.planId] = { ...sealEvidence, tip: tip.value, tree: tree.value, plan };
   }
 
   const violations = rows.filter((r) => r.status === 'FAIL' && !r.deviationAccepted).length;
