@@ -51,6 +51,7 @@ const FENCE_RUN_TIMEOUT_MS = 30000;
 const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const CAP_ID = 'ui';
@@ -157,7 +158,7 @@ describe('config layer round-trips the key', () => {
   test('absentKeyResolvesToFalse', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
-    assert.equal(loadConfig(tmpDir).workflow?.ui_interaction_capture, false);
+    assert.equal(loadConfig(stubProjectContext(tmpDir)).workflow?.ui_interaction_capture, false);
   });
 
   for (const [label, value] of [['stringTrue', '"true"'], ['numberOne', '1'], ['nullValue', 'null']]) {
@@ -166,7 +167,7 @@ describe('config layer round-trips the key', () => {
       t.after(() => cleanup(tmpDir));
       fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'),
         `{"workflow":{"ui_interaction_capture":${value}}}`);
-      assert.equal(loadConfig(tmpDir).workflow?.ui_interaction_capture, false,
+      assert.equal(loadConfig(stubProjectContext(tmpDir)).workflow?.ui_interaction_capture, false,
         `${label} must fall to the slice default, not survive as truthy`);
     });
   }
