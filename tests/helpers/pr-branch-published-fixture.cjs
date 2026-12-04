@@ -145,6 +145,11 @@ const printedCmd = (stderr, label, until) => {
   return until ? cmd.slice(0, cmd.indexOf(until)) : cmd;
 };
 
+// Each shim line is `run-with-timeout <bound> -- <argv>`; `boundsOf` lists the bounds of the calls whose argv starts with `head`.
+const boundsOf = (dir, ...head) => splitLines(fs.readFileSync(path.join(dir, '.git', 'rwt.log'), 'utf-8')).filter(Boolean).map((l) => {
+  const [, bound, , ...argv] = l.split(' ');
+  return { bound: Number(bound), argv };
+}).filter((c) => head.every((w, i) => c.argv[i] === w)).map((c) => c.bound);
 const markerOf = (dir) => refOf(dir, MARKER);
 const pendingOf = (dir) => refOf(dir, PENDING);
 const builtOf = (dir) => refOf(dir, BUILT);
@@ -270,6 +275,7 @@ module.exports = {
   squashMerge,
   onlyRound2,
   ghPrelude,
+  boundsOf,
   amendedMerged,
   publishedWhileMainMoves,
   noRefs,

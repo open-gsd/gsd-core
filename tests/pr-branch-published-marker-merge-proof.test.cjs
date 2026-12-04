@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/isolated-env.cjs');
-const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, squashMerge, onlyRound2, ghPrelude, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, squashMerge, onlyRound2, ghPrelude, boundsOf, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): merge-proof', () => {
   const repo = useRepos();
@@ -166,7 +166,7 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
     const r = publish(dir, 'main', { prelude: ghPrelude(repo, prTip) });
     onlyRound2(r, dir);
     assert.equal(markerOf(dir), tip1);
-    assert.match(fs.readFileSync(path.join(dir, '.git', 'rwt.log'), 'utf-8'), /^run-with-timeout 10 -- gh pr list/m, 'gh ran bounded');
+    assert.deepEqual(boundsOf(dir, 'gh', 'pr', 'list'), [10], 'gh ran bounded');
   });
 
   test('renamed file, squash merge on main keeps old.txt: the merge is not proven, so nothing is published (--no-renames)', () => {
@@ -242,7 +242,7 @@ describe('#5469 pr-branch published marker (real git): merge-proof', () => {
     assert.equal(refOf(dir, 'refs/gsd/pr-built/strict/origin/main/feature'), '');
   });
 
-  test('the -pr branch built from a remote-tracking target has no upstream (#2498)', () => {
+  test('the -pr branch built from a remote-tracking target has no upstream (#2498) (control)', () => {
     const dir = repo();
     git(dir, 'remote', 'add', 'origin', path.join(dir, 'no-such-remote'));
     git(dir, 'update-ref', 'refs/remotes/origin/main', 'main');

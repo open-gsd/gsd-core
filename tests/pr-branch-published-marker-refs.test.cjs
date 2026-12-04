@@ -54,7 +54,7 @@ describe('#5469 pr-branch published marker (real git): refs', () => {
     assert.equal(pendingOf(dir), git(dir, 'rev-parse', 'feature'));
   });
 
-  test('a first publish prints no git error (the ref lookups are quiet)', () => {
+  test('a first publish prints no git error (the ref lookups are quiet) (control)', () => {
     const dir = repo();
     commitRound(dir, 1);
     const r = publish(dir);

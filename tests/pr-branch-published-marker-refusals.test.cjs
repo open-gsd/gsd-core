@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { createTempDir } = require('./helpers.cjs');
-const { git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, refsOf, onlyRound2, amendedMerged, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, refsOf, onlyRound2, amendedMerged, boundsOf, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): refusals', () => {
   const repo = useRepos();
@@ -107,7 +107,7 @@ describe('#5469 pr-branch published marker (real git): refusals', () => {
     commitRound(dir, 2);
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(fs.readFileSync(path.join(dir, '.git', 'rwt.log'), 'utf-8'), /^run-with-timeout 10 -- git merge-base --is-ancestor/m, 'git ran bounded');
+    assert.ok(boundsOf(dir, 'git', 'merge-base', '--is-ancestor').includes(10), 'git ran bounded');
   });
 
   test('the printed discard command and a drop verdict forget the same refs', () => {

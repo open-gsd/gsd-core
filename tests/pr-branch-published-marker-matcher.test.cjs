@@ -8,10 +8,9 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, rebaseMergePr, changed, replayed, ghPrelude, publishedWhileMainMoves, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
+const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, rebaseMergePr, changed, replayed, ghPrelude, boundsOf, publishedWhileMainMoves, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
 describe('#5469 pr-branch published marker (real git): matcher', () => {
   const repo = useRepos();
@@ -23,12 +22,11 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     const r = publish(dir, 'main', { prelude });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
-    const rwt = fs.readFileSync(path.join(dir, '.git', 'rwt.log'), 'utf-8');
-    assert.match(rwt, /^run-with-timeout 60 -- git -c color.ui=never -c diff.relative=false log -p /m, 'the patch walk ran bounded (60 s), with its output config pinned');
+    assert.deepEqual(boundsOf(dir, 'git', '-c', 'color.ui=never', '-c', 'diff.relative=false', 'log', '-p'), [60], 'the patch walk ran bounded (60 s), with its output config pinned');
     // Every walk and the checkout take the 60 s bound, not the 10 s default.
     for (const call of ['git patch-id --stable', 'git rev-list --no-merges --left-only', 'git rev-list --no-merges --topo-order --right-only',
       'git log --oneline', 'git rev-list --reverse', 'git checkout -q --no-track -B', 'git diff -z --name-only', 'git rev-list --count']) {
-      assert.ok(splitLines(rwt).some((l) => l.startsWith(`run-with-timeout 60 -- ${call}`)), `${call} ran with TO=60:\n${rwt}`);
+      assert.ok(boundsOf(dir, ...call.split(' ')).includes(60), `${call} ran with TO=60`);
     }
   });
 
