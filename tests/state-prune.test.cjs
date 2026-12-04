@@ -2481,6 +2481,30 @@ describe('#6389: state prune --keep-recent-quick', () => {
       });
     }
 
+    // A run that only adds rows to a section the block has writes no tail, so a `## ` heading right after the last row
+    // gets no blank line put before it: every byte but the heading and the added rows is kept.
+    test('a trailing `##` heading right after the last row: rows added to an existing section only, nothing else moves', () => {
+      const oldHeading = '## Pruned 2026-01-01 (quick: kept recent 20)';
+      const notes = '## Notes\n\nhand-written note\n';
+      const text = `# STATE Archive\n\n${oldHeading}\n\n### ${QUICK}\n\n${HEADER}\n${DELIM}\n${row(1)}\n${notes}`;
+      const plan = stateLib.planStateArchiveExtend(text, added([row(2)]), meta);
+      assert.strictEqual(plan.tail, '');
+      assert.strictEqual(stateLib.renderStateArchiveExtend(plan),
+        `# STATE Archive\n\n${NEW_HEADING}\n\n### ${QUICK}\n\n${HEADER}\n${DELIM}\n${row(1)}\n${row(2)}\n${notes}`);
+    });
+
+    // An archive with no final newline puts the last section's insertion and the tail at the same offset; the rows
+    // continue the section first, then the new section follows after a blank line.
+    test('an unterminated archive: rows added to the last section and a new section, in that order', () => {
+      const text = `# STATE Archive\n\n## Pruned 2026-01-01 (phases none, kept recent 3; quick: kept recent 20)\n\n### ${QUICK}\n\n${HEADER}\n${DELIM}\n${row(1)}`;
+      const plan = stateLib.planStateArchiveExtend(text,
+        [{ section: QUICK, count: 1, lines: [row(2)] }, { section: 'Decisions', count: 1, lines: [D1] }],
+        { date: DAY, cutoff: 1, keepRecent: 3, keepRecentQuick: 20 });
+      assert.strictEqual(plan.insertions[0].offset, plan.tailOffset, 'both edits are at the end of the archive');
+      assert.strictEqual(stateLib.renderStateArchiveExtend(plan),
+        `# STATE Archive\n\n## Pruned 2026-01-01 (phases 1-1, kept recent 3; quick: kept recent 20)\n\n### ${QUICK}\n\n${HEADER}\n${DELIM}\n${row(1)}\n${row(2)}\n\n### Decisions\n\n${D1}\n\n`);
+    });
+
     // #6389 review: extending a block written by an append with more rows and sections renders exactly what one append
     // of the union would have written: each section's added lines continue it, new sections follow in their order, and
     // a hand-added `## ` section after the block stays after it, byte-identical.

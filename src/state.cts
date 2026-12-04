@@ -7828,11 +7828,11 @@ function renderStateArchiveAppend(plan: StateArchiveAppendPlan): string {
  * the rows continue the same table), as `\n` + the added lines; `tail` is the rendering of sections the block does
  * not have yet, placed at the block's end after a blank line: at `tailOffset`, which is the end of the archive when
  * the block is last, or else the start of the `## ` heading that ends the block (a hand-added `## Notes`, say), so the
- * section stays inside the block `parseLastArchiveBlock` reads back. Every other byte of the archive is kept. `date` is the date the
- * new heading records: the block's own (the date it was first written on), so a retry on a later day does not restamp
- * it; the run's date only when the heading has no `## Pruned <date> (` part to read it from. The rest of the heading
- * is the run's: a phase advance between the kill and the retry widens the cutoff the block covers. The retry matcher
- * reads the cutoff, K and N, never the date.
+ * section stays inside the block `parseLastArchiveBlock` reads back. Every other byte of the archive is kept. `date`
+ * is the date the new heading records: the block's own (the date it was first written on), so a retry on a later day
+ * does not restamp it; the run's date only when the heading has no `## Pruned <date> (` part to read it from. The rest
+ * of the heading is the run's: a phase advance between the kill and the retry widens the cutoff the block covers. The
+ * retry matcher reads the cutoff, K and N, never the date.
  */
 interface StateArchiveExtendPlan {
   base: string;
@@ -7898,7 +7898,7 @@ function planStateArchiveExtend(
   if (nextHeadingIdx !== -1) {
     // Before the heading that ends the block; the rendered sections end with a blank line, so the heading keeps one.
     tailOffset = lines[nextHeadingIdx].start;
-    if (tail.length > 0 && lines[nextHeadingIdx - 1].text.replace(/\r$/, '').trim().length > 0) tail = '\n' + tail;
+    if (tail.length > 0 && lines[nextHeadingIdx - 1].text.trim().length > 0) tail = '\n' + tail;
   } else if (tail.length > 0) {
     const ending = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
     tail = ending + tail;
