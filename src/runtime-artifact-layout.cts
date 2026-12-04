@@ -963,12 +963,12 @@ function getRegistry(): RegistryLike {
  *
  * DEPRECATED ALIAS (#6973): `hostBehaviors.skipCompactAgents === true` still
  * adds `.compact.md` for one release, then the key is removed; no shipped
- * descriptor sets it. A set, so a suffix both sources name is listed once.
+ * descriptor sets it.
  */
 function agentExcludeSuffixes(entry: ArtifactKindDescriptor, runtime: string, registry: RegistryLike): string[] | undefined {
-  const suffixes = new Set(entry.excludeSuffixes ?? []);
-  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true) suffixes.add('.compact.md');
-  return suffixes.size > 0 ? [...suffixes] : undefined;
+  const suffixes = [...(entry.excludeSuffixes ?? [])];
+  if (hostBehaviorsFor(runtime, registry).skipCompactAgents === true) suffixes.push('.compact.md');
+  return suffixes.length > 0 ? suffixes : undefined;
 }
 
 /**
@@ -1440,4 +1440,4 @@ function resolveAdvertisedNewProject(runtime: string, scope: InstallScope): Adve
 }
 
 // getInstallExports removed in ADR-1508 / #1511 Phase 2 (last upward .cts→install.js dep).
-export = { resolveRuntimeArtifactLayout, resolveRuntimeArtifactLayoutFromRegistry, findInstallSourceRoot, resolveTriggerSurface, resolveAdvertisedNewProject, isNamespacedByDir, composeCommandFilename, _agentExcludeSuffixes: agentExcludeSuffixes };
+export = { resolveRuntimeArtifactLayout, resolveRuntimeArtifactLayoutFromRegistry, findInstallSourceRoot, resolveTriggerSurface, resolveAdvertisedNewProject, isNamespacedByDir, composeCommandFilename };
