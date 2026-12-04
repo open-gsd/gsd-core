@@ -96,6 +96,8 @@ describe('milestone complete reports each ship:pre gate warning as a gate_warnin
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
 const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
+// Fixture DATA for G19c: a predicate timeout that a `sleep 5` gate outlives, so the real shell times out.
+const SHORT_PREDICATE_TIMEOUT_FIXTURE_SECONDS = 0.2;
 const EXIT3 = { kind: 'command-exit-zero', exitCode: 3, signal: null };
 
 const SHELL_ROOT_NAME = 'r$(touch pwned)';
@@ -171,7 +173,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   });
 
   for (const [title, cap] of [['passing', { command: 'exit 0' }], ['non-blocking failing', { command: 'exit 1', blocking: false }]]) {
-    test(`G2 ${title} gate archives`, () => {
+    test(`G2 ${title} gate archives (control: the base archives too)`, () => {
       writeGateCap(home, cap);
       assert.equal(complete().success, true);
       assert.equal(archived(), true);
@@ -397,7 +399,15 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     ]);
   });
 
-  test('G19b a gate that outlives its predicate timeout blocks with timedOut details', () => {
+  test('G19c a gate that outlives its predicate timeout refuses the close even under onError skip', () => {
+    // A real shell: `sleep` outlives the short predicate timeout, so the gate times out in the close path.
+    writeGateCap(home, { onError: 'skip', predicate: { kind: 'command-exit-zero', command: 'sleep 5', timeout: SHORT_PREDICATE_TIMEOUT_FIXTURE_SECONDS } });
+    const err = refusal(complete());
+    assert.deepEqual(err.blocked.map((b) => [b.cap_id, b.reason, b.details.timedOut]), [['open-work', 'predicate_blocked', true], ['open-work', 'predicate_blocked', true]]);
+    assert.equal(archived(), false);
+  });
+
+  test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks (in-process, injected seam)', () => {
     // In-process fault injection through the `deps` parameter (CONTRIBUTING.md): the stub is the bounded shell seam.
     const timedOut = { exitCode: null, stdout: '', stderr: '', signal: 'SIGTERM', timedOut: true };
     const seen = [];
