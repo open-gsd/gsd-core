@@ -5336,7 +5336,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
           return after.error === undefined && after.total_plans === count && (after.previous_plan ?? after.current_plan) === (newPhase ? 0 : recorded);
         },
       ),
-      { seed: 5320, numRuns: 400 },
+      { numRuns: 400 },
     );
   });
 
@@ -5368,7 +5368,7 @@ describe('#5320 planned-phase and advance-plan read the same plan position', () 
           && planLine(run(expected).content) === '2 of 6'
           && planLine(run(expected + 1).content) === '0 of 6 in current phase';
       }),
-      { seed: 5320, numRuns: 300 },
+      { numRuns: 300 },
     );
   });
 
