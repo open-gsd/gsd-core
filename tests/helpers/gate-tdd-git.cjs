@@ -9,6 +9,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { gitOrThrow } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
+const { SEAL_FILE } = require('../../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
+
+const PHASE = '.planning/phases/01-x';
+const SEAL = path.join(PHASE, SEAL_FILE);
+const sha = (c) => c.repeat(40);
+const sealOf = (red, green) => JSON.stringify({ plans: { '01-01': { red, green } } });
 
 function git(dir, ...args) {
   return gitOrThrow(
@@ -22,4 +28,4 @@ function w(dir, rel, content) {
   fs.writeFileSync(path.join(dir, rel), content);
 }
 
-module.exports = { git, w };
+module.exports = { git, w, PHASE, SEAL, sha, sealOf };
