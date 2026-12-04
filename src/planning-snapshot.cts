@@ -1159,7 +1159,6 @@ function buildCurrentMilestoneRoadmapPhaseIdsField(
   convention: string | null,
   directoryContext: PhaseDirectoryContext,
 ): { value: string[]; scope: Scope } {
-  const cwd = ctx.projectRoot;
   if (!fs.existsSync(roadmapPath)) return { value: [], scope: SCOPE.UNREADABLE };
   let content: string;
   try {
@@ -1167,7 +1166,7 @@ function buildCurrentMilestoneRoadmapPhaseIdsField(
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE };
   }
-  const scoped = extractCurrentMilestone(content, cwd);
+  const scoped = extractCurrentMilestone(content, ctx);
   // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag (literal
   // mirror of OPTIONAL_PHASE_TAG_SOURCE) — verbatim from `verify.cts:2366`.
   //
