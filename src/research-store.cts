@@ -16,6 +16,7 @@ import { platformWriteSync } from './shell-command-projection.cjs';
 // `fs.mkdirSync` creates the store dir, so the candidate legitimately does
 // not exist yet at check time.
 import { tryWithinRootLexical } from './security.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -118,7 +119,9 @@ function tierForSource(source: string): 'user' | 'project' {
   return CURATED_SOURCES.has(source) ? 'user' : 'project';
 }
 
-function resolveStorePath(cwd: string, source: string, { homeDir = os.homedir() }: { homeDir?: string } = {}): string {
+function resolveStorePath(ctx: ProjectContext, source: string, { homeDir = os.homedir() }: { homeDir?: string } = {}): string {
+  requireProjectContext(ctx, 'resolveStorePath');
+  const cwd = ctx.projectRoot;
   if (tierForSource(source) === 'user') {
     return path.join(homeDir, '.gsd', 'research-cache');
   }
@@ -143,11 +146,12 @@ function isValidResearchKey(key: unknown): boolean {
 // ---------------------------------------------------------------------------
 
 function putResearch(
-  cwd: string,
+  ctx: ProjectContext,
   key: string,
   payload: PutPayload,
   { clock = Date, homeDir = os.homedir() }: PutOptions = {}
 ): ResearchEntry {
+  requireProjectContext(ctx, 'putResearch');
   // Defense-in-depth: reject any key that is not a 64-char sha256 hex string.
   if (!isValidResearchKey(key)) {
     throw new Error('invalid research key');
@@ -162,7 +166,7 @@ function putResearch(
   }
   const fetched_at = new Date(clock.now()).toISOString();
   const entry: ResearchEntry = { content, source, provider, confidence, fetched_at, ttl, kind };
-  const dir = resolveStorePath(cwd, source, { homeDir });
+  const dir = resolveStorePath(ctx, source, { homeDir });
 
   const containedFile = tryWithinRootLexical(`${key}.json`, dir);
   if (containedFile === null || containedFile === path.resolve(dir)) {
@@ -178,7 +182,9 @@ function putResearch(
 // getResearch
 // ---------------------------------------------------------------------------
 
-function getResearch(cwd: string, key: string, { clock = Date, homeDir = os.homedir() }: GetOptions = {}): GetResult {
+function getResearch(ctx: ProjectContext, key: string, { clock = Date, homeDir = os.homedir() }: GetOptions = {}): GetResult {
+  requireProjectContext(ctx, 'getResearch');
+  const cwd = ctx.projectRoot;
   // Defense-in-depth: reject any key that is not a 64-char sha256 hex string.
   if (!isValidResearchKey(key)) {
     return { hit: false, stale: false, entry: null };

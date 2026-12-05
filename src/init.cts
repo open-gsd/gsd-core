@@ -453,7 +453,7 @@ function withProjectRoot(ctx: ProjectContext, result: Record<string, unknown>): 
   result['agent_runtime'] = agentStatus.agent_runtime;
   // #5236: `agents_installed` is null when the check could not run; the reason says why (never set when it ran).
   if (agentStatus.agents_check_reason !== undefined) result['agents_check_reason'] = agentStatus.agents_check_reason;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   if (config.response_language) {
     result['response_language'] = config.response_language;
   }
@@ -487,7 +487,7 @@ interface GitState {
 
 function getInitGitState(ctx: ProjectContext): GitState {
   const cwd = ctx.projectRoot;
-  const info = gitWorktreeInfoInternal(cwd) as unknown as Record<string, unknown>;
+  const info = gitWorktreeInfoInternal(ctx) as unknown as Record<string, unknown>;
   const worktreeRoot = info['worktreeRoot'] as string | null;
   const normalizeForCompare = (p: string): string | null => {
     if (typeof p !== 'string' || p.length === 0) return null;
@@ -821,13 +821,12 @@ function detectSubRepos(ctx: ProjectContext): string[] {
  * ROADMAP-heading parser invented from scratch.
  */
 function detectPhaseMvpMode(ctx: ProjectContext, phaseNumber: string | null): boolean {
-  const cwd = ctx.projectRoot;
   if (!phaseNumber) return false;
   try {
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     if (!fs.existsSync(roadmapPath)) return false;
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
-    const content = extractCurrentMilestone(rawContent, cwd);
+    const content = extractCurrentMilestone(rawContent, ctx);
     const escapedPhase = escapeRegex(phaseNumber);
     // #4906 Phase 5 (#4984): NOT migrated onto phaseHeadingPrefixSrcFor — same
     // out-of-scope reasoning as roadmapPhaseMatchesExactPrefix above (only the
@@ -870,8 +869,8 @@ function detectUiPhaseActive(ctx: ProjectContext, phaseInfo: Record<string, unkn
   const cwd = ctx.projectRoot;
   let hasActiveUiStep = false;
   try {
-    const config = loadConfig(cwd);
-    const state = resolveCapabilityRuntimeState(cwd, undefined, config) as {
+    const config = loadConfig(ctx);
+    const state = resolveCapabilityRuntimeState(ctx, undefined, config) as {
       capabilities: Array<{ id: string; enabled?: boolean; active: boolean }>;
     };
     const registry = loadRegistry({ includeInstalled: true, cwd, gsdHome: process.env['GSD_HOME'] });
@@ -1106,7 +1105,7 @@ function cmdInitExecutePhase(
     error('phase required for init execute-phase');
   }
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when
@@ -1163,8 +1162,8 @@ function cmdInitExecutePhase(
   const threatIdDuplicates = findDuplicateThreatIds(ctx, phaseInfo?.['directory'] as string | undefined);
 
   const result: Record<string, unknown> = {
-    executor_model: resolveModelInternal(cwd, 'gsd-executor'),
-    verifier_model: resolveModelInternal(cwd, 'gsd-verifier'),
+    executor_model: resolveModelInternal(ctx, 'gsd-executor'),
+    verifier_model: resolveModelInternal(ctx, 'gsd-verifier'),
 
     tdd_mode: options['tdd'] || Boolean(config.tdd_mode) || false,
     commit_docs: flagOrFalse(config, 'commit_docs'),
@@ -1312,7 +1311,7 @@ function cmdInitPlanPhase(
     error('phase required for init plan-phase');
   }
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   // #2056/#2104: foreign-prefixed queries must not collapse to numeric phases.
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
   const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
@@ -1369,7 +1368,7 @@ function cmdInitPlanPhase(
 
   // #4683: computed once — see the threat_id_duplicates fields in the payload.
   const threatIdDuplicatesPlan = findDuplicateThreatIds(ctx, phaseDirPlan);
-  const granularity = resolveGranularityInternal(cwd, 'planning', granularityOverride || undefined);
+  const granularity = resolveGranularityInternal(ctx, 'planning', granularityOverride || undefined);
 
   // #3188: see cmdInitExecutePhase — null when absent, parity with the
   // conditional sibling fields in this same result object.
@@ -1378,9 +1377,9 @@ function cmdInitPlanPhase(
   const requirementsPath = path.join(planningDir(ctx), 'REQUIREMENTS.md');
 
   const result: Record<string, unknown> = {
-    researcher_model: resolveModelInternal(cwd, 'gsd-phase-researcher'),
-    planner_model: resolveModelInternal(cwd, 'gsd-planner'),
-    checker_model: resolveModelInternal(cwd, 'gsd-plan-checker'),
+    researcher_model: resolveModelInternal(ctx, 'gsd-phase-researcher'),
+    planner_model: resolveModelInternal(ctx, 'gsd-planner'),
+    checker_model: resolveModelInternal(ctx, 'gsd-plan-checker'),
 
     tdd_mode: options['tdd'] || Boolean(config.tdd_mode) || false,
     granularity,
@@ -1631,7 +1630,7 @@ function buildInitCompletenessFields(ctx: ProjectContext): Record<string, boolea
 function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdInitNewProject');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
 
   // #4976: probe the GSD-owned store the config loader resolves
   // (`GSD_HOME || homedir()`), so these flags agree with config-new-project's
@@ -1653,9 +1652,9 @@ function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<st
   const hasCodebaseMap = codebaseMapFiles.length === REQUIRED_CODEBASE_MAP_FILES.length;
 
   const result: Record<string, unknown> = {
-    researcher_model: resolveModelInternal(cwd, 'gsd-project-researcher'),
-    synthesizer_model: resolveModelInternal(cwd, 'gsd-research-synthesizer'),
-    roadmapper_model: resolveModelInternal(cwd, 'gsd-roadmapper'),
+    researcher_model: resolveModelInternal(ctx, 'gsd-project-researcher'),
+    synthesizer_model: resolveModelInternal(ctx, 'gsd-research-synthesizer'),
+    roadmapper_model: resolveModelInternal(ctx, 'gsd-roadmapper'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
 
@@ -1668,9 +1667,9 @@ function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<st
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     has_codebase_map: hasCodebaseMap,
-    planning_exists: pathExistsInternal(cwd, '.planning'),
+    planning_exists: pathExistsInternal(ctx, '.planning'),
 
     has_existing_code: hasCode,
     has_package_file: hasPackageFile,
@@ -1682,7 +1681,7 @@ function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<st
     // correctly (fs.existsSync, not isDirectory) but had zero callers anywhere
     // in the codebase — reused here instead of leaving the workflow to
     // maintain its own duplicate, narrower detection logic.
-    sub_repos_detected: coreUtils.detectSubRepos(cwd),
+    sub_repos_detected: coreUtils.detectSubRepos(ctx),
     needs_codebase_map: isBrownfield && !hasCodebaseMap,
 
     ...getInitGitState(ctx),
@@ -1730,7 +1729,7 @@ function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<st
 function cmdInitNewMilestone(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdInitNewMilestone');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const milestone = milestoneRecord(ctx);
   const latestCompleted = getLatestCompletedMilestone(ctx);
   const phasesDir = path.join(planningDir(ctx), 'phases');
@@ -1741,9 +1740,9 @@ function cmdInitNewMilestone(ctx: ProjectContext, raw: boolean, options: Record<
   const phaseDirCount = listMilestonePhaseDirs(phasesDir, { ctx }).value.length;
 
   const result: Record<string, unknown> = {
-    researcher_model: resolveModelInternal(cwd, 'gsd-project-researcher'),
-    synthesizer_model: resolveModelInternal(cwd, 'gsd-research-synthesizer'),
-    roadmapper_model: resolveModelInternal(cwd, 'gsd-roadmapper'),
+    researcher_model: resolveModelInternal(ctx, 'gsd-project-researcher'),
+    synthesizer_model: resolveModelInternal(ctx, 'gsd-research-synthesizer'),
+    roadmapper_model: resolveModelInternal(ctx, 'gsd-roadmapper'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
     research_enabled: flagOrFalse(config, 'research'),
@@ -1767,7 +1766,7 @@ function cmdInitNewMilestone(ctx: ProjectContext, raw: boolean, options: Record<
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     roadmap_exists: fs.existsSync(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_exists: fs.existsSync(path.join(planningDir(ctx), 'STATE.md')),
 
@@ -1844,8 +1843,7 @@ function cmdInitQuick(
   options: Record<string, unknown> = {},
 ): void {
   requireProjectContext(ctx, 'cmdInitQuick');
-  const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const now = new Date(realClock.now());
   const slug = description ? generateSlugInternal(description)?.substring(0, 40) : null;
 
@@ -1867,17 +1865,17 @@ function cmdInitQuick(
     : null;
 
   const result: Record<string, unknown> = {
-    planner_model: resolveModelInternal(cwd, 'gsd-planner'),
-    executor_model: resolveModelInternal(cwd, 'gsd-executor'),
-    checker_model: resolveModelInternal(cwd, 'gsd-plan-checker'),
-    verifier_model: resolveModelInternal(cwd, 'gsd-verifier'),
+    planner_model: resolveModelInternal(ctx, 'gsd-planner'),
+    executor_model: resolveModelInternal(ctx, 'gsd-executor'),
+    checker_model: resolveModelInternal(ctx, 'gsd-plan-checker'),
+    verifier_model: resolveModelInternal(ctx, 'gsd-verifier'),
     // #3936: Step 4.75 dispatches gsd-phase-researcher; resolve its own tier
     // (parity with cmdInitPlanPhase) so the research spawn stops pinning
     // planner_model.
-    researcher_model: resolveModelInternal(cwd, 'gsd-phase-researcher'),
+    researcher_model: resolveModelInternal(ctx, 'gsd-phase-researcher'),
     // #2072: the quick review step spawns gsd-code-reviewer; resolve its own model
     // so model_overrides / models.verification apply (was reusing executor_model).
-    reviewer_model: resolveModelInternal(cwd, 'gsd-code-reviewer'),
+    reviewer_model: resolveModelInternal(ctx, 'gsd-code-reviewer'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
     branch_name: quickBranchName,
@@ -1942,16 +1940,15 @@ function cmdInitQuickBatch(
   options: Record<string, unknown> = {},
 ): void {
   requireProjectContext(ctx, 'cmdInitQuickBatch');
-  const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
 
   const result: Record<string, unknown> = {
-    planner_model: resolveModelInternal(cwd, 'gsd-planner'),
-    executor_model: resolveModelInternal(cwd, 'gsd-executor'),
-    checker_model: resolveModelInternal(cwd, 'gsd-plan-checker'),
-    verifier_model: resolveModelInternal(cwd, 'gsd-verifier'),
-    researcher_model: resolveModelInternal(cwd, 'gsd-phase-researcher'),
-    reviewer_model: resolveModelInternal(cwd, 'gsd-code-reviewer'),
+    planner_model: resolveModelInternal(ctx, 'gsd-planner'),
+    executor_model: resolveModelInternal(ctx, 'gsd-executor'),
+    checker_model: resolveModelInternal(ctx, 'gsd-plan-checker'),
+    verifier_model: resolveModelInternal(ctx, 'gsd-verifier'),
+    researcher_model: resolveModelInternal(ctx, 'gsd-phase-researcher'),
+    reviewer_model: resolveModelInternal(ctx, 'gsd-code-reviewer'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
 
@@ -1974,12 +1971,12 @@ function cmdInitQuickBatch(
 function cmdInitIngestDocs(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitIngestDocs');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const result: Record<string, unknown> = {
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     planning_exists: fs.existsSync(planningRoot(ctx)),
     ...getInitGitState(ctx),
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase. The
@@ -2006,8 +2003,7 @@ function cmdInitOnboard(
   options: Record<string, unknown> = {},
 ): void {
   requireProjectContext(ctx, 'cmdInitOnboard');
-  const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const result = {
     ...buildOnboardProjection(ctx, {
       commitDocs: !!config.commit_docs,
@@ -2023,7 +2019,7 @@ function cmdInitOnboard(
 function cmdInitResume(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitResume');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
 
   let interruptedAgentId: string | null = null;
   const agentIdRaw = platformReadSync(
@@ -2043,7 +2039,7 @@ function cmdInitResume(ctx: ProjectContext, raw: boolean): void {
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     planning_exists: fs.existsSync(planningRoot(ctx)),
 
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
@@ -2068,7 +2064,7 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
     error('phase required for init verify-work');
   }
 
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const _slashRuntime = resolveRuntime(cwd);
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
   const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
@@ -2121,8 +2117,8 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
   const uiPhaseActive = detectUiPhaseActive(ctx, phaseInfo);
 
   const result: Record<string, unknown> = {
-    planner_model: resolveModelInternal(cwd, 'gsd-planner'),
-    checker_model: resolveModelInternal(cwd, 'gsd-plan-checker'),
+    planner_model: resolveModelInternal(ctx, 'gsd-planner'),
+    checker_model: resolveModelInternal(ctx, 'gsd-plan-checker'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
 
@@ -2201,7 +2197,7 @@ function cmdInitCodeReview(
 ): void {
   requireProjectContext(ctx, 'cmdInitCodeReview');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
   const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
   phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
@@ -2282,7 +2278,7 @@ function cmdInitReview(
 ): void {
   requireProjectContext(ctx, 'cmdInitReview');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
   const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
   phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => ({
@@ -2355,7 +2351,7 @@ function cmdInitDiscussPhaseAssumptions(
 ): void {
   requireProjectContext(ctx, 'cmdInitDiscussPhaseAssumptions');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
   const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
   phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
@@ -2424,7 +2420,7 @@ function cmdInitDiscussPhaseAssumptions(
 function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitPhaseOp');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
 
   // #2237: surface ambiguous phase-directory collisions instead of silently
@@ -2677,11 +2673,12 @@ function truncatePendingTodoText(value: string, maxLen: number): string {
  * is deterministic w.r.t. where the repo is checked out. Omitting it keeps
  * the legacy absolute-link behavior for existing direct callers.
  */
-function renderPendingTodosMarkdown(todos: Record<string, unknown>[], projectRoot?: string): string {
+function renderPendingTodosMarkdown(todos: Record<string, unknown>[], ctx?: ProjectContext): string {
+  if (ctx !== undefined) requireProjectContext(ctx, 'renderPendingTodosMarkdown');
   if (!Array.isArray(todos) || todos.length === 0) {
     return 'None yet.';
   }
-  return todos.map((todo) => renderPendingTodoBullet(todo, projectRoot)).join('\n');
+  return todos.map((todo) => renderPendingTodoBullet(todo, ctx)).join('\n');
 }
 
 function pendingTodoFieldAsString(value: unknown, fallback: string): string {
@@ -2699,7 +2696,8 @@ function pendingTodoFieldAsString(value: unknown, fallback: string): string {
  * 34038716700). Repo-relative links also resolve correctly from STATE.md at
  * the repo root and survive repo moves.
  */
-function pendingTodoLinkTarget(todo: Record<string, unknown>, projectRoot: string | undefined): string {
+function pendingTodoLinkTarget(todo: Record<string, unknown>, ctx: ProjectContext | undefined): string {
+  const projectRoot = ctx?.projectRoot;
   const raw = pendingTodoFieldAsString(todo['path'], '');
   if (typeof projectRoot !== 'string' || projectRoot.length === 0 || !path.isAbsolute(raw)) {
     return raw;
@@ -2727,7 +2725,7 @@ function pendingTodoDateOnly(value: string): string {
   return match ? match[0] : value;
 }
 
-function renderPendingTodoBullet(todo: Record<string, unknown>, projectRoot?: string): string {
+function renderPendingTodoBullet(todo: Record<string, unknown>, ctx?: ProjectContext): string {
   const date = pendingTodoDateOnly(
     sanitizePendingTodoInline(pendingTodoFieldAsString(todo['created'], 'unknown')),
   );
@@ -2739,7 +2737,7 @@ function renderPendingTodoBullet(todo: Record<string, unknown>, projectRoot?: st
     typeof todo['needs'] === 'string'
       ? sanitizePendingTodoInline(todo['needs']).replace(/\.+$/, '')
       : '';
-  const link = `[todo file](${pendingTodoLinkTarget(todo, projectRoot)})`;
+  const link = `[todo file](${pendingTodoLinkTarget(todo, ctx)})`;
 
   const assemble = (): string => {
     const needsClause = needs ? ` — Needs ${needs}.` : '';
@@ -2777,8 +2775,7 @@ function renderPendingTodoBullet(todo: Record<string, unknown>, projectRoot?: st
 
 function cmdInitTodos(ctx: ProjectContext, area: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitTodos');
-  const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
 
   // #4256: todos are root-scoped shared state (migrateToWorkstreams keeps
   // them at .planning/todos/ and every workflow writer writes that literal
@@ -2885,7 +2882,7 @@ function cmdInitTodos(ctx: ProjectContext, area: string | undefined, raw: boolea
     pending_read_ok: pendingReadOk,
     // #4384 fix: pass cwd as projectRoot so the bullet link renders
     // repo-relative — see pendingTodoLinkTarget.
-    ...(pendingReadOk ? { pending_todos_markdown: renderPendingTodosMarkdown(todos, cwd) } : {}),
+    ...(pendingReadOk ? { pending_todos_markdown: renderPendingTodosMarkdown(todos, ctx) } : {}),
   };
 
   output(withProjectRoot(ctx, result), raw);
@@ -2894,7 +2891,7 @@ function cmdInitTodos(ctx: ProjectContext, area: string | undefined, raw: boolea
 function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitMilestoneOp');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const milestone = milestoneRecord(ctx);
   // #5060: Phase Status Module — the single owner of "what state is phase P
   // in?" (ADR-5057 §1/§2). A phase counts as completed only when the ladder
@@ -2911,7 +2908,7 @@ function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
   try {
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     const roadmapRaw = fs.readFileSync(roadmapPath, 'utf-8');
-    const currentSection = extractCurrentMilestone(roadmapRaw, cwd);
+    const currentSection = extractCurrentMilestone(roadmapRaw, ctx);
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned by
     // buildPhaseHeadingScanRegex (phase-id.cts) so this scan also recognizes
     // bracket-convention headings instead of hand-rolling a literal `Phase\s+`.
@@ -3016,7 +3013,7 @@ function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     roadmap_exists: fs.existsSync(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_exists: fs.existsSync(path.join(planningDir(ctx), 'STATE.md')),
     archive_exists: fs.existsSync(path.join(planningRoot(ctx), 'archive')),
@@ -3029,7 +3026,7 @@ function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
 function cmdInitMapCodebase(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitMapCodebase');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
 
   // #3964: scoped like the payload's own codebase_dir/codebase_dir_exists
   // below (and verify.cts's codebase drift check) — has_maps/existing_maps
@@ -3045,7 +3042,7 @@ function cmdInitMapCodebase(ctx: ProjectContext, raw: boolean): void {
   }
 
   const result: Record<string, unknown> = {
-    mapper_model: resolveModelInternal(cwd, 'gsd-codebase-mapper'),
+    mapper_model: resolveModelInternal(ctx, 'gsd-codebase-mapper'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
     search_gitignored: flagOrFalse(config, 'search_gitignored'),
@@ -3064,8 +3061,8 @@ function cmdInitMapCodebase(ctx: ProjectContext, raw: boolean): void {
     existing_maps: existingMaps,
     has_maps: existingMaps.length > 0,
 
-    planning_exists: pathExistsInternal(cwd, '.planning'),
-    codebase_dir_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx), 'codebase')))),
+    planning_exists: pathExistsInternal(ctx, '.planning'),
+    codebase_dir_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx), 'codebase')))),
   };
 
   output(withProjectRoot(ctx, result), raw);
@@ -3074,7 +3071,7 @@ function cmdInitMapCodebase(ctx: ProjectContext, raw: boolean): void {
 function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdInitManager');
   const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const milestone = milestoneRecord(ctx);
   const _slashRuntime = resolveRuntime(cwd);
   const phaseIdConvention = resolvePhaseIdConvention(ctx);
@@ -3098,7 +3095,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     error(`No STATE.md found. Run ${formatGsdSlash('new-milestone', _slashRuntime) as string} first.`);
   }
   const rawContent = fs.readFileSync(paths.roadmap, 'utf-8');
-  const content = extractCurrentMilestone(rawContent, cwd);
+  const content = extractCurrentMilestone(rawContent, ctx);
   const directoryContext = phaseDirectoryOptions(ctx, config, rawContent);
 
   // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
@@ -3657,7 +3654,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     roadmap_exists: true,
     state_exists: true,
     manager_flags: managerFlags,
@@ -3827,8 +3824,7 @@ function cmdInitAutonomous(
  */
 function cmdInitDocsUpdate(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdInitDocsUpdate');
-  const cwd = ctx.projectRoot;
-  const isMonorepo = detectMonorepoWorkspaces(cwd).length > 0;
+  const isMonorepo = detectMonorepoWorkspaces(ctx).length > 0;
 
   const result: Record<string, unknown> = {};
 
@@ -3910,7 +3906,6 @@ function cmdInitUpdate(ctx: ProjectContext, raw: boolean, options: Record<string
  */
 function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdInitTransition');
-  const cwd = ctx.projectRoot;
   // #3579 root-cause fix: read-only informational field — peek, don't
   // self-heal (see cmdInitNewMilestone's identical rationale above).
   const resolvedWorkstream = resolveEnvWorkstream() ?? peekActiveWorkstream(ctx);
@@ -3918,7 +3913,7 @@ function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<st
 
   const result: Record<string, unknown> = {
     other_active_workstreams: workstreamActive
-      ? getOtherActiveWorkstreamInventories(cwd, resolvedWorkstream).map((inv) => ({
+      ? getOtherActiveWorkstreamInventories(ctx, resolvedWorkstream).map((inv) => ({
           name: inv.name,
           status: inv.status,
         }))
@@ -3972,8 +3967,7 @@ function cmdInitTransition(ctx: ProjectContext, raw: boolean, options: Record<st
  */
 function cmdInitDebug(ctx: ProjectContext, raw: boolean, options: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdInitDebug');
-  const cwd = ctx.projectRoot;
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
 
   const result: Record<string, unknown> = {
     commit_docs: flagOrFalse(config, 'commit_docs'),
@@ -3981,7 +3975,7 @@ function cmdInitDebug(ctx: ProjectContext, raw: boolean, options: Record<string,
     // `{debug_dir}/{slug}.md` for its gsd-debug-session-manager spawns, whose
     // own cwd may differ from the orchestrator's.
     debug_dir: toPosixPath(planningPaths(ctx).debug),
-    debugger_model: resolveModelInternal(cwd, 'gsd-debugger'),
+    debugger_model: resolveModelInternal(ctx, 'gsd-debugger'),
     tdd_mode: Boolean(config.tdd_mode),
     diagnose: options['diagnose'] === true,
   };
@@ -4003,7 +3997,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   } catch {
     /* intentionally empty */
   }
-  const config = loadConfig(cwd);
+  const config = loadConfig(ctx);
   const milestone = milestoneRecord(ctx);
   const _slashRuntime = resolveRuntime(cwd);
 
@@ -4056,7 +4050,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   try {
     const roadmapContent = extractCurrentMilestone(
       fs.readFileSync(path.join(planningDir(ctx), 'ROADMAP.md'), 'utf-8'),
-      cwd,
+      ctx,
     );
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned by
     // buildPhaseHeadingScanRegex (phase-id.cts) so this scan also recognizes
@@ -4270,8 +4264,8 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   const phaseMvpMode = detectPhaseMvpMode(ctx, currentPhaseNumber);
 
   const result: Record<string, unknown> = {
-    executor_model: resolveModelInternal(cwd, 'gsd-executor'),
-    planner_model: resolveModelInternal(cwd, 'gsd-planner'),
+    executor_model: resolveModelInternal(ctx, 'gsd-executor'),
+    planner_model: resolveModelInternal(ctx, 'gsd-planner'),
 
     commit_docs: flagOrFalse(config, 'commit_docs'),
 
@@ -4298,7 +4292,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
     // #4455 follow-up (code-review finding): PROJECT.md is shared across
     // workstreams — see cmdInitCompleteMilestone's projectPath comment for
     // the full evidence.
-    project_exists: pathExistsInternal(cwd, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
+    project_exists: pathExistsInternal(ctx, toPosixPath(path.relative(cwd, path.join(planningDir(ctx, null), 'PROJECT.md')))),
     roadmap_exists: fs.existsSync(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_exists: fs.existsSync(path.join(planningDir(ctx), 'STATE.md')),
     // #4040: partial-init discriminator (see buildInitCompletenessFields) —
@@ -4380,7 +4374,7 @@ function cmdInitNewWorkspace(ctx: ProjectContext, raw: boolean): void {
     child_repos: childRepos,
     child_repo_count: childRepos.length,
     worktree_available: worktreeAvailable,
-    is_git_repo: pathExistsInternal(cwd, '.git'),
+    is_git_repo: pathExistsInternal(ctx, '.git'),
     cwd_repo_name: path.basename(cwd),
   };
 
@@ -4521,9 +4515,11 @@ function cmdInitRemoveWorkspace(ctx: ProjectContext, name: string | undefined, r
 function buildAgentSkillsBlock(
   config: Record<string, unknown>,
   agentType: string,
-  projectRoot: string,
+  ctx: ProjectContext,
   diagnostics?: { warnings: string[] },
 ): string {
+  requireProjectContext(ctx, 'buildAgentSkillsBlock');
+  const projectRoot = ctx.projectRoot;
   const warn = (message: string): void => {
     process.stderr.write(message);
     if (diagnostics) diagnostics.warnings.push(message.replace(/\n+$/, ''));
@@ -4708,12 +4704,12 @@ function cmdAgentSkills(
 
   // The context is already anchored to the project root (#1415/#1366 cwd-drift fix): the dispatcher resolves it once.
   const projectRoot = ctx.projectRoot;
-  const { config, source, degraded } = loadConfigResolved(projectRoot);
+  const { config, source, degraded } = loadConfigResolved(ctx);
   const diagnostics = { warnings: [] as string[] };
   let block = buildAgentSkillsBlock(
     config,
     agentType,
-    projectRoot,
+    ctx,
     diagnostics,
   );
 

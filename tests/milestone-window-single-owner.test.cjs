@@ -40,6 +40,7 @@ const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-milestone-window-drift.cjs');
 const { sanitizeForReport } = require('../scripts/lib/drift-scan.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const {
   classifyMilestoneWindow,
@@ -102,7 +103,7 @@ test('scoped window with phases reports COMPLETE', (t) => {
     '### Phase 2: Bar',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -112,7 +113,7 @@ test('genuinely empty milestone is COMPLETE not TRUNCATED', (t) => {
   writeState(cwd, { milestone: 'v1.0' });
   const content = ['# Roadmap', '', '## v1.0 Current 🚧', '', 'Nothing planned yet.'].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -134,7 +135,7 @@ test('window closed before the phase region reports TRUNCATED', (t) => {
     '### Phase 2: Bar',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.TRUNCATED);
 });
 
@@ -145,7 +146,7 @@ test('free-form roadmap is COMPLETE not UNSCOPED', (t) => {
   // roadmap carries no versioned milestone headings anywhere.
   const content = ['# Roadmap', '', '## Overview', '', '### Phase 1: Foo'].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -156,7 +157,7 @@ test('versioned roadmap with no resolvable milestone is UNSCOPED', (t) => {
   // DOES carry versioned milestone headings elsewhere.
   const content = ['# Roadmap', '', '## v1.0 Old ✅ SHIPPED', '', '### Phase 1: Foo'].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.UNSCOPED);
 });
 
@@ -167,7 +168,7 @@ test('absent milestone section is UNSCOPED', (t) => {
   const content = ['# Roadmap', '', '## v1.0 Old ✅ SHIPPED', '', '### Phase 1: Foo'].join('\n');
   writeRoadmap(cwd, content);
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.UNSCOPED);
 
   // missingExplicitVersion is a getMilestonePhaseFilter-only field (not on
@@ -202,7 +203,7 @@ test('empty roadmap is COMPLETE', (t) => {
   const cwd = createTempDir('gsd-milestone-window-');
   t.after(() => cleanup(cwd));
   // No STATE.md -- no version resolvable on empty content either.
-  const result = extractCurrentMilestoneScoped('', cwd);
+  const result = extractCurrentMilestoneScoped('', resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -219,7 +220,7 @@ test('bullet-style phase entries count as phases', (t) => {
     '- [ ] **Phase 2 — Bar**',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -239,7 +240,7 @@ test('bullet-only doc still detects truncation', (t) => {
     '- [ ] **Phase 1 — Foo**',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.TRUNCATED);
 });
 
@@ -270,7 +271,7 @@ test('fenced bullet-phase example is not a phase entry', (t) => {
     'Nothing planned yet.',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   // Genuinely empty active milestone: the only bullet-phase-shaped text
   // anywhere in the document is fenced, so it must not count as a real
   // phase entry on either side of the row-8 comparison -- COMPLETE, not
@@ -299,7 +300,7 @@ test('unfenced bullet-phase entry outside the window still truncates', (t) => {
     '- [ ] **Phase 1 — Foo**',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.TRUNCATED);
 });
 
@@ -322,7 +323,7 @@ test('shipped-details phases do not fake a truncation', (t) => {
     'No phases yet.',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -332,7 +333,7 @@ test('sentinel-only window is COMPLETE', (t) => {
   writeState(cwd, { milestone: 'v1.0' });
   const content = ['# Roadmap', '', '## v1.0 Current 🚧', '', '### Phase 999.1: Backlog item'].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
 });
 
@@ -352,7 +353,7 @@ test('phase prose and horizontal rules are not phase entries', (t) => {
     'More notes.',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   // Neither the prose mention nor the `---` rule is a phase entry, so this
   // reduces to the "genuinely empty milestone" shape -- COMPLETE, not TRUNCATED.
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
@@ -374,7 +375,7 @@ test('fenced milestone heading is not a boundary', (t) => {
     '### Phase 1: Foo',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   // The fenced heading must not stop the window early -- Phase 1 stays
   // inside it, so the window has phase entries and reads COMPLETE.
   assert.strictEqual(result.scope, SCOPE.COMPLETE);
@@ -396,7 +397,7 @@ test('partial truncation is not detected (documented limit)', (t) => {
     '### Phase 2: Bar',
   ].join('\n');
 
-  const result = extractCurrentMilestoneScoped(content, cwd);
+  const result = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   // The window has SOME phases (Phase 1), so this reads COMPLETE even
   // though the document has more (Phase 2) outside the window -- design's
   // documented "partial truncation is invisible" limit.
@@ -488,8 +489,8 @@ test('CRLF variants classify identically', (t) => {
       writeState(lfCwd, { milestone: row.version });
       writeState(crlfCwd, { milestone: row.version });
     }
-    const lfScope = extractCurrentMilestoneScoped(lfContent, lfCwd).scope;
-    const crlfScope = extractCurrentMilestoneScoped(crlfContent, crlfCwd).scope;
+    const lfScope = extractCurrentMilestoneScoped(lfContent, resolveProjectContext(lfCwd)).scope;
+    const crlfScope = extractCurrentMilestoneScoped(crlfContent, resolveProjectContext(crlfCwd)).scope;
     assert.strictEqual(crlfScope, lfScope, `CRLF mismatch for ${row.name}: LF=${lfScope} CRLF=${crlfScope}`);
   }
 });
@@ -611,14 +612,14 @@ test('three former copies agree via one owner', (t) => {
   const ownerEnd = computeMilestoneSectionEnd(content, selected[0], selected.index);
 
   // Consumer 1: currentMilestoneRawRanges.
-  const ranges = currentMilestoneRawRanges(content, cwd);
+  const ranges = currentMilestoneRawRanges(content, resolveProjectContext(cwd));
   assert.ok(ranges);
   assert.strictEqual(ranges.primary.end, ownerEnd);
   assert.strictEqual(ranges.primary.start, selected.index);
 
   // Consumer 2: extractCurrentMilestoneScoped -- with no preamble and no
   // details append, `.value` equals the same [start,end) slice exactly.
-  const scoped = extractCurrentMilestoneScoped(content, cwd);
+  const scoped = extractCurrentMilestoneScoped(content, resolveProjectContext(cwd));
   assert.strictEqual(scoped.value, content.slice(selected.index, ownerEnd));
 
   // Consumer 3: getMilestonePhaseFilter's versionOverride branch -- same
@@ -1002,7 +1003,7 @@ test('raw ranges match the owner window', (t) => {
   writeFile(cwd, '.planning/phases/01-foo/01-VERIFICATION.md', '---\nstatus: passed\n---\n# Verification\n');
 
   const before = fs.readFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), 'utf-8');
-  const ranges = currentMilestoneRawRanges(before, cwd);
+  const ranges = currentMilestoneRawRanges(before, resolveProjectContext(cwd));
   assert.ok(ranges, 'expected a resolvable milestone window');
   assert.ok(ranges.primary.start > 0, 'fixture must have a non-empty preamble to protect');
 
@@ -1421,8 +1422,8 @@ test('classification is newline-invariant', (t) => {
         writeState(lfCwd, { milestone: 'v1.0' });
         writeState(crlfCwd, { milestone: 'v1.0' });
       }
-      const lfScope = extractCurrentMilestoneScoped(lfContent, lfCwd).scope;
-      const crlfScope = extractCurrentMilestoneScoped(crlfContent, crlfCwd).scope;
+      const lfScope = extractCurrentMilestoneScoped(lfContent, resolveProjectContext(lfCwd)).scope;
+      const crlfScope = extractCurrentMilestoneScoped(crlfContent, resolveProjectContext(crlfCwd)).scope;
       cleanup(lfCwd);
       cleanup(crlfCwd);
       return lfScope === crlfScope;
@@ -2422,7 +2423,7 @@ test('roadmapAnalyzeMilestonesMatchTheOwnersEnumeration', (t) => {
 
   // Agreement with the owner's enumeration over the SAME scoped content the
   // consumer actually used.
-  const ownerContent = extractCurrentMilestoneScoped(rawContent, cwd).value;
+  const ownerContent = extractCurrentMilestoneScoped(rawContent, resolveProjectContext(cwd)).value;
   const ownerHeadings = listMilestoneHeadings(ownerContent);
   assert.strictEqual(parsed.milestones.length, ownerHeadings.length);
   for (let i = 0; i < ownerHeadings.length; i += 1) {
