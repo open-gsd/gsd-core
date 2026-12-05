@@ -61,7 +61,7 @@ export function resolveContainedPath(inputPath: string, ctx: ProjectContext): st
   const candidate = path.isAbsolute(inputPath) ? inputPath : path.join(projectDir, inputPath);
   const contained =
     tryWithinRoot(candidate, projectDir, PathAcceptance.AbsoluteInsideRoot) ??
-    tryWithinRoot(candidate, planningRoot(projectDir), PathAcceptance.AbsoluteInsideRoot);
+    tryWithinRoot(candidate, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot);
   if (contained === null) {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `path escapes its allowed directory: ${inputPath}`);
   }
@@ -183,7 +183,6 @@ export interface RoadmapPhaseLookup {
  */
 export function lookupRoadmapPhase(ctx: ProjectContext, phase: string): RoadmapPhaseLookup {
   requireProjectContext(ctx, 'lookupRoadmapPhase');
-  const projectDir = ctx.projectRoot;
   let section: string | null;
   try {
     section = getRoadmapPhaseWithFallback(ctx, phase);
@@ -196,7 +195,7 @@ export function lookupRoadmapPhase(ctx: ProjectContext, phase: string): RoadmapP
   }
   if (section !== null) return { phaseSection: section, phaseLookupFailed: false };
   // Distinguish: ROADMAP.md missing (no-roadmap project) vs phase not found in ROADMAP.
-  const roadmap = readTextEvidence(path.join(planningDir(projectDir), 'ROADMAP.md'));
+  const roadmap = readTextEvidence(path.join(planningDir(ctx), 'ROADMAP.md'));
   if (roadmap.kind === 'unreadable') {
     return { phaseSection: '', phaseLookupFailed: false, readError: roadmap.reason };
   }
