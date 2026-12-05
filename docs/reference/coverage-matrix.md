@@ -12,7 +12,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
-| [Config keys](#config-keys) | 129 | 129 | 129 | 0 | 0 |
+| [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 30 | 30 | 30 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
@@ -332,6 +332,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `workflow.plan_check` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.plan_chunked` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.plan_review_convergence` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
+| `workflow.post_merge_gate` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.research_before_questions` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.skip_discuss` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
 | `workflow.smart_zone_tokens` | [CONFIGURATION.md#workflow-toggles](../CONFIGURATION.md#workflow-toggles) (table) | Reference | 3/3 | — |
