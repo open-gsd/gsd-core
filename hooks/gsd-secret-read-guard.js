@@ -3926,15 +3926,119 @@ function curlExpansionMatches(text, check) {
 }
 
 function curlWordOpensSecret(text) {
-  // Unquoted, a word with no blank of its own splits into fields at an expansion's blanks (paramVariantsMatch).
-  const splits = text.includes('${') && !/\s/.test(textOutsideParams(text));
-  return curlExpansionMatches(text, (v) => curlValueNamesSecret(v) || curlAttachedCertNamesSecret(v) || (splits && curlCertFieldNamesSecret(v)));
+  if (!text.includes('${')) return curlExpansionMatches(text, (v) => curlValueNamesSecret(v) || curlAttachedCertNamesSecret(v));
+  // The shell splits an expansion's blanks into fields (paramVariantsMatch), and a word's own blanks outside its `${…}`
+  // (quoted, escaped, or inside a `$(…)`) are held apart from them. So a word's own spaces, tabs and newlines, up to
+  // a `${` that does not close, are held as three characters the word does not hold, one for each kind, which
+  // paramVariantsMatch reads as whitespace. Each expansion is read with the word's blanks restored, and so is each
+  // field its own blanks cut (curlFieldsOpenSecret). A word that leaves fewer than three such characters free is
+  // judged secret.
+  const held = HELD_BLANKS.filter((c) => !text.includes(c)).slice(0, 3);
+  if (held.length < 3) {
+    curlOpened = text;
+    return true;
+  }
+  const word = holdWordBlanks(text, held);
+  const heldRe = new RegExp(`[${held.join('')}]`, 'g');
+  const restore = (v) => v.replace(heldRe, (c) => ' \t\n'[held.indexOf(c)]);
+  const opened = curlExpansionMatches(word, (v) => {
+    const value = restore(v);
+    return curlValueNamesSecret(value) || curlAttachedCertNamesSecret(value) || curlFieldsOpenSecret(v, restore);
+  });
+  if (opened && curlOpened === word) curlOpened = text;
+  return opened;
 }
 
-// Whether a cert option's value among the fields of `text` (`-E f:pw`) names a secret.
-function curlCertFieldNamesSecret(text) {
-  const fields = text.split(/\s+/);
-  return fields.some((f, i) => i > 0 && curlTakesCertValue(fields[i - 1]) && curlCertNamesSecret(f));
+const HELD_BLANKS = [...'\ufeff\u3000\u205f\u202f\u2029\u2028\u200a\u2009\u2008\u2007\u2006\u2005\u2004\u2003\u2002\u2001\u2000\u1680\u00a0\v\f\r'];
+
+// `text` with its spaces, tabs and newlines outside a `${…}`, up to a `${` that does not close, replaced by `held`'s
+// first, second and third character, and a variable written without braces right before a `${` braced (`$p${` to
+// `${p}${`), so that the default's text put after it is not read as part of its name (`-$p${o:-E f}`).
+function holdWordBlanks(text, held) {
+  const hold = (literal) => literal.replace(/[ \t\n]/g, (c) => held[' \t\n'.indexOf(c)]);
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf('${', pos);
+    let literal = hold(text.slice(pos, open === -1 ? text.length : open));
+    if (open !== -1) literal = literal.replace(/\$([A-Za-z_]\w*)$/, (m, name) => `\${${name}}`);
+    if (open === -1) return out + literal;
+    const close = paramCloseIndex(text, open + 2);
+    if (close === -1) return out + literal + text.slice(open);
+    out += literal + text.slice(open, close + 1);
+    pos = close + 1;
+  }
+}
+
+// A parameter written without braces: `$p`, `$1`, `$@`, `$*`, `$!` (and `$0`, `$_`).
+const BARE_PARAM_RE = /\$(?:[A-Za-z_]\w*|[\d@*!])/g;
+
+// `text` cut into fields at each space, tab and newline outside its `${…}`, each `${…}` being one that paramVariants
+// leaves as written (`${p}`, `${@}`, `${q%z}`, `${q:1}`, `${#q}`); null when it holds a default still to be expanded, which
+// the next level reads, or a `${}`. From a `${` that does not close, the rest of the text is cut at its blanks.
+function curlExpansionFields(text) {
+  const fields = [];
+  let current = '';
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf('${', pos);
+    const pieces = text.slice(pos, open === -1 ? text.length : open).split(/[ \t\n]+/);
+    current += pieces[0];
+    for (const piece of pieces.slice(1)) {
+      fields.push(current);
+      current = piece;
+    }
+    if (open === -1) break;
+    const close = paramCloseIndex(text, open + 2);
+    if (close === -1) {
+      const pieces = text.slice(open).split(/[ \t\n]+/);
+      current += pieces[0];
+      for (const piece of pieces.slice(1)) {
+        fields.push(current);
+        current = piece;
+      }
+      break;
+    }
+    const inner = text.slice(open + 2, close);
+    if (inner === '' || paramOperatorEnd(inner) !== -1) return null;
+    current += text.slice(open, close + 1);
+    pos = close + 1;
+  }
+  fields.push(current);
+  return fields;
+}
+
+// A field of curlExpansionFields with parameters taken out, as if unset: BARE_PARAM_RE's, and each `${…}` that closes.
+// `$0` and `${#q}` hold text, as `$_` does after most commands, so reading them as unset errs toward a denial.
+function withoutBareParams(field) {
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const open = field.indexOf('${', pos);
+    const close = open === -1 ? -1 : paramCloseIndex(field, open + 2);
+    out += field.slice(pos, close === -1 ? field.length : open).replace(BARE_PARAM_RE, '');
+    if (close === -1) return out;
+    pos = close + 1;
+  }
+}
+
+// Whether a field of `text`, an expansion of a curl word with its own blanks held, cut by curlExpansionFields and
+// restored by `restore`, names a secret as an operand or a curl value (`-T f`, `-d @f`), or is a cert option's value that
+// does (`-E f:pw`). For the cert option, a parameter withoutBareParams takes out reads as empty (`$p${o:--E f:pw}`).
+// The blanks of a quoted or escaped default are cut too, as paramVariantsMatch cuts them in a word with no blank of its
+// own: a fail-safe denial (`-d "a b ${m:-see .env}"`). An expansion that still holds a default is read at the next level.
+function curlFieldsOpenSecret(text, restore) {
+  const cut = curlExpansionFields(text);
+  if (cut === null || cut.length < 2) return false;
+  const bare = cut.map(withoutBareParams);
+  const fields = cut.map(restore);
+  return fields.some((f, i) => {
+    if (operandNamesSecret(f)) {
+      curlOpened = f;
+      return true;
+    }
+    return curlValueNamesSecret(f) || curlAttachedCertNamesSecret(f) || (i > 0 && curlTakesCertValue(restore(bare[i - 1])) && curlCertNamesSecret(restore(bare[i])));
+  });
 }
 
 function curlCertValueOpensSecret(v) {
