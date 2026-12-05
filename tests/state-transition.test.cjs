@@ -5661,13 +5661,9 @@ describe('#5786: readRecordedPlanTotal prefers an explicit Total Plans in Phase'
  * whatever shape the frontmatter has.
  */
 
-const { describe, test, afterEach } = require('node:test');
-const assert = require('node:assert/strict');
+const { afterEach } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-
-const { transitionCore } = require('../gsd-core/bin/lib/state-transition.cjs');
-const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 const deps = {
   clock: Object.freeze({
