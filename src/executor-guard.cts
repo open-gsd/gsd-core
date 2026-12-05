@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6216 CJS interop import, as in adr-parser.cts
 import cliExitModule = require('./cli-exit.cjs');
 import { resolveProtectedBranchStatus } from './git-base-branch.cjs';
+import { resolveProjectContext } from './project-context.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 import { tryWithinRootLexical } from './security.cjs';
 
@@ -310,7 +311,14 @@ export function evaluateGuard(
         : `'${branch}' is a protected branch; refusing to commit or self-recover via 'git update-ref' (#2924)`;
     } else if (attached) {
       try {
-        const status = (deps?.protectedStatus ?? resolveProtectedBranchStatus)(opts.invokedFrom, branch, undefined, ctx.projectRoot);
+        const status = deps?.protectedStatus
+          ? deps.protectedStatus(opts.invokedFrom, branch, undefined, ctx.projectRoot)
+          : resolveProtectedBranchStatus(
+            resolveProjectContext(opts.invokedFrom, { explicit: opts.invokedFrom }),
+            branch,
+            undefined,
+            resolveProjectContext(ctx.projectRoot, { explicit: ctx.projectRoot }),
+          );
         protectedOk = status.verified && !status.isProtected;
         protectedDetail = !status.verified
           ? 'could not verify the repository\'s branch metadata; treated as protected (#3057)'

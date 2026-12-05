@@ -18,7 +18,7 @@ Under an explicit project `resolve_model_ids: "omit"` on Claude Code, routing st
 
 **Requirements:**
 - REQ-DYNROUTE-01: `dynamic_routing.enabled` acts as a master switch; when `false` or block is absent, zero behavior change.
-- REQ-DYNROUTE-02: New resolver `resolveModelForTier(cwd, agent, attempt)` in `core.cjs` is the single call-site for orchestrator integration.
+- REQ-DYNROUTE-02: New resolver `resolveModelForTier(ctx, agent, attempt)` in `core.cjs` is the single call-site for orchestrator integration.
 - REQ-DYNROUTE-03: `max_escalations` caps the escalation chain to prevent runaway cost.
 
 **Reference issue:** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)
