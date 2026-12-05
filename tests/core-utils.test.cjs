@@ -21,6 +21,7 @@
 
 'use strict';
 
+const fc = require('./helpers/fast-check-setup.cjs');
 const { test, describe, afterEach } = require('node:test');
 
 // #5017: pinned GSD_HOME (next to HOME) is put back after each test so it never leaks into the next one.
@@ -38,7 +39,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const coreUtils = require('../gsd-core/bin/lib/core-utils.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const {
-  cleanup, runGsdTools, scrubConfigLocationEnv,
+  cleanup, createTempDir, runGsdTools, scrubConfigLocationEnv,
   saveSessionEnv, restoreSessionEnv, clearSessionEnv, TEST_HOME_SANDBOX_MARKER,
   captureFdSync,
 } = require('./helpers.cjs');
@@ -49,6 +50,7 @@ const activeWorkstreamStore = require('../gsd-core/bin/lib/active-workstream-sto
 const gsd2Import = require('../gsd-core/bin/lib/gsd2-import.cjs');
 const commandsMod = require('../gsd-core/bin/lib/commands.cjs');
 const initMod = require('../gsd-core/bin/lib/init.cjs');
+const { planningDir } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -1598,6 +1600,141 @@ describe('#5483 tickAnchoredPlanRow', () => {
 
   test('plan id ends at a boundary: 01-1 does not tick 01-10', () => {
     assert.strictEqual(tick('- [ ] 01-10-PLAN.md\n', '01-1'), '- [ ] 01-10-PLAN.md\n');
+  });
+});
+
+describe('state.json publish paths (#5505)', () => {
+  const mkdirs = (cwd, ...rels) => rels.forEach((rel) => fs.mkdirSync(path.join(cwd, rel), { recursive: true }));
+  const fresh = (t) => {
+    const cwd = createTempDir('gsd-5505-core-');
+    t.after(() => cleanup(cwd));
+    return cwd;
+  };
+
+  // Parity with the layout owner: whatever `planningDir` resolves for a scope is a publish path of that scope.
+  test('the directory planningDir resolves for every scope holds a publish path', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/proj');
+    fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');
+    for (const [project, ws] of [[null, null], [null, 'ws1'], ['proj', null], ['proj', 'ws1']]) {
+      const rel = path.relative(cwd, path.join(planningDir(cwd, ws, project), 'state.json'));
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), rel), true, rel);
+    }
+  });
+
+  // Parity: the rule file is a rule file exactly when the `state.json` beside it is a publish path.
+  test('isStateJsonRuleFile holds exactly for the .gitignore beside a publish path', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/proj', '.planning/intel');
+    fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');
+    for (const [rule, expected] of [
+      ['.planning/.gitignore', true],
+      ['.planning/workstreams/w/.gitignore', true],
+      ['.planning/proj/.gitignore', true],
+      ['.planning/intel/.gitignore', false],
+    ]) {
+      assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), rule), expected, rule);
+    }
+    assert.strictEqual(coreUtils.isStateJsonRuleFile(stubProjectContext(cwd), '.planning/state.json'), false, 'the state.json itself is not a rule file');
+  });
+
+  // Property: over generated project and workstream segments, the path `planningDir` resolves is a publish path; a suffixed
+  // file name or an extra directory level is not.
+  test('property: the planningDir path of any scope is a publish path, a mutated one is not', (t) => {
+    const cwd = fresh(t);
+    const segment = fc.stringMatching(/^[a-z0-9]{1,6}$/).filter((s) => !['workstreams', 'phases'].includes(s));
+    fc.assert(fc.property(
+      segment, segment, fc.constantFrom(null, 'project'), fc.constantFrom(null, 'ws'), fc.constantFrom('x', '.bak'),
+      (name, other, withProject, withWs, suffix) => {
+        const project = withProject && name;
+        const ws = withWs && other;
+        if (project) {
+          mkdirs(cwd, path.join('.planning', project));
+          fs.writeFileSync(path.join(cwd, '.planning', project, 'STATE.md'), '');
+        }
+        const dir = path.relative(cwd, planningDir(cwd, ws, project));
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/state.json`), true, dir);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/state.json${suffix}`), false, suffix);
+        assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/${other}/deep/state.json`), false, `${dir}/${other}/deep`);
+      },
+    ));
+  });
+
+  // Boundary: directories GSD owns are never a project, even when their own child looks like a marker.
+  test('.planning/workstreams and .planning/phases are not projects; a workstream named workstreams is', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/workstreams/workstreams', '.planning/phases/phases');
+    const ctx = stubProjectContext(cwd);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(ctx, '.planning/workstreams/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(ctx, '.planning/phases/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(ctx, '.planning/workstreams/workstreams/state.json'), true);
+  });
+
+  // Boundary: the rule-file test anchors on the final segment and rewrites only that one.
+  test('isStateJsonRuleFile matches only a trailing .gitignore segment', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/a.gitignore');
+    fs.writeFileSync(path.join(cwd, '.planning', 'a.gitignore', 'STATE.md'), '');
+    const ctx = stubProjectContext(cwd);
+    assert.strictEqual(coreUtils.isStateJsonRuleFile(ctx, '.planning/a.gitignore/.gitignore'), true);
+    assert.strictEqual(coreUtils.isStateJsonRuleFile(ctx, '.planning/a.gitignore/state.json'), false);
+  });
+
+  test('both matchers refuse a cwd string in place of a ProjectContext', () => {
+    assert.throws(() => coreUtils.isStateJsonPublishPath('/tmp', '.planning/state.json'), TypeError);
+    assert.throws(() => coreUtils.isStateJsonRuleFile('/tmp', '.planning/.gitignore'), TypeError);
+  });
+
+  test('root and workstream shapes are publish paths without any project marker', (t) => {
+    const cwd = fresh(t);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/state.json'), true);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/workstreams/ws1/state.json'), true);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), path.join('.planning', 'state.json')), true);
+  });
+
+  test('a project-scoped path counts for each marker alone, as a file or a directory', (t) => {
+    const cwd = fresh(t);
+    for (const marker of coreUtils.PLANNING_PROJECT_MARKERS) {
+      const project = `p-${marker}`;
+      mkdirs(cwd, `.planning/${project}`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/state.json`), false, `${marker} absent`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/workstreams/ws1/state.json`), false, `${marker} absent, workstream`);
+      if (/\./.test(marker)) fs.writeFileSync(path.join(cwd, '.planning', project, marker), '');
+      else mkdirs(cwd, `.planning/${project}/${marker}`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/state.json`), true, `${marker} present`);
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `.planning/${project}/workstreams/ws1/state.json`), true, `${marker} present, workstream`);
+    }
+  });
+
+  test('a marker outside .planning/<project>/ does not make the project', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/intel', 'intel');
+    fs.writeFileSync(path.join(cwd, 'intel', 'STATE.md'), '');
+    fs.writeFileSync(path.join(cwd, '.planning', 'STATE.md'), '');
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/intel/state.json'), false);
+  });
+
+  test('the project segment is the second path segment', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/proj', '.planning/other');
+    fs.writeFileSync(path.join(cwd, '.planning', 'other', 'STATE.md'), '');
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/proj/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/other/state.json'), true);
+  });
+
+  test('the matcher is anchored at both ends and the dot is literal', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/a/b');
+    fs.writeFileSync(path.join(cwd, '.planning', 'a', 'STATE.md'), '');
+    fs.writeFileSync(path.join(cwd, '.planning', 'a', 'b', 'STATE.md'), '');
+    for (const rel of [
+      'x.planning/state.json', '.planning/state.jsonx', '.planning/state.json/', 'Xplanning/state.json',
+      '.planning/stateXjson', '.planning//state.json', '.planning/workstreams//state.json',
+      '.planning/a/b/state.json', '.planning/a/workstreams/state.json', '.planning/a/workstreams/b/c/state.json',
+      '.planning/workstreams/a/b/state.json', 'sub/.planning/state.json',
+    ]) {
+      assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), rel), false, rel);
+    }
   });
 });
 
