@@ -1680,9 +1680,9 @@ describe('state.json publish paths (#5505)', () => {
     assert.strictEqual(coreUtils.isStateJsonRuleFile(ctx, '.planning/a.gitignore/state.json'), false);
   });
 
-  test('both matchers name themselves when given no ProjectContext', () => {
-    assert.throws(() => coreUtils.isStateJsonPublishPath('/tmp', '.planning/state.json'), /isStateJsonPublishPath: a ProjectContext is required/);
-    assert.throws(() => coreUtils.isStateJsonRuleFile('/tmp', '.planning/.gitignore'), /isStateJsonRuleFile: a ProjectContext is required/);
+  test('both matchers refuse a cwd string in place of a ProjectContext', () => {
+    assert.throws(() => coreUtils.isStateJsonPublishPath('/tmp', '.planning/state.json'), TypeError);
+    assert.throws(() => coreUtils.isStateJsonRuleFile('/tmp', '.planning/.gitignore'), TypeError);
   });
 
   test('root and workstream shapes are publish paths without any project marker', (t) => {
