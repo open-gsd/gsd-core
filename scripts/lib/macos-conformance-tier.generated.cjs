@@ -90,6 +90,7 @@ module.exports = {
   "tests/execute-mvp-tdd-gate.test.cjs",
   "tests/execute-plan-update-codebase-map-diff-base.test.cjs",
   "tests/executed-plan.test.cjs",
+  "tests/execution-target-containment.test.cjs",
   "tests/executor-mvp-tdd-section.test.cjs",
   "tests/executor-sequential-linked-worktree.test.cjs",
   "tests/external-job.test.cjs",
