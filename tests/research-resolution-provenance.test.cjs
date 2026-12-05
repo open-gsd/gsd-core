@@ -49,20 +49,11 @@ function span(doc, startHeading, endPattern) {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-// Dimension 11 is split in two. The agent's section keeps the Question, the Skip-if line, one plain
-// Read of the reference, and the two BLOCKER examples; the reference holds the rule line, the four
-// Process steps and the passing example. The checker reads the reference only when RESEARCH.md exists.
-const DIM11_REF = 'gsd-core/references/plan-checker-research-resolution.md';
-const DIM11_READ = `Read \`~/.claude/${DIM11_REF}\``;
-const dim11Section = once(() => span(checker(), '## Dimension 11: Research Resolution', /\n## Dimension 12\b/));
-// An absent reference reads as empty, so a tree without it (the base) fails the rows on their content;
-// the Read row below asserts the file exists.
-const dim11Ref = once(() => (fs.existsSync(path.join(ROOT, DIM11_REF)) ? read(DIM11_REF) : ''));
-const dim11 = once(() => `${dim11Section()}\n${dim11Ref()}`);
-// The numbered Process steps, from **Process:** (in the reference; the section carries none) to the
-// next worked example, each with its whitespace collapsed so a wrap cannot split one step. The
-// checker's steps are matched by invariant tokens; prompt and doc text whose wording is the contract
-// is pinned as whole sentences.
+// Dimension 11's section of the agent file, from its heading to Dimension 12's heading.
+const dim11 = once(() => span(checker(), '## Dimension 11: Research Resolution', /\n## Dimension 12\b/));
+// The numbered Process steps, from **Process:** to the first worked example, each with its whitespace
+// collapsed so a wrap cannot split one step. The checker's steps are matched by invariant tokens; prompt
+// and doc text whose wording is the contract is pinned as whole sentences.
 const steps = once(() =>
   span(dim11(), '**Process:**', /\n\*\*Example\b/)
     .split(/\n(?=\d+\.\s)/)
@@ -77,36 +68,18 @@ const rules = once(() =>
 );
 
 describe('plan-checker Dimension 11 requires provenance, not a marker (#5438)', () => {
-  test('the checker reads the Dimension 11 reference once, after Skip-if and before any example, outside a code fence', () => {
-    const plain = stripFencedCode(dim11Section()).text;
-    const reads = splitLines(plain).filter((l) => l.includes(DIM11_READ));
-    assert.equal(reads.length, 1, `the Dimension 11 section must Read ${DIM11_REF} once, as prose`);
-    assert.ok(fs.existsSync(path.join(ROOT, DIM11_REF)), `${DIM11_REF}, which the section reads, exists`);
-    const at = plain.indexOf(DIM11_READ);
-    assert.ok(plain.indexOf('**Skip if:**') !== -1 && plain.indexOf('**Skip if:**') < at, 'the Read follows the Skip-if line');
+  test('the rule line and the four Process steps sit in the section, after Skip-if and before the first example', () => {
+    const plain = stripFencedCode(dim11()).text;
+    const skip = plain.indexOf('**Skip if:**');
+    const rule = plain.indexOf('Only the user closes a question');
+    const process = plain.indexOf('**Process:**');
     const firstExample = plain.search(/^\*\*Example\b/m);
-    assert.ok(firstExample === -1 || at < firstExample, 'the Read comes before anything that checks the dimension');
-    assert.doesNotMatch(dim11Section(), /\*\*Process:\*\*/, 'the steps live in one place, the reference');
+    assert.ok(skip !== -1 && rule > skip && process > rule, 'the rule line follows Skip-if, and the steps follow the rule line');
+    assert.ok(firstExample !== -1 && process < firstExample, 'the steps come before the examples');
+    assert.doesNotMatch(plain, /gsd-core\/references\/|\bRead `/, 'the dimension sends the checker to no other file for its rule');
   });
 
-  test('no shipped file includes the Dimension 11 reference eagerly', () => {
-    const name = path.basename(DIM11_REF);
-    const mentions = [];
-    const eager = [];
-    for (const dir of ['agents', 'gsd-core', 'commands', 'skills', 'pi/package-agents', 'pi/package-skills']) {
-      for (const rel of fs.readdirSync(path.join(ROOT, dir), { recursive: true })) {
-        if (!String(rel).endsWith('.md')) continue;
-        const text = read(path.join(dir, String(rel)));
-        if (!text.includes(name)) continue;
-        mentions.push(path.join(dir, String(rel)));
-        if (/@\S*plan-checker-research-resolution\.md/.test(text)) eager.push(path.join(dir, String(rel)));
-      }
-    }
-    assert.ok(mentions.includes('agents/gsd-plan-checker.md'), 'the scan must see the checker\'s own Read of the reference');
-    assert.deepEqual(eager, [], 'an @ include loads the reference whether or not RESEARCH.md exists');
-  });
-
-  test('the four Process steps end where the reference\'s first example begins', () => {
+  test('the four Process steps end where the first example begins', () => {
     assert.equal(steps().length, 4, `expected four Process steps: ${steps().length}`);
     assert.match(steps()[3], /No CONTEXT\.md: every question is a BLOCKER\.$/, `step 4 runs on past its own text: ${steps()[3]}`);
   });
@@ -231,25 +204,12 @@ describe('plan-checker Dimension 11 requires provenance, not a marker (#5438)', 
     }
   });
 
-  test('the PASS example cites D-NN on every question; the self-resolved shape is a BLOCKER example', () => {
-    // Every PASS example, located by its label's tokens (an **Example label that says PASS
-    // and not BLOCKER), not its wording.
-    const lines = splitLines(dim11());
-    const labels = lines.flatMap((l, i) => (/^\*\*Example\b/.test(l) && /\bPASS\b/.test(l) && !/\bBLOCKER\b/.test(l) ? [i] : []));
-    assert.ok(labels.length >= 1, 'Dimension 11 must carry a PASS example');
-    for (const at of labels) {
-      // The example's body: the lines between its opening and closing fence.
-      const open = lines.findIndex((l, i) => i > at && l.startsWith('```'));
-      const close = lines.findIndex((l, i) => i > open && l.startsWith('```'));
-      assert.ok(open !== -1 && close !== -1, `the PASS example must be a fenced block: ${lines[at]}`);
-      const passLines = lines.slice(open + 1, close);
-      assert.ok(passLines.every((l) => !l.includes('(RESOLVED)')), `a PASS example teaches the heading suffix: ${lines[at]}`);
-      const items = passLines.filter((l) => /^\d+\./.test(l));
-      assert.ok(items.length >= 1, `a PASS example lists no questions: ${lines[at]}`);
-      for (const item of items) assert.match(item, /RESOLVED \(D-\d{2}\):/, `uncited PASS item: ${item}`);
-    }
-
+  test('the self-resolved shape is a BLOCKER example', () => {
     assert.match(dim11(), /^\*\*Example\b[^\n]*self-resolved[^\n]*\bBLOCKER\b/im);
+  });
+
+  test('the unresolved example\'s fix_hint shows the citation form', () => {
+    assert.match(dim11(), /^\s*fix_hint: "[^"\n]*'RESOLVED \(D-NN\): <ruling>'/m);
   });
 
   test('a BLOCKER example cites a real D-NN that decides something else', () => {
