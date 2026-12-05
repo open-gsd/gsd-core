@@ -1119,7 +1119,7 @@ describe('project-context CLI: workspace and verb', () => {
           const nested = path.join(os.tmpdir(), ...segments);
           const viaCtx = pw[helper](stubProjectContext(nested), 'w', null);
           const viaDir = pw[from](nested, 'w', null);
-          return JSON.stringify(viaCtx) === JSON.stringify(viaDir) && JSON.stringify(viaDir).includes(nested);
+          return JSON.stringify(viaCtx) === JSON.stringify(viaDir) && JSON.stringify(viaDir).includes(JSON.stringify(nested).slice(1, -1));
         }));
       });
     }
