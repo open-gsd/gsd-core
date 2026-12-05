@@ -225,7 +225,7 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$ROOT"`], {
+      const r = runHook('-c', [`SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
       const [dirty, root] = r.stdout.split('\n').slice(-2);
