@@ -198,7 +198,7 @@ const ARCHIVE_ROOT = (tmpDir) => path.join(tmpDir, '.planning', 'milestones', 'v
 const ACTIVE_ROOT = (tmpDir) => path.join(tmpDir, '.planning', 'phases');
 
 describe('#6172: archived out-of-set verification status does not abort audit-open', () => {
-  for (const status of ['resolved', 'verified', 'failed', 'pass_with_caveats']) {
+  for (const [status, shown] of [['Resolved', 'resolved'], ['verified', 'verified'], ['failed', 'failed'], ['pass_with_caveats', 'pass_with_caveats']]) {
     test(`#6172: archived status "${status}" + clean active phase → exit 0, exactly one item`, (t) => {
       const tmpDir = createTempProject('gsd-6172-arch-');
       t.after(() => cleanup(tmpDir));
@@ -213,7 +213,7 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
       const item = out.items.verification_gaps[0];
       assert.equal(item.archived_milestone, 'v1.3');
       assert.equal(item.file, '12-VERIFICATION.md');
-      assert.equal(item.status, status, 'the item carries the raw status');
+      assert.equal(item.status, shown, 'the item carries the lowercased status');
       assert.equal(out.has_open_items, true);
     });
   }
@@ -335,8 +335,8 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     assert.equal('out_of_set' in byFile['13-VERIFICATION.md'], false);
 
     const human = runGsdTools(['query', 'audit-open'], tmpDir).output.split('\n');
-    assert.match(human.find((l) => l.includes('12-VERIFICATION.md')), /outside gaps_found\/human_needed\/passed/);
-    assert.doesNotMatch(human.find((l) => l.includes('13-VERIFICATION.md')), /outside/);
+    assert.match(human.find((l) => l.includes('12-VERIFICATION.md')), /not an exact gaps_found\/human_needed\/passed/);
+    assert.doesNotMatch(human.find((l) => l.includes('13-VERIFICATION.md')), /not an exact/);
   });
 
   test('#6172: a number-looking status is the string "7" (FAILSAFE_SCHEMA) and is reported with that exact value', (t) => {
