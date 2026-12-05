@@ -20,6 +20,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const auditMod = require('../gsd-core/bin/lib/audit.cjs');
 const { VERIFIER_STATUSES, VerificationStatusError } = require('../gsd-core/bin/lib/verification.cjs');
 
@@ -384,7 +385,7 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
       try {
         // A JSON string is a valid double-quoted scalar: any byte round-trips.
         seedVerification(root(tmpDir), '12-alpha', `status: ${JSON.stringify(status)}`);
-        return { items: auditMod.auditOpenArtifacts(tmpDir).items.verification_gaps };
+        return { items: auditMod.auditOpenArtifacts(stubProjectContext(tmpDir)).items.verification_gaps };
       } catch (err) {
         if (!(err instanceof VerificationStatusError)) throw err;
         return { threw: true };
