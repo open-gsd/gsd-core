@@ -4585,7 +4585,7 @@ describe('#5681 regression: config-save-defaults merges into the global defaults
     const outside = tempProject(t);
     const loaded = withIsolatedProcessState(() => {
       process.env.GSD_HOME = gsdHome;
-      return loadConfig(outside);
+      return loadConfig(stubProjectContext(outside));
     });
     assert.strictEqual(loaded.parallelization, false);
   });
@@ -4602,12 +4602,12 @@ describe('#5681 regression: config-save-defaults merges into the global defaults
       const outside = tempProject(t);
       const loaded = withIsolatedProcessState(() => {
         process.env.GSD_HOME = gsdHome;
-        return loadConfig(outside);
+        return loadConfig(stubProjectContext(outside));
       });
       assert.strictEqual(loaded.parallelization, CONFIG_DEFAULTS.parallelization);
       const projectDir = tempProject(t);
       assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, env).success);
-      assert.strictEqual(loadConfig(projectDir).parallelization, CONFIG_DEFAULTS.parallelization);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir)).parallelization, CONFIG_DEFAULTS.parallelization);
     });
   }
 
@@ -4618,7 +4618,7 @@ describe('#5681 regression: config-save-defaults merges into the global defaults
     const outside = tempProject(t);
     const loaded = withIsolatedProcessState(() => {
       process.env.GSD_HOME = gsdHome;
-      return loadConfig(outside);
+      return loadConfig(stubProjectContext(outside));
     });
     assert.strictEqual(loaded.parallelization, false);
   });
@@ -4657,7 +4657,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.ok(saved.success, saved.error);
     const created = runGsdTools(['config-new-project', '{}'], projectDir, home.env);
     assert.ok(created.success, created.error);
-    return { config: loadConfig(projectDir), store: home.read() };
+    return { config: loadConfig(stubProjectContext(projectDir)), store: home.read() };
   }
 
   test('turning research off wins over a stale flat research: true', (t) => {
@@ -4750,12 +4750,12 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
       const outside = tempProject(t);
       const loaded = withIsolatedProcessState(() => {
         process.env.GSD_HOME = gsdHome;
-        return loadConfig(outside);
+        return loadConfig(stubProjectContext(outside));
       });
       assert.strictEqual(loaded[key], want, `${JSON.stringify(stored)}: ${key} outside a project`);
       const projectDir = tempProject(t);
       assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome }).success);
-      assert.strictEqual(loadConfig(projectDir)[key], want, `${JSON.stringify(stored)}: ${key} in a new project`);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir))[key], want, `${JSON.stringify(stored)}: ${key} in a new project`);
     }
   });
 
@@ -4773,7 +4773,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
       const got = runGsdTools(['config-get', 'parallelization', '--raw'], projectDir, { GSD_HOME: gsdHome });
       const loaded = withIsolatedProcessState(() => {
         process.env.GSD_HOME = gsdHome;
-        return loadConfig(projectDir).parallelization;
+        return loadConfig(stubProjectContext(projectDir)).parallelization;
       });
       // The exit status, stdout and stderr, with this run's temp directory named
       // the same way in each, so two runs compare whole.
@@ -4831,7 +4831,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
       const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
       assert.strictEqual(written.commit_docs, want, `${label}: flat`);
       assert.strictEqual(written.planning.commit_docs, want, `${label}: nested`);
-      assert.strictEqual(loadConfig(projectDir).commit_docs, want, `${label}: resolved`);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, want, `${label}: resolved`);
     }
   });
 
@@ -4840,7 +4840,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     const projectDir = tempProject(t);
     const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
     assert.ok(created.success, created.error);
-    const config = loadConfig(projectDir);
+    const config = loadConfig(stubProjectContext(projectDir));
     assert.strictEqual(config.commit_docs, true);
     assert.strictEqual(config.search_gitignored, false);
   });
@@ -4850,7 +4850,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     const projectDir = tempProject(t);
     const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
     assert.ok(created.success, created.error);
-    assert.strictEqual(loadConfig(projectDir).commit_docs, true);
+    assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, true);
   });
 
   // A hand-written flat null beside a nested value: the loader's flat-first read
@@ -4869,7 +4869,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
         // The global-defaults branch projects commit_docs (not search_gitignored).
         const loaded = withIsolatedProcessState(() => {
           process.env.GSD_HOME = gsdHome;
-          return loadConfig(outside);
+          return loadConfig(stubProjectContext(outside));
         });
         assert.strictEqual(loaded[key], fallback, 'loader outside a project');
       }
@@ -4905,7 +4905,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     const projectDir = tempProject(t);
     const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: false } })], projectDir, { GSD_HOME: gsdHome });
     assert.ok(created.success, created.error);
-    assert.strictEqual(loadConfig(projectDir).commit_docs, false);
+    assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, false);
   });
 
   test('a saved branching strategy wins over a stale flat branching_strategy', (t) => {
@@ -4930,7 +4930,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.ok(runGsdTools(['config-save-defaults', JSON.stringify({ workflow: { research: false } })], outside, { GSD_HOME: gsdHome }).success);
     const loaded = withIsolatedProcessState(() => {
       process.env.GSD_HOME = gsdHome;
-      return loadConfig(outside);
+      return loadConfig(stubProjectContext(outside));
     });
     assert.strictEqual(loaded.research, false);
   });
@@ -4955,7 +4955,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     fs.writeFileSync(path.join(gsdHome, '.gsd', 'defaults.json'), JSON.stringify(store));
     const loaded = withIsolatedProcessState(() => {
       process.env.GSD_HOME = gsdHome;
-      return loadConfig(outside);
+      return loadConfig(stubProjectContext(outside));
     });
     assert.deepStrictEqual(Object.fromEntries(keys.map((key) => [key, loaded[key]])), want);
   });
@@ -4977,7 +4977,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     const outside = tempProject(t);
     const loaded = withIsolatedProcessState(() => {
       process.env.GSD_HOME = gsdHome;
-      return loadConfig(outside);
+      return loadConfig(stubProjectContext(outside));
     });
     assert.deepStrictEqual(Object.fromEntries(keys.map((key) => [key, loaded[key]])),
       Object.fromEntries(keys.map((key) => [key, CONFIG_DEFAULTS[key]])));
@@ -4994,7 +4994,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')), { workflow: { research_before_questions: false } });
     const loaded = withIsolatedProcessState(() => {
       process.env.GSD_HOME = gsdHome;
-      return loadConfig(outside);
+      return loadConfig(stubProjectContext(outside));
     });
     assert.strictEqual(loaded.research_before_questions, false);
   });
@@ -5062,7 +5062,7 @@ describe('#5681 regression: a saved setting replaces its legacy flat or nested t
     for (const [keyPath, want] of keyPathLeaves(template)) {
       assert.strictEqual(valueAt(created, keyPath.join('.')), want, keyPath.join('.'));
     }
-    const config = loadConfig(projectDir);
+    const config = loadConfig(stubProjectContext(projectDir));
     assert.strictEqual(config.research, false);
     assert.strictEqual(config.plan_checker, false);
     assert.strictEqual(config.branching_strategy, 'phase');

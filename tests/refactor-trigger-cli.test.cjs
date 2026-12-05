@@ -53,6 +53,8 @@ const { validateCapability, VALID_LOOP_POINTS } = require('../gsd-core/bin/lib/c
 const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const refactorTriggerCapability = require('../capabilities/refactor-trigger/capability.json');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 const ROUTER_MODULE_PATH = require.resolve('../gsd-core/bin/lib/refactor-trigger-command-router.cjs');
@@ -181,7 +183,7 @@ describe('refactor-trigger router: continues analyzing after one unreadable touc
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row54b'),
       _core: { output: (v) => outputs.push(v) },
@@ -208,7 +210,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     commitFile(dir, 'sub/b.js', FLAT_JS, 'add b');
     commitFile(dir, 'c.cjs', FLAT_JS, 'add c');
 
-    const touched = gitBaseBranch.changedFilesSince(dir, before);
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
     assert.ok(Array.isArray(touched));
     assert.deepEqual([...touched].sort(), ['a.js', 'c.cjs', 'sub/b.js'].sort());
   });
@@ -254,8 +256,8 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
       error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }),
       timedOut: false,
     });
-    assert.strictEqual(gitBaseBranch.changedFilesSince('/does-not-matter', 'HEAD~1', enoentExecGit), null);
-    assert.strictEqual(gitBaseBranch.phaseStartCommit('/does-not-matter', '.planning/phases/01-feat', enoentExecGit), null);
+    assert.strictEqual(gitBaseBranch.changedFilesSince(stubProjectContext('/does-not-matter'), 'HEAD~1', enoentExecGit), null);
+    assert.strictEqual(gitBaseBranch.phaseStartCommit(stubProjectContext('/does-not-matter'), '.planning/phases/01-feat', enoentExecGit), null);
   });
 
   test('degradesWhenGitTimesOut', () => {
@@ -267,8 +269,8 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
       error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
       timedOut: true,
     });
-    assert.strictEqual(gitBaseBranch.changedFilesSince('/does-not-matter', 'HEAD~1', timeoutExecGit), null);
-    assert.strictEqual(gitBaseBranch.phaseStartCommit('/does-not-matter', '.planning/phases/01-feat', timeoutExecGit), null);
+    assert.strictEqual(gitBaseBranch.changedFilesSince(stubProjectContext('/does-not-matter'), 'HEAD~1', timeoutExecGit), null);
+    assert.strictEqual(gitBaseBranch.phaseStartCommit(stubProjectContext('/does-not-matter'), '.planning/phases/01-feat', timeoutExecGit), null);
   });
 
   test('roundTripsHostilePathsViaNulSeparatedDiff', (t) => {
@@ -282,7 +284,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     commitFile(dir, unicodeName, FLAT_JS, 'unicode name');
     commitFile(dir, dashLeadingName, FLAT_JS, 'dash-leading name');
 
-    const touched = gitBaseBranch.changedFilesSince(dir, before);
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
     assert.ok(Array.isArray(touched));
     assert.deepEqual([...touched].sort(), [spaceName, unicodeName, dashLeadingName].sort());
   });
@@ -294,7 +296,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     const flagLikeName = '--upload-pack=evil.js';
     commitFile(dir, flagLikeName, FLAT_JS, 'flag-like name');
 
-    const touched = gitBaseBranch.changedFilesSince(dir, before);
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
     assert.ok(Array.isArray(touched));
     assert.deepEqual(touched, [flagLikeName]);
   });
@@ -326,7 +328,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row62'),
       _git: {
@@ -547,7 +549,7 @@ describe('refactor-trigger: disposition + ledger', () => {
     const evalOutputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(evaluate)'),
       _core: { output: (v) => evalOutputs.push(v) },
@@ -570,7 +572,7 @@ describe('refactor-trigger: disposition + ledger', () => {
     const declineOutputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'decline', '--phase', '1', '--reason', 'not now', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(decline)'),
       _core: { output: (v) => declineOutputs.push(v) },
@@ -816,7 +818,7 @@ describe('refactor-trigger: strict mode -> broken-windows ledger', () => {
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row86'),
       _core: { output: (v) => outputs.push(v) },
@@ -895,7 +897,7 @@ describe('refactor-trigger: strict-mode enforcement-gap warning', () => {
     const outputs = [];
     routeRefactorTriggerCommand({
       args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
-      cwd: dir,
+      ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('swe-3'),
       _core: { output: (v) => outputs.push(v) },

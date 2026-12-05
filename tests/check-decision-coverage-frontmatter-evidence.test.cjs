@@ -27,6 +27,7 @@ const { createTempGitProject, cleanup } = require('./helpers.cjs');
 const { evaluateDecisionCoverageVerify } = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
 const { evaluateDecisionCoveragePlan } = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // The published caps of the shipped-artifact scan (the gate owns the constants privately; the
 // boundary rows below pin them by BEHAVIOUR — a change to either cap fails a row).
@@ -72,7 +73,7 @@ function withWorkstream(name, fn) {
 }
 
 function verify(dir) {
-  return withWorkstream(null, () => evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE_DIR, CONTEXT] }));
+  return withWorkstream(null, () => evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE_DIR, CONTEXT] }));
 }
 
 /** The exact verdict `decision-coverage-verify` returns for these honored decision ids. */
@@ -206,7 +207,7 @@ describe('GSD_WORKSTREAM selects the workstream config for decision-coverage-pla
 
   function planFor(dir, workstream) {
     return withWorkstream(workstream, () => evaluateDecisionCoveragePlan({
-      projectDir: dir,
+      ctx: resolveProjectContext(dir),
       args: [PHASE_DIR, '--context', CONTEXT],
     }));
   }
