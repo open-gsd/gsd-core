@@ -130,13 +130,15 @@ Typing the verbs (Phases 2a to 2c-2) is not enough on its own: a library functio
 
 #4785 already shipped three things:
 
-- an absolute verify-command target outside the root reports `outside_root` (`src/verify-command-grounding.cts:746-755`)
+- an absolute verify-command target outside the root reports `outside_root` (`resolveVerifyCommandTarget` in `src/verify-command-grounding.cts`)
 - quick mode runs the probe
 - the executor's guard covers `<automated>` execution
 
 The lexical predicate (`tryWithinRootLexical`) is used deliberately, because existence is not evidence for a target that may not exist yet. That stays.
 
 What remains is the **base** the target is compared against. The probe compares against the resolved project root. Under §2.4 that is the main checkout, so in exactly #4767's scenario an orchestrator-absolute path inside the main checkout still counts as "inside". Execution targets compare against `ctx.worktreeRoot`.
+
+**Shipped (#6045).** `probePhaseVerifyCommands` and `resolveVerifyCommandTarget` take a `worktreeRoot` option and `check verify-command-paths` passes `ctx.worktreeRoot`. A relative target resolves from it, since that is the directory the command runs in, and containment is judged against it. In a linked worktree an absolute target outside the worktree, and any relative target that lexically escapes it (a sibling as well as a bare climb, including one that lands in the main checkout), reports `outside_root`; the non-linked layout keeps warning only for a bare ancestor climb (#2401), a deliberate asymmetry. Without a `worktreeRoot`, or when it names the same directory as the project root (compared by realpath), behavior is unchanged.
 
 This is a warning, never a blocker. A false blocker is "worse than the bug this feature fixes" (#3678).
 
