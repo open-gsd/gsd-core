@@ -1383,7 +1383,7 @@ const PLAN_LIST_WAVE_HEADER_RE = /^\*{0,2}Wave\s+\d+\b/i;
  * decided which plans were missing: a `-` checkbox row naming one of this phase's plans, never a fenced line, a
  * `*` bullet, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the first existing
  * row whose id sorts after it, else after the last row (and that row's indented detail lines); a loose list
- * (blank lines between rows) keeps its blank-line separators, and rows are written in the list's own line ending
+ * (blank lines between rows of one wave) keeps its blank-line separators, and rows are written in the list's own line ending
  * (`cr`). The list ends at a heading or prose line, not at a Wave header or an indented detail line.
  * A list with no real row (only the stub, or unrelated checkboxes) takes the rows at the stub's position, else
  * directly under the anchor, in plan-id order.
@@ -1418,8 +1418,11 @@ function mergePlanRows(
   const incoming = missingPlanFiles
     .map((file) => ({ id: file.replace(/-PLAN\.md$/i, ''), file }))
     .sort((a, b) => comparePlanIds(a.id, b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  // A list that is loose (a blank line between two of its rows) gets a blank line between the rows it receives too.
-  const loose = real.some((r, k) => k > 0 && lines.slice(real[k - 1].index + 1, r.index).some((l) => l.trim() === ''));
+  // A list that is loose (a blank line between two rows of one wave) gets a blank line between the rows it receives too.
+  const loose = real.some((r, k) => {
+    const between = k > 0 ? lines.slice(real[k - 1].index + 1, r.index) : [];
+    return between.some((l) => l.trim() === '') && !between.some((l) => PLAN_LIST_WAVE_HEADER_RE.test(l));
+  });
   const rowLine = (file: string): string => `- [ ] ${file}${cr}`;
   const before = new Map<number, string[]>();
   const after: string[] = [];
