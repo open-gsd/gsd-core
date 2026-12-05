@@ -16,6 +16,7 @@ const { scanFencedBlocks, tokenizeHeadings, collectSection, iterateBullets } = r
 const { splitTableRow, isDelimiterRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { extractPhaseFieldMultiline } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('roadmap get-phase command', () => {
   let tmpDir;
@@ -7341,8 +7342,8 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
     const build = (k, m) => [...Array(k).fill(SHIPPED).flat(), ...ACTIVE, ...Array(m).fill(BACKLOG).flat()].join('\n');
     fc.assert(fc.property(fc.nat({ max: 3 }), fc.nat({ max: 3 }), (k, m) => {
       const content = build(k, m);
-      const at = activeScopeStart(content, tmpDir);
-      assert.strictEqual(at, activeScopeStart(build(k, 0), tmpDir), 'backlog blocks after the heading never move the start');
+      const at = activeScopeStart(content, resolveProjectContext(tmpDir));
+      assert.strictEqual(at, activeScopeStart(build(k, 0), resolveProjectContext(tmpDir)), 'backlog blocks after the heading never move the start');
       const scope = content.slice(at);
       assert.ok(scope.trimStart().startsWith('## v2.0 Active'), `scope starts at the active milestone (k=${k})`);
       assert.ok(!scope.includes('Old Scheduler'), 'no shipped block is in scope');
@@ -7355,7 +7356,7 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
       '- [ ] **Phase 2: Active**', '- [ ] **Phase 3: Active**', '',
       '<details>', '<summary>Backlog A</summary>', '- [ ] **Phase 999.1: A**', '</details>',
       '<details>', '<summary>Backlog B</summary>', '- [ ] **Phase 999.2: B**', '</details>'].join('\n');
-    const scope = content.slice(activeScopeStart(content, tmpDir));
+    const scope = content.slice(activeScopeStart(content, resolveProjectContext(tmpDir)));
     assert.ok(scope.includes('Phase 2: Active'), 'active phases stay in scope');
     assert.ok(!scope.includes('Phase 1: Old'), 'shipped block stays out');
   });
@@ -7661,11 +7662,11 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
     const { activeScope } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
     const below = [...ACTIVE, '<DETAILS>', '<summary>old</summary>', '- [ ] **Phase 68: Old**', '</DETAILS>', ''].join('\n');
-    const a = activeScope(below, tmpDir);
+    const a = activeScope(below, resolveProjectContext(tmpDir));
     assert.strictEqual(a.end, below.indexOf('<DETAILS>'));
     assert.ok(!below.slice(a.start, a.end).includes('Old'));
     const above = ['<DETAILS>', '<summary>old</summary>', '</DETAILS>', ...ACTIVE].join('\n');
-    const b = activeScope(above, tmpDir);
+    const b = activeScope(above, resolveProjectContext(tmpDir));
     assert.strictEqual(above.slice(b.start).trimStart().split('\n', 1)[0], '## v2.0 Active');
     assert.strictEqual(b.end, above.length);
   });
@@ -7674,7 +7675,7 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
     const { activeScope } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
     const content = ['<details>', '<summary>v1.0</summary>', '', ...ACTIVE].join('\n');
-    assert.strictEqual(activeScope(content, tmpDir).start, 0);
+    assert.strictEqual(activeScope(content, resolveProjectContext(tmpDir)).start, 0);
   });
 
   test('property: no number of shipped blocks below the active milestone enters its writable scope', () => {
@@ -7685,7 +7686,7 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
       const tag = (t) => (upper ? t.toUpperCase() : t);
       const block = SHIPPED.map((l) => (l === '<details>' ? tag(l) : l === '</details>' ? tag(l) : l));
       const content = [...Array(above).fill(block).flat(), ...ACTIVE, ...Array(below).fill(block).flat()].join('\n');
-      const { start, end } = activeScope(content, tmpDir);
+      const { start, end } = activeScope(content, resolveProjectContext(tmpDir));
       const scope = content.slice(start, end);
       assert.ok(!scope.includes('Old Scheduler'), `above=${above} below=${below}`);
       assert.ok(scope.includes('## v2.0 Active'));

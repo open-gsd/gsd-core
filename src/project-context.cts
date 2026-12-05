@@ -915,43 +915,6 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
   });
 }
 
-/**
- * #6932 (2c-3 program of #6898): the ProjectContext whose `projectRoot` is `path.resolve(root)`, with no walk up to
- * an ancestor `.planning` and no main-checkout fallback. A caller in a subsystem that has not converted yet still
- * holds a string root that the old code used as that directory; this hands it to a converted function without
- * changing which directory is read. The root must be a string. An empty string names the working directory, as it
- * did when it was joined onto paths (`path.join('', '.planning')` is `.planning`), so it is passed as `.` rather
- * than falling through to the ancestor walk, which `resolveProjectContext` does for a falsy `explicit`.
- * Transitional: each later tranche passes its own `ctx` instead, and #6898 deletes this.
- */
-export function contextForRoot(root: string): ProjectContext {
-  if (typeof root !== 'string') {
-    throw new TypeError(`contextForRoot: a project root string is required; got ${root === null ? 'null' : typeof root}`);
-  }
-  return resolveProjectContext(root, { explicit: root === '' ? '.' : root });
-}
-
-/**
- * Transitional cwd for SKIP_ROOT_RESOLUTION commands and the workstream
- * resolution input (Phase 2 deletes this as it migrates skip commands to named
- * fields). Equivalent to the retired `resolveMainWorktreeCwd` remap for
- * non-bare, non-submodule layouts; for bare-main and submodule layouts it uses
- * the first non-bare `git worktree list` entry (the old `dirname(git-common-dir)`
- * pointed at a non-checkout there). The remap: the start
- * directory when it owns `.planning/`; otherwise, inside a linked worktree,
- * that worktree's top level when it owns `.planning/`, else the main checkout;
- * outside a linked worktree the start directory unchanged.
- */
-export function legacyDispatchCwd(
-  ctx: Pick<ProjectContext, 'isLinkedWorktree' | 'repoRoot' | 'worktreeRoot'>,
-  startDir: string,
-): string {
-  if (fs.existsSync(path.join(startDir, '.planning'))) return startDir;
-  if (!ctx.isLinkedWorktree) return startDir;
-  if (fs.existsSync(path.join(ctx.worktreeRoot, '.planning'))) return ctx.worktreeRoot;
-  return ctx.repoRoot;
-}
-
 /** `candidate` relative to `root` when it sits strictly inside it, else null. A child named `..x` is inside. */
 function relativeInside(root: string, candidate: string): string | null {
   const inside = tryWithinRootLexical(candidate, root);

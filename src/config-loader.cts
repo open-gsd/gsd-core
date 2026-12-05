@@ -554,7 +554,7 @@ function _resetRuntimeWarningCacheForTests(): void {
 // re-reads a .gitignore that changed.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- invocation-scope.cjs is an export= CommonJS module
 import invocationScopeMod = require('./invocation-scope.cjs');
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 invocationScopeMod.registerInvocationReset('config-loader.warnings', _resetRuntimeWarningCacheForTests);
 invocationScopeMod.registerInvocationReset('config-loader.gitIgnoredCache', () => { _gitIgnoredCache.clear(); });
 
@@ -633,7 +633,6 @@ function readConfigFilesQuiet(
   ws?: string | null,
 ): { config: Record<string, unknown> | null; configError?: { path: string; message: string } } {
   requireProjectContext(ctx, 'readConfigFilesQuiet');
-  const cwd = ctx.projectRoot;
   let configError: { path: string; message: string } | undefined;
   const readConfig = (file: string): Record<string, unknown> | null => {
     try {
@@ -651,10 +650,10 @@ function readConfigFilesQuiet(
     }
   };
   const activeWs = ws === undefined ? planningWorkspace.resolveEnvWorkstream() : ws?.trim() || null;
-  const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(cwd)) : null;
-  const scoped = readConfig(planningWorkspace.projectConfigPath(cwd, activeWs));
+  const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(ctx)) : null;
+  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs));
   const config = scoped ? (root ? _deepMergeConfig(root, scoped) as Record<string, unknown> : scoped)
-    : root ? readConfig(planningWorkspace.projectConfigPath(cwd, null)) : null;
+    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null)) : null;
   return configError ? { config, configError } : { config };
 }
 
@@ -997,7 +996,6 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
  * a legacy config is still migrated exactly once by ordinary use.
  */
 function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string, unknown> = {}): ConfigResolution {
-  const cwd = ctx.projectRoot;
   // Opt-OUT, not opt-in: omitting the option must preserve the historical
   // write-back for every existing caller.
   const persist = options['persist'] !== false;
@@ -1018,7 +1016,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
 
   let cachedSubRepos: string[] | undefined;
   const getDetectedSubRepos = (): string[] => {
-    if (cachedSubRepos === undefined) cachedSubRepos = detectSubRepos(cwd);
+    if (cachedSubRepos === undefined) cachedSubRepos = detectSubRepos(ctx);
     return cachedSubRepos.slice();
   };
   // Faults are captured, not thrown: the existing control flow (one broad catch

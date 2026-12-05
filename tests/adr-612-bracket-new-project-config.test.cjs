@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { deriveProjectCode } = require('../gsd-core/bin/lib/config.cjs');
-const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runGsdTools, runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -101,7 +101,7 @@ describe('#5067 initialization and alias contracts', () => {
     fs.writeFileSync(file, JSON.stringify({ phase_naming: 'sequential' }));
     const before = fs.readFileSync(file, 'utf8');
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
-    assert.equal(loadConfig(contextForRoot(dir)).phase_naming, 'generated');
+    assert.equal(loadConfig(stubProjectContext(dir)).phase_naming, 'generated');
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   });
 });
@@ -126,7 +126,7 @@ describe('#5067 initialization boundaries', () => {
     const file = path.join(dir, '.planning', 'config.json');
     assert.equal(JSON.parse(fs.readFileSync(file)).phase_id_convention, undefined);
     const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
-    assert.equal(loadConfig(contextForRoot(dir)).phase_id_convention, null);
+    assert.equal(loadConfig(stubProjectContext(dir)).phase_id_convention, null);
   });
   test('defaults and choices layer before derivation', () => {
     const dir = project();
@@ -264,7 +264,7 @@ describe('bracket project codes and phase naming', () => {
       const read = runGsdToolsCaptured(['config-get', 'phase_naming'], dir, isolatedEnv({ home: dir }));
       assert.equal(JSON.parse(read.stdout), 'generated');
       assert.equal(read.stderr, '');
-      const ctx = contextForRoot(dir);
+      const ctx = stubProjectContext(dir);
       assert.equal(loadConfig(ctx).phase_naming, 'generated');
       assert.equal(phaseDirectoryOptions(ctx).phaseNaming, 'generated');
       assert.equal(phaseDirectoryOptions(ctx, { phase_naming: alias }).phaseNaming, 'generated');

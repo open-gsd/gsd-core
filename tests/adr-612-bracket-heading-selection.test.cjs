@@ -35,6 +35,7 @@ const assert = require('node:assert/strict');
 
 const core = require('../gsd-core/bin/lib/phase-id.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const B = core.PHASE_HEADING_BASELINE;
 
 // ─── Base spellings, transcribed by hand from d04592de ─────────────────────
@@ -449,7 +450,7 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
 
   test('config at ROOT only, no workstream active', () => {
     const d = setup({ root: 'bracket' });
-    try { withWs(null, () => assert.equal(resolvePhaseIdConvention(d), 'bracket')); } finally { cleanupDir(); }
+    try { withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'bracket')); } finally { cleanupDir(); }
   });
 
   test('config at ROOT only, workstream active — falls back to root', () => {
@@ -457,12 +458,12 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
     // missing from disk: the ROADMAP read resolved from one base, the directory
     // read from the other.
     const d = setup({ root: 'bracket' });
-    try { withWs('ws1', () => assert.equal(resolvePhaseIdConvention(d), 'bracket')); } finally { cleanupDir(); }
+    try { withWs('ws1', () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'bracket')); } finally { cleanupDir(); }
   });
 
   test('config at WORKSTREAM only, workstream active', () => {
     const d = setup({ ws: 'bracket' });
-    try { withWs('ws1', () => assert.equal(resolvePhaseIdConvention(d), 'bracket')); } finally { cleanupDir(); }
+    try { withWs('ws1', () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'bracket')); } finally { cleanupDir(); }
   });
 
   test('config at BOTH — the workstream wins', () => {
@@ -473,7 +474,7 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
     // tests/adr-612-bracket-coherence.test.cjs.
     const d = setup({ root: 'milestone-prefixed', ws: 'bracket' });
     try {
-      withWs('ws1', () => assert.equal(resolvePhaseIdConvention(d), 'bracket'));
+      withWs('ws1', () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'bracket'));
     } finally { cleanupDir(); }
   });
 
@@ -487,10 +488,10 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
       const prev = process.env.GSD_PROJECT;
       process.env.GSD_PROJECT = 'proj1';
       try {
-        assert.equal(resolvePhaseIdConvention(d), null, 'root must not leak into a project scope');
+        assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null, 'root must not leak into a project scope');
         fsx.writeFileSync(path.join(d, '.planning', 'proj1', 'config.json'),
           JSON.stringify({ phase_id_convention: 'bracket' }));
-        assert.equal(resolvePhaseIdConvention(d), 'bracket');
+        assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'bracket');
       } finally {
         if (prev === undefined) delete process.env.GSD_PROJECT; else process.env.GSD_PROJECT = prev;
       }
@@ -499,21 +500,21 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
 
   test('config at WORKSTREAM only, no workstream active — not visible', () => {
     const d = setup({ ws: 'bracket' });
-    try { withWs(null, () => assert.equal(resolvePhaseIdConvention(d), null)); } finally { cleanupDir(); }
+    try { withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null)); } finally { cleanupDir(); }
   });
 
   test('absent, empty, and unparseable configs all resolve to null', () => {
     const d = setup({});
     try {
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d), null, 'absent'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null, 'absent'));
       fs.writeFileSync(path.join(d, '.planning', 'config.json'), '{}');
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d), null, 'empty object'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null, 'empty object'));
       fs.writeFileSync(path.join(d, '.planning', 'config.json'), '{ not json');
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d), null, 'unparseable'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null, 'unparseable'));
       fs.writeFileSync(path.join(d, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: '' }));
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d), null, 'empty string'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null, 'empty string'));
       fs.writeFileSync(path.join(d, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: true }));
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d), null, 'non-string'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), null, 'non-string'));
     } finally { cleanupDir(); }
   });
 
@@ -523,7 +524,7 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
     const d = setup({ root: 'milestone-prefixed', ws: 'bracket' });
     try {
       withWs(null, () => assert.equal(
-        resolvePhaseIdConvention(d, 'ws1'), 'bracket',
+        resolvePhaseIdConvention(stubProjectContext(d), 'ws1'), 'bracket',
         'a workstream passed by argument must resolve its OWN config, not the root',
       ));
     } finally { cleanupDir(); }
@@ -532,8 +533,8 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
   test('arg and env resolve identically — `--workstream ws1` === `GSD_WORKSTREAM=ws1`', () => {
     const d = setup({ root: 'milestone-prefixed', ws: 'bracket' });
     try {
-      const viaArg = withWs(null, () => resolvePhaseIdConvention(d, 'ws1'));
-      const viaEnv = withWs('ws1', () => resolvePhaseIdConvention(d));
+      const viaArg = withWs(null, () => resolvePhaseIdConvention(stubProjectContext(d), 'ws1'));
+      const viaEnv = withWs('ws1', () => resolvePhaseIdConvention(stubProjectContext(d)));
       assert.equal(viaArg, viaEnv, 'arg-driven and env-driven callers must agree');
       assert.equal(viaArg, 'bracket');
     } finally { cleanupDir(); }
@@ -545,17 +546,17 @@ describe('#612 PR-2: phase_id_convention resolves workstream -> root', () => {
       fs.writeFileSync(path.join(d, '.planning', 'workstreams', 'ws1', 'config.json'),
         JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
       // env names ws1; the ARGUMENT names no workstream at all -> root scope.
-      withWs('ws1', () => assert.equal(resolvePhaseIdConvention(d, null), 'bracket'));
+      withWs('ws1', () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d), null), 'bracket'));
       // env names nothing; the ARGUMENT names ws1 -> the workstream's own value.
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d, 'ws1'), 'milestone-prefixed'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d), 'ws1'), 'milestone-prefixed'));
     } finally { cleanupDir(); }
   });
 
   test('omitting ws keeps the env fallback — pre-#2761 call sites are unchanged', () => {
     const d = setup({ root: 'milestone-prefixed', ws: 'bracket' });
     try {
-      withWs('ws1', () => assert.equal(resolvePhaseIdConvention(d), 'bracket'));
-      withWs(null, () => assert.equal(resolvePhaseIdConvention(d), 'milestone-prefixed'));
+      withWs('ws1', () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'bracket'));
+      withWs(null, () => assert.equal(resolvePhaseIdConvention(stubProjectContext(d)), 'milestone-prefixed'));
     } finally { cleanupDir(); }
   });
 });
@@ -628,7 +629,7 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
       try {
         const content = fs.readFileSync(
           path.join(d, '.planning', 'workstreams', 'foo', 'ROADMAP.md'), 'utf-8');
-        windows.push(withWs(null, () => extractCurrentMilestone(content, d, 'foo')));
+        windows.push(withWs(null, () => extractCurrentMilestone(content, resolveProjectContext(d), 'foo')));
       } finally { cleanupDir(); }
     }
     assert.equal(windows[0], windows[1],
@@ -646,7 +647,7 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
     try {
       const content = fs.readFileSync(
         path.join(d, '.planning', 'workstreams', 'foo', 'ROADMAP.md'), 'utf-8');
-      assert.ok(scopedToGsd02(withWs(null, () => extractCurrentMilestone(content, d, 'foo'))));
+      assert.ok(scopedToGsd02(withWs(null, () => extractCurrentMilestone(content, resolveProjectContext(d), 'foo'))));
     } finally { cleanupDir(); }
   });
 
@@ -656,8 +657,8 @@ describe('#2761 B1: a workstream\'s convention scopes ITS OWN roadmap read', () 
     try {
       const content = fs.readFileSync(
         path.join(d, '.planning', 'workstreams', 'foo', 'ROADMAP.md'), 'utf-8');
-      const viaArg = withWs(null, () => extractCurrentMilestone(content, d, 'foo'));
-      const viaEnv = withWs('foo', () => extractCurrentMilestone(content, d, undefined));
+      const viaArg = withWs(null, () => extractCurrentMilestone(content, resolveProjectContext(d), 'foo'));
+      const viaEnv = withWs('foo', () => extractCurrentMilestone(content, resolveProjectContext(d), undefined));
       assert.equal(viaArg, viaEnv, 'arg-driven and env-driven reads must agree');
       assert.ok(scopedToGsd02(viaArg), 'both must take the workstream\'s own bracket scoping');
     } finally { cleanupDir(); }
