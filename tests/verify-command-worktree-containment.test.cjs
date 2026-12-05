@@ -89,12 +89,60 @@ describe('#6045 execution targets are contained against the worktree root', () =
     assert.equal(r.reason, 'outside_root');
   });
 
-  test('U6: a relative target inside the worktree is contained and is probed against the project root', () => {
+  test('U6: a relative target inside the worktree is contained and is probed in the worktree it runs in', () => {
     const l = layout('u6');
-    fs.mkdirSync(path.join(l.P, 'src'), { recursive: true });
     const r = probe('cd src && ls', l);
     assert.equal(r.severity, 'none');
     assert.equal(r.reason, null);
+    assert.equal(r.target, path.join(l.W, 'src'));
+  });
+
+  test('U6b: a directory that exists only in the main checkout is not found by a relative cd from the worktree', () => {
+    const l = layout('u6b');
+    fs.mkdirSync(path.join(l.P, 'main-only'), { recursive: true });
+    const r = probe('cd main-only && ls', l);
+    assert.equal(r.status, 'broken');
+    assert.equal(r.reason, 'missing_dir');
+  });
+
+  test('U13: a relative sibling of the worktree root warns outside_root (stricter than the non-linked layout, by design)', () => {
+    const l = layout('u13');
+    const r = probe('cd ../sibling && ls', l);
+    assert.equal(r.severity, 'warning');
+    assert.equal(r.reason, 'outside_root');
+  });
+
+  test('U14: two spellings of one checkout (symlink alias) behave as the single-root layout, not as a linked worktree', (t) => {
+    const real = path.join(ROOT, 'u14-real');
+    const alias = path.join(ROOT, 'u14-alias');
+    fs.mkdirSync(path.join(real, 'scripts'), { recursive: true });
+    try {
+      fs.symlinkSync(real, alias, 'dir');
+    } catch {
+      t.skip('symlinks are not creatable on this platform');
+      return;
+    }
+    const inside = path.join(alias, 'scripts');
+    const r = resolveVerifyCommandTarget(`cd ${inside} && ls`, { projectRoot: alias, worktreeRoot: real });
+    assert.equal(r.severity, 'none');
+    assert.equal(r.reason, null);
+    const missing = resolveVerifyCommandTarget(`cd ${path.join(alias, 'nope')} && ls`, { projectRoot: alias, worktreeRoot: real });
+    assert.equal(missing.reason, 'missing_dir', 'the single-root verdict, a blocker, is unchanged');
+  });
+
+  test('U15: for any relative target, outside_root holds iff it lexically escapes the worktree root', () => {
+    const l = layout('u15');
+    const seg = fc.constantFrom('..', '.', 'a', 'b', 'src');
+    fc.assert(
+      fc.property(fc.array(seg, { minLength: 1, maxLength: 5 }), (segs) => {
+        const rel = segs.join('/');
+        const resolved = path.resolve(l.W, rel);
+        const inside = resolved === l.W || resolved.startsWith(l.W + path.sep);
+        const r = probe(`cd ${rel} && ls`, l);
+        assert.equal(r.reason === 'outside_root', !inside);
+        if (!inside) assert.equal(r.severity, 'warning');
+      }),
+    );
   });
 
   test('U7: a sibling whose name merely extends the worktree root is outside (boundary, not prefix)', () => {

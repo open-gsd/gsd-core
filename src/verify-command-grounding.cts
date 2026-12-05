@@ -744,17 +744,26 @@ function resolveVerifyCommandTarget(command: unknown, options?: ResolveOptions):
 
   const norm = toSlash(stripQuotes(rawTarget));
   const isAbs = path.isAbsolute(norm);
-  const target = isAbs ? path.normalize(norm) : path.resolve(base, norm);
+
+  // #6045: the command executes in the worktree, so a relative target resolves from it and containment is judged
+  // against it. Under a linked worktree the project root is the main checkout, which would count a main-checkout
+  // target as inside. Two spellings of one directory (a symlink alias such as /tmp vs /private/tmp) are the same
+  // checkout, not a linked worktree: then the project root stays the one base, exactly as before.
+  const realOrResolved = (p: string): string => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const worktreeOpt = typeof opts.worktreeRoot === 'string' && opts.worktreeRoot !== '' ? opts.worktreeRoot : base;
+  const execRootDiffers = path.resolve(worktreeOpt) !== path.resolve(base) && realOrResolved(worktreeOpt) !== realOrResolved(base);
+  const execRoot = execRootDiffers ? worktreeOpt : base;
+  const target = isAbs ? path.normalize(norm) : path.resolve(execRoot, norm);
 
   result.form = form;
   result.rawTarget = rawTarget;
   result.target = target;
-
-  // #6045: the command executes in the worktree, so containment is judged against it. Under a linked worktree the
-  // project root is the main checkout, which would count a main-checkout target as inside. The filesystem probe below
-  // keeps the project root as its base, so no new `missing_dir` blocker appears.
-  const execRoot = typeof opts.worktreeRoot === 'string' && opts.worktreeRoot !== '' ? opts.worktreeRoot : base;
-  const execRootDiffers = path.resolve(execRoot) !== path.resolve(base);
 
   if (isAbs) {
     // #4767: an absolute target outside the execution root is `outside_root`, same
@@ -767,9 +776,10 @@ function resolveVerifyCommandTarget(command: unknown, options?: ResolveOptions):
       return result;
     }
   } else if (execRootDiffers) {
-    // #6045: a relative target is resolved from the execution root. Any lexical escape from it warns: from a linked
-    // worktree a relative climb that lands in the main checkout is exactly the shape #4767 describes.
-    if (tryWithinRootLexical(path.resolve(execRoot, norm), execRoot) === null) {
+    // #6045: any lexical escape from the execution root warns, including a sibling (`cd ../x`): from a linked worktree a
+    // relative climb that lands in the main checkout is exactly the shape #4767 describes. Deliberately stricter than
+    // the non-linked arm below, which warns only for a bare ancestor climb (#2401).
+    if (tryWithinRootLexical(target, execRoot) === null) {
       result.status = 'ok';
       result.severity = 'warning';
       result.reason = 'outside_root';
