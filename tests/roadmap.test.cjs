@@ -2888,6 +2888,43 @@ describe('#6169: plan-row insertion and count rewrite use the detection scope', 
     assert.equal(out.match(/SETUP-2-01-PLAN\.md/g).length, 1, `existing SETUP-2 row duplicated\n${out}`);
   });
 
+  test('(control) a digit-leading custom id (2-core) drops the row of a deleted PLAN file from its own section only', () => {
+    const roadmap = [
+      '# ROADMAP',
+      '',
+      '## Milestone v1.0',
+      '',
+      '### Phase 2: Numeric',
+      '',
+      '**Plans:** 1 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 02-01-PLAN.md',
+      '',
+      '### Phase 2-core: Core',
+      '',
+      '**Plans:** 2 plans',
+      '',
+      'Plans:',
+      '',
+      '- [ ] 2-01-PLAN.md',
+      '- [ ] 2-02-PLAN.md',
+      '',
+    ].join('\n');
+    const coreDir = path.join(tmpDir, '.planning', 'phases', '2-core-setup');
+    fs.mkdirSync(coreDir, { recursive: true });
+    fs.writeFileSync(path.join(coreDir, '.phase-id'), '2-core\n');
+    const out = run(roadmap, ['2-01-PLAN.md'], {
+      phase: '2-core', dir: '2-core-setup', config: { phase_naming: 'custom' },
+    });
+    const numeric = out.slice(out.indexOf('### Phase 2:'), out.indexOf('### Phase 2-core:'));
+    const core = out.slice(out.indexOf('### Phase 2-core:'));
+    assert.equal(numeric, roadmap.slice(roadmap.indexOf('### Phase 2:'), roadmap.indexOf('### Phase 2-core:')), `numeric Phase 2 was edited\n${out}`);
+    assert.ok(!core.includes('2-02-PLAN.md'), `stale 2-core row not dropped\n${out}`);
+    assert.ok(core.includes('- [ ] 2-01-PLAN.md'), `live 2-core row lost\n${out}`);
+  });
+
   test('a `# Phase 12` level-1 heading is a writable target and receives its rows', () => {
     const out = run(['# Phase 12: Test phase', '', '**Plans:** 3 plans', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', ''].join('\n'));
     assert.equal(lastOutput.updated, true, JSON.stringify(lastOutput));
@@ -2908,7 +2945,7 @@ describe('#6169: plan-row insertion and count rewrite use the detection scope', 
     assert.equal(out, roadmap);
   });
 
-  test('a nested sub-section with its own **Plans:** line: the first **Plans:** in the phase is rewritten, the nested one is left alone', () => {
+  test('(control) a nested sub-section with its own **Plans:** line: the first **Plans:** in the phase is rewritten, the nested one is left alone', () => {
     const out = run([
       '# ROADMAP', '', '### Phase 12: Test phase', '', '**Plans:** 3 plans', '',
       '#### Details', '', '**Plans:** stale nested', '', 'Plans:', '', '- [ ] 12-01-PLAN.md', '- [ ] 12-02-PLAN.md', '',
