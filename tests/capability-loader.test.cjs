@@ -1131,6 +1131,7 @@ describe('loadRegistry — #1461 OVL-1: a throwing cross-capability validator sk
 // registry + a warning.
 // ---------------------------------------------------------------------------
 const realGenerator = require('../scripts/gen-capability-registry.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('loadRegistry — #1461 OVL-2: a throwing buildRegistry falls back to first-party, never crashes', () => {
   test('buildRegistry THROWING returns the first-party base + a warning (loop consumers still get a usable registry)', (t) => {
@@ -1517,7 +1518,7 @@ describe('issue #2045 AC2 — capability state reports surfaced:true', () => {
     const cwd = makeCwd();
     process.env.GSD_HOME = home;
     try {
-      const state = resolveCapabilityRuntimeState(cwd, rcd);
+      const state = resolveCapabilityRuntimeState(resolveProjectContext(cwd), rcd);
       const cap = state.capabilities.find((c) => c.id === CAP_ID);
       assert.ok(cap, `AC2: capability state must list "${CAP_ID}" as present`);
       assert.equal(cap.surfaced, true, 'AC2: surfaced must be true');
@@ -1540,7 +1541,7 @@ describe('issue #2045 AC3 — enable/set accepts an installed third-party cap [D
     const cwd = makeCwd();
     process.env.GSD_HOME = home;
     try {
-      const result = setCapabilityState(cwd, rcd, [{ id: CAP_ID, enabled: true }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: CAP_ID, enabled: true }]);
       const unknownErr = (result.errors || []).find((e) => /unknown capability/i.test(String(e)));
       assert.ok(!unknownErr, `AC3: must not error "unknown capability" for installed third-party cap — got errors: ${JSON.stringify(result.errors)}`);
       const cap = (result.capabilities || []).find((c) => c.id === CAP_ID);
@@ -1556,7 +1557,7 @@ describe('issue #2045 AC3 — enable/set accepts an installed third-party cap [D
     const home = tmpDir('issue2045-home-empty-');
     process.env.GSD_HOME = home;
     try {
-      const result = setCapabilityState(cwd, rcd, [{ id: 'nonexistent-cap-2045', enabled: true }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'nonexistent-cap-2045', enabled: true }]);
       const unknownErr = (result.errors || []).find((e) => /unknown capability/i.test(String(e)));
       assert.ok(unknownErr, 'AC5: truly-unknown id must still be rejected (writer validates against composed registry, not "accept all")');
     } finally {
@@ -1570,7 +1571,7 @@ describe('issue #2045 AC3 — enable/set accepts an installed third-party cap [D
     const home = tmpDir('issue2045-home-empty-');
     process.env.GSD_HOME = home;
     try {
-      const state = resolveCapabilityRuntimeState(cwd, rcd);
+      const state = resolveCapabilityRuntimeState(resolveProjectContext(cwd), rcd);
       // 'ui' is a first-party skill-owning capability; it must still be present.
       const ui = state.capabilities.find((c) => c.id === 'ui');
       assert.ok(ui, 'AC5: first-party "ui" capability still present');
