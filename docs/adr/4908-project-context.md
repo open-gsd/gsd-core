@@ -138,6 +138,8 @@ The lexical predicate (`tryWithinRootLexical`) is used deliberately, because exi
 
 What remains is the **base** the target is compared against. The probe compares against the resolved project root. Under §2.4 that is the main checkout, so in exactly #4767's scenario an orchestrator-absolute path inside the main checkout still counts as "inside". Execution targets compare against `ctx.worktreeRoot`.
 
+**Shipped (#6045).** `probePhaseVerifyCommands` and `resolveVerifyCommandTarget` take a `worktreeRoot` option and `check verify-command-paths` passes `ctx.worktreeRoot`. Containment is judged against it; the filesystem probe keeps the project root as its base so no new `missing_dir` blocker appears. In a linked worktree an absolute target outside the worktree, and any relative target that lexically escapes it (including one that lands in the main checkout), reports `outside_root`. Without a `worktreeRoot`, or when it equals the project root, behavior is unchanged.
+
 This is a warning, never a blocker. A false blocker is "worse than the bug this feature fixes" (#3678).
 
 ### 5. Tool resolution is part of the context (#4834)
