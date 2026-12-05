@@ -25,9 +25,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4748: the phase token is the canonical grammar (src/phase-id.cts) — digits,
-# an optional uppercase letter, any number of dotted segments — so `12A` and
-# `23.1.2` extract whole instead of truncating to `12` / `23.1`.
+# #4748: phase tokens follow src/phase-id.cts, so `12A` and `23.1.2` extract whole.
 FROM_PHASE=""
 if echo "$GSD_ARGS" | grep -qE '\-\-from\s+[0-9]'; then
   FROM_PHASE=$(echo "$GSD_ARGS" | grep -oE '\-\-from\s+[0-9]+[A-Z]?(\.[0-9]+)*' | awk '{print $2}')
@@ -87,17 +85,15 @@ if [[ "$INIT_AUTONOMOUS" == @file:* ]]; then INIT_AUTONOMOUS=$(cat "${INIT_AUTON
 
 Extract `section_manifest` from `INIT_AUTONOMOUS` (used by the `converge-*` sections below and in step 3).
 
-If `PLAN_STRATEGY` is `converge`, the dispatch below carries `--override-gate` (#4600): the operator's explicit `--converge`/`--cross-ai` overrides the convergence feature gate for this run. Without the flag, `PLAN_STRATEGY` is `local` and this block never appends it.
+If `PLAN_STRATEGY` is `converge`, the dispatch below carries `--override-gate` (#4600): the explicit `--converge`/`--cross-ai` overrides the convergence feature gate. Without it, `PLAN_STRATEGY` is `local` and the block never appends it.
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-# Lane flags derived from the declared roster (#2800/#2272); --all and --text are convergence
-# controls, not reviewer lanes, so they stay literal.
-# This block must stay AFTER the launcher preamble (above) because it calls `gsd_run` —
-# do not move it back above the preamble in a future edit.
+# Lane flags come from the declared roster (#2800/#2272); --all and --text are not lanes.
+# Keep this block AFTER the launcher preamble: it calls `gsd_run`.
 CONVERGENCE_ARGS=""
 for REVIEW_FLAG in $(gsd_run review-lane flags) --all --text; do
   if echo "$GSD_ARGS" | grep -qE "(^|[[:space:]])${REVIEW_FLAG}([[:space:]]|$)"; then
@@ -111,9 +107,7 @@ if echo "$GSD_ARGS" | grep -qE '\-\-max-cycles\s+[0-9]+'; then
   CONVERGENCE_ARGS="${CONVERGENCE_ARGS} --max-cycles ${MAX_CYCLES_ARG}"
 fi
 
-# #4600: the dispatched convergence workflow re-checks the feature gate in its own §1.5 —
-# an explicit --converge/--cross-ai must override it, so mark this dispatch explicitly.
-# Conditional on PLAN_STRATEGY: a local-strategy run must never carry the override.
+# #4600: only a converge-strategy dispatch carries the override.
 if [ "${PLAN_STRATEGY}" = "converge" ]; then
   CONVERGENCE_ARGS="${CONVERGENCE_ARGS} --override-gate"
 fi
