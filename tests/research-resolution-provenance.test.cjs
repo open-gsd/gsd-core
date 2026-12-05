@@ -822,3 +822,191 @@ describe('the resolution rule says the same thing on every prompt surface (#5438
     assert.match(citing()['planner row'], /Never add a decision yourself/);
   });
 });
+
+// The Resolve step's recorded form, run through plan-phase's step 13a gate. The fixture is the CONTEXT.md
+// template's own `<decisions>` block with its D-NN placeholder bullets given text; the answer goes in as the next
+// unused D-NN, in the bullet form the Resolve step names, after the last decision outside Claude's Discretion.
+describe('a ruling recorded in the Resolve step\'s form is a decision the step 13a gate tracks (#5438)', () => {
+  const { evaluateDecisionCoveragePlan } = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+  const { createTempProject, cleanup } = require('./helpers.cjs');
+
+  const PHASE_DIR = '.planning/phases/01-cache';
+  const CONTEXT = `${PHASE_DIR}/01-CONTEXT.md`;
+  const RULING = 'Expire cached guest contract entries after ninety seconds';
+
+  const recordedForm = once(() => {
+    const step = span(read('gsd-core/references/revision-loop.md'), '3. **Resolve**', /\n4\. \*\*Close\*\*/).replace(/\s+/g, ' ');
+    const form = step.match(/bullet form `([^`]*D-NN[^`]*<ruling>[^`]*)`/);
+    assert.ok(form, 'the Resolve step names the bullet form it records');
+    // The step places the answer outside Claude's Discretion and does not name the end of the block, which is inside
+    // the Discretion area: that area is the template's last.
+    assert.match(step, /under the checker's CONTEXT\.md `<decisions>`, outside Claude's Discretion/);
+    assert.doesNotMatch(step, /<\/decisions>|last bullet|end of the (decisions|block)/i);
+    return form[1];
+  });
+
+  // The template's first <decisions> block, each placeholder bullet given distinct text no plan below repeats.
+  const templateDecisions = once(() => {
+    const block = read('gsd-core/templates/context.md').match(/<decisions>\n[\s\S]*?\n<\/decisions>/);
+    assert.ok(block, 'the CONTEXT.md template carries a <decisions> block');
+    assert.match(block[0], /\n### Claude's Discretion\n/, 'the template keeps a Claude\'s Discretion area');
+    return block[0].replace(/^- \*\*(D-\d+):\*\* \[[^\]]*\]$/gm, (_, id) => `- **${id}:** Template decision ${id} about an unrelated area of work`);
+  });
+
+  function nextUnusedId(decisions) {
+    const ids = [...decisions.matchAll(/^- \*\*D-(\d+):\*\*/gm)].map((m) => Number(m[1]));
+    assert.ok(ids.length > 0, 'the template block carries D-NN bullets');
+    return `D-${String(Math.max(...ids) + 1).padStart(2, '0')}`;
+  }
+
+  // Outside Claude's Discretion: after the last D-NN bullet above that heading. Inside: as the last bullet before
+  // </decisions>, which lands under the Discretion heading.
+  function record(decisions, bullet, placement) {
+    if (placement === 'inside discretion') return decisions.replace(/\n<\/decisions>$/, `\n${bullet}\n</decisions>`);
+    const discretion = decisions.indexOf("\n### Claude's Discretion\n");
+    const above = decisions.slice(0, discretion);
+    const last = above.lastIndexOf('\n- **D-');
+    const end = above.indexOf('\n', last + 1);
+    return `${decisions.slice(0, end)}\n${bullet}${decisions.slice(end)}`;
+  }
+
+  const plan = (cites) => [
+    '---',
+    'phase: 01-cache',
+    'plan: 01',
+    '---',
+    '',
+    '<objective>Add a response cache in front of the guest contract lookup.</objective>',
+    '',
+    '<tasks>',
+    '<task type="auto">',
+    '  <name>Task 1: cache</name>',
+    `  <action>Build the cache, per ${cites.join(', ')}.</action>`,
+    '</task>',
+    '</tasks>',
+    '',
+  ].join('\n');
+
+  function gate(context, cites) {
+    const dir = createTempProject('research-ruling-');
+    try {
+      fs.mkdirSync(path.join(dir, PHASE_DIR), { recursive: true });
+      fs.writeFileSync(path.join(dir, CONTEXT), `# Phase 1: Cache - Context\n\n${context}\n`);
+      fs.writeFileSync(path.join(dir, PHASE_DIR, '01-01-PLAN.md'), plan(cites));
+      return evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: [PHASE_DIR, '--context', CONTEXT] }).payload;
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  const fixture = once(() => {
+    const decisions = templateDecisions();
+    const id = nextUnusedId(decisions);
+    const bullet = recordedForm().replace('D-NN', id).replace('<ruling>', RULING);
+    const earlier = [...decisions.matchAll(/^- \*\*(D-\d+):\*\*/gm)].map((m) => m[1]);
+    return { decisions, id, bullet, earlier };
+  });
+
+  test('the recorded D-NN is tracked: a plan whose task action cites it passes, and one that does not fails naming it', () => {
+    const { decisions, id, bullet, earlier } = fixture();
+    const context = record(decisions, bullet, 'outside discretion');
+    const cited = gate(context, [...earlier, id]);
+    assert.equal(cited.skipped, false);
+    assert.equal(cited.total, earlier.length + 1, 'the recorded answer counts as a decision');
+    assert.equal(cited.passed, true, cited.message);
+    const uncited = gate(context, earlier);
+    assert.equal(uncited.passed, false);
+    assert.deepEqual(uncited.uncovered.map((u) => u.id), [id]);
+  });
+
+  test('the same bullet recorded inside Claude\'s Discretion is not tracked, which is why the step says outside it', () => {
+    const { decisions, id, bullet, earlier } = fixture();
+    const inside = gate(record(decisions, bullet, 'inside discretion'), earlier);
+    assert.equal(inside.total, earlier.length);
+    assert.equal(inside.passed, true, 'an untracked ruling is not required of any plan');
+    assert.ok(!inside.uncovered.some((u) => u.id === id));
+  });
+});
+
+// plan-phase binds the shared Conflict Return protocol to its own loop. The prose of that binding block is pinned
+// whole, so a rule of its own (an --auto clause, a re-spawn, a proceed) cannot enter it beside the protocol's.
+describe('plan-phase binds the Conflict Return protocol and adds no rule of its own (#5438)', () => {
+  const BINDINGS = [
+    '- Counter not spent: `iteration_count`.',
+    "- Record channel: `$REVIEWS_FILE`'s `## Plan-Revision Conflicts` section. plan-phase wrote the line, so plan-phase closes it; leaving the loop: close (fence below), then stop.",
+    '- After re-spawning, return to this step, not the checker.',
+    '- Escalates via the iteration cap on repeated `required_property`, and on the THIRD conflict return of this loop whatever property it names.',
+    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Export the row\'s `CONFLICT_DIMENSION/_PLAN/_PROPERTY/_CONSTRAINT/_ALTERNATIVES`, then run:',
+  ];
+  const HEAD = '**If the planner returns `## REVISION_CONFLICT`:** follow the shared Conflict Return protocol in `gsd-core/references/revision-loop.md`, with this workflow\'s bindings:';
+
+  // The block's prose outside its code fences, whitespace collapsed: one entry per bullet, the lines before the
+  // first bullet as the first entry, and each other line joined to the entry above it.
+  function prose(doc) {
+    const block = span(doc, '**If the planner returns `## REVISION_CONFLICT`:**', /\n\*\*Otherwise \(revised plans/);
+    const text = stripFencedCode(`**If the planner returns \`## REVISION_CONFLICT\`:**${block}`).text;
+    const entries = [];
+    for (const line of splitLines(text)) {
+      if (!line.trim()) continue;
+      if (/^- /.test(line) || entries.length === 0) entries.push(line.trim());
+      else entries[entries.length - 1] += ` ${line.trim()}`;
+    }
+    return entries.map((e) => e.replace(/\s+/g, ' '));
+  }
+  const spine = once(() => read('gsd-core/workflows/plan-phase.md'));
+
+  test('the binding block says exactly its head line and its five bindings', () => {
+    assert.deepEqual(prose(spine()), [HEAD, ...BINDINGS]);
+  });
+
+  // Positive controls: the pin fails when a rule is added as a bullet, appended to a binding, or worded into the head.
+  test('the pin catches a rule added beside the bindings', () => {
+    const mutants = [
+      spine().replace('- After re-spawning, return to this step, not the checker.', '- After re-spawning, return to this step, not the checker.\n- Under --auto, re-spawn once.'),
+      spine().replace('- Counter not spent: `iteration_count`.', '- Counter not spent: `iteration_count`. Under `--auto`, proceed with the plans as written.'),
+      spine().replace("with this workflow's bindings:", "with this workflow's bindings (background runs end with `## PLANNING COMPLETE`):"),
+      spine().replace('then stop.', 'then run `/gsd:plan-review-convergence`.'),
+    ];
+    for (const m of mutants) {
+      assert.notEqual(m, spine(), 'the mutant must change the document');
+      assert.notDeepEqual(prose(m), [HEAD, ...BINDINGS]);
+    }
+  });
+
+  // The block's shell stops the loop by failing: each shell exit is `exit 1` right after a `BLOCKED:` message, and the
+  // insert's awk program exits 2 on a missing end delimiter.
+  const EXITS = ['exit 1', 'exit 1', 'END { if (!ins) exit 2 }', 'exit 1'];
+  function exits(doc) {
+    const block = span(doc, '**If the planner returns `## REVISION_CONFLICT`:**', /\n\*\*Otherwise \(revised plans/);
+    const code = block.split('```').filter((part, i) => i % 2 === 1);
+    const found = [];
+    for (const fence of code) {
+      const lines = splitLines(fence).map((l) => l.trim()).filter(Boolean);
+      lines.forEach((l, i) => {
+        if (/(^|[\s;&|(])(exit|return)\b/.test(l)) found.push({ line: l, after: lines[i - 1] || '' });
+      });
+    }
+    return found;
+  }
+
+  test('the binding block\'s shell exits are its BLOCKED exits and the insert\'s awk check', () => {
+    const found = exits(spine());
+    assert.deepEqual(found.map((f) => f.line), EXITS);
+    for (const f of found.filter((x) => x.line === 'exit 1')) assert.match(f.after, /^echo "BLOCKED: /);
+  });
+
+  test('the exit pin catches a shell rule added to the block', () => {
+    const first = 'REVIEWS_FILE="${REVIEWS_PATH}"';
+    const second = '  LINE="- [ ] REVISION_CONFLICT';
+    const mutants = [
+      spine().replace(first, `[ "\${AUTO_CHAIN}" = "true" ] && exit 0\n${first}`),
+      spine().replace(second, `  [ -n "\${GSD_AUTO}" ] && return 0\n${second}`),
+      spine().replace('  exit 1\nfi\nREVIEWS_FILE=', '  exit 0\nfi\nREVIEWS_FILE='),
+    ];
+    for (const m of mutants) {
+      assert.notEqual(m, spine(), 'the mutant must change the document');
+      assert.notDeepEqual(exits(m).map((f) => f.line), EXITS);
+    }
+  });
+});
