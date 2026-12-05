@@ -20,7 +20,7 @@ const zsh = (script, options) => runHook('-c', [script], { interpreter: 'zsh', e
 
 describe('#5469 pr-branch lookup helpers under zsh', () => {
   after(() => cleanup(home));
-  // The ubuntu and windows CI images have no zsh; the skip stays until open-gsd/gsd-core#7012 installs it.
+  // The ubuntu and windows CI images have no zsh; the skip is dropped in the PR that closes open-gsd/gsd-core#7012, which installs zsh in those images.
   const skip = zsh('exit 0').code === 'ENOENT' ? 'zsh is not installed (tracked in #7012)' : false;
   const repo = useRepos();
 
