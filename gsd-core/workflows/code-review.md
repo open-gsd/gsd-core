@@ -135,7 +135,7 @@ If FILES_OVERRIDE is set (from --files flag):
 if [ -n "$FILES_OVERRIDE" ]; then
   REVIEW_FILES=()
   # #5519: compare the repository root and each resolved path in ONE form. On Windows Git Bash,
-  # `git rev-parse --show-toplevel` (a native program) reports a mixed path (C:/Users/..) while
+  # the Project Context root (a native program's path) reports a mixed path (C:/Users/..) while
   # GNU `realpath` reports an MSYS POSIX path (/c/Users/..); the two never share a prefix, so
   # every entry looked "outside". `cygpath -m` exists exactly where the forms differ and maps both
   # to the mixed form; elsewhere the value passes through unchanged.
@@ -154,7 +154,7 @@ if [ -n "$FILES_OVERRIDE" ]; then
   }
   # An empty root (git failed) stays empty: the resolver would turn "" into the working directory, so it is only called
   # on a non-empty answer, and the `-z "$REPO_ROOT"` check below then rejects every entry.
-  REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+  REPO_ROOT=$(gsd_run query project-context --raw 2>/dev/null)
   [ -n "$REPO_ROOT" ] && REPO_ROOT=$(_gsd_norm_path "$(_gsd_resolve_path "$(_gsd_norm_path "$REPO_ROOT")")")
 
   # #6152: split on commas with parameter expansion alone (no `read -a`, no subshell, no here-string), so the loop runs
@@ -478,7 +478,7 @@ Determine review depth via the path-scoped depth resolver (`code-review-depth.cj
 ```bash
 CONFIG_DEPTH=$(gsd_run query config-get workflow.code_review_depth --raw 2>/dev/null || echo "")
 DEPTH_OVERRIDES=$(gsd_run query config-get workflow.code_review_depth_overrides --default '[]' 2>/dev/null || echo '[]')
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+REPO_ROOT=$(gsd_run query project-context --raw 2>/dev/null)
 
 # Files travel on stdin, never argv — a 50+-file scope with long paths approaches the
 # Windows execFileSync 32,767-char argv ceiling; stdin has no such bound.

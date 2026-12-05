@@ -18,7 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { withHome } = require('./helpers/isolated-env.cjs');
 
@@ -26,6 +26,8 @@ const {
   resolveProjectContext,
   readGitLayout,
   parseGitConfig,
+  probeGitTopLevel,
+  probeGitDirs,
 } = require('../gsd-core/bin/lib/project-context.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
@@ -836,5 +838,117 @@ describe('#6355: readGitLayout', () => {
     const declined = resolveProjectContext(main, { deps: { execGit, readGitLayout: () => null } });
     assert.equal(declined.provenance.layout, 'git');
     assert.equal(calls.length, 1);
+  });
+});
+
+// ─── #6047 (Phase 5 of #4908, ADR-4908 §6): the seam-owned git probes relocate argv byte-for-byte ───
+
+/** A runner that records its calls and answers with the given result. */
+function probeRecorder(result = { status: 0, stdout: '/x\n', stderr: '', signal: null }) {
+  const calls = [];
+  const runner = (args, opts) => {
+    calls.push({ args, opts });
+    return result;
+  };
+  return { runner, calls, result };
+}
+
+describe('probeGitTopLevel', () => {
+  test('P1: bare call is rev-parse --show-toplevel with only a cwd', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitTopLevel('/d', runner);
+    assert.deepEqual(calls, [{ args: ['rev-parse', '--show-toplevel'], opts: { cwd: '/d' } }]);
+    assert.equal('timeout' in calls[0].opts, false);
+  });
+
+  test('P3: a timeout is carried exactly, 0 included', () => {
+    for (const timeout of [0, 5000]) {
+      const { runner, calls } = probeRecorder();
+      probeGitTopLevel('/d', runner, { timeout });
+      assert.deepEqual(calls[0].opts, { cwd: '/d', timeout });
+    }
+  });
+
+  test('P4: leading arguments keep their order, an empty list adds none', () => {
+    const a = probeRecorder();
+    probeGitTopLevel('/d', a.runner, { leading: [] });
+    assert.deepEqual(a.calls[0].args, ['rev-parse', '--show-toplevel']);
+    const b = probeRecorder();
+    probeGitTopLevel('/d', b.runner, { leading: ['-C', '/e', '-c', 'core.x=1'] });
+    assert.deepEqual(b.calls[0].args, ['-C', '/e', '-c', 'core.x=1', 'rev-parse', '--show-toplevel']);
+  });
+
+  test('P5: queries sit between rev-parse and --show-toplevel', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitTopLevel('/d', runner, { queries: ['--git-dir', '--abbrev-ref', 'HEAD'] });
+    assert.deepEqual(calls[0].args, ['rev-parse', '--git-dir', '--abbrev-ref', 'HEAD', '--show-toplevel']);
+  });
+
+  test('P6: the runner result is returned by identity', () => {
+    const { runner, result } = probeRecorder({ status: 128, stdout: '', error: new Error('x') });
+    assert.equal(probeGitTopLevel('/d', runner), result);
+  });
+
+  test('P7: a throwing runner propagates', () => {
+    const boom = new Error('spawn failed');
+    assert.throws(() => probeGitTopLevel('/d', () => { throw boom; }), boom);
+  });
+
+  test('P8: a hostile directory name is only ever the cwd', () => {
+    for (const dir of ['/a b', '/$HOME', '/x\ny', '-rf', '--show-toplevel']) {
+      const { runner, calls } = probeRecorder();
+      probeGitTopLevel(dir, runner);
+      assert.equal(calls[0].opts.cwd, dir);
+      assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel']);
+    }
+  });
+
+  test('P9: argv is leading ++ rev-parse ++ queries ++ --show-toplevel; inputs are not mutated', () => {
+    const words = fc.array(fc.string(), { maxLength: 6 });
+    fc.assert(
+      fc.property(words, words, fc.option(fc.nat(), { nil: undefined }), (leading, queries, timeout) => {
+        const lead = [...leading];
+        const qs = [...queries];
+        const { runner, calls } = probeRecorder();
+        probeGitTopLevel('/d', runner, { leading, queries, timeout });
+        assert.deepEqual(calls[0].args, [...lead, 'rev-parse', ...qs, '--show-toplevel']);
+        assert.deepEqual(leading, lead);
+        assert.deepEqual(queries, qs);
+        assert.deepEqual(calls[0].opts, timeout === undefined ? { cwd: '/d' } : { cwd: '/d', timeout });
+      }),
+    );
+  });
+});
+
+describe('probeGitDirs', () => {
+  test('P2: bare call is rev-parse --git-dir --git-common-dir', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitDirs('/d', runner);
+    assert.deepEqual(calls, [{ args: ['rev-parse', '--git-dir', '--git-common-dir'], opts: { cwd: '/d' } }]);
+  });
+
+  test('P3/P4: timeout and leading are carried', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitDirs('/d', runner, { leading: ['-C', '/e'], timeout: PROBE_TIMEOUT_MS });
+    assert.deepEqual(calls[0], {
+      args: ['-C', '/e', 'rev-parse', '--git-dir', '--git-common-dir'],
+      opts: { cwd: '/d', timeout: PROBE_TIMEOUT_MS },
+    });
+  });
+
+  test('P6: the runner result is returned by identity', () => {
+    const { runner, result } = probeRecorder();
+    assert.equal(probeGitDirs('/d', runner), result);
+  });
+
+  test('I2: two probes with different runners share no state', () => {
+    const a = probeRecorder();
+    const b = probeRecorder();
+    probeGitTopLevel('/one', a.runner, { queries: ['--git-dir'] });
+    probeGitTopLevel('/two', b.runner);
+    assert.deepEqual(a.calls[0].args, ['rev-parse', '--git-dir', '--show-toplevel']);
+    assert.deepEqual(b.calls[0].args, ['rev-parse', '--show-toplevel']);
+    assert.equal(a.calls.length, 1);
+    assert.equal(b.calls.length, 1);
   });
 });

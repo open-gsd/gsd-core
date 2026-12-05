@@ -1,6 +1,6 @@
 # ADR-4908: One resolved ProjectContext — which checkout a process acts in is decided once
 
-- **Status:** Proposed — design lock for epic [#4908](https://github.com/open-gsd/gsd-core/issues/4908). Ratified to Accepted at the Phase 5 closeout ([#6047](https://github.com/open-gsd/gsd-core/issues/6047)), once every phase in the map below has shipped ([README rule 3](README.md)).
+- **Status:** Accepted — ratified 2026-12-05 at the Phase 5 closeout ([#6047](https://github.com/open-gsd/gsd-core/issues/6047)); every phase in the map below has shipped ([README rule 3](README.md)). See [Ratification](#ratification).
 - **Date:** 2026-11-08
 - **Issue:** [#6042](https://github.com/open-gsd/gsd-core/issues/6042) — Phase 0 of epic [#4908](https://github.com/open-gsd/gsd-core/issues/4908)
 - **Supersedes:** nothing.
@@ -162,11 +162,15 @@ The first two decisions undo themselves quietly unless they are enforced by cons
 
 - **Typed context.** Migrated verbs take `ctx: ProjectContext`, not `cwd: string`. A hand-resolved string root does not typecheck.
 - **Lint.** An ESLint rule rejects every resolver below everywhere except `src/project-context.cts`:
-  - calls to `findProjectRoot`, `resolveProjectRoot`, `setExplicitProjectRoot`, `resolveWorktreeLinkage`, `resolveWorktreeContext` or `resolveWorktreeRoot`
+  - calls to `findProjectRoot`, `resolveProjectRoot`, `setExplicitProjectRoot`, `resolveWorktreeLinkage`, `resolveWorktreeContext`, `resolveWorktreeRoot` or `resolveMainWorktreeCwd`
   - `rev-parse` argv containing `--show-toplevel` or `--git-common-dir`
 
   It covers `src/`, `bin/`, `gsd-core/bin/` and `hooks/`. Phase 1 deletes those functions or makes them unexported internals of the seam. A companion check over shipped workflow shell rejects raw `git rev-parse --show-toplevel` root resolution outside the launcher snippet. Workflows get roots from `gsd_run query project-context`, a new verb added in Phase 1 precisely so that shell has a sanctioned source. #1414's grep guard is folded into the rule.
+
+  **Shipped (#6047).** The rule is `local/no-raw-root-resolution` (`eslint-rules/no-raw-root-resolution.cjs`). A caller that must ask which work tree owns a path other than its own start directory uses `probeGitTopLevel` or `probeGitDirs`, exported by `src/project-context.cts`; the argv stays in the seam and the caller supplies its own runner and options. Hooks reach the probes through the compiled seam after `ensureRuntimeBuild()`. The workflow check is `scripts/lint-workflow-root-resolution.cjs`, run by `lint:ci`; three subagent-prompt lines, where `gsd_run` is not guaranteed to exist, are a named allowlist that may only shrink. The rule is syntactic: an argv assembled at run time is not seen, which is what the positive controls measure.
 - **Positive controls.** Every verb that takes a context is run from a subdirectory of a linked worktree and must act in that worktree or refuse. A parity test fails when a verb is added without a control.
+
+  **Shipped (#6047).** `tests/worktree-subdir-controls.test.cjs` runs every verb of `verbUniverse()` from `<linked-worktree>/src/deep` and requires the main checkout's HEAD, status and file digest to be byte-identical afterwards. A verb that is not in `CONTROLS` or `EXEMPT` is swept with no arguments, so a new verb is covered without an edit; `CONTROLS` entries also require the worktree to change, and each `EXEMPT` entry carries its reason.
 
 ### 7. What "failing-first" means here
 
@@ -196,6 +200,12 @@ Each "Done when" item of #4908 is claimed by exactly one phase. "Failing-first r
 | Every `cwd`-taking verb has a positive control from a linked-worktree subdirectory | 5 (Phase 1 builds the harness; Phase 5 claims completeness) |
 
 The phases are stacked in order 0 → 1 → 2 → 3 → 4 → 5. Phases 3 and 4 depend only on Phase 1, and Phase 5 depends on all of them. The epic stays open until Phase 5 merges, and Phase 5 ratifies this ADR.
+
+## Ratification
+
+Ratified 2026-12-05 by Phase 5 ([#6047](https://github.com/open-gsd/gsd-core/issues/6047)). Phases 1-4 shipped under [#6043](https://github.com/open-gsd/gsd-core/issues/6043), [#6044](https://github.com/open-gsd/gsd-core/issues/6044), [#6045](https://github.com/open-gsd/gsd-core/issues/6045) (PR [#7014](https://github.com/open-gsd/gsd-core/pull/7014)) and [#6046](https://github.com/open-gsd/gsd-core/issues/6046) (PR [#7020](https://github.com/open-gsd/gsd-core/pull/7020)).
+
+Phase 5 closes the ratchet in §6: `local/no-raw-root-resolution` over `src/`, `bin/`, `gsd-core/bin/` and `hooks/`, `scripts/lint-workflow-root-resolution.cjs` over `gsd-core/workflows/`, and the verb-universe positive controls with their parity check. Eleven raw `rev-parse` argv sites outside the seam moved behind `probeGitTopLevel` and `probeGitDirs`, and twelve orchestrator workflow lines now read the root from `gsd_run query project-context`. The #1414 grep guard was already retired before this phase.
 
 ## Consequences
 

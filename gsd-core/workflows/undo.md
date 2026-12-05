@@ -143,8 +143,8 @@ esac
 # worktree, which is the same repository and holds every commit the linked one does.
 PHASE_DIR_FOREIGN=""
 if [ -n "${PHASE_DIR}" ] && [ -n "${PROJECT_ROOT}" ]; then
-  _gd_here=$(_d=$(git rev-parse --git-common-dir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
-  _gd_root=$(cd "${PROJECT_ROOT}" 2>/dev/null && _d=$(git rev-parse --git-common-dir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_root=""
+  _gd_here=$(_d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
+  _gd_root=$(cd "${PROJECT_ROOT}" 2>/dev/null && _d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_root=""
   if [ -z "$_gd_here" ] || [ "$_gd_here" != "$_gd_root" ]; then
     PHASE_DIR_FOREIGN="${PROJECT_ROOT}"; PHASE_DIR=""
   fi
@@ -277,8 +277,8 @@ esac
 # Same-repository refusal as MODE=phase: a phase planned in another repository cannot anchor here.
 PHASE_DIR_FOREIGN=""
 if [ -n "${PHASE_DIR}" ] && [ -n "${PROJECT_ROOT}" ]; then
-  _gd_here=$(_d=$(git rev-parse --git-common-dir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
-  _gd_root=$(cd "${PROJECT_ROOT}" 2>/dev/null && _d=$(git rev-parse --git-common-dir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_root=""
+  _gd_here=$(_d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
+  _gd_root=$(cd "${PROJECT_ROOT}" 2>/dev/null && _d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_root=""
   if [ -z "$_gd_here" ] || [ "$_gd_here" != "$_gd_root" ]; then
     PHASE_DIR_FOREIGN="${PROJECT_ROOT}"; PHASE_DIR=""
   fi
