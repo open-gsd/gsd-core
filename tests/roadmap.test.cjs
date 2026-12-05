@@ -6738,6 +6738,40 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
       '- [ ] 12-03-PLAN.md',
     ], ['12-01', '12-02', '12-03', '12-04']);
     assert.deepEqual(rowIds(out), ['12-01', '12-02', '12-03', '12-04'], out);
+    // The blank line before a Wave header does not make the rows inside a wave loose.
+    assert.ok(out.includes([
+      'Plans:',
+      '**Wave 1**',
+      '- [ ] 12-01-PLAN.md',
+      '',
+      '**Wave 2** *(blocked on Wave 1 completion)*',
+      '- [ ] 12-02-PLAN.md',
+      '- [ ] 12-03-PLAN.md',
+      '- [ ] 12-04-PLAN.md',
+      '',
+    ].join('\n')), out);
+  });
+
+  test('rows of one wave separated by blank lines stay loose beside a Wave header', () => {
+    const out = run([
+      'Plans:',
+      '**Wave 1**',
+      '- [ ] 12-01-PLAN.md',
+      '',
+      '- [ ] 12-03-PLAN.md',
+      '',
+      '**Wave 2** *(blocked on Wave 1 completion)*',
+      '- [ ] 12-04-PLAN.md',
+    ], ['12-01', '12-02', '12-03', '12-04']);
+    assert.ok(out.includes('- [ ] 12-01-PLAN.md\n\n- [ ] 12-02-PLAN.md\n\n- [ ] 12-03-PLAN.md\n'), out);
+  });
+
+  // A custom id with no numeric prefix is matched by `planRowPattern` and ordered by `comparePlanIds`.
+  test('a custom-id list (SETUP-2-01, SETUP-2-03) takes the missing SETUP-2-02 row between them', () => {
+    const out = run([], ['SETUP-2-01', 'SETUP-2-02', 'SETUP-2-03'], {
+      roadmap: roadmapWith(['Plans:', '- [ ] SETUP-2-01-PLAN.md', '- [ ] SETUP-2-03-PLAN.md']),
+    });
+    assert.ok(out.includes('- [ ] SETUP-2-01-PLAN.md\n- [ ] SETUP-2-02-PLAN.md\n- [ ] SETUP-2-03-PLAN.md\n'), out);
   });
 
   // Minor 7(c): Pattern B (`**Plans:**` summary and no bare `Plans:` header) merges into the list under it too.
