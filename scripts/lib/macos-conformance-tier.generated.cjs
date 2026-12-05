@@ -218,6 +218,8 @@ module.exports = {
   "tests/plugin-manifest.test.cjs",
   "tests/policy-shell-pinning.test.cjs",
   "tests/pr-branch-gh-base.test.cjs",
+  "tests/pr-branch-lookup-zsh.process.test.cjs",
+  "tests/pr-branch-published-marker-failures.process.test.cjs",
   "tests/precommit-alias-drift-hook.test.cjs",
   "tests/prepush-enterprise-email-hook.test.cjs",
   "tests/process-seam.process.test.cjs",
