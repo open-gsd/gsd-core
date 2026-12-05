@@ -2779,14 +2779,17 @@ function labelOf(line: string, labels: readonly string[]): string | null {
 
 /**
  * How many indented lines directly below `lines[i]` wrap its value. Only an
- * indented, non-list line counts: an unindented line below a field is operator
- * content, and treating it as the field's continuation would delete it.
+ * indented line that is neither a list item nor itself a `label:`, `**label:**`
+ * or table row counts: an unindented line below a field, and an indented one
+ * that reads as a field or row of its own, is operator content, and treating it
+ * as the field's continuation would delete it.
  */
 function wrappedValueLines(lines: readonly string[], inFence: readonly boolean[], i: number): number {
   let n = 0;
   while (
     i + 1 + n < lines.length && !inFence[i + 1 + n] &&
-    /^[ \t]+\S/.test(lines[i + 1 + n]) && !/^[ \t]*(?:[-*+]|\d+[.)])\s/.test(lines[i + 1 + n])
+    /^[ \t]+\S/.test(lines[i + 1 + n]) && !/^[ \t]*(?:[-*+]|\d+[.)])\s/.test(lines[i + 1 + n]) &&
+    !/^[ \t]+(?:\*\*[^*\n]+:\*\*|[A-Za-z][\w /-]{0,40}:(?:\s|$)|\|)/.test(lines[i + 1 + n])
   ) n++;
   return n;
 }
@@ -2800,8 +2803,10 @@ function wrappedValueLines(lines: readonly string[], inFence: readonly boolean[]
  * outside a fence reading as each reset label is replaced by the reset and
  * dropped with the indented lines that wrap its value; a later one is operator
  * content. Blank lines outside a fence are layout; a fenced block moves whole,
- * and an unclosed one gets a closing delimiter. A trailing `\r` is dropped.
- * Both lists are empty when the section is absent.
+ * and an unclosed one gets a closing delimiter. A line ends at `\n`, `\r\n`, a
+ * lone `\r`, U+2028 or U+2029, the terminators `stateExtractField` reads a line
+ * start after, so a field cannot hide mid-line. Both lists are empty when the
+ * section is absent.
  */
 function collectNonTemplateCurrentPositionLines(body: string): { reported: string[]; written: string[] } {
   const none = { reported: [], written: [] };
@@ -2817,7 +2822,7 @@ function collectNonTemplateCurrentPositionLines(body: string): { reported: strin
   }
   if (sectionStart >= sectionEnd) return none;
 
-  const lines = body.slice(sectionStart, sectionEnd).split('\n').map((l) => l.replace(/\r$/, ''));
+  const lines = body.slice(sectionStart, sectionEnd).split(/\r\n|[\n\r\u2028\u2029]/);
   const inFence = new Array<boolean>(lines.length).fill(false);
   let unclosedFence = '';
   for (const block of scanFencedBlocks(lines)) {
@@ -2986,13 +2991,14 @@ function milestoneSwitchCore(
   // byte for byte, so its full-line and inline comments survive (#6174), and
   // only the reset keys are regenerated. When the splice refuses (a block it
   // cannot match key for key), rebuild as before, carrying the full-line
-  // comments of the kept keys over to the fresh object.
+  // comments of the kept keys over to the fresh object. An unparseable block
+  // is not rebuilt: that refusal propagates and STATE.md stays as it was.
   let fmBlock: string;
   try {
     const spliced = spliceFrontmatter(content, fm as unknown as Frontmatter);
     fmBlock = frontmatterBlock(spliced)?.block ?? `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---`;
   } catch (err) {
-    if (!isFrontmatterWriteRefusal(err)) throw err;
+    if (!isFrontmatterWriteRefusal(err) || err.code === 'FRONTMATTER_UNPARSEABLE') throw err;
     propagateCommentChannel(existingFm as unknown as Frontmatter, fm as unknown as Frontmatter);
     fmBlock = `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---`;
   }
