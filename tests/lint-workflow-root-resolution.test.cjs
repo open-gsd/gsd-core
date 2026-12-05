@@ -36,9 +36,10 @@ describe('scanText: reported', () => {
 });
 
 describe('scanText: not reported', () => {
-  test('N8: comment lines, indented or not', () => {
+  test('N8: comment lines in shell code, indented or not', () => {
     const text = '# git rev-parse --show-toplevel\n    # git rev-parse --git-common-dir\n';
-    assert.deepEqual(checker.scanText(text, WF), []);
+    assert.deepEqual(checker.scanText(text, 'gsd-core/workflows/example.sh'), []);
+    assert.deepEqual(checker.scanText('```bash\n' + text + '```\n', WF), []);
   });
 
   test('N9: the launcher assignments', () => {

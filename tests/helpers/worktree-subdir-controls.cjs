@@ -33,7 +33,6 @@ const GIT_ENV = {
 const EXEMPT = Object.freeze({
   loop: 'long-running orchestration loop; it never returns to the harness',
   websearch: 'network call to a search provider',
-  update: 'queries the package registry',
   'init.update': 'queries the package registry',
   'from-gsd2': 'imports a foreign project tree named by an argument; no default behavior to run',
 });

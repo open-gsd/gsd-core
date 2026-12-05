@@ -18,7 +18,10 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
-const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+// An option value the probes only echo to a recording runner; no process is spawned with it.
+const ECHOED_PROBE_OPTION = 7;
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { withHome } = require('./helpers/isolated-env.cjs');
 
@@ -929,10 +932,10 @@ describe('probeGitDirs', () => {
 
   test('P3/P4: timeout and leading are carried', () => {
     const { runner, calls } = probeRecorder();
-    probeGitDirs('/d', runner, { leading: ['-C', '/e'], timeout: PROBE_TIMEOUT_MS });
+    probeGitDirs('/d', runner, { leading: ['-C', '/e'], timeout: ECHOED_PROBE_OPTION });
     assert.deepEqual(calls[0], {
       args: ['-C', '/e', 'rev-parse', '--git-dir', '--git-common-dir'],
-      opts: { cwd: '/d', timeout: PROBE_TIMEOUT_MS },
+      opts: { cwd: '/d', timeout: ECHOED_PROBE_OPTION },
     });
   });
 
