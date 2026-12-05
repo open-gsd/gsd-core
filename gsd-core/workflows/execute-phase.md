@@ -463,9 +463,11 @@ when the orchestrator legitimately runs from a feature worktree.
 
 ```bash
 # gsd:guard=orchestrator-cwd-drift
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ] || {
   echo "FATAL: execute_waves entry is not inside a git worktree (#48)." >&2; exit 1; }
 ORCHESTRATOR_WT=$(gsd_run query project-context --raw 2>/dev/null)
+[ -n "$ORCHESTRATOR_WT" ] || {
+  echo "FATAL: could not resolve the orchestrator worktree root via 'gsd_run query project-context' (#48)." >&2; exit 1; }
 ORCH_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 if printf '%s' "$ORCH_BRANCH" | grep -Eq '^((worktree-)?agent-|worktree-wf_)'; then
   echo "FATAL: orchestrator cwd is inside an agent worktree (branch '$ORCH_BRANCH', root '$ORCHESTRATOR_WT') — refusing to execute waves (#48). A prior isolation=\"worktree\" dispatch drifted the cwd; re-run from the orchestrator's own worktree." >&2

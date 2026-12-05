@@ -55,9 +55,14 @@ function allowedBy(relPath, line) {
 /** The violations of one file: `[{ file, line, text }]`. */
 function scanText(text, relPath) {
   const found = [];
+  const shellFile = relPath.endsWith('.sh');
+  let inFence = false;
   text.split(/\r?\n/).forEach((line, index) => {
+    if (line.trimStart().startsWith('```')) inFence = !inFence;
     if (!RAW_ROOT_QUERY.test(line)) return;
-    if (isComment(line) || LAUNCHER_ASSIGNMENT.test(line) || allowedBy(relPath, line)) return;
+    // A `#` line is a shell comment only in code; in Markdown prose it is a heading.
+    const comment = (shellFile || inFence) && isComment(line);
+    if (comment || LAUNCHER_ASSIGNMENT.test(line) || allowedBy(relPath, line)) return;
     found.push({ file: relPath, line: index + 1, text: line.trim().slice(0, 140) });
   });
   return found;

@@ -4,7 +4,8 @@
  * no-raw-root-resolution (ADR-4908 §6, #6047, Phase 5 of epic #4908).
  * Only src/project-context.cts decides which root a process acts in. Rejected elsewhere:
  *   1. a CALL to a retired root resolver, as `name(...)` or `obj.name(...)`;
- *   2. an argv ARRAY holding `rev-parse` with `--show-toplevel` or `--git-common-dir`.
+ *   2. an argv ARRAY holding `rev-parse` with `--show-toplevel` or `--git-common-dir`, or a
+ *      static command string naming both passed to exec/execSync/execFile/spawn(Sync).
  * Not reported: comments, strings that are not argv elements, object keys, other `rev-parse`
  * queries, and the seam file itself. Scope (src/, bin/, gsd-core/bin/, hooks/) is in eslint.config.mjs.
  * Known limit: syntactic. A run-time-assembled argv (`['rev-parse', flag]`) is not seen; the
@@ -24,7 +25,10 @@ const BANNED_RESOLVERS = new Set([
 
 const BANNED_REV_PARSE_FLAGS = new Set(['--show-toplevel', '--git-common-dir']);
 
-const SEAM_FILE = /(?:^|\/)src\/project-context\.cts$/;
+const SHELL_CALLS = new Set(['exec', 'execSync', 'execFile', 'execFileSync', 'spawn', 'spawnSync']);
+const SHELL_ROOT_QUERY = /\brev-parse\b[^\n]*?(--show-toplevel|--git-common-dir)/;
+
+const SEAM_FILE =/(?:^|\/)src\/project-context\.cts$/;
 
 /** The static string an element carries, or null (identifiers, calls, templates with expressions). */
 function staticString(node) {
@@ -74,6 +78,11 @@ module.exports = {
         const name = calleeName(node.callee);
         if (name !== null && BANNED_RESOLVERS.has(name)) {
           context.report({ node: node.callee, messageId: 'rawResolver', data: { name } });
+        }
+        if (name !== null && SHELL_CALLS.has(name)) {
+          const command = staticString(node.arguments[0]);
+          const hit = command === null ? null : SHELL_ROOT_QUERY.exec(command);
+          if (hit) context.report({ node: node.arguments[0], messageId: 'rawRevParse', data: { flag: hit[1] } });
         }
       },
       ArrayExpression(node) {

@@ -7,7 +7,8 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { RuleTester } = require('eslint');
+const { RuleTester, Linter } = require('eslint');
+const fc = require('fast-check');
 
 const rule = require('../eslint-rules/no-raw-root-resolution.cjs');
 
@@ -96,6 +97,59 @@ describe('no-raw-root-resolution: invalid', () => {
         },
       ],
     });
+  });
+});
+
+describe('no-raw-root-resolution: static command strings', () => {
+  test('S1: a static string naming rev-parse and a root flag, passed to the exec family, is reported', () => {
+    ruleTester.run('no-raw-root-resolution', rule, {
+      valid: [],
+      invalid: [
+        { code: "execSync('git rev-parse --show-toplevel');", errors: [revParse('--show-toplevel')] },
+        { code: 'cp.spawnSync(`git -C x rev-parse --git-common-dir`);', errors: [revParse('--git-common-dir')] },
+        { code: "exec('git rev-parse --git-dir --show-toplevel', cb);", errors: [revParse('--show-toplevel')] },
+      ],
+    });
+  });
+
+  test('S2: other strings and calls are not reported', () => {
+    ruleTester.run('no-raw-root-resolution', rule, {
+      invalid: [],
+      valid: [
+        "execSync('git rev-parse --git-dir');",
+        'execSync(cmd);',
+        "console.log('git rev-parse --show-toplevel');",
+        'execSync(`git rev-parse ${flag} --show-toplevel`);',
+        "foo('git rev-parse --show-toplevel');",
+      ],
+    });
+  });
+});
+
+describe('no-raw-root-resolution: property', () => {
+  const linter = new Linter();
+  const messages = (code) => linter.verify(
+    code,
+    [{
+      files: ['**/*.js'],
+      plugins: { l: { rules: { r: rule } } },
+      rules: { 'l/r': 'error' },
+      languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs' },
+    }],
+    { filename: 'x.js' },
+  );
+  const word = fc.string().filter((s) => s !== '--show-toplevel' && s !== '--git-common-dir');
+
+  test('an argv of other words is never reported; one banned flag anywhere is reported exactly once', () => {
+    fc.assert(
+      fc.property(fc.array(word, { maxLength: 6 }), fc.nat(), (words, at) => {
+        const argv = ['rev-parse', ...words];
+        assert.deepEqual(messages(`run(${JSON.stringify(argv)});`), []);
+        const withFlag = [...argv];
+        withFlag.splice(at % (withFlag.length + 1), 0, '--show-toplevel');
+        assert.equal(messages(`run(${JSON.stringify(withFlag)});`).length, 1);
+      }),
+    );
   });
 });
 

@@ -8,6 +8,7 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fc = require('fast-check');
 
 const checker = require('../scripts/lint-workflow-root-resolution.cjs');
 
@@ -62,6 +63,36 @@ describe('scanText: not reported', () => {
   test('N11: an allowlisted prompt line in its own file', () => {
     const site = checker.ALLOWED_PROMPT_SITES[0];
     assert.deepEqual(checker.scanText(`x ${site.needle} y`, site.file), []);
+  });
+});
+
+describe('scanText: fences and truncation', () => {
+  test('X5: a `#` line is a comment inside a fence and a heading outside it', () => {
+    const fenced = '```bash\n# git rev-parse --show-toplevel\n```\n';
+    assert.deepEqual(checker.scanText(fenced, WF), []);
+    const prose = '# git rev-parse --show-toplevel\n';
+    assert.equal(checker.scanText(prose, WF).length, 1);
+    assert.deepEqual(checker.scanText('# git rev-parse --show-toplevel\n', 'gsd-core/workflows/x.sh'), []);
+  });
+
+  test('B1: reported text is cut at 140 characters (limit-1, limit, limit+1)', () => {
+    const base = 'git rev-parse --show-toplevel ';
+    for (const length of [139, 140, 141]) {
+      const line = base + 'x'.repeat(length - base.length);
+      const [v] = checker.scanText(line, WF);
+      assert.equal(v.text.length, Math.min(length, 140));
+    }
+  });
+
+  test('property: the violation line is the 1-based index of the offending line', () => {
+    const filler = fc.array(fc.string().filter((s) => !s.includes('rev-parse') && !s.includes('\n') && !s.includes('\r')), { maxLength: 8 });
+    fc.assert(
+      fc.property(filler, filler, (before, after) => {
+        const lines = [...before, 'ROOT=$(git rev-parse --show-toplevel)', ...after];
+        const out = checker.scanText(lines.join('\n'), 'gsd-core/workflows/x.sh');
+        assert.deepEqual(out.map((v) => v.line), [before.length + 1]);
+      }),
+    );
   });
 });
 
