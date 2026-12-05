@@ -376,6 +376,132 @@ describe('verify plan-structure command', () => {
   });
 });
 
+describe('#6961: verify plan-structure rejects unbalanced task child tags', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-test'), { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const frontmatter = [
+    '---',
+    'phase: 01-test',
+    'plan: 01',
+    'type: execute',
+    'wave: 1',
+    'depends_on: []',
+    'files_modified: [some/file.ts]',
+    'autonomous: true',
+    'must_haves:',
+    '  truths:',
+    '    - "something works"',
+    '---',
+    '',
+  ].join('\n');
+
+  test('reports unclosed <acceptance_criteria> tag with task name (#6961)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: First task</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Implement the change</action>',
+      '  <acceptance_criteria>',
+      '    - Change is implemented',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '<task type="auto">',
+      '  <name>Task 2: Second task</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Follow up</action>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assertVerdictDelivered(result);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, false, `unclosed <acceptance_criteria> must be invalid: ${JSON.stringify(output)}`);
+    assert.ok(
+      output.errors.some(e => e.includes('acceptance_criteria') && e.includes('Task 1: First task')),
+      `Expected error naming <acceptance_criteria> and task name, got: ${JSON.stringify(output.errors)}`
+    );
+  });
+
+  test('reports extra closing tag without matching opener', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Extra close</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Implement</action>',
+      '  </fails_when>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assertVerdictDelivered(result);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, false, `unmatched </fails_when> must be invalid: ${JSON.stringify(output)}`);
+    assert.ok(
+      output.errors.some(e => e.includes('fails_when') && e.includes('Task 1: Extra close')),
+      `Expected error naming <fails_when> and task name, got: ${JSON.stringify(output.errors)}`
+    );
+  });
+
+  test('ignores tag names inside fenced code blocks and inline code', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Code examples</name>',
+      '  <files>some/file.ts</files>',
+      '  <read_first>some/file.ts</read_first>',
+      '  <action>',
+      '    Handle `<acceptance_criteria>` in prose.',
+      '```xml',
+      '<acceptance_criteria>',
+      '```',
+      '  </action>',
+      '  <acceptance_criteria>',
+      '    - Works cleanly',
+      '  </acceptance_criteria>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // verify plan-structure — checkpoint task types (#2444)
 // A checkpoint:* task uses type-specific required fields (per
