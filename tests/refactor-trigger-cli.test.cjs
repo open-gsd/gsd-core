@@ -53,6 +53,7 @@ const { validateCapability, VALID_LOOP_POINTS } = require('../gsd-core/bin/lib/c
 const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const refactorTriggerCapability = require('../capabilities/refactor-trigger/capability.json');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -209,7 +210,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     commitFile(dir, 'sub/b.js', FLAT_JS, 'add b');
     commitFile(dir, 'c.cjs', FLAT_JS, 'add c');
 
-    const touched = gitBaseBranch.changedFilesSince(dir, before);
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
     assert.ok(Array.isArray(touched));
     assert.deepEqual([...touched].sort(), ['a.js', 'c.cjs', 'sub/b.js'].sort());
   });
@@ -255,8 +256,8 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
       error: Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }),
       timedOut: false,
     });
-    assert.strictEqual(gitBaseBranch.changedFilesSince('/does-not-matter', 'HEAD~1', enoentExecGit), null);
-    assert.strictEqual(gitBaseBranch.phaseStartCommit('/does-not-matter', '.planning/phases/01-feat', enoentExecGit), null);
+    assert.strictEqual(gitBaseBranch.changedFilesSince(stubProjectContext('/does-not-matter'), 'HEAD~1', enoentExecGit), null);
+    assert.strictEqual(gitBaseBranch.phaseStartCommit(stubProjectContext('/does-not-matter'), '.planning/phases/01-feat', enoentExecGit), null);
   });
 
   test('degradesWhenGitTimesOut', () => {
@@ -268,8 +269,8 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
       error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
       timedOut: true,
     });
-    assert.strictEqual(gitBaseBranch.changedFilesSince('/does-not-matter', 'HEAD~1', timeoutExecGit), null);
-    assert.strictEqual(gitBaseBranch.phaseStartCommit('/does-not-matter', '.planning/phases/01-feat', timeoutExecGit), null);
+    assert.strictEqual(gitBaseBranch.changedFilesSince(stubProjectContext('/does-not-matter'), 'HEAD~1', timeoutExecGit), null);
+    assert.strictEqual(gitBaseBranch.phaseStartCommit(stubProjectContext('/does-not-matter'), '.planning/phases/01-feat', timeoutExecGit), null);
   });
 
   test('roundTripsHostilePathsViaNulSeparatedDiff', (t) => {
@@ -283,7 +284,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     commitFile(dir, unicodeName, FLAT_JS, 'unicode name');
     commitFile(dir, dashLeadingName, FLAT_JS, 'dash-leading name');
 
-    const touched = gitBaseBranch.changedFilesSince(dir, before);
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
     assert.ok(Array.isArray(touched));
     assert.deepEqual([...touched].sort(), [spaceName, unicodeName, dashLeadingName].sort());
   });
@@ -295,7 +296,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
     const flagLikeName = '--upload-pack=evil.js';
     commitFile(dir, flagLikeName, FLAT_JS, 'flag-like name');
 
-    const touched = gitBaseBranch.changedFilesSince(dir, before);
+    const touched = gitBaseBranch.changedFilesSince(resolveProjectContext(dir), before);
     assert.ok(Array.isArray(touched));
     assert.deepEqual(touched, [flagLikeName]);
   });

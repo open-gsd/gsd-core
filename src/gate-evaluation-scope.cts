@@ -360,8 +360,7 @@ function isUsableProjectCode(code: string): boolean {
  * subject naming that exact id.
  */
 function configuredProjectCode(ctx: ProjectContext): string | null {
-  const projectDir = ctx.projectRoot;
-  const { present, value } = readScopedConfigValue(projectDir, ['project_code']);
+  const { present, value } = readScopedConfigValue(ctx, ['project_code']);
   if (!present || typeof value !== 'string') return null;
   return isUsableProjectCode(value) ? value : null;
 }
@@ -529,9 +528,8 @@ function emptyScope(unit: ScopeUnit): EvaluationScope {
  * `unresolvable`, never silently skipped, because a skipped repo narrows the scope.
  */
 function readSubRepoNames(ctx: ProjectContext): string[] {
-  const projectDir = ctx.projectRoot;
-  const nested = readScopedConfigValue(projectDir, ['planning', 'sub_repos']);
-  const raw = nested.present ? nested.value : readScopedConfigValue(projectDir, ['sub_repos']).value;
+  const nested = readScopedConfigValue(ctx, ['planning', 'sub_repos']);
+  const raw = nested.present ? nested.value : readScopedConfigValue(ctx, ['sub_repos']).value;
   if (!Array.isArray(raw)) return [];
   // Each repo costs several bounded git spawns; refuse rather than amplify.
   if (raw.length > MAX_SUB_REPOS) throw new ScopeUnreadable('sub-repo-too-many');
