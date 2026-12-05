@@ -3,7 +3,7 @@
 /**
  * #5469: the `/gsd-pr-branch` workflow text runs in the user's shell, which may be zsh. The lookup helpers
  * `_to`, `_lk` and `_lkv` are the shipped lines of `pr-branch.md`, so this runs them under a real zsh
- * (skipped where zsh is not installed); `pr_merged` runs there too, for its `read -r -d ''` path loop. The bash behaviour is covered in
+ * (skipped where zsh is not installed, see #7012); `pr_merged` runs there too, for its `read -r -d ''` path loop. The bash behaviour is covered in
  * `pr-branch-published-marker-failures.process.test.cjs`.
  */
 
@@ -20,10 +20,11 @@ const zsh = (script, options) => runHook('-c', [script], { interpreter: 'zsh', e
 
 describe('#5469 pr-branch lookup helpers under zsh', () => {
   after(() => cleanup(home));
-  const missing = zsh('exit 0').code === 'ENOENT';
+  // The ubuntu and windows CI images have no zsh; the skip stays until open-gsd/gsd-core#7012 installs it.
+  const skip = zsh('exit 0').code === 'ENOENT' ? 'zsh is not installed (tracked in #7012)' : false;
   const repo = useRepos();
 
-  test('_lkv keeps its output and sets LOOKUP_FAILED for a status outside LK_OK', { skip: missing ? 'zsh is not installed' : false }, () => {
+  test('_lkv keeps its output and sets LOOKUP_FAILED for a status outside LK_OK', { skip }, () => {
     const helpers = lookupHelperLines().join('\n');
     const script = `${helpers}\ngsd_run() { shift 3; echo out; return 1; }\nLOOKUP_FAILED=\nLK_OK=1 _lkv V git x; printf '{"okRc":%s,"v":"%s","okFailed":"%s",' $? "$V" "\${LOOKUP_FAILED:+FAILED}"\n_lkv W git x; printf '"badRc":%s,"badFailed":"%s"}' $? "\${LOOKUP_FAILED:+FAILED}"`;
     assert.deepEqual(JSON.parse(zsh(script).stdout), { okRc: 1, v: 'out', okFailed: '', badRc: 1, badFailed: 'FAILED' });
@@ -31,7 +32,7 @@ describe('#5469 pr-branch lookup helpers under zsh', () => {
 
   // The later edit makes one path differ on main, so only a loop that really reads the NUL path list answers UNMERGED.
   for (const [later, verdict] of [[false, 'MERGED'], [true, 'UNMERGED']]) {
-    test(`pr_merged by content under zsh, reading its NUL path list with read -r -d: ${verdict}`, { skip: missing ? 'zsh is not installed' : false }, () => {
+    test(`pr_merged by content under zsh, reading its NUL path list with read -r -d: ${verdict}`, { skip }, () => {
       const dir = repo();
       commitRound(dir, 1);
       assert.equal(publish(dir).status, 0);
