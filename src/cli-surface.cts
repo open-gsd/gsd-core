@@ -216,7 +216,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'milestone.complete': {
     positionals: 3,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
-    booleanFlags: ['archive-phases', 'archive-quick', 'confirm', 'dry-run', 'force', 'no-archive-phases'],
+    booleanFlags: ['archive-phases', 'archive-quick', 'check-gates', 'confirm', 'dry-run', 'force', 'no-archive-phases'],
     // A bare --release-map reads as '' (not null) so the handler can refuse it with today's exit reason.
     valueFlags: ['release-map'],
     bareEmptyFlags: ['release-map'],

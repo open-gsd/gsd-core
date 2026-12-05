@@ -66,3 +66,121 @@ export function indentWidth(line: string): number {
   const match = line.match(/^[ \t]*/);
   return match ? match[0].length : 0;
 }
+
+/** The mark that stands for one cut placeholder; no allowed byte equals it. */
+const CUT = '\u0001';
+/**
+ * The bytes that a gate text with a placeholder may hold outside its quoted placeholders (the commands of the repo's own gates use no other): word characters, blanks, `;`, `&`, `|`, `<`, `>` and a few path and test characters.
+ * The quantifier bounds of the literals below are ADR-3212 §5 bounds: a text of 4096 characters after the cuts, a path run of 200 bytes, 200 placeholders in one quoted word and a name of 128 characters.
+ */
+const ALLOWED_TEXT = /^[\u0001\w \t\n./:=,+@%~![\]&;|<>-]{0,4096}$/;
+/** A pipe of its own (`|` that is no part of `||`), and `<<`: both hand a word to another command or open a here-document. */
+const REFUSED_OPERATOR = /<<|(?<!\|)\|(?!\|)/;
+/** A double-quoted word of path bytes and `$NAME` or `${NAME}` references (`"$X/checks/a.js"`); the bytes beside a placeholder are those of a path. */
+const QUOTED_PLACEHOLDERS = /"(?:[\w./:=,+@%~-]{0,200}\$(?:\{\w{1,128}\}|\w{1,128}(?!\w))){1,200}[\w./:=,+@%~-]{0,200}"/g;
+/** Where a command ends: `;`, a newline, `&&`, `||` and a lone `&` (the `&` of `2>&1`, `>&2` and `&>` is part of a redirection). */
+const COMMAND_END = /[;\n]|&&|\|\||(?<![<>])&(?!>)/;
+
+/**
+ * The name of the first placeholder (`$NAME` or `${NAME`, `NAME` one of `names`) in `raw` that the check cannot prove `sh` expands as one word,
+ * or `undefined` when every placeholder is provably safe. A conservative refusal, not a shell parser (ADR-3212 §4): it interprets no quote and no escape.
+ * 1. Each `"${NAME}"` (with path bytes beside it inside the quotes) is cut out of the text.
+ * 2. What remains must hold only the bytes of `ALLOWED_TEXT`, no `<<` and no pipe of its own. So a backslash, a quote, a backtick, `$`,
+ *    a parenthesis, a brace and any other byte refuse the text: no form can hand a word to another command or hide one from this check.
+ * 3. Each cut placeholder must sit in an allowed position (`allowedPosition`, the one allow rule below).
+ * A text without a placeholder is never refused.
+ */
+export function firstUnprovenMarker(raw: string, names: readonly string[]): string | undefined {
+  const firstHeld = (from: string): string | undefined => [...from.matchAll(/\$(?:\{[!#]?)?(\w{1,128})/g)].map((found) => found[1]).find((name) => names.includes(name));
+  const holds = firstHeld(raw);
+  if (holds === undefined) return undefined;
+  const cuts: string[] = [];
+  // The quoted words as written, without their quotes (`-v${X}` for `"-v${X}"`): the option test reads them, not the mark.
+  const quoted: string[] = [];
+  const text = raw.replace(QUOTED_PLACEHOLDERS, (word) => {
+    const held = [...word.matchAll(/\$(?:\{(\w{1,128})\}|(\w{1,128}))/g)].map((found) => found[1] ?? found[2]);
+    if (!held.every((name) => names.includes(name))) return word;
+    cuts.push(held[0]);
+    quoted.push(word.slice(1, -1));
+    return CUT;
+  });
+  if (raw.includes(CUT)) return holds;
+  // A placeholder left in the text (not cut) is the one that fails; otherwise the byte check refuses the text as a whole.
+  if (!ALLOWED_TEXT.test(text) || REFUSED_OPERATOR.test(text)) return firstHeld(text) ?? cuts[0] ?? holds;
+  let seen = 0;
+  for (const command of text.split(COMMAND_END)) {
+    const words = command.split(/\s/).filter(Boolean);
+    let next = seen;
+    const written = words.map((word) => word.replaceAll(CUT, () => quoted[next++]));
+    for (const [i, word] of words.entries()) {
+      if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1), words.slice(i + 1))) return cuts[seen];
+      seen += word.split(CUT).length - 1;
+    }
+  }
+  return undefined;
+}
+
+/** A redirection word (`2>&1`, `>out`, `&>`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
+const REDIRECTION_WORD = /^(?:\d{0,9}|&)[<>]/;
+/** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */
+const takesTarget = (word: string): boolean => REDIRECTION_WORD.test(word) && /[<>]$/.test(word);
+const redirectionSkip = (word: string): number => 1 + Number(takesTarget(word));
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]{0,127}\+?=/;
+/** The names that take a placeholder: lowercase letters and digits, as the gates assign (`d`, `f`, `data`). Bash and its children read only uppercase or underscore names (`PS4`, `BASH_ENV`, `IFS`, `PATH`, `LD_PRELOAD`). */
+const VALUE_ASSIGNMENT = /^[a-z][a-z0-9]{0,127}\+?=/;
+export const KEYWORDS: readonly string[] = ['!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'exec'];
+const baseName = (word: string): string => word.slice(word.lastIndexOf('/') + 1);
+
+/**
+ * The ONE allow rule (docs/reference/gate-predicates.md, "Allowed positions", lists the same names; a parity test holds both).
+ * A double-quoted placeholder is accepted only in these positions; every other position is refused:
+ * - an assignment value to a lowercase name (`d="${X}"`; `PS4="${X}"` and `d="${X}" cmd` are refused) or the target of a redirection (`> "${X}"`);
+ * - an argument of a DATA command: `test` and `[` (not with `-v` or `-R`), `echo`, `printf` (not with `-v`), `cat`, `head`,
+ *   `tail`, `wc`, `ls`, `stat`, `cd`, `touch`, `grep`, `diff`, `cmp`; or the path operand of `find` (no test or action before it);
+ * - a command behind `exec` or a reserved word;
+ * - an argument that follows the script of a script runner: `node check.js "${X}"`, `sh check.sh "${X}"` (the runner takes no option before the script).
+ */
+export const DATA_COMMANDS: readonly string[] = ['test', '[', 'echo', 'printf', 'cat', 'head', 'tail', 'wc', 'ls', 'stat', 'cd', 'touch', 'grep', 'diff', 'cmp'];
+/** The flags of `python` that take no argument and run no code, so a script word may follow them (`python3 -I check.py`). */
+export const PYTHON_FLAGS: readonly string[] = ['-I', '-E', '-s', '-B', '-u', '-S', '-O'];
+export const SHELL_COMMANDS: readonly string[] = ['sh', 'bash', 'dash', 'ksh', 'zsh'];
+export const SCRIPT_COMMANDS: readonly string[] = [...SHELL_COMMANDS, 'node', 'python', 'python3', 'perl', 'ruby', 'php', 'Rscript'];
+export const BLOCKED_DATA_OPTIONS: Readonly<Record<string, readonly string[]>> = { test: ['-v', '-R'], '[': ['-v', '-R'], printf: ['-v'] };
+
+/** The options of `find` that may stand before its path operand. */
+export const FIND_PATH_FLAGS: readonly string[] = ['-H', '-L', '-P'];
+
+/** The words of a command that are arguments: leading assignments and reserved words, and every redirection with its target, dropped. */
+function commandWords(words: string[]): string[] {
+  const out: string[] = [];
+  for (let j = 0; j < words.length; j += REDIRECTION_WORD.test(words[j]) ? redirectionSkip(words[j]) : 1) {
+    if (REDIRECTION_WORD.test(words[j])) continue;
+    if (out.length === 0 && (ASSIGNMENT.test(words[j]) || KEYWORDS.includes(words[j]))) continue;
+    out.push(words[j]);
+  }
+  return out;
+}
+
+/** True when `args` (the words of a command) hold a script runner and its script word: `node check.js`, `sh check.sh`. */
+function pastScript(args: string[]): boolean {
+  const name = baseName(args[0]);
+  if (!SCRIPT_COMMANDS.includes(name)) return false;
+  let script = 1;
+  while (name.startsWith('python') && PYTHON_FLAGS.includes(args[script])) script++;
+  return args.length > script && !/^[-+]/.test(args[script]);
+}
+
+/** True when a placeholder in the word `current`, after the words `head` of its command, sits in an allowed position. `written` holds the same words with each cut placeholder put back. */
+function allowedPosition(head: string[], current: string, written: string[], rest: string[]): boolean {
+  const last = head[head.length - 1] ?? '';
+  if (REDIRECTION_WORD.test(current) || takesTarget(last)) return true;
+  const args = commandWords(head);
+  // A prefix assignment hands the value to the command's environment, where Windows reads any case (`path=`, `home=`): only a bare assignment takes it.
+  if (args.length === 0) return VALUE_ASSIGNMENT.test(current) && commandWords(rest).length === 0;
+  const name = baseName(args[0]);
+  // An option may hold the placeholder itself (`printf -v"${X}"`, `printf "-v${X}"`), so the words are tested as written.
+  if (DATA_COMMANDS.includes(name)) return !commandWords(written).slice(1).some((word) => (BLOCKED_DATA_OPTIONS[name] ?? []).some((option) => word.startsWith(option)));
+  // `find` takes the placeholder only as a path operand, before any test or action (`-exec` runs a command).
+  if (name === 'find') return args.slice(1).every((word) => FIND_PATH_FLAGS.includes(word));
+  return pastScript(args);
+}

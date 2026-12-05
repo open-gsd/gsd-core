@@ -213,3 +213,17 @@ retired `interpolate` helper or `INTERPOLATION_VAR_NAMES` list.
 Recorded as a dated section because ADRs here are append-only. The Output cap row above reads as superseded on this one point.
 
 The 2000-character cap on the whole `message`, prefix included, is unchanged. What changed is the end that survives: the evaluator now keeps the tail of stderr or stdout. On a timeout with empty or whitespace-only stderr it keeps the head of the command, so the program name survives. Whitespace-only stderr counts as empty, so a non-zero exit then shows stdout.
+
+## Amendment (2026-11-18): the evaluator refuses an unprovable placeholder position (#5482)
+
+The amendment of 2026-10-14 passes the phase values as environment data, so a value never becomes command text. A value can still run as code where the shell reads it as code: `PS4="$GSD_GATE_PHASE_DIR"; set -x`, `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval` and `trap` all re-parse it.
+
+The evaluator throws (`unevaluable`) unless every `GSD_GATE_PHASE_*` variable is provably in plain double quotes, in an allowed position. It reads no quote and no escape: it cuts each `"$GSD_GATE_PHASE_DIR"` (a path may stand beside the variable inside its quotes) out of the text and judges what remains by one list of bytes, letters, digits, blanks, newlines, `_ . / : = , + @ % ~ ! [ ] -`, `;`, `&`, `||`, `<` and `>`. A backslash, a quote, a backtick, `$`, a parenthesis, a brace, a lone `|`, `<<` or any other byte refuses the whole text. Four Major bypasses in one round (`'..'"| sh"`, `\>&`, `\||`, `$0`) came from reading quotes and escapes by hand, so none is read. It accepts a double-quoted variable only in an allowed position (an allow rule, not a list of refused commands: a refuse list missed `node -r mod -e` and `ruby -C dir -e`). [gate-predicates](../reference/gate-predicates.md) ("Allowed positions") names the allowed set once. This follows the maintainer reviews of 2026-11-08 ("Throw unless every non-inert placeholder is provably in the double-quote state") and 2026-11-18 (refuse "a gate that passes a placeholder inside the argument of a re-parsing consumer"), and it refuses some commands that are correct. The fix is to move the refused part into a script and pass the variable as its argument (`sh check.sh "$GSD_GATE_PHASE_DIR"`):
+
+- `sh check.sh "$GSD_GATE_PHASE_REQ_IDS"` replaces `for id in $GSD_GATE_PHASE_REQ_IDS; do ...; done`; the script splits the value as its author wants.
+- `sh check.sh "$GSD_GATE_PHASE_DIR"` replaces `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval "test -d \"$GSD_GATE_PHASE_DIR\""` and `trap "rm $GSD_GATE_PHASE_DIR" EXIT`; the value is an argument, which the script reads as data.
+- `ls "$GSD_GATE_PHASE_DIR"` replaces `echo "$GSD_GATE_PHASE_DIR" | xargs ls`.
+
+## Amendment (2026-11-18): the milestone engine backstop (#5482)
+
+A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable; when they cannot be read, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn.

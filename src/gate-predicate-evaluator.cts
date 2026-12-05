@@ -28,6 +28,7 @@
 
 import path from 'node:path';
 import { capCodeUnits } from './code-unit-cap.cjs';
+import { firstUnprovenMarker } from './token-scanner.cjs';
 
 // ─── Public constants ─────────────────────────────────────────────────────────
 
@@ -42,6 +43,9 @@ const COMMAND_MAX_LENGTH = 4096;
 
 /** Predicate kinds this evaluator recognises (extensible — add to KIND_TABLE). */
 const EVALUATOR_KINDS = Object.freeze(['command-exit-zero', 'artifact-frontmatter-equals']);
+
+/** The names of the three phase-context environment values: the placeholders a gate command may expand. */
+const PHASE_ENV_NAMES = Object.freeze(['GSD_GATE_PHASE_NUMBER', 'GSD_GATE_PHASE_DIR', 'GSD_GATE_PHASE_REQ_IDS']);
 
 // ─── Types (internal; runtime API is the `export =` block) ────────────────────
 
@@ -88,6 +92,21 @@ class LegacyContextPlaceholderError extends Error {
     this.name = 'LegacyContextPlaceholderError';
     this.retired = `PHASE_${suffix}`;
     this.replacement = `GSD_GATE_PHASE_${suffix}`;
+  }
+}
+
+/**
+ * Throw unless every phase placeholder is provably in plain double quotes in a position the allow rule of
+ * token-scanner.cts (`allowedPosition`) accepts: unquoted, the value splits into words; as an assignment to
+ * `PS4` or a prefix of a command, it can run as code. The check is a conservative refusal (`firstUnprovenMarker`),
+ * so it also refuses some correct commands: pass the placeholder to a script as its argument (`sh check.sh "$GSD_GATE_PHASE_DIR"`).
+ * The throw is the gate's existing "unevaluable" path (a `usage` failure).
+ */
+function assertEveryPlaceholderDoubleQuoted(command: string): void {
+  const name = firstUnprovenMarker(command, PHASE_ENV_NAMES);
+  if (name !== undefined) {
+    const message = `gate command uses $${name} in a position this check does not allow: write "$${name}" in plain double quotes as an assignment value, a redirection target or an argument of an allowed command; or pass it to a script as an argument: sh check.sh "$${name}" (docs/reference/gate-predicates.md, "Allowed positions")`;
+    throw Object.assign(new Error(message), { reason: 'unprovable-placeholder', placeholder: name });
   }
 }
 
@@ -139,6 +158,7 @@ function evaluateCommandExitZero(
 
   // Only the capability-authored command is shell code. Context reaches the child
   // as environment data; even shell metacharacters in a value cannot rewrite it.
+  assertEveryPlaceholderDoubleQuoted(command);
   const env = {
     GSD_GATE_PHASE_NUMBER: ctx.phaseNumber ?? '',
     GSD_GATE_PHASE_DIR: ctx.phaseDir ?? '',
@@ -148,7 +168,7 @@ function evaluateCommandExitZero(
   const hasStderr = isNonEmptyString(res.stderr);
 
   if (res.timedOut) {
-    const prefix = `command timed out after ${Math.round(timeoutMs / 1000)}s: `;
+    const prefix = `command timed out after ${timeoutMs < 1000 ? `${timeoutMs}ms` : `${Math.round(timeoutMs / 1000)}s`}: `;
     return {
       block: true,
       // The command's head (program name, leading args) identifies it; only stderr is tail-capped.
@@ -254,6 +274,16 @@ const KIND_TABLE: Record<string, (p: Record<string, unknown>, ctx: PredicateCont
   'artifact-frontmatter-equals': evaluateArtifactFrontmatterEquals,
 };
 
+// Cut a command-exit-zero predicate's timeout (default or declared, seconds) to the time left; other kinds pass through.
+function capCommandTimeout(predicate: unknown, leftMs: number): unknown {
+  const p = predicate as { kind?: unknown; timeout?: unknown } | null;
+  if (p === null || typeof p !== 'object' || p.kind !== 'command-exit-zero') return predicate;
+  // A non-number timeout goes on to the evaluator, which refuses it.
+  if (p.timeout !== undefined && typeof p.timeout !== 'number') return predicate;
+  const own = p.timeout ?? COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS / 1000;
+  return { ...p, timeout: Math.min(own, Math.max(leftMs, 1) / 1000) };
+}
+
 // ─── Public entry point ───────────────────────────────────────────────────────
 
 /**
@@ -304,8 +334,10 @@ export = {
   LegacyContextPlaceholderError,
   evaluatePredicate,
   evaluateCommandExitZero,
+  capCommandTimeout,
   COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS,
   COMMAND_MAX_OUTPUT_CHARS,
   COMMAND_MAX_LENGTH,
   EVALUATOR_KINDS,
+  PHASE_ENV_NAMES,
 };

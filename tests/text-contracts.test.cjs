@@ -535,7 +535,7 @@ const SHIPPED = [
   'cline-support', 'inventory-headings-countfree', 'policy-release-no-npm-self-upgrade', 'phase6-capability-docs',
   'playwright-ui-verify',
   'release-coverage-scope', 'gsd-researcher-flow-diagram', 'import-command', 'gates-taxonomy', 'ios-scaffold-safety',
-  'audit-milestone-filename-guard', 'branch-no-track-guard', 'execute-plan-interrupted-agent-guard', 'handoff-next-step',
+  'audit-milestone-filename-guard', 'milestone-open-work-workflow-text', 'gate-allow-rule-names', 'branch-no-track-guard', 'execute-plan-interrupted-agent-guard', 'handoff-next-step',
   'transition-verification-gate',
   'ui-checker-adversarial-stance', 'context7-plugin-grant-parity', 'execute-phase-branch-base-ahead-warning', 'verifier-mvp-section',
   'verifier-harvest-recorded-verdict', 'workflow-step-tag-balance', 'dependency-advisory-floors', 'extraction-discipline-consistency',
@@ -566,7 +566,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'agents/gsd-phase-researcher.md', 'gsd-core/templates/research.md', 'commands/gsd/import.md', 'gsd-core/workflows/import.md',
     'gsd-core/references/gates.md', 'gsd-core/workflows/execute-phase.md', 'agents/gsd-plan-checker.md', 'agents/gsd-verifier.md',
     'gsd-core/references/ios-scaffold.md', 'agents/gsd-executor.md', 'gsd-core/references/universal-anti-patterns.md',
-    'gsd-core/workflows/audit-milestone.md', 'gsd-core/workflows/execute-plan.md', 'gsd-core/workflows/transition.md',
+    'gsd-core/workflows/audit-milestone.md', 'gsd-core/workflows/complete-milestone.md', 'gsd-core/workflows/ship.md', 'docs/reference/gate-predicates.md', 'gsd-core/workflows/execute-plan.md', 'gsd-core/workflows/transition.md',
     'commands/gsd/new-project.md', 'skills/gsd-new-project/SKILL.md', 'pi/package-skills/gsd-new-project/SKILL.md',
     'commands/gsd/new-milestone.md', 'skills/gsd-new-milestone/SKILL.md', 'pi/package-skills/gsd-new-milestone/SKILL.md',
     // Batch 7.
@@ -602,6 +602,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/autonomous.md', '--override-gate', 'autonomous-converge'],
     ['gsd-core/workflows/next.md', 'PLAN_STRATEGY="converge"', 'adr-15-progress-converge'],
     ['commands/gsd/progress.md', '--cross-ai', 'adr-15-progress-converge'],
+    ['docs/reference/gate-predicates.md', '`cmp`', 'gate-allow-rule-names'],
     ['gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'OVERRIDES the `workflow.plan_review_convergence` config gate', 'autonomous-converge'],
   ]) {
     test(`removing ${JSON.stringify(phrase)} from ${rel} fails ${contract}`, (t) => {
