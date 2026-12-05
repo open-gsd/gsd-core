@@ -28,10 +28,10 @@ used with a warning. The path-based branches are still checked by assertion afte
 resolution: the launcher probes whatever it resolved and warns when the tool cannot prove
 it is `@opengsd/gsd-core`.
 
-The main-checkout step applies when the main checkout's `.git` is the shared git directory
-(the default). A linked worktree of a main checkout created with `--separate-git-dir`, or of a
-bare repository, has no main-checkout step and resolves through the runtime config
-directory as before.
+The launcher finds the main checkout as the first entry of `git worktree list --porcelain`,
+the same entry `resolveProjectContext` reports as `repoRoot`. When git lists a bare
+repository or a separate git directory there, that path holds no install and resolution
+continues through the runtime config directory as before.
 
 If you got here from that warning, it looks like this:
 

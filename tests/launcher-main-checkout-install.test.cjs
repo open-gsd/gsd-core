@@ -113,8 +113,28 @@ function assertExitedZero(r) {
 const POSIX_ONLY = { skip: process.platform === 'win32' };
 
 // zsh is macOS's default login shell, so it is the shell a macOS user's Bash tool pastes the
-// snippet into. It splits `${v:+"a" "b"}` differently from bash, which is why that form is not used.
+// snippet into; its word splitting and `for` semantics differ from bash.
 const ZSH_AVAILABLE = process.platform !== 'win32' && runHook('-c', ['exit 0'], { interpreter: 'zsh' }).exitCode === 0;
+// dash is /bin/sh on Debian and Ubuntu, the shell the snippet meets there.
+const DASH_AVAILABLE = process.platform !== 'win32' && runHook('-c', ['exit 0'], { interpreter: 'dash' }).exitCode === 0;
+
+/**
+ * A `git` that appends its argv to a log and then runs the real one. The directory is put first
+ * on PATH (as `foreignDir`), and the stub drops it from PATH before it execs, so the real git runs.
+ */
+function recordingGit(parent) {
+  const dir = path.join(parent, 'recording-bin');
+  const log = path.join(parent, 'git-calls.log');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(log, '');
+  const stub = `#!/bin/sh\necho "$@" >> '${log}'\nPATH="\${PATH#'${dir}':}"\nexec git "$@"\n`;
+  fs.writeFileSync(path.join(dir, 'git'), stub, { mode: 0o755 });
+  return { dir, log };
+}
+
+function readLog(log) {
+  return fs.readFileSync(log, 'utf8');
+}
 
 describe('bug-4834: gsd_run resolves the main checkout install before config homes and PATH', POSIX_ONLY, () => {
   test('linked worktree resolves the main checkout install ahead of a foreign global gsd_run', () => {
@@ -227,7 +247,7 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
 
   test('a non-git directory still reaches the not-found error under an errexit-inheriting shell', () => {
     // POSIX mode makes bash inherit `set -e` into command substitutions, as dash does: the
-    // failing `git rev-parse` inside the main-root derivation must not abort the caller silently.
+    // failing `git worktree list` inside the main-root derivation must not abort the caller silently.
     const r = runLauncher({
       cwd: tmp('gsd-launcher-nogit-posix-'),
       home: tmp('gsd-launcher-home-'),
@@ -238,7 +258,7 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
     assert.match(r.stderr, /gsd-tools\.cjs not found/);
   });
 
-  test('a separate-git-dir main checkout yields no repo-root candidate (documented limit)', () => {
+  test('a separate-git-dir main checkout resolves through the entry git lists first, as the resolver does', () => {
     const parent = tmp('gsd-launcher-sepgit-');
     const main = path.join(parent, 'main');
     fs.mkdirSync(main);
@@ -246,17 +266,71 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
     git(main, ['commit', '-q', '--allow-empty', '-m', 'init']);
     const wt = path.join(parent, 'wt');
     git(main, ['worktree', 'add', '-q', wt, '-b', 'wt-branch']);
-    plantInstall(main);
-
-    // The resolver (ADR-4908 section 2.7, `git worktree list`) DOES find this main checkout;
-    // the snippet derives it from `--git-common-dir` and cannot. The divergence is the
-    // documented limit, so it is pinned here rather than left implicit.
-    assert.equal(resolveProjectContext(wt).repoRoot, main);
+    const mainShim = plantInstall(main);
+    // Which path git prints first for this layout depends on the git version: the working tree
+    // on some, the git directory on others. Both sides must follow that same entry.
+    const first = /^worktree (.*)$/m.exec(git(wt, ['worktree', 'list', '--porcelain']))[1];
+    assert.equal(resolveProjectContext(wt).repoRoot, first);
 
     const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-') });
 
-    assert.notEqual(r.exitCode, 0, 'the snippet must not invent a root it cannot derive');
+    if (first === main) {
+      assertExitedZero(r);
+      assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
+    } else {
+      assert.notEqual(r.exitCode, 0, 'a git directory holds no install, so nothing resolves');
+      assert.match(r.stderr, /gsd-tools\.cjs not found/);
+    }
+  });
+
+  test('a nonexistent RUNTIME_DIR reaches the not-found error', () => {
+    const r = runLauncher({
+      cwd: tmp('gsd-launcher-badrd-'), home: tmp('gsd-launcher-home-'), env: { RUNTIME_DIR: '/nonexistent/gsd-launcher-rd' },
+    });
+
+    assert.notEqual(r.exitCode, 0);
     assert.match(r.stderr, /gsd-tools\.cjs not found/);
+  });
+
+  test('a non-git directory still reaches the not-found error under set -o pipefail', () => {
+    const r = runLauncher({
+      cwd: tmp('gsd-launcher-nogit-pipefail-'), home: tmp('gsd-launcher-home-'), shellOptions: ['set -o pipefail'],
+    });
+
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr, /gsd-tools\.cjs not found/);
+  });
+
+  test('git is not asked for the worktree list when the worktree root already holds an install', () => {
+    const parent = tmp('gsd-launcher-lazy-');
+    const { main, wt } = makeRepoWithWorktree(parent);
+    plantInstall(main);
+    const wtShim = plantInstall(wt);
+    const { dir, log } = recordingGit(parent);
+
+    const hit = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-'), foreignDir: dir });
+    assertExitedZero(hit);
+    assert.equal(resolvedTools(hit), fs.realpathSync(wtShim));
+    assert.doesNotMatch(readLog(log), /worktree list/);
+
+    cleanup(path.join(wt, 'gsd-core'));
+    const miss = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-'), foreignDir: dir });
+    assertExitedZero(miss);
+    assert.match(readLog(log), /worktree list/);
+  });
+
+  test('dash resolves the main checkout install from a worktree subdirectory', { skip: !DASH_AVAILABLE }, () => {
+    const parent = tmp('gsd-launcher-dash-');
+    const { main, deep } = makeRepoWithWorktree(parent);
+    const mainShim = plantInstall(main);
+
+    const r = runLauncher({
+      cwd: deep, home: tmp('gsd-launcher-home-'), foreignDir: foreignBin(parent), interpreter: 'dash',
+    });
+
+    assertExitedZero(r);
+    assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
+    assert.doesNotMatch(r.stdout, /foreign/);
   });
 
   test('a main checkout path with spaces resolves', () => {
@@ -284,8 +358,8 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
 
   test('a main checkout whose directory name holds shell metacharacters resolves from a worktree', () => {
     // Property: for any directory name drawn from characters a shell treats specially, the
-    // `--git-common-dir` derivation keeps the path intact (quoting, no word splitting, no expansion).
-    const NAME_CHARS = 'abz09 _.-$\'&;()';
+    // `git worktree list` derivation keeps the path intact (quoting, no word splitting, no expansion).
+    const NAME_CHARS = [...'abz09 _.-$\'&;()`"*?~!#%é', '\\'];
     const nameArb = fc
       .array(fc.constantFrom(...NAME_CHARS), { minLength: 1, maxLength: 8 })
       .map((chars) => `d${chars.join('')}`);
@@ -301,7 +375,7 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
         assertExitedZero(r);
         assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
       }),
-      { seed: PROPERTY_SEED, numRuns: 8 },
+      { seed: PROPERTY_SEED, numRuns: 12 },
     );
   });
 });
