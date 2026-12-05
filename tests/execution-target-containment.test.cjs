@@ -246,10 +246,12 @@ describe('#6045 the gate takes the worktree root from the resolved context', () 
   test('G1: a verify command that cds into the main checkout from a linked worktree warns and does not block', () => {
     const { main, wt, phaseDir } = linkedWorktree();
     try {
-      writePlan(phaseDir, `cd ${path.join(main, 'scripts')} && ls`);
       const ctx = resolveProjectContext(wt);
-      assert.equal(ctx.worktreeRoot, wt);
-      assert.equal(ctx.projectRoot, main);
+      // Windows spells a temp directory two ways (8.3 short name and long name): compare physical paths, and build the
+      // targets from the context so they use the spelling git reports.
+      assert.equal(fs.realpathSync.native(ctx.worktreeRoot), fs.realpathSync.native(wt));
+      assert.equal(fs.realpathSync.native(ctx.projectRoot), fs.realpathSync.native(main));
+      writePlan(phaseDir, `cd ${path.join(ctx.projectRoot, 'scripts')} && ls`);
       const verdict = evaluateVerifyCommandPaths({ ctx, args: ['--dir', path.join('.planning', 'phases', '01-x')] });
       assert.equal(verdict.block, false);
       assert.equal(verdict.payload.counts.blocker, 0);
@@ -264,8 +266,8 @@ describe('#6045 the gate takes the worktree root from the resolved context', () 
   test('G2: a verify command that cds into the worktree itself is clean', () => {
     const { main, wt, phaseDir } = linkedWorktree();
     try {
-      writePlan(phaseDir, `cd ${path.join(wt, 'scripts')} && ls`);
       const ctx = resolveProjectContext(wt);
+      writePlan(phaseDir, `cd ${path.join(ctx.worktreeRoot, 'scripts')} && ls`);
       const verdict = evaluateVerifyCommandPaths({ ctx, args: ['--dir', path.join('.planning', 'phases', '01-x')] });
       assert.equal(verdict.payload.counts.warning, 0);
       assert.equal(verdict.payload.counts.blocker, 0);
