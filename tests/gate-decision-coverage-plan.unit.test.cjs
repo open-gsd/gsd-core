@@ -28,6 +28,7 @@ const { tempRootAliases, canonicalizeTempPaths } = require('./helpers/path-compa
 
 const gate = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function w(dir, rel, content) {
   const p = path.join(dir, rel);
@@ -468,7 +469,7 @@ function run(c) {
       writes.push({ stream: 'stderr', chunk: String(chunk) });
       return true;
     };
-    result = gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: c.args(dir) });
+    result = gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: c.args(dir) });
   } finally {
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
@@ -518,7 +519,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
       w(dir, '.planning/phases/01-x/01-01-PLAN.md', plan);
       const calls = [];
       const deps = { loadCapabilities: () => [], resolveTaskContentFn: (i) => { calls.push(i); return stub(i); } };
-      return fn(() => gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps }), calls);
+      return fn(() => gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps }), calls);
     } finally { cleanup(dir); }
   }
 
@@ -587,7 +588,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     try {
       w(dir, '.planning/phases/01-x/01-CONTEXT.md', CONTEXT);
       plans.forEach((p, i) => w(dir, `.planning/phases/01-x/01-0${i + 1}-PLAN.md`, p));
-      return gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps });
+      return gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps });
     } finally { cleanup(dir); }
   }
 
@@ -661,7 +662,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     w(dir, '.planning/phases/01-x/01-CONTEXT.md', ctx2);
     w(dir, '.planning/phases/01-x/01-01-PLAN.md', ['---', 'phase: 1', '---', '<objective>Honor D-02</objective>', ''].join('\n'));
     w(dir, '.planning/phases/01-x/01-02-PLAN.md', trackerPlan(STUB_ONLY));
-    const r = gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps: stubDeps(resolved('D-01: do it')) });
+    const r = gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps: stubDeps(resolved('D-01: do it')) });
     assert.equal(r.payload.total, 2);
     assert.equal(r.payload.covered, 2);
     assert.equal(r.payload.passed, true);
@@ -764,7 +765,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     const mk = (id) => id === null ? '<tasks>\n<task type="auto">\n<action>x</action>\n</task>\n</tasks>\n' : trackerPlan(STUB_ONLY).replace('beads:X-1', `beads:${id}`);
     fc.assert(fc.property(fc.array(fc.option(fc.constantFrom('A-1', 'B-2', 'C-3'), { nil: null }), { maxLength: 8 }), (ids) => {
       const seen = [];
-      const out = support.resolveTrackerBodies(process.cwd(), ids.map(mk), { loadCapabilities: () => [], resolveTaskContentFn: (i) => { seen.push(i.trackerId); return resolved('D-01'); } });
+      const out = support.resolveTrackerBodies(resolveProjectContext(process.cwd()), ids.map(mk), { loadCapabilities: () => [], resolveTaskContentFn: (i) => { seen.push(i.trackerId); return resolved('D-01'); } });
       assert.equal(out.kind, 'found');
       assert.equal(out.value.bodies.length, ids.length);
       ids.forEach((id, i) => { if (id === null) assert.equal(out.value.bodies[i], ''); else assert.match(out.value.bodies[i], /D-01/); });

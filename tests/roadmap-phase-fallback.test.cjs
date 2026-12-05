@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // The planning-dir resolver (planningDir) is workstream-aware and honours
 // GSD_PROJECT / GSD_WORKSTREAM. These suites write STATE.md to <tmp>/.planning
@@ -246,7 +247,7 @@ describe('roadmap get-phase fallback to full ROADMAP.md (#1634)', () => {
 ### Phase 19: Security Audit
 **Goal:** Full security audit
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('### Phase 12: v1.0 Tech-Debt Closure'),
       'slice must include Phase 12 (it lives inside the active milestone)'
@@ -277,7 +278,7 @@ describe('roadmap get-phase fallback to full ROADMAP.md (#1634)', () => {
 ### Phase 19: Security Audit
 **Goal:** Full security audit
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('### PHASE 11: Structured Logging'),
       'slice must include PHASE 11 (uppercase)'
@@ -364,7 +365,7 @@ This is the active milestone body.
 ### Phase 40: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 31: EVAL'),
       'slice must include Phase 31: EVAL from the active v8.0-B section'
@@ -414,7 +415,7 @@ This is the active milestone body.
 ### Phase 40: FUTURE
 **Goal:** Future work.
 `;
-      const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+      const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
       assert.ok(
         slice.includes('Phase 31: EVAL'),
         'workstream-scoped STATE.md must select the active v8.0-B section',
@@ -458,7 +459,7 @@ Active sibling body text.
 ### Phase 99: FUTURE
 **Goal:** Far future.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 5: GO'),
       'slice must include Phase 5: GO from active v9.0-C'
@@ -496,7 +497,7 @@ Active milestone body.
 ### Phase 40: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 31: EVAL'),
       'slice must include Phase 31: EVAL when STATE has exact v8.0-B version'
@@ -532,7 +533,7 @@ Second archived milestone body.
 `;
     let result;
     assert.doesNotThrow(() => {
-      result = core.extractCurrentMilestone(roadmap, tmpDir);
+      result = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     }, 'must not throw when all candidates are closed');
     assert.ok(
       result.includes('v7.0 Overview (CLOSED'),
@@ -581,7 +582,7 @@ Active body text.
 ### Phase 50: NEXT
 **Goal:** Next milestone.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 9: LIVE'),
       'slice must include Phase 9: LIVE from the active v6.0-D section'
@@ -617,7 +618,7 @@ Active sub-case body.
 ### Phase 9: LIVE
 **Goal:** The active phase.
 `;
-    const slice2 = core.extractCurrentMilestone(roadmap2, tmpDir);
+    const slice2 = core.extractCurrentMilestone(roadmap2, resolveProjectContext(tmpDir));
     assert.ok(
       slice2.includes('Phase 9: LIVE'),
       'ABANDONED marker must be skipped and active section selected'
@@ -644,7 +645,7 @@ This is the only milestone.
 ### Phase 2: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 1: Only'),
       'slice must include Phase 1: Only when only one matching heading exists'
@@ -687,7 +688,7 @@ Real milestone body.
 ### Phase 99: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 2: REAL'),
       'slice must include Phase 2: REAL from the v2.0-B section'
@@ -729,7 +730,7 @@ Active milestone body.
 ### Phase 99: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 2: NEW'),
       'slice must include Phase 2: NEW from the active v3.0-B section'
@@ -763,7 +764,7 @@ Active milestone body.
 ### Phase 99: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 2: LIVE'),
       'slice must include Phase 2: LIVE — STARTED overrides "Shipped" in name'
@@ -797,7 +798,7 @@ Active milestone body.
 ### Phase 99: FUTURE
 **Goal:** Future work.
 `;
-    const slice = core.extractCurrentMilestone(roadmap, tmpDir);
+    const slice = core.extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(
       slice.includes('Phase 2: GO'),
       'slice must include Phase 2: GO — FAIL-safe must not be treated as a closed marker'

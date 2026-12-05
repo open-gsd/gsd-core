@@ -48,6 +48,7 @@ const { acquireStateLock, releaseStateLock, readModifyWriteStateMd } = stateMod;
 const { withPlanningLock } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Fake-clock proof: acquireStateLock accepts and uses the clock seam
@@ -819,7 +820,7 @@ describe('readModifyWriteStateMd lock cleanup on error', () => {
   test('lock file absent after transformFn throws', () => {
     const clock = makeFakeClock(0);
     assert.throws(
-      () => readModifyWriteStateMd(statePath, () => { throw new Error('intentional transform error'); }, tmpDir, undefined, clock),
+      () => readModifyWriteStateMd(statePath, () => { throw new Error('intentional transform error'); }, stubProjectContext(tmpDir), undefined, clock),
       /intentional transform error/,
       'error from transformFn must propagate'
     );
@@ -828,7 +829,7 @@ describe('readModifyWriteStateMd lock cleanup on error', () => {
 
   test('clock seam is passed through — no real sleep on immediate acquisition', () => {
     const clock = makeFakeClock(0);
-    readModifyWriteStateMd(statePath, (c) => c + '\n**Patched:** yes\n', tmpDir, undefined, clock);
+    readModifyWriteStateMd(statePath, (c) => c + '\n**Patched:** yes\n', stubProjectContext(tmpDir), undefined, clock);
     const content = fs.readFileSync(statePath, 'utf-8');
     assert.strictEqual(stateExtractField(content, 'Patched'), 'yes', 'transform must be applied');
     assert.strictEqual(clock.sleepCalls.length, 0, 'no sleep when lock is immediately available');
@@ -854,21 +855,21 @@ describe('withPlanningLock clock seam', () => {
 
   test('fn() return value is propagated when lock is available', () => {
     const clock = makeFakeClock(0);
-    const result = withPlanningLock(tmpDir, () => 'hello from lock', clock);
+    const result = withPlanningLock(stubProjectContext(tmpDir), () => 'hello from lock', clock);
     assert.strictEqual(result, 'hello from lock');
     assert.strictEqual(clock.sleepCalls.length, 0, 'no sleep when lock immediately available');
   });
 
   test('lock file absent after fn() completes', () => {
     const clock = makeFakeClock(0);
-    withPlanningLock(tmpDir, () => {}, clock);
+    withPlanningLock(stubProjectContext(tmpDir), () => {}, clock);
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released after fn()');
   });
 
   test('lock file absent after fn() throws', () => {
     const clock = makeFakeClock(0);
     assert.throws(
-      () => withPlanningLock(tmpDir, () => { throw new Error('fn threw'); }, clock),
+      () => withPlanningLock(stubProjectContext(tmpDir), () => { throw new Error('fn threw'); }, clock),
       /fn threw/
     );
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released even when fn() throws');
@@ -895,7 +896,7 @@ describe('withPlanningLock clock seam', () => {
 
     try {
       assert.throws(
-        () => withPlanningLock(tmpDir, () => 'should-not-run', clock2),
+        () => withPlanningLock(stubProjectContext(tmpDir), () => 'should-not-run', clock2),
         /exceeded.*10000ms budget/,
         'a live holder held past lockTimeout must throw a clear timeout error (not force-steal)'
       );

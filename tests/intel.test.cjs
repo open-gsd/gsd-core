@@ -30,6 +30,7 @@ const {
 } = require('../gsd-core/bin/lib/intel.cjs');
 
 const { isCapabilityActive } = require('../gsd-core/bin/lib/capability-state.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -280,7 +281,7 @@ describe('intel tri-state gate hermetic regression (isCapabilityActive cutover)'
       'utf8',
     );
 
-    const active = isCapabilityActive('intel', tmpProjectDir);
+    const active = isCapabilityActive('intel', resolveProjectContext(tmpProjectDir));
     assert.strictEqual(
       active,
       true,

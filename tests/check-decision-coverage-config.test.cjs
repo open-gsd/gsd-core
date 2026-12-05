@@ -34,6 +34,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runGsdTools, createTempGitProject, cleanup } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const PHASE_DIR = '.planning/phases/01-x';
 const CONTEXT = '.planning/phases/01-x/01-CONTEXT.md';
@@ -318,20 +319,20 @@ describe('C5 a gate reads its config quietly: a malformed config.json is "key ab
   for (const text of MALFORMED) {
     test(`C5: config.json ${JSON.stringify(text)} -> both gates enabled, auto-mode none, no write to stdout/stderr`, () => {
       withProject(text, (dir) => {
-        const plan = spied(() => evaluateDecisionCoveragePlan({ projectDir: dir, args: [PHASE_DIR, '--context', CONTEXT] }));
+        const plan = spied(() => evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: [PHASE_DIR, '--context', CONTEXT] }));
         assert.deepStrictEqual(plan.writes, []);
         assert.equal(plan.result.outcome, 'block', 'an enabled plan gate reports the uncovered decision');
         assert.equal(plan.result.payload.skipped, false);
 
-        const verify = spied(() => evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE_DIR, CONTEXT] }));
+        const verify = spied(() => evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE_DIR, CONTEXT] }));
         assert.deepStrictEqual(verify.writes, []);
         assert.equal(verify.result.payload.skipped, false);
 
-        const auto = spied(() => readAutoModeState(dir));
+        const auto = spied(() => readAutoModeState(resolveProjectContext(dir)));
         assert.deepStrictEqual(auto.writes, []);
         assert.deepStrictEqual(auto.result, { active: false, source: 'none', auto_chain_active: false, auto_advance: false });
 
-        const raw = spied(() => readWorkflowConfigValue(dir, 'workflow.context_coverage_gate'));
+        const raw = spied(() => readWorkflowConfigValue(resolveProjectContext(dir), 'workflow.context_coverage_gate'));
         assert.deepStrictEqual(raw.writes, []);
         assert.deepStrictEqual(raw.result, { found: false, value: undefined });
       });
