@@ -12,6 +12,8 @@
 // Types
 // ---------------------------------------------------------------------------
 
+import type { ProjectContext } from './project-context.cjs';
+
 type ConfidenceLevel = 'HIGH' | 'MEDIUM' | 'LOW';
 
 interface ProviderWaterfall {
@@ -60,7 +62,7 @@ interface ResearchStore {
     kind?: unknown;
   }): string;
   getResearch(
-    cwd: string,
+    ctx: ProjectContext,
     key: string,
     opts?: { clock?: typeof Date; homeDir?: string; kind?: string }
   ): StoreResult;
@@ -69,7 +71,7 @@ interface ResearchStore {
 interface PlanResearchOptions {
   questions: Question[];
   ecosystem?: string;
-  cwd: string;
+  ctx: ProjectContext;
   config?: ProviderAvailabilityConfig;
   clock?: typeof Date;
   homeDir?: string;
@@ -226,7 +228,7 @@ function planResearch(options: PlanResearchOptions): PlanResearchResult {
   const {
     questions,
     ecosystem = '',
-    cwd,
+    ctx,
     config,
     clock = Date,
     homeDir,
@@ -245,7 +247,7 @@ function planResearch(options: PlanResearchOptions): PlanResearchResult {
     }
 
     const key = store.researchKey({ ecosystem, library, version, query: text, kind });
-    const res = store.getResearch(cwd, key, { clock, homeDir, kind });
+    const res = store.getResearch(ctx, key, { clock, homeDir, kind });
 
     // Fresh cache hit — no fetch needed
     if (res.hit && !res.stale) {

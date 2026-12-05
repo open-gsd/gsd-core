@@ -915,27 +915,6 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
   });
 }
 
-/**
- * Transitional cwd for SKIP_ROOT_RESOLUTION commands and the workstream
- * resolution input (Phase 2 deletes this as it migrates skip commands to named
- * fields). Equivalent to the retired `resolveMainWorktreeCwd` remap for
- * non-bare, non-submodule layouts; for bare-main and submodule layouts it uses
- * the first non-bare `git worktree list` entry (the old `dirname(git-common-dir)`
- * pointed at a non-checkout there). The remap: the start
- * directory when it owns `.planning/`; otherwise, inside a linked worktree,
- * that worktree's top level when it owns `.planning/`, else the main checkout;
- * outside a linked worktree the start directory unchanged.
- */
-export function legacyDispatchCwd(
-  ctx: Pick<ProjectContext, 'isLinkedWorktree' | 'repoRoot' | 'worktreeRoot'>,
-  startDir: string,
-): string {
-  if (fs.existsSync(path.join(startDir, '.planning'))) return startDir;
-  if (!ctx.isLinkedWorktree) return startDir;
-  if (fs.existsSync(path.join(ctx.worktreeRoot, '.planning'))) return ctx.worktreeRoot;
-  return ctx.repoRoot;
-}
-
 /** `candidate` relative to `root` when it sits strictly inside it, else null. A child named `..x` is inside. */
 function relativeInside(root: string, candidate: string): string | null {
   const inside = tryWithinRootLexical(candidate, root);

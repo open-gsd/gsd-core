@@ -28,6 +28,7 @@ const { tempRootAliases, canonicalizeTempPaths } = require('./helpers/path-compa
 
 const gate = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function w(dir, rel, content) {
   const p = path.join(dir, rel);
@@ -180,7 +181,7 @@ function run(c) {
       writes.push({ stream: 'stderr', chunk: String(chunk) });
       return true;
     };
-    result = gate.evaluateCheckPredicate({ projectDir: dir, args: c.args(dir) });
+    result = gate.evaluateCheckPredicate({ ctx: resolveProjectContext(dir), args: c.args(dir) });
   } finally {
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
@@ -242,7 +243,7 @@ describe('U10 unreadable predicate artifact lookup (#5170)', () => {
   }
 
   const evaluate = (dir) => gate.evaluateCheckPredicate({
-    projectDir: dir,
+    ctx: resolveProjectContext(dir),
     args: ['--predicate', PREDICATE, '--phase-dir', '.planning/phases/01-x'],
   });
 
@@ -270,7 +271,7 @@ describe('U10 unreadable predicate artifact lookup (#5170)', () => {
 describe('U10 ambiguous predicate artifact (#5313)', () => {
   const predicate = (name) => `{"kind":"artifact-frontmatter-equals","artifact":"${name}","field":"status","equals":"ok"}`;
   const evaluate = (dir, name = 'BEADS.md') => gate.evaluateCheckPredicate({
-    projectDir: dir,
+    ctx: resolveProjectContext(dir),
     args: ['--predicate', predicate(name), '--phase-dir', '.planning/phases/01-x'],
   });
   const FM = '---\nstatus: ok\n---\n';
