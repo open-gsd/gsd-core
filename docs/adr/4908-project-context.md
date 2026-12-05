@@ -152,7 +152,7 @@ This is a warning, never a blocker. A false blocker is "worse than the bug this 
 4. the runtime config homes
 5. `PATH`, last and identity-checked
 
-Steps 1, 2, 4 and 5 exist today (#4902). Step 3 is new. Inside a linked worktree with no `gsd-core/` of its own, the snippet skips the main checkout's local install and falls through to a global copy, which is the #4834 shadowing class. The main checkout's install belongs to this project, while a config-home install is global, so `repoRoot` ranks above the config homes.
+Steps 1, 2, 4 and 5 shipped in #4902. Step 3 shipped in #6046 (Phase 4); the snippet derives the main checkout from `--git-common-dir` when that path ends in `/.git`, so a worktree of a `--separate-git-dir` or bare main checkout has no step 3. Inside a linked worktree with no `gsd-core/` of its own, the snippet skips the main checkout's local install and falls through to a global copy, which is the #4834 shadowing class. The main checkout's install belongs to this project, while a config-home install is global, so `repoRoot` ranks above the config homes.
 
 The order is defined here. The snippet is its only shell encoding: it resolves `worktreeRoot` with `--show-toplevel` and `repoRoot` from `--git-common-dir`, because it runs before `gsd_run` exists. A parity test runs the snippet and `resolveProjectContext` against the same fixture layouts and fails if they disagree.
 

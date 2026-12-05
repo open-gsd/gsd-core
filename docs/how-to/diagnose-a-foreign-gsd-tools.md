@@ -19,12 +19,19 @@ default, so the difference is invisible until the directories are gone.
 
 Shipped workflows no longer resolve `gsd-tools` from `PATH` at all — they resolve `gsd_run`,
 which only this package publishes. That closes the path that caused #3129. The resolver
-prefers its path-based branches — a project-local install, then a runtime config directory —
+prefers its path-based branches — in order: `RUNTIME_DIR`, a project-local install in the
+checkout you are in, a project-local install in the main checkout (inside a linked worktree
+that has no install of its own), then a runtime config directory —
 and only falls back to a `gsd_run` found on `PATH` when that binary proves it is
 `@opengsd/gsd-core` (#4834): a foreign or too-old `gsd_run` on `PATH` is passed over, not
 used with a warning. The path-based branches are still checked by assertion after
 resolution: the launcher probes whatever it resolved and warns when the tool cannot prove
 it is `@opengsd/gsd-core`.
+
+The main-checkout step applies when the main checkout's `.git` is the shared git directory
+(the default). A linked worktree of a main checkout created with `--separate-git-dir`, or of a
+bare repository, has no main-checkout step and resolves through the runtime config
+directory as before.
 
 If you got here from that warning, it looks like this:
 
