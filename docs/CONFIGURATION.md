@@ -634,7 +634,7 @@ The `<phase-id>` segment accepts the same phase-number shapes GSD uses elsewhere
 lookup), so `phase_commit_docs.3` and `phase_commit_docs.03` refer to the same entry.
 
 **Resolution order** (highest wins) when `gsd-tools commit` / `query commit` resolves the phase from
-the committed `--files` paths:
+the committed `--files` and `--files-removed` paths:
 
 1. `phase_commit_docs.<phase-id>` for the phase being committed
 2. explicit `commit_docs` / `planning.commit_docs` in config.json
@@ -652,7 +652,8 @@ When tier 1 suppresses a commit, the skip envelope's `reason` is
 so a caller is never told "commit_docs is false" when the project setting is actually `true`.
 
 A commit spanning multiple phases resolves the override against the first phase in the `--files`
-list, so scope `--files` to one phase when using the override.
+and `--files-removed` paths (`--files` first), so scope both lists to one phase when using the
+override.
 
 See [Keep planning docs out of a shared repo](how-to/keep-planning-docs-private.md#per-phase-override)
 for a worked example.
