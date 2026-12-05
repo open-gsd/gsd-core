@@ -1660,6 +1660,31 @@ describe('state.json publish paths (#5505)', () => {
     ));
   });
 
+  // Boundary: directories GSD owns are never a project, even when their own child looks like a marker.
+  test('.planning/workstreams and .planning/phases are not projects; a workstream named workstreams is', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/workstreams/workstreams', '.planning/phases/phases');
+    const ctx = stubProjectContext(cwd);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(ctx, '.planning/workstreams/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(ctx, '.planning/phases/state.json'), false);
+    assert.strictEqual(coreUtils.isStateJsonPublishPath(ctx, '.planning/workstreams/workstreams/state.json'), true);
+  });
+
+  // Boundary: the rule-file test anchors on the final segment and rewrites only that one.
+  test('isStateJsonRuleFile matches only a trailing .gitignore segment', (t) => {
+    const cwd = fresh(t);
+    mkdirs(cwd, '.planning/a.gitignore');
+    fs.writeFileSync(path.join(cwd, '.planning', 'a.gitignore', 'STATE.md'), '');
+    const ctx = stubProjectContext(cwd);
+    assert.strictEqual(coreUtils.isStateJsonRuleFile(ctx, '.planning/a.gitignore/.gitignore'), true);
+    assert.strictEqual(coreUtils.isStateJsonRuleFile(ctx, '.planning/a.gitignore/state.json'), false);
+  });
+
+  test('both matchers name themselves when given no ProjectContext', () => {
+    assert.throws(() => coreUtils.isStateJsonPublishPath('/tmp', '.planning/state.json'), /isStateJsonPublishPath: a ProjectContext is required/);
+    assert.throws(() => coreUtils.isStateJsonRuleFile('/tmp', '.planning/.gitignore'), /isStateJsonRuleFile: a ProjectContext is required/);
+  });
+
   test('root and workstream shapes are publish paths without any project marker', (t) => {
     const cwd = fresh(t);
     assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), '.planning/state.json'), true);
