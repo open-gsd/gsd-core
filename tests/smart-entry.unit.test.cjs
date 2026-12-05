@@ -1599,3 +1599,185 @@ describe('smart-entry: continued milestone numbering (#5228)', () => {
     assert.equal(classifyProject(stubProjectContext(dir)).summary, 'Phase 2 of 5 — needs a plan');
   });
 });
+
+// ─── #6176: the terminal `Awaiting next milestone` status classifies `complete` ─
+//
+// `milestone complete` writes `Status: Awaiting next milestone` (ADR-2207's
+// terminal state). isComplete matched only `milestone complete` / `all phases
+// complete` / `complete(d)`, so the project fell through to `unknown` and the
+// suggested next action became "Show progress / Unsure of state" right after
+// a successful close. The value now lives in the shared status vocabulary
+// (state-document's STATUS_EXACT_TOKENS) and smart-entry consumes it, so a new
+// lifecycle value cannot fall through again.
+
+describe('#6176 — Awaiting next milestone classifies as complete', () => {
+  afterEach(removeAll);
+
+  const { normalizeStateStatus, STATUS_EXACT_TOKENS, STATUS_ANCHORED_PATTERNS } = require('../gsd-core/bin/lib/state-document.cjs');
+  const { runGsdTools, createTempProject } = require('./helpers.cjs');
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const classifyDir = (dir) => classifyProject(stubProjectContext(dir));
+
+  function progressRoadmap(total, completed) {
+    const rows = [];
+    for (let i = 1; i <= total; i++) {
+      const done = i <= completed;
+      rows.push(`| ${String(i).padStart(2, '0')} | ${done ? '1/1' : '0/1'} | ${done ? 'Complete' : 'In Progress'} | ${done ? '2026-01-01' : ''} |`);
+    }
+    return [
+      '# Roadmap', '', '## Milestone v1.3', '', '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '|-------|---------------|--------|-----------|',
+      ...rows,
+    ].join('\n') + '\n';
+  }
+
+  // A project whose roadmap has every phase complete, so the status alone decides.
+  function allPhasesCompleteProject(status) {
+    return track(makeProject({
+      state: state({ status, current_phase: 2, total_phases: 2 }),
+      roadmap: progressRoadmap(2, 2),
+    }));
+  }
+
+  test('unit: status "awaiting next milestone" with every roadmap phase complete → complete', () => {
+    const dir = allPhasesCompleteProject('Awaiting next milestone');
+    const result = classifyDir(dir);
+    assert.equal(result.situation, 'complete');
+    assert.equal(result.recommended, 'new-milestone');
+    assert.equal(result.actions.find((a) => a.recommended).command, '/gsd-new-milestone');
+  });
+
+  test('control (passes on the base too): the archived status with roadmap completed < total classifies unknown, not complete', () => {
+    const dir = track(makeProject({
+      state: state({ status: 'Awaiting next milestone', current_phase: 2, total_phases: 3 }),
+      roadmap: progressRoadmap(3, 2),
+    }));
+    assert.equal(classifyDir(dir).situation, 'unknown');
+  });
+
+  test('control (passes on the base too): without a roadmap Progress table the archived status behind the last phase classifies unknown', () => {
+    const behind = track(makeProject({ state: state({ status: 'Awaiting next milestone', current_phase: 2, total_phases: 5 }), roadmap: true }));
+    assert.equal(classifyDir(behind).situation, 'unknown');
+  });
+
+  test('without a roadmap Progress table the archived status at the last phase classifies complete', () => {
+    const done = track(makeProject({ state: state({ status: 'Awaiting next milestone', current_phase: 5, total_phases: 5 }), roadmap: true }));
+    assert.equal(classifyDir(done).situation, 'complete');
+  });
+
+  // PARITY (ADR-2207 "The Status lifecycle"): every status the shared
+  // vocabulary maps to `completed` must classify complete, except bare `done`
+  // (per-phase noise, see isComplete). The exact rows are derived from
+  // STATUS_EXACT_TOKENS and the anchored rows are checked against
+  // STATUS_ANCHORED_PATTERNS, so a terminal value added to either needs a row.
+  const VOCABULARY_COMPLETED = Object.entries(STATUS_EXACT_TOKENS)
+    .filter(([key, token]) => token === 'completed' && key !== 'done')
+    .map(([key]) => key);
+  const ANCHORED_COMPLETED_SAMPLES = ['v1.0 milestone complete', 'phase 2 complete', 'complete ✓'];
+  test('parity: the ADR-2207 terminal statuses, spelled as the writers spell them, are in the vocabulary', () => {
+    for (const status of ['All phases complete', 'v1.0 milestone complete', 'Awaiting next milestone']) {
+      assert.equal(normalizeStateStatus(status, null), 'completed', status);
+    }
+  });
+  test('parity: every anchored pattern that maps to completed has a sample row below', () => {
+    for (const [pattern] of STATUS_ANCHORED_PATTERNS.filter(([, token]) => token === 'completed')) {
+      assert.ok(ANCHORED_COMPLETED_SAMPLES.some((sample) => pattern.test(sample)), String(pattern));
+    }
+  });
+  for (const status of [...VOCABULARY_COMPLETED, ...ANCHORED_COMPLETED_SAMPLES]) {
+    test(`parity: vocabulary status "${status}" normalizes to completed and classifies complete`, () => {
+      assert.equal(normalizeStateStatus(status, null), 'completed');
+      assert.equal(classifyDir(allPhasesCompleteProject(status)).situation, 'complete');
+    });
+  }
+
+  test('control (passes on the base too): bare done classifies unknown in any case or spacing, never complete', () => {
+    const base = detectSignals(stubProjectContext(allPhasesCompleteProject('complete')));
+    assert.equal(classify(base), 'complete', 'the fixture is otherwise complete');
+    for (const status of ['done', 'Done', 'DONE', ' done ']) {
+      assert.equal(classify({ ...base, status }), 'unknown', JSON.stringify(status));
+    }
+  });
+
+  test('control (passes on the base too): a missing status does not throw and is not complete', () => {
+    const base = detectSignals(stubProjectContext(allPhasesCompleteProject('Awaiting next milestone')));
+    for (const status of [null, undefined, '']) {
+      assert.notEqual(classify({ ...base, status }), 'complete', String(status));
+    }
+  });
+
+  // PROPERTY: over case and whitespace variants of every vocabulary key. A
+  // `completed` key classifies complete except bare `done`, which never does;
+  // a key that is neither `completed` nor contains the word `complete` never
+  // does either (`planning complete` is excluded: the legacy substring regex
+  // reads it as complete, on the base as well).
+  test('property: case and whitespace variants of every vocabulary key classify complete exactly as the vocabulary says', () => {
+    const base = detectSignals(stubProjectContext(allPhasesCompleteProject('Awaiting next milestone')));
+    const keys = Object.keys(STATUS_EXACT_TOKENS);
+    const gap = fc.constantFrom(' ', '  ', '\t', ' \t ');
+    const variants = fc.tuple(
+      fc.constantFrom(...keys),
+      fc.array(fc.boolean(), { minLength: 48, maxLength: 48 }),
+      fc.array(gap, { minLength: 8, maxLength: 8 }),
+      gap,
+      gap,
+    ).map(([key, upper, gaps, lead, trail]) => {
+      const words = key.split(' ');
+      let seen = 0;
+      const cased = (w) => [...w].map((c) => (upper[seen++ % upper.length] ? c.toUpperCase() : c)).join('');
+      const body = words.map(cased).reduce((acc, w, i) => acc + gaps[i % gaps.length] + w);
+      return { key, status: lead + body + trail };
+    });
+    fc.assert(fc.property(variants, ({ key, status }) => {
+      const complete = classify({ ...base, status }) === 'complete';
+      if (key === 'done') return !complete;
+      if (STATUS_EXACT_TOKENS[key] === 'completed') return complete;
+      return key.includes('complete') || !complete;
+    }));
+  });
+
+  test('existing forms are unchanged: legacy `complete` / `completed` / `milestone complete` still classify complete', () => {
+    for (const status of ['complete', 'completed', 'Milestone complete', 'v1.0 milestone complete', 'All phases complete']) {
+      assert.equal(classifyDir(allPhasesCompleteProject(status)).situation, 'complete', status);
+    }
+  });
+
+  test('end to end: milestone complete on an all-complete project → classify complete, state.json next.command is /gsd-new-milestone', (t) => {
+    const tmpDir = createTempProject('gsd-6176-');
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), [
+      '# Roadmap v1.3 Example', '',
+      '- [x] **Phase 1: Alpha**', '- [x] **Phase 2: Beta**', '',
+      '### Phase 1: Alpha', '**Goal:** a', '',
+      '### Phase 2: Beta', '**Goal:** b', '',
+      '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '|-------|---------------|--------|-----------|',
+      '| 1. Alpha | 1/1 | Complete | 2026-01-01 |',
+      '| 2. Beta | 1/1 | Complete | 2026-01-02 |', '',
+    ].join('\n'));
+    // A STATE.md whose only status lives in `## Current Position` (no `**Status:**` body field),
+    // so the value milestone complete writes there is the one smart-entry reads back.
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# Project State\n\n## Current Position\n\nPhase: 2 of 2 (Beta)\nPlan: 1 of 1\nStatus: All phases complete\nLast activity: 2026-01-02 — done\n');
+    for (const [n, name] of [['01', 'alpha'], ['02', 'beta']]) {
+      const dir = path.join(planning, 'phases', `${n}-${name}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${n}-01-PLAN.md`), '# Plan\n');
+      fs.writeFileSync(path.join(dir, `${n}-01-SUMMARY.md`), `---\none-liner: Shipped ${name}\n---\n# Summary\n`);
+      fs.writeFileSync(path.join(dir, `${n}-VERIFICATION.md`), '---\nstatus: passed\n---\n# Verification\n');
+    }
+    const r = runGsdTools(['milestone', 'complete', 'v1.3', '--name', 'Example', '--confirm'], tmpDir);
+    assert.ok(r.success, r.error);
+    const stateMd = fs.readFileSync(path.join(planning, 'STATE.md'), 'utf-8');
+    assert.match(stateMd, /Awaiting next milestone/i, 'milestone complete writes the terminal status');
+    // The frontmatter `status` is the normalized projection (buildStateFrontmatter), so it now
+    // persists `completed` where it carried the verbatim archived string before #6176.
+    assert.match(stateMd, /^status: completed$/m, 'the persisted frontmatter status is the normalized token');
+    const result = classifyDir(tmpDir);
+    assert.equal(result.situation, 'complete', JSON.stringify(result.signals));
+    const stateJson = JSON.parse(fs.readFileSync(path.join(planning, 'state.json'), 'utf-8'));
+    assert.equal(stateJson.next.command, '/gsd-new-milestone');
+  });
+});
