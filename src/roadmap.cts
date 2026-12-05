@@ -1974,7 +1974,7 @@ function cmdRoadmapUpdatePlanProgress(cwd: string, phaseNum: string | null | und
     if (planPrefix !== null) {
       const onDisk = planFileStems(phaseDir);
       let sectionRows: string[] = [];
-      withPhaseSection(roadmapContent, phaseNum, (section) => { sectionRows = listedPlanRowStems(section, planPrefix); return section; }, true);
+      withPhaseSection(roadmapContent, phaseNum, (section) => { sectionRows = listedPlanRowStems(section, planPrefix); return section; }, true, phasePattern);
       const gone = new Set(sectionRows.filter((stem) => !onDisk.has(stem)));
       if (gone.size > 0) {
         const droppedRows = new Set<string>();
@@ -1984,7 +1984,7 @@ function cmdRoadmapUpdatePlanProgress(cwd: string, phaseNum: string | null | und
           result.dropped.forEach((stem) => droppedRows.add(stem));
           result.kept.forEach((stem) => keptRows.add(stem));
           return result.text;
-        }, true);
+        }, true, phasePattern);
         if (droppedRows.size > 0) {
           warnings.push(`Dropped plan row(s) with no PLAN file on disk from phase ${formatDiagnosticToken(String(phaseNum))}: ${[...droppedRows].sort().join(', ')}.`);
         }
