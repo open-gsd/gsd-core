@@ -9,7 +9,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   transitionCore,
@@ -27,6 +27,7 @@ const {
   readPlanPosition,
   readRecordedPlanTotal,
 } = require('../gsd-core/bin/lib/state-transition.cjs');
+const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { stateExtractField, computeProgressPercent, toFiniteNumber } = require('../gsd-core/bin/lib/state-document.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { STATE_FIELD_SCHEMA } = require('../gsd-core/bin/lib/state-md-schema.cjs');
@@ -5273,6 +5274,115 @@ describe('state.planned-phase progress merge on string-valued frontmatter (#5619
         }),
       { seed: 5619, numRuns: 200 }, // deterministic and bounded (CONTRIBUTING: property tests pin the seed)
     );
+  });
+});
+
+// #5320: planned-phase writes the plan line advance-plan reads (one owner, readPlanLines). Parity on generated
+// recorded values, with the count at limit-1 / limit / limit+1 of the recorded position: the refusal reason, the
+// bytes left alone on a refusal, and the position advance-plan reads after a write agree with an independent oracle.
+// A document whose Total Plans in Phase line holds the count keeps its plan lines as written, as before.
+describe('#5320 planned-phase and advance-plan read the same plan position', () => {
+  const deps = { clock: fixedClock };
+  const spec = fc.record({
+    kind: fc.constantFrom('N', 'NofM', 'NofQ', 'NofX', 'TBD'),
+    n: fc.integer({ min: 0, max: 9 }),
+    m: fc.integer({ min: 1, max: 9 }),
+    x: fc.constantFrom('5.5', '5/7', '5a'),
+    rest: fc.constantFrom('', ' in current phase', ' - wave 2 done'),
+  });
+  const render = (s) => {
+    if (s.kind === 'TBD') return 'TBD';
+    if (s.kind === 'NofX') return `${s.n} of ${s.x}`; // a total the number continues into: no total to land on
+    if (s.kind === 'N') return `${s.n}${s.rest}`;
+    return `${s.n} of ${s.kind === 'NofM' ? s.m : '?'}${s.rest}`;
+  };
+  const adv = (content) => transitionCore(content, { kind: 'advancePlan' }, deps).data;
+
+  test('refusal reason, written position and untouched Total path match the oracle for generated values', () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          plan: fc.option(spec, { nil: null }),
+          cur: fc.option(spec, { nil: null }),
+          total: fc.boolean(),
+          newPhase: fc.boolean(),
+          off: fc.constantFrom(-1, 0, 1),
+        }),
+        ({ plan, cur, total, newPhase, off }) => {
+          const lines = [`Phase: ${newPhase ? 18 : 19}`];
+          if (plan) lines.push(`Plan: ${render(plan)}`);
+          if (cur) lines.push(`Current Plan: ${render(cur)}`);
+          if (total) lines.push('Total Plans in Phase: 5');
+          lines.push('Status: Ready');
+          const content = ['# Project State', '', '## Current Position', '', ...lines, ''].join('\n');
+          const reads = [plan, cur].filter((s) => s !== null && s.kind !== 'TBD');
+          const recorded = Math.max(0, ...reads.map((s) => s.n));
+          const count = recorded + off;
+          fc.pre(count >= 0);
+          const r = transitionCore(content, { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount: count }, deps);
+          if (total) {
+            // the Total path: no refusal, and each plan line stays as written
+            return r.data?.refused === undefined && ['Plan', 'Current Plan'].every((f) => stateExtractField(r.content, f) === stateExtractField(content, f));
+          }
+          let want;
+          if (!plan && !cur) want = ERROR_REASON.STATE_PLANS_NO_LINE;
+          else if (!newPhase && (plan?.kind === 'NofX' || cur?.kind === 'NofX')) want = ERROR_REASON.STATE_PLANS_NO_LINE;
+          else if (!newPhase && reads.length === 2 && reads[0].n !== reads[1].n) want = ERROR_REASON.AMBIGUOUS_PLAN_POSITION;
+          else if (!newPhase && recorded > count) want = ERROR_REASON.PLANS_BELOW_POSITION;
+          if (r.data?.refused?.reason !== want) return false;
+          if (want !== undefined) return r.content === content && r.updated.length === 0;
+          if (readRecordedPlanTotal(r.content) !== count) return false;
+          const after = adv(r.content);
+          return after.error === undefined && after.total_plans === count && (after.previous_plan ?? after.current_plan) === (newPhase ? 0 : recorded);
+        },
+      ),
+      { numRuns: 400 },
+    );
+  });
+
+  test('resolveCurrentPhaseId and the planned-phase same-phase test read the same recorded phase (recordedPhaseField parity)', () => {
+    // the oracle is the stated ladder: frontmatter, body Current Phase, section Phase
+    const { resolveCurrentPhaseId } = require('../gsd-core/bin/lib/state.cjs');
+    const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+    const phase = fc.option(fc.integer({ min: 1, max: 30 }), { nil: null });
+    const planLine = (content) => stateExtractField(content, 'Plan');
+    fc.assert(
+      fc.property(phase, phase, phase, fc.constantFrom('above', 'inside', 'no-section'), (fmPhase, bodyPhase, sectionPhase, where) => {
+        const section = where === 'no-section' ? ['Plan: 2 of 5', 'Status: Ready', ''] : [
+          '## Current Position', '',
+          ...(where === 'inside' && bodyPhase !== null ? [`Current Phase: ${bodyPhase}`] : []),
+          ...(sectionPhase !== null ? [`Phase: ${sectionPhase}`] : []),
+          'Plan: 2 of 5', 'Status: Ready', '',
+        ];
+        const content = [
+          ...(fmPhase !== null ? ['---', `current_phase: ${fmPhase}`, '---'] : []),
+          '# Project State', '',
+          ...(where !== 'inside' && bodyPhase !== null ? [`**Current Phase:** ${bodyPhase}`, ''] : []),
+          ...section,
+        ].join('\n');
+        const resolved = resolveCurrentPhaseId(extractFrontmatter(content), stripFrontmatter(content));
+        const expected = fmPhase ?? bodyPhase ?? (where === 'no-section' ? null : sectionPhase);
+        if (expected === null) return resolved === null;
+        const run = (n) => transitionCore(content, { kind: 'plannedPhase', phaseNumber: n, phaseName: 'Tbd', planCount: 6 }, deps);
+        return String(resolved) === String(expected)
+          && planLine(run(expected).content) === '2 of 6'
+          && planLine(run(expected + 1).content) === '0 of 6 in current phase';
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  test('a shrinking total keeps its width and an unfilled total is replaced', () => {
+    const planned = (line, planCount) => transitionCore(
+      ['# Project State', '', '## Current Position', '', 'Phase: 19', line, 'Status: Ready', ''].join('\n'),
+      { kind: 'plannedPhase', phaseNumber: 19, phaseName: 'Tbd', planCount },
+      deps,
+    ).content;
+    const planOf = (line, planCount) => stateExtractField(planned(line, planCount), 'Plan');
+    assert.strictEqual(planOf('Plan: 1 of 10', 9), '1 of 9');
+    assert.strictEqual(planOf('Plan: 1 of 010', 9), '1 of 009');
+    assert.strictEqual(planOf('Plan: 1 of ?', 3), '1 of 3');
+    assert.strictEqual(planOf('Plan: 1 of B in current phase', 3), '1 of 3 in current phase');
   });
 });
 

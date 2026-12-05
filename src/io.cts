@@ -466,8 +466,11 @@ const ERROR_REASON = Object.freeze({
   // once, centrally, by gsd-tools.cjs. Never read as "no result" at exit 0.
   VERIFICATION_STATUS_INVALID: 'verification_status_invalid',
   // state begin-phase --plans (#6399): STATE.md carries no `Total Plans in Phase` field and no `Plan:` line to hold the
-  // count, so the command refuses before any write instead of exiting 0 without recording it.
+  // count, so the command refuses before any write instead of exiting 0 without recording it. planned-phase --plans (#5320) reuses it.
   STATE_PLANS_NO_LINE: 'plans_no_line',
+  // state planned-phase --plans (#5320): the count cannot be recorded, nothing is written
+  PLANS_BELOW_POSITION: 'plans_below_position',
+  AMBIGUOUS_PLAN_POSITION: 'ambiguous_plan_position',
   // generic
   USAGE: 'usage',
   UNKNOWN: 'unknown',
@@ -578,6 +581,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   [ERROR_REASON.PHASE_ID_COLLISION]: 'USAGE',
   [ERROR_REASON.AMBIGUOUS_PHASE_OWNER]: 'USAGE',
   [ERROR_REASON.PHASE_NAMING_NOT_CUSTOM]: 'USAGE',
+  // The --plans count is below the recorded position, or that position is past the safe-integer range: the count or the position line is at fault.
+  [ERROR_REASON.PLANS_BELOW_POSITION]: 'USAGE',
 
   // A specific, named thing does not exist / nothing was there to find —
   // genuine, known emptiness rather than a broken prerequisite.
@@ -627,6 +632,8 @@ const REASON_TO_OUTCOME: Readonly<Record<string, string>> = Object.freeze({
   // #6399: STATE.md has nowhere to record the plan count — a state-shape refusal with no better fit than FAIL.
   [ERROR_REASON.STATE_PLANS_NO_LINE]: 'FAIL',
   [ERROR_REASON.UNKNOWN]: 'FAIL',
+  // The STATE.md has two plan lines that disagree: a document problem, the generic failure.
+  [ERROR_REASON.AMBIGUOUS_PLAN_POSITION]: 'FAIL',
 });
 
 function outcomeForReason(reason: ErrorReasonValue): string {

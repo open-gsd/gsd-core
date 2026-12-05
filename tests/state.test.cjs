@@ -5612,6 +5612,322 @@ describe('state planned-phase command', () => {
     const output = JSON.parse(result.output);
     assert.ok(output.error, 'Should return error field');
   });
+
+  // #5320: a `Plan: 0 TBD in current phase` body with no `Total Plans in Phase`
+  // line must still record --plans, flip the Plan/Status lines, and report it.
+  function writeTbdPlanFixture(bodyLines) {
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'STATE.md'),
+      [
+        '---', 'gsd_state_version: 1.0', 'status: planning', 'progress:', '  total_phases: 1', '  completed_phases: 0', '  total_plans: 0', '  completed_plans: 0', '  percent: 0', '---', '',
+        '# Project State', '', '## Current Position', '', ...bodyLines, '',
+        '## Session Continuity', '', '**Stopped at:** None', '',
+      ].join('\n'),
+    );
+  }
+  function seedTbdPlanFiles() {
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '19-tbd');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const n of [1, 2, 3]) fs.writeFileSync(path.join(phaseDir, `19-0${n}-PLAN.md`), '# Plan\n');
+    return phaseDir;
+  }
+  // The position a Plan / Current Plan field records, parsed from the field value the production reader returns (`fieldAt`); the written spelling is pinned where it is the contract.
+  const planAt = (name) => {
+    const m = /^(\d+)(?:\s+of\s+(\d+))?/.exec(fieldAt(name) ?? '');
+    return m && { n: Number(m[1]), ofM: m[2] !== undefined, m: m[2] === undefined ? null : Number(m[2]) };
+  };
+  // The value of the first `Name:` line, through the production field reader (stateExtractField), not a pattern over the rendered file.
+  const fieldAt = (name, text = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8')) =>
+    stateDocument.stateExtractField(frontmatterLib.stripFrontmatter(text), name);
+  // `want` is a whole `Name: value` line; its field must read as that value.
+  const assertField = (want, text, message) => {
+    const at = want.indexOf(': ');
+    assert.strictEqual(fieldAt(want.slice(0, at), text), want.slice(at + 2), message);
+  };
+  const TBD_BODY = ['Phase: 19', 'Plan: 0 TBD in current phase', 'Status: Ready'];
+  const PLAN_CMD = ['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans'];
+
+  test('#5320: Plan TBD with no Total Plans line records --plans, Plan and Status lines', () => {
+    writeTbdPlanFixture(TBD_BODY);
+    // plan-phase writes the PLAN files before it calls this verb.
+    seedTbdPlanFiles();
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+
+    const result = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '3'], tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    const output = JSON.parse(result.output);
+    assert.deepStrictEqual(output.updated, ['Status', 'Current Position', 'Plan', 'progress.total_plans', 'progress.percent', 'Current Phase Name']);
+
+    const after = fs.readFileSync(statePath, 'utf8');
+    assert.deepStrictEqual(planAt('Plan'), { n: 0, ofM: true, m: 3 }, `body Plan line; STATE.md was:\n${after}`);
+    assert.strictEqual(fieldAt('Status', after), 'Ready to execute', `body Status line; STATE.md was:\n${after}`);
+    const fm = frontmatterLib.extractFrontmatter(after);
+    assert.strictEqual(Number(fm.progress && fm.progress.total_plans), 3, `frontmatter progress.total_plans; fm was ${JSON.stringify(fm)}`);
+    // Same value the labeled `Total Plans in Phase` path yields: frontmatter status is derived, not copied from the body.
+    assert.strictEqual(fm.status, 'executing');
+    assert.strictEqual(Number(fm.current_phase), 19);
+    assert.strictEqual(fieldAt('Phase', after), '19 (Tbd) — READY TO EXECUTE');
+    // #5320 acceptance: frontmatter stopped_at stays in sync and the document stays strict-valid.
+    assert.strictEqual(fm.stopped_at, 'None');
+    const strict = runGsdTools(['state', 'validate', '--strict'], tmpDir);
+    assert.ok(strict.success, `state validate --strict failed: ${strict.error}\n${strict.output}`);
+  });
+
+  test('#5320: nowhere to record --plans fails non-zero and leaves STATE.md byte-identical', () => {
+    writeTbdPlanFixture(['Phase: 19', 'Status: Ready']);
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const before = fs.readFileSync(statePath);
+
+    const result = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '3', '--json-errors'], tmpDir);
+
+    assert.strictEqual(result.success, false, 'must fail when --plans has no line to land on');
+    const failure = JSON.parse(result.error);
+    assert.strictEqual(failure.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
+    assert.ok(fs.readFileSync(statePath).equals(before), 'STATE.md must stay byte-identical');
+  });
+
+  test('#5320: legacy Current Plan-only STATE.md records --plans and stays advanceable', () => {
+    writeTbdPlanFixture(['Phase: 19', 'Current Plan: 1', 'Status: Ready']);
+    seedTbdPlanFiles();
+
+    const planned = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '3'], tmpDir);
+    assert.ok(planned.success, `planned-phase failed: ${planned.error}`);
+    const plannedOut = JSON.parse(planned.output);
+    assert.ok(plannedOut.updated.includes('Current Plan'), `got ${JSON.stringify(plannedOut.updated)}`);
+    assert.ok(!plannedOut.updated.includes('Plan'), `got ${JSON.stringify(plannedOut.updated)}`);
+    const after = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8');
+    assert.strictEqual(fieldAt('Current Plan', after), '1 of 3 in current phase', `STATE.md was:\n${after}`);
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(after).current_phase), 19);
+    assert.strictEqual(fieldAt('Phase', after), '19 (Tbd) — READY TO EXECUTE');
+
+    const adv = runGsdTools(['state', 'advance-plan'], tmpDir);
+    assert.ok(adv.success, `advance-plan failed: ${adv.error}`);
+    assert.strictEqual(fieldAt('Current Plan'), '2 of 3 in current phase');
+  });
+
+  test('#5320: every planned-phase refusal carries its typed reason and writes nothing (--json-errors)', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const fmCurrentPlanOnly = ['---', 'gsd_state_version: 1.0', 'status: planning', 'Current Plan: 1', '---', '', '# Project State', '', '## Current Position', '', 'Phase: 19', 'Status: Ready', ''].join('\n');
+    const fmPlanOnly = ['---', 'gsd_state_version: 1.0', 'status: planning', 'Plan: 0 TBD in current phase', '---', '', '# Project State', '', '## Current Position', '', 'Phase: 19', 'Status: Ready', ''].join('\n');
+    // [fixture lines | whole document, --plans, reason]
+    for (const [lines, plans, reason] of [
+      [['Phase: 19', 'Status: Ready'], '3', ERROR_REASON.STATE_PLANS_NO_LINE],
+      [fmPlanOnly, '3', ERROR_REASON.STATE_PLANS_NO_LINE],
+      [fmCurrentPlanOnly, '3', ERROR_REASON.STATE_PLANS_NO_LINE],
+      [['Phase: 19', 'Plan: 2 of 5.5', 'Status: Ready'], '3', ERROR_REASON.STATE_PLANS_NO_LINE],
+      [['Phase: 19', 'Plan: 3 of 5', 'Status: Ready'], '2', ERROR_REASON.PLANS_BELOW_POSITION],
+      [['Phase: 19', 'Plan: 99999999999999999999 of 5', 'Status: Ready'], '3', ERROR_REASON.PLANS_BELOW_POSITION],
+      [['Phase: 19', 'Plan: 2 of 5', 'Current Plan: 3 of 5', 'Status: Ready'], '6', ERROR_REASON.AMBIGUOUS_PLAN_POSITION],
+    ]) {
+      if (typeof lines === 'string') fs.writeFileSync(statePath, lines);
+      else writeTbdPlanFixture(lines);
+      const before = fs.readFileSync(statePath);
+      const r = runGsdTools([...PLAN_CMD, plans, '--json-errors'], tmpDir);
+      assert.strictEqual(r.success, false, String(lines));
+      assert.strictEqual(JSON.parse(r.error).reason, reason, String(lines));
+      assert.ok(fs.readFileSync(statePath).equals(before), `${lines}: STATE.md must stay byte-identical`);
+    }
+  });
+
+  test('#5320: a same-phase replan keeps its position under every phase-id convention (CLI)', () => {
+    const planning = path.join(tmpDir, '.planning');
+    // [config, ROADMAP, recorded phase, --phase, Plan value written]: equal ids name one phase and keep the position; a different id resets it
+    for (const [config, roadmap, recorded, phase, wrote] of [
+      [{ phase_id_convention: 'milestone-prefixed' }, '', '3-02', '3-02', '2 of 6'],
+      [{ phase_naming: 'custom' }, '### Phase DEPLOY: Ship\n', 'DEPLOY (Ship)', 'DEPLOY', '2 of 6'],
+      [{ phase_id_convention: 'milestone-prefixed' }, '', '3-01', '3-02', '0 of 6 in current phase'],
+      [{}, '', '2', '2.1', '0 of 6 in current phase'],
+      [{}, '', '2.1', '2', '0 of 6 in current phase'],
+    ]) {
+      fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify(config));
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), roadmap);
+      writeTbdPlanFixture([`Phase: ${recorded}`, 'Plan: 2 of 4', 'Status: Ready']);
+      const r = runGsdTools(['state', 'planned-phase', '--phase', phase, '--name', 'Tbd', '--plans', '6'], tmpDir);
+      assert.ok(r.success, `${recorded} -> ${phase}: ${r.error}`);
+      assert.strictEqual(fieldAt('Plan'), wrote, `${JSON.stringify(config)} ${recorded} -> ${phase}`);
+    }
+  });
+
+  test('#5320 (control): a document whose Total Plans in Phase line holds the count behaves as before', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    // [Current Position lines, --phase, --plans, lines that stay as written]
+    for (const [lines, phase, plans, kept] of [
+      [['Phase: 19', 'Current Plan: Not started', 'Total Plans in Phase: 5'], '19', '6', ['Current Plan: Not started']],
+      [['Phase: 19', 'Current Plan: 3', 'Total Plans in Phase: 5'], '19', '2', ['Current Plan: 3']],
+      [['Phase: 19', 'Plan: 2', 'Total Plans in Phase: 5'], '19', '6', ['Plan: 2']],
+      [['Phase: 18', 'Plan: 2', 'Total Plans in Phase: 5'], '19', '3', ['Plan: 2']],
+      [['Phase: 19', 'Plan: 2 of 5', 'Current Plan: 3 of 5', 'Total Plans in Phase: 5'], '19', '6', ['Plan: 2 of 5', 'Current Plan: 3 of 5']],
+      [['Current Phase: 19', 'Current Plan: 2', 'Total Plans in Phase: 5'], '19', '6', ['Current Plan: 2']],
+    ]) {
+      writeTbdPlanFixture([...lines, 'Status: Ready']);
+      const r = runGsdTools(['state', 'planned-phase', '--phase', phase, '--name', 'Tbd', '--plans', plans], tmpDir);
+      assert.ok(r.success, `${lines.join(' / ')}: ${r.error}`);
+      const after = fs.readFileSync(statePath, 'utf8');
+      assert.strictEqual(fieldAt('Total Plans in Phase', after), plans, `STATE.md was:\n${after}`);
+      for (const line of kept) assertField(line, after, `${line} stays as written; STATE.md was:\n${after}`);
+    }
+  });
+
+  test('#5320: a stray earlier Plan: line is the one written; the section line keeps its own position', () => {
+    writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 4 in current phase', 'Status: Ready']);
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replace('# Project State\n', '# Project State\n\nPlan: 1 of 4\n'));
+    const r = runGsdTools([...PLAN_CMD, '6'], tmpDir);
+    assert.ok(r.success, r.error);
+    const after = fs.readFileSync(statePath, 'utf8');
+    // first-match line written; the section line is not overwritten from the stray one
+    assert.strictEqual(fieldAt('Plan', after), '1 of 6', `STATE.md was:\n${after}`);
+    assert.strictEqual(fieldAt('Plan', after.slice(after.indexOf('## Current Position'))), '2 of 4 in current phase', `STATE.md was:\n${after}`);
+  });
+
+  test('#5320: replan keeps the recorded plan number and moves only the total', () => {
+    writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 5 in current phase', 'Current Plan: 2 of 5 in current phase', 'Status: Ready']);
+    const r = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '6'], tmpDir);
+    assert.ok(r.success, r.error);
+    assert.deepStrictEqual(planAt('Plan'), { n: 2, ofM: true, m: 6 });
+    assert.deepStrictEqual(planAt('Current Plan'), { n: 2, ofM: true, m: 6 });
+  });
+
+  test('#5320: replan with no Phase: line keeps the plan number when frontmatter current_phase matches', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    for (const [fmPhase, want] of [['19', { n: 2, ofM: true, m: 6 }], ['18', { n: 0, ofM: true, m: 6 }]]) {
+      fs.writeFileSync(statePath, [
+        '---', 'gsd_state_version: 1.0', 'status: planning', `current_phase: ${fmPhase}`, 'progress:', '  total_phases: 1', '  completed_phases: 0', '  total_plans: 0', '  completed_plans: 0', '  percent: 0', '---', '',
+        '# Project State', '', '## Current Position', '', 'Plan: 2 of 4 in current phase', 'Status: Ready', '',
+        '## Session Continuity', '', '**Stopped at:** None', '',
+      ].join('\n'));
+      const r = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '6'], tmpDir);
+      assert.ok(r.success, r.error);
+      assert.deepStrictEqual(planAt('Plan'), want);
+    }
+  });
+
+  test('#5320: replan for a different phase resets the plan number to 0, an unreadable digit-led value included', () => {
+    for (const line of ['Plan: 2 of 4 in current phase', 'Plan: 3/5', 'Plan: 3.']) {
+      writeTbdPlanFixture(['Phase: 18', line, 'Status: Ready']);
+      const r = runGsdTools(['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '3'], tmpDir);
+      assert.ok(r.success, `${line}: ${r.error}`);
+      assert.deepStrictEqual(planAt('Plan'), { n: 0, ofM: true, m: 3 }, line);
+    }
+  });
+
+  test('#5320: a refusal that echoes a hostile plan line carries no raw control byte and stays bounded', () => {
+    writeTbdPlanFixture(['Phase: 19', `Plan: 2 of 5.5\u001b[31m${'x'.repeat(200)}`, 'Status: Ready']);
+    const r = runGsdTools([...PLAN_CMD, '3', '--json-errors'], tmpDir);
+    assert.strictEqual(r.success, false);
+    const err = JSON.parse(r.error);
+    assert.strictEqual(err.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
+    assert.ok([...err.message].every((c) => c.charCodeAt(0) >= 32), 'no control byte in the parsed message');
+    assert.ok(err.message.length < 300, `the echo is cut: ${err.message.length} characters`);
+    assert.ok(!('stack' in err), 'no stack trace in the error envelope');
+  });
+
+  test('#5320: --plans below the recorded plan position is refused; at it and above it is recorded (limit-1/limit/limit+1)', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    // [Plan line, --plans, written line | null when refused]
+    for (const [line, plans, want] of [
+      ['Plan: 3 of 5 in current phase', '2', null],
+      ['Plan: 3 of 5 in current phase', '3', 'Plan: 3 of 3 in current phase'],
+      ['Plan: 3 of 5 in current phase', '4', 'Plan: 3 of 4 in current phase'],
+      // Terminal `Plan: M of M` (advance-plan leaves N = M once the last plan is done).
+      ['Plan: 5 of 5 in current phase', '4', null],
+      ['Plan: 5 of 5 in current phase', '5', 'Plan: 5 of 5 in current phase'],
+      ['Plan: 1 of 3 in current phase', '0', null],
+      ['Plan: 0 TBD in current phase', '0', 'Plan: 0 of 0 in current phase'],
+    ]) {
+      writeTbdPlanFixture(['Phase: 19', line, 'Status: Ready']);
+      const before = fs.readFileSync(statePath);
+      const r = runGsdTools([...PLAN_CMD, plans, '--json-errors'], tmpDir);
+      if (want === null) {
+        assert.strictEqual(r.success, false, `${line} with --plans ${plans} must be refused`);
+        assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.PLANS_BELOW_POSITION);
+        assert.ok(fs.readFileSync(statePath).equals(before), `${line} with --plans ${plans} must not write`);
+      } else {
+        assert.ok(r.success, `${line} with --plans ${plans}: ${r.error}`);
+        const after = fs.readFileSync(statePath, 'utf8');
+        assertField(want, after, `STATE.md was:\n${after}`);
+      }
+    }
+  });
+
+  test('#5320: a replan rewrites only the total of an N of M value; a bare N, an unfilled total or TBD gains it', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    for (const [line, want] of [
+      ['Plan: 2 of 5 - wave 2 done', 'Plan: 2 of 8 - wave 2 done'],
+      ['Plan: 04 of 06', 'Plan: 04 of 08'],
+      ['Plan: 1 of 10', 'Plan: 1 of 8'],
+      ['Plan: 1 of ?', 'Plan: 1 of 8'],
+      ['Plan: 1 of B in current phase', 'Plan: 1 of 8 in current phase'],
+      ['Current Plan: 3 (blocked)', 'Current Plan: 3 of 8 (blocked)'],
+      ['Plan: 0 TBD in current phase', 'Plan: 0 of 8 in current phase'],
+      ['Plan: TBD', 'Plan: 0 of 8 in current phase'],
+    ]) {
+      writeTbdPlanFixture(['Phase: 19', line, 'Status: Ready']);
+      const r = runGsdTools([...PLAN_CMD, '8'], tmpDir);
+      assert.ok(r.success, `${line}: ${r.error}`);
+      assertField(want, fs.readFileSync(statePath, 'utf8'), `${line} -> ${want}`);
+    }
+  });
+
+  test('#5320: a tail the writer cannot keep (advance-plan reads no position from it) is refused before any write', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    for (const line of ['Plan: 2 of 5.5', 'Plan: 2 of 5.', 'Plan: 2 OF 5', 'Plan: 2 of 5a', 'Plan: 1 of ?x', 'Plan: 2 of', 'Plan: 1 OF ?', 'Plan: 3/5', 'Plan: 3.', 'Current Plan: 2 of 5.5']) {
+      writeTbdPlanFixture(['Phase: 19', line, 'Status: Ready']);
+      const before = fs.readFileSync(statePath);
+      const r = runGsdTools([...PLAN_CMD, '8', '--json-errors'], tmpDir);
+      assert.strictEqual(r.success, false, `${line} must be refused`);
+      assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.STATE_PLANS_NO_LINE, line);
+      assert.ok(fs.readFileSync(statePath).equals(before), `${line} must not write`);
+    }
+  });
+
+  test('#5320: plan lines in a CRLF STATE.md are rewritten from a CRLF document', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    for (const [line, want] of [['Plan: 2 of 5', 'Plan: 2 of 8'], ['Plan: 0 TBD in current phase', 'Plan: 0 of 8 in current phase']]) {
+      writeTbdPlanFixture(['Phase: 19', line, 'Status: Ready']);
+      fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replaceAll('\n', '\r\n'));
+      const r = runGsdTools([...PLAN_CMD, '8'], tmpDir);
+      assert.ok(r.success, `${line}: ${r.error}`);
+      // the write seam (platformWriteSync) stores STATE.md with LF endings, so the wanted line is exact and no `\r` survives it
+      const out = fs.readFileSync(statePath, 'utf8');
+      assertField(want, out, `${line} -> ${want}: ${JSON.stringify(out)}`);
+      assert.ok(!out.includes('\r'), `${line}: no stray CR: ${JSON.stringify(out)}`);
+    }
+  });
+
+  test('#5320: bare Status: Ready becomes Ready to execute on both paths', () => {
+    for (const lines of [['Phase: 19', 'Plan: 0 TBD in current phase', 'Status: Ready'], ['Phase: 19', 'Total Plans in Phase: 5', 'Status: Ready']]) {
+      writeTbdPlanFixture(lines);
+      const r = runGsdTools([...PLAN_CMD, '3'], tmpDir);
+      assert.ok(r.success, `${lines.join(' / ')}: ${r.error}`);
+      assert.strictEqual(fieldAt('Status'), 'Ready to execute', lines.join(' / '));
+    }
+  });
+
+  test('#5320 (control): an executor-authored status is kept', () => {
+    writeTbdPlanFixture(['Phase: 19', 'Plan: 0 TBD in current phase', 'Status: Blocked on review']);
+    const r = runGsdTools([...PLAN_CMD, '3'], tmpDir);
+    assert.ok(r.success, r.error);
+    assert.strictEqual(fieldAt('Status'), 'Blocked on review');
+  });
+
+  test('#5320 (control): rerunning planned-phase on the already-planned state exits 0', () => {
+    writeTbdPlanFixture(TBD_BODY);
+    const args = ['state', 'planned-phase', '--phase', '19', '--name', 'Tbd', '--plans', '3'];
+    assert.ok(runGsdTools(args, tmpDir).success, 'first run must succeed');
+    const second = runGsdTools(args, tmpDir);
+    assert.ok(second.success, `second run must exit 0: ${second.error}`);
+    assert.deepStrictEqual(JSON.parse(second.output).updated, [], 'the second run changes nothing');
+  });
+
+  test('#5320: same phase in prose or zero-padded form keeps the recorded plan number', () => {
+    for (const phaseLine of ['Phase: Phase 1', 'Phase: 01', 'Phase: 01 (Tbd) — EXECUTING']) {
+      writeTbdPlanFixture([phaseLine, 'Plan: 2 of 4 in current phase', 'Status: Ready']);
+      const r = runGsdTools(['state', 'planned-phase', '--phase', '1', '--name', 'Tbd', '--plans', '6'], tmpDir);
+      assert.ok(r.success, `${phaseLine}: ${r.error}`);
+      assert.deepStrictEqual(planAt('Plan'), { n: 2, ofM: true, m: 6 }, phaseLine);
+    }
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -5656,6 +5972,7 @@ describe('#3052: planned-phase preserves same-date last_activity_desc', () => {
     // clock. Pinning it is hygiene rather than a live-defect fix: a declared pin that
     // silently does nothing is still wrong, and leaving it here teaches the pattern that
     // put a wall-clock timestamp into the #3395 block below.
+    fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
     const result = runGsdTools(
       ['state', 'planned-phase', '--phase', '1', '--plans', '3'],
       tmpDir,
@@ -5676,6 +5993,39 @@ describe('#3052: planned-phase preserves same-date last_activity_desc', () => {
       !frontmatter.includes('stale description'),
       'stale body desc must NOT appear in frontmatter (it may remain in body prose)',
     );
+  });
+
+  test('#5320: fixtures restored to their original text refuse --plans with no line to land on', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const fm = (extra) => [
+      '---', 'gsd_state_version: 1.0', 'milestone: v1.0', 'status: executing', ...extra,
+      'progress:', '  total_phases: 1', '  completed_phases: 0', '  total_plans: 0', '  completed_plans: 0', '  percent: 0', '---', '',
+    ];
+    const tail = ['', '## Session Continuity', '', '**Last session:** 2024-01-10', '**Stopped at:** None', '**Resume file:** None', ''];
+    // Each test below pinned `planned-phase --plans` succeeding as a no-op on a STATE.md with no plan line,
+    // and stopped pinning it when #5320 made that a refusal: #3052 same-date desc, E8a `updated: []`,
+    // the two #3872 rows (5 plans, Current Position moved), the #3872 current_phase row, and the
+    // state-contract no-op (`plannedPhaseNoOpDoesNotPublish`, which dropped `--plans` instead; its refusal is
+    // pinned by `plannedPhaseUnrecordablePlansDoesNotPublish`). The other tests keep a landing line so each still protects its own behaviour.
+    // [original text of the fixture, its planned-phase command]
+    for (const [lines, cmd] of [
+      [
+        ['---', 'last_activity: 2020-09-10', 'last_activity_desc: authoritative description', '---', '', '# Project State', '', '**Status:** Planning',
+          '**Last Activity:** 2020-09-10 — stale description', '**Current Phase:** 1', ''],
+        ['--phase', '1', '--plans', '3'],
+      ],
+      [['---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', '---', '', '# Project State', '', '## Current Position', '', 'Status: Not started', ''], ['--phase', '2', '--name', 'Build', '--plans', '4']],
+      [[...fm([]), '# Project State', '', '## Current Position', '', 'Status: Executing', 'Phase: 1', ...tail], ['--phase', '1', '--name', 'Foo', '--plans', '5']],
+      [[...fm(['current_phase: "3"']), '# Project State', '', '## Current Position', '', 'Status: Executing', 'Phase: 3 (Foo) — EXECUTING', ...tail], ['--phase', '4', '--name', 'Bar', '--plans', '2']],
+    ]) {
+      fs.writeFileSync(statePath, lines.join('\n'));
+      const before = fs.readFileSync(statePath);
+      const r = runGsdTools(['state', 'planned-phase', ...cmd, '--json-errors'], tmpDir);
+      assert.strictEqual(r.success, false, cmd.join(' '));
+      const failure = JSON.parse(r.error);
+      assert.strictEqual(failure.reason, ERROR_REASON.STATE_PLANS_NO_LINE);
+      assert.ok(fs.readFileSync(statePath).equals(before), `${cmd.join(' ')}: STATE.md must stay byte-identical`);
+    }
   });
 });
 
@@ -8904,24 +9254,23 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     // traced here rather than assumed, per the design's own instruction.
     //
     // MOVED under ADR-3473 §8.7 (#3872): this fixture's `## Current Position`
-    // has no recognized labels for `plannedPhaseCore` (no `Phase:`/`Total
-    // Plans in Phase:` line), so the transition is a documented no-op
-    // (`plannedPhaseCore`'s own `updated: []` plus a "no recognized labels"
-    // warning — confirmed at the CLI). `stopped_at` round-trips to its
+    // has only a `Plan:` line (#5320: `plannedPhaseCore` records --plans there,
+    // so `updated` is `['Current Position', 'Plan']`). `stopped_at` round-trips to its
     // ORIGINAL curated value the same way as E3(preservation)/E4(preservation)
-    // above, so `updated` is correctly empty — nothing on disk actually
-    // differs from the pre-write snapshot.
+    // above, so it is correctly absent from `updated`.
     test('E8a: cmdStatePlannedPhase reconciles the same way as cmdStateBeginPhase (traced, not assumed)', () => {
       const content = [
         '---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', '---', '',
         '# Project State', '', '## Current Position', '', 'Status: Not started', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
+      fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
 
       const result = runGsdTools(['state', 'planned-phase', '--phase', '2', '--name', 'Build', '--plans', '4'], tmpDir);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
-      assert.deepStrictEqual(output.updated, []);
+      // #5320: the `Plan:` line now records --plans; stopped_at is restored unchanged and unreported.
+      assert.deepStrictEqual(output.updated, ['Current Position', 'Plan']);
 
       const fm = frontmatterLib.extractFrontmatter(fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'));
       assert.strictEqual(fm.stopped_at, 'curated stop must survive', 'the curated value must still survive the write even though it is not reported as a change');
@@ -19677,6 +20026,7 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
       const before = frontmatterLib.extractFrontmatter(fs.readFileSync(statePath, 'utf-8'));
       assert.strictEqual(Number(before.progress.total_plans), 0, 'setup: curated total_plans starts at 0');
 
+      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
       const result = runGsdTools(['state', 'planned-phase', '--phase', '1', '--name', 'Foo', '--plans', '5'], cwd);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
@@ -19707,6 +20057,7 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
       const before = fs.readFileSync(statePath, 'utf-8');
       assert.ok(before.includes('Phase: 1\n'), 'setup: Current Position starts with the bare pre-plan Phase line');
 
+      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
       const result = runGsdTools(['state', 'planned-phase', '--phase', '1', '--name', 'Foo', '--plans', '5'], cwd);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
@@ -19842,6 +20193,7 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
       //   BEFORE current_phase: 3
       //   CLI output: {"updated":["Status"],"phase":"4","plan_count":2}
       //   AFTER  current_phase: 4
+      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
       const result = runGsdTools(['state', 'planned-phase', '--phase', '4', '--name', 'Bar', '--plans', '2'], cwd);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
