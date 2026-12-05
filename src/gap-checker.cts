@@ -230,8 +230,7 @@ function parseJsonEvidence(text: string, span: string): Evidence<unknown> {
  * (#5170, ADR-5057 §4).
  */
 function readGate(ctx: ProjectContext): { enabled: boolean; unreadable: UnreadableRead[] } {
-  const cwd = ctx.projectRoot;
-  const cfgPath = planningWorkspace.projectConfigPath(cwd);
+  const cfgPath = planningWorkspace.projectConfigPath(ctx);
   // Bounded read (#5759): a FIFO/device/oversized config is `unreadable` (reported), never waited on.
   let text: Evidence<string>;
   try {
@@ -412,7 +411,7 @@ function runGapAnalysis(ctx: ProjectContext, phaseDir: string, options: RunGapAn
 
   const absPhaseDir = path.isAbsolute(phaseDir) ? phaseDir : path.join(cwd, phaseDir);
 
-  const reqPath = planningPaths(cwd).requirements;
+  const reqPath = planningPaths(ctx).requirements;
   // An absent REQUIREMENTS.md has no requirements; one that exists but cannot be read is `unreadable`
   // (a thrown read used to crash, and `existsSync` said "absent" for an EACCES on a parent).
   const reqRead = readTextEvidence(reqPath);

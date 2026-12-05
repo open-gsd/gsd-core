@@ -8,6 +8,7 @@ const { describe, test, beforeEach, afterEach } = require('node:test');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { currentMilestoneRawRanges } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -657,7 +658,7 @@ describe('#5027 convention consumer contracts', () => {
     fs.writeFileSync(path.join(root, '.planning/config.json'), JSON.stringify({ phase_id_convention: 'bracket', project_code: 'GSD' }));
     fs.writeFileSync(path.join(root, '.planning/STATE.md'), '---\nmilestone: v2.0\n---\n');
     fs.writeFileSync(path.join(root, '.planning/ROADMAP.md'), roadmap);
-    const ranges = currentMilestoneRawRanges(roadmap, root, 'bracket');
+    const ranges = currentMilestoneRawRanges(roadmap, resolveProjectContext(root), 'bracket');
     assert.ok(ranges, roadmap);
     assert.equal(ranges.primary.start, roadmap.indexOf(render(active, 'active_milestone_display', '[GSD.02]')), 'scope must bind the milestone, not its first phase heading');
     const scoped = roadmap.slice(ranges.primary.start, ranges.primary.end);

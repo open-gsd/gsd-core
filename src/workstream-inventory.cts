@@ -560,7 +560,7 @@ function inspectWorkstream(ctx: ProjectContext, name: string, options: InspectWo
   // `phaseKeyFromProse`, both from the phase-id owner module) so the two sides
   // of the rollup cannot disagree.
   const currentVersion = readCurrentMilestoneVersion(p.state, p.roadmap);
-  const progressRows = parseRoadmapProgressRows(roadmap, directoryContext, resolvePhaseIdConvention(cwd, name));
+  const progressRows = parseRoadmapProgressRows(roadmap, directoryContext, resolvePhaseIdConvention(ctx, name));
 
   // Phase keys the ROADMAP attributes to the current milestone. A row whose
   // Milestone cell is blank or malformed is INCLUDED rather than dropped: a
@@ -843,7 +843,6 @@ function inspectWorkstream(ctx: ProjectContext, name: string, options: InspectWo
 
 function listWorkstreamInventories(ctx: ProjectContext): WorkstreamInventoryList {
   requireProjectContext(ctx, 'listWorkstreamInventories');
-  const cwd = ctx.projectRoot;
   const wsRoot = workstreamsRoot(ctx);
   if (!fs.existsSync(wsRoot)) {
     return {
@@ -855,7 +854,7 @@ function listWorkstreamInventories(ctx: ProjectContext): WorkstreamInventoryList
     };
   }
 
-  const active = getActiveWorkstream(cwd);
+  const active = getActiveWorkstream(ctx);
   const entries = fs.readdirSync(wsRoot, { withFileTypes: true });
   const workstreams: WorkstreamInventory[] = [];
   for (const entry of entries) {

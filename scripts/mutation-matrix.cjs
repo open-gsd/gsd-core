@@ -490,7 +490,7 @@ const COVERED = {
     // local was 69.7% — timeout inflation. Floor = 54 - 2 margin.
     // CI run 33012034388 (2026-08-25, #3881 ratchet): measured 75.51%. Floor =
     // floor(75.51) - 1 = 74.
-    minScore: 74,
+    minScore: 79,
   },
   'active-workstream-store': {
     cjs: 'gsd-core/bin/lib/active-workstream-store.cjs',
