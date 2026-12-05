@@ -23884,10 +23884,8 @@ describe('#6174 milestoneSwitch preserves unknown frontmatter keys', () => {
     };
     const canonical = `---\n${reconstructFrontmatter({ ...reset, milestone: 'v1.0', milestone_name: 'First', status: 'executing' })}\n---`;
     const body = ['', '# Project State', '', '## Current Position', '', ...TEMPLATE_LINES, '', '## Accumulated Context', '', '- ctx', ''].join('\n');
-    for (const intent of [SWITCH]) {
-      const out = transitionCore(`${canonical}\n${body}`, intent, deps).content;
-      assert.strictEqual(out.split('\n\n')[0], `---\n${reconstructFrontmatter(reset)}\n---`);
-    }
+    const out = transitionCore(`${canonical}\n${body}`, SWITCH, deps).content;
+    assert.strictEqual(out.split('\n\n')[0], `---\n${reconstructFrontmatter(reset)}\n---`);
   });
 
   test('CRLF input: the frontmatter, the gap after it and the moved lines all use CRLF, with no bare LF at the seam', () => {
@@ -23895,6 +23893,14 @@ describe('#6174 milestoneSwitch preserves unknown frontmatter keys', () => {
     const seam = out.slice(0, out.indexOf('# Project State'));
     assert.ok(seam.endsWith('---\r\n\r\n'), JSON.stringify(seam.slice(-12)));
     assert.ok(!/[^\r]\n/.test(seam), `a bare LF in the frontmatter or its seam: ${JSON.stringify(seam)}`);
+  });
+
+  test('an unparseable frontmatter block is refused with FRONTMATTER_UNPARSEABLE, never rebuilt over', () => {
+    const fm = ['gsd_state_version: 1.0', 'milestone: v1.0', 'team_owner: [unclosed'];
+    assert.throws(
+      () => transitionCore(state({ fm }), SWITCH, deps),
+      (err) => err.code === 'FRONTMATTER_UNPARSEABLE',
+    );
   });
 
   test('CRLF input with the rebuild fallback (a duplicate key): the rebuilt block uses CRLF too', () => {
@@ -23908,7 +23914,7 @@ describe('#6174 milestoneSwitch preserves unknown frontmatter keys', () => {
 describe('#6174 non-template Current Position lines move under Accumulated Context', () => {
   for (const [kind, intent] of Object.entries(INTENTS)) {
     describe(kind, () => {
-      test('0 extra lines: no data key, no new section, Accumulated Context untouched', () => {
+      test('(control) 0 extra lines: no data key, no new section, Accumulated Context untouched', () => {
         const input = state();
         const result = transitionCore(input, intent, deps);
         assert.strictEqual(result.data, undefined);
@@ -23939,7 +23945,7 @@ describe('#6174 non-template Current Position lines move under Accumulated Conte
         assert.deepStrictEqual((sliceSection(result.content, 'Accumulated Context') || []).filter((l) => l.trim()), EXTRAS);
       });
 
-      test('Current Position absent: nothing to move, no data key', () => {
+      test('(control) Current Position absent: nothing to move, no data key', () => {
         const result = transitionCore(state({ position: null }), intent, deps);
         assert.strictEqual(result.data, undefined);
         assert.strictEqual(positionTemplateCount(result.content), 4);
@@ -24017,7 +24023,7 @@ describe('#6174 parity: milestone-switch and milestone-complete treat these line
     'fenced example, Status first': state({ position: [...FENCED, ...TEMPLATE_LINES] }),
   };
   for (const [name, input] of Object.entries(inputs)) {
-    test(`same input gives the same moved lines and the same Accumulated Context section: ${name}`, () => {
+    test(`(control) same input gives the same moved lines and the same Accumulated Context section: ${name}`, () => {
       const a = transitionCore(input, SWITCH, deps);
       const b = transitionCore(input, COMPLETE, deps);
       assert.deepStrictEqual(a.data, b.data);
@@ -24041,7 +24047,7 @@ describe('#6174 parity: milestone-switch and milestone-complete treat these line
 describe('#6174 lines the state commands own are not moved, and nothing moved is read back as a field', () => {
   for (const [kind, intent] of Object.entries(INTENTS)) {
     describe(kind, () => {
-      test('a STATE.md made from the shipped template moves nothing: no data key', () => {
+      test('(control) a STATE.md made from the shipped template moves nothing: no data key', () => {
         const body = readShippedStateTemplateBody([]);
         const result = transitionCore(`---\ngsd_state_version: 1.0\nmilestone: v1.0\n---\n\n${body}`, intent, deps);
         assert.strictEqual(result.data, undefined);
@@ -24083,12 +24089,27 @@ describe('#6174 lines the state commands own are not moved, and nothing moved is
         assert.ok(!result.content.includes('wrapped value') && !result.content.includes('still wrapped'));
       });
 
+      test('a lone CR, U+2028 or U+2029 ends a line: a field behind it is classified on its own, the text before it is kept', () => {
+        for (const terminator of ['\r', '\u2028', '\u2029']) {
+          const position = [TEMPLATE_LINES[0], TEMPLATE_LINES[1], `Blocked on: a${terminator}Status: b`, TEMPLATE_LINES[3]];
+          const result = transitionCore(state({ position }), intent, deps);
+          assert.deepStrictEqual(result.data.moved_current_position_lines, ['Blocked on: a'], JSON.stringify(terminator));
+        }
+      });
+
+      test('an indented line that reads as `label:`, `**label:**` or a table row below a dropped field is operator content, moved', () => {
+        for (const operatorLine of ['  Blocked on: vendor', '  **Owner:** x', '  | Owner | x |']) {
+          const result = transitionCore(state({ position: [...TEMPLATE_LINES.slice(0, 3), operatorLine, TEMPLATE_LINES[3]] }), intent, deps);
+          assert.deepStrictEqual(result.data.moved_current_position_lines, [operatorLine], operatorLine);
+        }
+      });
+
       test('an indented list item below a dropped field is not its continuation', () => {
         const result = transitionCore(state({ position: [...TEMPLATE_LINES.slice(0, 3), '  - nested note', TEMPLATE_LINES[3]] }), intent, deps);
         assert.deepStrictEqual(result.data.moved_current_position_lines, ['  - nested note']);
       });
 
-      test('Current Position holding only reset lines or only a heading: nothing moves', () => {
+      test('(control) Current Position holding only reset lines or only a heading: nothing moves', () => {
         const emptySection = ['---', 'milestone: v1.0', '---', '', '## Current Position', '## Accumulated Context', '', '- ctx', ''].join('\n');
         const result = transitionCore(emptySection, intent, deps);
         assert.strictEqual(result.data, undefined);
@@ -24178,7 +24199,7 @@ describe('#6174 the frontmatter sync never reads an old-milestone value from a m
     'Status: OLD-STATUS', 'Total Phases: 77', 'Total Phases: 88',
     '```', 'Current Phase Name: OLD-NAME', '```', '', '## Session', '', 'Last session: 2026-06-01', ''].join('\n');
   for (const cmd of ['milestone complete v1.0 --name One --confirm', 'state milestone-switch --milestone v2.0 --name Two']) {
-    test(cmd, () => {
+    test(`(control) ${cmd}`, () => {
       tmpDir = createTempProject();
       const statePath = path.join(tmpDir, '.planning', 'STATE.md');
       fs.writeFileSync(statePath, doc);
@@ -24215,6 +24236,17 @@ describe('#6174 CLI results', () => {
     fs.writeFileSync(statePath, state());
     const clean = JSON.parse(runGsdTools('state milestone-switch --milestone v3.0 --name Third', tmpDir).output);
     assert.ok(!('moved_current_position_lines' in clean));
+  });
+
+  test('state milestone-switch on an unparseable frontmatter block fails and leaves STATE.md byte for byte unchanged', () => {
+    tmpDir = createTempProject();
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const input = state({ fm: ['gsd_state_version: 1.0', 'milestone: v1.0', 'team_owner: [unclosed'], position: POSITION_WITH_EXTRAS });
+    fs.writeFileSync(statePath, input);
+    const r = runGsdTools('state milestone-switch --milestone v2.0 --name Second', tmpDir);
+    assert.ok(!r.success, 'the switch must refuse');
+    assert.match(r.error, /not parseable YAML/);
+    assert.strictEqual(fs.readFileSync(statePath, 'utf8'), input);
   });
 
   test('milestone complete lists the moved lines in its result and moves them in STATE.md', () => {
