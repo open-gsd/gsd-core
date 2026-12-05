@@ -184,6 +184,11 @@ describe('parseStateMd', () => {
     assert.equal(parseStateMd(content).status, 'complete');
   });
 
+  test('#6176: body fallback recognizes the terminal `Awaiting next milestone` as complete', () => {
+    const content = 'Status: Awaiting next milestone';
+    assert.equal(parseStateMd(content).status, 'complete');
+  });
+
   test('returns empty object for empty content', () => {
     const s = parseStateMd('');
     assert.deepEqual(s, {});

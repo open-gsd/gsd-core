@@ -2668,7 +2668,6 @@ describe('#4186: normalizeStateStatus anchored status vocabulary — documented 
   });
 
   test('row 31: statuses with no branch today stay verbatim', () => {
-    // `Awaiting next milestone` was listed here until #6176 gave it a vocabulary entry (-> completed).
     assert.strictEqual(normalizeStateStatus('Defining requirements', null), 'Defining requirements');
     assert.strictEqual(normalizeStateStatus('Active', null), 'Active');
   });
