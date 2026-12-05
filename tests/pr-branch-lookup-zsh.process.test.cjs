@@ -4,7 +4,7 @@
  * #5469: the `/gsd-pr-branch` workflow text runs in the user's shell, which may be zsh. The lookup helpers
  * `_to`, `_lk` and `_lkv` are the shipped lines of `pr-branch.md`, so this runs them under a real zsh
  * (skipped where zsh is not installed); `pr_merged` runs there too, for its `read -r -d ''` path loop. The bash behaviour is covered in
- * `pr-branch-published-marker-failures.test.cjs`.
+ * `pr-branch-published-marker-failures.process.test.cjs`.
  */
 
 const { after, describe, test } = require('node:test');
