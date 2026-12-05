@@ -152,9 +152,9 @@ This is a warning, never a blocker. A false blocker is "worse than the bug this 
 4. the runtime config homes
 5. `PATH`, last and identity-checked
 
-Steps 1, 2, 4 and 5 exist today (#4902). Step 3 is new. Inside a linked worktree with no `gsd-core/` of its own, the snippet skips the main checkout's local install and falls through to a global copy, which is the #4834 shadowing class. The main checkout's install belongs to this project, while a config-home install is global, so `repoRoot` ranks above the config homes.
+Steps 1, 2, 4 and 5 shipped in #4902. Step 3 shipped in #6046 (Phase 4); the snippet derives the main checkout from the first entry of `git worktree list --porcelain`, the entry the resolver reads for `repoRoot`; where git lists a bare repository or separate git directory there, that path holds no install and step 3 finds nothing. Inside a linked worktree with no `gsd-core/` of its own, the snippet skips the main checkout's local install and falls through to a global copy, which is the #4834 shadowing class. The main checkout's install belongs to this project, while a config-home install is global, so `repoRoot` ranks above the config homes.
 
-The order is defined here. The snippet is its only shell encoding: it resolves `worktreeRoot` with `--show-toplevel` and `repoRoot` from `--git-common-dir`, because it runs before `gsd_run` exists. A parity test runs the snippet and `resolveProjectContext` against the same fixture layouts and fails if they disagree.
+The order is defined here. The snippet is its only shell encoding: it resolves `worktreeRoot` with `--show-toplevel` and `repoRoot` from `git worktree list --porcelain`, because it runs before `gsd_run` exists. A parity test runs the snippet and `resolveProjectContext` against the same fixture layouts and fails if they disagree.
 
 ### 6. The ratchet
 
