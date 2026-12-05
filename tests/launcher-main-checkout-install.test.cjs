@@ -4,38 +4,41 @@
  * bug-4834 (Phase 4 of #4908, ADR-4908 section 5): inside a linked worktree with no
  * `gsd-core/` of its own, `gsd_run` resolves the MAIN checkout's install before the
  * runtime config homes and before PATH, so a foreign global binary cannot shadow the
- * install the worktree belongs to.
+ * install a worktree belongs to.
  *
  * Every test sources the real launcher snippet in real bash against a real git
  * fixture (main checkout + linked worktree), from the directory production runs it in
- * (worktree root or a subdirectory), with RUNTIME_DIR unset. The parity test derives
+ * (worktree root or a subdirectory), with RUNTIME_DIR unset. The parity tests derive
  * the expected install from the real `resolveProjectContext` on the same layout.
+ * Each test builds its own fixture: no layout inherits another's planted installs.
  */
 
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const fc = require('fast-check');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, isolatedPath } = require('./helpers/isolated-env.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const SNIPPET_FILE = path.join(__dirname, '..', 'gsd-core', 'workflows', '_runtime-launcher.snippet.sh');
 const SHIM = 'gsd-tools.cjs';
-// The probe order within one root, mirroring the snippet's local-install arm.
+// The probe order within one root, as an independent statement of ADR-4908 section 5.
 const INSTALL_DIRS = ['gsd-core/bin', '.claude/gsd-core/bin', '.codex/gsd-core/bin'];
+// Seeded: the property below must replay the same cases on every run.
+const PROPERTY_SEED = 4908;
 
 const roots = [];
 after(() => { for (const r of roots) cleanup(r); });
 
 function tmp(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  roots.push(dir);
   // realpath: macOS tmpdir is a symlink and git prints the resolved form.
-  return fs.realpathSync(dir);
+  const dir = fs.realpathSync(createTempDir(prefix));
+  roots.push(dir);
+  return dir;
 }
 
 function git(cwd, args) {
@@ -52,9 +55,12 @@ function plantInstall(root, rel = 'gsd-core/bin') {
   return file;
 }
 
-function plantForeignGsdRun(binDir) {
-  fs.mkdirSync(binDir, { recursive: true });
-  fs.writeFileSync(path.join(binDir, 'gsd_run'), '#!/bin/sh\necho foreign\n', { mode: 0o755 });
+/** A directory holding a foreign `gsd_run` that prints `foreign` and never proves identity. */
+function foreignBin(parent) {
+  const dir = path.join(parent, 'foreign-bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'gsd_run'), '#!/bin/sh\necho foreign\n', { mode: 0o755 });
+  return dir;
 }
 
 /** main checkout (committed) + a linked worktree of it, with a nested directory in each. */
@@ -74,10 +80,12 @@ function makeRepoWithWorktree(parent) {
 /**
  * Source the real snippet from `cwd` and report GSD_TOOLS plus what `gsd_run` printed.
  * RUNTIME_DIR is left unset on purpose: that is the shape production uses.
+ * `errexit` lists the shell options a caller may have set before sourcing it.
  */
-function runLauncher({ cwd, home, foreignDir, env = {} }) {
+function runLauncher({ cwd, home, foreignDir, env = {}, shellOptions = [], interpreter = 'bash' }) {
   const script = [
     'set -e',
+    ...shellOptions,
     fs.readFileSync(SNIPPET_FILE, 'utf8').trim(),
     'printf "GSD_TOOLS=%s\\n" "$GSD_TOOLS"',
     'gsd_run query state.json',
@@ -85,7 +93,7 @@ function runLauncher({ cwd, home, foreignDir, env = {} }) {
   const { path: cleanPath } = isolatedPath({ without: ['gsd_run'] });
   const pathValue = foreignDir ? `${foreignDir}${path.delimiter}${cleanPath}` : cleanPath;
   return runHook('-c', [script], {
-    interpreter: 'bash',
+    interpreter,
     cwd,
     env: isolatedEnv({ home, path: pathValue, override: env }),
   });
@@ -96,21 +104,27 @@ function resolvedTools(r) {
   return m ? fs.realpathSync(m[1]) : null;
 }
 
-function ok(r) {
+function assertExitedZero(r) {
   assert.equal(r.exitCode, 0, `launcher exited ${r.exitCode}: ${r.stderr}`);
 }
 
-describe('bug-4834: gsd_run resolves the main checkout install before config homes and PATH', { skip: process.platform === 'win32' }, () => {
+// Windows Git Bash ignores the exec bit on the extension-less stubs these fixtures use; the sibling
+// resolver suite (tests/runtime-launcher-parity.test.cjs) skips its bash-snippet tests the same way.
+const POSIX_ONLY = { skip: process.platform === 'win32' };
+
+// zsh is macOS's default login shell, so it is the shell a macOS user's Bash tool pastes the
+// snippet into. It splits `${v:+"a" "b"}` differently from bash, which is why that form is not used.
+const ZSH_AVAILABLE = process.platform !== 'win32' && runHook('-c', ['exit 0'], { interpreter: 'zsh' }).exitCode === 0;
+
+describe('bug-4834: gsd_run resolves the main checkout install before config homes and PATH', POSIX_ONLY, () => {
   test('linked worktree resolves the main checkout install ahead of a foreign global gsd_run', () => {
     const parent = tmp('gsd-launcher-main-');
     const { main, wt } = makeRepoWithWorktree(parent);
     const mainShim = plantInstall(main);
-    const foreign = path.join(parent, 'foreign-bin');
-    plantForeignGsdRun(foreign);
 
-    const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-'), foreignDir: foreign });
+    const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-'), foreignDir: foreignBin(parent) });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
     assert.doesNotMatch(r.stdout, /foreign/);
   });
@@ -119,12 +133,10 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
     const parent = tmp('gsd-launcher-deep-');
     const { main, deep } = makeRepoWithWorktree(parent);
     const mainShim = plantInstall(main);
-    const foreign = path.join(parent, 'foreign-bin');
-    plantForeignGsdRun(foreign);
 
-    const r = runLauncher({ cwd: deep, home: tmp('gsd-launcher-home-'), foreignDir: foreign });
+    const r = runLauncher({ cwd: deep, home: tmp('gsd-launcher-home-'), foreignDir: foreignBin(parent) });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
     assert.doesNotMatch(r.stdout, /foreign/);
   });
@@ -136,8 +148,22 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
 
     const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-') });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
+  });
+
+  test('zsh resolves the main checkout install from a worktree subdirectory', { skip: !ZSH_AVAILABLE }, () => {
+    const parent = tmp('gsd-launcher-zsh-');
+    const { main, deep } = makeRepoWithWorktree(parent);
+    const mainShim = plantInstall(main, '.claude/gsd-core/bin');
+
+    const r = runLauncher({
+      cwd: deep, home: tmp('gsd-launcher-home-'), foreignDir: foreignBin(parent), interpreter: 'zsh',
+    });
+
+    assertExitedZero(r);
+    assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
+    assert.doesNotMatch(r.stdout, /foreign/);
   });
 
   test('a worktree install outranks the main checkout install', () => {
@@ -148,7 +174,7 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
 
     const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-') });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(wtShim));
   });
 
@@ -161,7 +187,7 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
 
     const r = runLauncher({ cwd: wt, home });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
   });
 
@@ -170,12 +196,10 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
     const { wt } = makeRepoWithWorktree(parent);
     const home = tmp('gsd-launcher-home-');
     const homeShim = plantInstall(path.join(home, '.claude'));
-    const foreign = path.join(parent, 'foreign-bin');
-    plantForeignGsdRun(foreign);
 
-    const r = runLauncher({ cwd: wt, home, foreignDir: foreign });
+    const r = runLauncher({ cwd: wt, home, foreignDir: foreignBin(parent) });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(homeShim));
     assert.doesNotMatch(r.stdout, /foreign/);
   });
@@ -189,18 +213,29 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
 
     const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-'), env: { RUNTIME_DIR: runtimeDir } });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(rdShim));
   });
 
   test('a non-git directory contributes no repo-root candidate', () => {
-    const dir = tmp('gsd-launcher-nogit-');
-
-    const r = runLauncher({ cwd: dir, home: tmp('gsd-launcher-home-') });
+    const r = runLauncher({ cwd: tmp('gsd-launcher-nogit-'), home: tmp('gsd-launcher-home-') });
 
     assert.notEqual(r.exitCode, 0);
     assert.match(r.stderr, /gsd-tools\.cjs not found/);
     assert.doesNotMatch(r.stderr, /not found at \/gsd-core/);
+  });
+
+  test('a non-git directory still reaches the not-found error under an errexit-inheriting shell', () => {
+    // POSIX mode makes bash inherit `set -e` into command substitutions, as dash does: the
+    // failing `git rev-parse` inside the main-root derivation must not abort the caller silently.
+    const r = runLauncher({
+      cwd: tmp('gsd-launcher-nogit-posix-'),
+      home: tmp('gsd-launcher-home-'),
+      shellOptions: ['set -o posix'],
+    });
+
+    assert.notEqual(r.exitCode, 0);
+    assert.match(r.stderr, /gsd-tools\.cjs not found/);
   });
 
   test('a separate-git-dir main checkout yields no repo-root candidate (documented limit)', () => {
@@ -213,6 +248,11 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
     git(main, ['worktree', 'add', '-q', wt, '-b', 'wt-branch']);
     plantInstall(main);
 
+    // The resolver (ADR-4908 section 2.7, `git worktree list`) DOES find this main checkout;
+    // the snippet derives it from `--git-common-dir` and cannot. The divergence is the
+    // documented limit, so it is pinned here rather than left implicit.
+    assert.equal(resolveProjectContext(wt).repoRoot, main);
+
     const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-') });
 
     assert.notEqual(r.exitCode, 0, 'the snippet must not invent a root it cannot derive');
@@ -220,32 +260,53 @@ describe('bug-4834: gsd_run resolves the main checkout install before config hom
   });
 
   test('a main checkout path with spaces resolves', () => {
-    const parent = tmp('gsd-launcher-space-');
-    const spaced = path.join(parent, 'Mini Me');
+    const spaced = path.join(tmp('gsd-launcher-space-'), 'Mini Me');
     fs.mkdirSync(spaced);
     const { main, wt } = makeRepoWithWorktree(spaced);
     const mainShim = plantInstall(main);
 
     const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-') });
 
-    ok(r);
+    assertExitedZero(r);
     assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
   });
 
   test('a main checkout resolves its own install from its root and a subdirectory', () => {
-    const parent = tmp('gsd-launcher-self-');
-    const { main, mainSub } = makeRepoWithWorktree(parent);
+    const { main, mainSub } = makeRepoWithWorktree(tmp('gsd-launcher-self-'));
     const mainShim = plantInstall(main);
 
     for (const cwd of [main, mainSub]) {
       const r = runLauncher({ cwd, home: tmp('gsd-launcher-home-') });
-      ok(r);
+      assertExitedZero(r);
       assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
     }
   });
+
+  test('a main checkout whose directory name holds shell metacharacters resolves from a worktree', () => {
+    // Property: for any directory name drawn from characters a shell treats specially, the
+    // `--git-common-dir` derivation keeps the path intact (quoting, no word splitting, no expansion).
+    const NAME_CHARS = 'abz09 _.-$\'&;()';
+    const nameArb = fc
+      .array(fc.constantFrom(...NAME_CHARS), { minLength: 1, maxLength: 8 })
+      .map((chars) => `d${chars.join('')}`);
+    fc.assert(
+      fc.property(nameArb, (name) => {
+        const parent = path.join(tmp('gsd-launcher-prop-'), name);
+        fs.mkdirSync(parent);
+        const { main, wt } = makeRepoWithWorktree(parent);
+        const mainShim = plantInstall(main);
+
+        const r = runLauncher({ cwd: wt, home: tmp('gsd-launcher-home-') });
+
+        assertExitedZero(r);
+        assert.equal(resolvedTools(r), fs.realpathSync(mainShim));
+      }),
+      { seed: PROPERTY_SEED, numRuns: 8 },
+    );
+  });
 });
 
-describe('bug-4834: the snippet and resolveProjectContext agree on the install location per layout', { skip: process.platform === 'win32' }, () => {
+describe('bug-4834: the snippet and resolveProjectContext agree on the install location per layout', POSIX_ONLY, () => {
   /** First install under worktreeRoot, then under repoRoot, the order ADR-4908 section 5 fixes. */
   function expectedFromResolver(cwd) {
     const ctx = resolveProjectContext(cwd);
@@ -258,31 +319,50 @@ describe('bug-4834: the snippet and resolveProjectContext agree on the install l
     return null;
   }
 
-  function layouts() {
-    const parent = tmp('gsd-launcher-parity-');
-    const { main, wt, deep, mainSub } = makeRepoWithWorktree(parent);
-    const bare = tmp('gsd-launcher-parity-nogit-');
-    return [
-      { name: 'main root, install in main', cwd: main, plant: [[main, 'gsd-core/bin']] },
-      { name: 'main subdirectory', cwd: mainSub, plant: [[main, '.claude/gsd-core/bin']] },
-      { name: 'linked root, install only in main', cwd: wt, plant: [[main, 'gsd-core/bin']] },
-      { name: 'linked subdirectory, install only in main .codex', cwd: deep, plant: [[main, '.codex/gsd-core/bin']] },
-      { name: 'linked root, both installed', cwd: wt, plant: [[main, 'gsd-core/bin'], [wt, '.claude/gsd-core/bin']] },
-      { name: 'non-git directory, nothing installed', cwd: bare, plant: [] },
-    ];
-  }
+  // Each layout builds its own fixture, so no layout inherits another's planted installs.
+  const LAYOUTS = [
+    {
+      name: 'main root, install in main',
+      build: (p) => { const f = makeRepoWithWorktree(p); plantInstall(f.main); return f.main; },
+    },
+    {
+      name: 'main subdirectory, install in main .claude',
+      build: (p) => { const f = makeRepoWithWorktree(p); plantInstall(f.main, '.claude/gsd-core/bin'); return f.mainSub; },
+    },
+    {
+      name: 'linked root, install only in main',
+      build: (p) => { const f = makeRepoWithWorktree(p); plantInstall(f.main); return f.wt; },
+    },
+    {
+      name: 'linked subdirectory, install only in main .codex',
+      build: (p) => { const f = makeRepoWithWorktree(p); plantInstall(f.main, '.codex/gsd-core/bin'); return f.deep; },
+    },
+    {
+      name: 'linked root, install in both (worktree .claude beats main gsd-core)',
+      build: (p) => {
+        const f = makeRepoWithWorktree(p);
+        plantInstall(f.main);
+        plantInstall(f.wt, '.claude/gsd-core/bin');
+        return f.wt;
+      },
+    },
+    {
+      name: 'non-git directory, nothing installed',
+      build: (p) => p,
+    },
+  ];
 
-  for (const layout of layouts()) {
+  for (const layout of LAYOUTS) {
     test(`layout: ${layout.name}`, () => {
-      for (const [root, rel] of layout.plant) plantInstall(root, rel);
-      const expected = expectedFromResolver(layout.cwd);
+      const cwd = layout.build(tmp('gsd-launcher-parity-'));
+      const expected = expectedFromResolver(cwd);
 
-      const r = runLauncher({ cwd: layout.cwd, home: tmp('gsd-launcher-home-') });
+      const r = runLauncher({ cwd, home: tmp('gsd-launcher-home-') });
 
       if (expected === null) {
         assert.notEqual(r.exitCode, 0);
       } else {
-        ok(r);
+        assertExitedZero(r);
         assert.equal(resolvedTools(r), expected);
       }
     });
