@@ -10,6 +10,7 @@ const { createFixture } = require('./fixtures/index.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { extractCurrentMilestone } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const projects = new Set();
 
@@ -1329,7 +1330,7 @@ describe('#4304 / ADR-612 PR-4 bracket writers', () => {
     const inserted = roadmap.indexOf('### [CK.02] 01.01: Hotfix (INSERTED)');
     const liveTwo = roadmap.indexOf('### [CK.02] 02: Live Two');
     assert.equal(liveOne < inserted && inserted < liveTwo, true, 'insert must follow the live target heading');
-    const current = extractCurrentMilestone(roadmap, dir);
+    const current = extractCurrentMilestone(roadmap, resolveProjectContext(dir));
     assert.equal(current.includes('### [CK.02] 01.01: Hotfix (INSERTED)'), true);
   });
 
@@ -1382,7 +1383,7 @@ describe('#4304 / ADR-612 PR-4 bracket writers', () => {
     const fenceStart = roadmap.indexOf('```md');
     assert.equal(liveOne < inserted && inserted < fenceStart, true, 'insert must land before the fence');
 
-    const current = extractCurrentMilestone(roadmap, dir);
+    const current = extractCurrentMilestone(roadmap, resolveProjectContext(dir));
     const headingTexts = tokenizeHeadings(current).map((heading) => heading.text);
     assert.equal(headingTexts.some((text) => text.startsWith('[CK.02] 01.01: Hotfix')), true);
   });

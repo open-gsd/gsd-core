@@ -2727,7 +2727,7 @@ capture_thought({
 
 **要件:**
 - REQ-DYNROUTE-01: `dynamic_routing.enabled` はマスタースイッチとして機能；`false` またはブロックが存在しない場合、動作変更はゼロ。
-- REQ-DYNROUTE-02: 新しいリゾルバー `resolveModelForTier(cwd, agent, attempt)`（`core.cjs` 内）はオーケストレーター統合の単一コールサイト。
+- REQ-DYNROUTE-02: 新しいリゾルバー `resolveModelForTier(ctx, agent, attempt)`（`core.cjs` 内）はオーケストレーター統合の単一コールサイト。
 - REQ-DYNROUTE-03: `max_escalations` はランナウェイコストを防ぐためにエスカレーションチェーンをキャップ。
 
 **参照 issue:** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)

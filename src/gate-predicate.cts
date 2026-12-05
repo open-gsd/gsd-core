@@ -15,8 +15,8 @@
  *   --predicate '<json>' [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
  *
  * The subprocess runs at the runtime project root (`projectDir`), inheriting the process env.
- * Interpolation placeholders ${PHASE_NUMBER}/${PHASE_DIR}/${PHASE_REQ_IDS} are substituted from the
- * flags.
+ * Phase flags are passed as GSD_GATE_PHASE_NUMBER / GSD_GATE_PHASE_DIR / GSD_GATE_PHASE_REQ_IDS
+ * environment data, overriding inherited values; command text is never rewritten.
  */
 
 import path from 'node:path';
@@ -33,29 +33,29 @@ import { tryWithinRoot } from './security.cjs';
 import gatePredicateEval = require('./gate-predicate-evaluator.cjs');
 const { evaluatePredicate } = gatePredicateEval;
 import { execTool, platformReadSync } from './shell-command-projection.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 /**
  * Production subprocess binding for the gate-predicate evaluator. Wraps the
  * bounded `execTool` seam (shell-command-projection) as a `runBoundedShell`
- * the pure evaluator consumes. `sh -c` runs the interpolated command; the
- * subprocess inherits the process env and is killed (SIGTERM) on timeout.
+ * the pure evaluator consumes. `sh -c` receives the capability-authored command
+ * unchanged. `execTool` merges the evaluator's context env over the inherited
+ * process env and kills the direct subprocess (SIGTERM) on timeout.
  *
- * `timedOut` is derived from the kill signal: spawnSync sets `signal: 'SIGTERM'`
- * when the `timeout` fires, distinct from a normal non-zero exit code. A command
- * that self-terminates with SIGTERM is indistinguishable at this seam and is
- * reported as a timeout — either way the gate blocks (non-zero), so the outcome
- * is fail-closed and correct. See ADR-2008.
+ * `timedOut` comes from execTool's ETIMEDOUT classification, not from a signal:
+ * a command that self-terminates with SIGTERM blocks as a non-zero result but is
+ * not misreported as a timeout. See ADR-2008 and the Shell Command Projection Module.
  */
 export function buildPredicateDeps() {
   return {
-    runBoundedShell(opts: { command: string; cwd: string; timeoutMs: number }): {
+    runBoundedShell(opts: { command: string; cwd: string; timeoutMs: number; env: Record<string, string> }): {
       exitCode: number | null;
       stdout: string;
       stderr: string;
       signal: NodeJS.Signals | null;
       timedOut: boolean;
     } {
-      const r = execTool('sh', ['-c', opts.command], { cwd: opts.cwd, timeout: opts.timeoutMs });
+      const r = execTool('sh', ['-c', opts.command], { cwd: opts.cwd, timeout: opts.timeoutMs, env: opts.env });
       return {
         exitCode: r.exitCode,
         stdout: r.stdout,
@@ -118,8 +118,10 @@ export function buildPredicateDeps() {
   };
 }
 
-export function evaluateCheckPredicate(input: { projectDir: string; args: readonly string[] }): GateResult {
-  const { projectDir } = input;
+export function evaluateCheckPredicate(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateCheckPredicate');
+  const ctx = input.ctx;
+  const projectDir = ctx.projectRoot;
   const flags = parsePredicateFlags(input.args);
   const predicateJson = flags['predicate'];
   if (!predicateJson) {
@@ -137,11 +139,11 @@ export function evaluateCheckPredicate(input: { projectDir: string; args: readon
   const rawPhaseDir = flags['phase-dir'];
   let resolvedPhaseDir: string | undefined = rawPhaseDir;
   if (typeof rawPhaseDir === 'string' && rawPhaseDir !== '') {
-    const resolved = resolveContainedPath(rawPhaseDir, projectDir);
+    const resolved = resolveContainedPath(rawPhaseDir, ctx);
     if (isGateUsageFailure(resolved)) return resolved;
     resolvedPhaseDir = resolved;
   }
-  const ctx = {
+  const predicateCtx = {
     cwd: projectDir,
     phaseNumber: flags['phase-number'],
     phaseDir: resolvedPhaseDir,
@@ -149,7 +151,7 @@ export function evaluateCheckPredicate(input: { projectDir: string; args: readon
   };
   let result;
   try {
-    result = evaluatePredicate(predicate, ctx, buildPredicateDeps());
+    result = evaluatePredicate(predicate, predicateCtx, buildPredicateDeps());
   } catch (e) {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `gate predicate evaluation failed: ${(e as Error).message}`);
   }

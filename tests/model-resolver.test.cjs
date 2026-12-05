@@ -38,6 +38,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 // ─── modules under test ───────────────────────────────────────────────────────
 
 const modelResolver = require('../gsd-core/bin/lib/model-resolver.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const {
   resolveTierEntry,
@@ -79,55 +80,55 @@ describe('resolveModelInternal', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('no config -> balanced profile -> gsd-planner resolves to a string', () => {
-    const model = resolveModelInternal(tmpDir, 'gsd-planner');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.ok(typeof model === 'string' && model.length > 0, `Expected non-empty string, got: ${JSON.stringify(model)}`);
   });
 
   test('model_overrides takes precedence over everything else', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-planner': 'my-custom-model' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'my-custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'my-custom-model');
   });
 
   test('model_profile=quality -> opus-class model for gsd-planner', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
-    const model = resolveModelInternal(tmpDir, 'gsd-planner');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     // quality profile must resolve to a non-empty model string
     assert.ok(typeof model === 'string' && model.length > 0);
   });
 
   test('model_profile=budget -> haiku-class model for gsd-planner', () => {
     writeConfig(tmpDir, { model_profile: 'budget' });
-    const model = resolveModelInternal(tmpDir, 'gsd-planner');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.ok(typeof model === 'string' && model.length > 0);
   });
 
   test('resolve_model_ids=omit -> tier alias on the default claude runtime (#3703)', () => {
     writeConfig(tmpDir, { resolve_model_ids: 'omit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   test('unknown agent type, no config -> returns a non-empty string (fallback)', () => {
-    const model = resolveModelInternal(tmpDir, 'completely-unknown-agent-xyz');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'completely-unknown-agent-xyz');
     assert.ok(typeof model === 'string' && model.length > 0);
   });
 
   test('model_profile=inherit -> returns "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
   });
 
   test('models config per phase type overrides profile tier', () => {
     writeConfig(tmpDir, { models: { planning: 'opus' } });
     // gsd-planner maps to planning phase type; config says opus
     // with no resolve_model_ids, should return 'opus'
-    const model = resolveModelInternal(tmpDir, 'gsd-planner');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(model, 'opus');
   });
 
   test('models with invalid tier value falls through to profile', () => {
     writeConfig(tmpDir, { models: { planning: 'not-a-valid-tier' } });
     // invalid tier value -> falls back to profile resolution
-    const model = resolveModelInternal(tmpDir, 'gsd-planner');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.ok(typeof model === 'string' && model.length > 0);
   });
 
@@ -136,29 +137,29 @@ describe('resolveModelInternal', () => {
   // ignored it. These assert the value the (now-threaded) spawns receive.
   test('#2072: model_overrides applies to gsd-code-reviewer', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-code-reviewer': 'my-custom-model' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-code-reviewer'), 'my-custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-code-reviewer'), 'my-custom-model');
   });
 
   test('#2072: model_overrides applies to gsd-assumptions-analyzer', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-assumptions-analyzer': 'my-custom-model' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-assumptions-analyzer'), 'my-custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-assumptions-analyzer'), 'my-custom-model');
   });
 
   test('#2072: models.verification tier applies to gsd-code-reviewer', () => {
     writeConfig(tmpDir, { models: { verification: 'opus' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-code-reviewer'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-code-reviewer'), 'opus');
   });
 
   test('#2072: models.discuss tier applies to gsd-assumptions-analyzer', () => {
     writeConfig(tmpDir, { models: { discuss: 'opus' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-assumptions-analyzer'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-assumptions-analyzer'), 'opus');
   });
 
   test('#2072: model_overrides + models.execution apply to gsd-code-fixer', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-code-fixer': 'my-custom-model' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-code-fixer'), 'my-custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-code-fixer'), 'my-custom-model');
     writeConfig(tmpDir, { models: { execution: 'opus' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-code-fixer'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-code-fixer'), 'opus');
   });
 
   test('runtime non-claude + model_profile_overrides for runtime tier', () => {
@@ -169,7 +170,7 @@ describe('resolveModelInternal', () => {
       },
     });
     // gsd-codebase-mapper is light tier -> haiku in balanced profile
-    const model = resolveModelInternal(tmpDir, 'gsd-codebase-mapper');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper');
     assert.ok(typeof model === 'string' && model.length > 0);
   });
 });
@@ -182,22 +183,22 @@ describe('resolveGranularityInternal', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('no config, no override -> returns "standard"', () => {
-    assert.strictEqual(resolveGranularityInternal(tmpDir, 'planning'), 'standard');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), 'planning'), 'standard');
   });
 
   test('valid override wins over config', () => {
     writeConfig(tmpDir, { granularity: 'fine' });
-    assert.strictEqual(resolveGranularityInternal(tmpDir, 'planning', 'coarse'), 'coarse');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), 'planning', 'coarse'), 'coarse');
   });
 
   test('invalid override ignored, falls through to config', () => {
     writeConfig(tmpDir, { granularity: 'fine' });
-    assert.strictEqual(resolveGranularityInternal(tmpDir, 'planning', 'ultradetailed'), 'fine');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), 'planning', 'ultradetailed'), 'fine');
   });
 
   test('null override falls through to config', () => {
     writeConfig(tmpDir, { granularity: 'coarse' });
-    assert.strictEqual(resolveGranularityInternal(tmpDir, 'planning', null), 'coarse');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), 'planning', null), 'coarse');
   });
 
   test('per-phase-type granularity beats global granularity', () => {
@@ -205,12 +206,12 @@ describe('resolveGranularityInternal', () => {
       granularity: 'coarse',
       granularities: { planning: 'fine' },
     });
-    assert.strictEqual(resolveGranularityInternal(tmpDir, 'planning'), 'fine');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), 'planning'), 'fine');
   });
 
   test('planning.granularity nested config used as fallback', () => {
     writeConfig(tmpDir, { planning: { granularity: 'coarse' } });
-    assert.strictEqual(resolveGranularityInternal(tmpDir, null), 'coarse');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), null), 'coarse');
   });
 
   test('VALID_GRANULARITIES contains exactly coarse, standard, fine', () => {
@@ -278,12 +279,12 @@ describe('resolveEffortInternal', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('no config -> gsd-planner (heavy) defaults to "xhigh" via tier default', () => {
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('invocation override beats everything', () => {
     writeConfig(tmpDir, { effort: { agent_overrides: { 'gsd-planner': 'low' } } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner', { override: 'minimal' }), 'minimal');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: 'minimal' }), 'minimal');
   });
 
   test('agent_overrides beats routing_tier_defaults', () => {
@@ -293,12 +294,12 @@ describe('resolveEffortInternal', () => {
         agent_overrides: { 'gsd-planner': 'low' },
       },
     });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'low');
   });
 
   test('effort.default is final fallback when no tier default matches', () => {
     writeConfig(tmpDir, { effort: { default: 'minimal' } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'completely-unknown-agent-xyz'), 'minimal');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'completely-unknown-agent-xyz'), 'minimal');
   });
 
   test('VALID_EFFORTS and EFFORT_SET are consistent', () => {
@@ -325,19 +326,19 @@ describe('#3533 effort inherit: expressible at every layer, never a wire level',
 
   test('inherit accepted at every cascade layer (runtime)', () => {
     writeConfig(tmpDir, { effort: { agent_overrides: { 'gsd-executor': 'inherit' } } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-executor'), 'inherit');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'inherit');
 
     writeConfig(tmpDir, { effort: { routing_tier_defaults: { heavy: 'inherit' } } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
 
     writeConfig(tmpDir, { effort: { default: 'inherit' } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'completely-unknown-agent-xyz'), 'inherit');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'completely-unknown-agent-xyz'), 'inherit');
     // #3531+#3533 combined: a bare effort.default no longer reaches a TIERED
     // agent — the merged tier layer answers (manifest heavy = xhigh). To
     // inherit at a tier, pin the tier; the tier-default row above covers that.
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
 
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-executor', { override: 'inherit' }), 'inherit');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-executor', { override: 'inherit' }), 'inherit');
   });
 
   test('explicit inherit does not escalate', () => {
@@ -345,7 +346,7 @@ describe('#3533 effort inherit: expressible at every layer, never a wire level',
       effort: { routing_tier_defaults: { heavy: 'inherit' } },
       dynamic_routing: { enabled: true, escalate_on_failure: true, max_escalations: 3 },
     });
-    assert.strictEqual(resolveEffortForTier(tmpDir, 'gsd-planner', 2), 'inherit');
+    assert.strictEqual(resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 2), 'inherit');
   });
 
   test('renderEffortForRuntime inherit never yields a wire level', () => {
@@ -375,28 +376,28 @@ describe('#3531 routing_tier_defaults merge: manifest built-ins survive partial 
 
   test('effort block without routing_tier_defaults keeps manifest tier defaults (runtime)', () => {
     writeConfig(tmpDir, { effort: { agent_overrides: { 'gsd-executor': 'low' } } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-executor'), 'low');
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-codebase-mapper'), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'low');
   });
 
   test('partial routing_tier_defaults merges over manifest, gaps filled per-tier (runtime)', () => {
     writeConfig(tmpDir, { effort: { routing_tier_defaults: { heavy: 'medium' } } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'medium');
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-executor'), 'high');
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-codebase-mapper'), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'medium');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'high');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'low');
   });
 
   test('non-object routing_tier_defaults treated as absent (runtime)', () => {
     writeConfig(tmpDir, { effort: { routing_tier_defaults: ['heavy'] } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('merge never mutates the manifest defaults', () => {
     const configuration = require('../gsd-core/bin/lib/configuration.cjs');
     const before = JSON.stringify(configuration.CONFIG_DEFAULTS['effort']);
     writeConfig(tmpDir, { effort: { routing_tier_defaults: { heavy: 'medium' } } });
-    resolveEffortInternal(tmpDir, 'gsd-planner');
+    resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     resolveInstallTimeEffort({ routing_tier_defaults: { heavy: 'medium' } }, 'gsd-planner');
     assert.strictEqual(
       JSON.stringify(configuration.CONFIG_DEFAULTS['effort']), before,
@@ -427,7 +428,7 @@ describe('#3531 parity: runtime and install-time resolvers agree on the merged t
     for (const agent of PARITY_AGENTS) {
       test(`parity: effortCfg=${JSON.stringify(effortCfg)} agent=${agent}`, () => {
         writeConfig(tmpDir, effortCfg === null ? {} : { effort: effortCfg });
-        const runtime = resolveEffortInternal(tmpDir, agent);
+        const runtime = resolveEffortInternal(stubProjectContext(tmpDir), agent);
         const installTime = resolveInstallTimeEffort(effortCfg, agent);
         assert.strictEqual(
           installTime, runtime,
@@ -502,28 +503,28 @@ describe('resolveFastModeInternal', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('no config -> defaults to false', () => {
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('opts.override=true beats config', () => {
     writeConfig(tmpDir, { fast_mode: { agent_overrides: { 'gsd-planner': false } } });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner', { override: true }), true);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: true }), true);
   });
 
   test('fast_mode.enabled=true sets default for all agents', () => {
     writeConfig(tmpDir, { fast_mode: { enabled: true } });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), true);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), true);
   });
 
   test('agent_overrides beats enabled', () => {
     writeConfig(tmpDir, {
       fast_mode: { enabled: true, agent_overrides: { 'gsd-planner': false } },
     });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('unknown agent with no config -> false', () => {
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'unknown-agent-xyz'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'unknown-agent-xyz'), false);
   });
 });
 
@@ -535,8 +536,8 @@ describe('resolveEffortForTier', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('dynamic_routing disabled -> attempt has no effect', () => {
-    const base = resolveEffortForTier(tmpDir, 'gsd-planner', 0);
-    const at1 = resolveEffortForTier(tmpDir, 'gsd-planner', 1);
+    const base = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 0);
+    const at1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 1);
     assert.strictEqual(base, at1);
   });
 
@@ -550,8 +551,8 @@ describe('resolveEffortForTier', () => {
       },
       effort: { routing_tier_defaults: { light: 'low' } },
     });
-    assert.strictEqual(resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0), 'low');
-    assert.strictEqual(resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1), 'medium');
+    assert.strictEqual(resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0), 'low');
+    assert.strictEqual(resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1), 'medium');
   });
 
   test('escalation clamps at "max"', () => {
@@ -564,7 +565,7 @@ describe('resolveEffortForTier', () => {
       },
       effort: { default: 'xhigh' },
     });
-    assert.strictEqual(resolveEffortForTier(tmpDir, 'gsd-planner', 99), 'max');
+    assert.strictEqual(resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 99), 'max');
   });
 });
 
@@ -576,8 +577,8 @@ describe('resolveModelForTier', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('no dynamic_routing -> falls back to resolveModelInternal', () => {
-    const fromForTier = resolveModelForTier(tmpDir, 'gsd-planner');
-    const fromInternal = resolveModelInternal(tmpDir, 'gsd-planner');
+    const fromForTier = resolveModelForTier(stubProjectContext(tmpDir), 'gsd-planner');
+    const fromInternal = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(fromForTier, fromInternal);
   });
 
@@ -591,7 +592,7 @@ describe('resolveModelForTier', () => {
         max_escalations: 2,
       },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-planner'), 'override-model');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-planner'), 'override-model');
   });
 
   test('dynamic_routing + tier_models + attempt=0 -> default tier model', () => {
@@ -604,7 +605,7 @@ describe('resolveModelForTier', () => {
       },
     });
     // gsd-codebase-mapper is 'light' tier
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-codebase-mapper', 0), 'haiku-custom');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0), 'haiku-custom');
   });
 
   test('dynamic_routing + attempt=1 escalates tier', () => {
@@ -617,7 +618,7 @@ describe('resolveModelForTier', () => {
       },
     });
     // gsd-codebase-mapper light -> attempt=1 -> standard
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-codebase-mapper', 1), 'sonnet-custom');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1), 'sonnet-custom');
   });
 });
 
@@ -738,18 +739,18 @@ describe('ADVERSARIAL: edge cases', () => {
 
   test('resolveModelInternal: unknown agent + model_profile=quality -> "opus" fallback', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
-    const model = resolveModelInternal(tmpDir, 'completely-unknown-agent');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'completely-unknown-agent');
     assert.strictEqual(model, 'opus');
   });
 
   test('resolveModelInternal: unknown agent + model_profile=budget -> "haiku" fallback', () => {
     writeConfig(tmpDir, { model_profile: 'budget' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'unknown-agent'), 'haiku');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'unknown-agent'), 'haiku');
   });
 
   test('resolveGranularityInternal: empty override "" is treated as no override', () => {
     writeConfig(tmpDir, { granularity: 'fine' });
-    assert.strictEqual(resolveGranularityInternal(tmpDir, 'planning', ''), 'fine');
+    assert.strictEqual(resolveGranularityInternal(stubProjectContext(tmpDir), 'planning', ''), 'fine');
   });
 
   test('assertValidGranularityOverride: "ultrawide" is invalid -> fail called', () => {
@@ -766,20 +767,20 @@ describe('ADVERSARIAL: edge cases', () => {
   });
 
   test('resolveEffortInternal: invalid override "turbo" falls through to tier default', () => {
-    const result = resolveEffortInternal(tmpDir, 'gsd-planner', { override: 'turbo' });
+    const result = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: 'turbo' });
     // gsd-planner is heavy -> tier default xhigh
     assert.strictEqual(result, 'xhigh');
   });
 
   test('resolveFastModeInternal: string "true" override is not accepted (must be boolean)', () => {
-    const result = resolveFastModeInternal(tmpDir, 'gsd-planner', { override: 'true' });
+    const result = resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: 'true' });
     // string is not boolean -> falls through to default false
     assert.strictEqual(result, false);
   });
 
   test('resolveEffortInternal: effort block is non-object string -> uses tier default', () => {
     writeConfig(tmpDir, { effort: 'bad-value' });
-    const result = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const result = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.ok(EFFORT_SET.has(result), `Expected valid effort, got: ${result}`);
   });
 
@@ -793,8 +794,8 @@ describe('ADVERSARIAL: edge cases', () => {
       },
     });
     // unknown agent has no defaultTier -> falls back to resolveModelInternal
-    const fromForTier = resolveModelForTier(tmpDir, 'unknown-agent-xyz');
-    const fromInternal = resolveModelInternal(tmpDir, 'unknown-agent-xyz');
+    const fromForTier = resolveModelForTier(stubProjectContext(tmpDir), 'unknown-agent-xyz');
+    const fromInternal = resolveModelInternal(stubProjectContext(tmpDir), 'unknown-agent-xyz');
     assert.strictEqual(fromForTier, fromInternal);
   });
 
@@ -828,8 +829,8 @@ describe('ADVERSARIAL: edge cases', () => {
       },
       effort: { routing_tier_defaults: { light: 'low' } },
     });
-    const at0 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0);
-    const at1 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1);
+    const at0 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0);
+    const at1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1);
     // max_escalations=0 means no escalation allowed even at attempt=1
     assert.strictEqual(at0, at1);
   });
@@ -915,32 +916,32 @@ describe('bug #1829: model_profile "inherit" — resolveModelInternal', () => {
 
   test('returns "inherit" for gsd-planner when model_profile is "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
   });
 
   test('returns "inherit" for gsd-executor when model_profile is "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'inherit');
   });
 
   test('returns "inherit" for gsd-phase-researcher when model_profile is "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-phase-researcher'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'inherit');
   });
 
   test('returns "inherit" for gsd-codebase-mapper when model_profile is "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'inherit');
   });
 
   test('returns "inherit" for gsd-verifier when model_profile is "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-verifier'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-verifier'), 'inherit');
   });
 
   test('returns "inherit" for unknown agent with inherit profile', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-nonexistent'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-nonexistent'), 'inherit');
   });
 
   test('per-agent override takes precedence over inherit profile', () => {
@@ -949,15 +950,15 @@ describe('bug #1829: model_profile "inherit" — resolveModelInternal', () => {
       model_overrides: { 'gsd-executor': 'haiku' },
     });
     // Override wins even when profile is inherit
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'haiku');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'haiku');
     // Other agents without override still inherit
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
   });
 
   test('does not silently fall back to "sonnet" (the original bug)', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
     // Before the fix, this returned 'sonnet' (via balanced fallback)
-    const model = resolveModelInternal(tmpDir, 'gsd-planner');
+    const model = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.notStrictEqual(model, 'sonnet', 'inherit profile must not silently fall back to sonnet');
   });
 });
@@ -1137,7 +1138,7 @@ describe('#492 manifest effort fallback', () => {
     });
 
     // gsd-planner's default tier is "heavy"; manifest routing_tier_defaults.heavy = "xhigh"
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('global-defaults effort.agent_overrides wins over routing_tier_defaults when no project config', (t) => {
@@ -1152,7 +1153,7 @@ describe('#492 manifest effort fallback', () => {
       cleanup(tmpHome);
     });
 
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'max');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'max');
   });
 
   test('global-defaults effort.default consulted for unknown agent with no project config', (t) => {
@@ -1166,7 +1167,7 @@ describe('#492 manifest effort fallback', () => {
       cleanup(tmpHome);
     });
 
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'fictional-agent-xyz-492'), 'max');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'fictional-agent-xyz-492'), 'max');
   });
 
   test('global-defaults agent_overrides takes precedence over routing_tier_defaults', (t) => {
@@ -1184,7 +1185,7 @@ describe('#492 manifest effort fallback', () => {
       cleanup(tmpHome);
     });
 
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'minimal');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'minimal');
   });
 });
   });
@@ -1296,12 +1297,12 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
     });
     // gsd-phase-researcher is a research agent — should pick up 'haiku'
     // from the phase-type slot, not 'sonnet' from the balanced profile.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'haiku');
     // gsd-codebase-mapper is also research → haiku
-    assert.equal(resolveModelInternal(projectDir, 'gsd-codebase-mapper'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-codebase-mapper'), 'haiku');
     // gsd-planner is planning, no models.planning set → falls through to
     // profile (balanced → opus per MODEL_PROFILES).
-    assert.equal(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
   });
 
   test('per-agent override beats phase-type (acceptance criterion b)', () => {
@@ -1311,10 +1312,10 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       model_overrides: { 'gsd-phase-researcher': 'opus' },
     });
     // The targeted per-agent override wins for that one agent.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'opus');
     // Other research agents still pick up the phase-type tier.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-codebase-mapper'), 'haiku');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-research-synthesizer'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-codebase-mapper'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-research-synthesizer'), 'haiku');
   });
 
   test('phase-type beats profile (acceptance criterion c)', () => {
@@ -1324,10 +1325,10 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       model_profile: 'quality',
       models: { research: 'haiku' },
     });
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'haiku');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-codebase-mapper'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-codebase-mapper'), 'haiku');
     // gsd-planner is planning, no slot set, profile=quality → opus.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
   });
 
   test('issue example: opus for planning/discuss/execution, sonnet for research/verification/completion', () => {
@@ -1343,13 +1344,13 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       },
     });
     // Planning agents → opus
-    assert.equal(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
     // Execution agents → opus
-    assert.equal(resolveModelInternal(projectDir, 'gsd-executor'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor'), 'opus');
     // Research agents → sonnet
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'sonnet');
     // Verification agents → sonnet
-    assert.equal(resolveModelInternal(projectDir, 'gsd-verifier'), 'sonnet');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-verifier'), 'sonnet');
   });
 
   test('phase-type "inherit" is honored (preserves existing inherit semantics)', () => {
@@ -1357,7 +1358,7 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       model_profile: 'balanced',
       models: { research: 'inherit' },
     });
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'inherit');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'inherit');
   });
 
   test('empty models block is a no-op (acceptance criterion: backward compat)', () => {
@@ -1366,16 +1367,16 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       models: {},
     });
     // Behavior must match no-models config (balanced profile).
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'sonnet');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'sonnet');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
   });
 
   test('no models block at all is a no-op (acceptance criterion: backward compat)', () => {
     writeConfig(projectDir, {
       model_profile: 'balanced',
     });
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'sonnet');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'sonnet');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
   });
 
   test('unrecognized tier value falls through to profile (typo safety) — CR follow-up', () => {
@@ -1389,8 +1390,8 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       models: { research: 'haiku3' }, // typo; not a valid tier alias
     });
     // Falls back to balanced → sonnet for research agents.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'sonnet');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-codebase-mapper'), 'haiku',
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'sonnet');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-codebase-mapper'), 'haiku',
       'gsd-codebase-mapper at balanced is haiku per profile, unaffected by typo');
   });
 
@@ -1402,7 +1403,7 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       model_profile: 'balanced',
       models: { research: 'openai/gpt-5' },
     });
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'sonnet');
   });
 
   // ─── CR Major: phase-type beats inherit profile ─────────────────────────
@@ -1417,7 +1418,7 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       models: { execution: 'opus' },
     });
     // gsd-executor (execution) must get the phase-type opus, not inherit.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-executor'), 'opus');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor'), 'opus');
   });
 
   test('phase-type "haiku" wins over profile=inherit; agents without a slot still inherit', () => {
@@ -1426,18 +1427,18 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       models: { research: 'haiku' },
     });
     // research agents → haiku (phase-type wins)
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'haiku');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-codebase-mapper'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'haiku');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-codebase-mapper'), 'haiku');
     // planning agent has no slot set → falls through to profile=inherit.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-planner'), 'inherit');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'inherit');
   });
 
   test('profile=inherit with no models block still returns inherit (no regression)', () => {
     writeConfig(projectDir, {
       model_profile: 'inherit',
     });
-    assert.equal(resolveModelInternal(projectDir, 'gsd-executor'), 'inherit');
-    assert.equal(resolveModelInternal(projectDir, 'gsd-phase-researcher'), 'inherit');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor'), 'inherit');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-phase-researcher'), 'inherit');
   });
 
   test('profile=inherit with models block but agent has no slot → inherit', () => {
@@ -1446,7 +1447,7 @@ describe('#3023 resolver: models.<phase_type> overrides profile-based tier', () 
       models: { research: 'haiku' },
     });
     // gsd-executor (execution slot) is not set → falls through to inherit.
-    assert.equal(resolveModelInternal(projectDir, 'gsd-executor'), 'inherit');
+    assert.equal(resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor'), 'inherit');
   });
 });
 
@@ -1473,7 +1474,7 @@ describe('#3023 + #443: unified effort resolver (resolveEffortInternal) for Code
       model_profile: 'balanced',
       models: { execution: 'opus' },
     });
-    const eff = resolveEffortInternal(projectDir, 'gsd-executor');
+    const eff = resolveEffortInternal(stubProjectContext(projectDir), 'gsd-executor');
     // standard tier → 'high' (not 'xhigh' from opus, not 'medium' from old catalog)
     assert.equal(eff, 'high');
     const rendered = renderEffortForRuntime('codex', eff);
@@ -1489,7 +1490,7 @@ describe('#3023 + #443: unified effort resolver (resolveEffortInternal) for Code
       model_profile: 'balanced',
       models: { execution: 'inherit' },
     });
-    const eff = resolveEffortInternal(projectDir, 'gsd-executor');
+    const eff = resolveEffortInternal(stubProjectContext(projectDir), 'gsd-executor');
     assert.equal(eff, 'high');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.equal(rendered.param, 'model_reasoning_effort');
@@ -1505,7 +1506,7 @@ describe('#3023 + #443: unified effort resolver (resolveEffortInternal) for Code
       models: { execution: 'opus' },
       model_overrides: { 'gsd-executor': 'openai/gpt-5' },
     });
-    const eff = resolveEffortInternal(projectDir, 'gsd-executor');
+    const eff = resolveEffortInternal(stubProjectContext(projectDir), 'gsd-executor');
     assert.equal(eff, 'high');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.equal(rendered.param, 'model_reasoning_effort');
@@ -1519,7 +1520,7 @@ describe('#3023 + #443: unified effort resolver (resolveEffortInternal) for Code
       model_profile: 'balanced',
       models: { execution: 'opus' },
     });
-    const eff = resolveEffortInternal(projectDir, 'gsd-executor');
+    const eff = resolveEffortInternal(stubProjectContext(projectDir), 'gsd-executor');
     // effort resolves universally; claude render gives output_config.effort
     const rendered = renderEffortForRuntime(undefined, eff);
     // undefined runtime yields param=null (no runtime key set)
@@ -1538,7 +1539,7 @@ describe('#3023 + #443: unified effort resolver (resolveEffortInternal) for Code
       model_profile: 'inherit',
       models: { execution: 'opus' },
     });
-    const eff = resolveEffortInternal(projectDir, 'gsd-executor');
+    const eff = resolveEffortInternal(stubProjectContext(projectDir), 'gsd-executor');
     assert.equal(eff, 'high',
       'profile=inherit must not affect effort; standard routing tier → high');
     const rendered = renderEffortForRuntime('codex', eff);
@@ -1851,7 +1852,7 @@ describe('#443 integration (d): totality across real registry', () => {
     const effortSet = new Set(VALID_EFFORTS);
     const bad = [];
     for (const agent of registeredAgents) {
-      const effort = resolveEffortInternal(tmpDir, agent);
+      const effort = resolveEffortInternal(stubProjectContext(tmpDir), agent);
       if (effort === undefined || effort === null || !effortSet.has(effort)) {
         bad.push(`${agent}: got ${JSON.stringify(effort)}`);
       }
@@ -1863,7 +1864,7 @@ describe('#443 integration (d): totality across real registry', () => {
   test(`all ${registeredAgents.length} agents: resolveFastModeInternal returns strict boolean`, () => {
     const bad = [];
     for (const agent of registeredAgents) {
-      const fm = resolveFastModeInternal(tmpDir, agent);
+      const fm = resolveFastModeInternal(stubProjectContext(tmpDir), agent);
       if (typeof fm !== 'boolean') {
         bad.push(`${agent}: got ${JSON.stringify(fm)} (${typeof fm})`);
       }
@@ -1876,7 +1877,7 @@ describe('#443 integration (d): totality across real registry', () => {
     const claudeEnum = PROVIDER_EFFORT_ENUMS.claude;
     const bad = [];
     for (const agent of registeredAgents) {
-      const effort = resolveEffortInternal(tmpDir, agent);
+      const effort = resolveEffortInternal(stubProjectContext(tmpDir), agent);
       const rendered = renderEffortForRuntime('claude', effort);
       if (!claudeEnum.has(rendered.value)) {
         bad.push(`${agent}: effort=${effort} rendered=${rendered.value} not in claude enum`);
@@ -2050,7 +2051,7 @@ describe('#443 integration (f): precedence matrix (property/table-driven)', () =
       writeConfig(tmpDir, row.config);
       // #3531: rows may pin a specific agent (default keeps the historical
       // gsd-planner target so existing rows are unchanged in what they assert).
-      const result = resolveEffortInternal(tmpDir, row.agent || 'gsd-planner', row.opts);
+      const result = resolveEffortInternal(stubProjectContext(tmpDir), row.agent || 'gsd-planner', row.opts);
       assert.strictEqual(result, row.expected,
         `Expected '${row.expected}', got '${result}' — config: ${JSON.stringify(row.config)}`);
     });
@@ -2130,7 +2131,7 @@ describe('#443 integration (f): precedence matrix (property/table-driven)', () =
   for (const row of fastModePrecedenceTable) {
     test(`fast_mode precedence: ${row.label}`, () => {
       writeConfig(tmpDir, row.config);
-      const result = resolveFastModeInternal(tmpDir, 'gsd-planner', row.opts);
+      const result = resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner', row.opts);
       assert.strictEqual(result, row.expected,
         `Expected ${row.expected}, got ${result} — config: ${JSON.stringify(row.config)}`);
     });
@@ -2156,9 +2157,9 @@ describe('#443 integration (g): dynamic-routing composition', () => {
 
   test('resolveEffortForTier escalates independently of model resolution', () => {
     writeConfig(tmpDir, dynamicRoutingBase);
-    const effort0 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0);
-    const effort1 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1);
-    const effort2 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 2);
+    const effort0 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0);
+    const effort1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1);
+    const effort2 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 2);
     assert.strictEqual(effort0, 'low');
     assert.strictEqual(effort1, 'medium');
     assert.strictEqual(effort2, 'high');
@@ -2176,9 +2177,9 @@ describe('#443 integration (g): dynamic-routing composition', () => {
         escalate_on_failure: false,
       },
     });
-    const e0 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0);
-    const e1 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1);
-    const e3 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 3);
+    const e0 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0);
+    const e1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1);
+    const e3 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 3);
     assert.strictEqual(e0, e1, 'effort must not escalate when escalate_on_failure=false');
     assert.strictEqual(e0, e3, 'effort must not escalate when escalate_on_failure=false');
   });
@@ -2194,7 +2195,7 @@ describe('#443 integration (g): dynamic-routing composition', () => {
       effort: { default: 'max' },
     });
     // Any large attempt number — result must never exceed 'max'
-    const r = resolveEffortForTier(tmpDir, 'gsd-planner', 50);
+    const r = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 50);
     assert.strictEqual(r, 'max', `Effort must clamp at 'max', got '${r}'`);
     const EFFORT_LADDER = VALID_EFFORTS;
     const maxIdx = EFFORT_LADDER.indexOf('max');
@@ -2212,8 +2213,8 @@ describe('#443 integration (g): dynamic-routing composition', () => {
       },
       effort: { routing_tier_defaults: { light: 'low' } },
     });
-    const atCap = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1);    // 1 escalation
-    const beyond = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 5);   // capped at 1
+    const atCap = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1);    // 1 escalation
+    const beyond = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 5);   // capped at 1
     assert.strictEqual(atCap, beyond,
       'Effort beyond max_escalations must be same as at cap');
     assert.strictEqual(atCap, 'medium', 'low + 1 escalation = medium');
@@ -2223,8 +2224,8 @@ describe('#443 integration (g): dynamic-routing composition', () => {
     writeConfig(tmpDir, {
       effort: { routing_tier_defaults: { light: 'low' } },
     });
-    const e0 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0);
-    const e5 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 5);
+    const e0 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0);
+    const e5 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 5);
     assert.strictEqual(e0, e5, 'Effort must not change when dynamic_routing is disabled');
     assert.strictEqual(e0, 'low');
   });
@@ -2390,29 +2391,29 @@ describe('#443 effort cascade', () => {
 
   test('no config -> gsd-planner (heavy) defaults to "xhigh" via tier default', () => {
     // gsd-planner is heavy tier; manifest default for heavy is xhigh
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('routing_tier_defaults: light (gsd-codebase-mapper) -> "low"', () => {
     // gsd-codebase-mapper routingTier=light, default for light is "low"
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-codebase-mapper'), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'low');
   });
 
   test('routing_tier_defaults: standard (gsd-executor) -> "high"', () => {
     // gsd-executor routingTier=standard, default for standard is "high"
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-executor'), 'high');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'high');
   });
 
   test('routing_tier_defaults: heavy (gsd-planner) -> "xhigh"', () => {
     // gsd-planner routingTier=heavy, default for heavy is "xhigh"
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('effort.routing_tier_defaults override beats tier default', () => {
     writeConfig(tmpDir, {
       effort: { routing_tier_defaults: { heavy: 'medium' } },
     });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'medium');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'medium');
   });
 
   test('effort.agent_overrides beats routing_tier_defaults', () => {
@@ -2422,14 +2423,14 @@ describe('#443 effort cascade', () => {
         agent_overrides: { 'gsd-planner': 'low' },
       },
     });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'low');
   });
 
   test('opts.override beats agent_overrides', () => {
     writeConfig(tmpDir, {
       effort: { agent_overrides: { 'gsd-planner': 'low' } },
     });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner', { override: 'minimal' }), 'minimal');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: 'minimal' }), 'minimal');
   });
 
   test('invalid override falls through to agent_overrides', () => {
@@ -2437,7 +2438,7 @@ describe('#443 effort cascade', () => {
       effort: { agent_overrides: { 'gsd-planner': 'low' } },
     });
     // 'turbo' is not a valid effort — should fall through to agent_overrides
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner', { override: 'turbo' }), 'low');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: 'turbo' }), 'low');
   });
 
   test('invalid agent_overrides value falls through to routing_tier_defaults', () => {
@@ -2447,7 +2448,7 @@ describe('#443 effort cascade', () => {
         routing_tier_defaults: { heavy: 'medium' },
       },
     });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'medium');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'medium');
   });
 
   test('invalid routing_tier_defaults value falls back to the manifest value for that tier (#3531)', () => {
@@ -2459,7 +2460,7 @@ describe('#443 effort cascade', () => {
     });
     // #3531: the config block merges OVER the manifest built-ins; an invalid
     // entry is dropped by the merge, so the manifest heavy default surfaces.
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('invalid effort.default falls through to the manifest tier default (#3531)', () => {
@@ -2468,7 +2469,7 @@ describe('#443 effort cascade', () => {
     });
     // #3531: an effort block without routing_tier_defaults keeps the manifest
     // tier ladder; the invalid default never answers for a tiered agent.
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('unknown agent -> uses effort.default', () => {
@@ -2476,7 +2477,7 @@ describe('#443 effort cascade', () => {
       effort: { default: 'medium' },
     });
     // unknown-agent has no routingTier, so step 3 skipped
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'unknown-agent-xyz'), 'medium');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'unknown-agent-xyz'), 'medium');
   });
 
   test('effort.default numeric value (123) ignored, manifest tier default answers (#3531)', () => {
@@ -2484,20 +2485,20 @@ describe('#443 effort cascade', () => {
       effort: { default: 123 },
     });
     // #3531: no valid tier override -> manifest heavy default; numeric default ignored.
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('effort block missing entirely -> uses tier default', () => {
     // No effort key in config at all
     writeConfig(tmpDir, { model_profile: 'balanced' });
     // heavy agent: tier default xhigh
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('effort block is non-object (string) -> effortCfg=null -> uses manifest tier default xhigh', () => {
     writeConfig(tmpDir, { effort: 'bad' });
     // Non-object effort => effortCfg=null; gsd-planner heavy tier manifest default = xhigh
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('effort.routing_tier_defaults empty object -> manifest tier default (#3531)', () => {
@@ -2505,7 +2506,7 @@ describe('#443 effort cascade', () => {
       effort: { routing_tier_defaults: {}, default: 'low' },
     });
     // #3531: an empty override block leaves the manifest built-ins in force.
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 });
 
@@ -2517,7 +2518,7 @@ describe('#443 fast_mode cascade', () => {
   afterEach(() => { cleanup(tmpDir); });
 
   test('no config -> defaults to false', () => {
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('fast_mode.enabled=true -> true when no tier/agent overrides', () => {
@@ -2526,21 +2527,21 @@ describe('#443 fast_mode cascade', () => {
     // tier default for heavy is false (below enabled), so gets enabled=true
     // Wait — the cascade is: 1.override 2.agent_overrides 3.tier_defaults 4.enabled 5.false
     // For gsd-planner (heavy), tier default is false — falls through to enabled=true
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), true);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), true);
   });
 
   test('fast_mode.routing_tier_defaults.light=true -> light agent gets true', () => {
     writeConfig(tmpDir, {
       fast_mode: { routing_tier_defaults: { light: true } },
     });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-codebase-mapper'), true);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), true);
   });
 
   test('fast_mode.routing_tier_defaults.heavy=false -> heavy agent stays false', () => {
     writeConfig(tmpDir, {
       fast_mode: { enabled: true, routing_tier_defaults: { heavy: false } },
     });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('fast_mode.agent_overrides beats routing_tier_defaults', () => {
@@ -2550,14 +2551,14 @@ describe('#443 fast_mode cascade', () => {
         agent_overrides: { 'gsd-codebase-mapper': true },
       },
     });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-codebase-mapper'), true);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), true);
   });
 
   test('opts.override beats agent_overrides', () => {
     writeConfig(tmpDir, {
       fast_mode: { agent_overrides: { 'gsd-planner': true } },
     });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner', { override: false }), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: false }), false);
   });
 
   test('string "true" NOT accepted as fast_mode override', () => {
@@ -2565,29 +2566,29 @@ describe('#443 fast_mode cascade', () => {
       fast_mode: { agent_overrides: { 'gsd-planner': 'true' } },
     });
     // string "true" is not boolean -> fall through to tier default or enabled
-    const result = resolveFastModeInternal(tmpDir, 'gsd-planner');
+    const result = resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(typeof result, 'boolean');
   });
 
   test('string "true" in opts.override NOT accepted', () => {
     // opts.override must be strict boolean — string falls through
-    const result = resolveFastModeInternal(tmpDir, 'gsd-planner', { override: 'true' });
+    const result = resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner', { override: 'true' });
     assert.strictEqual(result, false);
   });
 
   test('fast_mode block missing entirely -> defaults to false', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('fast_mode.enabled="yes" (non-boolean) ignored -> false', () => {
     writeConfig(tmpDir, { fast_mode: { enabled: 'yes' } });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('unknown agent fast_mode -> uses enabled flag', () => {
     writeConfig(tmpDir, { fast_mode: { enabled: true } });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'unknown-agent-xyz'), true);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'unknown-agent-xyz'), true);
   });
 });
 
@@ -2600,8 +2601,8 @@ describe('#443 resolveEffortForTier escalation', () => {
 
   test('dynamic_routing disabled -> attempt ignored, returns base effort', () => {
     // gsd-planner heavy -> xhigh baseline
-    const base = resolveEffortForTier(tmpDir, 'gsd-planner', 0);
-    const attempt1 = resolveEffortForTier(tmpDir, 'gsd-planner', 1);
+    const base = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 0);
+    const attempt1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 1);
     assert.strictEqual(base, 'xhigh');
     assert.strictEqual(attempt1, 'xhigh'); // no dynamic_routing -> attempt ignored
   });
@@ -2615,8 +2616,8 @@ describe('#443 resolveEffortForTier escalation', () => {
         max_escalations: 2,
       },
     });
-    const base = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0);
-    const attempt1 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1);
+    const base = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0);
+    const attempt1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1);
     assert.strictEqual(base, attempt1);
   });
 
@@ -2631,8 +2632,8 @@ describe('#443 resolveEffortForTier escalation', () => {
       effort: { routing_tier_defaults: { light: 'low' } },
     });
     // gsd-codebase-mapper: light -> effort 'low'; attempt=1 -> 'medium'
-    assert.strictEqual(resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 0), 'low');
-    assert.strictEqual(resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1), 'medium');
+    assert.strictEqual(resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 0), 'low');
+    assert.strictEqual(resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1), 'medium');
   });
 
   test('escalation clamps at "max"', () => {
@@ -2646,7 +2647,7 @@ describe('#443 resolveEffortForTier escalation', () => {
       effort: { default: 'xhigh' },
     });
     // xhigh -> max -> max (clamp)
-    const result = resolveEffortForTier(tmpDir, 'gsd-planner', 99);
+    const result = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-planner', 99);
     assert.strictEqual(result, 'max');
   });
 
@@ -2661,8 +2662,8 @@ describe('#443 resolveEffortForTier escalation', () => {
       effort: { routing_tier_defaults: { light: 'low' } },
     });
     // light: low -> attempt=1 -> medium (but max=1 so can only escalate once)
-    const at1 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 1);
-    const at2 = resolveEffortForTier(tmpDir, 'gsd-codebase-mapper', 2);
+    const at1 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 1);
+    const at2 = resolveEffortForTier(stubProjectContext(tmpDir), 'gsd-codebase-mapper', 2);
     // at2 is capped at 1 escalation, same as at1
     assert.strictEqual(at1, at2);
     assert.strictEqual(at1, 'medium');
@@ -2924,7 +2925,7 @@ describe('#443 QA matrix — malformed effort/fast_mode configs', () => {
   test('effort.default=123 (numeric) -> gracefully falls through', () => {
     writeConfig(tmpDir, { effort: { default: 123 } });
     // gsd-planner is heavy, tier default xhigh is used instead
-    const result = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const result = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.ok(typeof result === 'string');
     const VALID_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     assert.ok(VALID_EFFORTS.includes(result));
@@ -2932,24 +2933,24 @@ describe('#443 QA matrix — malformed effort/fast_mode configs', () => {
 
   test('fast_mode.enabled="yes" (string) -> ignored, returns false', () => {
     writeConfig(tmpDir, { fast_mode: { enabled: 'yes' } });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('effort:{} empty block -> uses tier default or hardcoded high', () => {
     writeConfig(tmpDir, { effort: {} });
-    const result = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const result = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const VALID_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     assert.ok(VALID_EFFORTS.includes(result));
   });
 
   test('fast_mode:{} empty block -> false', () => {
     writeConfig(tmpDir, { fast_mode: {} });
-    assert.strictEqual(resolveFastModeInternal(tmpDir, 'gsd-planner'), false);
+    assert.strictEqual(resolveFastModeInternal(stubProjectContext(tmpDir), 'gsd-planner'), false);
   });
 
   test('effort config is completely absent -> still resolves valid effort', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
-    const result = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const result = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const VALID_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     assert.ok(VALID_EFFORTS.includes(result));
   });
@@ -2963,7 +2964,7 @@ describe('#443 QA matrix — malformed effort/fast_mode configs', () => {
     });
     // #3531: boolean true is not a valid effort -> the merge drops it and the
     // manifest heavy default (xhigh) surfaces, not effort.default 'medium'.
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'gsd-planner'), 'xhigh');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'xhigh');
   });
 
   test('effort.agent_overrides is non-object -> falls through gracefully', () => {
@@ -2975,14 +2976,14 @@ describe('#443 QA matrix — malformed effort/fast_mode configs', () => {
     });
     // non-object agent_overrides -> skip step 2, use tier default (heavy=xhigh)
     // actually heavy tier default kicks in first if no routing_tier_defaults
-    const result = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const result = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const VALID_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     assert.ok(VALID_EFFORTS.includes(result));
   });
 
   test('config.json has unknown agent with effort.default set -> uses effort.default', () => {
     writeConfig(tmpDir, { effort: { default: 'minimal' } });
-    assert.strictEqual(resolveEffortInternal(tmpDir, 'completely-unknown-agent-98765'), 'minimal');
+    assert.strictEqual(resolveEffortInternal(stubProjectContext(tmpDir), 'completely-unknown-agent-98765'), 'minimal');
   });
 
   test('resolve-execution with malformed config does not crash', () => {
@@ -3552,7 +3553,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
         },
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     assert.notStrictEqual(result, 'legacy-override-model-should-not-appear',
       'model_policy must fire before model_profile_overrides and win');
     assert.ok(typeof result === 'string' && result.length > 0,
@@ -3570,7 +3571,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
         budget: 'high',
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     assert.ok(typeof result === 'string' && result.length > 0,
       'expected a non-empty model ID');
     assert.strictEqual(result, 'claude-opus-4-8',
@@ -3586,7 +3587,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
         budget: 'high',
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     assert.strictEqual(result, 'claude-fable-5',
       'anthropic-fable/opus/high must resolve to claude-fable-5');
   });
@@ -3617,7 +3618,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
     });
     let result;
     assert.doesNotThrow(() => {
-      result = resolveModelInternal(projectDir, 'gsd-planner');
+      result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     });
     assert.ok(typeof result === 'string',
       'resolveModelInternal must return a string even when runtime is absent');
@@ -3633,7 +3634,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
       model_policy: { provider: 'anthropic-fable', budget: 'high' },
     });
     // gsd-planner -> opus tier; anthropic-fable opus/high = claude-fable-5 -> alias "fable"
-    assert.strictEqual(resolveModelInternal(projectDir, 'gsd-planner'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'fable');
   });
 
   test('model_policy works with implicit claude runtime (no runtime key) (#1133)', () => {
@@ -3642,7 +3643,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
       model_policy: { provider: 'anthropic-fable', budget: 'high' },
     });
     // gsd-executor -> sonnet tier; anthropic-fable sonnet/high = claude-fable-5 -> "fable"
-    assert.strictEqual(resolveModelInternal(projectDir, 'gsd-executor'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor'), 'fable');
   });
 
   test('unmappable model_policy ID warns and falls back to the tier alias on claude (#1133)', () => {
@@ -3662,7 +3663,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
     try {
-      assert.strictEqual(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+      assert.strictEqual(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
     } finally {
       process.stderr.write = original;
     }
@@ -3680,7 +3681,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
       },
     });
     // gsd-planner -> opus tier; runtime_tiers.claude.opus = claude-fable-5 -> "fable" (was a no-op pre-#1133)
-    assert.strictEqual(resolveModelInternal(projectDir, 'gsd-planner'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'fable');
   });
 
   test('model_policy maps a built-in catalog model ID to its Claude alias via MODEL_ALIAS_MAP (#1133)', () => {
@@ -3695,7 +3696,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
     });
     // gsd-planner -> opus tier; runtime_tiers.claude.opus = claude-opus-4-8 ->
     // reverse of MODEL_ALIAS_MAP -> "opus" (exercises the non-fable reverse-map path)
-    assert.strictEqual(resolveModelInternal(projectDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'opus');
   });
 
   test('model_policy still returns full IDs on non-claude runtimes (#1133 regression)', () => {
@@ -3704,7 +3705,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
       model_profile: 'balanced',
       model_policy: { provider: 'anthropic-fable', budget: 'high' },
     });
-    assert.strictEqual(resolveModelInternal(projectDir, 'gsd-planner'), 'claude-fable-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner'), 'claude-fable-5');
   });
 
   test('model_policy is skipped when tier:"inherit"', () => {
@@ -3718,7 +3719,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
         budget: 'high',
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     // With profile:'inherit', the result must be 'inherit'
     assert.strictEqual(result, 'inherit',
       'model_policy must not fire when tier is "inherit"; resolveModelInternal must return "inherit"');
@@ -3735,7 +3736,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
         },
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     assert.strictEqual(result, 'legacy-overridden-model',
       'model_profile_overrides must still win when model_policy is absent');
   });
@@ -3753,7 +3754,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
       },
     });
     // gsd-executor has balanced/opencode -> sonnet tier
-    const result = resolveModelInternal(projectDir, 'gsd-executor');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor');
     assert.strictEqual(result, 'back-compat-sonnet-model',
       'legacy model_profile_overrides must be unaffected when model_policy is absent');
   });
@@ -3775,7 +3776,7 @@ describe('#49 resolveModelInternal: model_policy in the resolution chain', () =>
         },
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     assert.strictEqual(result, 'fallthrough-to-legacy',
       'empty runtime_tiers + generic provider must fall through to model_profile_overrides');
   });
@@ -3816,7 +3817,7 @@ describe('#49 resolveModelInternal: unknown provider warning behavior', () => {
         },
       },
     });
-    const result = resolveModelInternal(projectDir, 'gsd-planner');
+    const result = resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     // Must fall through to model_profile_overrides
     assert.strictEqual(result, 'fallback-from-unknown-provider',
       'unknown provider must fall through to model_profile_overrides');
@@ -3837,9 +3838,9 @@ describe('#49 resolveModelInternal: unknown provider warning behavior', () => {
     });
     // Call resolveModelInternal multiple times for different agents — the
     // warning about the unknown provider must be emitted only once.
-    resolveModelInternal(projectDir, 'gsd-planner');
-    resolveModelInternal(projectDir, 'gsd-executor');
-    resolveModelInternal(projectDir, 'gsd-verifier');
+    resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
+    resolveModelInternal(stubProjectContext(projectDir), 'gsd-executor');
+    resolveModelInternal(stubProjectContext(projectDir), 'gsd-verifier');
     const joined = captured.join('');
     // Count occurrences of "mistral" in the warning output
     const matches = (joined.match(/mistral/gi) || []).length;
@@ -3861,7 +3862,7 @@ describe('#49 resolveModelInternal: unknown provider warning behavior', () => {
         },
       },
     });
-    resolveModelInternal(projectDir, 'gsd-planner');
+    resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     const joined = captured.join('');
     // Must emit a warning about the unknown runtime key in runtime_tiers
     assert.match(joined, /unknownrt|unknown.*runtime|runtime_tiers.*unknown/i,
@@ -3882,7 +3883,7 @@ describe('#49 resolveModelInternal: unknown provider warning behavior', () => {
         },
       },
     });
-    resolveModelInternal(projectDir, 'gsd-planner');
+    resolveModelInternal(stubProjectContext(projectDir), 'gsd-planner');
     const joined = captured.join('');
     // Must emit a warning about the invalid tier name "jumbo"
     assert.match(joined, /jumbo|invalid.*tier|tier.*invalid|unknown.*tier/i,
@@ -4084,7 +4085,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-executor': 'claude-sonnet-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'sonnet');
   });
 
   test('model_overrides claude-opus-4-8 → "opus" on runtime:claude', () => {
@@ -4092,7 +4093,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-planner': 'claude-opus-4-8' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   test('model_overrides claude-haiku-4-5 → "haiku" on runtime:claude', () => {
@@ -4100,7 +4101,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-codebase-mapper': 'claude-haiku-4-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'haiku');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'haiku');
   });
 
   test('model_overrides claude-fable-5 → "fable" on runtime:claude', () => {
@@ -4108,7 +4109,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-planner': 'claude-fable-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'fable');
   });
 
   // AC3: bare aliases pass through verbatim
@@ -4117,7 +4118,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-executor': 'sonnet' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'sonnet');
   });
 
   test('model_overrides bare "fable" alias passes through verbatim on runtime:claude', () => {
@@ -4125,7 +4126,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-planner': 'fable' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'fable');
   });
 
   // AC1 (implicit claude): mapping fires when runtime key is absent (defaults to claude)
@@ -4133,7 +4134,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
     writeConfig(tmpDir, {
       model_overrides: { 'gsd-executor': 'claude-sonnet-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'sonnet');
   });
 
   // AC4: non-claude runtimes keep full IDs verbatim (parity with model_policy path)
@@ -4142,7 +4143,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'opencode',
       model_overrides: { 'gsd-executor': 'claude-sonnet-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'claude-sonnet-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'claude-sonnet-5');
   });
 
   // AC5 (#4192 revision): an unmappable Claude full ID — an explicit
@@ -4157,7 +4158,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       model_overrides: { 'gsd-planner': 'claude-opus-4-5' },
     });
     // gsd-planner balanced → opus tier; claude-opus-4-5 has no alias → warn + verbatim pin
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-5');
   });
 
   test('model_overrides unmappable claude ID emits a stderr warning exactly once (dedupe)', () => {
@@ -4171,8 +4172,8 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
     try {
-      resolveModelInternal(tmpDir, 'gsd-planner');
-      resolveModelInternal(tmpDir, 'gsd-planner'); // second call — dedupe must suppress
+      resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
+      resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'); // second call — dedupe must suppress
     } finally {
       process.stderr.write = original;
     }
@@ -4187,7 +4188,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-executor': 'claude-sonnet-5' },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-executor', 0), 'sonnet');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 0), 'sonnet');
   });
 
   test('resolveModelForTier keeps full ID verbatim on non-claude runtime', () => {
@@ -4195,7 +4196,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'opencode',
       model_overrides: { 'gsd-executor': 'claude-sonnet-5' },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-executor', 0), 'claude-sonnet-5');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 0), 'claude-sonnet-5');
   });
 
   // MEDIUM-1 (review, #4192 revision): exercise the unmappable-override
@@ -4210,7 +4211,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       model_overrides: { 'gsd-planner': 'claude-opus-4-5' },
     });
     // unmappable override → no dynamic_routing → resolveModelInternal → verbatim pin
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-planner', 0), 'claude-opus-4-5');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-planner', 0), 'claude-opus-4-5');
   });
 
   // LOW-2 (review): pin the case-sensitive contract — a case-variant like
@@ -4221,7 +4222,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-executor': 'Claude-Sonnet-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'Claude-Sonnet-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'Claude-Sonnet-5');
   });
 
   // Regression guard: non-Claude custom / vendor values still pass through verbatim
@@ -4231,7 +4232,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-planner': 'my-custom-model' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'my-custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'my-custom-model');
   });
 
   test('model_overrides non-Claude vendor ID (openai/gpt-5) passes through verbatim on runtime:claude', () => {
@@ -4239,7 +4240,7 @@ describe('#2041 model_overrides: Claude full ID → alias on claude runtime', ()
       runtime: 'claude',
       model_overrides: { 'gsd-executor': 'openai/gpt-5' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'openai/gpt-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'openai/gpt-5');
   });
 });
 
@@ -4260,7 +4261,7 @@ describe('#49 resolveModelForTier: model_policy beats dynamic_routing', () => {
       },
     });
     // model_policy fires before dynamic_routing in resolveModelForTier
-    const result = resolveModelForTier(tmpDir, 'gsd-executor', 0);
+    const result = resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 0);
     // gsd-executor is standard/sonnet tier; openai+low+sonnet preset model
     assert.ok(typeof result === 'string' && result.length > 0,
       'model_policy must return a model string');
@@ -4278,7 +4279,7 @@ describe('#49 resolveModelForTier: model_policy beats dynamic_routing', () => {
       },
       model_overrides: { 'gsd-planner': 'custom-model-id' },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-planner', 0), 'custom-model-id');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-planner', 0), 'custom-model-id');
   });
 
   test('without model_policy, codex attempt 0 is resolve-model and an escalation uses tier_models (#6214)', () => {
@@ -4289,9 +4290,9 @@ describe('#49 resolveModelForTier: model_policy beats dynamic_routing', () => {
         tier_models: { light: 'haiku', standard: 'my-custom-sonnet', heavy: 'opus' },
       },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-executor', 0), resolveModelInternal(tmpDir, 'gsd-executor'));
-    assert.notStrictEqual(resolveModelForTier(tmpDir, 'gsd-executor', 0), 'my-custom-sonnet');
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-executor', 1), 'opus');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 0), resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'));
+    assert.notStrictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 0), 'my-custom-sonnet');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 1), 'opus');
   });
 
   test('model_policy with Claude runtime does not interrupt dynamic_routing', () => {
@@ -4304,7 +4305,7 @@ describe('#49 resolveModelForTier: model_policy beats dynamic_routing', () => {
         tier_models: { light: 'haiku', standard: 'my-sonnet', heavy: 'opus' },
       },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-executor', 0), 'my-sonnet');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-executor', 0), 'my-sonnet');
   });
 
   test('model_policy value that is already a bare Claude alias is returned as-is on claude (#1133)', () => {
@@ -4318,7 +4319,7 @@ describe('#49 resolveModelForTier: model_policy beats dynamic_routing', () => {
       },
     });
     // gsd-planner → opus tier; runtime_tiers.claude.opus = "fable" is already a valid alias → "fable"
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'fable');
   });
 });
 
@@ -4334,27 +4335,27 @@ describe('#2229 resolveTierInternal / resolveTierFromConfig — config rows', ()
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('no config -> balanced profile -> "sonnet"', () => {
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
   });
 
   test('model_profile=budget -> "haiku"', () => {
     writeConfig(tmpDir, { model_profile: 'budget' });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'haiku');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'haiku');
   });
 
   test('model_overrides="haiku" alias -> "haiku"', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-phase-researcher': 'haiku' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'haiku');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'haiku');
   });
 
   test('model_overrides full Claude id "claude-haiku-4-5" maps back to its alias -> "haiku"', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-phase-researcher': 'claude-haiku-4-5' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'haiku');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'haiku');
   });
 
   test('model_overrides pinning a non-Claude id (gemini-2.5-flash-lite) is never guessed -> "unknown"', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-phase-researcher': 'gemini-2.5-flash-lite' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'unknown');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'unknown');
   });
 
   // Regression: CLAUDE_POLICY_ID_TO_ALIAS is a plain object literal indexed
@@ -4368,7 +4369,7 @@ describe('#2229 resolveTierInternal / resolveTierFromConfig — config rows', ()
   for (const proto of ['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty']) {
     test(`REGRESSION: model_overrides="${proto}" (prototype-chain key) -> string "unknown", not an inherited member`, () => {
       writeConfig(tmpDir, { model_overrides: { 'gsd-phase-researcher': proto } });
-      const result = resolveTierInternal(tmpDir, 'gsd-phase-researcher');
+      const result = resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher');
       assert.strictEqual(typeof result, 'string', `expected a string, got ${typeof result}: ${String(result)}`);
       assert.strictEqual(result, 'unknown');
     });
@@ -4376,33 +4377,33 @@ describe('#2229 resolveTierInternal / resolveTierFromConfig — config rows', ()
 
   test('model_profile=inherit -> "inherit"', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'inherit');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'inherit');
   });
 
   test('ADVERSARIAL: models=0 (non-object) does not throw and falls back to "sonnet"', () => {
     writeConfig(tmpDir, { models: 0 });
-    assert.doesNotThrow(() => resolveTierInternal(tmpDir, 'gsd-phase-researcher'));
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.doesNotThrow(() => resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'));
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
   });
 
   for (const hostileModels of ['nope', [], null]) {
     test(`ADVERSARIAL: models=${JSON.stringify(hostileModels)} does not throw and falls back to "sonnet"`, () => {
       writeConfig(tmpDir, { models: hostileModels });
-      assert.doesNotThrow(() => resolveTierInternal(tmpDir, 'gsd-phase-researcher'));
-      assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+      assert.doesNotThrow(() => resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'));
+      assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
     });
   }
 
   test('ADVERSARIAL: empty config object {} does not throw -> "sonnet"', () => {
     writeConfig(tmpDir, {});
-    assert.doesNotThrow(() => resolveTierInternal(tmpDir, 'gsd-phase-researcher'));
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.doesNotThrow(() => resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'));
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
   });
 
   test('ADVERSARIAL: zero-byte config.json does not throw -> "sonnet"', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '', 'utf-8');
-    assert.doesNotThrow(() => resolveTierInternal(tmpDir, 'gsd-phase-researcher'));
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.doesNotThrow(() => resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'));
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
   });
 });
 
@@ -4413,7 +4414,7 @@ describe('#2229 resolveTierInternal — computeProfileTier is blind to model-id 
 
   test('models.research="haiku" wins over model_profile=balanced (a profile-only check would miss this)', () => {
     writeConfig(tmpDir, { model_profile: 'balanced', models: { research: 'haiku' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'haiku');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'haiku');
   });
 });
 
@@ -4430,19 +4431,19 @@ describe('#3282 resolveTierFromConfig mirrors resolveModelInternal step 2.5 (mod
 
   test('model_policy budget:low -> tier "haiku", agreeing with the resolved model', () => {
     writeConfig(tmpDir, { model_policy: { provider: 'anthropic', budget: 'low' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'haiku');
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-phase-researcher'), 'haiku');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'haiku');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'haiku');
   });
 
   test('model_policy budget:high -> tier "opus", agreeing with the resolved model', () => {
     writeConfig(tmpDir, { model_policy: { provider: 'anthropic', budget: 'high' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'opus');
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-phase-researcher'), 'opus');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'opus');
   });
 
   test('model_policy budget:medium -> tier "sonnet"', () => {
     writeConfig(tmpDir, { model_policy: { provider: 'anthropic', budget: 'medium' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
   });
 
   // Measured (2026-08-09): model_profile:"budget" gives gsd-phase-researcher
@@ -4452,7 +4453,7 @@ describe('#3282 resolveTierFromConfig mirrors resolveModelInternal step 2.5 (mod
   // the profile's "haiku". A profile-only reporter would under-report this.
   test('model_policy outranks model_profile: budget profile + policy budget:high -> tier "sonnet"', () => {
     writeConfig(tmpDir, { model_profile: 'budget', model_policy: { provider: 'anthropic', budget: 'high' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'sonnet');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'sonnet');
   });
 
   // Measured (2026-08-09): on a non-Claude runtime, resolveModelInternal
@@ -4462,8 +4463,8 @@ describe('#3282 resolveTierFromConfig mirrors resolveModelInternal step 2.5 (mod
   // "sonnet" here), which would silently reintroduce the under-report.
   test('non-Claude runtime + model_policy resolving a verbatim model id -> tier "unknown"', () => {
     writeConfig(tmpDir, { runtime: 'qwen', model_policy: { provider: 'qwen', budget: 'medium' } });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-phase-researcher'), 'qwen3-coder-plus');
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'unknown');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'qwen3-coder-plus');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'unknown');
   });
 
   // "fable" is a real, reachable tier value (Claude Code's Agent tool accepts
@@ -4471,7 +4472,7 @@ describe('#3282 resolveTierFromConfig mirrors resolveModelInternal step 2.5 (mod
   // NOT the budget tier and must NOT be floored by a budget-tier check.
   test('model_overrides pinning "fable" -> tier "fable", a valid non-floored tier', () => {
     writeConfig(tmpDir, { model_overrides: { 'gsd-phase-researcher': 'fable' } });
-    assert.strictEqual(resolveTierInternal(tmpDir, 'gsd-phase-researcher'), 'fable');
+    assert.strictEqual(resolveTierInternal(stubProjectContext(tmpDir), 'gsd-phase-researcher'), 'fable');
   });
 });
 
@@ -4773,8 +4774,8 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     writeGlobalDefaults({ resolve_model_ids: 'omit' });
     projDir = mkProjNoPlanning();
 
-    const executor = resolveModelInternal(projDir, 'gsd-executor');
-    const planner = resolveModelInternal(projDir, 'gsd-planner');
+    const executor = resolveModelInternal(stubProjectContext(projDir), 'gsd-executor');
+    const planner = resolveModelInternal(stubProjectContext(projDir), 'gsd-planner');
 
     assert.strictEqual(executor, 'sonnet');
     assert.strictEqual(planner, 'opus');
@@ -4788,7 +4789,7 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     projDir = mkProjNoPlanning();
     process.env.GSD_RUNTIME = 'claude';
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'sonnet');
   });
 
   test('GSD_RUNTIME="codex": the env-detected runtime opts into its tier map past the global omit (#4717 decision a)', () => {
@@ -4801,7 +4802,7 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     // counts as an opt-in — the shared "omit" stays a Claude protection, not a
     // codex directive. Supersedes the #2297 acceptance-#4 reading for
     // detected runtimes.
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'gpt-5.6-terra');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'gpt-5.6-terra');
   });
 
   // #2297 correctness-review BLOCKER: resolveActiveRuntime() must canonicalize
@@ -4814,8 +4815,8 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     projDir = mkProjNoPlanning();
     process.env.GSD_RUNTIME = 'claude-code';
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'sonnet');
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-planner'), 'opus');
   });
 
   test('GSD_RUNTIME="Claude" (case variant): executor still resolves to "sonnet" (canonicalization is case-insensitive)', () => {
@@ -4823,7 +4824,7 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     projDir = mkProjNoPlanning();
     process.env.GSD_RUNTIME = 'Claude';
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'sonnet');
   });
 
   test('project config.runtime="codex" (no resolve_model_ids in project) takes precedence over GSD_RUNTIME/marker in the active-runtime chain', () => {
@@ -4840,7 +4841,7 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     projDir = mkProjWithConfig({ runtime: 'codex' });
     writeGlobalDefaults({ resolve_model_ids: 'omit' }); // irrelevant: not merged when .planning/ exists
 
-    const result = resolveModelInternal(projDir, 'gsd-executor');
+    const result = resolveModelInternal(stubProjectContext(projDir), 'gsd-executor');
     assert.notStrictEqual(result, '');
     assert.ok(
       !['sonnet', 'opus', 'haiku'].includes(result),
@@ -4861,8 +4862,8 @@ describe('#2297: global-defaults resolve_model_ids:"omit" is scoped to the activ
     writeGlobalDefaults({ resolve_model_ids: 'omit' });
     projDir = mkProjNoPlanning();
 
-    const executor = resolveModelInternal(projDir, 'gsd-executor');
-    const planner = resolveModelInternal(projDir, 'gsd-planner');
+    const executor = resolveModelInternal(stubProjectContext(projDir), 'gsd-executor');
+    const planner = resolveModelInternal(stubProjectContext(projDir), 'gsd-planner');
 
     assert.strictEqual(executor, 'sonnet');
     assert.strictEqual(planner, 'opus');
@@ -4880,13 +4881,13 @@ describe('#2297: explicit project-level resolve_model_ids:"omit" is honored rega
   test('no runtime set, explicit project omit -> tier alias on the default claude runtime (#3703)', () => {
     projDir = mkProjWithConfig({ resolve_model_ids: 'omit' });
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-planner'), 'opus');
   });
 
   test('runtime:"claude" + explicit project omit -> tier alias, never a full id (#3703)', () => {
     projDir = mkProjWithConfig({ runtime: 'claude', resolve_model_ids: 'omit' });
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-planner'), 'opus');
   });
 });
 
@@ -4931,7 +4932,7 @@ describe('#2297: explicit project-level "omit" is honored at the active-workstre
     process.env.GSD_WORKSTREAM = ws;
 
     // Without the workstream omit the root pin would resolve 'claude-opus-4-7'; omit yields the alias (#3703).
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-planner'), 'opus');
   });
 });
 
@@ -4944,7 +4945,7 @@ describe('#2297: resolve_model_ids:true still materializes full Claude model ids
   test('resolve_model_ids:true + balanced profile -> full materialized claude-opus-4-8 id', () => {
     projDir = mkProjWithConfig({ resolve_model_ids: true, model_profile: 'balanced' });
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-planner'), 'claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-planner'), 'claude-opus-4-8');
   });
 });
 
@@ -5026,7 +5027,7 @@ describe('#2297: install-marker precedence rung (GSD_RUNTIME and config.runtime 
     _setInstallRuntimeMarkerForTests('codex');
 
     // #4717 (decision a): the marker-filled runtime counts as opt-in.
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'gpt-5.6-terra');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'gpt-5.6-terra');
   });
 
   test('marker="claude": ignores the poisoned global omit -> "sonnet"', () => {
@@ -5034,7 +5035,7 @@ describe('#2297: install-marker precedence rung (GSD_RUNTIME and config.runtime 
     projDir = mkProjNoPlanning();
     _setInstallRuntimeMarkerForTests('claude');
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'sonnet');
   });
 
   test('marker="claude-code" (alias): canonicalized to "claude" and still ignores the poisoned global omit -> "sonnet"', () => {
@@ -5042,7 +5043,7 @@ describe('#2297: install-marker precedence rung (GSD_RUNTIME and config.runtime 
     projDir = mkProjNoPlanning();
     _setInstallRuntimeMarkerForTests('claude-code');
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'sonnet');
   });
 
   test('marker unset (null): falls through to the "claude" default and ignores the poisoned global omit -> "sonnet"', () => {
@@ -5050,7 +5051,7 @@ describe('#2297: install-marker precedence rung (GSD_RUNTIME and config.runtime 
     projDir = mkProjNoPlanning();
     _setInstallRuntimeMarkerForTests(null);
 
-    assert.strictEqual(resolveModelInternal(projDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(projDir), 'gsd-executor'), 'sonnet');
   });
 });
   });
@@ -5155,27 +5156,27 @@ describe('issue #2517: backwards compat — no runtime key set', () => {
   test('balanced profile returns Claude alias when runtime absent', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
     // gsd-planner balanced -> opus
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   test('inherit profile still returns "inherit" with no runtime', () => {
     writeConfig(tmpDir, { model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
   });
 
   test('resolve_model_ids:true still maps alias -> full Claude ID with no runtime', () => {
     writeConfig(tmpDir, { model_profile: 'balanced', resolve_model_ids: true });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-8');
   });
 
   test('resolve_model_ids:"omit" with no runtime -> tier alias on the default claude runtime (#3703)', () => {
     writeConfig(tmpDir, { model_profile: 'balanced', resolve_model_ids: 'omit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   test('effort resolves universally but render param is null when runtime absent', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     // Effort always resolves (universal); rendering without a runtime yields no wire param.
     const rendered = renderEffortForRuntime(undefined, eff);
     assert.strictEqual(rendered.param, null);
@@ -5183,8 +5184,8 @@ describe('issue #2517: backwards compat — no runtime key set', () => {
 
   test('adaptive profile still works without runtime (#1713/#1806)', () => {
     writeConfig(tmpDir, { model_profile: 'adaptive' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'haiku');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'haiku');
   });
 });
 
@@ -5198,7 +5199,7 @@ describe('issue #2517: runtime "claude" is a no-op for resolution (finding #4)',
     // `runtime: "claude"` is the implicit default — it must not silently flip
     // resolve_model_ids on. The alias passes through identically to the unset case.
     writeConfig(tmpDir, { runtime: 'claude', model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   test('runtime:"claude" + resolve_model_ids:"omit" returns the tier alias, not a full id (finding #4, #3703)', () => {
@@ -5210,7 +5211,7 @@ describe('issue #2517: runtime "claude" is a no-op for resolution (finding #4)',
       model_profile: 'quality',
       resolve_model_ids: 'omit',
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   test('runtime:"claude" + resolve_model_ids:true maps alias -> full Claude ID', () => {
@@ -5219,13 +5220,13 @@ describe('issue #2517: runtime "claude" is a no-op for resolution (finding #4)',
       model_profile: 'quality',
       resolve_model_ids: true,
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-8');
   });
 
   test('effort is first-class on Claude (emits output_config.effort)', () => {
     writeConfig(tmpDir, { runtime: 'claude', model_profile: 'quality' });
     // Under unification, Claude effort is first-class — rendered via output_config.effort.
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('claude', eff);
     assert.strictEqual(rendered.param, 'output_config.effort');
     // gsd-planner is heavy tier → default effort 'xhigh'
@@ -5242,9 +5243,9 @@ describe('issue #2517: runtime "codex" — Codex tier resolution', () => {
   test('opus tier -> gpt-5.6-sol model; heavy-tier agent -> xhigh effort on codex', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'quality' });
     // gsd-planner quality -> opus -> gpt-5.6-sol (model unchanged)
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5.6-sol');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5.6-sol');
     // gsd-planner is heavy routing tier → effort 'xhigh' → rendered model_reasoning_effort
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'xhigh');
@@ -5252,9 +5253,9 @@ describe('issue #2517: runtime "codex" — Codex tier resolution', () => {
 
   test('sonnet tier -> gpt-5.6-terra model; heavy-tier agent -> xhigh effort on codex', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'gpt-5.6-terra');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'gpt-5.6-terra');
     // gsd-roadmapper is heavy routing tier → effort 'xhigh' (not catalog medium)
-    const eff = resolveEffortInternal(tmpDir, 'gsd-roadmapper');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-roadmapper');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'xhigh');
@@ -5262,9 +5263,9 @@ describe('issue #2517: runtime "codex" — Codex tier resolution', () => {
 
   test('haiku tier -> gpt-5.6-luna model; light-tier agent -> low effort on codex', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'budget' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'gpt-5.6-luna');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'gpt-5.6-luna');
     // gsd-codebase-mapper is light routing tier → effort 'low' (not catalog medium)
-    const eff = resolveEffortInternal(tmpDir, 'gsd-codebase-mapper');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'low');
@@ -5273,17 +5274,17 @@ describe('issue #2517: runtime "codex" — Codex tier resolution', () => {
   test('adaptive profile resolves on Codex (no #1713/#1806 regression)', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'adaptive' });
     // gsd-planner adaptive -> opus -> gpt-5.6-sol
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5.6-sol');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5.6-sol');
     // gsd-codebase-mapper adaptive -> haiku -> gpt-5.6-luna
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'gpt-5.6-luna');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'gpt-5.6-luna');
   });
 
   test('inherit profile still returns "inherit" on Codex; effort still resolves universally', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'inherit' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
     // Unified effort is config-driven (routing_tier_defaults), independent of model_profile.
     // gsd-planner (heavy tier) → 'xhigh'; rendered to codex param.
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'xhigh');
@@ -5295,7 +5296,7 @@ describe('issue #2517: runtime "codex" — Codex tier resolution', () => {
       model_profile: 'quality',
       resolve_model_ids: 'omit',
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5.6-sol');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5.6-sol');
   });
 });
 
@@ -5311,7 +5312,7 @@ describe('issue #2517: precedence chain', () => {
       model_profile: 'quality',
       model_overrides: { 'gsd-planner': 'gpt-5.6-luna' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5.6-luna');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5.6-luna');
   });
 
   test('model_profile_overrides[runtime][tier] beats built-in defaults', () => {
@@ -5323,9 +5324,9 @@ describe('issue #2517: precedence chain', () => {
       },
     });
     // gsd-planner quality -> opus -> overridden to gpt-5-pro
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5-pro');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5-pro');
     // gsd-codebase-mapper quality -> sonnet -> gpt-5.6-terra
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'gpt-5.6-terra');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'gpt-5.6-terra');
   });
 
   test('partial profile_overrides — only opus overridden, sonnet uses default', () => {
@@ -5337,9 +5338,9 @@ describe('issue #2517: precedence chain', () => {
       },
     });
     // gsd-planner balanced -> opus -> overridden to gpt-5-pro
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5-pro');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5-pro');
     // gsd-roadmapper balanced -> sonnet -> spec default
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'gpt-5.6-terra');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'gpt-5.6-terra');
   });
 
   test('per-agent override beats profile override beats default', () => {
@@ -5349,7 +5350,7 @@ describe('issue #2517: precedence chain', () => {
       model_profile_overrides: { codex: { opus: 'gpt-5-pro' } },
       model_overrides: { 'gsd-planner': 'custom-model' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'custom-model');
   });
 });
 
@@ -5368,8 +5369,8 @@ describe('issue #2517: field-merge of overrides with built-in defaults (finding 
       model_profile: 'quality',
       model_profile_overrides: { codex: { opus: 'gpt-5-pro' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5-pro');
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5-pro');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'xhigh');
@@ -5384,8 +5385,8 @@ describe('issue #2517: field-merge of overrides with built-in defaults (finding 
       model_profile: 'quality',
       model_profile_overrides: { codex: { opus: { reasoning_effort: 'low' } } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5.6-sol');
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5.6-sol');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'xhigh');
@@ -5399,9 +5400,9 @@ describe('issue #2517: field-merge of overrides with built-in defaults (finding 
         codex: { opus: { model: 'custom-model', reasoning_effort: 'minimal' } },
       },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'custom-model');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'custom-model');
     // Effort comes from routing_tier_defaults, not the catalog 'minimal' field.
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('codex', eff);
     assert.strictEqual(rendered.param, 'model_reasoning_effort');
     assert.strictEqual(rendered.value, 'xhigh');
@@ -5444,9 +5445,9 @@ describe('issue #2517: unknown runtime render param is null (effort does not lea
       },
     });
     // Model still resolves (overrides are honored).
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'mystery-opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'mystery-opus');
     // Effort resolves universally but the unknown runtime has no wire param.
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('mystery', eff);
     assert.strictEqual(rendered.param, null);
   });
@@ -5457,7 +5458,7 @@ describe('issue #2517: unknown runtime render param is null (effort does not lea
       model_profile: 'quality',
       model_profile_overrides: { codx: { opus: { model: 'gpt-5.6-terra', reasoning_effort: 'xhigh' } } },
     });
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     const rendered = renderEffortForRuntime('codx', eff);
     assert.strictEqual(rendered.param, null);
   });
@@ -5472,7 +5473,7 @@ describe('issue #2517: unknown runtime + safe fallback', () => {
   test('unknown runtime falls back to Claude-alias safe default (no Codex IDs leaked)', () => {
     writeConfig(tmpDir, { runtime: 'mystery-runtime', model_profile: 'quality' });
     // Should NOT emit gpt-5.6-sol — should fall back to Claude alias
-    const resolved = resolveModelInternal(tmpDir, 'gsd-planner');
+    const resolved = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.notStrictEqual(resolved, 'gpt-5.6-sol');
     assert.strictEqual(resolved, 'opus');
   });
@@ -5485,13 +5486,13 @@ describe('issue #2517: unknown runtime + safe fallback', () => {
         'mystery-runtime': { opus: 'mystery-opus' },
       },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'mystery-opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'mystery-opus');
   });
 
   test('runtime:"codex" but missing model_profile_overrides[codex] uses spec defaults', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'quality' });
     // No model_profile_overrides at all — built-in Codex defaults take over
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'gpt-5.6-sol');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'gpt-5.6-sol');
   });
 });
 
@@ -5552,14 +5553,14 @@ describe('issue #2517: loadConfig warns on unknown runtime/tier (findings #10, #
 
   test('unknown runtime triggers a stderr warning', () => {
     writeConfig(tmpDir, { runtime: 'codx', model_profile: 'quality' });
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     const joined = captured.join('');
     assert.match(joined, /unknown value "codx"/);
   });
 
   test('known runtime does NOT trigger a runtime warning', () => {
     writeConfig(tmpDir, { runtime: 'codex', model_profile: 'quality' });
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     const joined = captured.join('');
     assert.doesNotMatch(joined, /unknown value/);
   });
@@ -5569,7 +5570,7 @@ describe('issue #2517: loadConfig warns on unknown runtime/tier (findings #10, #
       runtime: 'codex',
       model_profile_overrides: { codex: { banana: 'whatever' } },
     });
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     const joined = captured.join('');
     assert.match(joined, /unknown tier "banana"/);
   });
@@ -5579,7 +5580,7 @@ describe('issue #2517: loadConfig warns on unknown runtime/tier (findings #10, #
       runtime: 'codex',
       model_profile_overrides: { mystery: { opus: 'whatever' } },
     });
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     const joined = captured.join('');
     assert.match(joined, /model_profile_overrides\.mystery\.\* uses unknown runtime/);
   });
@@ -5793,22 +5794,22 @@ describe('issue #2612: runtime "qwen" — Qwen tier resolution', () => {
 
   test('opus tier -> qwen3-max-2026-01-23', () => {
     writeConfig(tmpDir, { runtime: 'qwen', model_profile: 'quality' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'qwen3-max-2026-01-23');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'qwen3-max-2026-01-23');
   });
 
   test('sonnet tier -> qwen3-coder-plus', () => {
     writeConfig(tmpDir, { runtime: 'qwen', model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'qwen3-coder-plus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'qwen3-coder-plus');
   });
 
   test('haiku tier -> qwen3-coder-next', () => {
     writeConfig(tmpDir, { runtime: 'qwen', model_profile: 'budget' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'qwen3-coder-next');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'qwen3-coder-next');
   });
 
   test('qwen: effort resolves universally but render param is null (no wire param)', () => {
     writeConfig(tmpDir, { runtime: 'qwen', model_profile: 'quality' });
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(renderEffortForRuntime('qwen', eff).param, null);
   });
 });
@@ -5821,22 +5822,22 @@ describe('issue #2612: runtime "opencode" — OpenCode tier resolution', () => {
 
   test('opus tier -> anthropic/claude-opus-4-8', () => {
     writeConfig(tmpDir, { runtime: 'opencode', model_profile: 'quality' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'anthropic/claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'anthropic/claude-opus-4-8');
   });
 
   test('sonnet tier -> anthropic/claude-sonnet-5', () => {
     writeConfig(tmpDir, { runtime: 'opencode', model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'anthropic/claude-sonnet-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'anthropic/claude-sonnet-5');
   });
 
   test('haiku tier -> anthropic/claude-haiku-4-5', () => {
     writeConfig(tmpDir, { runtime: 'opencode', model_profile: 'budget' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
   });
 
   test('opencode: effort resolves universally but render param is null (no wire param)', () => {
     writeConfig(tmpDir, { runtime: 'opencode', model_profile: 'quality' });
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(renderEffortForRuntime('opencode', eff).param, null);
   });
 });
@@ -5851,22 +5852,22 @@ describe('issue #2093: runtime "kilo" — Kilo tier resolution', () => {
 
   test('opus tier -> anthropic/claude-opus-4-8', () => {
     writeConfig(tmpDir, { runtime: 'kilo', model_profile: 'quality' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'anthropic/claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'anthropic/claude-opus-4-8');
   });
 
   test('sonnet tier -> anthropic/claude-sonnet-5', () => {
     writeConfig(tmpDir, { runtime: 'kilo', model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'anthropic/claude-sonnet-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'anthropic/claude-sonnet-5');
   });
 
   test('haiku tier -> anthropic/claude-haiku-4-5', () => {
     writeConfig(tmpDir, { runtime: 'kilo', model_profile: 'budget' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
   });
 
   test('kilo: effort resolves universally but render param is null (no wire param)', () => {
     writeConfig(tmpDir, { runtime: 'kilo', model_profile: 'quality' });
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(renderEffortForRuntime('kilo', eff).param, null);
   });
 });
@@ -5879,22 +5880,22 @@ describe('issue #2612: runtime "copilot" — Copilot tier resolution', () => {
 
   test('opus tier -> claude-opus-4-8', () => {
     writeConfig(tmpDir, { runtime: 'copilot', model_profile: 'quality' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-8');
   });
 
   test('sonnet tier -> claude-sonnet-5', () => {
     writeConfig(tmpDir, { runtime: 'copilot', model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'claude-sonnet-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'claude-sonnet-5');
   });
 
   test('haiku tier -> claude-haiku-4-5', () => {
     writeConfig(tmpDir, { runtime: 'copilot', model_profile: 'budget' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'claude-haiku-4-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'claude-haiku-4-5');
   });
 
   test('copilot: effort resolves universally but render param is null (no wire param)', () => {
     writeConfig(tmpDir, { runtime: 'copilot', model_profile: 'quality' });
-    const eff = resolveEffortInternal(tmpDir, 'gsd-planner');
+    const eff = resolveEffortInternal(stubProjectContext(tmpDir), 'gsd-planner');
     assert.strictEqual(renderEffortForRuntime('copilot', eff).param, null);
   });
 });
@@ -5937,7 +5938,7 @@ describe('issue #2612: Group B runtimes — no built-in map, use unknown-runtime
     try {
       writeConfig(tmpDir, { runtime: 'cursor', model_profile: 'quality' });
       // Should fall back to Claude alias, not emit a provider-specific ID
-      const resolved = resolveModelInternal(tmpDir, 'gsd-planner');
+      const resolved = resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner');
       assert.strictEqual(resolved, 'opus');
     } finally {
       cleanup(tmpDir);
@@ -5961,9 +5962,9 @@ describe('issue #2612: partial override merge for new Group A runtimes', () => {
       },
     });
     // opus is overridden
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'qwen3-max-custom');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'qwen3-max-custom');
     // sonnet not overridden — quality -> sonnet for gsd-codebase-mapper
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'qwen3-coder-plus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'qwen3-coder-plus');
   });
 
   test('opencode.sonnet override wins; opus and haiku still use built-in defaults', () => {
@@ -5975,11 +5976,11 @@ describe('issue #2612: partial override merge for new Group A runtimes', () => {
       },
     });
     // gsd-planner balanced -> opus -> built-in default
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'anthropic/claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'anthropic/claude-opus-4-8');
     // gsd-roadmapper balanced -> sonnet -> overridden
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'anthropic/claude-sonnet-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'anthropic/claude-sonnet-4-7');
     // gsd-codebase-mapper balanced -> haiku -> built-in default (haiku not overridden)
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
   });
 
   test('copilot.haiku override wins; opus and sonnet still use built-in defaults', () => {
@@ -5991,9 +5992,9 @@ describe('issue #2612: partial override merge for new Group A runtimes', () => {
       },
     });
     // gsd-codebase-mapper budget -> haiku -> overridden
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'claude-haiku-4-6');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'claude-haiku-4-6');
     // gsd-planner budget -> sonnet -> built-in default
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-sonnet-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-sonnet-5');
   });
 
   // #2093: kilo just moved into Group A — same partial-merge coverage as opencode.
@@ -6006,11 +6007,11 @@ describe('issue #2612: partial override merge for new Group A runtimes', () => {
       },
     });
     // gsd-planner balanced -> opus -> built-in default
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'anthropic/claude-opus-4-8');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'anthropic/claude-opus-4-8');
     // gsd-roadmapper balanced -> sonnet -> overridden
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-roadmapper'), 'anthropic/claude-sonnet-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-roadmapper'), 'anthropic/claude-sonnet-4-7');
     // gsd-codebase-mapper balanced -> haiku -> built-in default (haiku not overridden)
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'anthropic/claude-haiku-4-5');
   });
 });
   });
@@ -6412,7 +6413,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: 'claude-opus-4-7' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-7');
   });
 
   // Row 2 — same with an explicit runtime key.
@@ -6422,7 +6423,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: 'claude-opus-4-7' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-7');
   });
 
   // Row 3 — mappable override collapses to the alias (form parity with #2041 step 1).
@@ -6431,7 +6432,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { sonnet: 'claude-sonnet-5' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-executor'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-executor'), 'sonnet');
   });
 
   // Row 4 — fable-valued override maps through the fable alias.
@@ -6440,7 +6441,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: 'claude-fable-5' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'fable');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'fable');
   });
 
   // Row 5 — bare-alias / tier-repoint override passes through verbatim.
@@ -6449,7 +6450,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: 'sonnet' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'sonnet');
   });
 
   // Row 6 — non-Claude ID override passes through verbatim (docs: any fully-qualified ID).
@@ -6458,7 +6459,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { haiku: 'openai/gpt-4o-mini' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-codebase-mapper'), 'openai/gpt-4o-mini');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-codebase-mapper'), 'openai/gpt-4o-mini');
   });
 
   // Row 7 — object-form override (settings workflow accepts {model, reasoning_effort}).
@@ -6467,13 +6468,13 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: { model: 'claude-opus-4-7' } } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-7');
   });
 
   // Row 8 — CONTROL (AC1): no override → byte-identical alias resolution.
   test('no model_profile_overrides → alias resolution unchanged', () => {
     write({ model_profile: 'balanced' });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 9 — CONTROL: overrides for another runtime never apply to claude.
@@ -6482,7 +6483,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { codex: { opus: 'gpt-5-pro' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 10 — CONTROL: override for a different tier than the agent's is inert for that agent.
@@ -6491,7 +6492,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { sonnet: 'claude-sonnet-4-6' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 11 — CONTROL: inherit profile is immune to tier overrides.
@@ -6500,7 +6501,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'inherit',
       model_profile_overrides: { claude: { opus: 'claude-opus-4-7' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'inherit');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'inherit');
   });
 
   // Row 12 — CONTROL: explicit project resolve_model_ids:"omit" beats the override (#2297); on claude it yields the alias (#3703).
@@ -6510,7 +6511,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       resolve_model_ids: 'omit',
       model_profile_overrides: { claude: { opus: 'claude-opus-4-7' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 13 — CONTROL: model_overrides still wins over the tier override.
@@ -6520,7 +6521,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_overrides: { 'gsd-planner': 'haiku' },
       model_profile_overrides: { claude: { opus: 'claude-opus-4-7' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'haiku');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'haiku');
   });
 
   // Row 15 — CONTROL: object override without a model key degrades to the alias.
@@ -6529,7 +6530,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: { reasoning_effort: 'high' } } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 16 — CONTROL: non-string/non-object value degrades to the alias.
@@ -6538,7 +6539,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: 42 } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 17 — CONTROL: empty-string value degrades to the alias.
@@ -6547,7 +6548,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       model_profile: 'balanced',
       model_profile_overrides: { claude: { opus: '' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 26 — ADVERSARIAL: prototype-chain keys in the override map must not leak.
@@ -6558,7 +6559,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
     });
     // 'constructor' is not a tier; resolution must ignore it entirely and land
     // on the profile alias, never on Function.prototype's members.
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'opus');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'opus');
   });
 
   // Row 30 — the pin wins over resolve_model_ids:true alias materialization.
@@ -6568,7 +6569,7 @@ describe('#4192 model_profile_overrides.claude.*: tier overrides honor pins on t
       resolve_model_ids: true,
       model_profile_overrides: { claude: { opus: 'claude-opus-4-7' } },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-planner'), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-planner'), 'claude-opus-4-7');
   });
 });
 
@@ -6595,7 +6596,7 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
       model_profile: 'balanced',
       model_overrides: { 'gsd-debugger': 'claude-opus-4-7' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-debugger'), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-debugger'), 'claude-opus-4-7');
   });
 
   // Row 18b — explicit runtime key.
@@ -6605,7 +6606,7 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
       model_profile: 'balanced',
       model_overrides: { 'gsd-debugger': 'claude-opus-4-7' },
     });
-    assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-debugger'), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-debugger'), 'claude-opus-4-7');
   });
 
   // Row 21 — warn-once breadcrumb on an unmappable pin (visibility, not a drop).
@@ -6619,8 +6620,8 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
     try {
-      resolveModelInternal(tmpDir, 'gsd-debugger');
-      resolveModelInternal(tmpDir, 'gsd-debugger'); // dedupe must suppress
+      resolveModelInternal(stubProjectContext(tmpDir), 'gsd-debugger');
+      resolveModelInternal(stubProjectContext(tmpDir), 'gsd-debugger'); // dedupe must suppress
     } finally {
       process.stderr.write = original;
     }
@@ -6643,7 +6644,7 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
     try {
-      assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-debugger'), 'sonnet');
+      assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-debugger'), 'sonnet');
     } finally {
       process.stderr.write = original;
     }
@@ -6657,7 +6658,7 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
       model_profile: 'balanced',
       model_overrides: { 'gsd-debugger': 'claude-opus-4-7' },
     });
-    assert.strictEqual(resolveModelForTier(tmpDir, 'gsd-debugger', 0), 'claude-opus-4-7');
+    assert.strictEqual(resolveModelForTier(stubProjectContext(tmpDir), 'gsd-debugger', 0), 'claude-opus-4-7');
   });
 
   // Row 24 — tier honesty signal unchanged (AC3): a raw pin carries no tier.
@@ -6680,7 +6681,7 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
     });
     // Unknown agent + balanced profile → the hardcoded fallback alias, never
     // an inherited Function.prototype member.
-    assert.strictEqual(resolveModelInternal(tmpDir, 'toString'), 'sonnet');
+    assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'toString'), 'sonnet');
   });
 
   // Row 28 — an oversized pin value survives resolution; any warning stays capped.
@@ -6695,7 +6696,7 @@ describe('#4192 model_overrides: fully-qualified claude IDs resolve as configure
     const original = process.stderr.write.bind(process.stderr);
     process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
     try {
-      assert.strictEqual(resolveModelInternal(tmpDir, 'gsd-debugger'), longPin);
+      assert.strictEqual(resolveModelInternal(stubProjectContext(tmpDir), 'gsd-debugger'), longPin);
     } finally {
       process.stderr.write = original;
     }
@@ -7096,7 +7097,7 @@ describe('#6125 model_policy budget "low" routes every tier to the cheapest mode
           const original = process.stderr.write.bind(process.stderr);
           process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
           let planner;
-          try { planner = resolveModelInternal(dir, 'gsd-planner'); } finally { process.stderr.write = original; }
+          try { planner = resolveModelInternal(stubProjectContext(dir), 'gsd-planner'); } finally { process.stderr.write = original; }
           assert.strictEqual(planner, expected, `${provider}/${runtime}`);
           assert.deepEqual(writes.filter((w) => w.includes('alias')), [], `${provider}/${runtime}: no alias warning`);
         }

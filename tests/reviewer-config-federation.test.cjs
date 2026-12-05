@@ -30,6 +30,7 @@ const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const gen = require('../scripts/gen-capability-registry.cjs');
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 /** Keys that moved to a lane capability, with the lane that must own each. */
 const FEDERATED = {
@@ -460,7 +461,7 @@ describe('reviewer prompt budget — #3691 (CLI lanes cannot receive a cap)', ()
     writeReviewConfig(tmpDir, {
       review: { max_prompt_tokens: 50000, max_prompt_tokens_per_reviewer: { ollama: -1 } },
     });
-    const resolved = configLoader.loadConfigResolved(tmpDir);
+    const resolved = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     const reviewKeys = Object.keys(resolved.config.review || {});
     assert.ok(
       Object.prototype.hasOwnProperty.call(resolved.config.review || {}, 'max_prompt_tokens'),

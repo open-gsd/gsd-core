@@ -34,6 +34,7 @@ const {
   RUNTIME_STATE_KEYS,
 } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('config-schema: isValidConfigKey properties', () => {
   // (a) Never throws on any input
@@ -243,24 +244,24 @@ describe('config-schema: cwd-aware overlay federation (ADR-1244 D2)', () => {
 
   test('overlay key is recognized only when the installing project cwd is supplied', () => {
     // cwd with the overlay → true (kills cwd-guard, loadRegistry call, found-branch, hasOwnProperty)
-    assert.equal(isCapabilityConfigKey(OVERLAY_KEY, withOverlay), true);
-    assert.equal(isValidConfigKey(OVERLAY_KEY, withOverlay), true);
+    assert.equal(isCapabilityConfigKey(OVERLAY_KEY, resolveProjectContext(withOverlay)), true);
+    assert.equal(isValidConfigKey(OVERLAY_KEY, resolveProjectContext(withOverlay)), true);
     // no cwd → first-party only → false (kills the cwd-true→fallback distinction)
     assert.equal(isCapabilityConfigKey(OVERLAY_KEY), false);
     assert.equal(isValidConfigKey(OVERLAY_KEY), false);
     // cwd WITHOUT the overlay → loadRegistry returns base → false (cwd-correct)
-    assert.equal(isCapabilityConfigKey(OVERLAY_KEY, withoutOverlay), false);
-    assert.equal(isValidConfigKey(OVERLAY_KEY, withoutOverlay), false);
+    assert.equal(isCapabilityConfigKey(OVERLAY_KEY, resolveProjectContext(withoutOverlay)), false);
+    assert.equal(isValidConfigKey(OVERLAY_KEY, resolveProjectContext(withoutOverlay)), false);
   });
 
   test('a genuinely unknown key is invalid regardless of cwd', () => {
-    assert.equal(isCapabilityConfigKey('zz.not.a.key', withOverlay), false);
-    assert.equal(isValidConfigKey('zz.not.a.key', withOverlay), false);
+    assert.equal(isCapabilityConfigKey('zz.not.a.key', resolveProjectContext(withOverlay)), false);
+    assert.equal(isValidConfigKey('zz.not.a.key', resolveProjectContext(withOverlay)), false);
   });
 
   test('non-string keyPath returns false even with a cwd (no throw)', () => {
-    assert.equal(isCapabilityConfigKey(null, withOverlay), false);
-    assert.equal(isCapabilityConfigKey(42, withOverlay), false);
+    assert.equal(isCapabilityConfigKey(null, resolveProjectContext(withOverlay)), false);
+    assert.equal(isCapabilityConfigKey(42, resolveProjectContext(withOverlay)), false);
   });
 });
 
@@ -1291,4 +1292,44 @@ describe('config-set: hooks.commit_types end-to-end (#4443)', () => {
     const written = JSON.parse(fs.readFileSync(path.join(dir, '.planning', 'config.json'), 'utf8'));
     assert.equal(written.hooks.community, true);
   });
+});
+
+// #6937 (ADR-4908 section 3): the capability-aware config-key readers take the resolved ProjectContext as an optional argument. The
+// Stryker shard of this module runs only this file, so the guard (its presence, its `!== undefined` skip and the name it reports) is
+// pinned here.
+describe('the config-key readers reject a root that is not a ProjectContext (#6937)', () => {
+  const schema = require('../gsd-core/bin/lib/config-schema.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+  const readers = [
+    ['isCapabilityConfigKey', (root) => schema.isCapabilityConfigKey('workflow.x', root)],
+    ['isValidConfigKey', (root) => schema.isValidConfigKey('workflow.x', root)],
+    ['_capabilityConfigSchema', (root) => schema.getCapabilityConfigSchema(root)],
+  ];
+  const notContexts = [
+    ['a string', '/tmp/not-a-context'],
+    ['null', null],
+    ['an empty object', {}],
+    ['a partial context', { projectRoot: '/x', worktreeRoot: '/x' }],
+  ];
+  for (const [name, run] of readers) {
+    for (const [label, value] of notContexts) {
+      test(`${name} rejects ${label}`, () => {
+        assert.throws(
+          () => run(value),
+          (err) => err instanceof TypeError && err.message.startsWith(`${name}: a ProjectContext is required`),
+        );
+      });
+    }
+    test(`${name} accepts an absent context`, () => {
+      assert.doesNotThrow(() => run(undefined));
+    });
+    test(`${name} accepts the resolved context`, () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6937-schema-'));
+      try {
+        assert.doesNotThrow(() => run(resolveProjectContext(dir)));
+      } finally {
+        cleanup(dir);
+      }
+    });
+  }
 });

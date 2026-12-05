@@ -14,6 +14,7 @@ const { detectChildRepos } = require('../gsd-core/bin/lib/init.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── detectChildRepos ────────────────────────────────────────────────────────
 
@@ -37,7 +38,7 @@ describe('detectChildRepos', () => {
     gitOrThrow(['init'], { cwd: repo1, timeoutMs: GIT_TIMEOUT_MS });
     gitOrThrow(['init'], { cwd: repo2, timeoutMs: GIT_TIMEOUT_MS });
 
-    const repos = detectChildRepos(tmpDir);
+    const repos = detectChildRepos(stubProjectContext(tmpDir));
     assert.strictEqual(repos.length, 2);
     const names = repos.map(r => r.name).sort();
     assert.deepStrictEqual(names, ['repo-a', 'repo-b']);
@@ -50,7 +51,7 @@ describe('detectChildRepos', () => {
     fs.mkdirSync(notRepo);
     gitOrThrow(['init'], { cwd: gitRepo, timeoutMs: GIT_TIMEOUT_MS });
 
-    const repos = detectChildRepos(tmpDir);
+    const repos = detectChildRepos(stubProjectContext(tmpDir));
     assert.strictEqual(repos.length, 1);
     assert.strictEqual(repos[0].name, 'real-repo');
   });
@@ -60,18 +61,18 @@ describe('detectChildRepos', () => {
     fs.mkdirSync(hiddenRepo);
     gitOrThrow(['init'], { cwd: hiddenRepo, timeoutMs: GIT_TIMEOUT_MS });
 
-    const repos = detectChildRepos(tmpDir);
+    const repos = detectChildRepos(stubProjectContext(tmpDir));
     assert.strictEqual(repos.length, 0);
   });
 
   test('skips files', () => {
     fs.writeFileSync(path.join(tmpDir, 'some-file.txt'), 'hello');
-    const repos = detectChildRepos(tmpDir);
+    const repos = detectChildRepos(stubProjectContext(tmpDir));
     assert.strictEqual(repos.length, 0);
   });
 
   test('returns empty array for non-existent directory', () => {
-    const repos = detectChildRepos(path.join(tmpDir, 'does-not-exist'));
+    const repos = detectChildRepos(stubProjectContext(path.join(tmpDir, 'does-not-exist')));
     assert.strictEqual(repos.length, 0);
   });
 });

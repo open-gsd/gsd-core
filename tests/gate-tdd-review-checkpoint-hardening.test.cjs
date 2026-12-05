@@ -20,6 +20,7 @@ const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function git(dir, ...args) {
   return execFileSync(
@@ -52,7 +53,7 @@ function withProject(planFiles, commits, fn) {
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
 
 function review(dir) {
-  const result = evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1'] });
+  const result = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
   assert.equal(result.failure, undefined, 'not a usage failure');
   return result.payload;
 }

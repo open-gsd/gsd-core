@@ -26,6 +26,8 @@ const fc = require('fast-check');
 const roadmapParser = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const {
   stripShippedMilestones,
@@ -147,7 +149,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     writeRoadmap(tmpDir, content);
 
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 21'), 'the real next phase stays in the window');
     assert.ok(result.includes('Phase 22'), 'the last current phase stays in the window');
     assert.ok(!result.includes('Phase 10'), 'an archived milestone\'s unchecked phase must not leak into the current window (#3982)');
@@ -175,7 +177,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     writeRoadmap(tmpDir, content);
 
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 21'), 'the active milestone\'s own collapsed phases must survive (#3982)');
     assert.ok(result.includes('Phase 22'), 'the active milestone\'s own collapsed phases must survive (#3982)');
   });
@@ -194,7 +196,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     writeRoadmap(tmpDir, content);
 
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('v2.0'), 'current milestone section included');
     assert.ok(!result.includes('Old'), 'shipped milestone section excluded');
   });
@@ -209,7 +211,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     writeRoadmap(tmpDir, content);
 
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('v2.0'), 'inferred v2.0 milestone section included');
   });
 
@@ -239,7 +241,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     writeRoadmap(tmpDir, content);
 
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('v3.0'), 'v3.0 heading included');
     assert.ok(result.includes('Unicode'), 'unicode phase name included');
   });
@@ -249,7 +251,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     const content = '## v1.0: CRLF\r\n### Phase 1: Setup\r\n**Goal:** crlf goal\r\n';
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('v1.0'), 'section found despite CRLF');
   });
 
@@ -267,7 +269,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     // The section should include Phase 1 content; the fenced heading should not terminate section early
     assert.ok(result.includes('real goal'), 'phase 1 content included');
     assert.ok(result.includes('Also Real'), 'phase 2 content also included');
@@ -309,7 +311,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     // The Phase detail headings must be inside the extracted section.
     assert.ok(result.includes('Phase 1: Alpha'), 'Phase 1 detail must be in scope (got dropped — #2947)');
     assert.ok(result.includes('Phase 2: Beta'), 'Phase 2 detail must be in scope (got dropped — #2947)');
@@ -342,7 +344,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 1: Alpha'), 'control: Phase 1 in scope');
     assert.ok(result.includes('Phase 2: Beta'), 'control: Phase 2 in scope');
   });
@@ -364,7 +366,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(typeof result === 'string', 'fallback returns a string section without throwing');
     assert.ok(result.includes('v9.0'), 'fallback still includes the milestone content');
   });
@@ -388,7 +390,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 2: New'), 'open milestone phase selected');
     assert.ok(!result.includes('Phase 1: Old'), 'closed milestone phase excluded');
   });
@@ -467,7 +469,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 1: Alpha'), 'do-not-strip branch preserves preamble phase details');
     assert.ok(result.includes('Phase 2: Beta'), 'do-not-strip branch preserves every preamble phase detail');
     assert.ok(!result.includes('## Phase Details'), 'the Phase Details heading strip is unconditional and must still run');
@@ -493,7 +495,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 1: Alpha'), 'selected milestone phases retained');
     assert.ok(!result.includes('PreambleGhost'), 'preamble phase-detail heading stripped on the strip branch');
     assert.ok(!result.includes('should be stripped'), 'the stripped heading takes its body with it');
@@ -523,7 +525,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('DepthOne'), 'h1 is below the #{2,4} floor and survives');
     assert.ok(!result.includes('DepthTwo'), 'h2 is at the floor and is stripped');
     assert.ok(!result.includes('DepthFour'), 'h4 is at the ceiling and is stripped');
@@ -550,7 +552,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(!result.includes('TaggedGhost'), '`### Phase 8 (deferred):` still matches the strip (#1729)');
     assert.ok(result.includes('Phase 1: Alpha'), 'selected milestone phases retained');
   });
@@ -580,7 +582,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(!result.includes('DecimalGhost'), 'a decimal subphase (`04.1`) still matches PHASE_NUMBER_TOKEN_SOURCE and is stripped');
     assert.ok(result.includes('Phase 1: Alpha'), 'selected milestone phases retained');
   });
@@ -618,7 +620,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(!result.includes('PreambleGhost'), 'plain-digit preamble phase block is stripped on the <details>-fallback branch');
     assert.ok(!result.includes('PreambleDecimalGhost'), 'decimal-subphase preamble phase block is stripped on the <details>-fallback branch');
     assert.ok(result.includes('Phase 1: Alpha'), 'the archived phase inside the located <details> block is retained');
@@ -653,7 +655,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 1: Alpha'), 'preamble phase details survive when the selected section has none of its own');
   });
 
@@ -688,7 +690,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
     ].join('\n').replace(/\n/g, '\r\n');
     writeRoadmap(tmpDir, content);
     const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-    const result = extractCurrentMilestone(roadmap, tmpDir);
+    const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
     assert.ok(result.includes('Phase 1: Alpha'), 'CRLF preamble phases preserved');
     assert.ok(result.includes('\r\n'), 'CRLF line endings preserved in the extracted section');
     assert.ok(!/^#{1,4}[ \t]*Phase Details\b/m.test(result), 'the unconditional Phase Details strip also runs under CRLF');
@@ -734,7 +736,7 @@ describe('roadmap-parser: extractCurrentMilestone', () => {
 
           writeRoadmap(tmpDir, doc);
           const roadmap = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8');
-          const result = extractCurrentMilestone(roadmap, tmpDir);
+          const result = extractCurrentMilestone(roadmap, resolveProjectContext(tmpDir));
 
           // Invariant 1 (ALWAYS): no Phase Details heading survives, on either branch.
           if (/^#{1,4}[ \t]*Phase Details\b/m.test(result)) return false;
@@ -782,20 +784,20 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   const ACTIVE = '## v2.0 Active\n\nnew\n';
 
   test('restore of an edit that drops a placeholder reports failure (null), not a silent no-op', () => {
-    const { visible, restore } = maskArchivedDetails(`${ARCHIVE}\n\n${ACTIVE}`, tmpDir);
+    const { visible, restore } = maskArchivedDetails(`${ARCHIVE}\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'archive hidden');
     assert.strictEqual(restore(ACTIVE), null);
   });
 
   test('restore of an untouched visible text round-trips byte-for-byte', () => {
     const content = `${ARCHIVE}\n\n${ACTIVE}`;
-    const { visible, restore } = maskArchivedDetails(content, tmpDir);
+    const { visible, restore } = maskArchivedDetails(content, resolveProjectContext(tmpDir));
     assert.strictEqual(restore(visible), content);
   });
 
   test('CRLF: a plain shipped section ends before the newline so the next heading stays at line start', () => {
     const content = `${ACTIVE}\r\n## v1.0 ✅ SHIPPED\r\n\r\nold\r\n\r\n## Progress\r\n\r\nrow\r\n`.replace(/(?<!\r)\n/g, '\r\n');
-    const { visible } = maskArchivedDetails(content, tmpDir);
+    const { visible } = maskArchivedDetails(content, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'shipped section hidden');
     assert.match(visible, /\r\n## Progress\r\n/);
   });
@@ -807,7 +809,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
     'non-closed <summary>': '<details>\n<summary>Deferred scope</summary>\n',
   })) {
     test(`${name} inside the active range is masked`, () => {
-      const { visible, restore } = maskArchivedDetails(`${ACTIVE}\n${head}old\n</details>\n`, tmpDir);
+      const { visible, restore } = maskArchivedDetails(`${ACTIVE}\n${head}old\n</details>\n`, resolveProjectContext(tmpDir));
       assert.ok(!visible.includes('old'), 'block hidden');
       assert.ok(visible.includes('new'), 'active text visible');
       assert.strictEqual(restore(visible), `${ACTIVE}\n${head}old\n</details>\n`);
@@ -815,7 +817,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   }
 
   test('a <details> wrapping the active heading stays visible', () => {
-    const { visible } = maskArchivedDetails(`<details open>\n<summary>v2.0 Active</summary>\n\n${ACTIVE}\n</details>\n`, tmpDir);
+    const { visible } = maskArchivedDetails(`<details open>\n<summary>v2.0 Active</summary>\n\n${ACTIVE}\n</details>\n`, resolveProjectContext(tmpDir));
     assert.ok(visible.includes('new'));
   });
 
@@ -825,13 +827,13 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   for (const [heading, kept] of [['# Progress', true], ['## Progress', true], ['### Progress', false]]) {
     test(`a collapsed block of the active range holding "${heading}" is ${kept ? 'kept visible' : 'masked'}`, () => {
       const block = `<details>\n<summary>Tracking</summary>\n\n${heading}\n\n| Phase | Plans Complete | Status | Completed |\n| --- | --- | --- | --- |\n| 1. Row | 0/1 | Planned | - |\n</details>\n`;
-      const { visible } = maskArchivedDetails(`${ACTIVE}\n${block}`, tmpDir);
+      const { visible } = maskArchivedDetails(`${ACTIVE}\n${block}`, resolveProjectContext(tmpDir));
       assert.strictEqual(visible.includes('1. Row'), kept);
     });
   }
 
   test('an unclosed fence is bounded at the next heading, so a later archive is still masked', () => {
-    const { visible } = maskArchivedDetails(`# Roadmap\n\n\`\`\`\nstray\n\n## Notes\n\n${ARCHIVE}\n\n${ACTIVE}`, tmpDir);
+    const { visible } = maskArchivedDetails(`# Roadmap\n\n\`\`\`\nstray\n\n## Notes\n\n${ARCHIVE}\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'archive after the unclosed fence hidden');
     assert.ok(visible.includes('new'));
   });
@@ -839,7 +841,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   // Many lines, each a long never-closed opener, must still yield the archive hidden and the active text visible.
   test('many long never-closed openers do not hide or unmask anything', () => {
     const hostile = `<details ${'a'.repeat(190)}\n`.repeat(4000);
-    const { visible, restore } = maskArchivedDetails(`${hostile}${ARCHIVE}\n\n${ACTIVE}`, tmpDir);
+    const { visible, restore } = maskArchivedDetails(`${hostile}${ARCHIVE}\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'archive hidden');
     assert.ok(visible.includes('new'), 'active visible');
     assert.strictEqual(restore(visible), `${hostile}${ARCHIVE}\n\n${ACTIVE}`);
@@ -849,7 +851,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   // makes restore quadratic, so count the characters those scans are asked to cover.
   test('restore scans the text a bounded number of times however many blocks it hides', (t) => {
     const many = Array.from({ length: 3000 }, (_, i) => `<details>\n<summary>v0.${i} ✅ SHIPPED</summary>\nold ${i}\n</details>\n`).join('\n');
-    const { visible, restore } = maskArchivedDetails(`${many}\n${ACTIVE}`, tmpDir);
+    const { visible, restore } = maskArchivedDetails(`${many}\n${ACTIVE}`, resolveProjectContext(tmpDir));
     let scanned = 0;
     const real = { indexOf: String.prototype.indexOf, lastIndexOf: String.prototype.lastIndexOf };
     t.after(() => Object.assign(String.prototype, real));
@@ -868,43 +870,43 @@ describe('roadmap-parser: maskArchivedDetails', () => {
     ['a collapsed block in the active range with no stray', `${ACTIVE}<details>\n<summary>Plans</summary>\nx\n</details>\n`, false],
   ]) {
     test(`ambiguous: ${name} -> ${expected}`, () => {
-      assert.strictEqual(maskArchivedDetails(content, tmpDir).ambiguous, expected);
+      assert.strictEqual(maskArchivedDetails(content, resolveProjectContext(tmpDir)).ambiguous, expected);
     });
   }
 
   test('a closed-summary archive after the active section is not counted as hidden-in-active; a plain collapsed block is', () => {
     const collapsed = '<details>\n<summary>Plans</summary>\n- [ ] 01-01-PLAN.md\n</details>\n';
-    assert.strictEqual(maskArchivedDetails(`${ACTIVE}\n${ARCHIVE}\n`, tmpDir).hiddenInActive, '');
-    assert.strictEqual(maskArchivedDetails(`${ACTIVE}${collapsed}`, tmpDir).hiddenInActive, collapsed.trimEnd());
+    assert.strictEqual(maskArchivedDetails(`${ACTIVE}\n${ARCHIVE}\n`, resolveProjectContext(tmpDir)).hiddenInActive, '');
+    assert.strictEqual(maskArchivedDetails(`${ACTIVE}${collapsed}`, resolveProjectContext(tmpDir)).hiddenInActive, collapsed.trimEnd());
   });
 
   test('a closed heading with the active milestone\'s version stays visible; another version is hidden', () => {
-    const { visible } = maskArchivedDetails(`## v2.0 Active\n\nnew\n\n## v2.0 Part 2 ✅\n\nmore\n\n## v1.9 Old ✅ SHIPPED\n\nold\n`, tmpDir);
+    const { visible } = maskArchivedDetails(`## v2.0 Active\n\nnew\n\n## v2.0 Part 2 ✅\n\nmore\n\n## v1.9 Old ✅ SHIPPED\n\nold\n`, resolveProjectContext(tmpDir));
     assert.ok(visible.includes('more'), 'same version is part of the active milestone');
     assert.ok(!visible.includes('old'), 'other version is archive');
   });
 
   test('a multi-line comment at the very start of the file does not leak its <details> as an opener', () => {
     const content = `<!--\n<details>\nnote\n-->\n${ACTIVE}<details>\n<summary>Plans</summary>\nx\n</details>\n`;
-    assert.strictEqual(maskArchivedDetails(content, tmpDir).ambiguous, false);
+    assert.strictEqual(maskArchivedDetails(content, resolveProjectContext(tmpDir)).ambiguous, false);
   });
 
   test('a shipped heading that mentions the active version stays masked', () => {
-    const { visible } = maskArchivedDetails(`## v1.0 MVP ✅ SHIPPED (continued in v2.0)\n\nold\n\n## v2.0 Active\n\nnew\n`, tmpDir);
+    const { visible } = maskArchivedDetails(`## v1.0 MVP ✅ SHIPPED (continued in v2.0)\n\nold\n\n## v2.0 Active\n\nnew\n`, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'shipped section hidden');
     assert.ok(visible.includes('new'));
   });
 
   test('a premature line-start </details> inside an archive is ambiguous, not silently unmasked', () => {
     const content = `<details>\n<summary>v1.0 ✅ SHIPPED</summary>\n- <details><summary>notes</summary>\n </details>\n- [ ] 01-01-PLAN.md\n</details>\n\n${ACTIVE}`;
-    assert.strictEqual(maskArchivedDetails(content, tmpDir).ambiguous, true);
+    assert.strictEqual(maskArchivedDetails(content, resolveProjectContext(tmpDir)).ambiguous, true);
   });
 
   test('activeRange is reported in visible-text coordinates', () => {
-    const { visible, activeRange } = maskArchivedDetails(`${ARCHIVE}\n\n${ACTIVE}\n${ARCHIVE}\n`, tmpDir);
+    const { visible, activeRange } = maskArchivedDetails(`${ARCHIVE}\n\n${ACTIVE}\n${ARCHIVE}\n`, resolveProjectContext(tmpDir));
     assert.ok(visible.slice(activeRange.start).startsWith('## v2.0 Active'));
     assert.ok(visible.slice(activeRange.start, activeRange.end).includes('new'));
-    assert.strictEqual(maskArchivedDetails('# no milestone\n', tmpDir).activeRange, null);
+    assert.strictEqual(maskArchivedDetails('# no milestone\n', resolveProjectContext(tmpDir)).activeRange, null);
   });
 
   for (const [name, stray] of Object.entries({
@@ -913,7 +915,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
     'a multi-line opening tag': '<details\n  class="x">\nstray\n',
   })) {
     test(`${name} before an archive does not unmask it`, () => {
-      const { visible, restore } = maskArchivedDetails(`${stray}\n${ARCHIVE}\n\n${ACTIVE}`, tmpDir);
+      const { visible, restore } = maskArchivedDetails(`${stray}\n${ARCHIVE}\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
       assert.ok(!visible.includes('old'), 'archive hidden');
       assert.ok(visible.includes('new'), 'active visible');
       assert.strictEqual(restore(visible), `${stray}\n${ARCHIVE}\n\n${ACTIVE}`);
@@ -925,7 +927,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   // over the archive.
   test('a multi-backtick code span holding <!-- does not open a comment over a later archive', () => {
     const content = `Write \`\`a <!-- b \` c\`\` here\n\n${ARCHIVE}\n\nnote -->\n\n${ACTIVE}`;
-    const { visible, restore } = maskArchivedDetails(content, tmpDir);
+    const { visible, restore } = maskArchivedDetails(content, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'archive hidden');
     assert.ok(visible.includes('new'), 'active visible');
     assert.strictEqual(restore(visible), content);
@@ -933,21 +935,21 @@ describe('roadmap-parser: maskArchivedDetails', () => {
 
   test('an archive nested in a <details open> wrapper around the active heading is masked on its own', () => {
     const content = `<details open>\n<summary>v2.0 Active</summary>\n\n${ARCHIVE}\n\n${ACTIVE}</details>\n`;
-    const { visible } = maskArchivedDetails(content, tmpDir);
+    const { visible } = maskArchivedDetails(content, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'nested archive hidden');
     assert.ok(visible.includes('new'), 'active visible');
   });
 
   test('hiddenInActive returns only blocks hidden inside the active range', () => {
     const inActive = '<details>\n<summary>Plans</summary>\n- [ ] 01-01-PLAN.md\n</details>';
-    const { hiddenInActive } = maskArchivedDetails(`${ARCHIVE}\n\n${ACTIVE}\n${inActive}\n`, tmpDir);
+    const { hiddenInActive } = maskArchivedDetails(`${ARCHIVE}\n\n${ACTIVE}\n${inActive}\n`, resolveProjectContext(tmpDir));
     assert.strictEqual(hiddenInActive, inActive);
   });
 
   test('markers are unguessable per call and a duplicated marker makes restore refuse', () => {
     const content = `${ARCHIVE}\n\n${ACTIVE}`;
-    const a = maskArchivedDetails(content, tmpDir);
-    const b = maskArchivedDetails(content, tmpDir);
+    const a = maskArchivedDetails(content, resolveProjectContext(tmpDir));
+    const b = maskArchivedDetails(content, resolveProjectContext(tmpDir));
     assert.notStrictEqual(a.visible, b.visible);
     const marker = a.visible.match(/<!-- gsd-archived-details-[^ ]+ -->/)[0];
     assert.doesNotMatch(marker, /details-0-0 /);
@@ -963,7 +965,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   })) {
     test(`${name} archive is masked and round-trips`, () => {
       const content = `${archive}\n\n${ACTIVE}`;
-      const { visible, restore, ambiguous } = maskArchivedDetails(content, tmpDir);
+      const { visible, restore, ambiguous } = maskArchivedDetails(content, resolveProjectContext(tmpDir));
       assert.ok(!visible.includes('old'), 'archive hidden');
       assert.ok(visible.includes('new'), 'active visible');
       assert.strictEqual(ambiguous, false);
@@ -972,50 +974,50 @@ describe('roadmap-parser: maskArchivedDetails', () => {
   }
 
   test('a prose line that merely starts with a mention of a closer does not pair with an opener', () => {
-    const { visible, ambiguous } = maskArchivedDetails(`${ARCHIVE}\n\ntext </details> text\n\n${ACTIVE}`, tmpDir);
+    const { visible, ambiguous } = maskArchivedDetails(`${ARCHIVE}\n\ntext </details> text\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
     assert.ok(!visible.includes('old'), 'archive hidden');
     assert.strictEqual(ambiguous, false);
   });
 
   test('opener attribute run: 200 characters counts as a tag, 201 does not', () => {
     const at = (n) => `<details ${'a'.repeat(n - 9)}>\n<summary>v1.0 ✅ SHIPPED</summary>\nold\n</details>\n\n${ACTIVE}`;
-    assert.ok(!maskArchivedDetails(at(207), tmpDir).visible.includes('old'), '199 attribute chars');
-    assert.ok(!maskArchivedDetails(at(208), tmpDir).visible.includes('old'), '200 attribute chars');
-    assert.ok(maskArchivedDetails(at(209), tmpDir).visible.includes('old'), '201 attribute chars');
+    assert.ok(!maskArchivedDetails(at(207), resolveProjectContext(tmpDir)).visible.includes('old'), '199 attribute chars');
+    assert.ok(!maskArchivedDetails(at(208), resolveProjectContext(tmpDir)).visible.includes('old'), '200 attribute chars');
+    assert.ok(maskArchivedDetails(at(209), resolveProjectContext(tmpDir)).visible.includes('old'), '201 attribute chars');
   });
 
   test('indent: 0-3 spaces is a block-level tag, 4 is code', () => {
-    for (const n of [0, 1, 2, 3]) assert.ok(!maskArchivedDetails(`${' '.repeat(n)}${ARCHIVE}\n\n${ACTIVE}`, tmpDir).visible.includes('old'), `${n} spaces`);
-    assert.ok(maskArchivedDetails(`    ${ARCHIVE}\n\n${ACTIVE}`, tmpDir).visible.includes('old'));
+    for (const n of [0, 1, 2, 3]) assert.ok(!maskArchivedDetails(`${' '.repeat(n)}${ARCHIVE}\n\n${ACTIVE}`, resolveProjectContext(tmpDir)).visible.includes('old'), `${n} spaces`);
+    assert.ok(maskArchivedDetails(`    ${ARCHIVE}\n\n${ACTIVE}`, resolveProjectContext(tmpDir)).visible.includes('old'));
   });
 
   // A closed milestone heading is an archive at any heading level 2-6 (boundary: 3 -> 4 -> 6); a level-1 heading would enclose the active milestone's own `##` heading.
   for (const level of [2, 3, 4, 5, 6]) {
     test(`plain shipped section at heading level ${level} is hidden`, () => {
       const hashes = '#'.repeat(level);
-      const { visible } = maskArchivedDetails(`${hashes} v1.0 ✅ SHIPPED\n\nold\n\n${ACTIVE}`, tmpDir);
+      const { visible } = maskArchivedDetails(`${hashes} v1.0 ✅ SHIPPED\n\nold\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
       assert.ok(!visible.includes('old'));
       assert.ok(visible.includes('new'));
     });
   }
 
   test('a deep closed heading nested in the active milestone is not hidden, and a deeper one does not end a shallower shipped section', () => {
-    const active = maskArchivedDetails(`${ACTIVE}\n#### v2.0 sub ✅\n\nmore\n`, tmpDir).visible;
+    const active = maskArchivedDetails(`${ACTIVE}\n#### v2.0 sub ✅\n\nmore\n`, resolveProjectContext(tmpDir)).visible;
     assert.ok(active.includes('more'));
-    const shipped = maskArchivedDetails(`## v1.0 ✅ SHIPPED\n\n#### detail\n\nold\n\n${ACTIVE}`, tmpDir).visible;
+    const shipped = maskArchivedDetails(`## v1.0 ✅ SHIPPED\n\n#### detail\n\nold\n\n${ACTIVE}`, resolveProjectContext(tmpDir)).visible;
     assert.ok(!shipped.includes('old'));
   });
 
   test('a collapsed block in the active range that holds the ## Progress table stays visible', () => {
     const table = '## Progress\n\n| Phase | Plans Complete | Status | Completed |\n|---|---|---|---|\n| 1. A | 0/1 | Planned | |\n';
-    const { visible, hiddenInActive } = maskArchivedDetails(`${ACTIVE}\n<details>\n<summary>Progress</summary>\n\n${table}</details>\n`, tmpDir);
+    const { visible, hiddenInActive } = maskArchivedDetails(`${ACTIVE}\n<details>\n<summary>Progress</summary>\n\n${table}</details>\n`, resolveProjectContext(tmpDir));
     assert.ok(visible.includes('| 1. A | 0/1 | Planned | |'));
     assert.strictEqual(hiddenInActive, '');
   });
 
   test('a stale STATE milestone pointing at a collapsed v1.0 keeps that block editable (it wraps the resolved heading)', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v1.0\n---\n# State\n');
-    const { visible } = maskArchivedDetails(`<details>\n<summary>v1.0 ✅ SHIPPED</summary>\n\n## v1.0 Old\n\nold\n</details>\n\n${ACTIVE}`, tmpDir);
+    const { visible } = maskArchivedDetails(`<details>\n<summary>v1.0 ✅ SHIPPED</summary>\n\n## v1.0 Old\n\nold\n</details>\n\n${ACTIVE}`, resolveProjectContext(tmpDir));
     assert.ok(visible.includes('old'));
   });
 
@@ -1046,7 +1048,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
     fc.assert(
       fc.property(fc.array(hostile, { maxLength: 6 }), archive, eol, (prefix, arc, nl) => {
         const content = `${prefix.join('')}\n${arc}\n${ACTIVE}`.replace(/\r?\n/g, nl);
-        const { visible, restore } = maskArchivedDetails(content, tmpDir);
+        const { visible, restore } = maskArchivedDetails(content, resolveProjectContext(tmpDir));
         return restore(visible) === content && !visible.includes('old') && visible.includes('new');
       }),
       { seed: 20260810, numRuns: 400 },
@@ -1065,7 +1067,7 @@ describe('roadmap-parser: maskArchivedDetails', () => {
       fc.property(stray, extra, arc, fc.boolean(), (lead, mid, a, archiveFirst) => {
         const active = `${lead}${ACTIVE}${mid}`;
         const content = archiveFirst ? `${a}\n${active}` : `${active}\n${a}`;
-        const m = maskArchivedDetails(content, tmpDir);
+        const m = maskArchivedDetails(content, resolveProjectContext(tmpDir));
         const wrapperStray = lead !== '' && mid === collapsed;
         return m.restore(m.visible) === content
           && !m.visible.includes('old')
@@ -1089,15 +1091,15 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
   afterEach(() => { cleanup(tmpDir); });
 
   test('returns null when ROADMAP.md missing', () => {
-    const result = getRoadmapPhaseInternal(tmpDir, '1');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.strictEqual(result, null);
   });
 
   test('returns null when phaseNum is falsy', () => {
     writeRoadmap(tmpDir, '### Phase 1: Foo\n**Goal:** bar\n');
-    assert.strictEqual(getRoadmapPhaseInternal(tmpDir, null), null);
-    assert.strictEqual(getRoadmapPhaseInternal(tmpDir, ''), null);
-    assert.strictEqual(getRoadmapPhaseInternal(tmpDir, 0), null);
+    assert.strictEqual(getRoadmapPhaseInternal(stubProjectContext(tmpDir), null), null);
+    assert.strictEqual(getRoadmapPhaseInternal(stubProjectContext(tmpDir), ''), null);
+    assert.strictEqual(getRoadmapPhaseInternal(stubProjectContext(tmpDir), 0), null);
   });
 
   test('finds a phase by number', () => {
@@ -1110,7 +1112,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
       '**Goal:** Build the API',
     ].join('\n'));
 
-    const result = getRoadmapPhaseInternal(tmpDir, '1');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1');
     assert.ok(result !== null, 'result should not be null');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.phase_name, 'Foundation');
@@ -1124,7 +1126,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
       '**Goal:** Recover from roadmapper heading drift',
     ].join('\n'));
 
-    const result = getRoadmapPhaseInternal(tmpDir, '117');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '117');
     assert.ok(result !== null, 'bare number lookup should tolerate a prefixed heading');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.phase_number, '117');
@@ -1139,7 +1141,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
       '**Goal:** Exact prefixed lookup works on init resolver',
     ].join('\n'));
 
-    const result = getRoadmapPhaseInternal(tmpDir, 'MANIFOLD-117');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), 'MANIFOLD-117');
     assert.ok(result !== null, 'prefixed lookup should resolve the matching prefixed heading');
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.phase_number, 'MANIFOLD-117');
@@ -1157,7 +1159,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
       '**Goal:** Canonical bare',
     ].join('\n'));
 
-    const result = getRoadmapPhaseInternal(tmpDir, '117');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '117');
     assert.ok(result !== null, 'bare lookup should resolve');
     assert.strictEqual(result.phase_name, 'Bare Heading');
     assert.strictEqual(result.goal, 'Canonical bare');
@@ -1165,7 +1167,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
 
   test('returns null for missing phase number', () => {
     writeRoadmap(tmpDir, '### Phase 1: Foo\n**Goal:** bar\n');
-    const result = getRoadmapPhaseInternal(tmpDir, '99');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '99');
     assert.strictEqual(result, null);
   });
 
@@ -1180,7 +1182,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
       '**Goal:** beta phase',
     ].join('\n'));
 
-    const result = getRoadmapPhaseInternal(tmpDir, '2-01');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '2-01');
     assert.ok(result !== null);
     assert.strictEqual(result.found, true);
     assert.strictEqual(result.phase_name, 'Alpha');
@@ -1194,7 +1196,7 @@ describe('roadmap-parser: getRoadmapPhaseInternal', () => {
       '**Goal:** interstitial step',
     ].join('\n'));
 
-    const result = getRoadmapPhaseInternal(tmpDir, '1.5');
+    const result = getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1.5');
     assert.ok(result !== null);
     assert.strictEqual(result.phase_name, 'Intermediate');
   });
@@ -1209,14 +1211,14 @@ describe('roadmap-parser: getMilestoneInfo', () => {
   afterEach(() => { cleanup(tmpDir); });
 
   test('returns UNREADABLE scope (value null) when ROADMAP.md missing (#3216: the v1.0/"milestone" default was deleted per ADR-3180 §7.2 rule 4)', () => {
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.deepStrictEqual(info, { value: null, scope: SCOPE.UNREADABLE });
   });
 
   test('reads version from STATE.md and heading name', () => {
     writeState(tmpDir, { milestone: 'v2.0' });
     writeRoadmap(tmpDir, '## v2.0: The Big Launch\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v2.0');
     assert.match(info.value.name, /Big Launch/);
@@ -1224,7 +1226,7 @@ describe('roadmap-parser: getMilestoneInfo', () => {
 
   test('falls back to 🚧 WIP marker when STATE.md has no milestone', () => {
     writeRoadmap(tmpDir, '## 🚧 **v1.5 Work In Progress**\n### Phase 1: Do stuff\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v1.5');
     assert.match(info.value.name, /Work In Progress/i);
@@ -1235,7 +1237,7 @@ describe('roadmap-parser: getMilestoneInfo', () => {
       '## v3.0: Future Milestone',
       '### Phase 1: Not started',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v3.0');
     assert.match(info.value.name, /Future Milestone/);
@@ -1246,7 +1248,7 @@ describe('roadmap-parser: getMilestoneInfo', () => {
       '## ✅ v1.0: Shipped Already',
       '## v2.0: Next Up',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     // Should not use the ✅-prefixed version as the current milestone
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v2.0');
@@ -1278,7 +1280,7 @@ describe('roadmap-parser: getMilestoneInfo #2135 — milestone_name clobber', ()
       '',
       '### Phase 36: Something',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v1.8');
     assert.strictEqual(info.value.name, 'user session cleanup');
@@ -1293,7 +1295,7 @@ describe('roadmap-parser: getMilestoneInfo #2135 — milestone_name clobber', ()
       '',
       '### Phase 1: Hypothesis',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v1.9');
     assert.strictEqual(info.value.name, 'Falsifiability');
@@ -1302,7 +1304,7 @@ describe('roadmap-parser: getMilestoneInfo #2135 — milestone_name clobber', ()
   test('case C: canonical ## vX.Y: Name (no regression)', () => {
     writeState(tmpDir, { gsd_state_version: '1.0', milestone: 'v2.0' });
     writeRoadmap(tmpDir, '## v2.0: The Big Launch\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v2.0');
     assert.strictEqual(info.value.name, 'The Big Launch');
@@ -1311,7 +1313,7 @@ describe('roadmap-parser: getMilestoneInfo #2135 — milestone_name clobber', ()
   test('case D: canonical ## vX.Y — Name (em-dash delimiter stripped)', () => {
     writeState(tmpDir, { gsd_state_version: '1.0', milestone: 'v2.5' });
     writeRoadmap(tmpDir, '## v2.5 — Galaxy Release\n### Phase 1: Start\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v2.5');
     assert.strictEqual(info.value.name, 'Galaxy Release');
@@ -1320,7 +1322,7 @@ describe('roadmap-parser: getMilestoneInfo #2135 — milestone_name clobber', ()
   test('case E: 🚧 bullet only, no ## heading (no regression)', () => {
     writeState(tmpDir, { gsd_state_version: '1.0', milestone: 'v1.5' });
     writeRoadmap(tmpDir, 'Some intro text.\n\n- 🚧 **v1.5 Quick Fix** — minor\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.version, 'v1.5');
     assert.strictEqual(info.value.name, 'Quick Fix');
@@ -1335,7 +1337,7 @@ describe('roadmap-parser: getMilestoneInfo #2135 — milestone_name clobber', ()
       '',
       '## v3.0: Real Name',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.name, 'Real Name');
   });
@@ -1355,7 +1357,7 @@ describe('roadmap-parser: #6149 — a mention heading is not the milestone headi
   test('a "Carried forward to v0.5.0 (…)" heading selects nothing: the name resolves to none, never the heading tail', () => {
     writeState(tmpDir, STATE);
     writeRoadmap(tmpDir, ['# Roadmap', '', '## Carried forward to v0.5.0 (inputs, not phases)', '', '### Phase 1: Something'].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.value.version, 'v0.5.0');
     assert.strictEqual(info.value.name, null, 'the tail "(inputs, not phases)" is not a name');
   });
@@ -1363,13 +1365,13 @@ describe('roadmap-parser: #6149 — a mention heading is not the milestone headi
   test('"Deferred to v0.5.0 pending review" selects nothing either', () => {
     writeState(tmpDir, STATE);
     writeRoadmap(tmpDir, ['# Roadmap', '', '## Deferred to v0.5.0 pending review', '', '### Phase 1: Something'].join('\n'));
-    assert.strictEqual(getMilestoneInfo(tmpDir).value.name, null);
+    assert.strictEqual(getMilestoneInfo(stubProjectContext(tmpDir)).value.name, null);
   });
 
   test('a mention heading ABOVE the real heading does not win; the real heading names the milestone', () => {
     writeState(tmpDir, STATE);
     writeRoadmap(tmpDir, ['# Roadmap', '', '## Carried forward to v0.5.0 (inputs, not phases)', '', '## v0.5.0 Search Revamp', '', '### Phase 1: Something'].join('\n'));
-    assert.strictEqual(getMilestoneInfo(tmpDir).value.name, 'Search Revamp');
+    assert.strictEqual(getMilestoneInfo(stubProjectContext(tmpDir)).value.name, 'Search Revamp');
     const selected = roadmapParser.selectMilestoneHeading(fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'), 'v0.5.0');
     assert.match(selected[1], /^## v0\.5\.0 Search Revamp$/);
   });
@@ -1377,7 +1379,7 @@ describe('roadmap-parser: #6149 — a mention heading is not the milestone headi
   test('the real heading before a mention heading, and a roadmap with no version at all, keep their names', () => {
     writeState(tmpDir, STATE);
     writeRoadmap(tmpDir, ['## v0.5.0 Search Revamp', '', '## Carried forward to v0.5.0 (inputs, not phases)'].join('\n'));
-    assert.strictEqual(getMilestoneInfo(tmpDir).value.name, 'Search Revamp');
+    assert.strictEqual(getMilestoneInfo(stubProjectContext(tmpDir)).value.name, 'Search Revamp');
   });
 
   test('the allowed leading shapes still select, and a sub-milestone still selects for its state version', () => {
@@ -1461,7 +1463,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
       '',
       '### Phase 1: Runtime Adapter Interface',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.TRUNCATED, `scope: ${JSON.stringify(info)}`);
     assert.strictEqual(info.value.version, 'v1.13');
     assert.strictEqual(info.value.name, null);
@@ -1474,7 +1476,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
       '',
       '### Phase 1: Runtime Adapter Interface',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.TRUNCATED, `scope: ${JSON.stringify(info)}`);
     assert.strictEqual(info.value.version, 'v1.13');
     assert.strictEqual(info.value.name, null);
@@ -1487,7 +1489,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
     ]) {
       writeState(tmpDir, { milestone: 'v1.13' });
       writeRoadmap(tmpDir, `${heading}\n\n### Phase 1: Setup\n`);
-      const info = getMilestoneInfo(tmpDir);
+      const info = getMilestoneInfo(stubProjectContext(tmpDir));
       assert.strictEqual(info.scope, SCOPE.TRUNCATED, `H${level}: ${JSON.stringify(info)}`);
       assert.strictEqual(info.value.version, 'v1.13');
       assert.strictEqual(info.value.name, null);
@@ -1502,7 +1504,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
     for (const fragment of fragments) {
       writeState(tmpDir, { milestone: 'v1.2' });
       writeRoadmap(tmpDir, `## v1.2 — ${fragment}\n\n### Phase 1: Setup\n`);
-      const info = getMilestoneInfo(tmpDir);
+      const info = getMilestoneInfo(stubProjectContext(tmpDir));
       assert.strictEqual(info.scope, SCOPE.TRUNCATED, `fragment ${JSON.stringify(fragment)}: ${JSON.stringify(info)}`);
       assert.strictEqual(info.value.version, 'v1.2');
       assert.strictEqual(info.value.name, null, `fragment ${JSON.stringify(fragment)} must not become a name`);
@@ -1512,7 +1514,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
   test('#4134 control — version-last without parens was already name:null and stays so', () => {
     writeState(tmpDir, { milestone: 'v1.2.3' });
     writeRoadmap(tmpDir, '# Milestone Name v1.2.3\n\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.value.version, 'v1.2.3');
     assert.strictEqual(info.value.name, null);
     assert.strictEqual(info.scope, SCOPE.TRUNCATED);
@@ -1529,7 +1531,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
     for (const [heading, expected] of cases) {
       writeState(tmpDir, { milestone: heading.match(/v\d+(?:\.\d+)*/)[0] });
       writeRoadmap(tmpDir, `${heading}\n\n### Phase 1: Setup\n`);
-      const info = getMilestoneInfo(tmpDir);
+      const info = getMilestoneInfo(stubProjectContext(tmpDir));
       assert.strictEqual(info.scope, SCOPE.COMPLETE, `${heading}: ${JSON.stringify(info)}`);
       assert.strictEqual(info.value.name, expected, `${heading}: ${JSON.stringify(info.value)}`);
     }
@@ -1538,7 +1540,7 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
   test('#4134 negative space — parenthetical names are retained (#3171)', () => {
     writeState(tmpDir, { milestone: 'v1.2' });
     writeRoadmap(tmpDir, '## v1.2 — Name (Part 2)\n\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.name, 'Name (Part 2)');
   });
@@ -1548,21 +1550,21 @@ describe('roadmap-parser: getMilestoneInfo #4134 — name-then-version heading',
     // TRAILING marker would make the heading closed and skipped — 📋 does not).
     writeState(tmpDir, { milestone: 'v3.0' });
     writeRoadmap(tmpDir, '## v3.0 — Planned 📋\n\n### Phase 1: Setup\n');
-    let info = getMilestoneInfo(tmpDir);
+    let info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.name, 'Planned');
 
     // A digit-only name IS a name (\p{N} counts as a word character).
     writeState(tmpDir, { milestone: 'v4.0' });
     writeRoadmap(tmpDir, '## v4.0 — 42\n\n### Phase 1: Setup\n');
-    info = getMilestoneInfo(tmpDir);
+    info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.name, '42');
 
     // CRLF heading: the trailing \r must never become part of the verdict.
     writeState(tmpDir, { milestone: 'v2.0' });
     writeRoadmap(tmpDir, '## v2.0 — CRLF Name\r\n\r\n### Phase 1: Setup\r\n');
-    info = getMilestoneInfo(tmpDir);
+    info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE);
     assert.strictEqual(info.value.name, 'CRLF Name');
   });
@@ -1621,7 +1623,7 @@ describe('roadmap-parser: getMilestoneInfo #4433 — name-validity guard on bull
       '## v3.4: Something Else',
       '### Phase 1: Setup',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.TRUNCATED, `scope: ${JSON.stringify(info)}`);
     assert.strictEqual(info.value.version, 'v3.3');
     assert.notStrictEqual(info.value.name, '!!!');
@@ -1636,7 +1638,7 @@ describe('roadmap-parser: getMilestoneInfo #4433 — name-validity guard on bull
       '## v3.4: Something Else',
       '### Phase 1: Setup',
     ].join('\n'));
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE, `scope: ${JSON.stringify(info)}`);
     assert.strictEqual(info.value.version, 'v3.3');
     assert.match(info.value.name, /Real Feature Name/);
@@ -1644,7 +1646,7 @@ describe('roadmap-parser: getMilestoneInfo #4433 — name-validity guard on bull
 
   test('#4433 — punctuation-only in-progress 🚧-bullet (no STATE.md) is not returned as COMPLETE with the punctuation as name', () => {
     writeRoadmap(tmpDir, '🚧 **v3.3 !!!**\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.notStrictEqual(info.value.name, '!!!');
     if (info.scope === SCOPE.COMPLETE) {
       assert.fail(`punctuation-only in-progress bullet name leaked through as COMPLETE: ${JSON.stringify(info)}`);
@@ -1656,7 +1658,7 @@ describe('roadmap-parser: getMilestoneInfo #4433 — name-validity guard on bull
 
   test('#4433 — real in-progress 🚧-bullet name (no STATE.md) still resolves COMPLETE (regression control)', () => {
     writeRoadmap(tmpDir, '🚧 **v3.3 Some Real Name**\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE, `scope: ${JSON.stringify(info)}`);
     assert.strictEqual(info.value.version, 'v3.3');
     assert.match(info.value.name, /Some Real Name/);
@@ -1665,7 +1667,7 @@ describe('roadmap-parser: getMilestoneInfo #4433 — name-validity guard on bull
   test('#4433 — digits-only captured name is accepted (boundary: digits alone qualify)', () => {
     writeState(tmpDir, { milestone: 'v4.0' });
     writeRoadmap(tmpDir, '## v4.0 — 42\n### Phase 1: Setup\n');
-    const info = getMilestoneInfo(tmpDir);
+    const info = getMilestoneInfo(stubProjectContext(tmpDir));
     assert.strictEqual(info.scope, SCOPE.COMPLETE, `scope: ${JSON.stringify(info)}`);
     assert.strictEqual(info.value.version, 'v4.0');
     assert.strictEqual(info.value.name, '42');
@@ -1713,7 +1715,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
   afterEach(() => { cleanup(tmpDir); });
 
   test('returns passAll (phaseCount=0) when ROADMAP.md missing', () => {
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter.phaseCount, 0);
     assert.strictEqual(filter('anything'), true);
   });
@@ -1727,9 +1729,9 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     const ROADMAP = ['## v1.0: Launch', '### Phase 1: Setup', '**Goal:** setup'].join('\n');
     writeRoadmap(tmpDir, ROADMAP);
 
-    const omitted = getMilestonePhaseFilter(tmpDir);
-    const explicitUndefined = getMilestonePhaseFilter(tmpDir, undefined, undefined, undefined);
-    const explicitNull = getMilestonePhaseFilter(tmpDir, null, null, null);
+    const omitted = getMilestonePhaseFilter(stubProjectContext(tmpDir));
+    const explicitUndefined = getMilestonePhaseFilter(stubProjectContext(tmpDir), undefined, undefined, undefined);
+    const explicitNull = getMilestonePhaseFilter(stubProjectContext(tmpDir), null, null, null);
 
     for (const [label, filter] of [['omitted', omitted], ['undefined', explicitUndefined], ['null', explicitNull]]) {
       assert.strictEqual(filter.phaseCount, 1, `${label}: same phase count`);
@@ -1749,7 +1751,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     const previous = process.env.GSD_WORKSTREAM;
     process.env.GSD_WORKSTREAM = 'alpha';
     try {
-      const filter = getMilestonePhaseFilter(tmpDir);
+      const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
       assert.strictEqual(filter('07-only'), true, 'env fallback must still reach the workstream roadmap');
       assert.strictEqual(filter('01-setup'), false, 'and must not read the root roadmap');
     } finally {
@@ -1768,7 +1770,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '**Goal:** build',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter.phaseCount, 2);
     assert.strictEqual(filter('01-setup'), true, '01-setup matches Phase 1');
     assert.strictEqual(filter('02-build'), true, '02-build matches Phase 2');
@@ -1783,7 +1785,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 2-02: Beta',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('02-01-alpha'), true, '02-01 matches Phase 2-01');
     assert.strictEqual(filter('02-02-beta'), true, '02-02 matches Phase 2-02');
     assert.strictEqual(filter('02-03-other'), false, '02-03 not in milestone');
@@ -1807,7 +1809,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '**Goal:** orchestrate the rs',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(
       filter('46-6-rs-pipeline-orchestrator'),
       true,
@@ -1833,7 +1835,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '**Goal:** ship the photos and performance work',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(
       filter('14-2026-photos-performance'),
       true,
@@ -1852,7 +1854,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 2: New Phase',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir, 'v2.0');
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir), 'v2.0');
     assert.strictEqual(filter('02-new-phase'), true, 'phase 2 in v2.0 slice');
     assert.strictEqual(filter('01-old-phase'), false, 'phase 1 not in v2.0 slice');
   });
@@ -1863,7 +1865,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 1: Foo',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir, 'v9.9');
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir), 'v9.9');
     assert.strictEqual(filter.missingExplicitVersion, true, 'missingExplicitVersion should be true');
     assert.strictEqual(filter.phaseCount, 0);
   });
@@ -1875,7 +1877,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 02: Build',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('1-setup'), true, 'unpadded dir matches padded Phase 01');
     assert.strictEqual(filter('02-build'), true, 'padded dir matches padded Phase 02');
   });
@@ -1887,7 +1889,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 2: Normal',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.ok(filter.phaseCount >= 1, 'at least one phase found');
     // Decimal phase IDs are non-numeric so filter should handle them
     assert.strictEqual(filter('1.5-interstitial'), true, 'decimal phase dir matches');
@@ -1900,7 +1902,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 1: Duplicate heading',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     // Phase 1 appears twice but should only count once
     assert.strictEqual(filter.phaseCount, 1, 'deduplication: only 1 unique phase');
   });
@@ -1915,7 +1917,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '**Goal:** real',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     // Phase headings inside fenced code blocks must NOT be counted as real phases.
     // getMilestonePhaseFilter is fence-aware (fix #875).
     assert.strictEqual(filter('01-real'), true, 'real phase matches');
@@ -1934,7 +1936,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     // Should not throw regardless of fence parsing behavior
     let filter;
     assert.doesNotThrow(() => {
-      filter = getMilestonePhaseFilter(tmpDir);
+      filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     }, 'unclosed fence should not throw');
     assert.ok(typeof filter === 'function', 'filter is a function');
   });
@@ -1948,7 +1950,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### Phase 1: Real',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     // Phase headings inside tilde-fenced code blocks must NOT be counted as real phases.
     // getMilestonePhaseFilter is fence-aware (fix #875).
     assert.strictEqual(filter('01-real'), true, 'real phase matches despite tilde fence');
@@ -1958,7 +1960,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
   test('adversarial: phase heading inside fence is excluded with CRLF endings (fix #875)', () => {
     const crlf = '## v1.0: CRLF Fence\r\n```\r\n### Phase 999: Fake\r\n```\r\n### Phase 1: Real\r\n';
     writeRoadmap(tmpDir, crlf);
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('01-real'), true, 'real phase matches in CRLF file');
     assert.strictEqual(filter('999-fake'), false, 'fenced phase excluded in CRLF file');
   });
@@ -1974,7 +1976,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '```',
       '### Phase 1: Real',
     ].join('\n'));
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('01-real'), true, 'real phase matches');
     assert.strictEqual(filter('998-fake'), false, 'first fenced phase excluded');
     assert.strictEqual(filter('999-fake'), false, 'second fenced phase excluded');
@@ -1984,7 +1986,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     const crlf = '## v1.0: CRLF\r\n### Phase 1: Setup\r\n### Phase 2: Build\r\n';
     writeRoadmap(tmpDir, crlf);
     let filter;
-    assert.doesNotThrow(() => { filter = getMilestonePhaseFilter(tmpDir); });
+    assert.doesNotThrow(() => { filter = getMilestonePhaseFilter(stubProjectContext(tmpDir)); });
     assert.ok(filter.phaseCount >= 1, 'phases found despite CRLF');
   });
 
@@ -1992,7 +1994,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     const mixed = '## v1.0: Mixed\r\n### Phase 1: A\n### Phase 2: B\r\n### Phase 3: C\n';
     writeRoadmap(tmpDir, mixed);
     let filter;
-    assert.doesNotThrow(() => { filter = getMilestonePhaseFilter(tmpDir); });
+    assert.doesNotThrow(() => { filter = getMilestonePhaseFilter(stubProjectContext(tmpDir)); });
     assert.ok(filter.phaseCount >= 1, 'phases found in mixed CRLF/LF');
   });
 
@@ -2005,7 +2007,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     ].join('\n'));
 
     let filter;
-    assert.doesNotThrow(() => { filter = getMilestonePhaseFilter(tmpDir); });
+    assert.doesNotThrow(() => { filter = getMilestonePhaseFilter(stubProjectContext(tmpDir)); });
     assert.strictEqual(filter.phaseCount, 2, '2 unicode phases found');
     assert.strictEqual(filter('01-setup'), true, 'phase 1 dir matches');
   });
@@ -2018,7 +2020,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '### [GSD] Phase 2-02: Build',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('02-01-setup'), true, 'bracket-prefixed phase 2-01 matched');
     assert.strictEqual(filter('02-02-build'), true, 'bracket-prefixed phase 2-02 matched');
   });
@@ -2041,7 +2043,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
       '**Goal:** inventory',
     ].join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter.phaseCount, 2, 'Phase A + Phase 01 declared');
     assert.strictEqual(filter('A-tool-output-contract'), true, 'letter phase A dir must be in-milestone (#3213)');
     assert.strictEqual(filter('01-inventory'), true, 'numeric phase 01 dir still matches');
@@ -2055,7 +2057,7 @@ describe('roadmap-parser: getMilestonePhaseFilter', () => {
     }
     writeRoadmap(tmpDir, headings.join('\n'));
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter.phaseCount, 13, 'Phase 00 + A..L = 13 phases');
     assert.strictEqual(filter('00-inventory-approval-gate'), true, '00 in-milestone');
     const dirFor = {
@@ -2276,7 +2278,7 @@ describe('bug #2554 — getMilestonePhaseFilter decimal phase dirs', () => {
       ].join('\n')
     );
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
 
     // Phase 00.1 inserted between Phase 0 and Phase 1 must match its on-disk dir.
     assert.strictEqual(
@@ -2304,7 +2306,7 @@ describe('bug #2554 — getMilestonePhaseFilter decimal phase dirs', () => {
       ].join('\n')
     );
 
-    const filter = getMilestonePhaseFilter(tmpDir);
+    const filter = getMilestonePhaseFilter(stubProjectContext(tmpDir));
     assert.strictEqual(filter('01-one'), true);
     assert.strictEqual(filter('10-ten'), true);
   });
@@ -2435,7 +2437,7 @@ describe('bug #730 — milestone (Phase Details) section scope resolution', () =
   test('getRoadmapPhaseInternal resolves the current-milestone phase directly before any dir exists', () => {
     const { getRoadmapPhaseInternal } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 
-    const res = getRoadmapPhaseInternal(dir, '2');
+    const res = getRoadmapPhaseInternal(stubProjectContext(dir), '2');
     assert.ok(res !== null && res !== undefined, `getRoadmapPhaseInternal returned null/undefined for phase 2`);
     assert.strictEqual(res.found, true, `res.found should be true; got ${JSON.stringify(res)}`);
     assert.strictEqual(res.phase_name, 'Feature', `res.phase_name should be 'Feature'; got '${res.phase_name}'`);
@@ -3683,7 +3685,7 @@ describe('feat-3594: roadmap parser does not crash on ANY corpus fixture', () =>
         ].join('\n');
         fs3.writeFileSync(path3.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
         fs3.writeFileSync(path3.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v1.0\ncurrent_phase: 1\n---\n');
-        const ranges = rp3.currentMilestoneRawRanges(roadmap, tmpDir);
+        const ranges = rp3.currentMilestoneRawRanges(roadmap, resolveProjectContext(tmpDir));
         a3.ok(ranges, 'a versioned active milestone must yield ranges');
         const primary = roadmap.slice(ranges.primary.start, ranges.primary.end);
         a3.ok(primary.includes('- [ ] **Phase 1: Alpha**'), 'active phase bullet is inside the window');
@@ -3728,16 +3730,16 @@ describe('feat-3594: roadmap parser does not crash on ANY corpus fixture', () =>
         '- [x] **Phase 3 — Audit Logging**: events',
         '',
       ].join('\n'));
-      const p1 = rp2.getRoadmapPhaseInternal(tmpDir, '1');
+      const p1 = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1');
       a2.ok(p1 && p1.found, 'Phase 1 must resolve on a bullet ROADMAP');
       a2.strictEqual(p1.phase_name, 'Authentication');
-      const p2 = rp2.getRoadmapPhaseInternal(tmpDir, '2');
+      const p2 = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '2');
       a2.ok(p2 && p2.found);
       a2.strictEqual(p2.phase_name, 'Authorization');
-      const p3 = rp2.getRoadmapPhaseInternal(tmpDir, '3');
+      const p3 = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '3');
       a2.ok(p3 && p3.found, 'a checked [x] bullet must also resolve');
       a2.strictEqual(p3.phase_name, 'Audit Logging');
-      const absent = rp2.getRoadmapPhaseInternal(tmpDir, '99');
+      const absent = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '99');
       a2.ok(!absent || !absent.found, 'an absent phase must not resolve');
     });
 
@@ -3749,9 +3751,9 @@ describe('feat-3594: roadmap parser does not crash on ANY corpus fixture', () =>
         '- [ ] **Phase 3 - Hyphen Sep**: three',
         '',
       ].join('\n'));
-      a2.strictEqual(rp2.getRoadmapPhaseInternal(tmpDir, '1').phase_name, 'Colon Sep');
-      a2.strictEqual(rp2.getRoadmapPhaseInternal(tmpDir, '2').phase_name, 'En Dash');
-      a2.strictEqual(rp2.getRoadmapPhaseInternal(tmpDir, '3').phase_name, 'Hyphen Sep');
+      a2.strictEqual(rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1').phase_name, 'Colon Sep');
+      a2.strictEqual(rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '2').phase_name, 'En Dash');
+      a2.strictEqual(rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '3').phase_name, 'Hyphen Sep');
     });
 
     t2('mixed heading + bullet forms both resolve', () => {
@@ -3762,10 +3764,10 @@ describe('feat-3594: roadmap parser does not crash on ANY corpus fixture', () =>
         '- [ ] **Phase 2 — Bullet Form**: two',
         '',
       ].join('\n'));
-      const p1 = rp2.getRoadmapPhaseInternal(tmpDir, '1');
+      const p1 = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1');
       a2.ok(p1 && p1.found, 'heading form still resolves (no regression)');
       a2.ok(/Heading Form/.test(p1.phase_name));
-      const p2 = rp2.getRoadmapPhaseInternal(tmpDir, '2');
+      const p2 = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '2');
       a2.ok(p2 && p2.found, 'bullet form resolves alongside heading form');
       a2.strictEqual(p2.phase_name, 'Bullet Form');
     });
@@ -3778,7 +3780,7 @@ describe('feat-3594: roadmap parser does not crash on ANY corpus fixture', () =>
         '- [ ] **Phase 3 — Three**: c',
         '',
       ].join('\n'));
-      const filter = rp2.getMilestonePhaseFilter(tmpDir);
+      const filter = rp2.getMilestonePhaseFilter(stubProjectContext(tmpDir));
       a2.strictEqual(filter.phaseCount, 3,
         'a bullet-only ROADMAP must populate the milestone phase set (was a zero-count pass-all before #2199)');
       a2.ok(filter('1'), 'phase 1 dir is in the milestone set');
@@ -3803,7 +3805,7 @@ describe('feat-3594: roadmap parser does not crash on ANY corpus fixture', () =>
         '**Requirements**: REQ-02, REQ-03',
         '',
       ].join('\n'));
-      const p11 = rp2.getRoadmapPhaseInternal(tmpDir, '11');
+      const p11 = rp2.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '11');
       a2.ok(p11 && p11.found, 'phase 11 resolves');
       a2.ok(/REQ-02/.test(p11.section),
         'the heading section (with Requirements) must win over the scoped bullet line');
@@ -3902,7 +3904,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     _resetUnusableInputWarningsForTests();
     const dir = project(t, HEALTHY);
     let result;
-    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(dir, '1'); });
+    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     assert.strictEqual(result.found, true);
     assert.strictEqual(emitted, 0);
   });
@@ -3911,7 +3913,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     _resetUnusableInputWarningsForTests();
     const dir = project(t, HEALTHY);
     let info;
-    const emitted = emissionsDuring(() => { info = getMilestoneInfo(dir); });
+    const emitted = emissionsDuring(() => { info = getMilestoneInfo(stubProjectContext(dir)); });
     assert.deepStrictEqual(info, { value: { version: 'v2.3', name: 'Alpha' }, scope: SCOPE.COMPLETE });
     assert.strictEqual(emitted, 0);
   });
@@ -3921,7 +3923,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, HEALTHY);
     failReads(t, (p) => p.endsWith('ROADMAP.md'), eacces());
     let result;
-    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(dir, '1'); });
+    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     assert.strictEqual(result, null, 'the sentinel must be preserved exactly');
     assert.strictEqual(emitted, 1);
   });
@@ -3931,7 +3933,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, HEALTHY);
     failReads(t, (p) => p.endsWith('ROADMAP.md'), eacces());
     let info;
-    const emitted = emissionsDuring(() => { info = getMilestoneInfo(dir); });
+    const emitted = emissionsDuring(() => { info = getMilestoneInfo(stubProjectContext(dir)); });
     assert.deepStrictEqual(info, { value: null, scope: SCOPE.UNREADABLE },
       'a read fault must surface as UNREADABLE, never a fabricated version/name');
     assert.strictEqual(emitted, 1);
@@ -3943,8 +3945,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, null);
     let phase, info;
     const emitted = emissionsDuring(() => {
-      phase = getRoadmapPhaseInternal(dir, '1');
-      info = getMilestoneInfo(dir);
+      phase = getRoadmapPhaseInternal(stubProjectContext(dir), '1');
+      info = getMilestoneInfo(stubProjectContext(dir));
     });
     assert.strictEqual(phase, null);
     assert.deepStrictEqual(info, { value: null, scope: SCOPE.UNREADABLE });
@@ -3955,7 +3957,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     _resetUnusableInputWarningsForTests();
     const dir = project(t, HEALTHY);
     let result;
-    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(dir, '7'); });
+    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(stubProjectContext(dir), '7'); });
     assert.strictEqual(result, null);
     assert.strictEqual(emitted, 0);
   });
@@ -3968,8 +3970,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, 'just prose, no headings at all\n');
     let phase, info;
     const emitted = emissionsDuring(() => {
-      phase = getRoadmapPhaseInternal(dir, '1');
-      info = getMilestoneInfo(dir);
+      phase = getRoadmapPhaseInternal(stubProjectContext(dir), '1');
+      info = getMilestoneInfo(stubProjectContext(dir));
     });
     assert.strictEqual(phase, null);
     assert.strictEqual(emitted, 0);
@@ -3987,7 +3989,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), 'milestone: v2.3\n');
     failReads(t, (p) => p.endsWith('STATE.md'), eacces());
     let info;
-    const emitted = emissionsDuring(() => { info = getMilestoneInfo(dir); });
+    const emitted = emissionsDuring(() => { info = getMilestoneInfo(stubProjectContext(dir)); });
     assert.deepStrictEqual(info, { value: { version: 'v2.3', name: 'Alpha' }, scope: SCOPE.COMPLETE });
     assert.strictEqual(emitted, 0);
   });
@@ -3998,7 +4000,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const eio = new Error('EIO: i/o error');
     eio.code = 'EIO';
     failReads(t, (p) => p.endsWith('ROADMAP.md'), eio);
-    const emitted = emissionsDuring(() => { getRoadmapPhaseInternal(dir, '1'); });
+    const emitted = emissionsDuring(() => { getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     assert.strictEqual(emitted, 1, 'the discriminator is "has an errno", not a whitelist');
   });
 
@@ -4009,7 +4011,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, HEALTHY);
     failReads(t, (p) => p.endsWith('ROADMAP.md'), new Error('missing'));
     let result;
-    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(dir, '1'); });
+    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     assert.strictEqual(result, null);
     assert.strictEqual(emitted, 0);
   });
@@ -4021,7 +4023,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     weird.code = 42;
     failReads(t, (p) => p.endsWith('ROADMAP.md'), weird);
     let result;
-    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(dir, '1'); });
+    const emitted = emissionsDuring(() => { result = getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     assert.strictEqual(result, null);
     assert.strictEqual(emitted, 0);
   });
@@ -4031,8 +4033,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, HEALTHY);
     failReads(t, (p) => p.endsWith('ROADMAP.md'), eacces());
     const emitted = emissionsDuring(() => {
-      getRoadmapPhaseInternal(dir, '1');
-      getMilestoneInfo(dir);
+      getRoadmapPhaseInternal(stubProjectContext(dir), '1');
+      getMilestoneInfo(stubProjectContext(dir));
     });
     assert.strictEqual(emitted, 1, 'it is one unreadable file');
   });
@@ -4042,8 +4044,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const dir = project(t, HEALTHY);
     failReads(t, (p) => p.endsWith('ROADMAP.md'), eacces());
     const emitted = emissionsDuring(() => {
-      getRoadmapPhaseInternal(dir, '1');
-      getRoadmapPhaseInternal(dir, '1');
+      getRoadmapPhaseInternal(stubProjectContext(dir), '1');
+      getRoadmapPhaseInternal(stubProjectContext(dir), '1');
     });
     assert.strictEqual(emitted, 1);
   });
@@ -4054,8 +4056,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     const b = project(t, HEALTHY);
     failReads(t, (p) => p.endsWith('ROADMAP.md'), eacces());
     const emitted = emissionsDuring(() => {
-      getRoadmapPhaseInternal(a, '1');
-      getRoadmapPhaseInternal(b, '1');
+      getRoadmapPhaseInternal(stubProjectContext(a), '1');
+      getRoadmapPhaseInternal(stubProjectContext(b), '1');
     });
     assert.strictEqual(emitted, 2, 'a second file must never be suppressed by the first');
   });
@@ -4069,7 +4071,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     failReads(t, () => true, eacces());
     let info;
     emissionsDuring(() => {
-      assert.doesNotThrow(() => { info = getMilestoneInfo(dir); });
+      assert.doesNotThrow(() => { info = getMilestoneInfo(stubProjectContext(dir)); });
     });
     assert.deepStrictEqual(info, { value: null, scope: SCOPE.UNREADABLE });
   });
@@ -4080,7 +4082,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     failReads(t, () => true, eacces());
     let result;
     emissionsDuring(() => {
-      assert.doesNotThrow(() => { result = getRoadmapPhaseInternal(dir, '1'); });
+      assert.doesNotThrow(() => { result = getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     });
     assert.strictEqual(result, null);
   });
@@ -4102,8 +4104,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
     process.env.GSD_WORKSTREAM = 'evil/../thing';
     let info, phase;
     const emitted = emissionsDuring(() => {
-      assert.doesNotThrow(() => { info = getMilestoneInfo(dir); });
-      assert.doesNotThrow(() => { phase = getRoadmapPhaseInternal(dir, '1'); });
+      assert.doesNotThrow(() => { info = getMilestoneInfo(stubProjectContext(dir)); });
+      assert.doesNotThrow(() => { phase = getRoadmapPhaseInternal(stubProjectContext(dir), '1'); });
     });
     assert.deepStrictEqual(info, { value: null, scope: SCOPE.UNREADABLE });
     assert.strictEqual(phase, null);
@@ -4155,10 +4157,10 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
 
     t3('#3577: roadmap get-phase finds a table-declared phase', () => {
       writeRoadmap3(tmpDir, TABLE_ROADMAP);
-      const p20 = rp3.getRoadmapPhaseInternal(tmpDir, '20');
+      const p20 = rp3.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '20');
       a3.ok(p20 && p20.found, 'phase 20 must resolve from its table row');
       a3.match(p20.phase_name, /Alpha focus/);
-      const absent = rp3.getRoadmapPhaseInternal(tmpDir, '99');
+      const absent = rp3.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '99');
       a3.ok(!absent || !absent.found, 'an absent phase must not resolve');
     });
 
@@ -4174,7 +4176,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
       writeRoadmap3(tmpDir, TABLE_ROADMAP);
       const scoped = rp3.extractCurrentMilestoneScoped(
         fs3.readFileSync(path3.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'),
-        tmpDir,
+        resolveProjectContext(tmpDir),
       );
       // #612: pass the resolved convention explicitly. The public owner stays
       // a directly iterable Set; qualified bracket ids remain internal to the
@@ -4273,13 +4275,13 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
       ].join('\n'));
       const scoped = rp3.extractCurrentMilestoneScoped(
         fs3.readFileSync(path3.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8'),
-        tmpDir,
+        resolveProjectContext(tmpDir),
       );
       // #612: same explicit convention as the table-declared-ids test above.
       const ids = [...rp3.scanMilestonePhaseIds(scoped.value, undefined)].map((i) => i.replace(/^0+/, ''));
       a3.ok(!ids.includes('3'), `a RoadmapProgress row is a progress marker, not a declaration; got ${ids}`);
       a3.ok(!ids.includes('77'), `a fenced table example must not count; got ${ids}`);
-      const p77 = rp3.getRoadmapPhaseInternal(tmpDir, '77');
+      const p77 = rp3.getRoadmapPhaseInternal(stubProjectContext(tmpDir), '77');
       a3.ok(!p77 || !p77.found, 'a fenced table row must not resolve');
     });
 
@@ -4454,19 +4456,19 @@ describe('roadmap-parser: sectioned ROADMAP with explicit `milestone: null` (#50
 
   test('control: a bound milestone resolves a raw range', () => {
     writeState(tmpDir, { milestone: 'v1.1' });
-    assert.ok(roadmapParser.currentMilestoneRawRanges(sectioned, tmpDir), 'bound milestone yields ranges');
+    assert.ok(roadmapParser.currentMilestoneRawRanges(sectioned, resolveProjectContext(tmpDir)), 'bound milestone yields ranges');
   });
 
   test('explicit null does not fall back to the in-progress bullet (currentMilestoneRawRanges)', () => {
     writeState(tmpDir, { milestone: 'null' });
-    assert.strictEqual(roadmapParser.currentMilestoneRawRanges(sectioned, tmpDir), null);
+    assert.strictEqual(roadmapParser.currentMilestoneRawRanges(sectioned, resolveProjectContext(tmpDir)), null);
   });
 
   test('explicit null does not narrow extractCurrentMilestone to the bullet milestone', () => {
     writeState(tmpDir, { milestone: 'v1.1' });
-    const bound = extractCurrentMilestone(sectioned, tmpDir);
+    const bound = extractCurrentMilestone(sectioned, resolveProjectContext(tmpDir));
     writeState(tmpDir, { milestone: 'null' });
-    const unbound = extractCurrentMilestone(sectioned, tmpDir);
+    const unbound = extractCurrentMilestone(sectioned, resolveProjectContext(tmpDir));
     assert.ok(!bound.includes('Phase 1: First'), 'control narrows to v1.1');
     assert.ok(unbound.includes('Phase 1: First'), 'explicit null leaves the whole document, not the v1.1 slice');
   });
@@ -4582,13 +4584,13 @@ describe('#4998 regression: milestone call sites read the decoded scalar', () =>
       writeRoadmap(tmpDir, ROADMAP);
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), `---\nmilestone: ${spelling}\n---\n# State\n`);
 
-      assert.strictEqual(getMilestoneInfo(tmpDir).value.version, 'v1.1');
+      assert.strictEqual(getMilestoneInfo(stubProjectContext(tmpDir)).value.version, 'v1.1');
 
-      const scoped = roadmapParser.extractCurrentMilestoneScoped(ROADMAP, tmpDir);
+      const scoped = roadmapParser.extractCurrentMilestoneScoped(ROADMAP, resolveProjectContext(tmpDir));
       assert.ok(scoped.value.includes('Phase 2: New work'), 'the v1.1 section is selected');
       assert.ok(!scoped.value.includes('Phase 1: Old work'), 'the v1.0 section is not');
 
-      const ranges = roadmapParser.currentMilestoneRawRanges(ROADMAP, tmpDir);
+      const ranges = roadmapParser.currentMilestoneRawRanges(ROADMAP, resolveProjectContext(tmpDir));
       assert.ok(ranges, 'a versioned active milestone yields ranges');
       const primary = ROADMAP.slice(ranges.primary.start, ranges.primary.end);
       assert.ok(primary.includes('Phase 2: New work') && !primary.includes('Phase 1: Old work'));
@@ -4600,7 +4602,7 @@ describe('#4998 regression: milestone call sites read the decoded scalar', () =>
     writeRoadmap(tmpDir, `${ROADMAP}\n## v9.9 — Example\n\n- [ ] **Phase 9: Example**\n`);
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'),
       '---\nstatus: executing\n---\n# State\n\n```yaml\nmilestone: v9.9\n```\n');
-    const info = getMilestoneInfo(tmpDir).value;
+    const info = getMilestoneInfo(stubProjectContext(tmpDir)).value;
     assert.notStrictEqual(info && info.version, 'v9.9');
   });
 });
@@ -4673,7 +4675,7 @@ describe('#5483 editCurrentMilestone', () => {
   test('no milestone resolves: one call over the whole document, <details> blocks restored byte-for-byte', () => {
     const doc = `A X\n${DETAILS}B X\n`;
     const calls = [];
-    const out = editCurrentMilestone(doc, dir, (t) => { calls.push(t); return t.replace(/X/g, 'Y'); });
+    const out = editCurrentMilestone(doc, resolveProjectContext(dir), (t) => { calls.push(t); return t.replace(/X/g, 'Y'); });
     assert.strictEqual(calls.length, 1);
     assert.strictEqual(out, `A Y\n${DETAILS}B Y\n`);
   });
@@ -4682,7 +4684,7 @@ describe('#5483 editCurrentMilestone', () => {
     const NOTES = '<details>\n<summary>Notes</summary>\nX\n</details>\n';
     // Outer shipped block holding an inner notes block: the whole outer block stays hidden.
     const NESTED = '<details>\n<summary>v0.8 shipped</summary>\n<details>\n<summary>Notes</summary>\nX\n</details>\nX\n</details>\n';
-    const out = editCurrentMilestone(`A X\n${NOTES}${NESTED}B X\n`, dir, (t) => t.replace(/X/g, 'Y'));
+    const out = editCurrentMilestone(`A X\n${NOTES}${NESTED}B X\n`, resolveProjectContext(dir), (t) => t.replace(/X/g, 'Y'));
     assert.strictEqual(out, `A Y\n${NOTES.replace('X', 'Y')}${NESTED}B Y\n`);
   });
 
@@ -4690,7 +4692,7 @@ describe('#5483 editCurrentMilestone', () => {
     fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v1.0\n---\n');
     const doc = '# R\n\n## Milestone v1.0\n\nX\n\n## Milestone v0.9\n\nX\n\n## Milestone v1.0 (Phase Details)\n\nX\n';
     let n = 0;
-    const out = editCurrentMilestone(doc, dir, (t) => t.replace('X', `W${++n}${'!'.repeat(n * 5)}`));
+    const out = editCurrentMilestone(doc, resolveProjectContext(dir), (t) => t.replace('X', `W${++n}${'!'.repeat(n * 5)}`));
     assert.strictEqual(n, 2);
     assert.strictEqual(out, '# R\n\n## Milestone v1.0\n\nW1!!!!!\n\n## Milestone v0.9\n\nX\n\n## Milestone v1.0 (Phase Details)\n\nW2!!!!!!!!!!\n');
   });
@@ -4698,7 +4700,7 @@ describe('#5483 editCurrentMilestone', () => {
   test('resolved milestone: a <details> block inside the window is hidden from edit and restored', () => {
     fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v1.0\n---\n');
     const doc = `## Milestone v1.0\n\nX\n${DETAILS}`;
-    const out = editCurrentMilestone(doc, dir, (t) => t.replace(/X/g, 'Y'));
+    const out = editCurrentMilestone(doc, resolveProjectContext(dir), (t) => t.replace(/X/g, 'Y'));
     assert.strictEqual(out, `## Milestone v1.0\n\nY\n${DETAILS}`);
   });
 });
@@ -4718,8 +4720,8 @@ describe('#5483 scoping properties', () => {
 
   test('editCurrentMilestone: an identity edit returns the input; <details> blocks survive any edit byte-for-byte', () => {
     fc.assert(fc.property(docs, (doc) => {
-      assert.strictEqual(editCurrentMilestone(doc, dir, (t) => t), doc);
-      const out = editCurrentMilestone(doc, dir, (t) => t.replace(/X/g, 'YYY'));
+      assert.strictEqual(editCurrentMilestone(doc, resolveProjectContext(dir), (t) => t), doc);
+      const out = editCurrentMilestone(doc, resolveProjectContext(dir), (t) => t.replace(/X/g, 'YYY'));
       assert.deepStrictEqual(extractTaggedBlocks(out, 'details'), extractTaggedBlocks(doc, 'details'));
     }), { numRuns: 100 });
   });

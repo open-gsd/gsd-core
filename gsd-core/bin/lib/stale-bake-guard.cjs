@@ -27,7 +27,7 @@ const { resolveConfigHomeFromDescriptor } = require('./runtime-homes.cjs');
 const { resolveActiveRuntime } = require('./runtime-slash.cjs');
 const { readConfigFileBounded } = require('./config-file-read.cjs');
 // #6032: the owner names the layer files; this guard only stats and reads them.
-const { rootConfigPath } = require('./planning-workspace.cjs');
+const { rootConfigPathFrom } = require('./planning-workspace.cjs');
 const { globalDefaultsPath } = require('./config-loader.cjs');
 
 /**
@@ -116,7 +116,7 @@ function findNewestConfigMtime(cwd, { fsStatSync = fs.statSync, homedir = os.hom
   let newest = null;
   let probe = path.resolve(cwd || '.');
   for (let i = 0; i < 8; i += 1) {
-    const projectFile = rootConfigPath(probe);
+    const projectFile = rootConfigPathFrom(probe);
     try {
       const st = fsStatSync(projectFile);
       if (st && typeof st.mtimeMs === 'number' && Number.isFinite(st.mtimeMs)
@@ -232,7 +232,7 @@ function warnIfStaleBake(cwd, options = {}) {
 function _readRuntimeConfig(cwd, { fsStatSync = fs.statSync } = {}) {
   let probe = path.resolve(cwd || '.');
   for (let i = 0; i < 8; i += 1) {
-    const candidate = rootConfigPath(probe);
+    const candidate = rootConfigPathFrom(probe);
     try {
       fsStatSync(candidate);
       // Bounded read (#5759): a FIFO/device/oversized config throws and is walked past like a

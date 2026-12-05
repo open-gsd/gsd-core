@@ -370,7 +370,8 @@ describe('prohibition-enforcement: deterministic test-tier producer (#1259 / ADR
     const routerPath = path.join(path.dirname(ENFORCEMENT_LIB), 'check-command-router.cjs');
     fs.writeFileSync(runnerPath,
       "require(" + JSON.stringify(routerPath) + ")" +
-      ".routeCheckCommand({ args: ['check','prohibition-enforcement'," + JSON.stringify(reqPath) + "], cwd: process.cwd(), raw: false });\n");
+      ".routeCheckCommand({ args: ['check','prohibition-enforcement'," + JSON.stringify(reqPath) + "], ctx: require(" +
+      JSON.stringify(path.join(path.dirname(routerPath), 'project-context.cjs')) + ").resolveProjectContext(process.cwd()), raw: false });\n");
     t.after(() => cleanup(dir));
 
     const r = runNode([runnerPath], { timeoutMs: PROBE_TIMEOUT_MS });

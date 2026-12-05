@@ -22,7 +22,9 @@ const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 
 const GATE_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'gate-decision-coverage-verify.cjs');
+const PROJECT_CONTEXT_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs');
 const { evaluateDecisionCoverageVerify } = require(GATE_PATH);
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const PHASE = '.planning/phases/01-x';
 const CONTEXT = `${PHASE}/01-CONTEXT.md`;
@@ -58,7 +60,7 @@ describe('decision-coverage-verify on a non-git project directory', () => {
     try {
       const code = `
         const gate = require(${JSON.stringify(GATE_PATH)});
-        const result = gate.evaluateDecisionCoverageVerify({ projectDir: ${JSON.stringify(dir)}, args: [${JSON.stringify(PHASE)}, ${JSON.stringify(CONTEXT)}] });
+        const result = gate.evaluateDecisionCoverageVerify({ ctx: require(${JSON.stringify(PROJECT_CONTEXT_PATH)}).resolveProjectContext(${JSON.stringify(dir)}), args: [${JSON.stringify(PHASE)}, ${JSON.stringify(CONTEXT)}] });
         process.stdout.write(JSON.stringify(result));
       `;
       const child = spawnSync(process.execPath, ['-e', code], {
@@ -89,7 +91,7 @@ describe('decision-coverage-verify on a non-git project directory', () => {
     try {
       process.stderr.write = (chunk) => { writes.push(String(chunk)); return true; };
       process.stdout.write = (chunk) => { writes.push(String(chunk)); return true; };
-      result = evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE, CONTEXT] });
+      result = evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE, CONTEXT] });
     } finally {
       process.stderr.write = errWrite;
       process.stdout.write = outWrite;

@@ -44,6 +44,7 @@ const { createTempDir, cleanup } = require('../helpers.cjs');
 
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { RULES } = require('../../gsd-core/bin/lib/health-diagnostic-rules/phase-structure.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 const ruleByCode = Object.fromEntries(RULES.map((r) => [r.code, r]));
 
@@ -100,7 +101,7 @@ describe('W005 — phase directory naming', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
     writeFile(cwd, '.planning/phases/notaphase/README.md', '# not a phase dir\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.ok(snap.phaseDirs.value.includes('notaphase'), 'fixture sanity: malformed dir enumerated');
 
     const diagnostics = ruleByCode['W005'].check(snap);
@@ -122,7 +123,7 @@ describe('W005 — phase directory naming', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
     makeCompletePhaseDir(cwd, '.planning/phases/02-bar');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleByCode['W005'].check(snap), []);
   });
 });
@@ -141,7 +142,7 @@ describe('W023 — colliding phase directories', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/05-real');
     writeFile(cwd, '.planning/phases/05-real-stray/01-01-PLAN.md', '# Plan\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.ok(
       snap.phaseDirs.value.includes('05-real') && snap.phaseDirs.value.includes('05-real-stray'),
       'fixture sanity: both colliding dirs enumerated',
@@ -165,7 +166,7 @@ describe('W023 — colliding phase directories', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
     makeCompletePhaseDir(cwd, '.planning/phases/02-bar');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleByCode['W023'].check(snap), []);
   });
 });
@@ -179,7 +180,7 @@ describe('I001 — unsummarized plans', () => {
     baseFixture(cwd);
     writeFile(cwd, '.planning/phases/01-foo/01-01-PLAN.md', '# Plan\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const phase = snap.phases.value.find((p) => p.dir === '01-foo');
     assert.equal(phase.planCount, 1);
     assert.equal(phase.summaryCount, 0);
@@ -199,7 +200,7 @@ describe('I001 — unsummarized plans', () => {
     baseFixture(cwd);
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleByCode['I001'].check(snap), []);
   });
 });
@@ -218,7 +219,7 @@ describe('W009 — missing VALIDATION.md', () => {
       '# Research\n\n## Validation Architecture\n\nSome content.\n',
     );
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.researchValidationStatus.value.find((e) => e.dir === '01-foo');
     assert.equal(entry.hasValidationArchitecture, true);
     assert.equal(entry.hasValidationMd, false);
@@ -247,7 +248,7 @@ describe('W009 — missing VALIDATION.md', () => {
     );
     writeFile(cwd, '.planning/phases/01-foo/01-VALIDATION.md', '# Validation\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleByCode['W009'].check(snap), []);
   });
 
@@ -258,7 +259,7 @@ describe('W009 — missing VALIDATION.md', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
     writeFile(cwd, '.planning/phases/01-foo/01-RESEARCH.md', '# Research\n\nNo relevant heading here.\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleByCode['W009'].check(snap), []);
   });
 });
@@ -280,7 +281,7 @@ describe('rule/severity 1:1 (§8.2 rule 1)', () => {
       '## Validation Architecture\n',
     );
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     for (const rule of RULES) {
       for (const diagnostic of rule.check(snap)) {
         assert.equal(diagnostic.code, rule.code);
@@ -306,7 +307,7 @@ describe('W030 — verification report status outside the closed set', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
     writeFile(cwd, '.planning/phases/01-foo/01-VERIFICATION.md', '---\nstatus: verified\n---\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleByCode['W030'].check(snap);
     assert.deepEqual(diagnostics.map((d) => d.code), ['W030']);
     assert.match(diagnostics[0].message, /01-VERIFICATION\.md/);
@@ -328,7 +329,7 @@ describe('W030 — verification report status outside the closed set', () => {
       baseFixture(cwd);
       makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
       writeFile(cwd, '.planning/phases/01-foo/01-VERIFICATION.md', `---\nstatus: ${status}\n---\n`);
-      assert.deepEqual(ruleByCode['W030'].check(buildPlanningSnapshot(cwd)), [], status);
+      assert.deepEqual(ruleByCode['W030'].check(buildPlanningSnapshot(resolveProjectContext(cwd))), [], status);
     }
   });
 });

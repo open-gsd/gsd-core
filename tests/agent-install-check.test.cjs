@@ -43,6 +43,7 @@ const EXPECTED_AGENTS = Object.keys(MODEL_PROFILES);
 const { CLAUDE_AGENT_ALIASES } = require(
   path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'model-catalog.cjs'),
 );
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Environment isolation ────────────────────────────────────────────────────
 
@@ -1257,7 +1258,7 @@ describe('cmdValidateAgents surfaces the Codex posture result (#3242 row 20)', (
       `name = "${EXPECTED_AGENTS[0]}"\nmodel = "sonnet"\ndeveloper_instructions = '''\nWork.\n'''\n`,
     );
 
-    const written = captureFdSync(1, () => cmdValidateAgents(tmpDir, false));
+    const written = captureFdSync(1, () => cmdValidateAgents(resolveProjectContext(tmpDir), false));
 
     const parsed = JSON.parse(written);
     assert.ok(

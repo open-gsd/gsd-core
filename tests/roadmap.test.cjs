@@ -15,6 +15,8 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks, tokenizeHeadings, collectSection, iterateBullets } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitTableRow, isDelimiterRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { extractPhaseFieldMultiline } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('roadmap get-phase command', () => {
   let tmpDir;
@@ -1495,7 +1497,7 @@ describe('#3057 B3: roadmap update-plan-progress — verification staleness-chec
    * corrupts the captured payload into two concatenated JSON objects).
    */
   function captureUpdatePlanProgress(t, cwd, phaseNum) {
-    const captured = captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(cwd, phaseNum, false));
+    const captured = captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(cwd), phaseNum, false));
     assert.ok(captured.length > 0, 'cmdRoadmapUpdatePlanProgress produced no stdout output');
     return captured;
   }
@@ -5812,7 +5814,7 @@ describe('#3885 (ADR-3473 §8.5): countPhasePlansAndSummaries distinguishes unre
     cleanup(tmpDir);
   });
 
-  // Runs `roadmapLib.cmdRoadmapAnalyze(cwd, false)` while capturing the raw
+  // Runs `roadmapLib.cmdRoadmapAnalyze(ctx, false)` while capturing the raw
   // fd-1 bytes `output()` writes via `fs.writeSync`, and returns the parsed
   // JSON result. Restores `fs.writeSync` in `finally` even if analyze throws.
   function runAnalyzeCapturingStdout(cwd) {
@@ -5827,7 +5829,7 @@ describe('#3885 (ADR-3473 §8.5): countPhasePlansAndSummaries distinguishes unre
       return len;
     };
     try {
-      roadmapLib.cmdRoadmapAnalyze(cwd, false);
+      roadmapLib.cmdRoadmapAnalyze(stubProjectContext(cwd), false);
     } finally {
       fs.writeSync = origWriteSync;
     }
@@ -6030,7 +6032,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.writeFileSync(path.join(p1, '01-01-SUMMARY.md'), '# Summary 1');
       fs.writeFileSync(path.join(p1, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n# Verification\n');
 
-      const first = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const first = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const firstOut = JSON.parse(first.stdout);
       assert.strictEqual(firstOut.updated, true, 'setup: first run must be a real change');
 
@@ -6038,7 +6040,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       const beforeSecond = fs.readFileSync(roadmapPath, 'utf-8');
       const beforeMtime = fs.statSync(roadmapPath).mtimeMs;
 
-      const second = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const second = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const secondOut = JSON.parse(second.stdout);
 
       assert.strictEqual(secondOut.updated, false, 'idempotent re-run must not report updated:true');
@@ -6076,7 +6078,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.writeFileSync(path.join(p1, '01-02-PLAN.md'), '# Plan 2');
       fs.writeFileSync(path.join(p1, '01-01-SUMMARY.md'), '# Summary 1');
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, true);
       assert.strictEqual(stderr, '', 'a real change must not emit a decline disclosure');
@@ -6093,7 +6095,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.mkdirSync(p1, { recursive: true });
       fs.writeFileSync(path.join(p1, '01-01-PLAN.md'), '# Plan 1');
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'ROADMAP.md not found');
@@ -6113,7 +6115,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       fs.mkdirSync(p1, { recursive: true });
       fs.writeFileSync(path.join(p1, '01-CONTEXT.md'), '# Context');
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'No plans found');
@@ -6137,7 +6139,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       );
       // No .planning/phases/* directory for phase 2 anywhere on disk.
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '2', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '2', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'phase 2 not found');
@@ -6154,7 +6156,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       );
       fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-foundation'), { recursive: true });
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'phase 1 has no plans');
@@ -6168,7 +6170,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       // is created at all, which is the fixture this row needs.
       tmpDir = createTempProject();
 
-      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '1', false); });
+      const { stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '1', false); });
       const out = JSON.parse(stdout);
       assert.strictEqual(out.updated, false);
       assert.strictEqual(out.reason, 'ROADMAP.md not found');
@@ -6204,7 +6206,7 @@ describe('#3957 (epic #3473 B9): no-op decline reports the real condition', () =
       };
       let stdout, stderr;
       try {
-        ({ stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(tmpDir, '1', false); }));
+        ({ stdout, stderr } = captureCliIO(() => { roadmapLib.cmdRoadmapAnnotateDependencies(stubProjectContext(tmpDir), '1', false); }));
       } finally {
         fs.readFileSync = originalReadFileSync;
       }
@@ -7340,8 +7342,8 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
     const build = (k, m) => [...Array(k).fill(SHIPPED).flat(), ...ACTIVE, ...Array(m).fill(BACKLOG).flat()].join('\n');
     fc.assert(fc.property(fc.nat({ max: 3 }), fc.nat({ max: 3 }), (k, m) => {
       const content = build(k, m);
-      const at = activeScopeStart(content, tmpDir);
-      assert.strictEqual(at, activeScopeStart(build(k, 0), tmpDir), 'backlog blocks after the heading never move the start');
+      const at = activeScopeStart(content, resolveProjectContext(tmpDir));
+      assert.strictEqual(at, activeScopeStart(build(k, 0), resolveProjectContext(tmpDir)), 'backlog blocks after the heading never move the start');
       const scope = content.slice(at);
       assert.ok(scope.trimStart().startsWith('## v2.0 Active'), `scope starts at the active milestone (k=${k})`);
       assert.ok(!scope.includes('Old Scheduler'), 'no shipped block is in scope');
@@ -7354,7 +7356,7 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
       '- [ ] **Phase 2: Active**', '- [ ] **Phase 3: Active**', '',
       '<details>', '<summary>Backlog A</summary>', '- [ ] **Phase 999.1: A**', '</details>',
       '<details>', '<summary>Backlog B</summary>', '- [ ] **Phase 999.2: B**', '</details>'].join('\n');
-    const scope = content.slice(activeScopeStart(content, tmpDir));
+    const scope = content.slice(activeScopeStart(content, resolveProjectContext(tmpDir)));
     assert.ok(scope.includes('Phase 2: Active'), 'active phases stay in scope');
     assert.ok(!scope.includes('Phase 1: Old'), 'shipped block stays out');
   });
@@ -7660,11 +7662,11 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
     const { activeScope } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
     const below = [...ACTIVE, '<DETAILS>', '<summary>old</summary>', '- [ ] **Phase 68: Old**', '</DETAILS>', ''].join('\n');
-    const a = activeScope(below, tmpDir);
+    const a = activeScope(below, resolveProjectContext(tmpDir));
     assert.strictEqual(a.end, below.indexOf('<DETAILS>'));
     assert.ok(!below.slice(a.start, a.end).includes('Old'));
     const above = ['<DETAILS>', '<summary>old</summary>', '</DETAILS>', ...ACTIVE].join('\n');
-    const b = activeScope(above, tmpDir);
+    const b = activeScope(above, resolveProjectContext(tmpDir));
     assert.strictEqual(above.slice(b.start).trimStart().split('\n', 1)[0], '## v2.0 Active');
     assert.strictEqual(b.end, above.length);
   });
@@ -7673,7 +7675,7 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
     const { activeScope } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n');
     const content = ['<details>', '<summary>v1.0</summary>', '', ...ACTIVE].join('\n');
-    assert.strictEqual(activeScope(content, tmpDir).start, 0);
+    assert.strictEqual(activeScope(content, resolveProjectContext(tmpDir)).start, 0);
   });
 
   test('property: no number of shipped blocks below the active milestone enters its writable scope', () => {
@@ -7684,7 +7686,7 @@ describe('#5221: roadmap update-plan-progress — active milestone scope and pha
       const tag = (t) => (upper ? t.toUpperCase() : t);
       const block = SHIPPED.map((l) => (l === '<details>' ? tag(l) : l === '</details>' ? tag(l) : l));
       const content = [...Array(above).fill(block).flat(), ...ACTIVE, ...Array(below).fill(block).flat()].join('\n');
-      const { start, end } = activeScope(content, tmpDir);
+      const { start, end } = activeScope(content, resolveProjectContext(tmpDir));
       const scope = content.slice(start, end);
       assert.ok(!scope.includes('Old Scheduler'), `above=${above} below=${below}`);
       assert.ok(scope.includes('## v2.0 Active'));
@@ -8076,7 +8078,7 @@ describe('roadmap update-plan-progress active-region scoping (#5553)', () => {
       return { ...masked, visible: masked.visible.replace(/<!-- gsd-archived-details-\S+ -->/, '') };
     });
     t.mock.method(process.stderr, 'write', () => true);
-    const out = JSON.parse(captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(tmpDir, '1', false)));
+    const out = JSON.parse(captureFdSync(1, () => roadmapMod.cmdRoadmapUpdatePlanProgress(stubProjectContext(tmpDir), '1', false)));
     assert.strictEqual(out.updated, false);
     assert.strictEqual(out.reason, 'archive_placeholder_lost');
     assert.ok(fs.readFileSync(roadmapPath).equals(before), 'ROADMAP.md byte-identical');
@@ -8158,7 +8160,7 @@ describe('inserted phase name readers agree on the bare name (#5824)', () => {
 
   test('getRoadmapPhaseInternal returns the bare name for an inserted phase (#5824)', () => {
     const { getRoadmapPhaseInternal } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-    assert.strictEqual(getRoadmapPhaseInternal(tmpDir, '1.1').phase_name, 'Hotfix rows');
+    assert.strictEqual(getRoadmapPhaseInternal(stubProjectContext(tmpDir), '1.1').phase_name, 'Hotfix rows');
   });
 
   test('a user description containing (INSERTED) keeps it; only the trailing tool marker is stripped (#5824)', () => {

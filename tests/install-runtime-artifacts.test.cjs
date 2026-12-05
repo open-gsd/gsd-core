@@ -6125,7 +6125,7 @@ describe('Bug #2973: dev-preferences default writer path is skills/gsd-dev-prefe
       const driver = path.join(tmpHome, 'driver.js');
       fs.writeFileSync(driver, `
         const m = require(${JSON.stringify(PROFILE_OUTPUT)});
-        m.cmdGenerateDevPreferences(${JSON.stringify(tmpHome)}, { analysis: ${JSON.stringify(analysisPath)} }, false);
+        m.cmdGenerateDevPreferences(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(tmpHome) + ')'}, { analysis: ${JSON.stringify(analysisPath)} }, false);
       `);
       const result = cp.spawnSync(process.execPath, [driver], {
         // #2665: TEST_ENV_BASE must be merged in explicitly here. This is a RAW

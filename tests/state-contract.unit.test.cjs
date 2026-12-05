@@ -70,6 +70,7 @@ const {
 const { deriveProgressFromRoadmap } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
 const { locateRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -163,7 +164,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.contract, '1.0.0');
     assert.strictEqual(STATE_CONTRACT_VERSION, '1.0.0');
   });
@@ -172,7 +173,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.flavor, 'core');
     assert.strictEqual(STATE_CONTRACT_FLAVOR, 'core');
   });
@@ -181,7 +182,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(
       sortedKeys(snapshot),
       ['contract', 'flavor', 'milestone', 'next', 'phases', 'updated_at'].sort(),
@@ -192,7 +193,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(Object.keys(snapshot), CONTRACT_KEY_ORDER);
     assert.deepStrictEqual(CONTRACT_KEY_ORDER, ['contract', 'flavor', 'milestone', 'phases', 'next', 'updated_at']);
   });
@@ -201,7 +202,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.ok(snapshot.phases.length > 0);
     for (const phase of snapshot.phases) {
       assert.deepStrictEqual(sortedKeys(phase), PHASE_KEY_ORDER.slice().sort());
@@ -220,7 +221,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     // No STATE.md, no ROADMAP.md — no milestone evidence anywhere.
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.ok('milestone' in snapshot, 'milestone key must be present even when unresolved');
     assert.strictEqual(snapshot.milestone, null);
   });
@@ -229,7 +230,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps({ classify: () => { throw new Error('boom'); } }));
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps({ classify: () => { throw new Error('boom'); } }));
     assert.ok('next' in snapshot, 'next key must be present even when unresolved');
     assert.strictEqual(snapshot.next, null);
   });
@@ -238,7 +239,7 @@ describe('state contract — contract surface (Hyrum locks)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.updated_at, FIXED_ISO);
     assert.strictEqual(new Date(snapshot.updated_at).toISOString(), snapshot.updated_at);
   });
@@ -251,22 +252,22 @@ describe('state contract — happy path', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     const onDisk = readStateJson(tmpDir);
     assert.strictEqual(onDisk.phases.length, 2);
     assert.notStrictEqual(onDisk.milestone, null);
-    assert.deepStrictEqual(onDisk, buildStateContract(tmpDir, fixedDeps()));
+    assert.deepStrictEqual(onDisk, buildStateContract(stubProjectContext(tmpDir), fixedDeps()));
   });
 
   test('refreshesAnExistingSnapshot', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     const first = readStateJson(tmpDir);
     const laterMs = FIXED_EPOCH_MS + 60000;
-    publishStateContract(tmpDir, fixedDeps({ now: () => laterMs }));
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps({ now: () => laterMs }));
     const second = readStateJson(tmpDir);
     assert.strictEqual(second.updated_at, new Date(laterMs).toISOString());
     assert.notStrictEqual(second.updated_at, first.updated_at);
@@ -276,7 +277,7 @@ describe('state contract — happy path', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(result, { published: true, reason: PUBLISH_REASON.PUBLISHED });
   });
 });
@@ -288,7 +289,7 @@ describe('state contract — status mapping', () => {
     writeProgressRoadmap(cwd, [
       { Phase: '1. Foo', 'Plans Complete': '0/1', Status: statusCell, Completed: '-' },
     ]);
-    const snapshot = buildStateContract(cwd, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(cwd), fixedDeps());
     return snapshot.phases[0].status;
   }
 
@@ -344,7 +345,7 @@ describe('state contract — Phase Status Module consumers (#5060)', () => {
     writeProgressRoadmap(cwd, [
       { Phase: '1. Foo', 'Plans Complete': '0/1', Status: statusCell, Completed: '-' },
     ]);
-    const snapshot = buildStateContract(cwd, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(cwd), fixedDeps());
     return snapshot.phases[0].status;
   }
 
@@ -382,7 +383,7 @@ describe('state contract — phase cell parsing', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '1. Foundation', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(
       { number: snapshot.phases[0].number, name: snapshot.phases[0].name },
       { number: '1', name: 'Foundation' },
@@ -395,7 +396,7 @@ describe('state contract — phase cell parsing', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '01', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases[0].number, '01');
     assert.strictEqual(snapshot.phases[0].name, null);
   });
@@ -406,7 +407,7 @@ describe('state contract — phase cell parsing', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '2.1 Critical Fix (INSERTED)', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(
       { number: snapshot.phases[0].number, name: snapshot.phases[0].name },
       { number: '2.1', name: 'Critical Fix (INSERTED)' },
@@ -420,7 +421,7 @@ describe('state contract — phase cell parsing', () => {
       { Phase: '0. Sentinel', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
       { Phase: '1. Real', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number), ['1']);
   });
 
@@ -431,7 +432,7 @@ describe('state contract — phase cell parsing', () => {
       { Phase: '999.1 Backlog', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
       { Phase: '1. Real', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number), ['1']);
   });
 
@@ -442,7 +443,7 @@ describe('state contract — phase cell parsing', () => {
       { Phase: '—', 'Plans Complete': '-', Status: '-', Completed: '-' },
       { Phase: '1. Real', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number), ['1']);
   });
 
@@ -453,7 +454,7 @@ describe('state contract — phase cell parsing', () => {
       { Phase: '1. First', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
       { Phase: '1. First', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 2);
   });
 
@@ -465,7 +466,7 @@ describe('state contract — phase cell parsing', () => {
       { Phase: '2. Bar', 'Plans Complete': '0/2', Status: 'Not started', Completed: '-' },
       { Phase: '3. Baz', 'Plans Complete': '1/1', Status: 'Complete', Completed: '2025-01-02' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     const roadmapContent = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     const owner = deriveProgressFromRoadmap(roadmapContent);
     const completeCount = snapshot.phases.filter((p) => p.status === PHASE_STATUS.COMPLETE).length;
@@ -491,7 +492,7 @@ describe('state contract — table location', () => {
       ...decoy,
       ...real,
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number), ['1']);
   });
 
@@ -501,7 +502,7 @@ describe('state contract — table location', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '1. Real', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ], { heading: false });
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number), ['1']);
   });
 
@@ -512,12 +513,12 @@ describe('state contract — table location', () => {
       { Phase: '1. Foo', 'Plans Complete': '1/1', Status: 'Complete', Completed: '2025-01-01' },
     ];
     writeProgressRoadmap(tmpDir, rows);
-    const canonical = buildStateContract(tmpDir, fixedDeps());
+    const canonical = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
 
     const tmpDir2 = createTempProject();
     t.after(() => cleanup(tmpDir2));
     writeProgressRoadmap(tmpDir2, rows, { columns: ['Status', 'Phase', 'Completed', 'Plans Complete'] });
-    const reordered = buildStateContract(tmpDir2, fixedDeps());
+    const reordered = buildStateContract(stubProjectContext(tmpDir2), fixedDeps());
 
     assert.deepStrictEqual(reordered.phases, canonical.phases);
   });
@@ -529,7 +530,7 @@ describe('state contract — table location', () => {
       { Phase: '1. Foo', 'Plans Complete': '1/1', Status: 'Complete', Completed: '2025-01-01' },
     ];
     writeProgressRoadmap(tmpDir, rows);
-    const canonical = buildStateContract(tmpDir, fixedDeps());
+    const canonical = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
 
     const tmpDir2 = createTempProject();
     t.after(() => cleanup(tmpDir2));
@@ -537,7 +538,7 @@ describe('state contract — table location', () => {
     writeProgressRoadmap(tmpDir2, injectedRows, {
       columns: [...CANONICAL_PROGRESS_COLUMNS, 'Owner'],
     });
-    const injected = buildStateContract(tmpDir2, fixedDeps());
+    const injected = buildStateContract(stubProjectContext(tmpDir2), fixedDeps());
 
     assert.deepStrictEqual(injected.phases, canonical.phases);
   });
@@ -550,7 +551,7 @@ describe('state contract — table location', () => {
       { Phase: '2. Features', Milestone: 'v1.0', 'Plans Complete': '2/2', Status: 'Complete', Completed: '2024-12-15' },
       { Phase: '5. Security', Milestone: 'v1.1', 'Plans Complete': '0/2', Status: 'Not started', Completed: '-' },
     ], { columns: ['Phase', 'Milestone', 'Plans Complete', 'Status', 'Completed'] });
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number).sort(), ['1', '2', '5'].sort());
   });
 
@@ -569,7 +570,7 @@ describe('state contract — table location', () => {
     ]);
     const roadmapContent = fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf8');
     const located = locateRoadmapProgress(roadmapContent).table;
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
 
     // Whatever the shared locator resolves — or fails to resolve — inside a
     // fence, this module's phases[] must agree with it exactly. Two
@@ -594,7 +595,7 @@ describe('state contract — checkbox fallback', () => {
       '- [x] **Phase 1: Foo** - one',
       '- [ ] **Phase 2: Bar** - two',
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 2);
   });
 
@@ -602,7 +603,7 @@ describe('state contract — checkbox fallback', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     writeCheckboxRoadmap(tmpDir, ['- [x] **Phase 1: Foo** - done']);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases[0].status, PHASE_STATUS.COMPLETE);
   });
 
@@ -611,7 +612,7 @@ describe('state contract — checkbox fallback', () => {
     t.after(() => cleanup(tmpDir));
     writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: executing', 'current_phase: 2']);
     writeCheckboxRoadmap(tmpDir, ['- [ ] **Phase 2: Bar** - active']);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases[0].status, PHASE_STATUS.IN_PROGRESS);
   });
 
@@ -620,7 +621,7 @@ describe('state contract — checkbox fallback', () => {
     t.after(() => cleanup(tmpDir));
     writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: executing', 'current_phase: 2']);
     writeCheckboxRoadmap(tmpDir, ['- [ ] **Phase 3: Baz** - later']);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases[0].status, PHASE_STATUS.PENDING);
   });
 
@@ -628,7 +629,7 @@ describe('state contract — checkbox fallback', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     writeCheckboxRoadmap(tmpDir, ['- [ ] **Phase 1: Foo** - no state.md at all']);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases[0].status, PHASE_STATUS.PENDING);
   });
 
@@ -641,7 +642,7 @@ describe('state contract — checkbox fallback', () => {
       'Plans:',
       '- [x] 01-01: a plan',
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 1);
     assert.strictEqual(snapshot.phases[0].number, '1');
   });
@@ -657,7 +658,7 @@ describe('state contract — checkbox fallback', () => {
       '- [x] **Phase 5: Real** - real phase',
       '',
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 1);
     assert.strictEqual(snapshot.phases[0].number, '5');
   });
@@ -674,7 +675,7 @@ describe('state contract — checkbox fallback', () => {
         { Phase: '1. FromTable', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
       ]),
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases.map((p) => p.number), ['1']);
   });
 
@@ -690,7 +691,7 @@ describe('state contract — checkbox fallback', () => {
       '**Goal**: Ship it',
       '',
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 1);
   });
 });
@@ -708,7 +709,7 @@ describe('state contract — milestone', () => {
       '🚧 **v1.1** Hardening', '',
       '### Phase 5: Foo', '',
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.milestone, 'v1.1 — Hardening');
   });
 
@@ -720,7 +721,7 @@ describe('state contract — milestone', () => {
       '# Roadmap: Test', '',
       'No milestone-name-bearing evidence anywhere in this document.', '',
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.milestone, 'v1.1');
   });
 
@@ -729,7 +730,7 @@ describe('state contract — milestone', () => {
     t.after(() => cleanup(tmpDir));
     writeState(tmpDir, ["gsd_state_version: '1.0'", 'status: planning']);
     writeRoadmap(tmpDir, ['# Roadmap: Test', '']);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.milestone, null);
   });
 });
@@ -738,10 +739,10 @@ describe('state contract — milestone', () => {
 
 describe('state contract — next (AC-2)', () => {
   function assertNextMatchesClassify(cwd) {
-    const expected = classifyProject(cwd);
+    const expected = classifyProject(stubProjectContext(cwd));
     const expectedAction = expected.actions.find((a) => a.recommended)
       ?? expected.actions.find((a) => a.id === expected.recommended);
-    const snapshot = buildStateContract(cwd, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(cwd), fixedDeps());
     assert.strictEqual(snapshot.next.command, expectedAction.command);
     assert.strictEqual(snapshot.next.label, expectedAction.label);
     assert.strictEqual(snapshot.next.reason, expected.summary);
@@ -751,9 +752,9 @@ describe('state contract — next (AC-2)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const expected = classifyProject(tmpDir);
+    const expected = classifyProject(stubProjectContext(tmpDir));
     const expectedAction = expected.actions.find((a) => a.recommended);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.next.command, expectedAction.command);
   });
 
@@ -761,9 +762,9 @@ describe('state contract — next (AC-2)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const expected = classifyProject(tmpDir);
+    const expected = classifyProject(stubProjectContext(tmpDir));
     const expectedAction = expected.actions.find((a) => a.recommended);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.next.label, expectedAction.label);
   });
 
@@ -771,8 +772,8 @@ describe('state contract — next (AC-2)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const expected = classifyProject(tmpDir);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const expected = classifyProject(stubProjectContext(tmpDir));
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.next.reason, expected.summary);
   });
 
@@ -803,7 +804,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
   test('doesNotCreatePlanningDirInANonGsdTree', (t) => {
     const tmpDir = createTempDir();
     t.after(() => cleanup(tmpDir));
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(result, { published: false, reason: PUBLISH_REASON.NO_PLANNING_DIR });
     assert.strictEqual(fs.existsSync(planningDirOf(tmpDir)), false);
   });
@@ -812,7 +813,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     // No ROADMAP.md written at all.
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     const onDisk = readStateJson(tmpDir);
     assert.deepStrictEqual(onDisk.phases, []);
@@ -823,7 +824,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     fs.mkdirSync(path.join(planningDirOf(tmpDir), 'ROADMAP.md'), { recursive: true });
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     assert.deepStrictEqual(readStateJson(tmpDir).phases, []);
   });
@@ -843,7 +844,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
       return original(p, ...rest);
     });
     t.after(() => mock.restoreAll());
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     assert.deepStrictEqual(readStateJson(tmpDir).phases, []);
   });
@@ -863,7 +864,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
       return original(p, ...rest);
     });
     t.after(() => mock.restoreAll());
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
   });
 
@@ -877,7 +878,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
       throw err;
     });
     t.after(() => mock.restoreAll());
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(result, { published: false, reason: PUBLISH_REASON.WRITE_FAILED });
   });
 
@@ -891,7 +892,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
       throw err;
     });
     t.after(() => mock.restoreAll());
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(result, { published: false, reason: PUBLISH_REASON.WRITE_FAILED });
   });
 
@@ -899,7 +900,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    const result = publishStateContract(tmpDir, fixedDeps({ classify: () => { throw new Error('boom'); } }));
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps({ classify: () => { throw new Error('boom'); } }));
     assert.strictEqual(result.published, true);
     assert.strictEqual(readStateJson(tmpDir).next, null);
   });
@@ -911,7 +912,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '1. Foo', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
   });
 
@@ -939,7 +940,7 @@ describe('state contract — degradation / never-fail (AC-3)', () => {
     for (const cwd of scenarios) {
       let threw = false;
       try {
-        publishStateContract(cwd, fixedDeps());
+        publishStateContract(stubProjectContext(cwd), fixedDeps());
       } catch {
         threw = true;
       }
@@ -958,7 +959,7 @@ describe('state contract — hostile input', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: `1. ${name}`, 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     assert.strictEqual(readStateJson(tmpDir).phases[0].name, name);
   });
@@ -969,7 +970,7 @@ describe('state contract — hostile input', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '1. ../../etc/passwd', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     assert.strictEqual(readStateJson(tmpDir).phases[0].name, '../../etc/passwd');
     assert.strictEqual(fs.existsSync(path.resolve(tmpDir, '..', 'etc', 'passwd')), false);
@@ -982,7 +983,7 @@ describe('state contract — hostile input', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: `1. ${name}`, 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     const parsed = JSON.parse(readStateJsonRaw(tmpDir));
     assert.strictEqual(parsed.phases[0].name, name);
   });
@@ -994,7 +995,7 @@ describe('state contract — hostile input', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: `1. ${name}`, 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     const parsed = JSON.parse(readStateJsonRaw(tmpDir));
     assert.strictEqual(parsed.phases[0].name, name);
   });
@@ -1006,7 +1007,7 @@ describe('state contract — hostile input', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '1. Foo', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ], { trailer: [filler] });
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(result.published, true);
     assert.strictEqual(readStateJson(tmpDir).phases.length, 1);
   });
@@ -1015,7 +1016,7 @@ describe('state contract — hostile input', () => {
     for (const body of ['0', '"str"', '']) {
       const tmpDir = createTempProject();
       writeRoadmapRaw(tmpDir, body);
-      const result = publishStateContract(tmpDir, fixedDeps());
+      const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
       assert.strictEqual(result.published, true);
       assert.deepStrictEqual(readStateJson(tmpDir).phases, []);
       cleanup(tmpDir);
@@ -1032,7 +1033,7 @@ describe('state contract — hostile input', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: `1. ${name}`, 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases[0].name, name);
   });
 });
@@ -1047,12 +1048,12 @@ describe('state contract — newlines / encoding', () => {
     const lf = createTempProject();
     t.after(() => cleanup(lf));
     writeProgressRoadmap(lf, rows, { eol: '\n' });
-    const lfSnapshot = buildStateContract(lf, fixedDeps());
+    const lfSnapshot = buildStateContract(stubProjectContext(lf), fixedDeps());
 
     const crlf = createTempProject();
     t.after(() => cleanup(crlf));
     writeProgressRoadmap(crlf, rows, { eol: '\r\n' });
-    const crlfSnapshot = buildStateContract(crlf, fixedDeps());
+    const crlfSnapshot = buildStateContract(stubProjectContext(crlf), fixedDeps());
 
     assert.deepStrictEqual(crlfSnapshot.phases, lfSnapshot.phases);
   });
@@ -1062,12 +1063,12 @@ describe('state contract — newlines / encoding', () => {
     const lf = createTempProject();
     t.after(() => cleanup(lf));
     writeCheckboxRoadmap(lf, bullets, { eol: '\n' });
-    const lfSnapshot = buildStateContract(lf, fixedDeps());
+    const lfSnapshot = buildStateContract(stubProjectContext(lf), fixedDeps());
 
     const crlf = createTempProject();
     t.after(() => cleanup(crlf));
     writeCheckboxRoadmap(crlf, bullets, { eol: '\r\n' });
-    const crlfSnapshot = buildStateContract(crlf, fixedDeps());
+    const crlfSnapshot = buildStateContract(stubProjectContext(crlf), fixedDeps());
 
     assert.deepStrictEqual(crlfSnapshot.phases, lfSnapshot.phases);
   });
@@ -1080,7 +1081,7 @@ describe('state contract — newlines / encoding', () => {
     ], { eol: '\r' });
     let threw = false;
     try {
-      buildStateContract(tmpDir, fixedDeps());
+      buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     } catch {
       threw = true;
     }
@@ -1097,7 +1098,7 @@ describe('state contract — newlines / encoding', () => {
       ]),
     ].join('\n');
     writeRoadmapRaw(tmpDir, content);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 1);
   });
 });
@@ -1109,7 +1110,7 @@ describe('state contract — boundary counts (data rows)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     writeProgressRoadmap(tmpDir, []);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(snapshot.phases, []);
   });
 
@@ -1119,7 +1120,7 @@ describe('state contract — boundary counts (data rows)', () => {
     writeProgressRoadmap(tmpDir, [
       { Phase: '1. Foo', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 1);
   });
 
@@ -1130,7 +1131,7 @@ describe('state contract — boundary counts (data rows)', () => {
       { Phase: '1. Foo', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
       { Phase: '2. Bar', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
-    const snapshot = buildStateContract(tmpDir, fixedDeps());
+    const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(snapshot.phases.length, 2);
   });
 });
@@ -1142,7 +1143,7 @@ describe('state contract — write mechanics', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     const raw = readStateJsonRaw(tmpDir);
     assert.doesNotThrow(() => JSON.parse(raw));
     assert.ok(raw.endsWith('\n'), 'state.json must end with a trailing newline');
@@ -1152,7 +1153,7 @@ describe('state contract — write mechanics', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.strictEqual(fs.existsSync(path.join(tmpDir, '.planning', 'state.json')), true);
   });
 
@@ -1160,7 +1161,7 @@ describe('state contract — write mechanics', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildFullFixture(tmpDir);
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     const entries = fs.readdirSync(planningDirOf(tmpDir));
     const tempSiblings = entries.filter((e) => e !== 'state.json' && e.includes('state.json'));
     assert.deepStrictEqual(tempSiblings, []);
@@ -1189,7 +1190,7 @@ describe('state contract — write mechanics', () => {
     }
 
     const before = snapshotTree();
-    publishStateContract(tmpDir, fixedDeps());
+    publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     const after = snapshotTree();
     assert.deepStrictEqual(after, before);
   });
@@ -1212,7 +1213,7 @@ describe('state contract — write mechanics', () => {
       if (savedWs === undefined) delete process.env.GSD_WORKSTREAM;
       else process.env.GSD_WORKSTREAM = savedWs;
     });
-    const result = publishStateContract(tmpDir, fixedDeps());
+    const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     assert.deepStrictEqual(result, { published: true, reason: PUBLISH_REASON.PUBLISHED });
     const wsPath = path.join(wsRoot, 'state.json');
     assert.strictEqual(fs.existsSync(wsPath), true);
@@ -1253,7 +1254,7 @@ describe('state contract — property-based', () => {
             Owner: 'nobody',
           }));
           writeProgressRoadmap(tmpDir, rows, { columns });
-          const snapshot = buildStateContract(tmpDir, fixedDeps());
+          const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
           for (const phase of snapshot.phases) {
             assert.ok(allowedStatuses.includes(phase.status));
           }
@@ -1284,10 +1285,10 @@ describe('state contract — property-based', () => {
           writeProgressRoadmap(tmpDir, [
             { Phase: `1. ${name}`, 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
           ]);
-          const result = publishStateContract(tmpDir, fixedDeps());
+          const result = publishStateContract(stubProjectContext(tmpDir), fixedDeps());
           assert.strictEqual(result.published, true);
           const parsed = JSON.parse(readStateJsonRaw(tmpDir));
-          const snapshot = buildStateContract(tmpDir, fixedDeps());
+          const snapshot = buildStateContract(stubProjectContext(tmpDir), fixedDeps());
           assert.deepStrictEqual(parsed, snapshot);
         },
       ),
@@ -1312,8 +1313,8 @@ describe('state contract — independence', () => {
       { Phase: '9. Beta', 'Plans Complete': '0/2', Status: 'Not started', Completed: '-' },
     ]);
 
-    const snapA = buildStateContract(dirA, fixedDeps());
-    const snapB = buildStateContract(dirB, fixedDeps());
+    const snapA = buildStateContract(stubProjectContext(dirA), fixedDeps());
+    const snapB = buildStateContract(stubProjectContext(dirB), fixedDeps());
 
     assert.notDeepStrictEqual(snapA.phases, snapB.phases);
     assert.deepStrictEqual(snapA.phases.map((p) => p.number), ['1']);
@@ -1333,8 +1334,8 @@ describe('state contract — independence', () => {
       { Phase: '2. Beta', 'Plans Complete': '0/1', Status: 'Not started', Completed: '-' },
     ]);
 
-    const bThenA = [buildStateContract(dirB, fixedDeps()), buildStateContract(dirA, fixedDeps())];
-    const aThenB = [buildStateContract(dirA, fixedDeps()), buildStateContract(dirB, fixedDeps())];
+    const bThenA = [buildStateContract(stubProjectContext(dirB), fixedDeps()), buildStateContract(stubProjectContext(dirA), fixedDeps())];
+    const aThenB = [buildStateContract(stubProjectContext(dirA), fixedDeps()), buildStateContract(stubProjectContext(dirB), fixedDeps())];
 
     assert.deepStrictEqual(bThenA[1], aThenB[0]);
     assert.deepStrictEqual(bThenA[0], aThenB[1]);
@@ -1368,7 +1369,7 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
     t.after(() => cleanup(tmpDir));
     writeConvention(tmpDir, MP);
     writeProgressRoadmap(tmpDir, TABLE_ROWS);
-    const phases = buildStateContract(tmpDir, fixedDeps()).phases;
+    const phases = buildStateContract(stubProjectContext(tmpDir), fixedDeps()).phases;
     assert.deepStrictEqual(phases.map((p) => p.number), ['3-01', '10-12', '3-1', '3-01.1', '2.1', '4']);
     assert.deepStrictEqual(phases.map((p) => p.name), ['Create layer', 'Many digits', 'Short tail', 'Dotted tail', 'Hardening', 'Plain']);
   });
@@ -1379,7 +1380,7 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
       t.after(() => cleanup(tmpDir));
       writeConvention(tmpDir, convention);
       writeProgressRoadmap(tmpDir, TABLE_ROWS);
-      const numbers = buildStateContract(tmpDir, fixedDeps()).phases.map((p) => p.number);
+      const numbers = buildStateContract(stubProjectContext(tmpDir), fixedDeps()).phases.map((p) => p.number);
       assert.deepStrictEqual(numbers, ['3', '10', '3', '3', '2.1', '4'], String(convention));
     }
   });
@@ -1402,7 +1403,7 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     writeChecklistProject(tmpDir, MP);
-    const phases = buildStateContract(tmpDir, fixedDeps()).phases;
+    const phases = buildStateContract(stubProjectContext(tmpDir), fixedDeps()).phases;
     assert.deepStrictEqual(phases.map((p) => p.number), ['3-01', '10-12', '3-1', '2.1', '4']);
     assert.deepStrictEqual(phases.map((p) => p.name), ['Create layer', 'Many digits', 'Short tail', 'Hardening', 'Plain']);
     assert.deepStrictEqual(
@@ -1417,7 +1418,7 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
       const tmpDir = createTempProject();
       t.after(() => cleanup(tmpDir));
       writeChecklistProject(tmpDir, convention);
-      const numbers = buildStateContract(tmpDir, fixedDeps()).phases.map((p) => p.number);
+      const numbers = buildStateContract(stubProjectContext(tmpDir), fixedDeps()).phases.map((p) => p.number);
       assert.deepStrictEqual(numbers, ['3', '10', '3', '2.1', '4'], String(convention));
     }
   });
@@ -1427,7 +1428,7 @@ describe('state contract — milestone-prefixed phase ids (#5626)', () => {
     t.after(() => cleanup(tmpDir));
     writeFile(tmpDir, '.planning/config.json', '{ not json');
     writeProgressRoadmap(tmpDir, TABLE_ROWS);
-    const numbers = buildStateContract(tmpDir, fixedDeps()).phases.map((p) => p.number);
+    const numbers = buildStateContract(stubProjectContext(tmpDir), fixedDeps()).phases.map((p) => p.number);
     assert.deepStrictEqual(numbers, ['3', '10', '3', '3', '2.1', '4']);
   });
 });

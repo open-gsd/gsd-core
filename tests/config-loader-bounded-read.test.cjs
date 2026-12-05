@@ -25,6 +25,7 @@ const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const { loadConfigResolved, CONFIG_MAX_BYTES, readConfigFileBounded } = configLoader;
 
@@ -67,7 +68,7 @@ describe('#5759 config size boundary — limit-1, limit, limit+1', () => {
       fs.writeFileSync(configPath(), paddedConfig({ model_profile: 'quality' }, CONFIG_MAX_BYTES + delta));
       assert.strictEqual(fs.statSync(configPath()).size, CONFIG_MAX_BYTES + delta);
 
-      const r = loadConfigResolved(tmpDir);
+      const r = loadConfigResolved(stubProjectContext(tmpDir));
       assert.strictEqual(r.reason, 'resolved');
       assert.strictEqual(r.degraded, false);
       assert.strictEqual(r.config.model_profile, 'quality');
@@ -79,8 +80,8 @@ describe('#5759 config size boundary — limit-1, limit, limit+1', () => {
 
     let first;
     const writes = captureStderr(() => {
-      first = loadConfigResolved(tmpDir);
-      loadConfigResolved(tmpDir);
+      first = loadConfigResolved(stubProjectContext(tmpDir));
+      loadConfigResolved(stubProjectContext(tmpDir));
     });
 
     assert.strictEqual(first.reason, 'config_unreadable');
@@ -103,14 +104,14 @@ describe('#5759 parity — absent, corrupt, precedence are unchanged', () => {
   const wsConfig = () => path.join(tmpDir, '.planning', 'workstreams', 'ws1', 'config.json');
 
   test('an absent config is not_configured, not a fault', () => {
-    const r = loadConfigResolved(tmpDir);
+    const r = loadConfigResolved(stubProjectContext(tmpDir));
     assert.strictEqual(r.reason, 'not_configured');
     assert.strictEqual(r.degraded, false);
   });
 
   test('a corrupt config is config_unparseable, not absent', () => {
     fs.writeFileSync(rootConfig(), '{"model_profile": ');
-    const r = loadConfigResolved(tmpDir);
+    const r = loadConfigResolved(stubProjectContext(tmpDir));
     assert.strictEqual(r.reason, 'config_unparseable');
     assert.strictEqual(r.degraded, true);
   });
@@ -118,7 +119,7 @@ describe('#5759 parity — absent, corrupt, precedence are unchanged', () => {
   test('a workstream value wins over the root value', () => {
     fs.writeFileSync(rootConfig(), JSON.stringify({ model_profile: 'budget' }));
     fs.writeFileSync(wsConfig(), JSON.stringify({ model_profile: 'quality' }));
-    const r = loadConfigResolved(tmpDir, { workstream: 'ws1' });
+    const r = loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws1' });
     assert.strictEqual(r.source, 'workstream');
     assert.strictEqual(r.config.model_profile, 'quality');
   });
@@ -164,7 +165,7 @@ describe('#5759 parity — migrateOnDisk applies the same size cap as readConfig
       const file = path.join(tmpDir, 'config.json');
       fs.writeFileSync(file, paddedConfig({ branching_strategy: 'phase' }, CONFIG_MAX_BYTES + delta));
 
-      const report = migrateOnDisk(tmpDir, file);
+      const report = migrateOnDisk(stubProjectContext(tmpDir), file);
 
       assert.strictEqual(report.migrated, migrates);
     });
@@ -188,7 +189,7 @@ describe('#5759 the unusable-config warning names what is applied instead', () =
     fs.mkdirSync(wsConfig());
 
     let resolution;
-    const writes = captureStderr(() => { resolution = loadConfigResolved(tmpDir, { workstream: 'ws1' }); });
+    const writes = captureStderr(() => { resolution = loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws1' }); });
 
     assert.strictEqual(resolution.source, 'root');
     assert.strictEqual(resolution.config.model_profile, 'budget');
@@ -200,7 +201,7 @@ describe('#5759 the unusable-config warning names what is applied instead', () =
   test('an unusable root config with no workstream says defaults are used', () => {
     fs.mkdirSync(rootConfig());
 
-    const writes = captureStderr(() => { loadConfigResolved(tmpDir); });
+    const writes = captureStderr(() => { loadConfigResolved(stubProjectContext(tmpDir)); });
 
     const warning = warningFor(writes, rootConfig());
     assert.ok(warning.includes('using defaults instead'), warning);
@@ -210,7 +211,7 @@ describe('#5759 the unusable-config warning names what is applied instead', () =
   test('an unusable workstream config with no root config says defaults are used', () => {
     fs.mkdirSync(wsConfig());
 
-    const writes = captureStderr(() => { loadConfigResolved(tmpDir, { workstream: 'ws1' }); });
+    const writes = captureStderr(() => { loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws1' }); });
 
     const warning = warningFor(writes, wsConfig());
     assert.ok(warning.includes('using defaults instead'), warning);
@@ -221,7 +222,7 @@ describe('#5759 the unusable-config warning names what is applied instead', () =
     fs.mkdirSync(rootConfig());
     fs.writeFileSync(wsConfig(), JSON.stringify({ model_profile: 'quality' }));
 
-    const writes = captureStderr(() => { loadConfigResolved(tmpDir, { workstream: 'ws1' }); });
+    const writes = captureStderr(() => { loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws1' }); });
 
     const warning = warningFor(writes, rootConfig());
     assert.ok(warning.length > 0, 'the unusable root config is still reported');

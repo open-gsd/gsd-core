@@ -8,6 +8,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const { computeMigrationPlan, applyMigration, rewriteRoadmapLines } = require('../gsd-core/bin/lib/roadmap-upgrade.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 /**
  * Build a git project whose `.planning/` is GITIGNORED (commit_docs:false) —
@@ -53,7 +54,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
     const dir = makeGitignoredPlanningProject();
     t.after(() => cleanup(dir));
 
-    const plan = computeMigrationPlan(dir);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.equal(plan.alreadyMigrated, false);
     assert.ok(plan.phases.length >= 1, 'fixture must produce phase renames');
     assert.ok(plan.roadmapEdits.length >= 1, 'fixture must produce roadmap edits');
@@ -75,7 +76,7 @@ describe('roadmap upgrade rollback (#1542)', () => {
     });
     t.after(() => writeMock.mock.restore());
 
-    assert.throws(() => applyMigration(dir, plan, { dryRun: false }), /Migration failed/);
+    assert.throws(() => applyMigration(stubProjectContext(dir), plan, { dryRun: false }), /Migration failed/);
 
     // The rollback must have actually restored the workspace — not just claimed to.
     const after = snapshotPlanning(dir);
@@ -88,10 +89,10 @@ describe('roadmap upgrade rollback (#1542)', () => {
     const dir = makeGitignoredPlanningProject();
     t.after(() => cleanup(dir));
 
-    const plan = computeMigrationPlan(dir);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
     const before = snapshotPlanning(dir);
 
-    const result = applyMigration(dir, plan, { dryRun: false });
+    const result = applyMigration(stubProjectContext(dir), plan, { dryRun: false });
 
     assert.equal(result.applied, true);
     const after = snapshotPlanning(dir);
@@ -133,12 +134,12 @@ describe('roadmap upgrade config activation (#4698 Blocker 1)', () => {
       ['## v1.0: First Milestone', '', '### Phase 1: Foo', '', '### Phase 2: Bar', ''].join('\n'),
     );
 
-    const plan = computeMigrationPlan(dir);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.equal(plan.alreadyMigrated, false);
     assert.equal(plan.phases.length, 0, 'no phase directories exist on disk to rename');
     assert.ok(plan.roadmapEdits.length >= 1, 'headings must still be converted');
 
-    const result = applyMigration(dir, plan, { dryRun: false });
+    const result = applyMigration(stubProjectContext(dir), plan, { dryRun: false });
 
     assert.equal(result.applied, true);
     const roadmap = fs.readFileSync(path.join(dir, '.planning', 'ROADMAP.md'), 'utf8');
@@ -161,7 +162,7 @@ describe('roadmap upgrade config activation (#4698 Blocker 1)', () => {
     fs.writeFileSync(configPath, JSON.stringify({ phase_id_convention: null }, null, 2) + '\n');
 
     const emptyPlan = { alreadyMigrated: false, phases: [], roadmapEdits: [], crossRefEdits: [] };
-    const result = applyMigration(dir, emptyPlan, { dryRun: false });
+    const result = applyMigration(stubProjectContext(dir), emptyPlan, { dryRun: false });
 
     assert.equal(result.applied, true);
     const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -191,8 +192,8 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     fs.writeFileSync(project, 'Phase 1: Foo shipped.\n```\nPhase 2: Bar in a fence\n```\n');
     fs.writeFileSync(state, '# Project State\n\n**Current Phase:** Phase 2: Bar\n');
 
-    const plan = computeMigrationPlan(dir);
-    const result = applyMigration(dir, plan, { dryRun: false });
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const result = applyMigration(stubProjectContext(dir), plan, { dryRun: false });
 
     assert.equal(result.applied, true);
     assert.ok(result.editedFiles.includes('PROJECT.md'));
@@ -212,7 +213,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const project = path.join(dir, '.planning', 'PROJECT.md');
     fs.writeFileSync(project, 'Phase 1: Foo shipped.\r\nbody\r\n');
 
-    applyMigration(dir, computeMigrationPlan(dir), { dryRun: false });
+    applyMigration(stubProjectContext(dir), computeMigrationPlan(stubProjectContext(dir)), { dryRun: false });
 
     assert.equal(fs.readFileSync(project, 'utf8'), 'Phase 1-01: Foo shipped.\r\nbody\r\n');
   });
@@ -223,7 +224,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     const state = path.join(dir, '.planning', 'STATE.md');
     fs.writeFileSync(state, '---\nstatus: executing\n---\n\n# Project State\n\n**Current Phase:** Phase 2: Bar\n');
 
-    applyMigration(dir, computeMigrationPlan(dir), { dryRun: false });
+    applyMigration(stubProjectContext(dir), computeMigrationPlan(stubProjectContext(dir)), { dryRun: false });
 
     const after = fs.readFileSync(state, 'utf8');
     assert.ok(after.startsWith('---\n'), 'frontmatter fence kept');
@@ -240,10 +241,10 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
       fs.writeFileSync(file, unreadable);
       const before = fs.readFileSync(path.join(dir, '.planning', 'ROADMAP.md'), 'utf8');
 
-      const plan = computeMigrationPlan(dir);
+      const plan = computeMigrationPlan(stubProjectContext(dir));
       assert.ok(plan.crossRefEdits.some((edit) => edit.file === target), `precondition: ${target} has planned edits`);
 
-      assert.throws(() => applyMigration(dir, plan, { dryRun: false }), /Migration failed and rolled back/);
+      assert.throws(() => applyMigration(stubProjectContext(dir), plan, { dryRun: false }), /Migration failed and rolled back/);
       assert.equal(fs.readFileSync(path.join(dir, '.planning', 'ROADMAP.md'), 'utf8'), before);
       assert.equal(fs.readFileSync(file, 'utf8'), unreadable);
       assert.equal(fs.existsSync(path.join(dir, '.planning', 'config.json')), false);
@@ -298,10 +299,10 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
     t.after(() => cleanup(dir));
     const before = fs.readFileSync(path.join(dir, '.planning', 'ROADMAP.md'), 'utf8');
 
-    const plan = computeMigrationPlan(dir);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
     assert.ok(plan.roadmapEdits.length >= 1, 'precondition: the planner plans an edit for the heading');
 
-    assert.throws(() => applyMigration(dir, plan, { dryRun: false }), /Migration failed and rolled back/);
+    assert.throws(() => applyMigration(stubProjectContext(dir), plan, { dryRun: false }), /Migration failed and rolled back/);
     assert.equal(fs.readFileSync(path.join(dir, '.planning', 'ROADMAP.md'), 'utf8'), before);
     assert.equal(fs.existsSync(path.join(dir, '.planning', 'config.json')), false);
   });
@@ -331,7 +332,7 @@ describe('roadmap upgrade writes through the planning seams (#5217)', () => {
       crossRefEdits: [],
     };
 
-    assert.throws(() => applyMigration(dir, plan, { dryRun: false }), /changed since the migration plan was computed/);
+    assert.throws(() => applyMigration(stubProjectContext(dir), plan, { dryRun: false }), /changed since the migration plan was computed/);
     assert.equal(fs.readFileSync(planFile, 'utf8'), 'edited after planning\n');
     assert.equal(fs.existsSync(path.join(dir, '.planning', 'phases', '1-01-foo')), false, 'rename rolled back');
   });
@@ -368,7 +369,7 @@ describe('roadmap-upgrade clean-tree failure reports its cause (#5048)', () => {
     childProcess.spawnSync = () => result;
     let thrown;
     try {
-      applyMigration(dir, EMPTY_PLAN, { dryRun: false });
+      applyMigration(stubProjectContext(dir), EMPTY_PLAN, { dryRun: false });
     } catch (err) {
       thrown = err;
     }
@@ -401,7 +402,7 @@ describe('roadmap-upgrade clean-tree failure reports its cause (#5048)', () => {
     };
     let thrown;
     try {
-      applyMigration(dir, EMPTY_PLAN, { dryRun: false });
+      applyMigration(stubProjectContext(dir), EMPTY_PLAN, { dryRun: false });
     } catch (err) {
       thrown = err;
     }

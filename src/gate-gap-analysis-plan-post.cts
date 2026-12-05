@@ -17,10 +17,13 @@ import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import gapCheckerModule = require('./gap-checker.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { runGapAnalysis } = gapCheckerModule;
 
-export function evaluateGapAnalysisPlanPost(input: { projectDir: string; args: readonly string[] }): GateResult {
-  const { projectDir, args } = input;
+export function evaluateGapAnalysisPlanPost(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateGapAnalysisPlanPost');
+  const ctx = input.ctx;
+  const { args } = input;
   const phaseDir = args[0] || '';
   if (!phaseDir) {
     return gateUsageFailure(
@@ -28,10 +31,10 @@ export function evaluateGapAnalysisPlanPost(input: { projectDir: string; args: r
       'gap-analysis.plan-post requires a phase-dir argument: check gap-analysis.plan-post <phase-dir> [phase-req-ids]',
     );
   }
-  const resolvedPhaseDir = resolveContainedPath(phaseDir, projectDir);
+  const resolvedPhaseDir = resolveContainedPath(phaseDir, ctx);
   if (isGateUsageFailure(resolvedPhaseDir)) return resolvedPhaseDir;
   const phaseReqIds = args[1] ?? undefined;
-  const result = runGapAnalysis(projectDir, resolvedPhaseDir, { phaseReqIds });
+  const result = runGapAnalysis(ctx, resolvedPhaseDir, { phaseReqIds });
   // Uniform gate contract: block = false (gap-analysis is always advisory, never blocks).
   // `message` carries the human-readable gap analysis report so the dispatch's advisory branch can
   // surface it.

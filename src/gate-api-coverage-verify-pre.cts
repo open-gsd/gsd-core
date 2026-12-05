@@ -48,6 +48,7 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 
 /**
@@ -68,7 +69,8 @@ export interface PhaseScopeRead {
 
 // NOTE: `fs` is used as a namespace object at call time (never destructured at load) so tests can
 // monkeypatch its methods for failure injection.
-export function readPhaseScope(projectDir: string, phaseDir: string, phaseNumber: string): PhaseScopeRead {
+export function readPhaseScope(ctx: ProjectContext, phaseDir: string, phaseNumber: string): PhaseScopeRead {
+  requireProjectContext(ctx, 'readPhaseScope');
   const chunks: string[] = [];
   let readError: string | null = null;
   // A MISSING phase directory is fine (no plans yet → fall through to the
@@ -119,7 +121,7 @@ export function readPhaseScope(projectDir: string, phaseDir: string, phaseNumber
   // is non-fatal; a roadmap that exists but cannot be read is a real failure.
   if (phaseNumber) {
     try {
-      const section = getRoadmapPhaseWithFallback(projectDir, phaseNumber);
+      const section = getRoadmapPhaseWithFallback(ctx, phaseNumber);
       if (section) return { text: section, readError: null };
     } catch (err) {
       // An absent roadmap/section is "not there yet"; any other failure is a real read failure.
@@ -134,8 +136,11 @@ export function readPhaseScope(projectDir: string, phaseDir: string, phaseNumber
   return { text: '', readError: null };
 }
 
-export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: readonly string[] }): GateResult {
-  const { projectDir, args } = input;
+export function evaluateApiCoverageVerifyPre(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateApiCoverageVerifyPre');
+  const ctx = input.ctx;
+  const projectDir = ctx.projectRoot;
+  const { args } = input;
   const phaseArg = typeof args[0] === 'string' ? args[0] : '';
   if (!phaseArg) {
     return gateUsageFailure(
@@ -144,7 +149,7 @@ export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: 
     );
   }
 
-  const pDir = planningDir(projectDir);
+  const pDir = planningDir(ctx);
   const phasesRoot = path.join(pDir, 'phases');
 
   // SECURITY (path traversal): the phase argument is taken ONLY as a phase
@@ -187,7 +192,8 @@ export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: 
   let resolvedDir: string | null = null;
   let phaseNumber = '';
   if (token) {
-    const found = findPhaseInternal(projectDir, token, undefined, phaseDirectoryOptions(projectDir));
+    const rootCtx = ctx;
+    const found = findPhaseInternal(rootCtx, token, undefined, phaseDirectoryOptions(rootCtx));
     if (found && found.directory) {
       // findPhaseInternal's `directory` is relative to the project root; anchor it to `projectDir`
       // (not the process cwd) so the gate reads the same files in-process as it does from the CLI.
@@ -287,7 +293,7 @@ export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: 
         // But a contradiction must be VISIBLE, not silent: re-run detection
         // over the phase scope and surface any signals it still finds
         // (#2365 review S-1).
-        const declScope = readPhaseScope(projectDir, resolvedDir, phaseNumber);
+        const declScope = readPhaseScope(ctx, resolvedDir, phaseNumber);
         const declDetection = detectApiIntegration(declScope.text);
         const declSignals = declDetection.signals.map((s) => ({ verb: s.verb, noun: s.noun }));
         // The declaration legitimately wins even over a read error (it is the
@@ -343,7 +349,7 @@ export function evaluateApiCoverageVerifyPre(input: { projectDir: string; args: 
   }
 
   // (2) no matrix — detect whether this phase integrates an external API.
-  const scope = readPhaseScope(projectDir, resolvedDir, phaseNumber);
+  const scope = readPhaseScope(ctx, resolvedDir, phaseNumber);
   if (scope.readError) {
     // Fail-closed: an unreadable plan could be the one describing the
     // integration, so we cannot certify "no integration" — block and surface it. The blocking

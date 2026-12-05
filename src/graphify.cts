@@ -71,7 +71,9 @@ interface GraphifyExecResult {
 /**
  * Execute graphify CLI as a subprocess with proper env and timeout handling.
  */
-function execGraphify(cwd: string, args: string[], options: { timeout?: number } = {}): GraphifyExecResult {
+function execGraphify(ctx: ProjectContext, args: string[], options: { timeout?: number } = {}): GraphifyExecResult {
+  requireProjectContext(ctx, 'execGraphify');
+  const cwd = ctx.projectRoot;
   const timeout = options.timeout ?? 30000;
   const result = execTool('graphify', args, {
     cwd,
@@ -553,7 +555,8 @@ interface GraphLocation {
  * config.json (resolved relative to the project root, `cwd`); falls back to the
  * default `<planningDir>/graphs/graph.json` when unset/blank/non-string.
  */
-function resolveGraphLocation(cwd: string, planningDir: string): GraphLocation {
+function resolveGraphLocation(ctx: ProjectContext, planningDir: string): GraphLocation {
+  const cwd = ctx.projectRoot;
   const config = safeReadConfigJson(planningDir);
   const graphify = (config && (config as Record<string, unknown>)['graphify']) as Record<string, unknown> | undefined;
   const configuredValue = graphify && graphify['graph_path'];
@@ -567,11 +570,13 @@ function resolveGraphLocation(cwd: string, planningDir: string): GraphLocation {
  * Query the knowledge graph for nodes matching a term, with optional budget cap.
  * Uses seed-then-expand BFS traversal (D-01).
  */
-function graphifyQuery(cwd: string, term: string, options: { budget?: number | null } = {}): unknown {
+function graphifyQuery(ctx: ProjectContext, term: string, options: { budget?: number | null } = {}): unknown {
+  requireProjectContext(ctx, 'graphifyQuery');
+  const cwd = ctx.projectRoot;
   const planningDir = path.join(cwd, '.planning');
-  if (!isCapabilityActive('graphify', cwd)) return disabledResponse();
+  if (!isCapabilityActive('graphify', ctx)) return disabledResponse();
 
-  const { graphPath, configured } = resolveGraphLocation(cwd, planningDir);
+  const { graphPath, configured } = resolveGraphLocation(ctx, planningDir);
   if (!fs.existsSync(graphPath)) {
     return { error: configured
       ? `Configured graph not found at ${graphPath}. Set graphify.graph_path or run ${runtimeCommand(cwd, 'graphify build')}.`
@@ -617,9 +622,9 @@ function graphifyStatus(ctx: ProjectContext): unknown {
   const cwd = ctx.projectRoot;
   const gitCwd = ctx.worktreeRoot;
   const planningDir = path.join(cwd, '.planning');
-  if (!isCapabilityActive('graphify', cwd)) return disabledResponse();
+  if (!isCapabilityActive('graphify', ctx)) return disabledResponse();
 
-  const { graphPath, configured } = resolveGraphLocation(cwd, planningDir);
+  const { graphPath, configured } = resolveGraphLocation(ctx, planningDir);
   if (!fs.existsSync(graphPath)) {
     return { exists: false, graph_path: graphPath, message: configured
       ? `Configured graph not found at ${graphPath}. Set graphify.graph_path or run ${runtimeCommand(cwd, 'graphify build')}.`
@@ -688,11 +693,13 @@ function graphifyStatus(ctx: ProjectContext): unknown {
 /**
  * Compute topology-level diff between current graph and last build snapshot (D-07, D-08, D-09).
  */
-function graphifyDiff(cwd: string): unknown {
+function graphifyDiff(ctx: ProjectContext): unknown {
+  requireProjectContext(ctx, 'graphifyDiff');
+  const cwd = ctx.projectRoot;
   const planningDir = path.join(cwd, '.planning');
-  if (!isCapabilityActive('graphify', cwd)) return disabledResponse();
+  if (!isCapabilityActive('graphify', ctx)) return disabledResponse();
 
-  const { graphPath } = resolveGraphLocation(cwd, planningDir);
+  const { graphPath } = resolveGraphLocation(ctx, planningDir);
   const snapshotPath = path.join(path.dirname(graphPath), SNAPSHOT_FILENAME);
 
   if (!fs.existsSync(snapshotPath)) {
@@ -744,9 +751,11 @@ function graphifyDiff(cwd: string): unknown {
  * Pre-flight checks for graphify build (BUILD-01, BUILD-02, D-09).
  * Does NOT invoke graphify -- returns structured JSON for the builder agent.
  */
-function graphifyBuild(cwd: string): unknown {
+function graphifyBuild(ctx: ProjectContext): unknown {
+  requireProjectContext(ctx, 'graphifyBuild');
+  const cwd = ctx.projectRoot;
   const planningDir = path.join(cwd, '.planning');
-  if (!isCapabilityActive('graphify', cwd)) return disabledResponse();
+  if (!isCapabilityActive('graphify', ctx)) return disabledResponse();
 
   const installed = checkGraphifyInstalled();
   if (!installed.installed) return { error: installed.message };
@@ -789,9 +798,11 @@ interface SnapshotResult {
  * Reads graph.json from .planning/graphs/ and writes .last-build-snapshot.json
  * using platformWriteSync for crash safety.
  */
-function writeSnapshot(cwd: string): SnapshotResult | { error: string } {
+function writeSnapshot(ctx: ProjectContext): SnapshotResult | { error: string } {
+  requireProjectContext(ctx, 'writeSnapshot');
+  const cwd = ctx.projectRoot;
   const planningDir = path.join(cwd, '.planning');
-  const { graphPath } = resolveGraphLocation(cwd, planningDir);
+  const { graphPath } = resolveGraphLocation(ctx, planningDir);
   const graph = safeReadJson(graphPath);
   if (!graph) return { error: 'Cannot write snapshot: graph.json not parseable' };
 

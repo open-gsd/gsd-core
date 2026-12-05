@@ -42,7 +42,6 @@ const {
   writeGraphJson,
   SAMPLE_GRAPH,
 } = require('./helpers/graphify.cjs');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Shared fixture: surfaced-config-dir ─────────────────────────────────────
 //
@@ -100,6 +99,8 @@ function saveSurfacedEnv() {
 
 // Require capability-state to assert gate parity in regression tests below.
 const { isCapabilityActive } = require('../gsd-core/bin/lib/capability-state.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /**
  * NOT a real subprocess timeout. spawnSync is fully mocked in this test --
@@ -152,7 +153,7 @@ describe('status', () => {
     // disagrees with the config-only check (e.g., surfaced+installed but config-absent).
     test('graphifyStatus gate outcome matches isCapabilityActive (regression — Phase 3)', () => {
       // No graphify.enabled in config: isCapabilityActive resolves from install+surface.
-      const capabilityActive = isCapabilityActive('graphify', tmpDir);
+      const capabilityActive = isCapabilityActive('graphify', resolveProjectContext(tmpDir));
       const result = graphifyStatus(stubProjectContext(tmpDir));
       if (capabilityActive) {
         // Surface+install active → command must proceed (not disabled).
@@ -185,7 +186,7 @@ describe('status', () => {
     // Config-enabled and capability active → command proceeds (not disabled).
     test('graphifyStatus is not disabled when config-enabled and isCapabilityActive=true', () => {
       enableGraphify(planningDir);
-      const capabilityActive = isCapabilityActive('graphify', tmpDir);
+      const capabilityActive = isCapabilityActive('graphify', resolveProjectContext(tmpDir));
       // Only assert when the capability is truly active in this environment.
       // On a machine without graphify surfaced, isCapabilityActive=false even with
       // config-enabled — this is the correct new behavior.
@@ -291,7 +292,7 @@ describe('status', () => {
       // This is the KEY BUG-FIX branch. OLD isGraphifyEnabled would return true here (BUG).
       // NEW isCapabilityActive returns false (CORRECT), forcing graphifyStatus to return disabled.
       test('isCapabilityActive returns false when installed + NOT surfaced + config-enabled=true (TEST-03-HERMETIC)', () => {
-        const active = isCapabilityActive('graphify', tmpProjectDir);
+        const active = isCapabilityActive('graphify', resolveProjectContext(tmpProjectDir));
         assert.strictEqual(
           active,
           false,
@@ -333,7 +334,7 @@ describe('status', () => {
           'utf8',
         );
 
-        const active = isCapabilityActive('graphify', tmpProjectDir);
+        const active = isCapabilityActive('graphify', resolveProjectContext(tmpProjectDir));
         assert.strictEqual(
           active,
           true,
@@ -459,7 +460,7 @@ describe('build', () => {
         signal: null,
       }));
 
-      const result = execGraphify('/tmp', ['build']);
+      const result = execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.strictEqual(result.exitCode, 0);
       assert.strictEqual(result.stdout, '{"nodes": 42}');
       assert.strictEqual(result.stderr, '');
@@ -474,7 +475,7 @@ describe('build', () => {
         signal: null,
       }));
 
-      const result = execGraphify('/tmp', ['build']);
+      const result = execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.strictEqual(result.exitCode, 127);
       // Migrated #2974: assert on the typed `reason` field instead of
       // grepping stderr for 'not found'.
@@ -493,7 +494,7 @@ describe('build', () => {
         signal: 'SIGTERM',
       }));
 
-      const result = execGraphify('/tmp', ['build']);
+      const result = execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.strictEqual(result.exitCode, 124);
       // Migrated #2974: typed reason instead of stderr grep.
       assert.strictEqual(result.reason, GRAPHIFY_REASON.TIMEOUT);
@@ -511,7 +512,7 @@ describe('build', () => {
         signal: 'SIGTERM',
       }));
 
-      const result = execGraphify('/tmp', ['build']);
+      const result = execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.notStrictEqual(result.exitCode, 124);
       assert.notStrictEqual(result.reason, GRAPHIFY_REASON.TIMEOUT);
     });
@@ -523,7 +524,7 @@ describe('build', () => {
         return { status: 0, stdout: '', stderr: '', error: undefined, signal: null };
       });
 
-      execGraphify('/tmp', ['build']);
+      execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.strictEqual(captured.env.PYTHONUNBUFFERED, '1');
     });
 
@@ -534,7 +535,7 @@ describe('build', () => {
         return { status: 0, stdout: '', stderr: '', error: undefined, signal: null };
       });
 
-      execGraphify('/tmp', ['build']);
+      execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.strictEqual(captured.timeout, 30000);
     });
 
@@ -545,7 +546,7 @@ describe('build', () => {
         return { status: 0, stdout: '', stderr: '', error: undefined, signal: null };
       });
 
-      execGraphify('/tmp', ['build'], { timeout: MOCK_TIMEOUT_OVERRIDE_FIXTURE_MS });
+      execGraphify(stubProjectContext('/tmp'), ['build'], { timeout: MOCK_TIMEOUT_OVERRIDE_FIXTURE_MS });
       assert.strictEqual(captured.timeout, MOCK_TIMEOUT_OVERRIDE_FIXTURE_MS);
     });
 
@@ -558,7 +559,7 @@ describe('build', () => {
         signal: null,
       }));
 
-      const result = execGraphify('/tmp', ['build']);
+      const result = execGraphify(stubProjectContext('/tmp'), ['build']);
       assert.strictEqual(result.stdout, 'hello');
       assert.strictEqual(result.stderr, 'warn');
     });
@@ -784,7 +785,7 @@ describe('build', () => {
 
     test('returns disabled response when graphify not enabled', () => {
       const tmpDir2 = createTempProject();
-      const result = graphifyBuild(tmpDir2);
+      const result = graphifyBuild(resolveProjectContext(tmpDir2));
       assert.strictEqual(result.disabled, true);
       cleanup(tmpDir2);
     });
@@ -798,7 +799,7 @@ describe('build', () => {
         signal: null,
       }));
 
-      const result = graphifyBuild(tmpDir);
+      const result = graphifyBuild(resolveProjectContext(tmpDir));
       assert.ok(result.error);
       assert.ok(result.error.includes('not installed') || result.error.includes('pip install'));
     });
@@ -812,7 +813,7 @@ describe('build', () => {
         return { status: 0, stdout: '0.4.3\n', stderr: '', error: undefined, signal: null };
       });
 
-      const result = graphifyBuild(tmpDir);
+      const result = graphifyBuild(resolveProjectContext(tmpDir));
       assert.strictEqual(result.action, 'spawn_agent');
       assert.ok(result.graphs_dir);
       assert.ok(result.graphify_out);
@@ -833,7 +834,7 @@ describe('build', () => {
       const graphsDir = path.join(planningDir, 'graphs');
       assert.strictEqual(fs.existsSync(graphsDir), false);
 
-      graphifyBuild(tmpDir);
+      graphifyBuild(resolveProjectContext(tmpDir));
       assert.strictEqual(fs.existsSync(graphsDir), true);
     });
 
@@ -851,7 +852,7 @@ describe('build', () => {
         return { status: 0, stdout: '0.4.3\n', stderr: '', error: undefined, signal: null };
       });
 
-      const result = graphifyBuild(tmpDir);
+      const result = graphifyBuild(resolveProjectContext(tmpDir));
       assert.strictEqual(result.timeout_seconds, 600);
     });
 
@@ -863,7 +864,7 @@ describe('build', () => {
         return { status: 0, stdout: '1.2.0\n', stderr: '', error: undefined, signal: null };
       });
 
-      const result = graphifyBuild(tmpDir);
+      const result = graphifyBuild(resolveProjectContext(tmpDir));
       assert.strictEqual(result.action, 'spawn_agent');
       assert.ok(result.version_warning);
       assert.ok(result.version_warning.includes('outside tested range'));
@@ -890,7 +891,7 @@ describe('build', () => {
       };
       writeGraphJson(planningDir, graphData);
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.strictEqual(result.saved, true);
       assert.strictEqual(result.node_count, 2);
       assert.strictEqual(result.edge_count, 1);
@@ -911,7 +912,7 @@ describe('build', () => {
       // graphs directory exists but no graph.json
       fs.mkdirSync(path.join(planningDir, 'graphs'), { recursive: true });
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.ok(result.error);
       assert.ok(result.error.includes('not parseable'));
     });
@@ -921,7 +922,7 @@ describe('build', () => {
       fs.mkdirSync(graphsDir, { recursive: true });
       fs.writeFileSync(path.join(graphsDir, 'graph.json'), 'not valid json{{{', 'utf8');
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.ok(result.error);
       assert.ok(result.error.includes('not parseable'));
     });
@@ -929,7 +930,7 @@ describe('build', () => {
     test('handles graph.json with empty nodes and edges', () => {
       writeGraphJson(planningDir, { nodes: [], edges: [] });
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.strictEqual(result.saved, true);
       assert.strictEqual(result.node_count, 0);
       assert.strictEqual(result.edge_count, 0);
@@ -938,7 +939,7 @@ describe('build', () => {
     test('handles graph.json missing nodes/edges keys gracefully', () => {
       writeGraphJson(planningDir, { metadata: { tool: 'graphify' } });
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.strictEqual(result.saved, true);
       assert.strictEqual(result.node_count, 0);
       assert.strictEqual(result.edge_count, 0);
@@ -950,7 +951,7 @@ describe('build', () => {
         nodes: [{ id: 'A' }],
         edges: [],
       });
-      writeSnapshot(tmpDir);
+      writeSnapshot(resolveProjectContext(tmpDir));
 
       // Write updated graph with more nodes
       writeGraphJson(planningDir, {
@@ -958,7 +959,7 @@ describe('build', () => {
         edges: [{ source: 'A', target: 'B' }],
       });
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.strictEqual(result.saved, true);
       assert.strictEqual(result.node_count, 3);
       assert.strictEqual(result.edge_count, 1);

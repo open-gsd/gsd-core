@@ -33,6 +33,7 @@ import {
   buildPlanMessage,
 } from './decision-coverage-support.cjs';
 import type { TrackerResolveDeps, UncoveredItem } from './decision-coverage-support.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 /**
  * The verdict when CONTEXT.md or a plan could not be read. The blocking policy is unchanged
@@ -56,14 +57,16 @@ function contextMissingSkip(): GateResult {
   return gateVerdict('skip', false, { passed: true, skipped: true, reason: 'CONTEXT.md missing', total: 0, covered: 0, uncovered: [], message: 'No CONTEXT.md - nothing to check.' });
 }
 
-export function evaluateDecisionCoveragePlan(input: { projectDir: string; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
-  const { projectDir, args } = input;
+export function evaluateDecisionCoveragePlan(input: { ctx: ProjectContext; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateDecisionCoveragePlan');
+  const ctx = input.ctx;
+  const { args } = input;
   // Partition the argv AFTER the verb so flag tokens and their values never land in a
   // positional slot.
   const { flags, positionals } = partitionPredicateArgs(args);
   let phaseDir = '';
   if (positionals[0]) {
-    const resolved = resolveContainedPath(positionals[0], projectDir);
+    const resolved = resolveContainedPath(positionals[0], ctx);
     if (isGateUsageFailure(resolved)) return resolved;
     phaseDir = resolved;
   }
@@ -76,12 +79,12 @@ export function evaluateDecisionCoveragePlan(input: { projectDir: string; args: 
   const contextArg = flags['context'] ?? positionalContext ?? '';
   let contextPath = '';
   if (contextArg) {
-    const resolved = resolveContainedPath(contextArg, projectDir);
+    const resolved = resolveContainedPath(contextArg, ctx);
     if (isGateUsageFailure(resolved)) return resolved;
     contextPath = resolved;
   }
 
-  if (!isDecisionCoverageGateEnabled(projectDir)) {
+  if (!isDecisionCoverageGateEnabled(ctx)) {
     return gateVerdict('skip', false, { passed: true, skipped: true, reason: 'workflow.context_coverage_gate is false', total: 0, covered: 0, uncovered: [], message: 'Decision coverage gate disabled by config.' });
   }
   // #2770: an EMPTY/MISSING contextPath argument is a CALLER ERROR (the workflow
@@ -176,7 +179,7 @@ export function evaluateDecisionCoveragePlan(input: { projectDir: string; args: 
   if (phaseDir && planContents.value.length === 0) {
     return gateVerdict('block', true, { passed: false, skipped: false, reason: 'phase directory holds no plans', total: null, covered: null, message: `Decision coverage gate: the phase directory "${positionals[0]}" holds no PLAN files, so no plans were scanned. Pass the phase DIRECTORY that holds the plans (e.g. .planning/phases/01-slug), not the phase number.` });
   }
-  const tracker = resolveTrackerBodies(projectDir, planContents.value, input.deps);
+  const tracker = resolveTrackerBodies(ctx, planContents.value, input.deps);
   if (tracker.kind === 'unreadable') return unreadableDecisionGate(`${tracker.span}: ${tracker.reason}`);
   const sections = planContents.value.map((c, i) => extractPlanDesignatedSections(c) + (tracker.value.bodies[i] ? '\n' + tracker.value.bodies[i] : ''));
   const uncovered: UncoveredItem[] = [];

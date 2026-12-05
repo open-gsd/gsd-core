@@ -73,6 +73,7 @@ import phaseIdDisplayModule = require('./phase-id-display.cjs');
 const { milestoneToken, phaseToken } = phaseIdDisplayModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
+import { type ProjectContext, requireProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -180,13 +181,14 @@ interface PhaseDirectoryLookup {
  * to the ambiguity-safe unqualified matcher rather than inventing an identity.
  */
 function resolvePhaseDirectoryLookup(
-  cwd: string,
+  ctx: ProjectContext,
   phase: unknown,
   conventionOverride?: string | null,
   directoryContext?: PhaseDirectoryContext,
 ): PhaseDirectoryLookup {
+  requireProjectContext(ctx, 'resolvePhaseDirectoryLookup');
   const legacyNormalized = normalizePhaseName(phase);
-  const resolvedConvention = conventionOverride ?? resolvePhaseIdConvention(cwd);
+  const resolvedConvention = conventionOverride ?? resolvePhaseIdConvention(ctx);
   // Custom ids have no padding form: the id is looked up as written.
   if (directoryContext?.phaseNaming === 'custom' && resolvedConvention !== 'bracket') {
     return {
@@ -214,9 +216,9 @@ function resolvePhaseDirectoryLookup(
 
   let bracketContext: BracketPhaseLookupContext | undefined;
   try {
-    const config = loadConfig(cwd);
+    const config = loadConfig(ctx);
     const project = typeof config['project_code'] === 'string' ? config['project_code'].trim() : '';
-    const version = getMilestoneInfo(cwd).value?.version ?? '';
+    const version = getMilestoneInfo(ctx).value?.version ?? '';
     const milestone = milestoneToken(version);
     if (project && milestone !== null) bracketContext = { project, milestone };
   } catch {
@@ -284,7 +286,8 @@ function compareArchiveVersionDesc(aName: string, bName: string): number {
   return 0;
 }
 
-function listArchiveVersionDirs(cwd: string, wsOverride?: string | null): ArchiveVersionDir[] {
+function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
+  const cwd = ctx.projectRoot;
   // #3804: enumerate BOTH archive shapes under the CURRENT SCOPE's milestones
   // tree (planningDir — GSD_WORKSTREAM/GSD_PROJECT-aware, exactly the
   // #2855 scoping findPhaseInternal and getArchivedPhaseDirs rely on):
@@ -301,7 +304,7 @@ function listArchiveVersionDirs(cwd: string, wsOverride?: string | null): Archiv
   // tree (root + each workstream) rather than widening this scope — the
   // #2855 no-leak contract for findPhaseInternal/getArchivedPhaseDirs is
   // preserved untouched.
-  const milestonesDir = path.join(planningDir(cwd, wsOverride ?? undefined), 'milestones');
+  const milestonesDir = path.join(planningDir(ctx, wsOverride ?? undefined), 'milestones');
   const out: ArchiveVersionDir[] = [];
   const seen = new Set<string>();
   const pushVersion = (version: string, archivePath: string): void => {
@@ -337,7 +340,8 @@ function listArchiveVersionDirs(cwd: string, wsOverride?: string | null): Archiv
 }
 
 /** Effective naming is a silent projection; roadmap and marker reads are bounded. */
-function phaseDirectoryOptions(cwd: string, config?: Record<string, unknown>, roadmap?: string, ws?: string | null) {
+function phaseDirectoryOptions(ctx: ProjectContext, config?: Record<string, unknown>, roadmap?: string, ws?: string | null) {
+  requireProjectContext(ctx, 'phaseDirectoryOptions');
   // These two flat keys have no legacy aliases and are not inherited from
   // global defaults by loadConfig. Mirror only its file-selection branches,
   // reusing its merge, value and default owners without warnings or write-back.
@@ -347,7 +351,7 @@ function phaseDirectoryOptions(cwd: string, config?: Record<string, unknown>, ro
   let configError: {path: string; message: string} | undefined;
   if (naming === undefined) {
     // The loader owns file selection (#6032); this asks it without warnings or write-back.
-    const read = configLoaderModule.readConfigFilesQuiet(cwd, ws);
+    const read = configLoaderModule.readConfigFilesQuiet(ctx, ws);
     configError = read.configError;
     naming = {
       phase_naming: _getConfigValue(read.config ?? {}, 'phase_naming') ?? CONFIG_DEFAULTS.phase_naming,
@@ -363,7 +367,7 @@ function phaseDirectoryOptions(cwd: string, config?: Record<string, unknown>, ro
   context.directoryIdsByRoot = Object.create(null) as Record<string, Record<string, string>>;
   const unmarkedDirectories: string[] = [];
   context.unmarkedDirectories = unmarkedDirectories;
-  const roots = [path.join(planningDir(cwd, ws), 'phases'), ...listArchiveVersionDirs(cwd, ws).map(entry => entry.archivePath)];
+  const roots = [path.join(planningDir(ctx, ws), 'phases'), ...listArchiveVersionDirs(ctx, ws).map(entry => entry.archivePath)];
   for (const root of roots) {
     const ids = Object.create(null) as Record<string, string>;
     context.directoryIdsByRoot[root] = ids;
@@ -401,7 +405,7 @@ function phaseDirectoryOptions(cwd: string, config?: Record<string, unknown>, ro
   if (roadmap !== undefined) return context;
   let fd: number | undefined;
   try {
-    fd = fs.openSync(path.join(planningDir(cwd, ws), 'ROADMAP.md'), 'r');
+    fd = fs.openSync(path.join(planningDir(ctx, ws), 'ROADMAP.md'), 'r');
     const buffer = Buffer.alloc(Math.min(fs.fstatSync(fd).size, 1024 * 1024));
     const count = fs.readSync(fd, buffer, 0, buffer.length, 0);
     return {...context, roadmap: buffer.toString('utf8', 0, count)};
@@ -423,14 +427,15 @@ function phaseDirectoryContextForRoot(context: PhaseDirectoryContext, root: stri
 }
 
 /** Usage guidance for every custom-ID writer, using the resolved naming policy. */
-function customPhaseNamingUsage(cwd: string, context: PhaseDirectoryContext): string | null {
+function customPhaseNamingUsage(ctx: ProjectContext, context: PhaseDirectoryContext): string | null {
+  requireProjectContext(ctx, 'customPhaseNamingUsage');
   if (context.phaseNaming === 'custom') return null;
   if (context.configError) return `Cannot read phase naming from ${context.configError.path}: ${context.configError.message}. Repair the project config before using a custom ID`;
   let message = 'phase_naming is not custom for this project; configure phase_naming as "custom" before using a custom ID';
   try {
     const defaultsPath = configLoaderModule.globalDefaultsPath();
     const defaults = JSON.parse(fs.readFileSync(defaultsPath, 'utf8')) as Record<string, unknown>;
-    if (typeof defaults.phase_naming === 'string' && defaults.phase_naming.toLowerCase() === 'custom' && fs.existsSync(planningWorkspace.projectConfigPath(cwd))) {
+    if (typeof defaults.phase_naming === 'string' && defaults.phase_naming.toLowerCase() === 'custom' && fs.existsSync(planningWorkspace.projectConfigPath(ctx))) {
       message += `; project config shadows phase_naming from ${defaultsPath}`;
     }
   } catch { /* Missing/unusable defaults do not change effective naming. */ }
@@ -440,8 +445,9 @@ function customPhaseNamingUsage(cwd: string, context: PhaseDirectoryContext): st
 type PhaseDirectoryWrite = {id: string; slug: string; directoryId?: string; recordIdentity?: boolean};
 
 /** Preflight the complete write set, then create directories and identity records. */
-function createPhaseDirectories<T extends PhaseDirectoryWrite>(cwd: string, entries: T[], context: PhaseDirectoryContext, gitkeep = true) {
-  const phasesRoot = path.resolve(planningDir(cwd), 'phases');
+function createPhaseDirectories<T extends PhaseDirectoryWrite>(ctx: ProjectContext, entries: T[], context: PhaseDirectoryContext, gitkeep = true) {
+  requireProjectContext(ctx, 'createPhaseDirectories');
+  const phasesRoot = path.resolve(planningDir(ctx), 'phases');
   let prepared: (T & {dirName: string; dirPath: string; recordIdentity: boolean})[];
   try {
     const recorded = entries.filter(entry => entry.recordIdentity ?? context.phaseNaming === 'custom');
@@ -660,18 +666,20 @@ function searchPhaseInDir(
   }
 }
 
-function findPhaseInternal(cwd: string, phase: unknown, convention?: string | null, context?: PhaseDirectoryContext): PhaseSearchResult | null {
+function findPhaseInternal(ctx: ProjectContext, phase: unknown, convention?: string | null, context?: PhaseDirectoryContext): PhaseSearchResult | null {
+  requireProjectContext(ctx, 'findPhaseInternal');
+  const cwd = ctx.projectRoot;
   if (!phase) return null;
   // Existing callers may omit context; multi-phase readers supply one reusable context.
-  context ??= phaseDirectoryOptions(cwd);
+  context ??= phaseDirectoryOptions(ctx);
 
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const {
     normalized,
     legacyNormalized,
     convention: lookupConvention,
     bracketContext,
-  } = resolvePhaseDirectoryLookup(cwd, phase, convention, context);
+  } = resolvePhaseDirectoryLookup(ctx, phase, convention, context);
 
   const relPhasesDir = toPosixPath(path.relative(cwd, phasesDir));
   // #4801: convention threaded through to the matcher (see searchPhaseInDir).
@@ -695,7 +703,7 @@ function findPhaseInternal(cwd: string, phase: unknown, convention?: string | nu
   // pending workstream phase resolve to an unrelated workstream's (or a flat-mode
   // project's) archived phase that merely shares a phase number. Shared with
   // getArchivedPhaseDirs via listArchiveVersionDirs (see its doc comment).
-  for (const { version, archivePath } of listArchiveVersionDirs(cwd)) {
+  for (const { version, archivePath } of listArchiveVersionDirs(ctx)) {
     const relBase = toPosixPath(path.relative(cwd, archivePath));
     const result = searchPhaseInDir(
       archivePath,
@@ -757,7 +765,7 @@ function findPhaseInternal(cwd: string, phase: unknown, convention?: string | nu
 function listMilestonePhaseDirs(
   phasesDir: string,
   opts: {
-    cwd?: string;
+    ctx?: ProjectContext;
     ws?: string | null;
     versionOverride?: string | null;
     phaseIdConvention?: string | null;
@@ -773,17 +781,19 @@ function listMilestonePhaseDirs(
   // from different scoped sets (ADR-3180 §7.6 rule 3 violation). That is what
   // made `--ws <name> progress` read `phase_scope: "unreadable"` and withhold
   // `percent` once `workstream create` migrated the root ROADMAP away.
-  const { cwd, ws, versionOverride = null, phaseIdConvention = null } = opts;
+  const { ctx, ws, versionOverride = null, phaseIdConvention = null } = opts;
+  // The scoping root is the resolved context; an absent one stays the unscoped read, a present non-context fails loud.
+  if (ctx !== undefined) requireProjectContext(ctx, 'listMilestonePhaseDirs');
 
-  // Without a cwd there is nothing to scope AGAINST — the caller asked for an
+  // Without a context there is nothing to scope AGAINST — the caller asked for an
   // unscoped read, which is a real answer (mirrors extractCurrentMilestoneScoped's
   // row 1). Sentinels are still refused: they are never milestone phases.
   let directoryContext: PhaseDirectoryContext | undefined;
   let inWindow: (dirName: string) => boolean = () => true;
   let scope: Scope = SCOPE.COMPLETE;
-  if (cwd) {
-    directoryContext = phaseDirectoryOptions(cwd, undefined, undefined, ws);
-    const filter = getMilestonePhaseFilter(cwd, versionOverride, phaseIdConvention, ws, directoryContext);
+  if (ctx) {
+    directoryContext = phaseDirectoryOptions(ctx, undefined, undefined, ws);
+    const filter = getMilestonePhaseFilter(ctx, versionOverride, phaseIdConvention, ws, directoryContext);
     inWindow = filter;
     scope = filter.scope;
   }
@@ -861,14 +871,16 @@ function listAllPhaseDirs(
   return { value, scope: SCOPE.COMPLETE };
 }
 
-function getArchivedPhaseDirs(cwd: string, wsOverride?: string | null): ArchivedPhaseDir[] {
+function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): ArchivedPhaseDir[] {
+  requireProjectContext(ctx, 'getArchivedPhaseDirs');
+  const cwd = ctx.projectRoot;
   // #2855: same workstream-scoped resolution as findPhaseInternal above, via
   // the shared listArchiveVersionDirs helper. `phase.list --include-archived`
   // (the primary non-init consumer) must not leak a different workstream's
   // archive either.
   const results: ArchivedPhaseDir[] = [];
 
-  for (const { version, archivePath } of listArchiveVersionDirs(cwd, wsOverride)) {
+  for (const { version, archivePath } of listArchiveVersionDirs(ctx, wsOverride)) {
     const dirs = readSubdirectories(archivePath, true);
 
     for (const dir of dirs) {
@@ -894,11 +906,13 @@ function getArchivedPhaseDirs(cwd: string, wsOverride?: string | null): Archived
  * acknowledge-by-label stays unambiguous. Deduped by full path (the same
  * tree cannot be reached twice, but the guard keeps the invariant explicit).
  */
-function getAllArchivedPhaseDirs(cwd: string): ArchivedPhaseDir[] {
+function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
+  requireProjectContext(ctx, 'getAllArchivedPhaseDirs');
+  const cwd = ctx.projectRoot;
   const out: ArchivedPhaseDir[] = [];
   const seen = new Set<string>();
   const collect = (labelPrefix: string, wsOverride: string | null): void => {
-    for (const archived of getArchivedPhaseDirs(cwd, wsOverride)) {
+    for (const archived of getArchivedPhaseDirs(ctx, wsOverride)) {
       const rel = toPosixPath(path.relative(cwd, archived.fullPath));
       if (seen.has(rel)) continue;
       seen.add(rel);
@@ -906,7 +920,7 @@ function getAllArchivedPhaseDirs(cwd: string): ArchivedPhaseDir[] {
     }
   };
   collect('', null);
-  const workstreamsDir = path.join(planningRoot(cwd), 'workstreams');
+  const workstreamsDir = path.join(planningRoot(ctx), 'workstreams');
   try {
     const wsEntries = fs.readdirSync(workstreamsDir, { withFileTypes: true })
       .filter((e) => e.isDirectory())

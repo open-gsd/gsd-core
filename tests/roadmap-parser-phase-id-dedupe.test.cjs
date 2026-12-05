@@ -20,6 +20,7 @@ const fc = require('fast-check');
 const { scanMilestonePhaseIds } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
 const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ids = (roadmap, convention = 'default') => [...scanMilestonePhaseIds(roadmap, convention)];
 
@@ -79,7 +80,7 @@ describe('scanMilestonePhaseIds: one phase, one id (#5895)', () => {
     };
     const document = (headingIds, bulletIds) =>
       `# Roadmap\n\n## Milestone v1.0\n\n${bulletIds.map((id) => bullet(id, `W ${id}`)).join('')}\n${headingIds.map((id) => heading(id, `W ${id}`)).join('\n')}`;
-    const classify = (roadmap) => classifyProject(project(roadmap));
+    const classify = (roadmap) => classifyProject(stubProjectContext(project(roadmap)));
 
     const consistent = classify(document(['1', '2', '2.1', '3'], ['1', '2', '2.1', '3']));
     const mixed = classify(document(['01', '02', '02.1', '03'], ['1', '2', '2.1', '3']));

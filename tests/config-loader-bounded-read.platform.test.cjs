@@ -43,7 +43,7 @@ const PLANNING_WORKSPACE_PATH = path.join(LIB_DIR, 'planning-workspace.cjs');
 const RUNTIME_SLASH_PATH = path.join(LIB_DIR, 'runtime-slash.cjs');
 const SHELL_PROJECTION_PATH = path.join(LIB_DIR, 'shell-command-projection.cjs');
 const LOAD_RESOLVED_SCRIPT =
-  'process.stdout.write(JSON.stringify(require(process.argv[1]).loadConfigResolved(process.argv[2])))';
+  'const p = require("node:path"); process.stdout.write(JSON.stringify(require(process.argv[1]).loadConfigResolved(require(p.join(p.dirname(process.argv[1]), "project-context.cjs")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }))))';
 const SKIP_WIN32 = process.platform === 'win32' ? 'no FIFOs or control-character names on Windows' : false;
 
 function makeFifo(fifoPath) {
@@ -245,9 +245,11 @@ describe('#5759 a FIFO config.json must not hang any command that reads it', { s
     'const pw = require(process.argv[1]);',
     'const rs = require(process.argv[2]);',
     'const cwd = process.argv[3];',
+    'const p = require("node:path");',
+    'const ctx = require(p.join(p.dirname(process.argv[1]), "project-context.cjs")).resolveProjectContext(cwd, { explicit: cwd });',
     'process.stdout.write(JSON.stringify({',
-    '  optedOut: pw.worktreesOptedOut(cwd),',
-    '  convention: pw.resolvePhaseIdConvention(cwd),',
+    '  optedOut: pw.worktreesOptedOut(ctx),',
+    '  convention: pw.resolvePhaseIdConvention(ctx),',
     '  runtime: rs.resolveRuntime(cwd),',
     '}));',
   ].join('\n');
@@ -793,7 +795,7 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     fs.writeFileSync(path.join(tmpDir, 'analysis.json'), JSON.stringify({ data_source: 'x', dimensions: {} }));
     const script = [
       'const m = require(process.argv[1]);',
-      'try { m.cmdGenerateClaudeProfile(process.cwd(), { output: "/dev/null", analysis: "analysis.json" }, true); process.stdout.write("\\nOK"); }',
+      'try { m.cmdGenerateClaudeProfile(require(require("node:path").join(require("node:path").dirname(process.argv[1]), "project-context.cjs")).resolveProjectContext(process.cwd()), { output: "/dev/null", analysis: "analysis.json" }, true); process.stdout.write("\\nOK"); }',
       'catch (e) { process.stdout.write("\\nERR " + e.message); }',
     ].join('\n');
     const r = runNode(['-e', script, path.join(LIB_DIR, 'profile-output.cjs')], {
@@ -1207,21 +1209,22 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
   // child: only a hang matters here, the reader's own degraded result is pinned where noted.
   const LIB_ROWS = [
     ['gap-checker readGate', 'gap-checker', 'm.runGapAnalysis(cwd, "1")'],
-    ['graphify resolveGraphLocation (graphifyQuery)', 'graphify', 'm.graphifyQuery(cwd, "x")'],
-    ['graphify graphifyBuild', 'graphify', 'm.graphifyBuild(cwd)'],
-    ['estimate-cli readSmartZoneBudget', 'estimate-cli', 'm.readSmartZoneBudget(cwd)'],
+    ['graphify resolveGraphLocation (graphifyQuery)', 'graphify', 'm.graphifyQuery(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "x")'],
+    ['graphify graphifyBuild', 'graphify', 'm.graphifyBuild(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
+    ['estimate-cli readSmartZoneBudget', 'estimate-cli', 'm.readSmartZoneBudget(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['cmdPhaseComplete auto-prune read', 'phase', 'm.cmdPhaseComplete(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), "1", false)'],
     ['health-diagnostic repair (addNyquistKey)', 'health-diagnostic',
       'm.applyRepairs(cwd, [{ code: "W005", remedy: { action: "addNyquistKey", risk: "safe" } }], true, false)'],
-    ['roadmap-upgrade computeMigrationPlan', 'roadmap-upgrade', 'm.computeMigrationPlan(cwd, {})'],
-    ['roadmap-upgrade computeBracketPlan', 'roadmap-upgrade', 'm.computeMigrationPlan(cwd, { convention: "bracket" })'],
+    ['roadmap-upgrade computeMigrationPlan', 'roadmap-upgrade', 'm.computeMigrationPlan(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), {})'],
+    ['roadmap-upgrade computeBracketPlan', 'roadmap-upgrade',
+      'm.computeMigrationPlan(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { convention: "bracket" })'],
     ['capability-activation resolveConfigKey', 'capability-activation',
       'm.resolveConfigKey("security_enforcement", { config: {}, cwd, registry: {} })'],
-    ['capability-writer setCapabilityState', 'capability-writer', 'm.setCapabilityState(cwd, { id: "x", enabled: true })'],
-    ['configuration migrateOnDisk', 'configuration', 'm.migrateOnDisk(cwd, require("node:path").join(cwd, ".planning", "config.json"))'],
+    ['capability-writer setCapabilityState', 'capability-writer', 'm.setCapabilityState(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), { id: "x", enabled: true })'],
+    ['configuration migrateOnDisk', 'configuration', 'm.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd, { explicit: cwd }), require("node:path").join(cwd, ".planning", "config.json"))'],
     ['project-context resolveProjectContext', 'project-context', 'm.resolveProjectContext(require("node:path").join(cwd, "sub", "dir"))'],
     ['planning-snapshot buildConfigField', 'planning-snapshot', 'm.buildPlanningSnapshot(cwd)'],
-    ['phase-locator phaseDirectoryOptions', 'phase-locator', 'm.phaseDirectoryOptions(cwd)'],
+    ['phase-locator phaseDirectoryOptions', 'phase-locator', 'm.phaseDirectoryOptions(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd))'],
     ['stale-bake-guard _readRuntimeConfig (warnIfStaleBake)', 'stale-bake-guard', 'm.warnIfStaleBake(cwd)'],
     ['install-model-override-resolver readGsdEffectiveModelOverrides', 'install-model-override-resolver',
       'm.readGsdEffectiveModelOverrides(cwd)'],
@@ -1263,7 +1266,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
       'const cwd = process.argv[2];',
       'const plan = { alreadyMigrated: false, phases: [], roadmapEdits: [{ file: "ROADMAP.md", from: "a", to: "b" }], crossRefEdits: [] };',
       'let message = "";',
-      'try { m.applyMigration(cwd, plan, { dryRun: false }); } catch (e) { message = String(e.message); }',
+      'try { m.applyMigration(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(cwd), plan, { dryRun: false }); } catch (e) { message = String(e.message); }',
       'process.stdout.write(JSON.stringify({ message }));',
     ].join('\n');
 
@@ -1312,7 +1315,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     const script = [
       'const path = require("node:path");',
       'const m = require(path.join(process.argv[1], "configuration.cjs"));',
-      'process.stdout.write(JSON.stringify(m.migrateOnDisk(process.argv[2], path.join(process.argv[2], ".planning", "config.json"))));',
+      'process.stdout.write(JSON.stringify(m.migrateOnDisk(require(path.join(process.argv[1], "project-context.cjs")).resolveProjectContext(process.argv[2], { explicit: process.argv[2] }), path.join(process.argv[2], ".planning", "config.json"))));',
     ].join('\n');
 
     const r = runNode(['-e', script, LIB_DIR, tmpDir], {
@@ -2247,7 +2250,7 @@ describe('#5759 review round: every bounded reader and special-target writer ope
     'src/config-file-read (readConfigFileBounded)': (file) => require(path.join(LIB_DIR, 'config-file-read.cjs')).readConfigFileBounded(file),
     'src/capability-ledger (readSmallRegularFile)': (file) => require(path.join(LIB_DIR, 'capability-ledger.cjs')).readSmallRegularFile(file, 1024),
     'src/capability-ledger (readSmallRegularFileBuffer)': (file) => require(path.join(LIB_DIR, 'capability-ledger.cjs')).readSmallRegularFileBuffer(file, 1024),
-    'src/configuration (migrateOnDisk)': (file) => require(path.join(LIB_DIR, 'configuration.cjs')).migrateOnDisk(tmpDir, file),
+    'src/configuration (migrateOnDisk)': (file) => require(path.join(LIB_DIR, 'configuration.cjs')).migrateOnDisk(stubProjectContext(tmpDir), file),
     'hooks/lib/config-read': (file) => require(path.join(__dirname, '..', 'hooks', 'lib', 'config-read.js')).readConfigFileBounded(file),
   };
 

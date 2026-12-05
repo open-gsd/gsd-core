@@ -20,6 +20,7 @@ const os = require('node:os');
 
 const { runGsdToolsAsync, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ---------------------------------------------------------------------------
 // Helper: make a temp dir and return it (caller is responsible for cleanup)
@@ -121,7 +122,7 @@ describe('research-plan: cache hit via pre-seeded store', () => {
 
       // Seed the cache directly, passing homeDir so it writes into tmpDir/.gsd/
       researchStore.putResearch(
-        tmpDir,
+        resolveProjectContext(tmpDir),
         key,
         {
           content: 'zod usage documentation',

@@ -42,6 +42,7 @@ const path = require('node:path');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/configuration.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REAL_GATE_KEYS = [
   'gates.execute_next_plan',
@@ -187,7 +188,7 @@ describe('#4974 — loader no longer warns "will be ignored" for a gates block',
       return true;
     };
     try {
-      loadConfigResolved(cwd);
+      loadConfigResolved(stubProjectContext(cwd));
     } finally {
       process.stderr.write = origWrite;
     }

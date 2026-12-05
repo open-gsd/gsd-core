@@ -46,6 +46,8 @@ const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { normalizePhaseReqIds } = require('../gsd-core/bin/lib/gap-checker.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // A safe prefix that always ends in '-', contains no whitespace, commas,
 // brackets, quotes, parens, or dots (those are stripped/split by the
@@ -888,7 +890,7 @@ describe('#3885 (ADR-3473 §8.5): runGapAnalysis distinguishes unreadable from a
   test('readablePhaseDirWithoutContextReportsNoReadError (MUST STAY GREEN)', () => {
     setup();
     try {
-      const result = runGapAnalysis(tmpDir, phaseDir);
+      const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
       assert.strictEqual(result.phase_dir_read_error ?? null, null,
         'a readable phase directory must report no read error');
     } finally {
@@ -900,7 +902,7 @@ describe('#3885 (ADR-3473 §8.5): runGapAnalysis distinguishes unreadable from a
     setup();
     try {
       injectReaddirFailure(t, phaseDir, 'EACCES');
-      const result = runGapAnalysis(tmpDir, phaseDir);
+      const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
       assert.strictEqual(typeof result.phase_dir_read_error, 'string',
         `an unreadable phase directory must be reported as an error, not silently absent; got: ${JSON.stringify(result.phase_dir_read_error)}`);
       assert.ok(result.phase_dir_read_error.includes('03-api'),
@@ -916,7 +918,7 @@ describe('#3885 (ADR-3473 §8.5): runGapAnalysis distinguishes unreadable from a
     try {
       // Genuinely absent — never created — so `fs.existsSync` short-circuits
       // before readdirSync is ever attempted; no patch needed.
-      const result = runGapAnalysis(tmpDir, missingPhaseDir);
+      const result = runGapAnalysis(resolveProjectContext(tmpDir), missingPhaseDir);
       assert.strictEqual(result.phase_dir_read_error ?? null, null,
         `a genuinely absent phase directory must not be reported as a read error; got: ${result.phase_dir_read_error}`);
     } finally {
@@ -932,7 +934,7 @@ describe('#3885 (ADR-3473 §8.5): runGapAnalysis distinguishes unreadable from a
     setup();
     try {
       injectReaddirFailure(t, phaseDir, 'EACCES');
-      const result = runGapAnalysis(tmpDir, phaseDir);
+      const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
       assert.strictEqual(result.phase_dir_scope, 'unreadable',
         `an unreadable phase directory must report phase_dir_scope 'unreadable'; got: ${result.phase_dir_scope}`);
     } finally {
@@ -943,7 +945,7 @@ describe('#3885 (ADR-3473 §8.5): runGapAnalysis distinguishes unreadable from a
   test('#4014: readable phase dir reports phase_dir_scope:complete (must not regress)', () => {
     setup();
     try {
-      const result = runGapAnalysis(tmpDir, phaseDir);
+      const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
       assert.strictEqual(result.phase_dir_scope, 'complete');
     } finally {
       cleanup(tmpDir);
@@ -954,7 +956,7 @@ describe('#3885 (ADR-3473 §8.5): runGapAnalysis distinguishes unreadable from a
     tmpDir = createTempProject();
     const missingPhaseDir = path.join(tmpDir, '.planning', 'phases', '09-nonexistent');
     try {
-      const result = runGapAnalysis(tmpDir, missingPhaseDir);
+      const result = runGapAnalysis(resolveProjectContext(tmpDir), missingPhaseDir);
       assert.strictEqual(result.phase_dir_scope, 'complete',
         `a genuinely absent phase directory must report phase_dir_scope 'complete', not 'unreadable'; got: ${result.phase_dir_scope}`);
     } finally {
@@ -1015,19 +1017,19 @@ describe('#4014 matrix row 15: unreadable-vs-empty identity is consistent across
       injectReaddirFailure(t, phaseDir, 'EACCES');
 
       // Surface 1: gap-checker.
-      const gapResult = runGapAnalysis(tmpDir, phaseDir);
+      const gapResult = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
       assert.strictEqual(gapResult.phase_dir_scope, 'unreadable',
         `gap-checker surface: got phase_dir_scope=${gapResult.phase_dir_scope}`);
 
       // Surface 2: roadmap analyze.
-      const analyzeOutput = captureFd1(() => roadmapLib.cmdRoadmapAnalyze(tmpDir, false));
+      const analyzeOutput = captureFd1(() => roadmapLib.cmdRoadmapAnalyze(stubProjectContext(tmpDir), false));
       const phase3 = analyzeOutput.phases.find((p) => p.number === '3');
       assert.ok(phase3, `phase 3 must appear in analyze output; got: ${JSON.stringify(analyzeOutput.phases)}`);
       assert.strictEqual(phase3.context_scope, 'unreadable',
         `roadmap analyze surface: got context_scope=${phase3.context_scope}`);
 
       // Surface 3: one init bundle (cmdInitPlanPhase).
-      const initOutput = captureFd1(() => initMod.cmdInitPlanPhase(tmpDir, '03', false));
+      const initOutput = captureFd1(() => initMod.cmdInitPlanPhase(stubProjectContext(tmpDir), '03', false));
       assert.strictEqual(initOutput.context_scope, 'unreadable',
         `init surface: got context_scope=${initOutput.context_scope}`);
 

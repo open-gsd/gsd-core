@@ -2,7 +2,7 @@
  * GSD Tools Tests - resolve-execution dynamic_routing MODEL escalation (#2068)
  *
  * Regression coverage for #2068: `cmdResolveExecution` (src/commands.cts) now
- * resolves the model via `resolveModelForTier(cwd, agentType, opts.attempt)`
+ * resolves the model via `resolveModelForTier(ctx, agentType, opts.attempt)`
  * instead of `resolveModelInternal`, so `dynamic_routing` escalates the MODEL
  * (heavy tier) per `--attempt`, not just the reasoning effort. When
  * `dynamic_routing` is disabled/absent, `resolveModelForTier` falls back to
