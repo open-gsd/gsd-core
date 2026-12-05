@@ -2747,7 +2747,7 @@ capture_thought({
 
 **需求：**
 - REQ-DYNROUTE-01：`dynamic_routing.enabled` 作为主开关；为 `false` 或块不存在时，零行为变化。
-- REQ-DYNROUTE-02：`core.cjs` 中的新解析器 `resolveModelForTier(cwd, agent, attempt)` 是编排器集成的单个调用点。
+- REQ-DYNROUTE-02：`core.cjs` 中的新解析器 `resolveModelForTier(ctx, agent, attempt)` 是编排器集成的单个调用点。
 - REQ-DYNROUTE-03：`max_escalations` 限制升级链，防止失控成本。
 
 **参考 issue：** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)

@@ -27,6 +27,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { reconstructFrontmatter } = frontmatter;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -55,7 +56,9 @@ interface TemplateSelectResult {
 
 // ─── cmdTemplateSelect ────────────────────────────────────────────────────────
 
-function cmdTemplateSelect(cwd: string, planPath: string | null | undefined, raw: boolean): void {
+function cmdTemplateSelect(ctx: ProjectContext, planPath: string | null | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTemplateSelect');
+  const cwd = ctx.projectRoot;
   if (!planPath) {
     error('plan-path required');
   }
@@ -103,11 +106,13 @@ function cmdTemplateSelect(cwd: string, planPath: string | null | undefined, raw
 
 // ─── cmdTemplateFill ──────────────────────────────────────────────────────────
 
-function cmdTemplateFill(cwd: string, templateType: string | null | undefined, options: TemplateFillOptions, raw: boolean): void {
+function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | undefined, options: TemplateFillOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTemplateFill');
+  const cwd = ctx.projectRoot;
   if (!templateType) { error('template type required: summary, plan, or verification'); }
   if (!options.phase) { error('--phase required'); }
 
-  const phaseInfo = findPhaseInternal(cwd, options.phase, undefined, phaseDirectoryOptions(cwd));
+  const phaseInfo = findPhaseInternal(ctx, options.phase, undefined, phaseDirectoryOptions(ctx));
   if (!phaseInfo || !phaseInfo.found) { output({ error: 'Phase not found', phase: options.phase }, raw, undefined); return; }
 
   const padded = normalizePhaseName(options.phase);
@@ -183,7 +188,7 @@ function cmdTemplateFill(cwd: string, templateType: string | null | undefined, o
         must_haves: { truths: [], artifacts: [], key_links: [] },
         ...fields,
       };
-      const planBase = planningDir(cwd);
+      const planBase = planningDir(ctx);
       const projectRef = toPosixPath(path.relative(cwd, path.join(planBase, 'PROJECT.md')));
       const roadmapRef = toPosixPath(path.relative(cwd, path.join(planBase, 'ROADMAP.md')));
       const stateRef = toPosixPath(path.relative(cwd, path.join(planBase, 'STATE.md')));
