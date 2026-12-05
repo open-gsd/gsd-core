@@ -1561,7 +1561,7 @@ function formatAuditReport(auditResult: AuditResult): string {
     lines.push(`🔴 Verification Gaps (${counts.verification_gaps} unresolved${ackSuffix(acknowledged.verification_gaps)})`);
     for (const item of items.verification_gaps.filter(i => !i.scan_error)) {
       const archived = item.archived_milestone ? ` (archived ${item.archived_milestone})` : '';
-      const outOfSet = item.out_of_set ? ' — status is outside gaps_found/human_needed/passed' : '';
+      const outOfSet = item.out_of_set ? ' — status is not an exact gaps_found/human_needed/passed' : '';
       lines.push(`   • Phase ${item.phase}${archived}: ${item.file} [${item.status}]${outOfSet}`);
     }
   }
