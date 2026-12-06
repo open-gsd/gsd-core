@@ -2266,3 +2266,60 @@ describe('#5963 — readCappedBody bounds a probe body read', () => {
     assert.equal(await readCappedBody({ body: null }, CAP), '');
   });
 });
+
+// #6488: a lane that ran and answered must report where its review and error output were written, or the
+// code-review workflow's `results.filter((r) => r.ok && r.reviewPath)` drops every lane and the external
+// evidence block is always empty. The dispatcher tests stub `invoke` with a reviewPath, which hid the gap.
+describe('runner — a lane result reports its review and error file locations (#6488)', () => {
+  test('a spawn lane that answered carries reviewPath and errPath', async () => {
+    const p = plan('qwen');
+    const d = deps({ spawn: () => ({ status: 0, stdout: '# Review\n- finding', stderr: '' }) });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.reviewPath, p.reviewPath);
+    assert.equal(r.errPath, p.errPath);
+  });
+
+  test('a spawn lane that wrote a diagnostic stub still reports where the stub is', async () => {
+    const p = plan('qwen');
+    const d = deps({ spawn: () => ({ status: 0, stdout: '', stderr: '' }) });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.stubbed, true);
+    assert.equal(r.reviewPath, p.reviewPath);
+    assert.equal(r.errPath, p.errPath);
+    assert.ok(p.reviewPath in d.files, 'the reported file exists');
+  });
+
+  test('an antigravity lane that wrote its diagnostic stub still reports where it is', async () => {
+    const p = plan('antigravity');
+    const d = deps({ spawn: () => ({ status: 0, stdout: '', stderr: '' }) });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.stubbed, true);
+    assert.equal(r.reviewPath, p.reviewPath);
+    assert.equal(r.errPath, p.errPath);
+    assert.ok(p.reviewPath in d.files, 'the reported file exists');
+  });
+
+  test('an http lane that answered carries reviewPath and errPath', async () => {
+    const p = plan('ollama');
+    const d = deps({
+      httpJson: async (_url, opts) => (opts.method === 'GET'
+        ? { ok: true, status: 200, body: JSON.stringify({ data: [{ id: 'm1' }] }) }
+        : { ok: true, status: 200, body: JSON.stringify({ model: 'm1', choices: [{ message: { content: '# Review\n- finding' } }] }) }),
+    });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.reviewPath, p.reviewPath);
+    assert.equal(r.errPath, p.errPath);
+  });
+
+  test('a lane that did not run (blocked egress) reports no locations', async () => {
+    const p = plan('ollama');
+    const r = await runLane(p, deps(), { consentedHost: 'http://elsewhere.example', repoRoot: ROOT });
+    assert.equal(r.ok, false);
+    assert.equal(r.reviewPath, undefined);
+    assert.equal(r.errPath, undefined);
+  });
+});

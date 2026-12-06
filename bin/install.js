@@ -668,6 +668,13 @@ try {
   _installedCapabilityRegistry = _capabilityRegistry;
 }
 
+/** Whether the frozen registry lists `runtime` in a capability's `runtimeCompat.supported` (false when unknown). */
+function _capabilitySupportsRuntime(capabilityId, runtime) {
+  const cap = _capabilityRegistry && _capabilityRegistry.capabilities && _capabilityRegistry.capabilities[capabilityId];
+  const supported = cap && cap.runtimeCompat && cap.runtimeCompat.supported;
+  return Array.isArray(supported) && supported.includes(runtime);
+}
+
 /**
  * Read a runtime's documentation-sourced `hostIntegration.dispatch` axes
  * (ADR-1239 Phase A — `capabilities/<runtime>/capability.json`
@@ -9149,6 +9156,21 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #6522: Kimi's native config.toml is stripped last, so a symlink the strip refuses, or a directory it
+  // cannot write its temp file into, used to surface as an uncaught throw after the profile marker,
+  // agents, skills and hooks were already removed. Refuse here, before anything is removed.
+  if (resolveInstallPlan(runtime).hooksSurface === 'kimi-hooks-toml') {
+    const kimiRefusal = hooksSurface.kimiHooksTomlRemovalRefusal(
+      path.join(resolveKimiHooksTomlDir({ runtime }), 'config.toml'),
+    );
+    if (kimiRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${kimiRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
 
   // #5716: the config.toml strip further down refuses a symlinked config.toml it would
@@ -14556,6 +14578,19 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const configReloadCommand = isGlobal
     ? buildHookCommand(targetDir, 'gsd-config-reload.js', hookOpts)
     : localCmd('gsd-config-reload.js');
+  // #7027: the autopause Stop hook. Inert unless autopause.enabled; registered like every other managed hook.
+  // Claude-only (runtimeCompat of the autopause capability): every other runtime omits the key, so its row is skipped.
+  const pauseHookCommand = !_capabilitySupportsRuntime('autopause', runtime)
+    ? undefined
+    : isGlobal
+      ? buildHookCommand(targetDir, 'gsd-pause-hook.js', hookOpts)
+      : localCmd('gsd-pause-hook.js');
+  // #7028: the autopause SessionStart(clear) resume hook, gated like the Stop hook above.
+  const resumeHookCommand = !_capabilitySupportsRuntime('autopause', runtime)
+    ? undefined
+    : isGlobal
+      ? buildHookCommand(targetDir, 'gsd-resume-hook.js', hookOpts)
+      : localCmd('gsd-resume-hook.js');
 
   // #3002 CR: when resolveNodeRunner() returns null, every dependent JS-hook
   // command is null too. Emit one warning here so the operator sees the cause
@@ -14590,6 +14625,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     readGuardCommand,
     readInjectionScannerCommand,
     configReloadCommand,
+    pauseHookCommand,
+    resumeHookCommand,
     hookOpts,
     localCmd,
     localShellCmd,
