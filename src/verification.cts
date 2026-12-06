@@ -42,6 +42,8 @@ import frontmatterMod = require('./frontmatter.cjs');
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module (#6943)
 import configLoaderMod = require('./config-loader.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module (#6943)
+import planningWorkspaceMod = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
@@ -1851,16 +1853,33 @@ interface ReadVerificationStatusOptions {
 }
 
 /**
- * #6943: a phase with no report reads `skipped`, not `missing`, exactly when every
- * plan is summarized (an unexecuted phase is still `missing`) and the resolved
- * config sets `workflow.verifier` to an explicit `false`. A section the config
- * marks as a present non-object (`workflow: null`, #5096) resolves `verifier` to
- * undefined, which leaves the verifier on. The config is read last, only for a
- * phase that passed the cheaper plan check.
+ * #6943: the project turned the post-execution verifier off. The resolved
+ * `workflow.verifier` is an explicit `false`, and it does not come from the
+ * legacy flat `verifier` key, which the loader still resolves but warns it
+ * ignores: only `workflow.verifier` counts. A section the config marks as a
+ * present non-object (`workflow: null`, #5096) resolves `verifier` to
+ * undefined, which leaves the verifier on. init's `verifier_enabled` and the
+ * owner's `skipped` share this one predicate.
+ */
+function workflowVerifierOff(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'workflowVerifierOff');
+  if (configLoaderMod.loadConfig(ctx, { persist: false })['verifier'] !== false) return false;
+  return !planningWorkspaceMod.readScopedConfigValue(ctx, ['verifier']).present;
+}
+
+/**
+ * #6943: a phase with no report reads `skipped`, not `missing`, exactly when it
+ * is a phase directory (its parent is `phases/` or a milestone archive's
+ * `<v>-phases/`; a quick task directory keeps `missing`, since quick runs its
+ * own verifier whatever the toggle says), every plan is summarized (an
+ * unexecuted phase is still `missing`), and `workflowVerifierOff`. The config
+ * is read last, only for a phase that passed the cheaper checks.
  */
 function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
+  const parent = path.basename(path.dirname(path.resolve(phaseDir)));
+  if (parent !== 'phases' && !parent.endsWith('-phases')) return false;
   if (!scanPhasePlans(phaseDir).completed) return false;
-  return configLoaderMod.loadConfig(ctx, { persist: false })['verifier'] === false;
+  return workflowVerifierOff(ctx);
 }
 
 interface VerificationStatusResult {
@@ -2254,10 +2273,12 @@ interface PhaseCompletionValue {
  * read `value.complete: false` here as a confident "not complete" the way it
  * can for a genuinely-checked missing file.
  *
- * Does NOT import scanPhasePlans / plan-scan.cjs — the owner consumes plan
- * counts from its caller when a caller needs them for a different question
- * (e.g. buildPhaseCompletionProjection's own `implementation_complete`); it
- * never re-derives or requires them itself.
+ * Plan counts are not a precondition of `complete`: a caller that needs them
+ * for a different question (e.g. buildPhaseCompletionProjection's own
+ * `implementation_complete`) derives them itself. The one plan scan under this
+ * function is the owner's precondition for `skipped` (#6943,
+ * `verifierTurnedOff`): with the verifier off, an unexecuted phase still reads
+ * `missing`.
  */
 function isPhaseComplete(
   phaseDir: string,
@@ -2338,9 +2359,9 @@ const ALL_SUMMARIZED_DECISION = Object.freeze({
   EXIT_BLOCKED: 'exit-blocked',
   /** A plan was skipped because `ready: false`: the phase is waiting on predecessors. */
   EXIT_NOT_READY: 'exit-not-ready',
-  /** The owner routes to execute-phase (no report, or stale): resume at the verification gates. */
+  /** The owner routes to execute-phase (no report, or stale), or `skipped` and not marked (#6943): resume at the gates. */
   RESUME_AT_GATES: 'resume-at-gates',
-  /** Verified (or skipped by `workflow.verifier: false`, #6943) and not yet marked complete: resume at update_roadmap. */
+  /** Verified and not yet marked complete: resume at update_roadmap. */
   UPDATE_ROADMAP: 'update-roadmap',
   /** Verified (or skipped, #6943) and marked complete: nothing to do. */
   EXIT_UNCHANGED: 'exit-unchanged',
@@ -2374,6 +2395,9 @@ function decideAllSummarized(
   if (facts.notReadySkip) return ALL_SUMMARIZED_DECISION.EXIT_NOT_READY;
   if (result === null) throw new TypeError('decideAllSummarized: the owner status is required when no plan-index exit applies');
   if (result.route === 'execute-phase') return ALL_SUMMARIZED_DECISION.RESUME_AT_GATES;
+  // #6943: `skipped` says the verifier is off, not that the gates before it ran. An unmarked
+  // phase resumes at the gates (the step skips the dispatch); only `phase complete` marks it.
+  if (result.status === VERIFICATION_STATUS.SKIPPED && !facts.phaseMarked) return ALL_SUMMARIZED_DECISION.RESUME_AT_GATES;
   if (verificationCompletesPhase(result.status)) {
     return facts.phaseMarked ? ALL_SUMMARIZED_DECISION.EXIT_UNCHANGED : ALL_SUMMARIZED_DECISION.UPDATE_ROADMAP;
   }
@@ -3003,6 +3027,7 @@ const verificationModule = {
   readVerificationStatus,
   isPhaseComplete,
   verificationCompletesPhase,
+  workflowVerifierOff,
   cmdVerificationStatus,
   ALL_SUMMARIZED_DECISION,
   decideAllSummarized,
