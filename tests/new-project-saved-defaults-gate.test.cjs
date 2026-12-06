@@ -95,8 +95,24 @@ describe('#6683 new-project saved-defaults gate', () => {
     assert.match(r.reason, /no workflow preferences/);
   });
 
-  test('a file that is not valid JSON counts as no preferences', () => {
-    assert.deepEqual(runGate('{ not json').keys, []);
+  test('a file that is not valid JSON counts as no preferences, with the reason line', () => {
+    const r = runGate('{ not json');
+    assert.deepEqual(r.keys, []);
+    assert.match(r.reason, /no workflow preferences/);
+  });
+
+  test('JSON that is not an object, and null values, hold no preferences', () => {
+    for (const raw of ['null', '[]', '"x"', '42', 'true', '{"workflow":null,"runtime":"x"}', '{"mode":null}']) {
+      const r = runGate(raw);
+      assert.deepEqual(r.keys, [], raw);
+      assert.match(r.reason, /no workflow preferences/, raw);
+    }
+  });
+
+  test('an empty file keeps the missing-file behavior: no keys, no reason line', () => {
+    const r = runGate('');
+    assert.deepEqual(r.keys, []);
+    assert.equal(r.reason, '');
   });
 
   test('property: any subset of the labelled keys is reported exactly, unlabelled keys never are', () => {

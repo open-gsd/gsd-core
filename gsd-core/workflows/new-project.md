@@ -310,8 +310,8 @@ DEFAULTS_RAW=$(cat "${GSD_HOME:-$HOME}/.gsd/defaults.json" 2>/dev/null)
 SAVED_PREF_KEYS=$(printf '%s' "$DEFAULTS_RAW" | node -e '
 let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
 const keys = ["mode", "granularity", "parallelization", "commit_docs", "model_profile", "workflow.research", "workflow.plan_check", "workflow.verifier", "plan_review.source_grounding", "workflow.agent_hint_routing"];
-const get = (o, p) => p.split(".").reduce((a, k) => (a && typeof a === "object" ? a[k] : undefined), o);
-console.log(keys.filter((k) => get(d, k) !== undefined).join(" "));
+const get = (o, p) => p.split(".").reduce((a, k) => (a !== null && typeof a === "object" ? a[k] : undefined), o);
+console.log(keys.filter((k) => get(d, k) != null).join(" "));
 ')
 if [ -n "$DEFAULTS_RAW" ] && [ -z "$SAVED_PREF_KEYS" ]; then echo "Saved defaults hold no workflow preferences; asking the questions fresh."; fi
 ```
@@ -363,7 +363,7 @@ AskUserQuestion([
 
 **If "Use as-is":** use the defaults values for config.json and skip directly to **Commit config.json** below.
 
-**If "Modify some settings":** present a selection of every setting with its current saved value.
+**If "Modify some settings":** present a selection of every setting with its current saved value; a setting the file does not hold is shown as "not saved (default applies)".
 
 **If TEXT_MODE is active** (non-Claude runtimes): display a numbered list and ask the user to type the numbers of settings they want to change (comma-separated). Parse the response and proceed.
 
