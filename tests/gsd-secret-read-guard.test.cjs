@@ -7514,3 +7514,58 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
   });
 });
+
+describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so it is scanned like sh -c', () => {
+  const forms = (name) => [
+    ['-c after the file', `flock /tmp/x -c "cat ${name}"`],
+    ['--command after the file', `flock /tmp/x --command "cat ${name}"`],
+    ['--comman prefix', `flock /tmp/x --comman "cat ${name}"`],
+    ['--comma prefix', `flock /tmp/x --comma "cat ${name}"`],
+    ['--comm prefix', `flock /tmp/x --comm "cat ${name}"`],
+    ['--com prefix', `flock /tmp/x --com "cat ${name}"`],
+    ['--command= attached value', `flock /tmp/x --command="cat ${name}"`],
+    ['-c attached value', `flock /tmp/x -c"cat ${name}"`],
+    ['option before the file', `flock -n /tmp/x -c "cat ${name}"`],
+    ['option with a value before the file', `flock -w 5 /tmp/x -c "cat ${name}"`],
+    ['option between file and -c', `flock /tmp/x -n -c "cat ${name}"`],
+    ['clustered options ending in c', `flock /tmp/x -nc "cat ${name}"`],
+    ['-c before the file', `flock -c "cat ${name}" /tmp/x`],
+    ['absolute path to flock', `/usr/bin/flock /tmp/x -c "cat ${name}"`],
+    ['nested flock string', `flock /tmp/x -c "flock /tmp/y -c 'cat ${name}'"`],
+  ];
+
+  for (const [label, cmd] of forms('.env')) {
+    test(`blocks the string run by flock: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every form blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of forms(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    ['a benign -c string', 'flock /tmp/x -c "echo hi"'],
+    ['a benign --command string', 'flock /tmp/x --command "ls -a"'],
+    ['-c with no script (limit-1)', 'flock /tmp/x -c'],
+    ['a -c that belongs to the command', 'flock /tmp/x echo -c hi'],
+    ['a secret name only as a flock option value', 'flock /tmp/x -c "echo .env.example"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('keeps blocking the command-word form', () => {
+    assertBlocked(runHook(bash('flock /tmp/x cat .env')), 'command word', { tool: 'Bash' });
+  });
+});
