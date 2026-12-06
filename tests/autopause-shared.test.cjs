@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { cleanup } = require('./helpers.cjs');
 
 const shared = require('../hooks/lib/autopause-shared.js');
 
@@ -49,7 +50,7 @@ function view({ config, rawConfig, defaults, rawDefaults, env = NO_ENV } = {}) {
 }
 
 afterEach(() => {
-  while (scratch.length > 0) fs.rmSync(scratch.pop(), { recursive: true, force: true });
+  while (scratch.length > 0) cleanup(scratch.pop());
 });
 
 describe('defaults', () => {
