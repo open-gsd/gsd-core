@@ -56,6 +56,11 @@ interface AutomatedCommand {
 
 interface ResolveOptions {
   projectRoot?: string;
+  /**
+   * #6045 (ADR-4908 section 4): the directory the command executes in, `ctx.worktreeRoot`. Containment of the target is
+   * judged against it. Absent, or equal to `projectRoot`, the project root is the base (every non-linked layout).
+   */
+  worktreeRoot?: string;
   declaredPaths?: string[];
 }
 
@@ -94,6 +99,8 @@ interface ProbePhaseResult {
 interface ProbePhaseOptions {
   phaseDir: string;
   projectRoot: string;
+  /** #6045: `ctx.worktreeRoot`, the containment base for execution targets. */
+  worktreeRoot?: string;
 }
 
 interface HarvestedCommand {
@@ -737,17 +744,42 @@ function resolveVerifyCommandTarget(command: unknown, options?: ResolveOptions):
 
   const norm = toSlash(stripQuotes(rawTarget));
   const isAbs = path.isAbsolute(norm);
-  const target = isAbs ? path.normalize(norm) : path.resolve(base, norm);
+
+  // #6045: the command executes in the worktree, so a relative target resolves from it and containment is judged
+  // against it. Under a linked worktree the project root is the main checkout, which would count a main-checkout
+  // target as inside. Two spellings of one directory (a symlink alias such as /tmp vs /private/tmp) are the same
+  // checkout, not a linked worktree: then the project root stays the one base, exactly as before.
+  const realOrResolved = (p: string): string => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const worktreeOpt = typeof opts.worktreeRoot === 'string' && opts.worktreeRoot !== '' ? opts.worktreeRoot : base;
+  const execRootDiffers = path.resolve(worktreeOpt) !== path.resolve(base) && realOrResolved(worktreeOpt) !== realOrResolved(base);
+  const execRoot = execRootDiffers ? worktreeOpt : base;
+  const target = isAbs ? path.normalize(norm) : path.resolve(execRoot, norm);
 
   result.form = form;
   result.rawTarget = rawTarget;
   result.target = target;
 
   if (isAbs) {
-    // #4767: an absolute target outside projectRoot is `outside_root`, same
+    // #4767: an absolute target outside the execution root is `outside_root`, same
     // as the bare climb — see isPureAncestorClimb's doc for why existence is
     // not evidence here and the filesystem is deliberately not consulted.
-    if (tryWithinRootLexical(target, base) === null) {
+    if (tryWithinRootLexical(target, execRoot) === null) {
+      result.status = 'ok';
+      result.severity = 'warning';
+      result.reason = 'outside_root';
+      return result;
+    }
+  } else if (execRootDiffers) {
+    // #6045: any lexical escape from the execution root warns, including a sibling (`cd ../x`): from a linked worktree a
+    // relative climb that lands in the main checkout is exactly the shape #4767 describes. Deliberately stricter than
+    // the non-linked arm below, which warns only for a bare ancestor climb (#2401).
+    if (tryWithinRootLexical(target, execRoot) === null) {
       result.status = 'ok';
       result.severity = 'warning';
       result.reason = 'outside_root';
@@ -902,7 +934,7 @@ const STATUS_PRIORITY: VerifyCommandStatus[] = ['broken', 'unresolvable', 'pendi
  * `readError` with the offending file skipped.
  */
 function probePhaseVerifyCommands(options: ProbePhaseOptions): ProbePhaseResult {
-  const { phaseDir, projectRoot } = options;
+  const { phaseDir, projectRoot, worktreeRoot } = options;
 
   let entries: string[];
   try {
@@ -932,7 +964,7 @@ function probePhaseVerifyCommands(options: ProbePhaseOptions): ProbePhaseResult 
     const declaredPaths = extractDeclaredPaths(text);
     const extracted = extractAutomatedCommands(text);
     for (const cmd of extracted) {
-      const resolved = resolveVerifyCommandTarget(cmd.command, { projectRoot, declaredPaths });
+      const resolved = resolveVerifyCommandTarget(cmd.command, { projectRoot, worktreeRoot, declaredPaths });
       commands.push({ ...resolved, plan: file, task: cmd.task });
     }
   }

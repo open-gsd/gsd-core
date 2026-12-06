@@ -40,6 +40,7 @@ const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
 const {
   runCli, runCliSync, asyncHostCommandNames, HOST_COMMAND_ROUTERS,
 } = require('../gsd-core/bin/gsd-tools.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const CELL = Symbol.for('gsd.test.in-process-cell');
 
@@ -829,9 +830,9 @@ test('module-level caches are reset around every in-process call (#6332)', async
     fs.writeFileSync(path.join(project, '.planning', 'config.json'), JSON.stringify({ in_process_unknown_key_6332: true }));
     const env = isolatedEnv({ home });
 
-    const twiceInOneCall = await runInProcess(() => { loadConfig(project); loadConfig(project); }, { env });
-    const first = await runInProcess(() => { loadConfig(project); }, { env });
-    const second = await runInProcess(() => { loadConfig(project); }, { env });
+    const twiceInOneCall = await runInProcess(() => { loadConfig(stubProjectContext(project)); loadConfig(stubProjectContext(project)); }, { env });
+    const first = await runInProcess(() => { loadConfig(stubProjectContext(project)); }, { env });
+    const second = await runInProcess(() => { loadConfig(stubProjectContext(project)); }, { env });
 
     assert.ok(first.stderr.length > 0, 'the unknown key is warned about');
     assert.equal(second.stderr, first.stderr, 'the second call warns exactly as the first did');

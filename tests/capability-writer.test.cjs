@@ -20,6 +20,7 @@ const { cleanup } = require('./helpers.cjs');
 
 const { setCapabilityState } = require('../gsd-core/bin/lib/capability-writer.cjs');
 const { readSurface } = require('../gsd-core/bin/lib/surface.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -52,7 +53,7 @@ describe('capability-writer: setCapabilityState', () => {
   test('disable ui: surface gets disabledClusters=["ui"], ui.enabled===false, all ui hooks active===false', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
-      const result = setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: false }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: false }]);
       assert.ok(Array.isArray(result.capabilities), 'capabilities is array');
       assert.ok(Array.isArray(result.warnings), 'warnings is array');
 
@@ -77,9 +78,9 @@ describe('capability-writer: setCapabilityState', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
       // First disable
-      setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: false }]);
+      setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: false }]);
       // Then re-enable
-      const result = setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: true }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: true }]);
 
       const uiCap = result.capabilities.find((c) => c.id === 'ui');
       assert.ok(uiCap, 'ui capability present');
@@ -98,7 +99,7 @@ describe('capability-writer: setCapabilityState', () => {
   test('gate code-review off: hook configured===false; config.json has workflow.code_review===false', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
-      const result = setCapabilityState(cwd, rcd, [
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [
         { id: 'code-review', gates: { 'workflow.code_review': false } },
       ]);
 
@@ -126,13 +127,13 @@ describe('capability-writer: setCapabilityState', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
       // Set gate to false
-      setCapabilityState(cwd, rcd, [
+      setCapabilityState(resolveProjectContext(cwd), rcd, [
         { id: 'code-review', gates: { 'workflow.code_review': false } },
       ]);
       // Disable code-review
-      setCapabilityState(cwd, rcd, [{ id: 'code-review', enabled: false }]);
+      setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'code-review', enabled: false }]);
       // Re-enable code-review (no gate change)
-      setCapabilityState(cwd, rcd, [{ id: 'code-review', enabled: true }]);
+      setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'code-review', enabled: true }]);
 
       // Config should still have workflow.code_review===false
       const config = readConfig(cwd);
@@ -149,7 +150,7 @@ describe('capability-writer: setCapabilityState', () => {
     try {
       // research has skills:[] (vacuously installed/surfaced) and a hook gated by workflow.research
       // Set workflow.research=false to gate off its only hook
-      const result = setCapabilityState(cwd, rcd, [
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [
         { id: 'research', gates: { 'workflow.research': false } },
       ]);
 
@@ -175,7 +176,7 @@ describe('capability-writer: setCapabilityState', () => {
   test('skill-less enabled:false: research warns "owns no skills", disabledClusters unchanged', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
-      const result = setCapabilityState(cwd, rcd, [{ id: 'research', enabled: false }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'research', enabled: false }]);
 
       const noSkillsWarning = result.warnings.find(
         (w) => w.includes('research') && w.includes('no skills'),
@@ -200,7 +201,7 @@ describe('capability-writer: setCapabilityState', () => {
     try {
       let result;
       assert.doesNotThrow(() => {
-        result = setCapabilityState(cwd, rcd, [{ id: 'does-not-exist', enabled: false }]);
+        result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'does-not-exist', enabled: false }]);
       });
       assert.ok(result, 'result returned');
       assert.ok(Array.isArray(result.errors), 'errors is array');
@@ -221,7 +222,7 @@ describe('capability-writer: setCapabilityState', () => {
     try {
       let result;
       assert.doesNotThrow(() => {
-        result = setCapabilityState(cwd, rcd, [
+        result = setCapabilityState(resolveProjectContext(cwd), rcd, [
           { id: 'ui', gates: { 'workflow.not_a_key': false } },
         ]);
       });
@@ -246,7 +247,7 @@ describe('capability-writer: setCapabilityState', () => {
   test('batch: disable ui and code-review → both in disabledClusters, both enabled===false', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
-      const result = setCapabilityState(cwd, rcd, [
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [
         { id: 'ui', enabled: false },
         { id: 'code-review', enabled: false },
       ]);
@@ -272,7 +273,7 @@ describe('capability-writer: setCapabilityState', () => {
   test('scoping: setCapabilityState([{id:"ui", enabled:false}]) must not mention intel in warnings or errors', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
-      const result = setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: false }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: false }]);
       assert.ok(Array.isArray(result.warnings), 'warnings is array');
       assert.ok(Array.isArray(result.errors), 'errors is array');
 
@@ -340,7 +341,7 @@ describe('capability-writer: setCapabilityState', () => {
       // Because there is an error, NEITHER should be written.
       let result;
       assert.doesNotThrow(() => {
-        result = setCapabilityState(cwd, rcd, [
+        result = setCapabilityState(resolveProjectContext(cwd), rcd, [
           { id: 'ui', gates: { 'workflow.not_a_key': false } }, // invalid gate key → error
           { id: 'code-review', enabled: false },                // valid, but should NOT write
         ]);
@@ -377,9 +378,9 @@ describe('capability-writer: setCapabilityState', () => {
     const { rcd, cwd } = makeTempDirs();
     try {
       // Disable first
-      setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: false }]);
+      setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: false }]);
       // Re-enable
-      const result = setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: true }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: true }]);
       const uiCap = result.capabilities.find((c) => c.id === 'ui');
       assert.ok(uiCap, 'ui capability present in result');
       assert.equal(uiCap.enabled, true, 'ui.enabled should be true after re-enable');
@@ -404,7 +405,7 @@ describe('capability-writer: setCapabilityState', () => {
         explicitRemoves: [],
       }));
 
-      const result = setCapabilityState(cwd, rcd, [{ id: 'ui', enabled: false }]);
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [{ id: 'ui', enabled: false }]);
 
       // Fix B covers this: if disable didn't work, the post-check would emit an error
       assert.equal(result.errors.length, 0,
@@ -434,7 +435,7 @@ describe('capability-writer: setCapabilityState', () => {
     try {
       // Use an invalid runtime that throws in resolveRuntimeArtifactLayout
       const result = setCapabilityState(
-        cwd, rcd,
+        resolveProjectContext(cwd), rcd,
         [{ id: 'ui', enabled: false }],
         { materialize: { runtime: 'definitely-not-a-runtime', scope: 'global' } },
       );
@@ -478,7 +479,7 @@ describe('capability-writer: setCapabilityState', () => {
     let result;
     assert.doesNotThrow(() => {
       result = setCapabilityState(
-        cwd, rcd,
+        resolveProjectContext(cwd), rcd,
         [{ id: 'code-review', gates: { 'workflow.code_review': false } }],
         { materialize: { runtime: 'claude', scope: 'global' } },
       );
@@ -497,7 +498,7 @@ describe('capability-writer: setCapabilityState', () => {
       fs.mkdirSync(planningDirPath, { recursive: true });
       fs.writeFileSync(path.join(planningDirPath, 'config.json'), '{ not json');
 
-      const result = setCapabilityState(cwd, rcd, [
+      const result = setCapabilityState(resolveProjectContext(cwd), rcd, [
         { id: 'code-review', gates: { 'workflow.code_review': false } },
       ]);
 
@@ -564,7 +565,7 @@ describe('capability-writer: null-intermediate config guard', () => {
       // code-review owns workflow.code_review; writing it should replace null with {}
       let result;
       assert.doesNotThrow(() => {
-        result = setCapabilityState(cwd, rcd, [
+        result = setCapabilityState(resolveProjectContext(cwd), rcd, [
           { id: 'code-review', gates: { 'workflow.code_review': false } },
         ]);
       }, 'setCapabilityState must not throw when an intermediate config node is null');

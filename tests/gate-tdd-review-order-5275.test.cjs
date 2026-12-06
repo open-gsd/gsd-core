@@ -18,6 +18,7 @@ const { createTempGitProject, cleanup } = require('./helpers.cjs');
 
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 const { commitIsAncestor } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function git(dir, env, ...args) {
   return execFileSync(
@@ -48,7 +49,7 @@ function withProject(plans, build, fn) {
       fs.writeFileSync(file, content);
     }
     build(dir);
-    const result = evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1'] });
+    const result = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
     assert.equal(result.failure, undefined, 'not a usage failure');
     return fn(result.payload);
   } finally {
@@ -188,7 +189,7 @@ describe('#5275 RED must precede GREEN by ancestry', () => {
 
 describe('#5275 commitIsAncestor maps git answers to true / false / null', () => {
   const answer = (exitCode, extra = {}) => () => ({ exitCode, stdout: '', stderr: '', timedOut: false, ...extra });
-  const ask = (runner, sha = 'a'.repeat(40), of = 'b'.repeat(40)) => commitIsAncestor(process.cwd(), sha, of, runner);
+  const ask = (runner, sha = 'a'.repeat(40), of = 'b'.repeat(40)) => commitIsAncestor(resolveProjectContext(process.cwd()), sha, of, runner);
 
   test('exit 0 is an ancestor, exit 1 is not', () => {
     assert.equal(ask(answer(0)), true);

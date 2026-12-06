@@ -56,6 +56,7 @@ import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
 import { runtimeCommand } from './runtime-slash.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -171,16 +172,18 @@ function isUnverifiedSourceError(layoutModule: RuntimeArtifactLayoutModule | nul
  *   7. Return { capabilities: after.capabilities, warnings, errors }.
  */
 function setCapabilityState(
-  cwd: string,
+  ctx: ProjectContext,
   runtimeConfigDir: string | undefined | null,
   desired: DesiredCapability[],
   opts?: SetCapabilityStateOptions,
 ): SetCapabilityStateResult {
+  requireProjectContext(ctx, 'setCapabilityState');
+  const cwd = ctx.projectRoot;
   const warnings: string[] = [];
   const errors: string[] = [];
 
   // ── Step 1: Resolve BEFORE state once ────────────────────────────────────
-  const before = resolveCapabilityRuntimeState(cwd, runtimeConfigDir);
+  const before = resolveCapabilityRuntimeState(ctx, runtimeConfigDir);
   const resolvedConfigDir = before.runtimeConfigDir;
 
   // ── Load registry ─────────────────────────────────────────────────────────
@@ -281,7 +284,7 @@ function setCapabilityState(
   // setConfigValues to error() mid-operation leaving a partial write.
   if (pendingGateWrites.length > 0) {
     try {
-      const configJsonPath = planningWorkspaceMod.projectConfigPath(cwd);
+      const configJsonPath = planningWorkspaceMod.projectConfigPath(ctx);
       // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws to the
       // outer catch below ("cannot read the file path — not an error").
       const raw = readConfigFileBounded(configJsonPath);
@@ -382,7 +385,7 @@ function setCapabilityState(
 
   // ── Config writes (once, batched) ─────────────────────────────────────────
   if (pendingGateWrites.length > 0) {
-    setConfigValues(cwd, pendingGateWrites);
+    setConfigValues(ctx, pendingGateWrites);
   }
 
   // State-only callers preserve the existing direct-write behavior. A caller
@@ -448,7 +451,7 @@ function setCapabilityState(
   }
 
   // ── Step 5: RE-RESOLVE ────────────────────────────────────────────────────
-  const after = resolveCapabilityRuntimeState(cwd, resolvedConfigDir);
+  const after = resolveCapabilityRuntimeState(ctx, resolvedConfigDir);
 
   // ── Step 6: POST CHECKS ───────────────────────────────────────────────────
 
@@ -510,12 +513,13 @@ function setCapabilityState(
  * Warnings are always printed to stderr.
  */
 function cmdCapabilitySet(
-  cwd: string,
+  ctx: ProjectContext,
   runtimeConfigDir: string | undefined | null,
   capId: string,
   options: { enabled?: boolean; gates?: Record<string, boolean>; runtime?: string; scope?: string },
   raw: boolean,
 ): void {
+  requireProjectContext(ctx, 'cmdCapabilitySet');
   const desired: DesiredCapability[] = [
     {
       id: capId,
@@ -529,7 +533,7 @@ function cmdCapabilitySet(
       ? { materialize: { runtime: options.runtime, scope: options.scope ?? 'global' } }
       : undefined;
 
-  const result = setCapabilityState(cwd, runtimeConfigDir, desired, opts);
+  const result = setCapabilityState(ctx, runtimeConfigDir, desired, opts);
 
   if (raw) {
     // Raw mode: emit JSON to stdout including errors; exit non-zero if errors present.
