@@ -7659,6 +7659,10 @@ describe('regressions: #6899 — a quote inside a nested ${…} must not end the
     ['an inner single quote', "cat ${GSD_WS:+'${GSD_WS##* }'}"],
     ['an inner quote in an echo argument', 'echo ${X:+"${X##*/}"} done'],
     ['a nested expansion with no inner quote', 'cat ${GSD_WS:+${GSD_WS##* }}'],
+    // A reading trigger makes the guard scan the command under every shell reading and the as-before reading too:
+    // each must reach the same verdict as the plain reading.
+    ['the minimal shape beside a $\'…\' trigger', "cat $'a' ${GSD_WS:+\"${GSD_WS##* }\"}"],
+    ['the minimal shape beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}'],
   ];
   for (const [label, cmd] of allows) {
     test(`allows ${label}`, () => {
@@ -7669,6 +7673,7 @@ describe('regressions: #6899 — a quote inside a nested ${…} must not end the
   const blocked = [
     ['a read after the nested expansion', 'echo ${X:+"${X##*/}"}; cat .env'],
     ['a read after the shipped line shape', 'echo ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal; cat .env'],
+    ['a read after the nested expansion beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}; cat .env'],
     ['a secret as the default', 'cat ${GSD_WS:-.env}'],
     ['a secret as a nested default', 'cat ${GSD_WS:+"${GSD_WS:-.env}"}'],
     ['a secret as a quoted default', 'cat ${GSD_WS:-".env"}'],

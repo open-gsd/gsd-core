@@ -2886,7 +2886,27 @@ function tokenize(str, reading) {
         continue;
       }
       const inner = [];
-      const j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      let j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      // The plain reading closes at the first `}`. A quote or a nested `${` before it means that `}` may belong to an
+      // inner expansion (`${V:+"${V##*}"}`): the stray quote that follows would swallow the rest of the line into one
+      // word, falsely denying it and hiding what comes after (#6899). Read it as bash does; fall back if it never closes.
+      // The as-before reading (readAsBefore) ends at the first `}` the same way, so it takes the same step: otherwise a
+      // command holding a reading trigger would be denied under it for the shape the plain reading now allows.
+      if ((!reading || asBefore) && j !== -1 && /["']|\$\{/.test(str.slice(i + 2, j))) {
+        const quoted = [];
+        const wasBefore = asBefore;
+        asBefore = false;
+        let closed;
+        try {
+          closed = ansiCBraceClose(str, i + 2, 'bash', quoted, false);
+        } finally {
+          asBefore = wasBefore;
+        }
+        if (closed !== -1) {
+          j = closed;
+          inner.push(...quoted);
+        }
+      }
       if (j !== -1) for (const cmd of inner) nested.push(cmd);
       const k = j === -1 && reading && !asBefore ? str.indexOf('}', i) : j;
       const e = k === -1 ? str.length - 1 : k;
