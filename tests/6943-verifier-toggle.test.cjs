@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const ROADMAP = [
   '# Roadmap', '',
@@ -75,6 +76,18 @@ function json(result, label) {
 }
 
 const status = (root, phaseDir) => json(runGsdTools(['verification', 'status', phaseDir], root), 'verification status');
+const analyze = (root) => json(runGsdTools(['roadmap', 'analyze'], root), 'roadmap analyze');
+/** Phase 1's checkbox (`roadmap_complete`) and its ship record (`roadmap_record`, which reads the Progress row). */
+const phase1 = (root) => {
+  const roadmap = analyze(root);
+  return { marked: roadmap.phases.find((p) => String(p.number) === '1').roadmap_complete, record: roadmap.roadmap_record['1'] };
+};
+const PROGRESS_TABLE = [
+  '## Progress', '',
+  '| Phase | Plans Complete | Status | Completed |',
+  '| --- | --- | --- | --- |',
+  '| 1. Alpha | 0/1 | In Progress | - |', '',
+].join('\n');
 const OFF = { workflow: { verifier: false } };
 const ON = { workflow: { verifier: true } };
 
@@ -117,6 +130,19 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
   test('init execute-phase reports verifier_enabled false for the explicit toggle', (t) => {
     const { root } = project(t, OFF);
     assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase').verifier_enabled, false);
+  });
+
+  test('with no project setting, ~/.gsd/defaults.json decides', (t) => {
+    for (const [config, expected] of [[{}, 'skipped'], [ON, 'missing']]) {
+      const { root, phaseDir } = project(t, config);
+      const home = path.join(root, 'home');
+      fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.gsd', 'defaults.json'), JSON.stringify(OFF));
+      const env = isolatedEnv({ home });
+      const label = JSON.stringify(config);
+      assert.equal(json(runGsdTools(['verification', 'status', phaseDir], root, env), 'verification status').status, expected, label);
+      assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root, env), 'init execute-phase').verifier_enabled, expected !== 'skipped', label);
+    }
   });
 
   test('an unexecuted phase is not skipped, even with the toggle off', (t) => {
@@ -191,35 +217,52 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
 
   test('roadmap update-plan-progress never ticks a skipped phase: only phase complete, after the gates, marks it', (t) => {
     const { root } = project(t, OFF);
-    const roadmapPath = path.join(root, '.planning', 'ROADMAP.md');
     const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
     assert.equal(progress.complete, false);
-    assert.match(fs.readFileSync(roadmapPath, 'utf8'), /- \[ \] \*\*Phase 1: Alpha\*\*/);
+    assert.equal(phase1(root).marked, false);
   });
 
   test('roadmap update-plan-progress leaves a skipped phase that phase complete marked complete', (t) => {
     const { root } = project(t, OFF);
     const roadmapPath = path.join(root, '.planning', 'ROADMAP.md');
-    fs.writeFileSync(roadmapPath, ROADMAP.replace('## Phase Details', [
-      '## Progress', '',
-      '| Phase | Plans Complete | Status | Completed |',
-      '| --- | --- | --- | --- |',
-      '| 1. Alpha | 0/1 | In Progress | - |', '',
-      '## Phase Details',
-    ].join('\n')));
+    fs.writeFileSync(roadmapPath, ROADMAP.replace('## Phase Details', `${PROGRESS_TABLE}\n## Phase Details`));
     json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
+    assert.deepEqual(phase1(root), { marked: true, record: true }, 'precondition: phase complete ticked the phase and stamped the row');
     const marked = fs.readFileSync(roadmapPath, 'utf8');
-    assert.match(marked, /- \[x\] \*\*Phase 1: Alpha\*\*/, 'precondition: phase complete ticked the phase');
-    assert.match(marked, /\| 1\. Alpha \| 1\/1 \| Complete +\| \d{4}-\d{2}-\d{2} \|/, 'precondition: phase complete stamped the row');
     const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
     assert.equal(progress.complete, true);
     assert.equal(fs.readFileSync(roadmapPath, 'utf8'), marked, 'the marked phase stays complete, row and date included');
   });
 
+  test('roadmap update-plan-progress reads the checkbox roadmap analyze reports: the first bullet for the phase', (t) => {
+    const { root } = project(t, OFF);
+    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'),
+      ROADMAP.replace('- [ ] **Phase 1: Alpha** - first phase', '- [x] **Phase 1: Alpha** - first phase\n- [ ] **Phase 1: Alpha** - a duplicate bullet'));
+    assert.equal(phase1(root).marked, true, 'precondition: roadmap analyze reads the first bullet');
+    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
+    assert.equal(progress.complete, true);
+  });
+
+  test('a roadmap with no checklist bullet never marks a skipped phase: update-plan-progress reverts the row phase complete stamped', (t) => {
+    const { root } = project(t, OFF);
+    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '', PROGRESS_TABLE,
+      '## Phase Details', '',
+      '### Phase 1: Alpha',
+      '**Goal:** Ship alpha',
+      '**Plans:** 1 plans', '',
+    ].join('\n'));
+    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
+    assert.deepEqual(phase1(root), { marked: false, record: true }, 'precondition: phase complete stamped the row; there is no checkbox to tick');
+    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
+    assert.equal(progress.complete, false);
+    assert.deepEqual(phase1(root), { marked: false, record: false }, 'unmarked, so execute-phase reruns the gates and phase complete');
+  });
+
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
     const { root } = project(t, OFF);
     json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
-    assert.match(fs.readFileSync(path.join(root, '.planning', 'ROADMAP.md'), 'utf8'), /- \[x\] \*\*Phase 1: Alpha\*\*/);
+    assert.equal(phase1(root).marked, true);
   });
 
   test('phase complete still refuses a missing verdict with the verifier on', (t) => {
