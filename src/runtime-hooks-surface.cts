@@ -2837,6 +2837,7 @@ function writeCopilotHookConfig(targetDir: string): string {
 //   readInjectionScannerCommand - command string or null
 //   configReloadCommand       - command string or null
 //   pauseHookCommand          - autopause Stop hook command string or null (optional; absent registers nothing)
+//   resumeHookCommand         - autopause SessionStart(clear) resume hook command string or null (optional; absent registers nothing)
 //   hookOpts                  - { portableHooks, runtime } passed to buildHookCommand
 //   localCmd                  - (hookFile: string) => string|null
 //   localShellCmd             - (hookFile: string) => string|null
@@ -2861,6 +2862,8 @@ interface ApplySettingsJsonHooksOpts {
   configReloadCommand: string | null;
   /** #7027: the autopause Stop hook command. Optional so an installer that predates the key registers nothing. */
   pauseHookCommand?: string | null;
+  /** #7028: the autopause SessionStart(clear) resume hook command. Optional for the same reason. */
+  resumeHookCommand?: string | null;
   hookOpts: BuildHookCommandOpts;
   localCmd: (hookFile: string) => string | null;
   localShellCmd: (hookFile: string) => string | null;
@@ -2894,7 +2897,8 @@ type SettingsJsonCommandKey =
   | 'readGuardCommand'
   | 'readInjectionScannerCommand'
   | 'configReloadCommand'
-  | 'pauseHookCommand';
+  | 'pauseHookCommand'
+  | 'resumeHookCommand';
 
 interface SettingsJsonHookRow {
   /** Hook script basename under <targetDir>/hooks/; its extension-less stem is what `referencesHook` matches. */
@@ -2933,6 +2937,10 @@ interface SettingsJsonHookTables {
 
 const BASH_UNAVAILABLE_MESSAGE = 'Bash executable path unavailable (#3393)';
 
+// #6982: the tools whose payload is a shell command, as one matcher segment. `Bash`, then the tools hooks/lib/shell-tool-command.js maps to
+// the Bash payload (lean-ctx's ctx_shell, ctx_execute and ctx_call); tests/shell-tool-guard-coverage.test.cjs binds this list to that module.
+const SHELL_TOOL_MATCHER = ['Bash', 'mcp__lean-ctx__ctx_shell', 'mcp__lean-ctx__ctx_execute', 'mcp__lean-ctx__ctx_call'].join('|');
+
 // The tables are exported as a contract; freeze every row (and its nested
 // objects) so no consumer can mutate a matcher or timeout at runtime.
 function deepFreeze<T extends object>(value: T): T {
@@ -2949,6 +2957,9 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
   // #5465: persists the gsd-core bin directory on PATH through $CLAUDE_ENV_FILE (SessionStart-only).
   { file: 'gsd-path-export.js', event: 'SessionStart', timeout: 5, command: { build: 'js' },
     configuredMessage: 'Configured PATH persistence hook', skipLabel: 'PATH persistence hook' },
+  // #7028: the autopause resume hook. SessionStart(clear) only; Claude-only (the installer omits the key elsewhere).
+  { file: 'gsd-resume-hook.js', event: 'SessionStart', matcher: 'clear', timeout: 30, command: { opts: 'resumeHookCommand' },
+    configuredMessage: 'Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)', skipLabel: 'autopause resume hook' },
   { file: 'gsd-context-monitor.js', event: 'post', matcher: 'Bash|Edit|Write|MultiEdit|Agent|Task', timeout: 10,
     command: { opts: 'contextMonitorCommand' },
     configuredMessage: 'Configured context window monitor hook', skipLabel: 'context monitor hook',
@@ -2965,7 +2976,7 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
     command: { opts: 'readInjectionScannerCommand' },
     configuredMessage: 'Configured read injection scanner hook', skipLabel: 'read injection scanner hook' },
   // Community hooks — registered on install but opt-in at runtime via .planning/config.json.
-  { file: 'gsd-workflow-guard.js', event: 'pre', matcher: 'Bash|Edit|Write|MultiEdit', timeout: 'blocking',
+  { file: 'gsd-workflow-guard.js', event: 'pre', matcher: `${SHELL_TOOL_MATCHER}|Edit|Write|MultiEdit`, timeout: 'blocking',
     command: { build: 'js' },
     configuredMessage: 'Configured workflow guard hook (opt-in via hooks.workflow_guard)', skipLabel: 'workflow guard hook',
     onPresent: { kind: 'repair-matcher', message: 'Updated workflow guard hook matcher' } },
@@ -2982,14 +2993,16 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
     command: { build: 'js' },
     configuredMessage: 'Configured write guard hook (catastrophic-shrink protection)', skipLabel: 'write guard hook' },
   // Secret-file read protection (#4221).
-  { file: 'gsd-secret-read-guard.js', event: 'pre', matcher: 'Read|Grep|Bash', timeout: 'blocking',
+  { file: 'gsd-secret-read-guard.js', event: 'pre', matcher: `Read|Grep|${SHELL_TOOL_MATCHER}`, timeout: 'blocking',
     command: { build: 'js' },
-    configuredMessage: 'Configured secret read guard hook (.env / .secrets read protection)', skipLabel: 'secret read guard hook' },
+    configuredMessage: 'Configured secret read guard hook (.env / .secrets read protection)', skipLabel: 'secret read guard hook',
+    onPresent: { kind: 'repair-matcher', message: 'Updated secret read guard hook matcher (#6982)' } },
   // The four `.sh` rows: their built commands also feed the #3329 reconcile.
-  { file: 'gsd-validate-commit.sh', event: 'pre', matcher: 'Bash', timeout: 'blocking',
+  { file: 'gsd-validate-commit.sh', event: 'pre', matcher: SHELL_TOOL_MATCHER, timeout: 'blocking',
     command: { build: 'sh' },
     configuredMessage: 'Configured commit validation hook (opt-in via config)', skipLabel: 'commit validation hook',
-    noCommandMessage: BASH_UNAVAILABLE_MESSAGE },
+    noCommandMessage: BASH_UNAVAILABLE_MESSAGE,
+    onPresent: { kind: 'repair-matcher', message: 'Updated commit validation hook matcher (#6982)' } },
   { file: 'gsd-graphify-update.sh', event: 'post', matcher: 'Bash', timeout: 5,
     command: { build: 'sh' },
     configuredMessage: 'Configured graphify auto-update hook (opt-in via graphify.auto_update)', skipLabel: 'graphify auto-update hook',
@@ -3052,7 +3065,7 @@ function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | u
 }
 
 /** Command keys an installer may omit entirely: a row for one registers nothing and warns about nothing (#7027). */
-const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand']);
+const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand', 'resumeHookCommand']);
 
 function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHooksOpts): string | null {
   if ('opts' in row.command) return opts[row.command.opts] ?? null;
@@ -3171,6 +3184,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   const shellCommands: Record<string, string | null> = {};
 
   for (const row of tables.rows) {
+    if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     const key = eventKey(row.event);
     if (!settings.hooks[key]) {
       settings.hooks[key] = [];

@@ -14,7 +14,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
 | [Config keys](#config-keys) | 129 | 129 | 129 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
-| [Hooks](#hooks) | 31 | 31 | 31 | 0 | 0 |
+| [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
 | [Installer flags](#installer-flags) | 37 | 37 | 37 | 0 | 0 |
 
@@ -417,6 +417,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `gsd-prompt-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-read-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-read-injection-scanner.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
+| `gsd-resume-hook.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-secret-read-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-session-state.sh` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-statusline.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
