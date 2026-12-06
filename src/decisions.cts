@@ -444,6 +444,22 @@ function joinWrappedBoldLeadIns(lines: string[]): string[] {
   return joined;
 }
 
+/**
+ * #6701: a bracket that opens the decision's body and names only non-trackable tags
+ * (`- **D-10:** [informational] text`) is the tag the author meant, written after the bold id instead of
+ * inside it. Honor it: leaving it as body text silently kept a decision trackable that the author had
+ * marked informational. A bracket naming anything else (`[see D-3]`) stays ordinary text.
+ */
+function honorBodyLeadingTags(d: Decision): void {
+  const m = d.text.match(/^\[([^\]]*)\]\s*/);
+  if (!m) return;
+  const tags = m[1].split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (tags.length === 0 || !tags.every((t) => NON_TRACKABLE_TAGS.has(t))) return;
+  d.tags = [...d.tags, ...tags.filter((t) => !d.tags.includes(t))];
+  d.trackable = false;
+  d.text = d.text.slice(m[0].length);
+}
+
 interface ParseDecisionLinesResult {
   decisions: Decision[];
   parseMisses: number;
@@ -476,6 +492,7 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
   const flush = (): void => {
     if (current) {
       current.text = current.text.trim();
+      honorBodyLeadingTags(current);
       out.push(current);
       current = null;
       openIndent = null;
