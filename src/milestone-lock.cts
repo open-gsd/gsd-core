@@ -84,8 +84,7 @@ export interface MilestoneConflict {
 }
 
 function milestoneLockPath(ctx: ProjectContext): string {
-  const cwd = ctx.projectRoot;
-  return path.join(planningWorkspace.planningDir(cwd), MILESTONE_LOCK_FILENAME);
+  return path.join(planningWorkspace.planningDir(ctx), MILESTONE_LOCK_FILENAME);
 }
 
 /**

@@ -54,7 +54,6 @@ export interface UiPlanGateResult {
  */
 export function computeUiPlanGate(ctx: ProjectContext, phase: string): UiPlanGateResult {
   requireProjectContext(ctx, 'computeUiPlanGate');
-  const projectDir = ctx.projectRoot;
   // (a) phase section text
   const { phaseSection, phaseLookupFailed, readError: roadmapReadError } = lookupRoadmapPhase(ctx, phase);
 
@@ -65,7 +64,7 @@ export function computeUiPlanGate(ctx: ProjectContext, phase: string): UiPlanGat
   // (b') #3312 — static structural corroboration. Only probed when the sniffer matched. `unreadable`
   // (#5170) is a manifest or tree the probe could not look at: absence of evidence is then not
   // established, and the verdict says so (below) instead of reading it as "no frontend".
-  const frontendEvidence = frontend ? readStaticFrontendEvidence(projectDir) : evidenceNone<true>();
+  const frontendEvidence = frontend ? readStaticFrontendEvidence(ctx) : evidenceNone<true>();
   const hasFrontendEvidence = frontendEvidence.kind === 'found';
 
   // (c) phase directory and *-UI-SPEC.md. `none` is "no spec"; `unreadable` is "could not look"

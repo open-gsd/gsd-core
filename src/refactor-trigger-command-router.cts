@@ -422,14 +422,13 @@ function loadWindowsOrDegrade(
  * the lock is infrastructure, not a parser stand-in.
  */
 function withLedgerLock<T>(ctx: ProjectContext, fn: () => T): T {
-  const cwd = ctx.projectRoot;
   let lockMod: {
-    withLedgerLock: (cwd: string, fn: () => T) => T;
+    withLedgerLock: (ctx: ProjectContext, fn: () => T) => T;
   };
   try {
     /* eslint-disable @typescript-eslint/no-require-imports */
     lockMod = require('./broken-windows.cjs') as {
-      withLedgerLock: (cwd: string, fn: () => T) => T;
+      withLedgerLock: (ctx: ProjectContext, fn: () => T) => T;
     };
     /* eslint-enable @typescript-eslint/no-require-imports */
   } catch {
@@ -441,7 +440,7 @@ function withLedgerLock<T>(ctx: ProjectContext, fn: () => T): T {
     // ceremony would only rewrite the note the degrade contract pins.
     return fn();
   }
-  return lockMod.withLedgerLock(cwd, fn);
+  return lockMod.withLedgerLock(ctx, fn);
 }
 
 /**
@@ -716,7 +715,6 @@ function handleEvaluate(
   git: GitModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
-  const cwd = ctx.projectRoot;
   const rest = args.slice(2);
   const phaseCheck = requirePhaseArg(rest, complexity, EVALUATE_USAGE);
   if (!phaseCheck.ok) return phaseCheck.result;
@@ -731,13 +729,13 @@ function handleEvaluate(
 
   const sinceFlag = readFlag(rest, '--since');
   const sinceOverride = sinceFlag.present && !sinceFlag.flagShaped ? sinceFlag.value.trim() : '';
-  const sinceRef = sinceOverride !== '' ? sinceOverride : git.phaseStartCommit(cwd, phaseDir);
+  const sinceRef = sinceOverride !== '' ? sinceOverride : git.phaseStartCommit(ctx, phaseDir);
   if (sinceRef === null) {
     c.output({ verdict: complexity.VERDICT.SKIPPED, reason: complexity.REASON.REFACTOR_GIT_UNAVAILABLE, phase: padded }, raw);
     return undefined;
   }
 
-  const touched = git.changedFilesSince(cwd, sinceRef);
+  const touched = git.changedFilesSince(ctx, sinceRef);
   if (touched === null) {
     c.output({ verdict: complexity.VERDICT.SKIPPED, reason: complexity.REASON.REFACTOR_GIT_UNAVAILABLE, phase: padded }, raw);
     return undefined;
@@ -753,7 +751,7 @@ function handleEvaluate(
   const { analyzed, successfullyAnalyzedFiles } = analyzeTouchedFiles(ctx, touched, complexity);
 
   // Step 6.
-  const planningDirPath = planningDir(cwd);
+  const planningDirPath = planningDir(ctx);
   const baselineRead = complexity.readBaseline(planningDirPath);
   const evalConfig = readEvalConfig(ctx);
   const evaluation: Evaluation = complexity.evaluateCandidates({
@@ -781,8 +779,7 @@ function scanProposals(
   ctx: ProjectContext,
   complexity: ComplexityModule,
 ): Array<{ phase: string; target_file: string; target_function: string; status: string; score: number }> {
-  const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const results: Array<{ phase: string; target_file: string; target_function: string; status: string; score: number }> = [];
   // #1953 (phase-enumeration-drift guard): phase-directory enumeration has one
   // owner (`listMilestonePhaseDirs`, src/phase-locator.cts). Called unscoped
@@ -903,7 +900,6 @@ function handleDisposition(
   complexity: ComplexityModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
-  const cwd = ctx.projectRoot;
   const rest = args.slice(2);
   const usage = dispositionUsage(kind);
 
@@ -970,7 +966,7 @@ function handleDisposition(
   };
   writeTextAtomic(artifactPath, complexity.renderProposal(updatedProposal));
 
-  const planningDirPath = planningDir(cwd);
+  const planningDirPath = planningDir(ctx);
   const baselineRead = complexity.readBaseline(planningDirPath);
   const nextBaselineValue = complexity.reanchorBaseline(baselineRead.baseline, key, liveScore, { phase: resolved.padded });
   const baselineWrite = complexity.writeBaseline(planningDirPath, nextBaselineValue);
@@ -1015,8 +1011,7 @@ function withActiveComplexity(
   complexityOverride: ComplexityModule | undefined,
   run: (complexity: ComplexityModule) => unknown,
 ): unknown {
-  const cwd = ctx.projectRoot;
-  if (!isCapabilityActive(CAPABILITY_ID, cwd)) {
+  if (!isCapabilityActive(CAPABILITY_ID, ctx)) {
     c.output(disabledResponse(), raw);
     return undefined;
   }
