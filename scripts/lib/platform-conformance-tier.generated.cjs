@@ -12,7 +12,6 @@ module.exports = {
   "tests/agent-install-check.test.cjs",
   "tests/agent-skills.test.cjs",
   "tests/args-terminator-nonce.test.cjs",
-  "tests/bash-probe.test.cjs",
   "tests/blocking-guard-budget-parity.test.cjs",
   "tests/broken-windows.test.cjs",
   "tests/capability-cli.test.cjs",
