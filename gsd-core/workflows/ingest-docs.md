@@ -171,12 +171,20 @@ Create staging directory:
 
 ```bash
 mkdir -p "{intel_dir}/classifications/"
+```
 
-# #6692: the orchestrator names each classifier's output file; a classifier has no tool to hash a path.
-# `<slug>-<first 8 hex of SHA-256 of the full POSIX path>.json`, so same-basename docs never collide.
-classifier_output_file() {
-  node -e 'const c=require("crypto"),p=require("path");const s=process.argv[1];console.log(p.posix.basename(s).replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9]/g,"-")+"-"+c.createHash("sha256").update(s).digest("hex").slice(0,8)+".json")' "$1"
+Name each classifier's output file once, up front (#6692): a classifier has no tool to hash a path, so the orchestrator computes `<slug>-<first 8 hex of SHA-256 of the POSIX path>.json` for every discovered doc and reads the name for each spawn from this table. Feed it the discovered doc paths (absolute, one per line, as the discovery step listed them):
+
+```bash
+# classifier_output_table — stdin: one doc path per line; stdout: `FILEPATH<TAB>OUTPUT_FILENAME` per doc
+node -e '
+const c = require("crypto"), p = require("path");
+for (const raw of require("fs").readFileSync(0, "utf8").split(/\r?\n/).filter(Boolean)) {
+  const posix = raw.replace(/\\/g, "/");
+  const slug = p.posix.basename(posix).replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9]/g, "-") || "doc";
+  console.log(raw + "\t" + slug + "-" + c.createHash("sha256").update(posix).digest("hex").slice(0, 8) + ".json");
 }
+'
 ```
 
 For each discovered doc, spawn `gsd-doc-classifier` in parallel. In Claude Code, issue all Task calls in a single message with multiple tool uses so the harness runs them concurrently. For Copilot / sequential runtimes, fall back to sequential dispatch.
@@ -188,7 +196,7 @@ For each discovered doc, spawn `gsd-doc-classifier` in parallel. In Claude Code,
 Per-spawn prompt fields:
 - `FILEPATH` — absolute path to the doc
 - `OUTPUT_DIR` — `{intel_dir}/classifications` (absolute — from `init ingest-docs`; #2376: a spawned classifier's own cwd may differ from the orchestrator's)
-- `OUTPUT_FILE` — `{intel_dir}/classifications/$(classifier_output_file "<FILEPATH>")` (absolute; computed by the orchestrator with `classifier_output_file` above, never by the classifier)
+- `OUTPUT_FILE` — `{intel_dir}/classifications/<OUTPUT_FILENAME>` (absolute; `<OUTPUT_FILENAME>` is the second column of the `classifier_output_table` row for this `FILEPATH`; computed by the orchestrator, never by the classifier)
 - `MANIFEST_TYPE` — the type from the manifest if present, else omit
 - `MANIFEST_PRECEDENCE` — the precedence integer from the manifest if present, else omit
 - `<required_reading>` — `agents/gsd-doc-classifier.md` (the agent definition itself)

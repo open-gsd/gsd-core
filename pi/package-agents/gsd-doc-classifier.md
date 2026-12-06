@@ -262,7 +262,7 @@ Do NOT:
 </anti_patterns>
 
 <success_criteria>
-- [ ] Exactly one JSON file written to OUTPUT_DIR
+- [ ] Exactly one JSON file written, at OUTPUT_FILE
 - [ ] Schema matches the template above, all required fields present
 - [ ] Confidence level reflects the actual signal strength
 - [ ] `locked` is true only for Accepted ADRs

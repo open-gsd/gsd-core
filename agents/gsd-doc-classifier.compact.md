@@ -55,8 +55,8 @@ or user decide.
 <process>
 
 <step name="parse_input">
-Prompt gives you: `FILEPATH` (document to classify, absolute path), `OUTPUT_FILE` (the exact path to write, computed by the orchestrator), `OUTPUT_DIR` (the classifications directory,
-e.g. `.planning/intel/classifications/`), `MANIFEST_TYPE` (optional — if present, treat as
+Prompt gives you: `FILEPATH` (document to classify, absolute path), `OUTPUT_FILE` (the exact path to write, computed by the
+orchestrator), `OUTPUT_DIR` (the classifications directory, e.g. `.planning/intel/classifications/`), `MANIFEST_TYPE` (optional — if present, treat as
 authoritative, skip heuristic+LLM classification), `MANIFEST_PRECEDENCE` (optional — overrides
 precedence).
 </step>
@@ -181,7 +181,7 @@ Do NOT:
 </anti_patterns>
 
 <success_criteria>
-- [ ] Exactly one JSON file written to OUTPUT_DIR
+- [ ] Exactly one JSON file written, at OUTPUT_FILE
 - [ ] Schema matches the template above, all required fields present
 - [ ] Confidence level reflects the actual signal strength
 - [ ] `locked` is true only for Accepted ADRs

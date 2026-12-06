@@ -6,6 +6,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -23,43 +24,66 @@ const CLASSIFIERS = {
 
 const read = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 
-/** Run the orchestrator's shipped naming function for each path; returns the names in order. */
-function outputNames(paths) {
-  const block = extractBashBlockContaining(read(INGEST), 'classifier_output_file');
-  const script = `${block}\nfor p in "$@"; do classifier_output_file "$p"; done`;
-  const r = spawnSync('bash', ['-c', script, 'bash', ...paths], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+/** Run the orchestrator's shipped naming step with `paths` on stdin; returns { path -> output filename }. */
+function outputTable(paths) {
+  const block = extractBashBlockContaining(read(INGEST), 'classifier_output_table');
+  const r = spawnSync('bash', ['-c', block], { encoding: 'utf8', input: paths.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   assert.equal(r.status, 0, r.stderr);
-  return r.stdout.split('\n').filter(Boolean);
+  const rows = r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t'));
+  assert.equal(rows.length, paths.length, 'one row per input path');
+  return new Map(rows);
 }
 
+const expectedName = (slug, posixPath) => `${slug}-${crypto.createHash('sha256').update(posixPath).digest('hex').slice(0, 8)}.json`;
+
 describe('#6692 the orchestrator names each classifier output file', () => {
-  test('two same-basename documents in different folders get distinct names', () => {
-    const [a, b] = outputNames(['/repo/docs/a/README.md', '/repo/docs/b/README.md']);
-    assert.notEqual(a, b);
-    assert.match(a, /^README-[0-9a-f]{8}\.json$/);
-    assert.match(b, /^README-[0-9a-f]{8}\.json$/);
-  });
-
-  test('the name is deterministic across runs', () => {
+  test('the name is <slug>-<first 8 hex of SHA-256 of the path>.json (golden, recomputed independently)', () => {
     const p = '/repo/docs/adr/0001-use-postgres.md';
-    assert.deepEqual(outputNames([p]), outputNames([p]));
+    assert.equal(outputTable([p]).get(p), expectedName('0001-use-postgres', p));
   });
 
-  test('the slug is the filename without extension with non-alphanumerics replaced by a hyphen', () => {
-    const [n] = outputNames(['/repo/docs/My Design (v2).final.md']);
-    assert.match(n, /^My-Design--v2--final-[0-9a-f]{8}\.json$/);
+  test('two same-basename documents in different folders get distinct names', () => {
+    const a = '/repo/docs/a/README.md';
+    const b = '/repo/docs/b/README.md';
+    const t = outputTable([a, b]);
+    assert.notEqual(t.get(a), t.get(b));
+    assert.equal(t.get(a), expectedName('README', a));
+  });
+
+  test('the mapping is deterministic across runs and independent of the other paths in the batch', () => {
+    const p = '/repo/docs/x/spec.md';
+    assert.equal(outputTable([p]).get(p), outputTable(['/other/y.md', p]).get(p));
+  });
+
+  test('the slug is the filename without its last extension, non-alphanumerics replaced by a hyphen', () => {
+    const p = '/repo/docs/My Design (v2).final.md';
+    assert.equal(outputTable([p]).get(p), expectedName('My-Design--v2--final', p));
+  });
+
+  test('a dotfile with no stem still gets a non-empty slug', () => {
+    const p = '/repo/docs/.md';
+    assert.equal(outputTable([p]).get(p), expectedName('doc', p));
+  });
+
+  test('a Windows path hashes and slugs like its POSIX form', () => {
+    const win = 'C:\\repo\\docs\\README.md';
+    assert.equal(outputTable([win]).get(win), expectedName('README', 'C:/repo/docs/README.md'));
   });
 
   test('a path with a single quote or a space is passed through intact', () => {
-    const [a, b] = outputNames(["/repo/it's here/spec.md", '/repo/it s here/spec.md']);
-    assert.notEqual(a, b);
+    const a = "/repo/it's here/spec.md";
+    const b = '/repo/it s here/spec.md';
+    const t = outputTable([a, b]);
+    assert.notEqual(t.get(a), t.get(b));
+    assert.equal(t.get(a), expectedName('spec', a));
   });
 
-  test('property: distinct paths never share a name, equal paths always do', () => {
+  test('property: distinct paths never share a name; the same path always gets the same name', () => {
     fc.assert(
-      fc.property(fc.uniqueArray(fc.stringMatching(/^\/[a-z]{1,6}\/[a-z]{1,6}\/README\.md$/), { minLength: 2, maxLength: 4 }), (paths) => {
-        const names = outputNames(paths);
-        return new Set(names).size === paths.length;
+      fc.property(fc.uniqueArray(fc.stringMatching(/^\/[a-z]{1,6}\/[a-z0-9 ]{1,6}\/(README|spec|index)\.md$/), { minLength: 2, maxLength: 5 }), (paths) => {
+        const first = outputTable(paths);
+        const second = outputTable([...paths].reverse());
+        return new Set(first.values()).size === paths.length && paths.every((p) => first.get(p) === second.get(p));
       }),
       { numRuns: 15 },
     );
@@ -68,7 +92,7 @@ describe('#6692 the orchestrator names each classifier output file', () => {
 
 describe('#6692 the spawn contract and every classifier copy agree on OUTPUT_FILE', () => {
   test('the ingest-docs per-spawn fields list an orchestrator-computed OUTPUT_FILE', () => {
-    assert.match(read(INGEST), /^- `OUTPUT_FILE` — .*classifier_output_file/m);
+    assert.match(read(INGEST), /^- `OUTPUT_FILE` — .*classifier_output_table/m);
   });
 
   test('the OUTPUT_DIR spawn field is unchanged', () => {
@@ -76,11 +100,15 @@ describe('#6692 the spawn contract and every classifier copy agree on OUTPUT_FIL
   });
 
   for (const [name, file] of Object.entries(CLASSIFIERS)) {
-    test(`${name}: writes to the supplied OUTPUT_FILE and computes no hash`, () => {
+    test(`${name}: lists OUTPUT_FILE as an input, writes to it, and computes no hash`, () => {
       const text = read(file);
-      assert.match(text, /OUTPUT_FILE/);
+      const inputs = text.slice(text.indexOf('parse_input'), text.indexOf('heuristic_classification'));
+      assert.match(inputs, /`OUTPUT_FILE`/, 'OUTPUT_FILE must be one of the prompt inputs');
+      const write = text.slice(text.indexOf('name="write_output"'));
+      assert.match(write, /exactly the `OUTPUT_FILE` path/);
+      assert.match(write, /never derive, compute or alter a file name/);
       assert.doesNotMatch(text, /SHA-256|source_hash/i);
-      assert.match(text, /never (?:derive|compute)/i);
+      assert.match(text, /written, at OUTPUT_FILE/);
     });
   }
 });
