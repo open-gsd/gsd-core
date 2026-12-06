@@ -193,6 +193,12 @@ describe('the pause request', () => {
     assert.equal(hook.decide(w.input, w.deps).output.decision, 'block');
   });
 
+  test('requestIntervalBoundary: a record dated in the future does not mute the hook', () => {
+    const w = world({ used: 90 });
+    write(path.join(autopauseDir(w), `requested.${w.sid}.json`), { at: NOW + 24 * 60 * MINUTE, used_pct: 90 });
+    assert.equal(w.run().output.decision, 'block');
+  });
+
   test('requestIntervalBoundary: request_interval_minutes is honored', () => {
     const w = world({ autopause: { enabled: true, request_interval_minutes: 5 }, used: 90 });
     assert.equal(w.run().output.decision, 'block');

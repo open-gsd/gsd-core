@@ -23,7 +23,6 @@ const ON_CRASH = HOOK_ON_CRASH.ALLOW;
 
 const BRIDGE_STALE_SECONDS = 60;
 const SETTLE_MS = 1000;
-const SAFE_SESSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/;
 // A command with none of these is a plain program path: run it directly, with no shell between it and the user's value.
 const SHELL_META_RE = /[\s|&;<>()$`\\"'*?[\]#~=%{}!]/;
 
@@ -122,7 +121,7 @@ function decide(input, deps = productionDeps()) {
   if (config.enabled !== true) return allowed;
   if (typeof input.agent_id === 'string' && input.agent_id !== '') return allowed;
   const sessionId = input.session_id;
-  if (typeof sessionId !== 'string' || !SAFE_SESSION_RE.test(sessionId) || sessionId.includes('..')) return allowed;
+  if (shared.sanitizeSessionId(sessionId) !== sessionId) return allowed;
 
   const nowMs = deps.now();
   const dir = shared.statePaths(cwd).dir;
@@ -178,7 +177,9 @@ function decide(input, deps = productionDeps()) {
 
   const requestedFile = path.join(dir, `requested.${sessionId}.json`);
   const prior = shared.readSmallJson(requestedFile);
-  if (prior !== null && Number.isFinite(prior.at) && nowMs - prior.at < config.request_interval_minutes * 60000) return allowed;
+  // A record dated in the future (clock skew, a corrupt file) is not a recent request: it must not mute the hook.
+  const elapsed = prior !== null && Number.isFinite(prior.at) ? nowMs - prior.at : null;
+  if (elapsed !== null && elapsed >= 0 && elapsed < config.request_interval_minutes * 60000) return allowed;
 
   if (config.guard_command !== null) {
     try {
@@ -198,6 +199,7 @@ function decide(input, deps = productionDeps()) {
 function main() {
   let raw = '';
   const stdinTimeout = setTimeout(() => allow(undefined), 8000);
+  process.stdin.on('error', () => { clearTimeout(stdinTimeout); allow(undefined); });
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => { raw += chunk; });
   process.stdin.on('end', () => {

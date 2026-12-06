@@ -3,8 +3,8 @@
 /**
  * Shared helpers for the autopause capability (#4846, ADR-7025): the configuration view, the state directory, the
  * handoff pair names, the per-process request/pending records and the Claude Code host-process lookup that its two hooks
- * use. The configuration view and the lookups never write and never throw into a hook; the only writer is the
- * exclusive create of a per-process record (`writeExclusive`), and the only spawn is the process-table read.
+ * use. The configuration view and the lookups never write and never throw into a hook; the record helpers
+ * write only under the state directory (`writeExclusive`, `consumeRequest`), and the only spawn is the process-table read.
  *
  * Executable keys (`*_command`) are honored only from `$GSD_HOME/.gsd/defaults.json` and the environment, never from
  * the project's `.planning/config.json` (ADR-7025 Decision 4): a cloned repository must not be able to run a command on
