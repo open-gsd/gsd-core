@@ -170,7 +170,7 @@ Parse the optional `## Deferred Verification` table from `STATE_CONTENT` into a 
 
 **Skip deferred phases on autonomous re-entry:** drop any phase whose number appears in the deferred-phase map from this run's queue; resume it only through the recorded command.
 
-**Filter to incomplete phases:** Keep `phase_complete !== true` (also `verification_status !== "passed"` unless `skipped`).
+**Filter to incomplete phases:** Keep `phase_complete !== true` (or both `verification_status !== "passed"` and `verification_status !== "skipped"`).
 
 **Apply `--from N`:** If set, filter out phases where `number < FROM_PHASE` (numeric compare; handles "5.1").
 
@@ -610,7 +610,7 @@ STATE_CONTENT=$(cat "$STATE_PATH" 2>/dev/null || true)
 cat "$STATE_PATH"
 ```
 
-Re-filter incomplete phases using discover_phases logic: keep phases where `phase_complete !== true` or `verification_status !== "passed"` (not `skipped`), drop deferred phases from the autonomous queue, re-apply `--from` / `--to`, then sort by number ascending.
+Re-filter incomplete phases using discover_phases logic: keep phases where `phase_complete !== true` or both `verification_status !== "passed"` and `verification_status !== "skipped"`, drop deferred phases from the autonomous queue, re-apply `--from` / `--to`, then sort by number ascending.
 
 Check for blockers in the Blockers/Concerns section. If blockers are found, go to handle_blocker with the blocker description.
 

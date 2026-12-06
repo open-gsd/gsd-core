@@ -1388,11 +1388,14 @@ user chose explicitly.
 - **The status.** `VERIFICATION_STATUS.SKIPPED` (`skipped`) is reader-only, like `missing` and `stale`.
   No report claims it and no agent writes it: it stays out of `VERIFIER_STATUSES`, so a report carrying
   `status: skipped` is refused as out-of-set (#5118).
-- **When the owner reads it.** `readVerificationStatus` returns `skipped` only when all three hold: the
-  phase has no `*-VERIFICATION.md` at all, every plan has a summary (`scanPhasePlans().completed`), and
-  the resolved config's `verifier` is exactly `false`. A report file of any kind wins over the toggle — a
-  report without a `status` still reads `missing`, a stale one still reads `stale`. A null or non-object
-  `workflow` section is not an explicit `false` and does not disable the verifier.
+- **When the owner reads it.** `readVerificationStatus` returns `skipped` only when all four hold: the
+  directory is a phase directory (its parent is `phases/` or a milestone archive's `<v>-phases/`; a quick
+  task directory keeps `missing`), it has no `*-VERIFICATION.md` at all, every plan has a summary
+  (`scanPhasePlans().completed`), and the resolved `workflow.verifier` is exactly `false`
+  (`workflowVerifierOff`, which init's `verifier_enabled` shares). A report file of any kind wins over the
+  toggle — a report without a `status` still reads `missing`, a stale one still reads `stale`. A null or
+  non-object `workflow` section is not an explicit `false`, and the legacy flat `verifier` key (which the
+  loader warns it ignores) does not count: neither disables the verifier.
 - **Why not reuse `missing` or `passed`.** `missing` is a verdict nobody produced; `skipped` is a verdict
   the user chose not to produce. Folding it into `passed` would let every "verified" surface claim a check
   that never ran. A distinct status lets each consumer decide, and lets the user see it.
@@ -1404,7 +1407,8 @@ user chose explicitly.
 |---|---|---|
 | `isPhaseComplete` (and through it `roadmap analyze`, `init.manager`, `phase_complete`, `completion_status`, STATE frontmatter, workstream progress) | complete | The user turned verification off; reporting the phase incomplete forever is the dead end §7.4 recorded. |
 | `phase.complete` | accepts | Same owner verdict as the read path (§7.4: read and write share the predicate). |
-| `verification all-summarized` (`decideAllSummarized`) | like `passed` | A re-run of execute-phase must not re-dispatch a verifier the user turned off. |
+| `verification all-summarized` (`decideAllSummarized`) | `resume-at-gates` while unmarked, `exit-unchanged` once marked | `skipped` says the verifier is off, not that the gates before it ran. A run that died between the last summary and the end of the gates reruns them; the verify step skips the dispatch, so the verifier is never re-dispatched. |
+| `roadmap update-plan-progress` | never ticks the checkbox or stamps the date | It runs as each plan lands, before the gates (#2022). Only `phase complete`, after the gates, marks a skipped phase. |
 | `uat-passed --require-verification` | no blocker | The requirement is that verification is not owed; with the verifier off it is not. |
 | init `verification_passed` | stays `false` | It names a verdict. Nothing passed; completion is carried by `phase_complete`. |
 | Workstream verification ledger | never records `skipped` | `skipped` reflects config, not a verdict; remembering it would outlive the toggle. |
@@ -1419,8 +1423,15 @@ user chose explicitly.
 by default. Deleting a report raises completion only with `workflow.verifier: false` set, which is itself a
 visible config choice, and every surface above says "skipped" rather than "verified".
 
-**Out of scope.** The quick and quick-batch verifier spawns, and the gates execute-phase runs before the
-verifier (security, code review, close-parent, regression), which still run with the verifier off.
+**Residual (open).** A reader-side status cannot know whether the gates before the verifier passed. If a
+gate halts, the phase still reads `skipped`, and so complete, to `roadmap analyze`, progress, autonomous
+and ship, although `update-plan-progress` and `all-summarized` no longer mark or close it. Closing that
+gap needs evidence that the gates ran, such as a stub report (shape 2 on #6943), which this amendment
+does not adopt.
+
+**Out of scope.** The quick and quick-batch verifier spawns (a quick task directory never reads
+`skipped`), and the gates execute-phase runs before the verifier (security, code review, close-parent,
+regression), which still run with the verifier off.
 
 The disk-strict rule of §7.4 is otherwise unchanged: an absent verdict without the explicit toggle is
 `missing`, and `missing` is not complete.
