@@ -702,7 +702,7 @@ The three refusals (an existing hook you did not get from GSD, `core.hooksPath` 
 
 ## Autopause Settings (`autopause.*`)
 
-Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader and the capability manifest; the hooks that act on these keys arrive in later changes, so setting them has no effect yet. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
+Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader, the capability manifest and the Stop hook (`hooks/gsd-pause-hook.js`, which reads `threshold_used_pct`, `request_interval_minutes`, `guard_command` and `clear_command`); the resume hook and the commands that arm a pause arrive in later changes, so `claim_command` and `context_command` have no effect yet. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|

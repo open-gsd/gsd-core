@@ -198,6 +198,24 @@ node gsd-tools.cjs state signal-resume
 
 `state sessions` is read-only and reports `{ session_id, role_id, paused, handoffs, records, skipped }`: each handoff carries `kind`, `role_id`, `session_id`, `is_self` and `continue_here_path`; `skipped` lists files that were not read, each with a `reason` (`symlink`, `not a regular file`, `EFBIG` over 256 KiB, `invalid JSON`, `not a JSON object`, or the errno).
 
+### State Prune
+
+Move phase-tagged entries older than the last K phases out of `.planning/STATE.md` into `.planning/STATE-ARCHIVE.md`
+(Decisions, Recently Completed, resolved Blockers and Performance Metrics rows at or below `current phase - K`):
+
+```bash
+node gsd-tools.cjs state prune [--keep-recent K] [--dry-run]
+```
+
+`K` is a whole number written in ASCII digits, default 3, at most 9007199254740991; leading zeros are allowed (`007`
+is 7). `0` keeps no recent phase: everything tagged up to the current phase is archived. A missing, empty, repeated,
+negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-ASCII-digit or larger value is refused
+with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
+is an unknown flag: pass the value as a separate argument. The exception is `-h` or `--help` in the value's place:
+those are the global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value
+up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0
+or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports what would move and writes nothing.
+
 ### State Snapshot
 
 Structured parse of the full STATE.md:
@@ -1139,6 +1157,7 @@ Compares the changes since `last_mapped_commit` against the codebase map in `.pl
 | Category | Change | Rule |
 |---|---|---|
 | `new_dir` | added file | its directory is not mapped |
+| `new_file` | added file | it sits at the repository root and no generated document names it |
 | `barrel` | added file | a barrel export at `(packages\|apps)/*/src/index.*` |
 | `migration` | added file | a migration file |
 | `route` | added file | a route module under `routes/` or `api/` |
