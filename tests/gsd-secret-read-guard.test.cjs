@@ -7090,6 +7090,15 @@ describe('gsd-secret-read-guard: a file named inside a curl option value (#5779)
       "curl ${q%'}'} -E .env:pw x.test",
       'curl -$p${o:-E .env:pw} x.test',
       'curl --$p${o:-cert .env:pw} x.test',
+      'curl "a b"${o:- -E} .env:pw x.test',
+      'curl "a b"${o:- --cert} .env:pw x.test',
+      'curl "a b"${o:- --proxy-cert} .env:pw x.test',
+      'curl "a b"${o:- -s -E} .env:pw x.test',
+      "curl 'a b'${o:- -E} .env:pw x.test",
+      'curl a\\ b${o:- -E} .env:pw x.test',
+      'curl -H"X: y"${o:- -E} .env:pw x.test',
+      'curl a${o:- -E} .env:pw x.test',
+      'curl $p${o:- -E} .env:pw x.test',
     ]) assert.equal(bashVerdict(cmd)?.code, 'secret-read', cmd);
     for (const cmd of [
       'curl -d@${f:-notes.txt} x.test',
@@ -7137,6 +7146,15 @@ describe('gsd-secret-read-guard: a file named inside a curl option value (#5779)
       "curl ${o:-${p:--E c.pem:pw}}'${' x.test",
       "curl ${q%'}'} -E c.pem:pw x.test",
       'curl --$p${o:-cert c.pem:pw} x.test',
+      'curl "a b"${o:- -E} c.pem:pw x.test',
+      'curl "a b"${o:- --cert} c.pem:pw x.test',
+      'curl "a b"${o:- --proxy-cert} c.pem:pw x.test',
+      'curl "a b"${o:- -s -E} c.pem:pw x.test',
+      "curl 'a b'${o:- -E} c.pem:pw x.test",
+      'curl a\\ b${o:- -E} c.pem:pw x.test',
+      'curl -H"X: y"${o:- -E} c.pem:pw x.test',
+      'curl a${o:- -E} c.pem:pw x.test',
+      'curl $p${o:- -E} c.pem:pw x.test',
     ]) assert.equal(bashVerdict(cmd), null, cmd);
   });
   // Not covered: a name split between a word and the text put into it, outside a shell's script.

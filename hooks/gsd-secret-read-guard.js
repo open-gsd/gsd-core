@@ -4119,11 +4119,33 @@ function curlCertNamesSecret(v) {
 }
 
 // Whether curl, given words[k] as an argument, opens a secret as the value of a
-// cert option in the word before it, a word that starts with `-` or a `${…}`.
+// cert option in the word before it: a word that starts with `-` or a `${…}`, or
+// one whose expansion's last field is the option (curlWordEndsInCertOption).
 // curlWordOpensSecret judges a value in its option's own word.
 function curlCertOpensSecret(words, k) {
-  return k > 0 && /^(?:-|\$\{)/.test(words[k - 1].text) && curlExpansionMatches(words[k - 1].text, curlTakesCertValue)
-    && curlCertValueOpensSecret(words[k].text);
+  if (k === 0) return false;
+  const prev = words[k - 1].text;
+  if (/^(?:-|\$\{)/.test(prev) && curlExpansionMatches(prev, curlTakesCertValue)) return curlCertValueOpensSecret(words[k].text);
+  if (!prev.includes('${') || !curlCertValueOpensSecret(words[k].text)) return false;
+  const opened = curlOpened;
+  const takes = curlWordEndsInCertOption(prev);
+  curlOpened = opened;
+  return takes;
+}
+
+// Whether the last field of an expansion of `text`, a curl word holding a `${…}`, is a cert option whose value is the
+// next word (`a${o:- -E} f:pw`): the word's own blanks held as curlWordOpensSecret holds them, the expansion cut by
+// curlExpansionFields, and a parameter withoutBareParams takes out read as empty, as curlFieldsOpenSecret reads a cert
+// option. A word that leaves fewer than three blank characters free is judged one.
+function curlWordEndsInCertOption(text) {
+  const held = HELD_BLANKS.filter((c) => !text.includes(c)).slice(0, 3);
+  if (held.length < 3) return true;
+  const heldRe = new RegExp(`[${held.join('')}]`, 'g');
+  const restore = (v) => v.replace(heldRe, (c) => ' \t\n'[held.indexOf(c)]);
+  return curlExpansionMatches(holdWordBlanks(text, held), (v) => {
+    const cut = curlExpansionFields(v);
+    return cut !== null && curlTakesCertValue(restore(withoutBareParams(cut[cut.length - 1])));
+  });
 }
 
 function curlAttachedCertNamesSecret(text) {
