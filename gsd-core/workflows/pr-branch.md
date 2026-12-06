@@ -41,7 +41,7 @@ Check preconditions. Run the bash blocks of this step and of the later steps in 
 # #5548: drop inherited repo-location vars (set inside git hooks) so cwd, not GIT_DIR, picks ROOT.
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
 # Every path below is root-relative.
-cd "$(gsd_run query project-context --raw)" || exit 1
+ROOT=$(gsd_run query project-context --raw) && [ -n "$ROOT" ] && cd "$ROOT" || exit 1
 ROOT=$PWD
 # Resolve the filter mode from config. A non-zero exit or an unset key means the default
 # mode; only the literal string `true` selects strict.

@@ -211,7 +211,7 @@ describe('git location env scrub (#5548)', () => {
       // Run the workflow's real lines (the unset, the cd and ROOT, then the dirty scan through DIRTY_REPOS=…), not a copy.
       const md = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8').split('\r').join('');
       const endMark = 'DIRTY_REPOS=$(cat "$DIRTY_FILE")';
-      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^cd "\$\(gsd_run query project-context --raw\)".*$/m, /^ROOT=\$PWD$/m].map((re) => (md.match(re) || [])[0]);
+      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^ROOT=\$\(gsd_run query project-context --raw\).*$/m, /^ROOT=\$PWD$/m].map((re) => (md.match(re) || [])[0]);
       const start = md.indexOf('DIRTY_FILE=$(mktemp)');
       const end = md.indexOf(endMark, start);
       assert.ok(!head.includes(undefined) && start >= 0 && end > start, 'sub-repo dirty-scan block not found');
