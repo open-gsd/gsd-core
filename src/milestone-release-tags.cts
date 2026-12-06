@@ -40,7 +40,7 @@ const { output, ERROR_REASON } = ioMod;
 const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { loadConfig } = configLoaderMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -173,8 +173,8 @@ function normalizeRepoPath(raw: string): string | null {
   return kept.length === 0 ? null : kept.join('/');
 }
 
-function readSubRepos(cwd: string): Set<string> {
-  const config = loadConfig(contextForRoot(cwd));
+function readSubRepos(ctx: ProjectContext): Set<string> {
+  const config = loadConfig(ctx);
   const raw = config['sub_repos'];
   const out = new Set<string>();
   if (!Array.isArray(raw)) return out;
@@ -229,11 +229,12 @@ function validateRequest(entries: unknown): ReleaseTagResult | null {
 // ─── Preflight ────────────────────────────────────────────────────────────
 
 function runPreflight(
-  cwd: string,
+  ctx: ProjectContext,
   entries: unknown,
   options: ReleaseTagOptions,
   phase: ReleaseTagResult['phase'],
 ): PreflightOutcome {
+  const cwd = ctx.projectRoot;
   const shape = validateRequest(entries);
   if (shape) return { result: shape, plans: [] };
   const list = entries as ReleaseTagEntry[];
@@ -242,7 +243,7 @@ function runPreflight(
   const timeout = options.timeoutMs ?? RELEASE_TAG_GIT_TIMEOUT_MS;
   const run = (dir: string, args: string[]) => exec(args, { cwd: dir, timeout });
 
-  const subRepos = readSubRepos(cwd);
+  const subRepos = readSubRepos(ctx);
   if (subRepos.size === 0) {
     return { result: topLevelError('no_sub_repos', 'no sub_repos configured in .planning/config.json'), plans: [] };
   }
@@ -434,11 +435,12 @@ function runPreflight(
 
 /** Validate a request without writing anything. */
 export function preflightReleaseTags(
-  cwd: string,
+  ctx: ProjectContext,
   entries: unknown,
   options: ReleaseTagOptions = {},
 ): ReleaseTagResult {
-  return runPreflight(cwd, entries, options, 'preflight').result;
+  requireProjectContext(ctx, 'preflightReleaseTags');
+  return runPreflight(ctx, entries, options, 'preflight').result;
 }
 
 /**
@@ -447,12 +449,13 @@ export function preflightReleaseTags(
  * stop the remaining repos; the result lists every tag already written.
  */
 export function createReleaseTags(
-  cwd: string,
+  ctx: ProjectContext,
   entries: unknown,
   options: ReleaseTagOptions = {},
 ): ReleaseTagResult {
+  requireProjectContext(ctx, 'createReleaseTags');
   const dryRun = options.dryRun === true;
-  const { result, plans } = runPreflight(cwd, entries, options, dryRun ? 'dry_run' : 'apply');
+  const { result, plans } = runPreflight(ctx, entries, options, dryRun ? 'dry_run' : 'apply');
   if (!result.ok) {
     result.phase = 'preflight';
     return result;
@@ -493,7 +496,8 @@ export function createReleaseTags(
  * tail (`['milestone', 'release-tags', ...flags]`). Prints the result as JSON
  * and sets a non-zero exit code when `ok` is false.
  */
-export function cmdMilestoneReleaseTags(cwd: string, args: string[], raw: boolean): void {
+export function cmdMilestoneReleaseTags(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdMilestoneReleaseTags');
   const parsed = parseNamedArgsOrExit(
     args,
     { valueFlags: ['map'], booleanFlags: ['dry-run'], positionals: 2 },
@@ -538,7 +542,7 @@ export function cmdMilestoneReleaseTags(cwd: string, args: string[], raw: boolea
   const json = safeJsonParse(text, { maxLength: MAX_MAP_FILE_BYTES, label: '--map file' }) as
     { ok: true; value: unknown } | { ok: false; error: string };
   const result = json.ok
-    ? createReleaseTags(cwd, json.value, { dryRun: parsed['dry-run'] === true })
+    ? createReleaseTags(ctx, json.value, { dryRun: parsed['dry-run'] === true })
     : topLevelError('invalid_request', json.error);
 
   output(result, raw);

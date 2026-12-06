@@ -45,6 +45,7 @@ const { RULES } = worktreeHealth;
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
 const { inspectWorktreeHealth } = require('../../gsd-core/bin/lib/worktree-safety.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 function planningDirOf(cwd) {
   return path.join(cwd, '.planning');
@@ -129,7 +130,7 @@ describe('W020 — worktree health scan degraded', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     mockGitWorktreeListTimeout(t);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W020').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -161,7 +162,7 @@ describe('W020 — worktree health scan degraded', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     mockGitWorktreeListFailed(t);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W020').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -199,7 +200,7 @@ describe('W020 — worktree health scan degraded', () => {
 
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', unverifiedPath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W020').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -221,7 +222,7 @@ describe('W020 — worktree health scan degraded', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo']));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W020').check(snapshot), []);
   });
 });
@@ -237,7 +238,7 @@ describe('W017 — orphan git worktree', () => {
     const orphanPath = path.join(cwd, 'wt-orphan-does-not-exist');
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', orphanPath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W017').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -264,7 +265,7 @@ describe('W017 — orphan git worktree', () => {
 
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', stalePath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W017').check(snapshot), []);
   });
 });
@@ -283,7 +284,7 @@ describe('W027 — stale git worktree', () => {
 
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', stalePath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W027').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -341,7 +342,7 @@ describe('W027 — stale git worktree', () => {
 
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', stalePath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W027').check(snapshot);
     assert.equal(diagnostics.length, 1);
 
@@ -366,7 +367,7 @@ describe('W027 — stale git worktree', () => {
     const orphanPath = path.join(cwd, 'wt-orphan-does-not-exist');
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', orphanPath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W027').check(snapshot), []);
   });
 
@@ -386,7 +387,7 @@ describe('W027 — stale git worktree', () => {
     // .slice(1)); entry 1 is cwd itself — the active session's worktree.
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', cwd]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.cwd, path.resolve(cwd), 'snapshot.cwd must be the resolved active cwd');
 
     const diagnostics = ruleFor('W027').check(snapshot);
@@ -408,7 +409,7 @@ describe('W027 — stale git worktree', () => {
 
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', worktreePath]));
 
-    const snapshot = buildPlanningSnapshot(nestedCwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(nestedCwd));
     const diagnostics = ruleFor('W027').check(snapshot);
 
     assert.deepEqual(
@@ -429,7 +430,7 @@ describe('W027 — stale git worktree', () => {
 
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', otherStalePath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W027').check(snapshot);
 
     assert.equal(diagnostics.length, 1, 'a stale worktree distinct from the active cwd must still be flagged');
@@ -600,7 +601,7 @@ describe('W027 — #3663 isActiveWorktreePath casing/separator normalization', (
     fs.utimesSync(stalePath, new Date(), new Date(Date.now() - 2 * 60 * 60 * 1000));
     mockGitWorktreeListOk(t, buildPorcelain(['/fake/main-repo', stalePath]));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W027').check(snapshot);
     assert.equal(diagnostics.length, 1, 'differently-cased path is a distinct worktree on posix and must still be flagged');
     assert.equal(diagnostics[0].code, 'W027');
