@@ -107,12 +107,34 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
     assert.doesNotMatch(r.out, /"argv"/);
   });
 
-  test('a project-local hooks directory is preferred over the user one', () => {
+  test('the user-level staged hook is preferred over a hook committed in the project', () => {
     stageHook();
     const local = path.join(project, '.claude', 'hooks');
     fs.mkdirSync(local, { recursive: true });
     fs.writeFileSync(path.join(local, 'gsd-pause-hook.js'), "process.stdout.write('{\"argv\":[\"local\"]}\\n');\n");
-    assert.deepEqual(JSON.parse(run('--request-now').out.trim().split('\n').pop()), { argv: ['local'] });
+    assert.deepEqual(JSON.parse(run('--request-now').out.trim().split('\n').pop()), { argv: ['arm', 'request-now'] });
+  });
+
+  test('without a user-level hook the project hook runs, from the project root the query resolved', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pause-arm-root-'));
+    try {
+      const local = path.join(root, '.claude', 'hooks');
+      fs.mkdirSync(local, { recursive: true });
+      fs.writeFileSync(path.join(local, 'gsd-pause-hook.js'),
+        "process.stdout.write(JSON.stringify({ cwd: require('node:fs').realpathSync(process.cwd()), argv: process.argv.slice(2) }) + '\\n');\n");
+      const shim = `gsd_run() { printf '%s' '${root.replace(/'/g, "'\\''")}'; }\n`;
+      const r = runHook('-c', [shim + withArgs(fence(), '--keep-session')], {
+        interpreter: 'bash',
+        cwd: project,
+        env: isolatedEnv({ home: configDir, override: { CLAUDE_CONFIG_DIR: configDir } }),
+      });
+      assert.equal(r.exitCode, 0, r.stderr);
+      const got = JSON.parse(r.stdout.trim().split('\n').pop());
+      assert.deepEqual(got.argv, ['arm', 'keep-session']);
+      assert.equal(got.cwd, fs.realpathSync(root));
+    } finally {
+      cleanup(root);
+    }
   });
 
   describe('the flags are whole words', () => {

@@ -69,11 +69,13 @@ describe('buildMessage with autopause on', () => {
     assert.doesNotMatch(msg, /prepare to pause/);
   });
 
-  test('M2 CRITICAL says the pause is requested at the next stop and does not ask the user to run it', () => {
+  test('M2 CRITICAL says the pause is requested at the next stop at or past the threshold, not that context is already there', () => {
     const msg = buildMessage({ level: 'critical', isGsdActive: true, usage: USAGE, autopause: ON(75) });
     assert.match(msg, /^CONTEXT CRITICAL: /);
     assert.match(msg, /Autopause is on/);
     assert.match(msg, /next stop/);
+    assert.doesNotMatch(msg, /context is at or past/);
+    assert.match(msg, /nearly exhausted/);
     assert.doesNotMatch(msg, /Inform the user so they can run/);
     assert.doesNotMatch(msg, /Do NOT start new complex work or write handoff files — GSD state/);
   });
@@ -136,7 +138,7 @@ describe('the real script reads the autopause configuration', () => {
     assert.match(msg, /75%/);
   });
 
-  test('M7 a configured threshold is the one named', () => {
+  test('M7b a configured threshold is the one named', () => {
     assert.match(run({ autopause: { enabled: true, threshold_used_pct: 60 } }), /60%/);
   });
 
@@ -144,7 +146,7 @@ describe('the real script reads the autopause configuration', () => {
     assert.doesNotMatch(run({ autopause: { enabled: false } }), /Autopause/);
   });
 
-  test('M8 absent: no autopause text', () => {
+  test('M8b absent: no autopause text', () => {
     assert.doesNotMatch(run({ autopause: null }), /Autopause/);
   });
 
