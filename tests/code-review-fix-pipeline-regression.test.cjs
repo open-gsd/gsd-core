@@ -26,7 +26,33 @@ const { skipUnless } = require('./helpers/bash-probe.cjs');
 const SKIP_BASH_BLOCK = skipUnless('bash', 'node');
 
 const lines = require('./helpers/lines.cjs');
-const { stepFence, stepRegion } = lines;
+
+// Extract the bash fence out of a named <step>, so a test can RUN it rather than grep it.
+// Line-scanned rather than matched with a multiline regex: an ad-hoc fence regex trips
+// local/no-adhoc-markdown-parsing, and a bare \n against readFileSync content trips
+// local/no-crlf-fragile-split (Windows autocrlf yields \r\n). Same shape as bashFences() in
+// tests/code-review-pipeline-regression.test.cjs, which solved this first.
+function stepFence(src, name) {
+  const open = src.indexOf(`<step name="${name}">`);
+  assert.notStrictEqual(open, -1, `step "${name}" not found`);
+  const close = src.indexOf('</step>', open);
+  const lines = src.slice(open, close).replace(/\r\n/g, '\n').split('\n');
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (start === -1 && /^```bash\s*$/.test(lines[i])) { start = i + 1; continue; }
+    if (start !== -1 && /^```\s*$/.test(lines[i])) return lines.slice(start, i).join('\n');
+  }
+  assert.fail(`step "${name}" carries no bash fence`);
+}
+
+/** Slice the workflow text of a single <step name="...">…</step> region. */
+function stepRegion(src, name) {
+  const open = src.indexOf(`<step name="${name}">`);
+  assert.notStrictEqual(open, -1, `step "${name}" not found in workflow`);
+  const close = src.indexOf('</step>', open);
+  assert.notStrictEqual(close, -1, `step "${name}" has no closing </step>`);
+  return src.slice(open, close + '</step>'.length);
+}
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
 // The helper loads lane-evidence.cjs (new in this PR) so a tree without it still loads this file.
 const { persistLaneEvidence, readLaneEvidence, laneStatePath } = laneSandbox.laneEvidence;
