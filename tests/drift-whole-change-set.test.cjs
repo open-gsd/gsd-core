@@ -1227,7 +1227,7 @@ describe('verify codebase-drift CLI — display safety and document reads (#5134
 
     const { data, raw } = drift();
     const shown = 'ev\\u001b[2Jil\\u202efdp.js';
-    assert.deepStrictEqual(data.elements, [{ category: 'new_dir', path: shown }]);
+    assert.deepStrictEqual(data.elements, [{ category: 'new_file', path: shown }]);
     assert.deepStrictEqual(data.withheld_paths, [shown]);
     assert.strictEqual(data.withheld_count, 1);
     assert.deepStrictEqual(data.affected_paths, []);
@@ -1243,7 +1243,7 @@ describe('verify codebase-drift CLI — display safety and document reads (#5134
     write('n'.repeat(210) + '.js', 'x\n');
     commitAll('add a long name');
     const { data } = drift();
-    assert.deepStrictEqual(data.elements, [{ category: 'new_dir', path: 'n'.repeat(199) + '…' }]);
+    assert.deepStrictEqual(data.elements, [{ category: 'new_file', path: 'n'.repeat(199) + '…' }]);
   });
 
   for (const total of [49, 50, 51]) {
