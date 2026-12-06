@@ -3656,15 +3656,18 @@ function pushSplitWords(pending, value, source) {
 function skipWrapperArgs(pending, spec) {
   const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
+  let assigned = false;
   while (pending.length) {
     const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
+      assigned = true;
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
       pending.pop();
-    } else if (spec.dash && !optionsEnded && text === '-') {
-      // GNU env: a lone `-` is `-i` (#6749); the command word is still ahead.
+    } else if (spec.dash && !optionsEnded && !assigned && text === '-') {
+      // GNU env: a lone `-` is `-i` (#6749) while options are read, which stops at the
+      // first assignment; the command word is still ahead.
       pending.pop();
     } else if (!optionsEnded && text.length > 1 && text.startsWith('-')) {
       const word = pending.pop();

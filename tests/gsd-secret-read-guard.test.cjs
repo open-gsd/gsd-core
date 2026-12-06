@@ -7585,6 +7585,11 @@ describe('regressions: #6749 — a lone `-` after env is an option (GNU: implies
     ['lone dash with no assignment', `env - ${LAUNCH}`],
     ['a leading assignment before env', `X=1 env - PATH="$PATH" ${LAUNCH}`],
     ['env behind sudo', `sudo env - PATH="$PATH" ${LAUNCH}`],
+    ['an option with a value before the dash', `env -u X - ${LAUNCH}`],
+    ['a chdir option before the dash', `env -C /tmp - ${LAUNCH}`],
+    ['the dash before a -- that ends options', `env - -- ${LAUNCH}`],
+    ['a no-value option after the dash', `env - -0 ${LAUNCH}`],
+    ['env inside bash -c', `bash -c 'env - ${LAUNCH}'`],
   ];
   for (const [label, cmd] of blocked) {
     test(`blocks the debugger launch: ${label}`, () => {
@@ -7604,13 +7609,14 @@ describe('regressions: #6749 — a lone `-` after env is an option (GNU: implies
   });
 
   test('still blocks a secret read behind the lone dash', () => {
-    assertBlocked(runHook(bash('env - cat .env')), 'env - cat .env', { tool: 'Bash' });
+    assertBlocked(runHook(bash('env - cat .env')), 'env - cat .env', { tool: 'Bash', code: 'secret-read' });
   });
 
   const allows = [
     ['another agent behind the lone dash', 'env - PATH="$PATH" claude --agent gsd-planner -p hi'],
-    ['a lone dash after the command word', 'echo hi | cat -'],
-    ['env -- followed by a dash as the command name', 'env -- - claude --agent gsd-planner'],
+    ['a lone dash after the command word', 'env - cat -'],
+    ['env -- followed by a dash as the command name', `env -- - ${LAUNCH}`],
+    ['a dash after an assignment is the command name', `env A=1 - ${LAUNCH}`],
   ];
   for (const [label, cmd] of allows) {
     test(`allows ${label}`, () => {
