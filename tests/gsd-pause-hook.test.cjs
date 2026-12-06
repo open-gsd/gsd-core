@@ -327,6 +327,18 @@ describe('the settled handoff and the clear command', () => {
     assert.equal(typeof pending.created_at, 'string');
   });
 
+  for (const [label, ageMs, spawns] of [['limit', 30 * MINUTE, 0], ['limit+1', 30 * MINUTE + 1, 1]]) {
+    test(`stalePendingIsReplaced: a pending record the resume hook never took, ${label}`, () => {
+      const w = world({ used: 10, defaults, pair: NOW - MINUTE });
+      const file = path.join(autopauseDir(w), 'pending.4242.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ host_pid: 4242, created_at: new Date(NOW - ageMs).toISOString() }));
+      w.run();
+      assert.equal(w.calls.spawn.length, spawns);
+      assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).old_session_id !== undefined, spawns === 1);
+    });
+  }
+
   test('settledPairSpawnsClearOnce: the command string is never interpolated with the environment data', () => {
     const w = world({ used: 10, defaults: { clear_command: 'type-clear $GSD_CLEAR_ROLE_ID' }, pair: NOW - MINUTE });
     w.run();

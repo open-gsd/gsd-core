@@ -702,7 +702,7 @@ The three refusals (an existing hook you did not get from GSD, `core.hooksPath` 
 
 ## Autopause Settings (`autopause.*`)
 
-Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader, the capability manifest and the Stop hook (`hooks/gsd-pause-hook.js`, which reads `threshold_used_pct`, `request_interval_minutes`, `guard_command` and `clear_command`); the resume hook and the commands that arm a pause arrive in later changes, so `claim_command` and `context_command` have no effect yet. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
+Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader, the capability manifest, the Stop hook (`hooks/gsd-pause-hook.js`, which reads `threshold_used_pct`, `request_interval_minutes`, `guard_command` and `clear_command`) and the `SessionStart(clear)` resume hook (`hooks/gsd-resume-hook.js`, which reads `pending_ttl_minutes`, `claim_command` and `context_command`); the commands that arm a pause arrive in a later change. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
@@ -716,6 +716,14 @@ Default-off capability for the unattended pause, `/clear` and resume cycle of a 
 | `autopause.context_command` | string | `""` | Command whose output (at most 4 KB) is appended to the injected resume context. |
 
 The four `*_command` keys run a shell command on a session event, so they are honored only from `~/.gsd/defaults.json` and from the environment variables `GSD_AUTOPAUSE_GUARD_COMMAND`, `GSD_AUTOPAUSE_CLEAR_COMMAND`, `GSD_AUTOPAUSE_CLAIM_COMMAND` and `GSD_AUTOPAUSE_CONTEXT_COMMAND` (the environment wins). A value in a project's `.planning/config.json` is ignored, so a cloned repository cannot run a command on your session. A command is at most 4096 characters and contains no NUL byte; a blank value means unset.
+
+### What the resume hook does
+
+After `/clear`, the resume hook acts only when the Stop hook left a fresh `.planning/autopause/pending.<host_pid>.json` for the same Claude Code process (same pid, start time within 5 seconds, record younger than `pending_ttl_minutes`, written by a different session than the one starting). Nothing else is read: a record for another process is left untouched. With `autopause.enabled` off the hook prints nothing and writes nothing.
+
+When it acts, it claims the role's handoff slot (`HANDOFF.latest.<role>.json`) exactly as `/gsd-resume-work` does, runs `claim_command`, runs `state session-resume`, removes the `.continue-here.latest.<role>.md` file, commits the removal through `query commit` when both files are tracked and clean (the `commit_docs` setting decides whether that commit happens), runs `context_command`, and records `.planning/autopause/resumed.<host_pid>.json`. It then injects, as session context: a header naming the role and both session ids, the handoff markdown (the whole file up to 32 KB; above that, its first 8 KB and the file is left on disk), an excerpt of `STATE.md` (4 KB) and the `context_command` output (4 KB). Claude Code delivers at most 10,000 characters of injected context inline and saves a longer text to a file, so the handoff comes first. A failed step is reported as a line in that text and never blocks the session. When nothing is addressed to the process it prints one line naming any unclaimed handoffs, or nothing.
+
+The commands receive the session facts as data in `GSD_RESUME_CLAUDE_PID`, `GSD_RESUME_OLD_SESSION_ID`, `GSD_RESUME_SESSION_ID`, `GSD_RESUME_SESSION_NAME`, `GSD_RESUME_ROLE_ID`, `GSD_RESUME_HANDOFF_JSON` (the claimed file name), `GSD_RESUME_CONTINUE_HERE` and `GSD_RESUME_CWD`; they are never interpolated into the command. Windows has no process-table reader, so the resume hook there only lists unclaimed handoffs.
 
 ---
 

@@ -2837,6 +2837,7 @@ function writeCopilotHookConfig(targetDir: string): string {
 //   readInjectionScannerCommand - command string or null
 //   configReloadCommand       - command string or null
 //   pauseHookCommand          - autopause Stop hook command string or null (optional; absent registers nothing)
+//   resumeHookCommand         - autopause SessionStart(clear) resume hook command string or null (optional; absent registers nothing)
 //   hookOpts                  - { portableHooks, runtime } passed to buildHookCommand
 //   localCmd                  - (hookFile: string) => string|null
 //   localShellCmd             - (hookFile: string) => string|null
@@ -2861,6 +2862,8 @@ interface ApplySettingsJsonHooksOpts {
   configReloadCommand: string | null;
   /** #7027: the autopause Stop hook command. Optional so an installer that predates the key registers nothing. */
   pauseHookCommand?: string | null;
+  /** #7028: the autopause SessionStart(clear) resume hook command. Optional for the same reason. */
+  resumeHookCommand?: string | null;
   hookOpts: BuildHookCommandOpts;
   localCmd: (hookFile: string) => string | null;
   localShellCmd: (hookFile: string) => string | null;
@@ -2894,7 +2897,8 @@ type SettingsJsonCommandKey =
   | 'readGuardCommand'
   | 'readInjectionScannerCommand'
   | 'configReloadCommand'
-  | 'pauseHookCommand';
+  | 'pauseHookCommand'
+  | 'resumeHookCommand';
 
 interface SettingsJsonHookRow {
   /** Hook script basename under <targetDir>/hooks/; its extension-less stem is what `referencesHook` matches. */
@@ -2953,6 +2957,9 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
   // #5465: persists the gsd-core bin directory on PATH through $CLAUDE_ENV_FILE (SessionStart-only).
   { file: 'gsd-path-export.js', event: 'SessionStart', timeout: 5, command: { build: 'js' },
     configuredMessage: 'Configured PATH persistence hook', skipLabel: 'PATH persistence hook' },
+  // #7028: the autopause resume hook. SessionStart(clear) only; Claude-only (the installer omits the key elsewhere).
+  { file: 'gsd-resume-hook.js', event: 'SessionStart', matcher: 'clear', timeout: 30, command: { opts: 'resumeHookCommand' },
+    configuredMessage: 'Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)', skipLabel: 'autopause resume hook' },
   { file: 'gsd-context-monitor.js', event: 'post', matcher: 'Bash|Edit|Write|MultiEdit|Agent|Task', timeout: 10,
     command: { opts: 'contextMonitorCommand' },
     configuredMessage: 'Configured context window monitor hook', skipLabel: 'context monitor hook',
@@ -3058,7 +3065,7 @@ function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | u
 }
 
 /** Command keys an installer may omit entirely: a row for one registers nothing and warns about nothing (#7027). */
-const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand']);
+const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand', 'resumeHookCommand']);
 
 function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHooksOpts): string | null {
   if ('opts' in row.command) return opts[row.command.opts] ?? null;
@@ -3177,6 +3184,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   const shellCommands: Record<string, string | null> = {};
 
   for (const row of tables.rows) {
+    if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     const key = eventKey(row.event);
     if (!settings.hooks[key]) {
       settings.hooks[key] = [];
@@ -3502,6 +3510,14 @@ function writeKimiHooksToml(
 }
 
 /**
+ * Whether stripping `existing` leaves the file as it is. The ONE rule removeKimiHooksToml and
+ * kimiHooksTomlRemovalRefusal share, so the refusal can never fire for a strip the uninstall would not perform.
+ */
+function kimiStripIsNoop(existing: string, stripped: string | null): boolean {
+  return stripped === existing;
+}
+
+/**
  * Uninstall-time counterpart to writeKimiHooksToml: strips the GSD block and
  * deletes the file if nothing but GSD's own block was ever in it.
  */
@@ -3510,7 +3526,7 @@ function removeKimiHooksToml(configPath: string): { changed: boolean } {
   if (!fs.existsSync(configPath)) return { changed: false };
   const existing = fs.readFileSync(configPath, 'utf8');
   const stripped = stripKimiHooksTomlBlock(existing);
-  if (stripped === existing) return { changed: false };
+  if (kimiStripIsNoop(existing, stripped)) return { changed: false };
   // #5949: a symlinked config.toml holding a GSD block is refused without the opt-in; with it the
   // strip lands on the link's real target and the link is kept (a GSD-only target is emptied).
   const writePath = resolveKimiConfigDestination(configPath);
@@ -3520,6 +3536,36 @@ function removeKimiHooksToml(configPath: string): { changed: boolean } {
     atomicWriteFileSync(writePath, stripped, 'utf8');
   }
   return { changed: true };
+}
+
+/**
+ * #6522: the reason removeKimiHooksToml could not finish the strip it would perform, or null when it
+ * can (or has nothing to strip). Uninstall asks this before its first removal, so a refusal leaves the
+ * install whole instead of surfacing as an uncaught throw after the skills, agents and hooks are gone
+ * (as windsurfHooksJsonRemovalRefusal does for #5978). Mirrors the strip's own steps: a symlink
+ * without the opt-in or a dangling one is refused by resolveKimiConfigDestination, and
+ * atomicWriteFileSync stages its temp file beside the file it writes, so that directory must accept it.
+ */
+function kimiHooksTomlRemovalRefusal(configPath: string): string | null {
+  if (!fs.existsSync(configPath)) return null;
+  try {
+    const existing = fs.readFileSync(configPath, 'utf8');
+    if (kimiStripIsNoop(existing, stripKimiHooksTomlBlock(existing))) return null;
+    const writePath = resolveKimiConfigDestination(configPath);
+    const writeDir = path.dirname(writePath);
+    try {
+      fs.accessSync(writeDir, fs.constants.W_OK | fs.constants.X_OK);
+    } catch (cause) {
+      return (
+        `Kimi config.toml at "${configPath}" cannot be rewritten: GSD cannot create its temporary file in "${writeDir}" ` +
+        `(${(cause as NodeJS.ErrnoException).code}). Make that directory writable, then re-run.`
+      );
+    }
+    return null;
+  } catch (err) {
+    const message = (err as Error).message;
+    return message.includes(configPath) ? message : `Kimi config.toml at "${configPath}" cannot be read: ${message}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3800,6 +3846,7 @@ export = {
   resolveKimiConfigDestination,
   writeKimiHooksToml,
   removeKimiHooksToml,
+  kimiHooksTomlRemovalRefusal,
   KIMI_HOOKS_TOML_MARKER_BEGIN,
   KIMI_HOOKS_TOML_MARKER_END,
 
