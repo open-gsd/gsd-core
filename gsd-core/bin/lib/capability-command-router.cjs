@@ -24,7 +24,7 @@ const { ExitError } = require('./cli-exit.cjs');
 const capabilityState = require('./capability-state.cjs');
 const capabilityWriter = require('./capability-writer.cjs');
 
-async function routeCapabilityCommand({ args, cwd, raw }) {
+async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
   // capability state [--config-dir <path>]
   // Root resolution: 'capability' is NOT in SKIP_ROOT_RESOLUTION for the
   // same reason 'loop' is not: both are registry/config queries that need
@@ -83,8 +83,8 @@ async function routeCapabilityCommand({ args, cwd, raw }) {
   const capReadStrict = () => {
     let cfgPath;
     try {
-      const { projectConfigPath } = require('./planning-workspace.cjs');
-      cfgPath = projectConfigPath(cwd);
+      const { projectConfigPathFrom } = require('./planning-workspace.cjs');
+      cfgPath = projectConfigPathFrom(cwd);
     } catch {
       return undefined; // cannot even resolve the project config dir — permissive default
     }
@@ -186,7 +186,7 @@ async function routeCapabilityCommand({ args, cwd, raw }) {
       }
       stateRuntime = value;
     }
-    capabilityState.cmdCapabilityState(cwd, resolvedConfigDir, raw, { runtime: stateRuntime });
+    capabilityState.cmdCapabilityState(ctx, resolvedConfigDir, raw, { runtime: stateRuntime });
   } else if (capSubcommand === 'set') {
     // capability set <id> [--on|--off|--enable|--disable] [--gate <key>=<bool>]... [--config-dir <dir>] [--runtime <r>] [--scope <s>]
     const capId = args[2];
@@ -257,7 +257,7 @@ async function routeCapabilityCommand({ args, cwd, raw }) {
       setScope = scopeVal;
     }
     capabilityWriter.cmdCapabilitySet(
-      cwd,
+      ctx,
       resolvedSetConfigDir,
       capId,
       { enabled: setEnabled, gates: Object.keys(setGates).length > 0 ? setGates : undefined, runtime: setRuntime, scope: setScope },
@@ -544,7 +544,7 @@ async function routeCapabilityCommand({ args, cwd, raw }) {
     // one registry entry per id (first-party-wins). So a cap installed in both
     // scopes correctly shares one surfaced value across its list rows.
     try {
-      const surfaceState = capabilityState.resolveCapabilityRuntimeState(cwd, undefined);
+      const surfaceState = capabilityState.resolveCapabilityRuntimeState(ctx, undefined);
       for (const cap of (surfaceState && surfaceState.capabilities) || []) {
         if (cap && typeof cap.id === 'string') {
           surfacedById[cap.id] = cap.surfaced === true;
@@ -630,7 +630,7 @@ async function routeCapabilityCommand({ args, cwd, raw }) {
     }
     const dCfg = capFlagValue('--config-dir');
     capabilityWriter.cmdCapabilitySet(
-      cwd,
+      ctx,
       dCfg ? path.resolve(dCfg) : null,
       id,
       { enabled: capSubcommand === 'enable', runtime: capFlagValue('--runtime'), scope: capFlagValue('--scope') },
