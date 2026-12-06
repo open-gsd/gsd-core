@@ -74,6 +74,7 @@
       "/gsd-audit-milestone",
       "/gsd-audit-uat",
       "/gsd-autonomous",
+      "/gsd-autopause",
       "/gsd-capture",
       "/gsd-cleanup",
       "/gsd-code-review",

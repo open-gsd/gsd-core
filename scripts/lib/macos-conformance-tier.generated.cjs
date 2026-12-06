@@ -20,6 +20,7 @@ module.exports = {
   "tests/agent-skills.test.cjs",
   "tests/api-coverage.test.cjs",
   "tests/args-terminator-nonce.test.cjs",
+  "tests/autopause-cli.test.cjs",
   "tests/blocking-guard-budget-parity.test.cjs",
   "tests/broken-windows.test.cjs",
   "tests/capability-cli.test.cjs",
