@@ -107,7 +107,7 @@ describe('no-raw-root-resolution: static command strings', () => {
       invalid: [
         { code: "execSync('git rev-parse --show-toplevel');", errors: [revParse('--show-toplevel')] },
         { code: 'cp.spawnSync(`git -C x rev-parse --git-common-dir`);', errors: [revParse('--git-common-dir')] },
-        { code: "exec('git rev-parse --git-dir --show-toplevel', cb);", errors: [revParse('--show-toplevel')] },
+        { code: 'exec(`git rev-parse --git-dir --show-toplevel`, cb);', errors: [revParse('--show-toplevel')] },
       ],
     });
   });

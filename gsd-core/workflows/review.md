@@ -385,7 +385,7 @@ shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 RUN_DIR="{run_dir}"
 REPO_ROOT="$(gsd_run query project-context --raw 2>/dev/null || pwd)"
-# SELECTED_REVIEWERS is the comma-separated result of reviewer selection (ADR-0011 precedence:
+# SELECTED_REVIEWERS: comma-separated result of reviewer selection (ADR-0011 precedence:
 # explicit flags > --all > review.default_reviewers > all detected). Unchanged by this phase.
 
 # #3034: opt-in concurrent lane dispatch. STRICT equality on "true" is deliberate — "1", "yes" and

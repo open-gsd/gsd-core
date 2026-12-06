@@ -135,7 +135,7 @@ If FILES_OVERRIDE is set (from --files flag):
 if [ -n "$FILES_OVERRIDE" ]; then
   REVIEW_FILES=()
   # #5519: compare the repository root and each resolved path in ONE form. On Windows Git Bash,
-  # the Project Context root (a native program's path) reports a mixed path (C:/Users/..) while
+  # the Project Context root reports a mixed path (C:/Users/..) while
   # GNU `realpath` reports an MSYS POSIX path (/c/Users/..); the two never share a prefix, so
   # every entry looked "outside". `cygpath -m` exists exactly where the forms differ and maps both
   # to the mixed form; elsewhere the value passes through unchanged.

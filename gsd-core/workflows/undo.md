@@ -139,8 +139,7 @@ esac
 # `sub_repos` project, .planning/ sits in a parent repository and the code in child ones; from a
 # child, PROJECT_ROOT is the parent, and an anchor read there is a commit the child has never seen.
 # Compare the COMMON git directories -- the object database -- physically resolved; a different one
-# refuses. Common, not per-worktree: gsd-tools maps a linked worktree's planning to the MAIN
-# worktree, which is the same repository and holds every commit the linked one does.
+# refuses. Common, not per-worktree: a linked worktree shares the MAIN worktree's repository.
 PHASE_DIR_FOREIGN=""
 if [ -n "${PHASE_DIR}" ] && [ -n "${PROJECT_ROOT}" ]; then
   _gd_here=$(_d=$(gsd_run query project-context --pick gitCommonDir 2>/dev/null) && [ -n "$_d" ] && cd "$_d" && pwd -P) || _gd_here=""
