@@ -144,6 +144,23 @@ function status(root, phaseDir, extraArgs = []) {
   return JSON.parse(res.output);
 }
 
+/** A refused call's `--json-errors` envelope: the last stderr line that parses as `{ ok: false }`. */
+function refusal(root, args) {
+  const res = runGsdTools(['--json-errors', ...args], root);
+  assert.notEqual(res.exitCode, 0, `expected a refusal: ${res.output}`);
+  assert.equal(res.output, '', 'nothing on stdout for a refused report');
+  const lines = String(res.error || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    try {
+      const parsed = JSON.parse(lines[i]);
+      if (parsed && parsed.ok === false) return parsed;
+    } catch {
+      // not the envelope line
+    }
+  }
+  assert.fail(`expected a --json-errors envelope on stderr, got: ${res.error}`);
+}
+
 /**
  * Pin every covered file's clock before the move, and the report's after
  * them. A rename keeps mtimes, so only a file written after the move can be
@@ -546,20 +563,49 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
     assert.equal(path.dirname(res.output.trimEnd()), p.viaLink);
   });
 
-  test('status and all-summarized report a missing phase directory through the link in the caller\'s spelling', { skip: SYMLINK_SKIP }, (t) => {
-    // The answer carries the path only inside `message`; the check is on that path value, not the wording.
+  test('status and all-summarized answer a missing phase directory through the link as resolve-file does', { skip: SYMLINK_SKIP }, (t) => {
     const p = project(t);
     const link = linkTo(t, p.root);
     const missing = path.join(link, '.planning', 'phases', '09-nope');
     const realMissing = path.join(fs.realpathSync(p.root), '.planning', 'phases', '09-nope');
     assert.notEqual(missing, realMissing, 'precondition: the link spelling differs from the real path');
+    const rf = runGsdTools(['query', 'verification.resolve-file', missing], p.root);
+    assert.equal(rf.success, true, rf.error);
+    const resolved = JSON.parse(rf.output);
+    assert.equal(resolved.status, 'phase_dir_not_found');
+    const realAnswer = status(p.root, realMissing);
+    assert.equal(realAnswer.status, 'phase_dir_not_found');
     const planIndex = JSON.stringify({ phase: '09', plans: [] });
     const summarized = runGsdTools(['verification', 'all-summarized', missing, '--plan-index', planIndex], p.root);
     assert.equal(summarized.success, true, summarized.error);
     for (const [verb, r] of [['status', status(p.root, missing)], ['all-summarized', JSON.parse(summarized.output)]]) {
       assert.equal(r.status, 'phase_dir_not_found', verb);
-      assert.ok(r.message.includes(missing), `${verb} names the path the caller gave`);
-      assert.ok(!r.message.includes(realMissing), `${verb} does not re-spell the root of a missing directory`);
+      assert.equal(r.message, resolved.message, `${verb} names the directory as resolve-file does`);
+      assert.notEqual(r.message, realAnswer.message, `${verb} does not re-spell the root of a missing directory`);
+    }
+  });
+
+  test('status and all-summarized refuse an out-of-set report through the link as a call rooted at the link does', { skip: SYMLINK_SKIP }, (t) => {
+    // `--cwd <link>` keeps the link spelling as the root, so that call names
+    // the report in the caller's spelling without any re-spelling.
+    const p = project(t);
+    fs.writeFileSync(path.join(p.phaseDir, REPORT), `---\nphase: ${PHASE}\nstatus: verified\n---\n# Verification\n`);
+    const link = linkTo(t, p.root);
+    const viaLink = path.join(link, path.relative(p.root, p.phaseDir));
+    const realDir = path.join(fs.realpathSync(p.root), path.relative(p.root, p.phaseDir));
+    assert.notEqual(viaLink, realDir, 'precondition: the link spelling differs from the real path');
+    const planIndex = JSON.stringify({ phase: '01', plans: [] });
+    const verbs = [
+      ['status', (dir, extra = []) => ['verification', 'status', dir, ...extra]],
+      ['all-summarized', (dir, extra = []) => ['verification', 'all-summarized', dir, '--plan-index', planIndex, ...extra]],
+    ];
+    for (const [verb, argv] of verbs) {
+      const linked = refusal(p.root, argv(viaLink));
+      const rootedAtLink = refusal(p.root, argv(viaLink, ['--cwd', link]));
+      const real = refusal(p.root, argv(realDir));
+      for (const envelope of [linked, rootedAtLink, real]) assert.equal(envelope.reason, 'verification_status_invalid', verb);
+      assert.equal(linked.message, rootedAtLink.message, `${verb} names the report as a call rooted at the link does`);
+      assert.notEqual(linked.message, real.message, `${verb} does not re-spell the root of the report it refuses`);
     }
   });
 
