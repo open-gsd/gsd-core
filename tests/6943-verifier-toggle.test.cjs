@@ -229,9 +229,29 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
     assert.deepEqual(phase1(root), { marked: true, record: true }, 'precondition: phase complete ticked the phase and stamped the row');
     const marked = fs.readFileSync(roadmapPath, 'utf8');
+    // execute-phase passes init's zero-padded `phase_number` ('01') against the roadmap's `Phase 1`.
+    for (const phaseArg of ['1', '01']) {
+      const progress = json(runGsdTools(['roadmap', 'update-plan-progress', phaseArg], root), `update-plan-progress ${phaseArg}`);
+      assert.equal(progress.complete, true, phaseArg);
+      assert.equal(fs.readFileSync(roadmapPath, 'utf8'), marked, `the marked phase stays complete, row and date included (${phaseArg})`);
+    }
+  });
+
+  test('another phase\'s refused report neither blocks nor unmarks a marked skipped phase', (t) => {
+    const { root } = project(t, OFF);
+    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), ROADMAP
+      .replace('- [ ] **Phase 1: Alpha** - first phase', '- [x] **Phase 1: Alpha** - first phase\n- [ ] **Phase 2: Beta** - second phase')
+      .concat('\n### Phase 2: Beta\n**Goal:** Ship beta\n**Plans:** 1 plans\n'));
+    const beta = path.join(root, '.planning', 'phases', '02-beta');
+    fs.mkdirSync(beta, { recursive: true });
+    fs.writeFileSync(path.join(beta, '02-01-PLAN.md'), '---\nphase: 02\nplan: 01\n---\n\n# Plan\n');
+    fs.writeFileSync(path.join(beta, '02-01-SUMMARY.md'), '---\nphase: 02\nplan: 01\n---\n\n# Summary\n');
+    fs.writeFileSync(path.join(beta, '02-beta-VERIFICATION.md'), '---\nstatus: bogus\n---\n\n# Verification\n');
+    const refused = runGsdTools(['--json-errors', 'roadmap', 'analyze'], root);
+    assert.equal(refused.success, false, 'precondition: phase 2\'s report is outside the closed set');
+    assert.equal(JSON.parse(refused.error).reason, 'verification_status_invalid');
     const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
     assert.equal(progress.complete, true);
-    assert.equal(fs.readFileSync(roadmapPath, 'utf8'), marked, 'the marked phase stays complete, row and date included');
   });
 
   test('roadmap update-plan-progress reads the checkbox roadmap analyze reports: the first bullet for the phase', (t) => {
@@ -257,6 +277,23 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
     assert.equal(progress.complete, false);
     assert.deepEqual(phase1(root), { marked: false, record: false }, 'unmarked, so execute-phase reruns the gates and phase complete');
+  });
+
+  test('a phase roadmap analyze does not list is never marked: update-plan-progress reverts the row phase complete stamped', (t) => {
+    const { root } = project(t, OFF);
+    fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), [
+      '# Roadmap', '',
+      '## Phases', '',
+      '- [ ] **Phase 1: Alpha** - first phase', '',
+      PROGRESS_TABLE,
+    ].join('\n'));
+    const record = () => analyze(root).roadmap_record['1'];
+    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
+    assert.equal(record(), true, 'precondition: phase complete stamped the row');
+    assert.deepEqual(analyze(root).phases, [], 'precondition: with no phase section, roadmap analyze lists no phase');
+    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
+    assert.equal(progress.complete, false);
+    assert.equal(record(), false, 'unmarked, so execute-phase reruns the gates and phase complete');
   });
 
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
