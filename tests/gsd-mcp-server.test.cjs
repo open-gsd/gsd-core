@@ -142,6 +142,89 @@ test('tools/call gsd_read_state + gsd_write_state: round-trip through the stateI
   }
 });
 
+// ─── gsd_read_state / gsd_write_state confinement to <cwd>/.planning (#6146) ─
+
+function stateCall(name, args, cwd) {
+  return handleMessage({ jsonrpc: '2.0', id: 90, method: 'tools/call', params: { name, arguments: args } }, { cwd }).result;
+}
+
+function makeStateFixture(t) {
+  const dir = createTempDir();
+  t.after(() => cleanup(dir));
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.planning-x'), { recursive: true });
+  const outside = path.join(dir, 'outside');
+  fs.mkdirSync(outside, { recursive: true });
+  const secret = path.join(outside, 'secret.txt');
+  fs.writeFileSync(secret, 'SECRET\n');
+  return { dir, outside, secret };
+}
+
+test('gsd_read_state: an absolute path outside .planning is an isError naming the boundary, and nothing is read (#6146)', (t) => {
+  const { dir, secret } = makeStateFixture(t);
+  const res = stateCall('gsd_read_state', { path: secret }, dir);
+  assert.strictEqual(res.isError, true);
+  assert.match(res.content[0].text, /\.planning/);
+  assert.doesNotMatch(res.content[0].text, /SECRET/, 'the outside file content must not leak');
+});
+
+test('gsd_write_state: an absolute path outside .planning is an isError and creates nothing (#6146)', (t) => {
+  const { dir, outside } = makeStateFixture(t);
+  const target = path.join(outside, 'created.txt');
+  const res = stateCall('gsd_write_state', { path: target, content: 'x' }, dir);
+  assert.strictEqual(res.isError, true);
+  assert.match(res.content[0].text, /\.planning/);
+  assert.strictEqual(fs.existsSync(target), false);
+});
+
+test('gsd_read_state / gsd_write_state: .. traversal is rejected, never normalized into the root (#6146)', (t) => {
+  const { dir, secret } = makeStateFixture(t);
+  const viaDots = path.join(dir, '.planning', '..', 'outside', 'secret.txt');
+  assert.strictEqual(stateCall('gsd_read_state', { path: viaDots }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_read_state', { path: '../outside/secret.txt' }, dir).isError, true);
+  const escaped = path.join(dir, 'escaped.txt');
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(dir, '.planning', '..', 'escaped.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(fs.existsSync(escaped), false);
+  assert.strictEqual(fs.readFileSync(secret, 'utf-8'), 'SECRET\n');
+});
+
+test('gsd_read_state / gsd_write_state: the bare parent and a prefix-sharing sibling are rejected (#6146)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const sibling = path.join(dir, '.planning-x', 'a.md');
+  assert.strictEqual(stateCall('gsd_write_state', { path: sibling, content: 'x' }, dir).isError, true);
+  assert.strictEqual(fs.existsSync(sibling), false);
+  assert.strictEqual(stateCall('gsd_read_state', { path: dir }, dir).isError, true);
+});
+
+test('gsd_read_state / gsd_write_state: a symlink inside .planning that points outside is rejected (file, directory, dangling) (#6146)', (t) => {
+  const { dir, outside, secret } = makeStateFixture(t);
+  const root = path.join(dir, '.planning');
+  const target = path.join(outside, 'not-yet.txt');
+  try {
+    fs.symlinkSync(secret, path.join(root, 'link.txt'));
+    fs.symlinkSync(outside, path.join(root, 'linkdir'), 'dir');
+    fs.symlinkSync(target, path.join(root, 'dangling.txt'));
+  } catch {
+    t.skip('symlink creation is not permitted on this platform');
+    return;
+  }
+  assert.strictEqual(stateCall('gsd_read_state', { path: path.join(root, 'link.txt') }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(root, 'link.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_read_state', { path: path.join(root, 'linkdir', 'secret.txt') }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(root, 'linkdir', 'new.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(root, 'dangling.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(fs.readFileSync(secret, 'utf-8'), 'SECRET\n');
+  assert.strictEqual(fs.existsSync(path.join(outside, 'new.txt')), false);
+  assert.strictEqual(fs.existsSync(target), false);
+});
+
+test('gsd_write_state then gsd_read_state: an absolute path inside .planning still round-trips (#6146)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const file = path.join(dir, '.planning', 'STATE.md');
+  assert.strictEqual(stateCall('gsd_write_state', { path: file, content: '# S\n' }, dir).isError, undefined);
+  assert.strictEqual(stateCall('gsd_read_state', { path: file }, dir).content[0].text, '# S\n');
+});
+
 test('tools/call gsd_invoke_command: dispatches to the command hub (point 1); unknown family returns a hub error, not a crash', () => {
   const res = handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'gsd_invoke_command', arguments: { family: 'no-such-family', subcommand: 'x' } } }, { cwd: createTempDirClean() });
   // The hub returns a structured result (ok:false unknown-command) surfaced as text content, not a JSON-RPC error.
