@@ -30,6 +30,7 @@ const BASELINE_PATH = path.join(ROOT, 'tests', 'fixtures', 'compact-content-benc
 const DENY_NETWORK_PRELOAD = path.join(__dirname, 'fixtures', 'deny-network.cjs');
 
 const benchmark = require('../scripts/benchmark-compact-content.cjs');
+const variants = require('../scripts/benchmark-compact-content-variants.cjs');
 
 function runBenchmark(args = [], options = {}) {
   return runNode([SCRIPT, ...args], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, ...options });
@@ -328,6 +329,30 @@ describe('never-fails-CI', () => {
     assert.match(result.stdout, /up to date/);
   });
 
+  test('--check derives the baseline aggregate from the per-split counts, not a stored block (#6904)', (t) => {
+    const tmp = createTempDir('gsd-bench-derived-');
+    t.after(() => cleanup(tmp));
+    const committed = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
+    assert.ok(!('aggregate' in committed), 'the committed baseline stores no aggregate block');
+    const live = benchmark.buildReport();
+    const liveOff = live.aggregate.offTokens;
+
+    const stale = { ...benchmark.toBaseline(live), aggregate: { offTokens: 1, onTokens: 1, reductionPct: 0 } };
+    const stalePath = path.join(tmp, 'stale-aggregate.json');
+    fs.writeFileSync(stalePath, JSON.stringify(stale, null, 2));
+    const staleRun = runBenchmark(['--check', `--baseline-path=${stalePath}`]);
+    assert.strictEqual(staleRun.exitCode, 0, `stderr: ${staleRun.stderr}`);
+    assert.match(staleRun.stdout, /up to date/, 'a stored aggregate block is not compared');
+
+    const drifted = JSON.parse(JSON.stringify(benchmark.toBaseline(live)));
+    drifted.splits[Object.keys(drifted.splits)[0]].offTokens += 1;
+    const driftedPath = path.join(tmp, 'drifted.json');
+    fs.writeFileSync(driftedPath, JSON.stringify(drifted, null, 2));
+    const driftRun = runBenchmark(['--check', `--baseline-path=${driftedPath}`]);
+    assert.strictEqual(driftRun.exitCode, 0, `stderr: ${driftRun.stderr}`);
+    assert.match(driftRun.stdout, new RegExp(`DRIFT: aggregate: off ${liveOff + 1} -> ${liveOff},`));
+  });
+
   test('--check against a baseline that differs by one token still exits 0, printing the diff', () => {
     const tmp = createTempDir('gsd-bench-drift-');
     try {
@@ -413,6 +438,75 @@ describe('never-fails-CI', () => {
       cleanup(tmp);
     }
   });
+});
+
+// ─── Baseline shape parity (#6904) ──────────────────────────────────────────
+
+describe('baseline shape parity across the two benchmark scripts (#6904)', () => {
+  const SCRIPTS = [
+    { name: 'spine/detail', mod: benchmark, itemsKey: 'splits' },
+    { name: 'variant-swap', mod: variants, itemsKey: 'pairs' },
+  ];
+  const shapeOf = (obj, itemsKey) => Object.keys(obj).map((k) => (k === itemsKey ? '<items>' : k));
+
+  test('both scripts build the same baseline shape, with no aggregate key', () => {
+    const [spine, variant] = SCRIPTS.map(({ mod }) => ({ baseline: mod.toBaseline(mod.buildReport()) }));
+    assert.deepStrictEqual(shapeOf(spine.baseline, 'splits'), shapeOf(variant.baseline, 'pairs'));
+    assert.ok(!('aggregate' in spine.baseline));
+    assert.ok(!('aggregate' in variant.baseline));
+    assert.strictEqual(spine.baseline.schema_version, variant.baseline.schema_version);
+    assert.strictEqual(spine.baseline.label, variant.baseline.label);
+    assert.deepStrictEqual(spine.baseline.tokenizer, variant.baseline.tokenizer);
+  });
+
+  test('both scripts build the same item shape, in their reports and their committed baselines', () => {
+    const itemShapes = (items) => [
+      ...new Set(Object.values(items).map((item) => JSON.stringify(Object.entries(item).map(([key, value]) => [key, typeof value])))),
+    ];
+    const shapes = SCRIPTS.flatMap(({ mod, itemsKey }) => [
+      itemShapes(mod.toBaseline(mod.buildReport())[itemsKey]),
+      itemShapes(JSON.parse(fs.readFileSync(mod.BASELINE_PATH, 'utf8'))[itemsKey]),
+    ]);
+    for (const shape of shapes) assert.deepStrictEqual(shape, shapes[0]);
+    assert.strictEqual(shapes[0].length, 1, 'each items map holds one item shape');
+  });
+
+  for (const { name, mod, itemsKey } of SCRIPTS) {
+    test(`${name}: the committed baseline has the shape its script builds`, () => {
+      const committed = JSON.parse(fs.readFileSync(mod.BASELINE_PATH, 'utf8'));
+      assert.deepStrictEqual(shapeOf(committed, itemsKey), shapeOf(mod.toBaseline(mod.buildReport()), itemsKey));
+    });
+
+    test(`${name}: the report keeps an aggregate computed from its items`, () => {
+      const report = mod.buildReport();
+      assert.deepStrictEqual(report.aggregate, mod.computeAggregate(report[itemsKey]));
+    });
+
+    test(`${name}: the drift report derives the baseline aggregate from the baseline's items`, (t) => {
+      const tmp = createTempDir('gsd-bench-parity-');
+      t.after(() => cleanup(tmp));
+      const live = mod.buildReport();
+      const stored = { ...mod.toBaseline(live), aggregate: { offTokens: 1, onTokens: 1, reductionPct: 0 } };
+      const storedPath = path.join(tmp, 'stored.json');
+      fs.writeFileSync(storedPath, JSON.stringify(stored, null, 2));
+      assert.match(mod.formatDriftReport(storedPath, live), /up to date/);
+
+      const drifted = JSON.parse(JSON.stringify(mod.toBaseline(live)));
+      drifted[itemsKey][Object.keys(drifted[itemsKey])[0]].offTokens += 1;
+      const driftedPath = path.join(tmp, 'drifted.json');
+      fs.writeFileSync(driftedPath, JSON.stringify(drifted, null, 2));
+      const off = live.aggregate.offTokens;
+      assert.match(mod.formatDriftReport(driftedPath, live), new RegExp(`DRIFT: aggregate: off ${off + 1} -> ${off},`));
+    });
+
+    test(`${name}: deriving the baseline aggregate skips entries without numeric counts`, () => {
+      const items = JSON.parse(
+        '{"a":{"offTokens":10,"onTokens":5},"b":null,"c":"x","d":{"offTokens":"1","onTokens":1},' +
+        '"e":[1,2],"__proto__":{"offTokens":7,"onTokens":3}}',
+      );
+      assert.deepStrictEqual(mod.deriveBaselineAggregate(items), { offTokens: 17, onTokens: 8, reductionPct: 52.94 });
+    });
+  }
 });
 
 // ─── gpt-tokenizer placement ────────────────────────────────────────────────
