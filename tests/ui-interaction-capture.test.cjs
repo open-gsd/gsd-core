@@ -593,7 +593,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
       chrome: true,
       env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: dir, STUB_HANG: 'take_screenshot', CHROME_DEVTOOLS_STEP_TIMEOUT: HUNG_STEP_CEILING_S },
     });
-    // two hung captures, each cut off by its 1 s ceiling: the harness cap never fired
+    // two hung captures, each cut off by its HUNG_STEP_CEILING_S ceiling: the harness cap never fired
     assert.notEqual(out.r.error && out.r.error.code, 'ETIMEDOUT', 'the ceilings, not the harness cap, ended both captures');
     const verbs = out.calls.map((c) => c.split(' ')[6]);
     assert.equal(verbs[verbs.length - 1], 'stop', 'a timed-out step still reaches the stop');
