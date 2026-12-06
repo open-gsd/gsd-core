@@ -36,7 +36,7 @@ The example assumes Claude Code runs in a tmux pane; use whatever types `/clear`
 /gsd-autopause status
 ```
 
-You should see `autopause: on`, the threshold, `clear` set, and the Claude Code process id. If it says the host process is unidentified, autopause cannot arm or resume this session: it only works where the hooks can find the `claude` process (not on Windows).
+You should see `"autopause":"on"`, the threshold, `clear` set, and the Claude Code process id. If it says the host process is unidentified, autopause cannot arm or resume this session: it only works where the hooks can find the `claude` process (not on Windows).
 
 ## 4. Run the long work
 

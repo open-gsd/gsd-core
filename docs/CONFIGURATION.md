@@ -728,7 +728,7 @@ With `autopause.enabled` off the Stop hook prints nothing and writes nothing. Wi
 1. **Clear stage.** When the session's own role-keyed handoff pair (`HANDOFF.latest.<role>.json` and `.continue-here.latest.<role>.md`) was written after the Claude Code process started and is unchanged across two reads one second apart, the hook creates `.planning/autopause/pending.<host_pid>.json` exclusively and starts `clear_command` detached, once per pause. A `keep-session` request (`/gsd-pause-work --keep-session`) skips this stage and is consumed.
 2. **Request stage.** When the statusline bridge reading is fresh and context used is at or above `threshold_used_pct` (or a `request-now` request exists), it answers `decision: block` with a reason asking the session to run `/gsd-pause-work` unattended, at most once per `request_interval_minutes`. A non-zero exit from `guard_command` skips the request.
 
-The context monitor adds one signal while autopause is on: its WARNING tells the session to wrap up because the pause runs at the threshold, and its CRITICAL says the pause is requested at the next stop, in place of the usual prompt to tell the user. Both messages are unchanged while autopause is off.
+The context monitor adds one signal while autopause is on: its WARNING tells the session to wrap up because the pause runs at the threshold, and its CRITICAL says context is nearly exhausted and the pause is requested at the next stop at or past the threshold, in place of the usual prompt to tell the user. Both messages are unchanged while autopause is off.
 
 ### What the resume hook does
 

@@ -205,6 +205,7 @@ module.exports = {
   "tests/opencode-uninstall-roundtrip.test.cjs",
   "tests/packaging-shipped-scripts-require-only-shipped.test.cjs",
   "tests/path-replacement.test.cjs",
+  "tests/pause-work-autopause-arm.test.cjs",
   "tests/pause-work-improvements.test.cjs",
   "tests/perf-317-context-monitor-fs.test.cjs",
   "tests/phase-id-drift-guard.test.cjs",

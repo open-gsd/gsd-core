@@ -51,3 +51,7 @@ GSD ships no `clear_command`: how `/clear` is typed into the session (tmux `send
 ## Behavior with autopause off
 
 The Stop hook and the resume hook print nothing and write nothing (the resume hook does not list unclaimed handoffs either), and the operator entry's `arm` writes nothing. The context monitor's WARNING and CRITICAL messages are the ones it sent before autopause existed.
+
+## Which hook file the operator entry runs
+
+`/gsd-autopause` and the `/gsd-pause-work` arm step run `gsd-pause-hook.js` from the user-level hooks directory (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`) when it is staged there, and from the project's `.claude/hooks` only when it is not (a local install stages hooks nowhere else). The project copy is inside the same trust boundary as the project's `.claude/settings.json`, which already registers the hooks Claude Code runs. Both run from the project root the workflow resolved, so the record lands in the `.planning/autopause` directory the Stop hook reads. `logs` shows a record field only when it is a plain token of at most 64 characters; anything else prints `(not shown)`, because record files live in the repository.
