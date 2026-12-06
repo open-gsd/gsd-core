@@ -55,8 +55,8 @@ or user decide.
 <process>
 
 <step name="parse_input">
-Prompt gives you: `FILEPATH` (document to classify, absolute path), `OUTPUT_DIR` (where to write
-JSON, e.g. `.planning/intel/classifications/`), `MANIFEST_TYPE` (optional — if present, treat as
+Prompt gives you: `FILEPATH` (document to classify, absolute path), `OUTPUT_FILE` (the exact path to write, computed by the orchestrator), `OUTPUT_DIR` (the classifications directory,
+e.g. `.planning/intel/classifications/`), `MANIFEST_TYPE` (optional — if present, treat as
 authoritative, skip heuristic+LLM classification), `MANIFEST_PRECEDENCE` (optional — overrides
 precedence).
 </step>
@@ -114,10 +114,8 @@ never fabricate.
 </terminal_output_schema_restatement>
 
 <step name="write_output">
-Write to `{OUTPUT_DIR}/{slug}-{source_hash}.json` where `slug` is the filename without extension
-(non-alphanumerics → `-`), and `source_hash` is the first 8 hex chars of SHA-256 of the **full
-source file path** (POSIX-style) — so parallel classifiers never collide on sibling `README.md`
-files.
+Write to exactly the `OUTPUT_FILE` path you were given. The orchestrator chose that name so parallel
+classifiers never collide on sibling `README.md` files; never derive, compute or alter a file name yourself.
 
 ```json
 {

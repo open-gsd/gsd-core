@@ -152,7 +152,8 @@ Your classification drives extraction. If you tag a PRD as a DOC, its requiremen
 <step name="parse_input">
 The prompt gives you:
 - `FILEPATH` — the document to classify (absolute path)
-- `OUTPUT_DIR` — where to write your JSON output (e.g., `.planning/intel/classifications/`)
+- `OUTPUT_DIR` — the classifications directory (e.g., `.planning/intel/classifications/`)
+- `OUTPUT_FILE` — the exact path to write your JSON output to (computed by the orchestrator)
 - `MANIFEST_TYPE` (optional) — if present, the manifest declared this file's type; treat as authoritative, skip heuristic+LLM classification
 - `MANIFEST_PRECEDENCE` (optional) — override precedence if declared
 </step>
@@ -211,7 +212,7 @@ You MUST write exactly one JSON object matching this schema — no extra fields,
 </terminal_output_schema_restatement>
 
 <step name="write_output">
-Write to `{OUTPUT_DIR}/{slug}-{source_hash}.json` where `slug` is the filename without extension (replace non-alphanumerics with `-`), and `source_hash` is the first 8 hex chars of SHA-256 of the **full source file path** (POSIX-style) so parallel classifiers never collide on sibling `README.md` files.
+Write to exactly the `OUTPUT_FILE` path you were given. The orchestrator chose that name so parallel classifiers never collide on sibling `README.md` files; never derive, compute or alter a file name yourself.
 
 JSON schema:
 

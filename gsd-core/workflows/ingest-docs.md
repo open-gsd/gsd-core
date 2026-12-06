@@ -171,6 +171,12 @@ Create staging directory:
 
 ```bash
 mkdir -p "{intel_dir}/classifications/"
+
+# #6692: the orchestrator names each classifier's output file; a classifier has no tool to hash a path.
+# `<slug>-<first 8 hex of SHA-256 of the full POSIX path>.json`, so same-basename docs never collide.
+classifier_output_file() {
+  node -e 'const c=require("crypto"),p=require("path");const s=process.argv[1];console.log(p.posix.basename(s).replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9]/g,"-")+"-"+c.createHash("sha256").update(s).digest("hex").slice(0,8)+".json")' "$1"
+}
 ```
 
 For each discovered doc, spawn `gsd-doc-classifier` in parallel. In Claude Code, issue all Task calls in a single message with multiple tool uses so the harness runs them concurrently. For Copilot / sequential runtimes, fall back to sequential dispatch.
@@ -182,6 +188,7 @@ For each discovered doc, spawn `gsd-doc-classifier` in parallel. In Claude Code,
 Per-spawn prompt fields:
 - `FILEPATH` — absolute path to the doc
 - `OUTPUT_DIR` — `{intel_dir}/classifications` (absolute — from `init ingest-docs`; #2376: a spawned classifier's own cwd may differ from the orchestrator's)
+- `OUTPUT_FILE` — `{intel_dir}/classifications/$(classifier_output_file "<FILEPATH>")` (absolute; computed by the orchestrator with `classifier_output_file` above, never by the classifier)
 - `MANIFEST_TYPE` — the type from the manifest if present, else omit
 - `MANIFEST_PRECEDENCE` — the precedence integer from the manifest if present, else omit
 - `<required_reading>` — `agents/gsd-doc-classifier.md` (the agent definition itself)
