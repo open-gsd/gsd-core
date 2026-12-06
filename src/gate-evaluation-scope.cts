@@ -44,7 +44,7 @@ import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
 import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
 import type { Evidence } from './gate-evidence.cjs';
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -368,8 +368,7 @@ function isUsableProjectCode(code: string): boolean {
  * subject naming that exact id.
  */
 function configuredProjectCode(ctx: ProjectContext): string | null {
-  const projectDir = ctx.projectRoot;
-  const { present, value } = readScopedConfigValue(projectDir, ['project_code']);
+  const { present, value } = readScopedConfigValue(ctx, ['project_code']);
   if (!present || typeof value !== 'string') return null;
   return isUsableProjectCode(value) ? value : null;
 }
@@ -421,14 +420,20 @@ const SUB_REPO_GIT_HARDENING: readonly string[] = [
 const NO_SHOW_SIGNATURE = '--no-show-signature';
 
 // `dir` is a directory per call (the project root, or one sub-repo of a `planning.sub_repos` workspace), not a project root.
+function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): string {
+  if (result.timedOut) throw new ScopeUnreadable('git-timeout');
+  if (result.exitCode === 127) throw new ScopeUnreadable('git-unavailable');
+  if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
+  return result.stdout;
+}
+
 function makeGit(dir: string, runner: GitRunner, leading: readonly string[] = []): Git {
-  return (args, cwd = dir) => {
-    const result = runner([...leading, ...args], { cwd });
-    if (result.timedOut) throw new ScopeUnreadable('git-timeout');
-    if (result.exitCode === 127) throw new ScopeUnreadable('git-unavailable');
-    if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
-    return result.stdout;
-  };
+  return (args, cwd = dir) => stdoutOrThrow(runner([...leading, ...args], { cwd }), args);
+}
+
+/** The top level of the work tree that owns `dir`, asked through the seam's probe (ADR-4908 §6) and judged like every other git answer here. */
+function topLevelOf(dir: string, runner: GitRunner, leading: readonly string[] = []): string {
+  return stdoutOrThrow(probeGitTopLevel(dir, runner, { leading }), ['rev-parse']);
 }
 
 /**
@@ -492,7 +497,7 @@ function commitGits(ctx: ProjectContext, runner: GitRunner): Git[] {
   if (names.length === 0) return [makeGit(projectDir, runner)];
   let rootGit: Git | null = null;
   try {
-    const rootTop = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING)(['rev-parse', '--show-toplevel']);
+    const rootTop = topLevelOf(projectDir, runner, SUB_REPO_GIT_HARDENING);
     if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING);
   } catch (error) {
     if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
@@ -693,9 +698,8 @@ function emptyScope(unit: ScopeUnit): EvaluationScope {
  * `unresolvable`, never silently skipped, because a skipped repo narrows the scope.
  */
 function readSubRepoNames(ctx: ProjectContext): string[] {
-  const projectDir = ctx.projectRoot;
-  const nested = readScopedConfigValue(projectDir, ['planning', 'sub_repos']);
-  const raw = nested.present ? nested.value : readScopedConfigValue(projectDir, ['sub_repos']).value;
+  const nested = readScopedConfigValue(ctx, ['planning', 'sub_repos']);
+  const raw = nested.present ? nested.value : readScopedConfigValue(ctx, ['sub_repos']).value;
   if (!Array.isArray(raw)) return [];
   // Each repo costs several bounded git spawns; refuse rather than amplify.
   if (raw.length > MAX_SUB_REPOS) throw new ScopeUnreadable('sub-repo-too-many');
@@ -747,7 +751,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
   const seen = new Set<string>();
   const rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
   try {
-    const top = rootGit(['rev-parse', '--show-toplevel']);
+    const top = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
     if (realDir(top) === realDir(projectDir)) {
       seen.add(realDir(projectDir));
       rootGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
@@ -767,7 +771,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     const git = makeGit(dir, runner, SUB_REPO_GIT_HARDENING);
     let top: string;
     try {
-      top = git(['rev-parse', '--show-toplevel']);
+      top = topLevelOf(dir, runner, SUB_REPO_GIT_HARDENING);
     } catch (error) {
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
@@ -1015,7 +1019,7 @@ export function resolveEvaluationScope(ctx: ProjectContext, unit: ScopeUnit, opt
     const subRepoNames = readSubRepoNames(ctx);
     if (subRepoNames.length > 0) return resolveAcrossSources(ctx, unit, options, openSources(ctx, subRepoNames, runner, ref), ref);
     git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-    const repoRoot = git(['rev-parse', '--show-toplevel']);
+    const repoRoot = topLevelOf(ctx.projectRoot, runner);
 
     if (unit.kind === 'phase') resolvePhase(ctx, unit, scope, git, ref, options, repoRoot);
     else resolveBySubject(ctx, unit, scope, git, ref, options, repoRoot);

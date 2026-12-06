@@ -24,6 +24,7 @@ const fc = require('fast-check');
 const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 
 const est = require('../gsd-core/bin/lib/phase-estimation.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── deriveConfidence — exogenous, sample-count driven ──────────────────────
 
@@ -682,7 +683,7 @@ describe('query estimate-calibration', () => {
     };
     let samples;
     try {
-      samples = cli.readCalibrationSamples(tmpDir);
+      samples = cli.readCalibrationSamples(resolveProjectContext(tmpDir));
     } finally {
       fs.readFileSync = originalReadFileSync;
     }
