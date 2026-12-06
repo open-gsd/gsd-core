@@ -9,7 +9,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { cleanup } = require('./helpers.cjs');
 const sandbox = require('./helpers/lane-sandbox.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
@@ -239,13 +238,13 @@ describe('#5019 lane-evidence verbs', () => {
     assert.deepStrictEqual([fs.existsSync(d), fs.existsSync(sb.state)], [false, false]);
   });
 
-  test('persist, read and clear leave a git project tree and .git/info/exclude untouched', { skip: process.platform === 'win32' }, (t) => {
+  test('persist, read and clear leave a git project tree and .git/info/exclude untouched', (t) => {
     const sb = sandbox(t);
-    const project = path.join(sb.dir, 'project'); fs.mkdirSync(project);
-    const git = (...args) => gitOrThrow(args, { cwd: project });
-    git('init', '-q');
+    const project = path.join(sb.dir, 'project');
+    fs.mkdirSync(path.join(project, '.git', 'info'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.git', 'info', 'exclude'), '# exclude\n');
     const review = path.join(project, '01-REVIEW.md');
-    const snap = () => [git('status', '--porcelain', '--ignored'), fs.readFileSync(path.join(project, '.git', 'info', 'exclude'), 'utf8')];
+    const snap = () => [fs.readdirSync(project), fs.readFileSync(path.join(project, '.git', 'info', 'exclude'), 'utf8')];
     const before = snap();
     sb.lane('abc123');
     persistLaneEvidence(review, 'abc123', 'auto', BLOCK, sb.tmp);
