@@ -308,10 +308,7 @@ the reviewer lanes that need an anchor sha.
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look" (`status: unresolvable`): its JSON
 # carries the reason and is kept. Any other non-zero status means the command did not run: no JSON.
 SCOPE_RC=0
-# An explicit --files list keeps the phase-start base (#6474): a prior review's commit as base can make
-# base..HEAD hold none of the listed files, and the lanes would review an empty diff and report clean.
-SCOPE_SINCE="$LAST_REVIEW_COMMIT"; [ -z "$FILES_OVERRIDE" ] || SCOPE_SINCE=""
-SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${SCOPE_SINCE:+--since} ${SCOPE_SINCE:+"$SCOPE_SINCE"} --raw 2>/dev/null) || SCOPE_RC=$?
+SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"} --raw 2>/dev/null) || SCOPE_RC=$?
 if [ "$SCOPE_RC" -ne 0 ] && [ "$SCOPE_RC" -ne 69 ]; then SCOPE_JSON=""; fi
 # One field of the resolver's JSON; arrays print one element per line, an absent field prints nothing.
 scope_field() {
@@ -321,6 +318,11 @@ SCOPE_STATUS=$(scope_field status); [ -n "$SCOPE_STATUS" ] || SCOPE_STATUS="unre
 SCOPE_REASON=$(scope_field reason)
 SCOPE_SOURCE=$(scope_field source)
 DIFF_BASE=$(scope_field rangeBase)
+# An explicit --files list keeps the phase-start base (#6474): a prior review's commit as base can make
+# base..HEAD hold none of the listed files, and the lanes would review an empty diff and report clean.
+if [ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ]; then
+  DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" --raw 2>/dev/null) && scope_field rangeBase) || DIFF_BASE=""
+fi
 SCOPE_FILES=$(scope_field files)
 
 if [ "$SCOPE_STATUS" != "resolved" ]; then
