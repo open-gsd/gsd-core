@@ -94,7 +94,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -134,7 +134,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -144,7 +144,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -264,7 +264,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -304,7 +304,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -314,7 +314,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -366,7 +366,7 @@
      ],
      "BeforeTool": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -447,7 +447,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -487,7 +487,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -596,7 +596,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -636,7 +636,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -646,7 +646,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -747,7 +747,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -787,7 +787,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -797,7 +797,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -897,7 +897,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -937,7 +937,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -947,7 +947,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1046,7 +1046,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -1086,7 +1086,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1096,7 +1096,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1195,7 +1195,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -1235,7 +1235,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1245,7 +1245,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1344,7 +1344,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -1384,7 +1384,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1394,7 +1394,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1493,7 +1493,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -1533,7 +1533,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1543,7 +1543,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1682,7 +1682,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1692,7 +1692,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1801,7 +1801,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -1831,7 +1831,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1841,7 +1841,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1950,7 +1950,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -1980,7 +1980,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -1990,7 +1990,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2099,7 +2099,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -2129,7 +2129,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2139,7 +2139,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2248,7 +2248,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -2288,7 +2288,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2397,7 +2397,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -2437,7 +2437,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2447,7 +2447,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2556,7 +2556,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -2596,7 +2596,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2606,7 +2606,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2715,7 +2715,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -2755,7 +2755,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2854,7 +2854,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -2894,7 +2894,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -2904,7 +2904,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3005,7 +3005,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3045,7 +3045,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3055,7 +3055,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3154,7 +3154,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3194,7 +3194,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3204,7 +3204,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3313,7 +3313,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3353,7 +3353,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3363,7 +3363,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3483,7 +3483,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3523,7 +3523,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3533,7 +3533,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3594,7 +3594,7 @@
      ],
      "BeforeTool": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3634,7 +3634,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3644,7 +3644,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3753,7 +3753,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3793,7 +3793,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3803,7 +3803,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3912,7 +3912,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -3952,7 +3952,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -3962,7 +3962,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4033,7 +4033,7 @@
      ],
      "BeforeTool": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -4043,7 +4043,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4103,7 +4103,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4142,7 +4142,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -4150,7 +4150,7 @@
     "hooks": {
      "BeforeTool": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4179,7 +4179,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -4219,7 +4219,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4298,7 +4298,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -4306,7 +4306,7 @@
     "hooks": {
      "BeforeTool": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4335,7 +4335,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -4375,7 +4375,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4454,7 +4454,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -4551,7 +4551,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -4591,7 +4591,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4601,7 +4601,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4710,7 +4710,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -4750,7 +4750,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4760,7 +4760,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4780,7 +4780,7 @@
     "hooks": {
      "BeforeTool": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4809,7 +4809,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -4849,7 +4849,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4928,7 +4928,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -4936,7 +4936,7 @@
     "hooks": {
      "BeforeTool": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -4965,7 +4965,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5005,7 +5005,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5084,7 +5084,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -5181,7 +5181,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5221,7 +5221,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5231,7 +5231,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5312,7 +5312,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5352,7 +5352,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5384,7 +5384,7 @@
      ],
      "BeforeTool": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5479,7 +5479,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5519,7 +5519,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5529,7 +5529,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5606,7 +5606,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5646,7 +5646,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5656,7 +5656,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5839,7 +5839,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -5879,7 +5879,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -5889,7 +5889,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6009,7 +6009,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6049,7 +6049,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6059,7 +6059,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6111,7 +6111,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6192,7 +6192,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6232,7 +6232,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6341,7 +6341,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6381,7 +6381,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6391,7 +6391,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6500,7 +6500,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6540,7 +6540,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6550,7 +6550,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6670,7 +6670,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6710,7 +6710,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6720,7 +6720,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6781,7 +6781,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6821,7 +6821,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6831,7 +6831,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6940,7 +6940,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -6980,7 +6980,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -6990,7 +6990,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7099,7 +7099,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -7139,7 +7139,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7149,7 +7149,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7220,7 +7220,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -7230,7 +7230,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7290,7 +7290,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7329,7 +7329,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -7337,7 +7337,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7366,7 +7366,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -7406,7 +7406,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7485,7 +7485,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -7493,7 +7493,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7522,7 +7522,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -7562,7 +7562,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7641,7 +7641,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -7738,7 +7738,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -7778,7 +7778,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7788,7 +7788,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7897,7 +7897,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -7937,7 +7937,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7947,7 +7947,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7967,7 +7967,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -7996,7 +7996,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8036,7 +8036,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8115,7 +8115,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -8123,7 +8123,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8152,7 +8152,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8192,7 +8192,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8271,7 +8271,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -8368,7 +8368,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8408,7 +8408,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8418,7 +8418,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8499,7 +8499,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8539,7 +8539,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8571,7 +8571,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8666,7 +8666,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8706,7 +8706,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8716,7 +8716,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8793,7 +8793,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -8833,7 +8833,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -8843,7 +8843,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9026,7 +9026,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -9066,7 +9066,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9076,7 +9076,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9254,7 +9254,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -9294,7 +9294,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9304,7 +9304,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9410,7 +9410,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9495,7 +9495,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -9535,7 +9535,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9698,7 +9698,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -9738,7 +9738,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9748,7 +9748,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9892,7 +9892,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -9932,7 +9932,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -9942,7 +9942,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10096,7 +10096,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -10136,7 +10136,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10146,7 +10146,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10299,7 +10299,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -10339,7 +10339,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10349,7 +10349,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10473,7 +10473,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -10513,7 +10513,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10523,7 +10523,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10676,7 +10676,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -10716,7 +10716,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10726,7 +10726,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10879,7 +10879,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -10919,7 +10919,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -10929,7 +10929,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11122,7 +11122,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11132,7 +11132,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11295,7 +11295,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -11325,7 +11325,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11335,7 +11335,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11498,7 +11498,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -11528,7 +11528,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11538,7 +11538,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11701,7 +11701,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -11731,7 +11731,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11741,7 +11741,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -11904,7 +11904,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -11944,7 +11944,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12107,7 +12107,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -12147,7 +12147,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12157,7 +12157,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12309,7 +12309,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -12349,7 +12349,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12359,7 +12359,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12513,7 +12513,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -12553,7 +12553,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12706,7 +12706,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -12746,7 +12746,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12756,7 +12756,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12911,7 +12911,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -12951,7 +12951,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -12961,7 +12961,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13114,7 +13114,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -13154,7 +13154,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13164,7 +13164,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13327,7 +13327,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -13367,7 +13367,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13377,7 +13377,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13555,7 +13555,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -13595,7 +13595,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13605,7 +13605,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13720,7 +13720,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -13760,7 +13760,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13770,7 +13770,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13883,7 +13883,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -13923,7 +13923,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -13933,7 +13933,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14096,7 +14096,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -14136,7 +14136,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14146,7 +14146,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14260,7 +14260,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -14270,7 +14270,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14330,7 +14330,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14423,7 +14423,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -14431,7 +14431,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14460,7 +14460,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -14500,7 +14500,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14633,7 +14633,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -14641,7 +14641,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14670,7 +14670,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -14710,7 +14710,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14843,7 +14843,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -14940,7 +14940,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -14980,7 +14980,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -14990,7 +14990,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15153,7 +15153,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -15193,7 +15193,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15203,7 +15203,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15277,7 +15277,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15306,7 +15306,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -15346,7 +15346,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15479,7 +15479,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Reconciled managed .sh hook commands to current format (#3329)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -15487,7 +15487,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15516,7 +15516,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -15556,7 +15556,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15689,7 +15689,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Claude Code)\n  ✓ Configured Stop context monitor hook (Claude Code)\n  ✓ Configured PreCompact context monitor hook (Claude Code)\n  ✓ Configured Stop autopause hook (inert unless autopause.enabled) (Claude Code)\n  ✓ Configured FileChanged config-reload hook (Claude Code)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -15786,7 +15786,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -15826,7 +15826,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15836,7 +15836,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -15999,7 +15999,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -16039,7 +16039,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16049,7 +16049,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16135,7 +16135,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -16234,7 +16234,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -16274,7 +16274,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16284,7 +16284,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16433,7 +16433,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -16473,7 +16473,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16483,7 +16483,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16700,7 +16700,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -16740,7 +16740,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16750,7 +16750,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16918,7 +16918,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -16958,7 +16958,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -16968,7 +16968,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17064,7 +17064,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17149,7 +17149,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -17189,7 +17189,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17342,7 +17342,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -17382,7 +17382,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17392,7 +17392,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17545,7 +17545,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -17585,7 +17585,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17595,7 +17595,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17763,7 +17763,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -17803,7 +17803,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17813,7 +17813,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17918,7 +17918,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -17958,7 +17958,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -17968,7 +17968,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18081,7 +18081,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -18121,7 +18121,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18131,7 +18131,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18284,7 +18284,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -18324,7 +18324,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18334,7 +18334,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18449,7 +18449,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -18459,7 +18459,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18519,7 +18519,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18602,7 +18602,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -18610,7 +18610,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18639,7 +18639,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -18679,7 +18679,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18802,7 +18802,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -18810,7 +18810,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -18839,7 +18839,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -18879,7 +18879,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19002,7 +19002,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -19099,7 +19099,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -19139,7 +19139,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19149,7 +19149,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19302,7 +19302,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -19342,7 +19342,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19352,7 +19352,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19416,7 +19416,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19445,7 +19445,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -19485,7 +19485,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19608,7 +19608,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -19616,7 +19616,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19645,7 +19645,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -19685,7 +19685,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19808,7 +19808,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (CodeBuddy)\n  ✓ Configured Stop context monitor hook (CodeBuddy)\n  ✓ Configured PreCompact context monitor hook (CodeBuddy)\n  ✓ Configured SubagentStart context monitor hook (CodeBuddy)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -19905,7 +19905,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -19945,7 +19945,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -19955,7 +19955,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20080,7 +20080,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -20120,7 +20120,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20196,7 +20196,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -20295,7 +20295,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -20335,7 +20335,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20345,7 +20345,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20475,7 +20475,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -20515,7 +20515,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20525,7 +20525,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20741,7 +20741,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -20781,7 +20781,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20791,7 +20791,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20911,7 +20911,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -20951,7 +20951,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -20961,7 +20961,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21013,7 +21013,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21094,7 +21094,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -21134,7 +21134,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21243,7 +21243,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -21283,7 +21283,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21293,7 +21293,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21402,7 +21402,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -21442,7 +21442,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21452,7 +21452,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21572,7 +21572,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -21612,7 +21612,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21622,7 +21622,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21683,7 +21683,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -21723,7 +21723,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21733,7 +21733,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21842,7 +21842,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -21882,7 +21882,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -21892,7 +21892,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22001,7 +22001,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22041,7 +22041,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22051,7 +22051,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22122,7 +22122,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22132,7 +22132,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22192,7 +22192,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22231,7 +22231,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -22239,7 +22239,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22268,7 +22268,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22308,7 +22308,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22387,7 +22387,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -22395,7 +22395,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22424,7 +22424,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22464,7 +22464,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22543,7 +22543,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -22640,7 +22640,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22680,7 +22680,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22690,7 +22690,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22799,7 +22799,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22839,7 +22839,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22849,7 +22849,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22869,7 +22869,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -22898,7 +22898,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -22938,7 +22938,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23017,7 +23017,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -23025,7 +23025,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23054,7 +23054,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23094,7 +23094,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23173,7 +23173,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -23270,7 +23270,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23310,7 +23310,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23320,7 +23320,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23401,7 +23401,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23441,7 +23441,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23473,7 +23473,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23568,7 +23568,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23608,7 +23608,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23618,7 +23618,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23695,7 +23695,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23735,7 +23735,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23745,7 +23745,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23928,7 +23928,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -23968,7 +23968,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -23978,7 +23978,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24146,7 +24146,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -24186,7 +24186,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24196,7 +24196,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24292,7 +24292,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24377,7 +24377,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -24417,7 +24417,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24570,7 +24570,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -24610,7 +24610,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24620,7 +24620,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24773,7 +24773,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -24813,7 +24813,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24823,7 +24823,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -24991,7 +24991,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -25031,7 +25031,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25041,7 +25041,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25146,7 +25146,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -25186,7 +25186,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25196,7 +25196,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25309,7 +25309,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -25349,7 +25349,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25359,7 +25359,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25512,7 +25512,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -25552,7 +25552,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25562,7 +25562,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25677,7 +25677,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -25687,7 +25687,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25747,7 +25747,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25830,7 +25830,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured PATH persistence hook\n  ✓ Updated context monitor hook (added matcher + timeout)\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Updated workflow guard hook matcher\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured graphify auto-update hook (opt-in via graphify.auto_update)\n  ✓ Configured session state orientation hook (opt-in via config)\n  ✓ Configured phase boundary detection hook (opt-in via config)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/win32-reconcile-legacy-sh": {
@@ -25838,7 +25838,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -25867,7 +25867,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -25907,7 +25907,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26030,7 +26030,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/linux-reconcile-legacy-sh": {
@@ -26038,7 +26038,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26067,7 +26067,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -26107,7 +26107,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26230,7 +26230,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "local/portable-all-present": {
@@ -26327,7 +26327,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -26367,7 +26367,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26377,7 +26377,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26530,7 +26530,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -26570,7 +26570,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26580,7 +26580,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26644,7 +26644,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26673,7 +26673,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -26713,7 +26713,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26836,7 +26836,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "global/linux-reconcile-legacy-sh": {
@@ -26844,7 +26844,7 @@
     "hooks": {
      "PreToolUse": [
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -26873,7 +26873,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -26913,7 +26913,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27036,7 +27036,7 @@
      ]
     }
    },
-   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
+   "stdout": "  ✓ Configured update check hook\n  ✓ Configured PATH persistence hook\n  ✓ Configured context window monitor hook\n  ✓ Configured prompt injection guard hook\n  ✓ Configured read-before-edit guard hook\n  ✓ Configured read injection scanner hook\n  ✓ Configured workflow guard hook (opt-in via hooks.workflow_guard)\n  ✓ Configured worktree path guard hook\n  ✓ Configured agent isolation dispatch guard hook\n  ✓ Configured write guard hook (catastrophic-shrink protection)\n  ✓ Configured secret read guard hook (.env / .secrets read protection)\n  ✓ Updated commit validation hook matcher (#6982)\n  ✓ Configured SubagentStop context monitor hook (Qwen Code)\n  ✓ Configured Stop context monitor hook (Qwen Code)\n  ✓ Configured PreCompact context monitor hook (Qwen Code)\n  ✓ Configured SubagentStart context monitor hook (Qwen Code)",
    "stderr": ""
   },
   "global/portable-all-present": {
@@ -27133,7 +27133,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -27173,7 +27173,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27183,7 +27183,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27308,7 +27308,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -27348,7 +27348,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27424,7 +27424,7 @@
      ],
      "PreToolUse": [
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -27523,7 +27523,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -27563,7 +27563,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27573,7 +27573,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27703,7 +27703,7 @@
        ]
       },
       {
-       "matcher": "Bash|Edit|Write|MultiEdit",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit",
        "hooks": [
         {
          "type": "command",
@@ -27743,7 +27743,7 @@
        ]
       },
       {
-       "matcher": "Read|Grep|Bash",
+       "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
@@ -27753,7 +27753,7 @@
        ]
       },
       {
-       "matcher": "Bash",
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
        "hooks": [
         {
          "type": "command",
