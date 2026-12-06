@@ -7514,3 +7514,57 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
   });
 });
+
+describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protected file is a read', () => {
+  // bash sources $BASH_ENV before a non-interactive script; sh -i and bash in POSIX mode source $ENV. Either way the
+  // shell reads the file, so the assignment names it. The guard dropped every prefix assignment before judging.
+  const blocked = [
+    ['a BASH_ENV prefix', "BASH_ENV=./.env bash -c ':'"],
+    ['a BASH_ENV prefix with a bare name', "BASH_ENV=.env bash -c 'true'"],
+    ['an env assignment', 'env BASH_ENV=./.env bash script.sh'],
+    ['an ENV prefix on an interactive sh', "ENV=./.env sh -i -c ':'"],
+    ['a sudo assignment', 'sudo BASH_ENV=./.env bash -c :'],
+    ['a double-quoted value', 'BASH_ENV="./.env" bash -c :'],
+    ['a single-quoted value', "BASH_ENV='./.env' bash -c :"],
+    ['an absolute path', 'BASH_ENV=/work/proj/.env bash -c :'],
+    ['a home path', 'BASH_ENV=~/.env bash -c :'],
+    ['env -i', 'env -i BASH_ENV=.env bash -c :'],
+    ['an env split string', "env -S 'BASH_ENV=.env bash -c :'"],
+    ['a second prefix', 'A=1 BASH_ENV=.env bash -c :'],
+    ['a default value', 'BASH_ENV=${X:-.env} bash -c :'],
+    ['a suffixed secret name', 'BASH_ENV=.env.local bash -c :'],
+    ['a nested shell body', "bash -c 'BASH_ENV=.env bash -c :'"],
+    ['a find -exec command', 'find . -exec env BASH_ENV=.env bash -c : \\;'],
+    ['an xargs command', 'echo x | xargs env BASH_ENV=.env bash -c :'],
+    ['an export (unchanged)', 'export BASH_ENV=./.env; bash -c :'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+    });
+  }
+
+  const allowed = [
+    ['a template name', 'BASH_ENV=.env.example bash -c :'],
+    ['an ordinary file', 'BASH_ENV=./notes.sh bash -c :'],
+    ['another variable naming the file', 'FOO=.env bash -c :'],
+    ['a lowercase name, which the shell does not read', 'bash_env=.env bash -c :'],
+    ['the text as an echo operand', 'echo BASH_ENV=.env'],
+    ['a shell with no assignment', 'bash -c :'],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: BASH_ENV or ENV naming any protected file is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, fc.constantFrom('BASH_ENV', 'ENV'), (name, variable) => {
+        assertBlocked(runHook(bash(`${variable}=${name} bash -c :`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
