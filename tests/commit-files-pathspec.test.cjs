@@ -3419,3 +3419,61 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: probe', ['.pl
     assert.equal(result.timed_out, undefined);
   });
 });
+
+// #6256: `git add <file>` took a --files value that starts with `-` as an option, so an
+// existing file named `-n` ran `git add -n` (stages nothing, exit 0, path still recorded)
+// and one named `-A` ran `git add -A` (stages the whole tree).
+describe('commit --files: a path that starts with a dash is staged as a path (#6256)', () => {
+  const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempGitProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function commitDashPath(name) {
+    const script = `
+const path = require('path');
+const LIB = ${JSON.stringify(LIB_DIR)};
+const { cmdCommit } = require(path.join(LIB, 'commands.cjs'));
+const { resolveProjectContext } = require(path.join(LIB, 'project-context.cjs'));
+cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: dash path', [${JSON.stringify(name)}], false, false, false);
+`;
+    const run = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    assert.equal(run.outcome, OUTCOME.EXITED, `probe did not exit: ${run.summary}`);
+    return JSON.parse(run.stdout);
+  }
+
+  const committedNames = () => gitOrThrow(['show', '--name-only', '--format=', 'HEAD'], {
+    cwd: tmpDir,
+    timeoutMs: GIT_TIMEOUT_MS,
+  }).trim().split('\n').filter(Boolean);
+
+  test('a file named -rf is committed as a path', () => {
+    fs.writeFileSync(path.join(tmpDir, '-rf'), 'data\n');
+    const result = commitDashPath('-rf');
+    assert.equal(result.committed, true, JSON.stringify(result));
+    assert.deepEqual(committedNames(), ['-rf']);
+  });
+
+  test('a file named -n is committed, not dry-run staged', () => {
+    fs.writeFileSync(path.join(tmpDir, '-n'), 'data\n');
+    const result = commitDashPath('-n');
+    assert.equal(result.committed, true, JSON.stringify(result));
+    assert.deepEqual(committedNames(), ['-n']);
+  });
+
+  test('a file named -A does not stage the rest of the tree', () => {
+    fs.writeFileSync(path.join(tmpDir, '-A'), 'data\n');
+    fs.writeFileSync(path.join(tmpDir, 'bystander.txt'), 'not declared\n');
+    const result = commitDashPath('-A');
+    assert.equal(result.committed, true, JSON.stringify(result));
+    assert.deepEqual(committedNames(), ['-A']);
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    assert.match(status, /^\?\? bystander\.txt$/m, 'the undeclared file must stay untracked');
+  });
+});
