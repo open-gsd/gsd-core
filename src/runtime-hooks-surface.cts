@@ -2522,6 +2522,25 @@ function planWindsurfHooksJson(
 }
 
 /**
+ * #6524: `atomicWriteFileSync` stages its temp file beside the file it writes, so that file's directory
+ * must accept a new entry. Checked here, where both the install and the uninstall preflight already
+ * resolve the destination, so a read-only directory (a Nix home-manager link into /nix/store) is refused
+ * before the first change instead of failing with EACCES after the removals. Returns `writePath`.
+ */
+function assertWindsurfHooksJsonDirWritable(writePath: string): string {
+  const dir = path.dirname(writePath);
+  try {
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+  } catch (cause) {
+    throw new Error(
+      `Windsurf hooks.json at "${writePath}" cannot be rewritten: GSD cannot create its temporary file in "${dir}" ` +
+        `(${(cause as NodeJS.ErrnoException).code}). Make that directory writable, then re-run.`,
+    );
+  }
+  return writePath;
+}
+
+/**
  * #5978: the path a Windsurf hooks.json write must target. `atomicWriteFileSync` ends in a
  * rename(2) that REPLACES a symlink at the destination and the empty-file removal below
  * `unlinkSync`s it, so a dotfiles-managed `hooks.json -> ~/dotfiles/windsurf-hooks.json` was
@@ -2540,7 +2559,7 @@ function resolveWindsurfHooksJsonDestination(hooksJsonPath: string): string {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return hooksJsonPath;
     throw err;
   }
-  if (!stat.isSymbolicLink()) return hooksJsonPath;
+  if (!stat.isSymbolicLink()) return assertWindsurfHooksJsonDirWritable(hooksJsonPath);
   if (!_installEngineSymlinkGuard().isSymlinkedDestOptIn()) {
     throw new Error(
       `Windsurf hooks.json at "${hooksJsonPath}" is a symlink, refusing to change it. ` +
@@ -2552,7 +2571,7 @@ function resolveWindsurfHooksJsonDestination(hooksJsonPath: string): string {
       `Windsurf hooks.json at "${hooksJsonPath}" is a dangling symlink, refusing to replace it or write through it.`,
     );
   }
-  return fs.realpathSync(hooksJsonPath);
+  return assertWindsurfHooksJsonDirWritable(fs.realpathSync(hooksJsonPath));
 }
 
 /**
