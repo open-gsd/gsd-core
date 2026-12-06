@@ -304,10 +304,20 @@ function consumeRequest(dir, pid) {
   } catch { /* already gone */ }
 }
 
+/** False when the state directory or its parent is present but not a plain directory (a committed symlink must not redirect a record). */
+function stateDirIsPlain(dir) {
+  for (const candidate of [path.dirname(dir), dir]) {
+    let st = null;
+    try { st = fs.lstatSync(candidate); } catch { /* absent: nothing to follow */ }
+    if (st !== null && !st.isDirectory()) return false;
+  }
+  return true;
+}
+
 /** The pending record a Stop hook left for a host process, or null: absent, oversize, not a regular file or not an object. */
 function readPending(dir, pid) {
   const file = pidRecordPath(dir, 'pending', pid);
-  return file === null ? null : readSmallJson(file);
+  return file === null || !stateDirIsPlain(dir) ? null : readSmallJson(file);
 }
 
 /**
@@ -317,7 +327,7 @@ function readPending(dir, pid) {
  */
 function claimPending(dir, pid) {
   const file = pidRecordPath(dir, 'pending', pid);
-  if (file === null) return false;
+  if (file === null || !stateDirIsPlain(dir)) return false;
   try {
     fs.renameSync(file, path.join(dir, `pending.${pid}.claimed.json`));
     return true;
@@ -326,10 +336,17 @@ function claimPending(dir, pid) {
   }
 }
 
+/** Put a record taken by claimPending back, when the resume it was taken for could not go ahead. Never throws. */
+function restorePending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return;
+  try { fs.renameSync(path.join(dir, `pending.${pid}.claimed.json`), file); } catch { /* nothing to restore */ }
+}
+
 /** Remove a pending record that is stale or answers the session it was written for. Never throws. */
 function removePending(dir, pid) {
   const file = pidRecordPath(dir, 'pending', pid);
-  if (file === null) return;
+  if (file === null || !stateDirIsPlain(dir)) return;
   try { fs.unlinkSync(file); } catch { /* already gone */ }
 }
 
@@ -450,6 +467,7 @@ module.exports = {
   readPending,
   readRequest,
   removePending,
+  restorePending,
   readSmallJson,
   resolveSessionId,
   sanitizeSessionId,

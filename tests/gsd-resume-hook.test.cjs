@@ -15,6 +15,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -377,6 +378,25 @@ describe('claim (ADR-4962 Decision 3)', () => {
     assert.equal(fs.existsSync(planning(w, w.names.json)), true);
   });
 
+  test('unreadableMarkerAgesByMtime: an empty marker older than a day is a crash leftover', () => {
+    for (const [ageSeconds, swept] of [[86399, false], [86401, true]]) {
+      const w = world();
+      write(marker(w), '');
+      const when = new Date(NOW - ageSeconds * 1000);
+      fs.utimesSync(marker(w), when, when);
+      w.run();
+      assert.equal(fs.existsSync(planning(w, w.names.json)), !swept, `${ageSeconds}s`);
+    }
+  });
+
+  test('lostMarkerRestoresPending: the record is put back so the next clear can retry', () => {
+    const w = world();
+    write(marker(w), String(Math.floor(NOW / 1000)));
+    w.run();
+    assert.equal(fs.existsSync(path.join(w.dir, 'pending.4242.json')), true);
+    assert.equal(fs.existsSync(path.join(w.dir, 'pending.4242.claimed.json')), false);
+  });
+
   test('markerRemovedAfterClaim', () => {
     const w = world();
     w.run();
@@ -476,12 +496,12 @@ describe('commands (ADR-7025 Decision 4)', () => {
     assert.equal(claim.env.GSD_RESUME_CWD, w.cwd);
   });
 
-  test('commandOrder: claim_command, then session-resume, then context_command', () => {
+  test('commandOrder: claim_command and context_command run before anything is consumed, so a stall loses nothing', () => {
     const w = world({ defaults });
     w.run();
     const order = w.events.filter((e) => e.kind === 'command' || (e.kind === 'tool' && e.args[1] === 'session-resume'))
       .map((e) => (e.kind === 'command' ? e.command : 'session-resume'));
-    assert.deepEqual(order, ['claimit', 'session-resume', 'ctxit']);
+    assert.deepEqual(order, ['claimit', 'ctxit', 'session-resume']);
   });
 
   for (const [label, size, cut] of [['limit-1', 4095, false], ['limit', 4096, false], ['limit+1', 4097, true]]) {
@@ -552,6 +572,18 @@ describe('shared helpers', () => {
     for (const command of ['a b', 'a|b', 'a;b', '$(x)', 'a > b', "a'b", '~/x', 'a=b']) assert.equal(shared.isPlainProgram(command), false, command);
   });
 
+  test('pendingHelpersRefuseASymlinkedStateDirectory', () => {
+    const base = tmp();
+    const real = path.join(base, 'real');
+    write(path.join(real, 'pending.7.json'), { host_pid: 7 });
+    const link = path.join(base, 'autopause');
+    fs.symlinkSync(real, link, 'dir');
+    assert.equal(shared.readPending(link, 7), null);
+    assert.equal(shared.claimPending(link, 7), false);
+    shared.removePending(link, 7);
+    assert.deepEqual(snapshot(real), ['pending.7.json']);
+  });
+
   test('readPendingAndClaimPending: the helpers the hook uses', () => {
     const dir = path.join(tmp(), 'autopause');
     write(path.join(dir, 'pending.7.json'), { host_pid: 7 });
@@ -591,7 +623,7 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
   });
 
   function runScript(stdin, env) {
-    return spawnSync(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_HOME: tmp(), ...env } });
+    return spawnSync(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp(), override: { GSD_HOME: tmp(), ...env } }) });
   }
 
   for (const [label, stdin] of [['empty stdin', ''], ['garbage', 'not json'], ['an array', '[]'], ['null', 'null'], ['a number', '5']]) {
@@ -692,7 +724,7 @@ const e2e = process.platform === 'win32' ? { skip: 'hostProcess returns null on 
 
 describe('end to end: pause, clear, resume on a scratch git project', e2e, () => {
   const git = (cwd, ...args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } });
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }) });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout;
   };
@@ -731,12 +763,12 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
       for (const s of JSON.parse(process.argv[2])) {
         const later = new Date(Date.now() + 5000);
         for (const f of s.touch || []) fs.utimesSync(f, later, later);
-        const r = spawnSync(process.execPath, [s.script], { input: JSON.stringify(s.payload), encoding: 'utf8', cwd: s.cwd, env: { ...process.env, ...s.env } });
+        const r = spawnSync(process.execPath, [s.script], { input: JSON.stringify(s.payload), encoding: 'utf8', cwd: s.cwd, env: s.env });
         out.push({ status: r.status, stdout: r.stdout, stderr: r.stderr });
       }
       process.stdout.write(JSON.stringify({ pid: process.pid, out }));
     `);
-    const r = spawnSync(path.join(bin, 'claude'), [launcher, JSON.stringify(steps)], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
+    const r = spawnSync(path.join(bin, 'claude'), [launcher, JSON.stringify(steps)], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: steps[0].env });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   }
@@ -745,7 +777,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
   function cycle(cwd, home, role, oldSid, newSid, clearLog) {
     const names = shared.handoffPairNames(role);
     write(path.join(cwd, '.planning', 'sessions', `${oldSid}.json`), { session_id: oldSid, role_id: role });
-    const env = { GSD_HOME: home, HOME: home, CLAUDE_CONFIG_DIR: path.join(home, '.claude') };
+    const env = isolatedEnv({ home, claudeConfigDir: path.join(home, '.claude'), override: { GSD_HOME: home } });
     return underClaude([
       {
         script: PAUSE_HOOK, cwd, env,

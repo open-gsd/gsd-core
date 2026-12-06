@@ -130,7 +130,14 @@ function takeMarker(marker, nowMs) {
   // An empty or non-numeric marker is a live one being written; a numeric one older than a day is a crash leftover.
   const held = readBounded(marker, 64);
   const stamp = held === null ? '' : held.text.trim();
-  if (!/^\d+$/.test(stamp) || Math.floor(nowMs / 1000) - Number(stamp) <= CLAIM_STALE_SECONDS) return 'lost';
+  let ageSeconds;
+  if (/^\d+$/.test(stamp)) {
+    ageSeconds = Math.floor(nowMs / 1000) - Number(stamp);
+  } else {
+    // An empty or unreadable marker is a live one being written until its own modification time says a day has passed.
+    try { ageSeconds = Math.floor((nowMs - fs.lstatSync(marker).mtimeMs) / 1000); } catch { return 'lost'; }
+  }
+  if (ageSeconds <= CLAIM_STALE_SECONDS) return 'lost';
   try { fs.unlinkSync(marker); } catch { /* another session swept it first */ }
   const second = attempt();
   return second === 'won' ? 'won' : second === 'exists' ? 'lost' : 'failed';
@@ -168,6 +175,7 @@ function resume(ctx) {
 
   const marker = path.join(cwd, '.planning', `.handoff-claim.${role}`);
   const marked = takeMarker(marker, nowMs);
+  if (marked !== 'won') shared.restorePending(dir, host.pid);
   if (marked === 'lost') return { text: [`Autopause: the handoff for role ${role} is being claimed by another session; nothing was consumed here.`, ...notes].join('\n') };
   if (marked === 'failed') return { text: [`Autopause: the claim marker for role ${role} could not be written; nothing was consumed.`, ...notes].join('\n') };
 
@@ -217,6 +225,19 @@ function resume(ctx) {
     if (!result.ok) notes.push(describeFailure('claim_command', result));
   }
 
+  // Before anything is consumed: a command that stalls past the host's hook timeout must leave the handoff claimed, not lost.
+  let contextText = '';
+  let contextCut = false;
+  if (config.context_command !== null) {
+    const result = runUserCommand(deps, config.context_command, commandEnv, cwd);
+    if (!result.ok) notes.push(describeFailure('context_command', result));
+    else {
+      const bytes = Buffer.from(result.stdout, 'utf8');
+      contextCut = bytes.length > CONTEXT_MAX;
+      contextText = bytes.subarray(0, CONTEXT_MAX).toString('utf8').replace(/�+$/, '');
+    }
+  }
+
   const resumeResult = safely(() => deps.runTool(['state', 'session-resume', '--handoff', claimedName, '--session', sessionId, '--role-id', role, '--action', 'resume'], cwd), null);
   const resumed = resumeResult !== null && resumeResult !== undefined && resumeResult.status === 0;
   let committed = 'skipped';
@@ -237,18 +258,6 @@ function resume(ctx) {
         committed = 'failed';
         notes.push(`The commit of the consumed handoff failed${commit && commit.status !== undefined && commit.status !== null ? ` (exit ${commit.status})` : ' to run'}; the removal is in the working tree.`);
       }
-    }
-  }
-
-  let contextText = '';
-  let contextCut = false;
-  if (config.context_command !== null) {
-    const result = runUserCommand(deps, config.context_command, commandEnv, cwd);
-    if (!result.ok) notes.push(describeFailure('context_command', result));
-    else {
-      const bytes = Buffer.from(result.stdout, 'utf8');
-      contextCut = bytes.length > CONTEXT_MAX;
-      contextText = bytes.subarray(0, CONTEXT_MAX).toString('utf8').replace(/�+$/, '');
     }
   }
 
@@ -294,8 +303,9 @@ function gitState(cwd, rels) {
 }
 
 function runCommand(command, env, cwd) {
-  const r = spawnSync(command, [], { shell: !shared.isPlainProgram(command), stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', env, cwd, windowsHide: true });
-  return { status: r.error || r.status === null ? null : r.status, stdout: typeof r.stdout === 'string' ? r.stdout : '' };
+  const r = spawnSync(command, [], { shell: !shared.isPlainProgram(command), stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', env, cwd, windowsHide: true, maxBuffer: 4 * CONTEXT_MAX });
+  const overflow = r.error && r.error.code === 'ENOBUFS';
+  return { status: overflow ? 0 : r.error || r.status === null ? null : r.status, stdout: typeof r.stdout === 'string' ? r.stdout : '' };
 }
 
 function runTool(args, cwd) {

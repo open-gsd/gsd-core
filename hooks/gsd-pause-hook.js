@@ -130,7 +130,14 @@ function decide(input, deps = productionDeps()) {
     const role = sessionRole(cwd, sessionId);
     const names = role === null ? null : shared.handoffPairNames(role);
     if (names !== null) {
-      if (fs.existsSync(shared.pidRecordPath(dir, 'pending', host.pid))) return allowed;
+      if (fs.existsSync(shared.pidRecordPath(dir, 'pending', host.pid))) {
+        // A record the resume hook never took (no /clear followed, a reused pid) must not mute this process for good:
+        // past `pending_ttl_minutes` it is stale, exactly as the resume hook treats it (ADR-7025 Decision 2).
+        const left = shared.readPending(dir, host.pid);
+        const created = left !== null && typeof left.created_at === 'string' ? Date.parse(left.created_at) : NaN;
+        if (!Number.isFinite(created) || nowMs - created <= config.pending_ttl_minutes * 60000) return allowed;
+        shared.removePending(dir, host.pid);
+      }
       if (pairIsSettled(cwd, names, host.startedAt, deps.settle)) {
         const pendingFile = shared.pidRecordPath(dir, 'pending', host.pid);
         const written = shared.writeExclusive(pendingFile, {
