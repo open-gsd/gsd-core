@@ -20,7 +20,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runNode, runGit, runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { createSkipUnless } = require('./helpers/bash-probe.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const {
@@ -38,9 +38,9 @@ const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const BASH_SKIP = posixBashSkip();
 // zsh runs the same POSIX fence, so win32 skips first. Only the macOS lane provides zsh (the Linux
 // CI image has none), so other hosts skip by platform; on darwin a missing zsh fails the file at
-// load.
+// load under CI or GSD_REQUIRE_BASH_TOOLS and skips announced elsewhere.
 const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
-  ? 'zsh behavior tests run on the macOS lane'
+  ? platformSkip('zsh behavior tests run on the macOS lane')
   : createSkipUnless()('zsh'));
 
 // The cleanup fence's own outcome variables, printed after it runs: tests read these typed values

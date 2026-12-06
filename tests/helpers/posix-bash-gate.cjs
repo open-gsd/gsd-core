@@ -1,6 +1,6 @@
 'use strict';
 
-const { skipUnless } = require('./bash-probe.cjs');
+const { skipUnless, platformSkip } = require('./bash-probe.cjs');
 
 /**
  * A `skip` value for `node:test`: false when a shipped bash fence can run here, else the reason.
@@ -9,7 +9,7 @@ const { skipUnless } = require('./bash-probe.cjs');
  * skips (#5170).
  */
 function posixBashSkip() {
-  if (process.platform === 'win32') return 'the fence is POSIX bash, not win32';
+  if (process.platform === 'win32') return platformSkip('the fence is POSIX bash, not win32');
   return skipUnless('bash');
 }
 
