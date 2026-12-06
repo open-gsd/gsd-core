@@ -32,8 +32,10 @@
  * `;`. Operators inside quotes stay part of their word. Default behavior is
  * unchanged; only statement-level scanners (the force-add guard) opt in.
  */
-export function tokenizeShellLike(cmd: string, opts: { splitOperators?: boolean } = {}): string[] {
-  const splitOperators = opts.splitOperators === true;
+export function tokenizeShellLike(cmd: string, opts?: { splitOperators?: boolean } | null): string[] {
+  const splitOperators = opts?.splitOperators === true;
+  // #6242: a backslash-newline is a line continuation, not a statement break.
+  if (splitOperators) cmd = cmd.replace(/\\\r?\n/g, ' ');
   const tokens: string[] = [];
   let i = 0;
   const len = cmd.length;
@@ -57,6 +59,12 @@ export function tokenizeShellLike(cmd: string, opts: { splitOperators?: boolean 
     let token = '';
     while (i < len && !/\s/.test(cmd[i])) {
       if (splitOperators && isOperatorChar(cmd[i])) break;
+      // #6242: an escaped operator (`\;`) is a literal character of the word.
+      if (splitOperators && cmd[i] === '\\' && i + 1 < len && isOperatorChar(cmd[i + 1])) {
+        token += cmd[i] + cmd[i + 1];
+        i += 2;
+        continue;
+      }
       if (cmd[i] === "'") {
         i++;
         while (i < len && cmd[i] !== "'") token += cmd[i++];

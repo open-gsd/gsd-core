@@ -183,6 +183,20 @@ describe('tokenizeShellLike { splitOperators: true } (#6242)', () => {
     assert.deepStrictEqual(split('git commit -m "x; git add -f y"'), ['git', 'commit', '-m', 'x; git add -f y']);
   });
 
+  test('a backslash-newline continuation is whitespace, not a statement break', () => {
+    assert.deepStrictEqual(split('git add \\\n  -f x'), ['git', 'add', '-f', 'x']);
+    assert.deepStrictEqual(split('git add \\\r\n -f x'), ['git', 'add', '-f', 'x']);
+  });
+
+  test('an escaped operator stays part of its word', () => {
+    assert.deepStrictEqual(split('echo a\\;b'), ['echo', 'a\\;b']);
+  });
+
+  test('redirections split into harmless fragments and a null option is the default', () => {
+    assert.deepStrictEqual(split('git add -f x 2>&1'), ['git', 'add', '-f', 'x', '2>', '&', '1']);
+    assert.deepStrictEqual(tokenizeShellLike('a;b', null), ['a;b']);
+  });
+
   test('operators at the string edges produce no empty tokens', () => {
     assert.deepStrictEqual(split(';a;'), [';', 'a', ';']);
     assert.deepStrictEqual(split(''), []);
@@ -203,9 +217,9 @@ describe('tokenizeShellLike { splitOperators: true } (#6242)', () => {
   test('property: joining words with a glued operator yields word, operator, word', () => {
     const wordArb = fc
       .string({ minLength: 1, maxLength: 8 })
-      .filter((s) => s.length > 0 && !/[\s'";&|]/.test(s));
+      .filter((s) => s.length > 0 && !/[\s'";&|\\]/.test(s));
     fc.assert(
-      fc.property(wordArb, fc.constantFrom(';', '&&', '||', '|'), wordArb, (a, op, b) => {
+      fc.property(wordArb, fc.constantFrom(';', '&&', '||', '|', '&'), wordArb, (a, op, b) => {
         assert.deepStrictEqual(split(`${a}${op}${b}`), [a, op, b]);
       }),
     );

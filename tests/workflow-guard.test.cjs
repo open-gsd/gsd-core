@@ -408,6 +408,8 @@ describe('#3504: global-flag spellings of git add -f reach the shared classifier
     ['glued | between words', 'echo x|git add -f secrets.env'],
     ['background & before the next statement', 'sleep 1 &git add -f secrets.env'],
     ['newline between statements', 'echo hi\ngit add -f secrets.env'],
+    ['backslash-newline continuation keeps the flag on the add', 'git add \\\n  -f secrets.env'],
+    ['force flag before a trailing 2>&1', 'git add -f secrets.env 2>&1'],
     ['glued ; with a quoted operator earlier on the line', 'echo "a;b"; git add --force secrets.env'],
   ]) {
     test(`#6242: force-add after a glued separator is blocked (${label})`, () => {
@@ -421,6 +423,7 @@ describe('#3504: global-flag spellings of git add -f reach the shared classifier
     ['an operator inside double quotes', 'echo "a;b" && git status'],
     ['an operator inside single quotes', "git commit -m 'x; git add -f y'"],
     ['a quoted && in a commit message', 'git commit -m "fix a&&git add -f b"'],
+    ['a redirection after a plain add', 'git add secrets.env 2>&1'],
     ['a plain add with no force flag after a glued ;', 'echo hi; git add secrets.env'],
   ]) {
     test(`#6242: a quoted or force-free operator is not a force-add (${label})`, () => {
