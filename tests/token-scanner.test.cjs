@@ -152,3 +152,76 @@ describe('property: tokenizeShellLike is the inverse of joining whitespace-free 
     );
   });
 });
+
+// #6242: opt-in operator splitting for statement-level scanners (the force-add guard).
+describe('tokenizeShellLike { splitOperators: true } (#6242)', () => {
+  const split = (cmd) => tokenizeShellLike(cmd, { splitOperators: true });
+
+  test('the default call never splits operators (git-cmd parity)', () => {
+    assert.deepStrictEqual(tokenizeShellLike('echo hi; git add -f x'), ['echo', 'hi;', 'git', 'add', '-f', 'x']);
+    assert.deepStrictEqual(tokenizeShellLike('a&&b'), ['a&&b']);
+  });
+
+  test('glued ; && || | & each become their own separator token', () => {
+    assert.deepStrictEqual(split('echo hi;git add -f x'), ['echo', 'hi', ';', 'git', 'add', '-f', 'x']);
+    assert.deepStrictEqual(split('true&&git add'), ['true', '&&', 'git', 'add']);
+    assert.deepStrictEqual(split('a||b'), ['a', '||', 'b']);
+    assert.deepStrictEqual(split('a|b'), ['a', '|', 'b']);
+    assert.deepStrictEqual(split('a &b'), ['a', '&', 'b']);
+  });
+
+  test('a newline is a statement separator', () => {
+    assert.deepStrictEqual(split('echo hi\ngit add -f x'), ['echo', 'hi', ';', 'git', 'add', '-f', 'x']);
+  });
+
+  test('spaced operators still yield one separator token', () => {
+    assert.deepStrictEqual(split('a && b ; c | d'), ['a', '&&', 'b', ';', 'c', '|', 'd']);
+  });
+
+  test('operators inside single or double quotes stay part of the word', () => {
+    assert.deepStrictEqual(split('echo "a;b" \'c&&d\' e|f'), ['echo', 'a;b', 'c&&d', 'e', '|', 'f']);
+    assert.deepStrictEqual(split('git commit -m "x; git add -f y"'), ['git', 'commit', '-m', 'x; git add -f y']);
+  });
+
+  test('a backslash-newline continuation is whitespace, not a statement break', () => {
+    assert.deepStrictEqual(split('git add \\\n  -f x'), ['git', 'add', '-f', 'x']);
+    assert.deepStrictEqual(split('git add \\\r\n -f x'), ['git', 'add', '-f', 'x']);
+  });
+
+  test('an escaped operator stays part of its word', () => {
+    assert.deepStrictEqual(split('echo a\\;b'), ['echo', 'a\\;b']);
+  });
+
+  test('redirections split into harmless fragments and a null option is the default', () => {
+    assert.deepStrictEqual(split('git add -f x 2>&1'), ['git', 'add', '-f', 'x', '2>', '&', '1']);
+    assert.deepStrictEqual(tokenizeShellLike('a;b', null), ['a;b']);
+  });
+
+  test('operators at the string edges produce no empty tokens', () => {
+    assert.deepStrictEqual(split(';a;'), [';', 'a', ';']);
+    assert.deepStrictEqual(split(''), []);
+  });
+
+  test('property: on operator-free input split mode equals the default mode', () => {
+    const wordArb = fc
+      .string({ minLength: 1, maxLength: 12 })
+      .filter((s) => s.length > 0 && !/[\s'";&|]/.test(s));
+    fc.assert(
+      fc.property(fc.array(wordArb, { minLength: 0, maxLength: 10 }), (words) => {
+        const cmd = words.join(' ');
+        assert.deepStrictEqual(split(cmd), tokenizeShellLike(cmd));
+      }),
+    );
+  });
+
+  test('property: joining words with a glued operator yields word, operator, word', () => {
+    const wordArb = fc
+      .string({ minLength: 1, maxLength: 8 })
+      .filter((s) => s.length > 0 && !/[\s'";&|\\]/.test(s));
+    fc.assert(
+      fc.property(wordArb, fc.constantFrom(';', '&&', '||', '|', '&'), wordArb, (a, op, b) => {
+        assert.deepStrictEqual(split(`${a}${op}${b}`), [a, op, b]);
+      }),
+    );
+  });
+});
