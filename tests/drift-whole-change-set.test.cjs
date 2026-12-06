@@ -285,10 +285,10 @@ describe('detectDrift — categories (#5134)', () => {
     );
   });
 
-  test('T10: DRIFT_CATEGORIES lists the six categories in priority order', () => {
+  test('T10: DRIFT_CATEGORIES lists the seven categories in priority order', () => {
     assert.deepStrictEqual(
       [...DRIFT_CATEGORIES],
-      ['new_dir', 'barrel', 'migration', 'route', 'modified', 'deleted'],
+      ['new_dir', 'new_file', 'barrel', 'migration', 'route', 'modified', 'deleted'],
     );
   });
 
