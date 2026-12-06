@@ -21,7 +21,7 @@ A fourth point is not in the verdict but is a property of the design: `clear_com
 
 ### 1. A capability may own behavior that is wired to a host lifecycle event; `hooks/hooks.json` stays the only owner of hook registration
 
-`capabilities/autopause/capability.json` owns the activation key, the eight `autopause.*` config keys, the `/gsd-autopause` command, its docs and its tests. It declares `"hooks": []`, as every other manifest does. The two hooks are registered through `hooks/hooks.json` and `hooks/managed-hooks-registry.cjs` like every other managed hook, so staleness tracking, `{{GSD_VERSION}}` stamping and install/uninstall have one owner.
+`capabilities/autopause/capability.json` owns the activation key, the eight `autopause.*` config keys, the autopause operator command, its docs and its tests. It declares `"hooks": []`, as every other manifest does. The two hooks are registered through `hooks/hooks.json` and `hooks/managed-hooks-registry.cjs` like every other managed hook, so staleness tracking, `{{GSD_VERSION}}` stamping and install/uninstall have one owner.
 
 The hooks are inert unless `autopause.enabled` is true: each reads the key first and exits with no output and no write when it is off. The capability's `runtimeCompat.supported` is `["claude"]`.
 
@@ -96,7 +96,7 @@ Both declare `HOOK_ON_CRASH.ALLOW` (ADR-3889). An internal error exits 0 with no
 | 1 — manifest, config keys, shared lib, parity guard (inert) | [#7026](https://github.com/open-gsd/gsd-core/issues/7026) | 1, 4 (config side), 6 |
 | 2 — Stop hook | [#7027](https://github.com/open-gsd/gsd-core/issues/7027) | 2 (writer, readiness), 4, 5 |
 | 3 — SessionStart(clear) resume hook | [#7028](https://github.com/open-gsd/gsd-core/issues/7028) | 2 (reader, consumption), 3, 5 |
-| 4 — context-monitor signal, `pause-work` arming, `/gsd-autopause`, docs | [#7029](https://github.com/open-gsd/gsd-core/issues/7029) | 1, docs |
+| 4 — context-monitor signal, `pause-work` arming, the autopause operator command, docs | [#7029](https://github.com/open-gsd/gsd-core/issues/7029) | 1, docs |
 
 ## Ratification conditions
 
