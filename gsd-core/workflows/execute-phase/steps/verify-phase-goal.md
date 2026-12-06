@@ -137,10 +137,9 @@ On `REGRESSION GATE ABORTED`, HALT — do not dispatch the verifier.
 runs and no report is written. Go straight to **Read the regenerated verdict** — the owner reads
 `skipped` for an executed phase with no report (an existing report still governs, so a `stale`,
 `unparseable` or status-less `missing` one still stops below: remove it or set `workflow.verifier`
-back to `true`). The gates above have
-already run; the toggle never skips them. On `skipped`, the caller reports
-`Verification skipped (workflow.verifier: false)` and treats the phase as complete (ADR-3180
-Amendment 11).
+back to `true`). The gates above have already run; the toggle never skips them. On `skipped`, the
+caller reports `Verification skipped (workflow.verifier: false)` and treats the phase as complete
+(ADR-3180 Amendment 11).
 
 **Dispatch the verifier.** Verify the phase achieved its GOAL, not just completed tasks.
 

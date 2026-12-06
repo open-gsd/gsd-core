@@ -591,7 +591,11 @@ A phase whose verification reads `skipped` (`workflow.verifier: false`, #6943)
 counts as complete here only once its checklist bullet is marked complete.
 While unmarked, the command neither ticks the checkbox nor stamps the date,
 because it runs before the gates; only `phase complete` marks the phase. Once
-marked, a later run leaves the row complete.
+marked, a later run leaves the row complete. "Marked" is the phase's
+`roadmap_complete` in `roadmap analyze`, the value execute-phase passes to
+`verification all-summarized`. A roadmap without a checklist bullet for the
+phase is never marked: a later run reverts the row `phase complete` stamped,
+and execute-phase reruns the gates and `phase complete`.
 
 ### Checkbox conflicts (`roadmap analyze`)
 
