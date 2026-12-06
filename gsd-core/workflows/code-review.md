@@ -302,13 +302,16 @@ section yielded no commit id, so their work is not in the union). When the union
 no task rows, or only planning paths — the resolver widens to the phase-directory range and says so
 (`status: degraded`, `reason`); an unreadable phase or repository is `unresolvable`, never an empty
 scope that reports success. Its `rangeBase` (the parent of the commit that first added the phase
-directory, or `LAST_REVIEW_COMMIT` when a prior review exists — #3661) is `DIFF_BASE`, kept only for
+directory, or `LAST_REVIEW_COMMIT` when a prior review exists and no `--files` list is given — #3661, #6474) is `DIFF_BASE`, kept only for
 the reviewer lanes that need an anchor sha.
 ```bash
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look" (`status: unresolvable`): its JSON
 # carries the reason and is kept. Any other non-zero status means the command did not run: no JSON.
 SCOPE_RC=0
-SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${LAST_REVIEW_COMMIT:+--since} ${LAST_REVIEW_COMMIT:+"$LAST_REVIEW_COMMIT"} --raw 2>/dev/null) || SCOPE_RC=$?
+# An explicit --files list keeps the phase-start base (#6474): a prior review's commit as base can make
+# base..HEAD hold none of the listed files, and the lanes would review an empty diff and report clean.
+SCOPE_SINCE="$LAST_REVIEW_COMMIT"; [ -z "$FILES_OVERRIDE" ] || SCOPE_SINCE=""
+SCOPE_JSON=$(gsd_run check evaluation-scope --phase "${PADDED_PHASE}" ${SCOPE_SINCE:+--since} ${SCOPE_SINCE:+"$SCOPE_SINCE"} --raw 2>/dev/null) || SCOPE_RC=$?
 if [ "$SCOPE_RC" -ne 0 ] && [ "$SCOPE_RC" -ne 69 ]; then SCOPE_JSON=""; fi
 # One field of the resolver's JSON; arrays print one element per line, an absent field prints nothing.
 scope_field() {
