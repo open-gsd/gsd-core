@@ -711,3 +711,17 @@ export function extractDecisions(content: unknown): DecisionExtraction {
 export function parseDecisions(content: unknown): Decision[] {
   return extractDecisions(content).decisions;
 }
+
+/**
+ * #6700: whether `haystack` cites decision `id`. The id counts as a whole token, optionally followed by
+ * ONE lowercase letter (`D-08a`, a citation of a sub-rule); the lettered form covers the bare id only
+ * when `<id><letter>` is not itself a declared decision, because the id grammar makes `D-08a` a legal
+ * decision of its own. `D-080`, `D-08ab` and every other continuation never match.
+ */
+export function citesDecisionId(haystack: string, id: string, declaredIds: readonly string[] = []): boolean {
+  const re = new RegExp(`\\b${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([a-z]?)\\b`, 'g');
+  for (const m of haystack.matchAll(re)) {
+    if (m[1] === '' || !declaredIds.includes(`${id}${m[1]}`)) return true;
+  }
+  return false;
+}
