@@ -773,3 +773,83 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     }));
   });
 });
+
+// ─── #6700: a lettered citation (D-08a) cites the bare decision (D-08) unless D-08a is declared itself ───
+
+describe('lettered decision citations (#6700)', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const { citesDecisionId } = require('../gsd-core/bin/lib/decisions.cjs');
+  const { decisionMentioned } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
+  const verifyGate = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
+  const PHASE = '.planning/phases/01-x';
+  const CONTEXT = `${PHASE}/01-CONTEXT.md`;
+  const decisionsBlock = (ids) => ['<decisions>', ...ids.map((id) => `- **${id}:** Rule ${id} of the datastore layout is enforced`), '</decisions>', ''].join('\n');
+
+  function project(t, declared, cited) {
+    const dir = createTempProject('gate-6700-');
+    t.after(() => cleanup(dir));
+    w(dir, CONTEXT, decisionsBlock(declared));
+    w(dir, `${PHASE}/01-01-PLAN.md`, ['---', 'phase: 1', '---', `<objective>Honor ${cited.join(' and ')}</objective>`, ''].join('\n'));
+    return resolveProjectContext(dir);
+  }
+  const planGate = (ctx) => gate.evaluateDecisionCoveragePlan({ ctx, args: [PHASE, '--context', CONTEXT] });
+
+  test('citesDecisionId: the suffix is at most one lowercase letter (limit-1, limit, limit+1)', () => {
+    assert.equal(citesDecisionId('see D-08.', 'D-08', ['D-08']), true, 'no suffix');
+    assert.equal(citesDecisionId('see D-08a.', 'D-08', ['D-08']), true, 'one letter');
+    assert.equal(citesDecisionId('see D-08ab.', 'D-08', ['D-08']), false, 'two letters');
+  });
+
+  test('citesDecisionId: digit continuations never cover a shorter id', () => {
+    assert.equal(citesDecisionId('D-080', 'D-08', ['D-08']), false);
+    assert.equal(citesDecisionId('D-18', 'D-8', ['D-8']), false);
+    assert.equal(citesDecisionId('D-8a', 'D-8', ['D-8']), true);
+  });
+
+  test('citesDecisionId: a declared lettered id owns its citation', () => {
+    assert.equal(citesDecisionId('D-08a', 'D-08', ['D-08', 'D-08a']), false);
+    assert.equal(citesDecisionId('D-08a', 'D-08a', ['D-08', 'D-08a']), true);
+    assert.equal(citesDecisionId('D-08b', 'D-08', ['D-08', 'D-08a']), true, 'D-08b is not declared, so it cites its parent');
+  });
+
+  test('plan gate: D-08 declared, only D-08a and D-08b cited -> covered', (t) => {
+    const r = planGate(project(t, ['D-08'], ['D-08a', 'D-08b']));
+    assert.equal(r.payload.passed, true);
+    assert.equal(r.payload.covered, 1);
+  });
+
+  test('plan gate: D-08 and D-08a declared, only D-08a cited -> D-08a covered, D-08 not', (t) => {
+    const r = planGate(project(t, ['D-08', 'D-08a'], ['D-08a']));
+    assert.equal(r.payload.passed, false);
+    assert.equal(r.payload.covered, 1);
+    assert.deepEqual(r.payload.uncovered.map((u) => u.id), ['D-08']);
+  });
+
+  test('verify gate answers like the plan gate for the same citations', (t) => {
+    for (const [declared, cited, honored] of [[['D-08'], ['D-08a', 'D-08b'], 1], [['D-08', 'D-08a'], ['D-08a'], 1]]) {
+      const ctx = project(t, declared, cited);
+      const plan = planGate(ctx).payload.covered;
+      const verify = verifyGate.evaluateDecisionCoverageVerify({ ctx, args: [PHASE, CONTEXT] });
+      assert.equal(verify.payload.honored, plan, `${declared} / ${cited}`);
+      assert.equal(plan, honored);
+    }
+  });
+
+  test('decisionMentioned without a declared set treats every lettered citation as the parent', () => {
+    assert.equal(decisionMentioned('D-08a', { id: 'D-08', text: 'x' }), true);
+    assert.equal(decisionMentioned('D-08a', { id: 'D-08', text: 'x' }, ['D-08', 'D-08a']), false);
+  });
+
+  test('property: a citation covers a declared id only when it is that token or its undeclared lettered parent', () => {
+    const base = fc.constantFrom('D-1', 'D-08', 'D-12', 'D3-04', 'D-A1');
+    const letter = fc.constantFrom('a', 'b', 'z');
+    fc.assert(fc.property(base, fc.option(letter, { nil: '' }), fc.subarray(['D-1', 'D-08', 'D-12', 'D3-04', 'D-A1', 'D-08a', 'D-1b', 'D-12z'], { minLength: 1 }), (id, suffix, declared) => {
+      const cited = `${id}${suffix}`;
+      for (const d of declared) {
+        const covers = citesDecisionId(`cites ${cited} here`, d, declared);
+        const expected = d === cited || (suffix !== '' && d === id && !declared.includes(cited));
+        assert.equal(covers, expected, `cited=${cited} declared=${d} in [${declared}]`);
+      }
+    }));
+  });
+});
