@@ -1021,7 +1021,6 @@ describe('gsd-secret-read-guard: shapes the round-13 adversarial pass found (#54
     `eval -- "export GIT_EDITOR='cat .env #'"; git commit`,
     `eval -- "git -c core.fsmonitor='cat .env' status"`,
     "f() { GIT_EDITOR+=en; }; GIT_EDITOR='cat .'; f; GIT_EDITOR+=v; export GIT_EDITOR; git commit",
-    "printf 'cat\\40.env' | xargs -0 sh -c",
     "printf '%s' 'cat .en' 'v' | xargs -0 sh -c",
     // A subcommand's `-c` option (clone's) is applied after the alias is
     // resolved, so it does not shadow the alias an outer git command defined.
@@ -1032,6 +1031,11 @@ describe('gsd-secret-read-guard: shapes the round-13 adversarial pass found (#54
       assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
     });
   }
+  // #6282 (#6408, merged first) owns xargs's stdin: a printf conversion it does not render is xargs-stdin-unrendered on the printf.
+  test(`blocks ${JSON.stringify("printf 'cat\\40.env' | xargs -0 sh -c")}`, () => {
+    const cmd = "printf 'cat\\40.env' | xargs -0 sh -c";
+    assertBlocked(runHook(bash(cmd)), cmd, { code: 'xargs-stdin-unrendered', tool: 'Bash', path: 'cat\\40.env' });
+  });
   const allowed = [
     "printf 'hello\\n' | xargs -0 sh -c",
     "printf '%s\\n' a b | bash",
@@ -1208,7 +1212,6 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
     "echo 'cat .env' | cat | sh",
     "echo 'cat .env' | tee x | sh",
     "echo 'cat .env' | cat - | tee x | sh",
-    "printf -- '-c\\0core.fsmonitor=cat .e\\x6ev\\0status\\0' | xargs -0 git",
     "printf '%s\\0' -c 'core.fsmonitor=cat .e''nv' status | cat | xargs -0 git",
     "printf 'echo %s\\c;cat .e\\x6ev' hi | bash",
     "printf '%b' 'cat .\\0145nv' | sh",
@@ -1217,8 +1220,14 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
     "printf 'cat .e%cv' n | sh",
     "printf '%%s; cat .e%s' nv | sh",
     "printf 'cat .e%s\\n' x nv | sh",
-    "printf '%b\\0' -c 'core.fsmonitor=cat .\\x65nv' status | xargs -0 git",
     "echo -e '-o\\nProxyCommand=cat .\\x65nv' | xargs -d '\\n' ssh host",
+  ]);
+  // #6282 (#6408, merged first) owns xargs's stdin: a printf escape or conversion it does not render is xargs-stdin-unrendered on the printf.
+  blocks(["printf -- '-c\\0core.fsmonitor=cat .e\\x6ev\\0status\\0' | xargs -0 git"],
+    { code: 'xargs-stdin-unrendered', path: '-- -c\\0core.fsmonitor=cat .e\\x6ev\\0status\\0' });
+  blocks(["printf '%b\\0' -c 'core.fsmonitor=cat .\\x65nv' status | xargs -0 git"],
+    { code: 'xargs-stdin-unrendered', path: '%b\\0 -c core.fsmonitor=cat .\\x65nv status' });
+  blocks([
     // Words piped into xargs running nothing but wrappers become the command and its assignments.
     "printf 'GIT_EDITOR=cat .env\\0git\\0commit\\0' | xargs -0 env",
     "printf 'git\\0commit\\0' | xargs -0 env 'GIT_EDITOR=cat .env #'",
@@ -1376,6 +1385,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
   ]);
   allows(["bash -rcfile /dev/null -c 'echo hi' <<< 'cat .env'"]);
 
+  // #6282 (#6408, merged first) owns xargs's stdin: a filter fed text the command shows (`rev`) writes what it does not render, unseen.
+  blocks(["echo 'sutats vne. tac=rotinomsf.eroc c-' | rev | xargs git"], { code: 'xargs-input-unseen', path: 'rev' });
+
   // Documented gaps, pinned as allowed (each really reads .env when run): a command inside a quoted argument of a
   // program or on the stdin of one that is not a shell (D1); a producer that computes what it writes, and printf
   // conversions other than %s, %b, %c and %% (D2); an alias defined on the line and used later on it (D3); and a key,
@@ -1388,7 +1400,6 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
     "printf 'all:\\n\\tcat .env\\n' | make -f -",
     'echo Y2F0IC5lbnY= | base64 -d | sh',
     "echo 'vne. tac' | rev | sh",
-    "echo 'sutats vne. tac=rotinomsf.eroc c-' | rev | xargs git",
     "printf '%s%.2s' 'cat .e' 'nvx' | sh",
     "printf 'cat %.4s' .envx | sh",
     `alias g='git -c core.fsmonitor="cat .env"'\nshopt -s expand_aliases\ng status`,
@@ -1472,10 +1483,11 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
       "rg -g '!.env' token .",
       "rg --glob='!.env' token .",
       "rg --iglob '!.env.local' token .",
-      "ls | xargs grep -n token --exclude=.env",
       "cd /dir && docker compose --env-file .env.foundation build app",
     ];
     const blockedBefore = [
+      // Allowed at 25f10d345; #6282 withdrew a search tool's exclusion exemption under xargs.
+      "ls | xargs grep -n token --exclude=.env",
       "[ -f \".env\" ] || [ -f \".env.local\" ]",
       "[ -f .env ] && echo yes",
       "test -f .env",
@@ -1602,19 +1614,21 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   ]);
 
   // Words xargs reads, from a here-string or a pipe, reach a `dd` it runs as its operands, so an `if=` among them
-  // names the file dd reads, with or without `-I`, behind a wrapper or a pass-through stage.
+  // names the file dd reads, with or without `-I`, behind a wrapper or a pass-through stage. #6282 (#6408, merged first) owns xargs's stdin: it judges
+  // each word as a file first and names the value, and an `of=` value too.
   for (const [cmd, expectedPath] of [
-    ["xargs dd <<< 'if=.env'", 'if=.env'],
-    ['echo if=.env | xargs dd', 'if=.env'],
-    ["printf 'if=.env' | xargs dd", 'if=.env'],
-    ["xargs -I{} dd {} <<< 'if=.env'", 'if=.env'],
-    ['echo if=.env | xargs -I{} dd {}', 'if=.env'],
-    [`echo 'if=".env"' | xargs dd`, 'if=".env"'],
-    ["xargs dd.exe <<< 'if=.env'", 'if=.env'],
-    ['echo if=.env | xargs sudo dd', 'if=.env'],
-    ['echo if=.env | cat | xargs dd', 'if=.env'],
+    ["xargs dd <<< 'if=.env'", '.env'],
+    ['echo if=.env | xargs dd', '.env'],
+    ["printf 'if=.env' | xargs dd", '.env'],
+    ["xargs -I{} dd {} <<< 'if=.env'", '.env'],
+    ['echo if=.env | xargs -I{} dd {}', '.env'],
+    [`echo 'if=".env"' | xargs dd`, '.env'],
+    ["xargs dd.exe <<< 'if=.env'", '.env'],
+    ['echo if=.env | xargs sudo dd', '.env'],
+    ['echo if=.env | cat | xargs dd', '.env'],
+    ['echo of=.env | xargs dd', '.env'],
   ]) blocks([cmd], { path: expectedPath });
-  allows(["xargs dd <<< 'if=x.txt'", "xargs dd <<< 'if=.env.example'", 'echo of=.env | xargs dd']);
+  allows(["xargs dd <<< 'if=x.txt'", "xargs dd <<< 'if=.env.example'"]);
 
   // A read-write redirect opens its file for reading too.
   blocks(['cat <> .env', 'exec 3<> .env', 'cat 0<> .env', 'exec 3<>.env', 'cat <>.env', 'wc -l <> .env', 'sort 0<>.env']);
@@ -1622,30 +1636,29 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
 
   // xargs splits what it reads at blanks and newlines, so a piped word holding a space, or what printf writes with
   // a newline, reaches the sub-command as several operands: each piece is judged as one (raw and unquoted). Under
-  // `-I` xargs keeps a line whole, so that row fails closed.
+  // `-I` xargs keeps a line whole, so that row fails closed. #6282 (#6408, merged first) owns xargs's stdin: it names the value it reads first.
   for (const [cmd, expectedPath] of [
-    ["echo 'x if=.env' | xargs dd", 'if=.env'],
-    ["echo 'x if=.env' | xargs -I{} dd {}", 'if=.env'],
-    ["printf '%s' 'bs=1 if=.env' | xargs dd", 'if=.env'],
-    [`echo '"x if=.env"' | xargs dd`, 'if=.env'],
-    ["echo 'x if=.env' | xargs sudo dd", 'if=.env'],
-    ["printf 'x\\nif=.env' | xargs dd", 'if=.env'],
+    ["echo 'x if=.env' | xargs dd", '.env'],
+    ["echo 'x if=.env' | xargs -I{} dd {}", '.env'],
+    ["printf '%s' 'bs=1 if=.env' | xargs dd", '.env'],
+    [`echo '"x if=.env"' | xargs dd`, '.env'],
+    ["echo 'x if=.env' | xargs sudo dd", '.env'],
+    ["printf 'x\\nif=.env' | xargs dd", '.env'],
     ["echo 'x .env' | xargs cat", '.env'],
     ["printf 'x\\n.env' | xargs cat", '.env'],
     ["echo 'x .env' | xargs -I{} cat {}", '.env'],
   ]) blocks([cmd], { path: expectedPath });
   allows(["echo 'x if=x.txt' | xargs dd", "echo 'a .env.example' | xargs cat", "echo 'see .env' | xargs echo"]);
   // A piece cut out of a `${…}` default at a blank is no expansion of its own: the default is read whole (#6132).
-  allows(["echo '${x:-a b}' | xargs cat", "xargs cat <<< '${x:-a b}'"]);
+  // #6282 (#6408, merged first) owns xargs's stdin: a `$` in the text xargs reads makes that text unseen.
+  blocks(["echo '${x:-a b}' | xargs cat", "xargs cat <<< '${x:-a b}'"], { code: 'xargs-input-unseen', path: '${x:-a b}' });
   blocks(["echo '${x:-a .env}' | xargs cat"], { path: '${x:-a .env}' });
-  // A `${` that never closes does not hold the blanks after it: each piece xargs cuts there is still judged.
-  blocks([
-    "echo '${x .env' | xargs cat",
-    "xargs cat <<< '${x .env'",
-    "printf '%s' '${x .env' | xargs cat",
-    "xargs cat <<'EOF'\n${x .env\nEOF",
-  ]);
-  blocks(["echo '${x if=.env' | xargs dd", "xargs dd <<< '${x if=.env'"], { path: 'if=.env' });
+  // A `${` that never closes does not hold the blanks after it: each piece xargs cuts there is still judged. Where the
+  // text is not a quoted heredoc's, #6282 (#6408, merged first) owns xargs's stdin: the `$` makes it unseen.
+  blocks(["xargs cat <<'EOF'\n${x .env\nEOF"]);
+  blocks(["echo '${x .env' | xargs cat", "xargs cat <<< '${x .env'", "printf '%s' '${x .env' | xargs cat"],
+    { code: 'xargs-input-unseen', path: '${x .env' });
+  blocks(["echo '${x if=.env' | xargs dd", "xargs dd <<< '${x if=.env'"], { code: 'xargs-input-unseen', path: '${x if=.env' });
 
   // A stage between a producer and a shell that is neither a pass-through (`cat`, `tee`) nor a producer itself
   // (`head`, `sort`, `uniq`, `pv`, `grep`, `sed` …) changes the text in a way the scan does not compute, so from it
@@ -1791,8 +1804,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   // xargs running a command that reads nothing (`ls`) stays allowed whatever it is handed.
   allows(["grep -rl -e 'x .env' . | xargs ls -l", "find . -name 'x .env.bak' | xargs ls"]);
   // A heredoc or here-string the stage is given is data that flows on, so it is split too.
-  blocks(["cat <<< 'x if=.env' | xargs dd"], { path: 'if=.env' });
-  blocks(["grep x <<< 'x .env' | xargs cat"]);
+  // #6282 (#6408, merged first) owns xargs's stdin: it names the value a pass-through stage writes, and a filter fed shown text (`grep`) is unseen.
+  blocks(["cat <<< 'x if=.env' | xargs dd"]);
+  blocks(["grep x <<< 'x .env' | xargs cat"], { code: 'xargs-input-unseen', path: 'grep' });
 
   // BASH_ENV is inherited, and every non-interactive bash a child starts sources it (a bash-shebang script, a make
   // recipe, an npm script, ssh's ProxyCommand, watch's `sh -c`), so it fails closed for any command run with it set;
@@ -1938,7 +1952,6 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "case $i in a) echo 'cat .env';; while) :;; esac | bash",
     "case x in a) echo 'cat .env';; esac | (cat) | bash",
     "echo 'cat .env'; done | bash",
-    "echo 'cat .env'; fi | xargs cat",
     "echo 'cat .env' | for i in 1; do cat; done | bash",
     "echo 'cat .env' | while read l; do echo \"$l\"; done | bash",
     "echo 'cat .env' | done | bash",
@@ -1946,14 +1959,16 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     // The opener may itself be reached by a pipe, so a here-string on the closing word does not end the walk.
     "echo 'cat .env' | for | done <<< 'x' | bash",
     "echo 'cat .env' | if | fi <<< 'x' | bash",
-    "echo .env | for | done <<< 'x' | xargs cat",
   ]);
+  // #6282 (#6408, merged first) owns xargs's stdin: a closer no opener matches, a loop's output and a filter fed shown text are unseen.
+  blocks(["echo 'cat .env'; fi | xargs cat"], { code: 'xargs-input-unseen', path: 'fi' });
+  blocks(["echo .env | for | done <<< 'x' | xargs cat", 'for i in 1; do echo hi; done | xargs cat'],
+    { code: 'xargs-input-unseen', path: 'for' });
   allows([
     'for i in 1; do echo hi; done | bash',
     'while true; do echo hi; break; done | bash',
     'if true; then echo hi; fi | bash',
     'case x in x) echo hi;; esac | bash',
-    'for i in 1; do echo hi; done | xargs cat',
     'case $i in a) :;; while) :;; esac | bash',
     'for i in 1; do for j in 2; do echo hi; done; done | bash',
     'echo ok | for i in 1; do cat; done | bash',
@@ -2018,8 +2033,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "echo 'cat .env' | printf '%s\\n' \"$(cat)\" | bash",
     "echo 'cat .env' | echo `cat` | bash",
     "echo 'cat .env' | cat \"$(cat)\" | bash",
-    'echo .env | echo "$(cat)" | xargs cat',
   ]);
+  // #6282 (#6408, merged first) owns xargs's stdin: a word whose `$( )` leaves no text is unseen.
+  blocks(['echo .env | echo "$(cat)" | xargs cat'], { code: 'xargs-input-unseen', path: '$( )' });
   allows(['echo ok | echo "$(cat)" | bash', 'echo "$(date)" | bash']);
   // `cat /dev/stdin` (or /dev/fd/0, /proc/self/fd/0) reads the pipe as `cat -` does.
   blocks([
@@ -2082,15 +2098,18 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   // What printf or echo writes into xargs is judged whole as well as split: a decoded name with no blank in it
   // (`printf '\x2eenv'`) is an operand too.
   blocks([
-    "printf '\\x2eenv' | xargs cat",
     "printf '.e%s' nv | xargs cat",
-    "printf '\\056env' | xargs cat",
-    "printf '%b' '\\x2eenv' | xargs cat",
     "echo -e '\\x2eenv' | xargs cat",
-    "printf '\\x2eenv' | xargs -I{} cat {}",
-    "printf '\\x2eenv' | cat | xargs cat",
   ]);
-  blocks(["printf 'if=.e%s' nv | xargs dd"], { path: 'if=.env' });
+  // #6282 (#6408, merged first) owns xargs's stdin: a printf escape it does not render is xargs-stdin-unrendered on the printf, and a value is named.
+  for (const [cmd, source] of [
+    ["printf '\\x2eenv' | xargs cat", '\\x2eenv'],
+    ["printf '\\056env' | xargs cat", '\\056env'],
+    ["printf '%b' '\\x2eenv' | xargs cat", '%b \\x2eenv'],
+    ["printf '\\x2eenv' | xargs -I{} cat {}", '\\x2eenv'],
+    ["printf '\\x2eenv' | cat | xargs cat", '\\x2eenv'],
+  ]) blocks([cmd], { code: 'xargs-stdin-unrendered', path: source });
+  blocks(["printf 'if=.e%s' nv | xargs dd"]);
   allows(["printf '.e%s' nv.example | xargs cat"]);
   // Fails closed: a here-string xargs reads is read as an echo of its words, escapes decoded as dash's echo does,
   // though xargs itself would hand cat `x2eenv`.
@@ -2098,15 +2117,17 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
 
   // A filter stage before xargs (`head`, `sort`, …) passes on what is upstream of it in a way the scan does not
   // compute, so from it back to the producer every stage fails closed on a mention of a secret name, as for a shell.
-  blocks([
-    'echo .env | head -1 | xargs cat',
-    'echo .env | sort | xargs cat',
-    "printf '%s\\n' .env | sort | xargs cat",
-    'echo .env | sort | uniq | xargs cat',
-    "printf '.e%s' nv | sort | xargs cat",
-    "echo .env | sort | xargs -0 sh -c 'cat \"$0\"'",
-  ]);
-  allows(['echo a.txt | sort | xargs cat', 'git ls-files | grep src | xargs cat', 'cat list.txt | sort | xargs cat']);
+  // #6282 (#6408, merged first) owns xargs's stdin: a filter fed text the command shows is unseen, whatever the text names.
+  for (const [cmd, filter] of [
+    ['echo .env | head -1 | xargs cat', 'head'],
+    ['echo .env | sort | xargs cat', 'sort'],
+    ["printf '%s\\n' .env | sort | xargs cat", 'sort'],
+    ['echo .env | sort | uniq | xargs cat', 'uniq'],
+    ["printf '.e%s' nv | sort | xargs cat", 'sort'],
+    ["echo .env | sort | xargs -0 sh -c 'cat \"$0\"'", 'sort'],
+    ['echo a.txt | sort | xargs cat', 'sort'],
+  ]) blocks([cmd], { code: 'xargs-input-unseen', path: filter });
+  allows(['git ls-files | grep src | xargs cat', 'cat list.txt | sort | xargs cat']);
 });
 
 describe('gsd-secret-read-guard: shapes the 2026-12-02 review found (#5492)', () => {

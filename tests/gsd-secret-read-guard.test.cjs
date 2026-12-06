@@ -6814,6 +6814,10 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     'echo .env |\n\nxargs cat',
     'echo .env |  # c\nxargs cat',
     "printf '.env' |\nsh -c 'xargs cat'",
+    // #5492 reads the operands of a stage piped into xargs as the names it may write, so a program that prints a name
+    // from its own code is a read there.
+    "awk 'BEGIN{print \".env\"}' | xargs cat",
+    "python3 -c 'print(\".env\")' | xargs cat",
   ];
   // Without -d or -0, xargs removes the quotes and backslashes in what it reads. #6433 judges a here-string's or
   // heredoc's words first and names the word as written.
@@ -6981,9 +6985,7 @@ describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an 
     'ls | xargs -I{} cat {}.ts',
     "ls | xargs -I{} sh -c 'cat {}.ts'",
     'ls | xargs -I{} mv {} {}.bak',
-    // Not covered, as `cat list | xargs cat` is: a program that prints names from its own code.
-    "awk 'BEGIN{print \".env\"}' | xargs cat",
-    "python3 -c 'print(\".env\")' | xargs cat",
+    // Not covered, as `cat list | xargs cat` is: the names a glob expands to.
     "printf '%s\\n' *.md | xargs wc -l",
     // Not covered: a stage the guard cannot read piped in (`cat`, `find`), so `find … | xargs cat` stays allowed.
     'cat names | xargs cat',
