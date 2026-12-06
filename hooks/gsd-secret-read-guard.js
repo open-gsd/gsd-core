@@ -4173,6 +4173,7 @@ function precedingOp(s, bySeg, sepAfter) {
 // no such line (nearly every command) spends nothing on it and the budget pins of #5255 are untouched. It
 // over-approximates: any `<<` whose delimiter is not a plain word or a quoted word (`<<$'x'`, `<<"a"b`) and
 // an empty delimiter (`<<""`, where every non-empty line is a prefix line) are taken as "may exist".
+const PREFIX_GATE_MAX_TAGS = 16;
 function heredocPrefixLineMayExist(command) {
   const open = /(?<!<)<<(?!<)-?[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z0-9_]+)|)/g;
   const seen = new Set();
@@ -4182,6 +4183,9 @@ function heredocPrefixLineMayExist(command) {
     if (tag === undefined || tag === '') return true;
     if (seen.has(tag)) continue;
     seen.add(tag);
+    // Each distinct tag costs one pass over the command and this test is not charged to the scan budget, so a
+    // command holding many distinct tags takes the budgeted pass instead (a too-complex result there is a deny).
+    if (seen.size > PREFIX_GATE_MAX_TAGS) return true;
     let from = 0;
     for (;;) {
       const at = command.indexOf(tag, from);

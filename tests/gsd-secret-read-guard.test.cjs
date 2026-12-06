@@ -7465,6 +7465,8 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     ['array literal', `echo "$(a=(cat <<E\nE cat ${name}))"`],
     ['two heredocs, first ended by a prefix line', `echo "$(cat <<A <<B\nA cat ${name}\nB\n)"`],
     ['two heredocs, second ended by a prefix line', `echo "$(cat <<A <<B\nA\nB cat ${name})"`],
+    // More distinct delimiters than the gate scans for: it hands the command to the budgeted pass instead.
+    ['twenty distinct delimiters before the prefix line', `echo "$(cat ${Array.from({ length: 20 }, (_, i) => `<<T${i}`).join(' ')}\nT0 cat ${name})"`],
   ];
 
   for (const [label, cmd] of shapes('.env')) {
