@@ -1,5 +1,5 @@
 ---
 type: Fixed
-pr: 6987
+pr: 7070
 ---
 **`workflow.verifier: false` now turns the post-execution verifier off** (#6943). execute-phase used to dispatch gsd-verifier regardless of the toggle. With the toggle explicitly `false`, it skips the verifier (the security, code-review, close-parent and regression gates still run), and `verification.status` reads a new reader-side status, `skipped`, for an executed phase with no VERIFICATION.md. `skipped` completes the phase for `phase complete`, `roadmap analyze`, progress, transition, autonomous, ship and milestone closeout, which say the verification was skipped rather than passed (ADR-3180 Amendment 11). `skipped` does not stand in for those gates: `roadmap update-plan-progress` never ticks a skipped phase and a resumed run that has not marked it goes back through the gates, so only `phase complete` marks it. `init execute-phase` no longer reports `verifier_enabled: false` for a null `workflow` section or the legacy flat `verifier` key; only an explicit `workflow.verifier: false` turns the verifier off.
