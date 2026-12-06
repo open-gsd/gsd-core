@@ -4,9 +4,11 @@
  * Detects structural drift between a committed codebase and the
  * `.planning/codebase/STRUCTURE.md` map produced by `gsd-codebase-mapper`.
  *
- * Six categories of drift element:
+ * Seven categories of drift element:
  *   - new_dir    → a newly-added file whose directory prefix does not appear
  *                  in any generated document
+ *   - new_file   → a newly-added file at the repository root (no directory
+ *                  prefix) that no generated document names (#6236)
  *   - barrel     → a newly-added barrel export at
  *                  (packages|apps)/<name>/src/index.(ts|tsx|js|mjs|cjs)
  *   - migration  → a newly-added migration file under one of the recognized
@@ -24,7 +26,7 @@
  *
  * Each file is counted at most once; when a file matches multiple categories
  * the most specific category wins
- * (deleted > modified > migration > route > barrel > new_dir).
+ * (deleted > modified > migration > route > barrel > new_dir = new_file).
  *
  * Every path that leaves this module (`affectedPaths`, the `--paths` argument,
  * message bullets) passes `sanitizePaths` (#4923); dropped paths are reported
@@ -55,12 +57,13 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const DRIFT_CATEGORIES = Object.freeze(['new_dir', 'barrel', 'migration', 'route', 'modified', 'deleted'] as const);
+const DRIFT_CATEGORIES = Object.freeze(['new_dir', 'new_file', 'barrel', 'migration', 'route', 'modified', 'deleted'] as const);
 
 // Category priority when a single file matches multiple rules.
-// Higher index = more specific = wins.
+// Higher index = more specific = wins. `new_file` (#6236: a file added at the repository
+// root, which adds no directory) shares `new_dir`'s priority so dedup is unchanged.
 const CATEGORY_PRIORITY: Record<string, number> = {
-  new_dir: 0, barrel: 1, route: 2, migration: 3, modified: 4, deleted: 5,
+  new_dir: 0, new_file: 0, barrel: 1, route: 2, migration: 3, modified: 4, deleted: 5,
 };
 
 const BARREL_RE = /^(packages|apps)\/[^/]+\/src\/index\.(ts|tsx|js|mjs|cjs)$/;
@@ -300,7 +303,8 @@ function detectDrift(input: unknown): DetectDriftResult | SkippedResult {
       let category: string | null = specific;
       if (!category) {
         if (!isPathMapped(file, corpus)) {
-          category = 'new_dir';
+          // A path with no separator sits at the repository root and adds no directory (#6236).
+          category = file.includes('/') ? 'new_dir' : 'new_file';
         } else {
           continue; // mapped, known, ordinary file — not drift
         }
@@ -407,6 +411,7 @@ function buildMessage(
   ];
   const labels: Record<string, string> = {
     new_dir: 'New directories',
+    new_file: 'New files at the repository root',
     barrel: 'New barrel exports',
     migration: 'New migrations',
     route: 'New route modules',

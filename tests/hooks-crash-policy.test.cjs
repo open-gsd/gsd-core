@@ -250,6 +250,12 @@ const TABLE = [
     allow: () => ({ payload: { file_path: '/tmp/not-a-gsd-config.json' } }), // basename mismatch -> allow
   },
   {
+    file: 'gsd-pause-hook.js',
+    stdinTimeoutMs: 8000,
+    declaredOnCrash: 'allow',
+    allow: () => ({ payload: {} }), // autopause off (default) -> allow(undefined)
+  },
+  {
     file: 'gsd-read-injection-scanner.js',
     stdinTimeoutMs: 5000,
     declaredOnCrash: 'allow',

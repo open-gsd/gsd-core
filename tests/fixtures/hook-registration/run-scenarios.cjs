@@ -20,6 +20,8 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..', '..', '..');
 const { applySettingsJsonHooks } = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-hooks-surface.cjs'));
 const registry = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-config-adapter-registry.cjs'));
+// #7027: the installer passes the autopause Stop hook command only to runtimes its capability supports.
+const AUTOPAUSE_SUPPORTED = require(path.join(ROOT, 'gsd-core/bin/lib/capability-registry.cjs')).capabilities.autopause.runtimeCompat.supported;
 
 const JS_HOOKS = [
   'gsd-check-update.js',
@@ -34,6 +36,7 @@ const JS_HOOKS = [
   'gsd-write-guard.js',
   'gsd-secret-read-guard.js',
   'gsd-config-reload.js',
+  'gsd-pause-hook.js',
 ];
 const SH_HOOKS = [
   'gsd-validate-commit.sh',
@@ -129,6 +132,7 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
           readGuardCommand: cmdFor('gsd-read-guard.js'),
           readInjectionScannerCommand: cmdFor('gsd-read-injection-scanner.js'),
           configReloadCommand: spec.configReloadNull ? null : cmdFor('gsd-config-reload.js'),
+          pauseHookCommand: AUTOPAUSE_SUPPORTED.includes(rt.id) ? cmdFor('gsd-pause-hook.js') : undefined,
           hookOpts,
           localCmd,
           localShellCmd,

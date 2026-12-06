@@ -64,6 +64,9 @@ const HOOKS_TO_COPY = [
   // .planning/config.json changes mid-session. Must ship to dist so the
   // installer can copy it to the target hooks/ dir and register FileChanged.
   'gsd-config-reload.js',
+  // Autopause Stop hook (#7027, ADR-7025): default off; inert unless autopause.enabled. Registered through
+  // hooks/hooks.json and the settings.json hook rows like every other managed hook.
+  'gsd-pause-hook.js',
   // Agent-dispatch isolation guard (#3045): blocks an executor Agent()
   // dispatch missing its harness isolation parameter when the project
   // resolves to harness-worktree. Requires the sibling

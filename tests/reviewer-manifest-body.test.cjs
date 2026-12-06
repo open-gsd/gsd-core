@@ -61,6 +61,7 @@ const {
   VALID_LANE_HANDLERS,
   KNOWN_REVIEWER_FIELDS,
   KNOWN_HOST_BEHAVIORS,
+  DEPRECATED_HOST_BEHAVIORS,
   MAX_REPORTED_UNKNOWN_KEYS,
   MAX_REPORTED_KEY_CHARS,
 } = require('../gsd-core/bin/lib/capability-validator.cjs');
@@ -2147,11 +2148,23 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
     // DEFECT.GENERATIVE-FIX: two surfaces, one truth. A key added to a manifest
     // without being declared here would warn on every build; a key left here
     // after its last manifest drops it is dead vocabulary. Both directions fail.
+    // A deprecated key (#6973) stays in the vocabulary, so an out-of-tree
+    // descriptor that sets it draws no warning, but no shipped manifest declares it.
     const shipped = shippedHostBehaviorKeys();
+    const live = [...KNOWN_HOST_BEHAVIORS].filter((key) => !DEPRECATED_HOST_BEHAVIORS.has(key));
     assert.deepEqual(
-      [...shipped].sort(), [...KNOWN_HOST_BEHAVIORS].sort(),
-      'the closed vocabulary and the shipped manifests must name the same keys',
+      [...shipped].sort(), live.sort(),
+      'the closed vocabulary, less its deprecated keys, and the shipped manifests must name the same keys',
     );
+  });
+
+  test('deprecatedHostBehaviorsAreKnownAndShippedByNoManifest', () => {
+    const shipped = shippedHostBehaviorKeys();
+    assert.ok(DEPRECATED_HOST_BEHAVIORS.size > 0, 'the deprecated set is non-empty while an alias is retained');
+    for (const key of DEPRECATED_HOST_BEHAVIORS) {
+      assert.ok(KNOWN_HOST_BEHAVIORS.has(key), `${key} stays in the vocabulary until it is removed`);
+      assert.ok(!shipped.has(key), `${key} is declared by no shipped manifest`);
+    }
   });
 
   test('noShippedCapabilityDrawsAHostBehaviorWarning', () => {
@@ -2192,6 +2205,12 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
         `a declared key must be silent regardless of value, got value ${JSON.stringify(value)}`,
       );
     }
+  });
+
+  test('aDescriptorSettingTheDeprecatedSkipCompactAgentsAliasStaysSilent (control)', () => {
+    // #6973: the alias is still honored for one release, so an out-of-tree
+    // descriptor that sets it must not draw the unknown-key notice.
+    assert.deepEqual(collectReviewerWarningRecords(runtimeCapWithHostBehaviors({ skipCompactAgents: true })), []);
   });
 
   test('theRemovedAliasDrawsItsOwnNoticeNotTheGenericOne', () => {

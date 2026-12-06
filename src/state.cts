@@ -7926,12 +7926,47 @@ function restoreArchiveAfterFailedWrite(
 }
 
 /**
+ * #6542 review: at most this many UTF-16 code units of a refused `--keep-recent` string are echoed in the error,
+ * then `…` and the value's length in code units (the message calls them characters). The value is whatever the
+ * caller passed, of any length.
+ */
+const KEEP_RECENT_ECHO_MAX_CHARS = 64;
+
+function describeRefusedKeepRecent(value: unknown): string {
+  if (typeof value === 'number') return String(value);
+  if (typeof value !== 'string') return typeof value;
+  if (value.length <= KEEP_RECENT_ECHO_MAX_CHARS) return formatDiagnosticToken(value);
+  // Never end on half a surrogate pair.
+  const end = /[\uD800-\uDBFF]/.test(value[KEEP_RECENT_ECHO_MAX_CHARS - 1]) ? KEEP_RECENT_ECHO_MAX_CHARS - 1 : KEEP_RECENT_ECHO_MAX_CHARS;
+  return `${formatDiagnosticToken(value.slice(0, end))}… (${value.length} characters)`;
+}
+
+/**
+ * #6542: the one owner of the `--keep-recent` rule. The state router calls it for the CLI flag and reports its
+ * TypeError as a usage error; `cmdStatePrune` calls it for every programmatic caller (the auto-prune after
+ * `phase complete` passes `'3'`). `undefined` is the default 3; otherwise a whole number >= 0, as a safe integer
+ * or a string of ASCII digits (`0` keeps no recent phase: the cutoff is the current phase). Leading zeros are
+ * allowed (`'007'` is 7) and the number `-0` is 0; a sign, a fraction, an exponent, whitespace and non-ASCII digits
+ * are not. Anything else throws a TypeError before STATE.md is read. This replaces `parseInt(...) || 3`, which
+ * turned `0` into 3 and let a negative value move the cutoff past the current phase.
+ */
+function parseKeepRecent(value: unknown): number {
+  if (value === undefined) return 3;
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new TypeError(`state prune: --keep-recent must be a whole number >= 0 (got ${describeRefusedKeepRecent(value)})`);
+  }
+  // The number -0 passes both checks; return +0 so a result never reports `keep_recent: -0`.
+  return n === 0 ? 0 : n;
+}
+
+/**
  * Prune old entries from STATE.md sections that grow unboundedly (#1970).
  * Moves decisions, recently-completed summaries, and resolved blockers
  * older than keepRecent phases to STATE-ARCHIVE.md.
  *
  * Options:
- *   keepRecent: number of recent phases to retain (default: 3)
+ *   keepRecent: number of recent phases to retain, a whole number >= 0 (default: 3; #6542)
  *   dryRun: if true, return what would be pruned without modifying STATE.md
  *
  * Returns the result object it emits (also when `silent`), so callers can tell
@@ -7947,7 +7982,7 @@ function cmdStatePrune(ctx: ProjectContext, options: StatePruneOptions, raw: boo
   };
   const statePath = planningPaths(ctx).state;
 
-  const keepRecent = parseInt(String(options.keepRecent), 10) || 3;
+  const keepRecent = parseKeepRecent(options.keepRecent);
   const dryRun = !!options.dryRun;
   // Resolve the current phase via `resolveCurrentPhaseId` — the shared owner of
   // the canonical frontmatter → `Current Phase` field → scoped prose ladder
@@ -8593,6 +8628,8 @@ export = {
   cmdStateValidate,
   cmdStateSync,
   cmdStatePrune,
+  // #6542: the --keep-recent rule's one owner; the state router validates the CLI flag with it.
+  parseKeepRecent,
   // #5831: the archive append's structured plan and its renderer — the IR
   // prune's archive write is built from, exposed so tests assert on it.
   planStateArchiveAppend,

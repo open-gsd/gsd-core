@@ -574,6 +574,7 @@
   "gsd-hooks/gsd-graphify-update.sh",
   "gsd-hooks/gsd-node-runner.sh",
   "gsd-hooks/gsd-path-export.js",
+  "gsd-hooks/gsd-pause-hook.js",
   "gsd-hooks/gsd-phase-boundary.sh",
   "gsd-hooks/gsd-prompt-guard.js",
   "gsd-hooks/gsd-read-guard.js",

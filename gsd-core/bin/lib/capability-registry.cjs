@@ -675,6 +675,9 @@ const capabilities = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ],
@@ -693,6 +696,9 @@ const capabilities = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ]
@@ -755,7 +761,6 @@ const capabilities = {
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
         "hyphenNameAgentBody": true,
-        "skipCompactAgents": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
@@ -6364,6 +6369,9 @@ const runtimes = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ],
@@ -6382,6 +6390,9 @@ const runtimes = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ]
@@ -6444,7 +6455,6 @@ const runtimes = {
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
         "hyphenNameAgentBody": true,
-        "skipCompactAgents": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
