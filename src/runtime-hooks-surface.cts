@@ -3530,7 +3530,7 @@ function kimiHooksTomlRemovalRefusal(configPath: string): string | null {
     const writePath = resolveKimiConfigDestination(configPath);
     const writeDir = path.dirname(writePath);
     try {
-      fs.accessSync(writeDir, fs.constants.W_OK);
+      fs.accessSync(writeDir, fs.constants.W_OK | fs.constants.X_OK);
     } catch (cause) {
       return (
         `Kimi config.toml at "${configPath}" cannot be rewritten: GSD cannot create its temporary file in "${writeDir}" ` +
@@ -3539,7 +3539,8 @@ function kimiHooksTomlRemovalRefusal(configPath: string): string | null {
     }
     return null;
   } catch (err) {
-    return (err as Error).message;
+    const message = (err as Error).message;
+    return message.includes(configPath) ? message : `Kimi config.toml at "${configPath}" cannot be read: ${message}`;
   }
 }
 

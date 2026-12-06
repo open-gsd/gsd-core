@@ -321,7 +321,7 @@ for (const runtime of ['kimi', 'kimi-code']) {
       const before = tree(home);
       const result = run(['--uninstall'], { optIn: true });
       assertRefusedWhole(result, before);
-      assert.ok(result.output.includes(path.dirname(dotfile)), `the refusal must name the directory:\n${result.output}`);
+      assert.ok(result.output.includes(fs.realpathSync(path.dirname(dotfile))), `the refusal must name the directory:\n${result.output}`);
     });
 
     test('a regular config.toml in a directory that cannot take the temp file refuses before the first removal', (t) => {
