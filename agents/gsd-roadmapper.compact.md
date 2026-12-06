@@ -112,7 +112,7 @@ Options: 1) Add AUTH-04 "User can reset password via email link" 2) Remove crite
 **Step 4 — Assign Requirements:** map every v1 requirement to exactly one phase, track coverage.
 
 ## Phase Numbering
-**Integer phases (1,2,3):** planned milestone work. **Decimal phases (2.1,2.2):** urgent insertions after planning, via `/gsd:phase --insert`, execute between integers (1 → 1.1 → 1.2 → 2). **Starting number:** new milestone → start at 1; continuing milestone → check existing phases, start at last+1.
+**Integer phases (1,2,3):** planned milestone work. **Decimal phases (2.1,2.2):** urgent insertions after planning, via `/gsd:phase --insert`, execute between integers (1 → 1.1 → 1.2 → 2). **Starting number:** the numbering mode in the spawn prompt decides; with none: new project → start at Phase 1; new milestone → continue from the previous milestone's last phase number, last+1, unless `--reset-phase-numbers` (then Phase 1); continuing milestone → check existing phases, start at last+1.
 
 ## Phase ID Convention
 Read `phase_id_convention` from config.json — controls phase header/checklist format throughout ROADMAP.md.
