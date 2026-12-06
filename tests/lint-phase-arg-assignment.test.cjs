@@ -167,13 +167,13 @@ describe('#4777 review Minor — canonical forms against a quoted value', { skip
   test('positional: a double- or single-quoted --ws value is stripped like the bare one (#6218)', () => {
     for (const value of ['feature', '"feature"', "'feature'"]) {
       assert.equal(runForm(CANONICAL_FORMS.positional, `4 --ws ${value}`), '4', value);
-      assert.equal(runForm(CANONICAL_FORMS.positional, `--ws ${value} 4 --auto`), '4 --auto', value);
+      assert.equal(runForm(CANONICAL_FORMS.positional, `--ws ${value} 4 --auto`), '4', value);
     }
   });
 
   test('positional: a quoted --ws value holding a space is removed whole', () => {
     assert.equal(runForm(CANONICAL_FORMS.positional, '4 --ws "my team"'), '4');
-    assert.equal(runForm(CANONICAL_FORMS.positional, "4 --ws 'my team' --auto"), '4 --auto');
+    assert.equal(runForm(CANONICAL_FORMS.positional, "4 --ws 'my team' --auto"), '4');
   });
 
   test('phaseFlag: a quoted --phase value yields an empty PHASE_ARG, reproducing #4777 for this shape', () => {

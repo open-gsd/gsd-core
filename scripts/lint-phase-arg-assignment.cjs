@@ -87,9 +87,19 @@ const SHELL_INFO_STRINGS = new Set(['bash', 'sh', 'shell']);
  * tests/lint-phase-arg-assignment.test.cjs's dedicated describe block.
  */
 const CANONICAL_FORMS = Object.freeze({
-  /** `/gsd:secure-phase 4` — the phase is the whole argument string, minus a `--ws <name>` pair. */
+  /**
+   * `/gsd:secure-phase 4` — the phase is the first token of the typed text, minus a `--ws <name>` pair.
+   * Later tokens and lines are ignored (#6684): joining them made `4\nnext step` one argument.
+   */
   positional:
-    'PHASE_ARG=$(echo "$GSD_ARGS" | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)//g\' | xargs)',
+    'PHASE_ARG=$(echo "$GSD_ARGS" | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF{print $1; exit}\')',
+  /**
+   * `/gsd:new-milestone v1.1 Notifications` — the milestone name is the first non-empty line of the typed
+   * text, minus a `--ws <name>` pair; its words stay together and later lines are ignored (#6684).
+   * Not an ASSIGN_RE target (the lint reads `PHASE_ARG=` only); tests/lint-phase-arg-assignment.test.cjs pins it.
+   */
+  milestoneLine:
+    'MILESTONE_ARG=$(echo "$GSD_ARGS" | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF{$1=$1; print; exit}\')',
   /** `/gsd:review --phase 4 --codex` — the phase is the value of a named flag. */
   phaseFlag:
     'PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase[[:space:]]+([A-Za-z0-9._-]+).*/\\1/p\')',
