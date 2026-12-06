@@ -7648,3 +7648,46 @@ describe('regressions: #6419 — GNU parallel and sem run the command the guard 
     );
   });
 });
+
+describe('regressions: #6899 — a quote inside a nested ${…} must not end the expansion at the inner brace', () => {
+  // `${V:+"${V##…}"}` is balanced. The plain reading closed the expansion at the INNER `}`, the next `"` opened
+  // a quote that swallowed the rest of the line into one word, and that word failed closed (a false deny) while
+  // anything after it was hidden from the scan (a missed read).
+  const allows = [
+    ['the minimal nested expansion with an inner double quote', 'cat ${GSD_WS:+"${GSD_WS##* }"}'],
+    ['the shipped verify-phase-goal line', 'PHASE_GOAL=$(gsd_run query roadmap.get-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal)'],
+    ['an inner single quote', "cat ${GSD_WS:+'${GSD_WS##* }'}"],
+    ['an inner quote in an echo argument', 'echo ${X:+"${X##*/}"} done'],
+    ['a nested expansion with no inner quote', 'cat ${GSD_WS:+${GSD_WS##* }}'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  const blocked = [
+    ['a read after the nested expansion', 'echo ${X:+"${X##*/}"}; cat .env'],
+    ['a read after the shipped line shape', 'echo ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal; cat .env'],
+    ['a secret as the default', 'cat ${GSD_WS:-.env}'],
+    ['a secret as a nested default', 'cat ${GSD_WS:+"${GSD_WS:-.env}"}'],
+    ['a secret as a quoted default', 'cat ${GSD_WS:-".env"}'],
+    ['an expansion that never closes', 'cat ${GSD_WS:+"${GSD_WS##* }'],
+    ['a read inside a substitution beside the nested expansion', 'echo "$(cat ${X:+"${X##*/}"} .env)"'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: a secret read after the nested expansion is blocked for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo \${X:+"\${X##*/}"}; cat ${name}`)), name, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
