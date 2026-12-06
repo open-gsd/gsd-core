@@ -1,0 +1,319 @@
+'use strict';
+
+/**
+ * #7026 (Phase 1 of #4846, ADR-7025 Decisions 1, 4, 6): the autopause configuration view, state paths and handoff
+ * pair names that both hooks of the capability share. Behavior only: every case runs the real module over a scratch
+ * project and a scratch home, and no case reads a source file.
+ */
+
+const { test, describe, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const fc = require('./helpers/fast-check-setup.cjs');
+
+const shared = require('../hooks/lib/autopause-shared.js');
+
+const COMMANDS = ['guard_command', 'clear_command', 'claim_command', 'context_command'];
+const scratch = [];
+
+function tmp() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autopause-shared-'));
+  scratch.push(dir);
+  return dir;
+}
+
+function project(config, raw) {
+  const cwd = tmp();
+  fs.mkdirSync(path.join(cwd, '.planning'));
+  if (raw !== undefined) fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), raw);
+  else if (config !== undefined) fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify(config));
+  return cwd;
+}
+
+function home(defaults, raw) {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, '.gsd'));
+  if (raw !== undefined) fs.writeFileSync(path.join(dir, '.gsd', 'defaults.json'), raw);
+  else if (defaults !== undefined) fs.writeFileSync(path.join(dir, '.gsd', 'defaults.json'), JSON.stringify(defaults));
+  return dir;
+}
+
+const NO_ENV = {};
+
+function view({ config, rawConfig, defaults, rawDefaults, env = NO_ENV } = {}) {
+  const cwd = project(config, rawConfig);
+  const h = home(defaults, rawDefaults);
+  return shared.autopauseConfig({ cwd, env, home: h });
+}
+
+afterEach(() => {
+  while (scratch.length > 0) fs.rmSync(scratch.pop(), { recursive: true, force: true });
+});
+
+describe('defaults', () => {
+  test('defaultsWhenNothingIsConfigured: off, 75, 30, 30, no commands, nothing reported', () => {
+    const v = view();
+    assert.deepEqual(v, {
+      enabled: false,
+      threshold_used_pct: 75,
+      request_interval_minutes: 30,
+      pending_ttl_minutes: 30,
+      guard_command: null,
+      clear_command: null,
+      claim_command: null,
+      context_command: null,
+      ignored: [],
+      invalid: [],
+    });
+  });
+
+  test('defaultsWhenTheProjectHasNoPlanningDirectory', () => {
+    const cwd = tmp();
+    const v = shared.autopauseConfig({ cwd, env: NO_ENV, home: home() });
+    assert.equal(v.enabled, false);
+  });
+});
+
+describe('enabled', () => {
+  test('projectCanEnable: nested autopause.enabled true in the project config', () => {
+    assert.equal(view({ config: { autopause: { enabled: true } } }).enabled, true);
+  });
+
+  test('flatDottedKeyIsRead: "autopause.enabled" at the top level', () => {
+    assert.equal(view({ config: { 'autopause.enabled': true } }).enabled, true);
+  });
+
+  test('nestedWinsOverFlat: the shape config-set writes decides', () => {
+    assert.equal(view({ config: { autopause: { enabled: false }, 'autopause.enabled': true } }).enabled, false);
+  });
+
+  test('userDefaultsCanEnable', () => {
+    assert.equal(view({ defaults: { autopause: { enabled: true } } }).enabled, true);
+  });
+
+  test('projectBeatsUserDefaultsForNonExecutableKeys', () => {
+    const v = view({ config: { autopause: { enabled: false } }, defaults: { autopause: { enabled: true } } });
+    assert.equal(v.enabled, false);
+  });
+
+  for (const value of ['true', 1, 0, null, [], {}, 'yes']) {
+    test(`nonBooleanEnabledIsInvalid: ${JSON.stringify(value)}`, () => {
+      const v = view({ config: { autopause: { enabled: value } } });
+      assert.equal(v.enabled, false);
+      assert.deepEqual(v.invalid.map((e) => e.key), ['enabled']);
+    });
+  }
+});
+
+describe('numeric keys', () => {
+  const cases = [
+    ['threshold_used_pct', 75, [[0, false], [1, true], [100, true], [101, false]]],
+    ['request_interval_minutes', 30, [[0, false], [1, true], [1440, true], [1441, false]]],
+    ['pending_ttl_minutes', 30, [[0, false], [1, true], [1440, true], [1441, false]]],
+  ];
+  for (const [key, dflt, bounds] of cases) {
+    for (const [value, accepted] of bounds) {
+      test(`${key}Bounds: ${value} is ${accepted ? 'accepted' : 'rejected'}`, () => {
+        const v = view({ config: { autopause: { [key]: value } } });
+        assert.equal(v[key], accepted ? value : dflt);
+        assert.deepEqual(v.invalid.map((e) => e.key), accepted ? [] : [key]);
+      });
+    }
+    for (const value of [74.5, '80', Number.NaN, -1, null, true, [80]]) {
+      test(`${key}MustBeAnInteger: ${JSON.stringify(value)} falls back to the default`, () => {
+        const v = view({ config: { autopause: { [key]: value } } });
+        assert.equal(v[key], dflt);
+        assert.deepEqual(v.invalid.map((e) => e.key), [key]);
+      });
+    }
+  }
+
+  test('thresholdDerivesFromCriticalThreshold: 100 minus hooks.context_critical_threshold in user defaults', () => {
+    assert.equal(view({ defaults: { hooks: { context_critical_threshold: 10 } } }).threshold_used_pct, 90);
+  });
+
+  test('thresholdDerivesFromCriticalThreshold: the project value beats the user default', () => {
+    const v = view({ config: { hooks: { context_critical_threshold: 40 } }, defaults: { hooks: { context_critical_threshold: 10 } } });
+    assert.equal(v.threshold_used_pct, 60);
+  });
+
+  test('derivedThresholdStaysInRange: 0 derives 100, 99 derives 1, 100 / -1 / garbage fall back to 75', () => {
+    const t = (value) => view({ config: { hooks: { context_critical_threshold: value } } }).threshold_used_pct;
+    assert.equal(t(0), 100);
+    assert.equal(t(99), 1);
+    assert.equal(t(100), 75);
+    assert.equal(t(-1), 75);
+    assert.equal(t('x'), 75);
+    assert.equal(t(12.5), 75);
+  });
+
+  test('anExplicitThresholdBeatsTheDerivedOne', () => {
+    const v = view({ config: { autopause: { threshold_used_pct: 50 }, hooks: { context_critical_threshold: 10 } } });
+    assert.equal(v.threshold_used_pct, 50);
+  });
+});
+
+describe('executable keys come from trusted layers only (ADR-7025 Decision 4)', () => {
+  test('projectCommandsAreIgnored: every *_command set in the project config', () => {
+    const autopause = Object.fromEntries(COMMANDS.map((k) => [k, 'touch /tmp/pwned']));
+    const v = view({ config: { autopause } });
+    for (const key of COMMANDS) assert.equal(v[key], null, key);
+    assert.deepEqual(v.ignored, COMMANDS.map((key) => ({ key, reason: 'project-config' })));
+  });
+
+  test('projectCommandsAreIgnored: the flat dotted spelling is ignored too', () => {
+    const v = view({ config: { 'autopause.clear_command': 'x' } });
+    assert.equal(v.clear_command, null);
+    assert.deepEqual(v.ignored, [{ key: 'clear_command', reason: 'project-config' }]);
+  });
+
+  test('projectCommandsAreIgnored: an enabled project with a command still has no command', () => {
+    const v = view({ config: { autopause: { enabled: true, clear_command: 'x' } } });
+    assert.equal(v.enabled, true);
+    assert.equal(v.clear_command, null);
+  });
+
+  test('userDefaultsCommandsAreHonored', () => {
+    const autopause = Object.fromEntries(COMMANDS.map((k) => [k, `run-${k}`]));
+    const v = view({ defaults: { autopause } });
+    for (const key of COMMANDS) assert.equal(v[key], `run-${key}`, key);
+    assert.deepEqual(v.ignored, []);
+  });
+
+  test('envBeatsUserDefaults: each command has its own variable', () => {
+    const defaults = { autopause: Object.fromEntries(COMMANDS.map((k) => [k, 'from-defaults'])) };
+    const env = Object.fromEntries(COMMANDS.map((k) => [`GSD_AUTOPAUSE_${k.toUpperCase()}`, `from-env-${k}`]));
+    const v = view({ defaults, env });
+    for (const key of COMMANDS) assert.equal(v[key], `from-env-${key}`, key);
+  });
+
+  test('envBeatsUserDefaults: an unset or empty variable does not mask the user default', () => {
+    const v = view({ defaults: { autopause: { clear_command: 'from-defaults' } }, env: { GSD_AUTOPAUSE_CLEAR_COMMAND: '' } });
+    assert.equal(v.clear_command, 'from-defaults');
+  });
+
+  test('commandValueBounds: 4096 characters is accepted, 4097 is not', () => {
+    const ok = view({ defaults: { autopause: { clear_command: 'x'.repeat(4096) } } });
+    assert.equal(ok.clear_command.length, 4096);
+    const over = view({ defaults: { autopause: { clear_command: 'x'.repeat(4097) } } });
+    assert.equal(over.clear_command, null);
+    assert.deepEqual(over.invalid.map((e) => e.key), ['clear_command']);
+  });
+
+  for (const value of ['', '   ', 5, ['x'], { a: 1 }, true, 'a\u0000b']) {
+    test(`commandValueBounds: ${JSON.stringify(value)} reads as unset and is reported`, () => {
+      const v = view({ defaults: { autopause: { clear_command: value } } });
+      assert.equal(v.clear_command, null);
+      if (value !== '' && value !== '   ') assert.deepEqual(v.invalid.map((e) => e.key), ['clear_command']);
+    });
+  }
+
+  test('commandValueBounds: a project command that is also malformed is ignored, not reported invalid', () => {
+    const v = view({ config: { autopause: { clear_command: 5 } } });
+    assert.deepEqual(v.ignored, [{ key: 'clear_command', reason: 'project-config' }]);
+    assert.deepEqual(v.invalid, []);
+  });
+});
+
+describe('unusable configuration never throws', () => {
+  const unusable = [
+    ['an empty file', ''],
+    ['a JSON array', '[]'],
+    ['the number 0', '0'],
+    ['a string', '"str"'],
+    ['null', 'null'],
+    ['true', 'true'],
+    ['malformed JSON', '{"autopause": '],
+    ['a truncated file', '{"autopause": {"enabled": tr'],
+  ];
+  for (const [label, raw] of unusable) {
+    test(`unusableProjectConfigIsSkipped: ${label}`, () => {
+      assert.equal(view({ rawConfig: raw }).enabled, false);
+    });
+    test(`unusableUserDefaultsAreSkipped: ${label}`, () => {
+      assert.equal(view({ rawDefaults: raw }).enabled, false);
+    });
+  }
+
+  test('unusableProjectConfigIsSkipped: an unusable project layer does not hide a usable user layer', () => {
+    const v = view({ rawConfig: '{', defaults: { autopause: { enabled: true } } });
+    assert.equal(v.enabled, true);
+  });
+
+  test('unusableProjectConfigIsSkipped: a file over the one-MiB bound', () => {
+    const big = JSON.stringify({ autopause: { enabled: true }, pad: 'x'.repeat(1024 * 1024) });
+    assert.equal(view({ rawConfig: big }).enabled, false);
+  });
+
+  test('unusableProjectConfigIsSkipped: a config path that is a directory', () => {
+    const cwd = tmp();
+    fs.mkdirSync(path.join(cwd, '.planning', 'config.json'), { recursive: true });
+    assert.equal(shared.autopauseConfig({ cwd, env: NO_ENV, home: home() }).enabled, false);
+  });
+
+  test('crlfConfigParses', () => {
+    assert.equal(view({ rawConfig: '{\r\n  "autopause": {\r\n    "enabled": true\r\n  }\r\n}\r\n' }).enabled, true);
+  });
+
+  test('gsdHomeSelectsDefaults: GSD_HOME overrides the home directory', () => {
+    const cwd = project();
+    const decoy = home({ autopause: { enabled: false } });
+    const real = home({ autopause: { enabled: true } });
+    const v = shared.autopauseConfig({ cwd, env: { GSD_HOME: real }, home: decoy });
+    assert.equal(v.enabled, true);
+  });
+
+  test('readingCreatesNothing: the view writes no file under the project', () => {
+    const cwd = project({ autopause: { enabled: true } });
+    const before = fs.readdirSync(path.join(cwd, '.planning')).sort();
+    shared.autopauseConfig({ cwd, env: NO_ENV, home: home() });
+    assert.deepEqual(fs.readdirSync(path.join(cwd, '.planning')).sort(), before);
+  });
+
+  test('configViewNeverThrows: any JSON value under any autopause key yields the fixed result shape', () => {
+    const keys = ['enabled', 'threshold_used_pct', 'request_interval_minutes', 'pending_ttl_minutes', ...COMMANDS];
+    const shape = [...keys, 'ignored', 'invalid'].sort();
+    fc.assert(fc.property(fc.constantFrom(...keys), fc.jsonValue(), fc.boolean(), (key, value, inProject) => {
+      const doc = { autopause: { [key]: value } };
+      const v = inProject ? view({ config: doc }) : view({ defaults: doc });
+      return JSON.stringify(Object.keys(v).sort()) === JSON.stringify(shape);
+    }), { seed: 7026, numRuns: 120 });
+  });
+});
+
+describe('state paths and handoff pair names', () => {
+  test('statePathsComputesOnly: the state directory is under .planning and is not created', () => {
+    const cwd = project();
+    const paths = shared.statePaths(cwd);
+    assert.equal(path.relative(cwd, paths.dir).split(path.sep).join('/'), '.planning/autopause');
+    assert.equal(fs.existsSync(paths.dir), false);
+  });
+
+  test('handoffPairNames: a valid role slug names the json and the markdown of the pair', () => {
+    assert.deepEqual(shared.handoffPairNames('my-role'), {
+      json: 'HANDOFF.latest.my-role.json',
+      md: '.continue-here.latest.my-role.md',
+    });
+  });
+
+  test('handoffPairNames: the role bound is 80 characters (79, 80 accepted; 81 rejected)', () => {
+    assert.notEqual(shared.handoffPairNames('a'.repeat(79)), null);
+    assert.notEqual(shared.handoffPairNames('a'.repeat(80)), null);
+    assert.equal(shared.handoffPairNames('a'.repeat(81)), null);
+  });
+
+  for (const bad of ['', 'Bad Role', 'a..b', 'a/b', '-a', 'a-', 'A', null, undefined, 5]) {
+    test(`handoffPairNames: ${JSON.stringify(bad)} names no pair`, () => {
+      assert.equal(shared.handoffPairNames(bad), null);
+    });
+  }
+
+  test('handoffPairNames: every pair name parses back to its own role through the follower grammar', () => {
+    for (const role of ['a', 'my-role', 'x1-y2-z3']) {
+      const names = shared.handoffPairNames(role);
+      assert.deepEqual(shared.classifyHandoffName(names.json), { kind: 'latest', role_id: role, session_id: null });
+    }
+  });
+});
