@@ -3200,7 +3200,7 @@ describe('#7010: stateFieldValue treats YAML null spellings on current_phase as 
     });
   }
 
-  test('whitespace-padded and commented YAML null spellings on current_phase fall back like empty/absent', () => {
+  test('whitespace-padded, commented, and quoted YAML null spellings on current_phase fall back and preserve caller scope', () => {
     const commented = '---\ncurrent_phase: null # cleared\n---\n# Project State\n\n**Current Phase:** 4\n';
     assert.equal(
       stateFieldValue(extractFrontmatter(commented), stripFrontmatter(commented), 'current_phase', 'Current Phase').value,
@@ -3208,6 +3208,18 @@ describe('#7010: stateFieldValue treats YAML null spellings on current_phase as 
     );
     assert.equal(stateFieldValue({ current_phase: ' null ' }, '**Current Phase:** 5', 'current_phase', 'Current Phase').value, '5');
     assert.equal(stateFieldValue({ current_phase: ' ~ ' }, '', 'current_phase', 'Current Phase').value, null);
+    // Under FAILSAFE_SCHEMA, quoted `"null"`/`'~'` decodes identically to bare null/~.
+    for (const quotedNull of ['current_phase: "null"', "current_phase: '~'"]) {
+      const raw = `---\n${quotedNull}\n---\n# Project State\n\n**Current Phase:** 6\n`;
+      assert.equal(stateFieldValue(extractFrontmatter(raw), stripFrontmatter(raw), 'current_phase', 'Current Phase').value, '6', quotedNull);
+    }
+    assert.deepEqual(
+      stateFieldValue({ current_phase: 'null' }, '', 'current_phase', 'Current Phase', { scope: SCOPE.UNSCOPED }),
+      { value: null, scope: SCOPE.UNSCOPED },
+    );
+  });
+
+  test('empty, absent, JS null, and quoted-comment current_phase values (control)', () => {
     assert.equal(stateFieldValue({ current_phase: null }, '**Current Phase:** 5', 'current_phase', 'Current Phase').value, '5');
     assert.equal(stateFieldValue({}, '**Current Phase:** 5', 'current_phase', 'Current Phase').value, '5');
     assert.equal(stateFieldValue({}, '', 'current_phase', 'Current Phase').value, null);
@@ -3218,11 +3230,7 @@ describe('#7010: stateFieldValue treats YAML null spellings on current_phase as 
       const withBody = `---\n${yamlLine}\n---\n# Project State\n\n**Current Phase:** 6\n`;
       assert.equal(stateFieldValue(extractFrontmatter(withBody), stripFrontmatter(withBody), 'current_phase', 'Current Phase').value, '6', yamlLine);
     }
-    // Under FAILSAFE_SCHEMA, quoted `"null"`/`'~'` decodes identically to bare null/~; quoted comment text stays literal.
-    for (const quotedNull of ['current_phase: "null"', "current_phase: '~'"]) {
-      const raw = `---\n${quotedNull}\n---\n# Project State\n\n**Current Phase:** 6\n`;
-      assert.equal(stateFieldValue(extractFrontmatter(raw), stripFrontmatter(raw), 'current_phase', 'Current Phase').value, '6', quotedNull);
-    }
+    // Quoted comment text is not a bare YAML null scalar and stays literal.
     const quotedLiteral = '---\ncurrent_phase: "null # cleared"\n---\n# Project State\n\n**Current Phase:** 6\n';
     assert.equal(
       stateFieldValue(extractFrontmatter(quotedLiteral), stripFrontmatter(quotedLiteral), 'current_phase', 'Current Phase').value,
@@ -3230,7 +3238,7 @@ describe('#7010: stateFieldValue treats YAML null spellings on current_phase as 
     );
   });
 
-  test('real current_phase values (3, 03, 3.1, numeric 0) and non-null tokens are preserved', () => {
+  test('real current_phase values (3, 03, 3.1, numeric 0) and non-null tokens are preserved (control)', () => {
     for (const phase of ['3', '03', '3.1', '3A', '2-01']) {
       const raw = `---\ncurrent_phase: ${phase}\n---\n# Project State\n\n**Current Phase:** 9\n`;
       const fm = extractFrontmatter(raw);
@@ -3246,7 +3254,7 @@ describe('#7010: stateFieldValue treats YAML null spellings on current_phase as 
     }
   });
 
-  test('other STATE.md fields keep literal null and ~ frontmatter text unchanged', () => {
+  test('other STATE.md fields keep literal null and ~ frontmatter text unchanged (control)', () => {
     for (const [fmKey, bodyField] of [
       ['status', 'Status'],
       ['current_phase_name', 'Current Phase Name'],
@@ -3263,9 +3271,5 @@ describe('#7010: stateFieldValue treats YAML null spellings on current_phase as 
       }
     }
     assert.equal(stateFieldValue({ null: 'wrong', current_phase: '3' }, '**Current Phase:** 7', null, 'Current Phase').value, '7');
-    assert.deepEqual(
-      stateFieldValue({ current_phase: 'null' }, '', 'current_phase', 'Current Phase', { scope: SCOPE.UNSCOPED }),
-      { value: null, scope: SCOPE.UNSCOPED },
-    );
   });
 });

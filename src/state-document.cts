@@ -759,6 +759,12 @@ export function stateExtractField(content: string, fieldName: string): string | 
   return null;
 }
 
+// #7010: `extractFrontmatter` parses under js-yaml FAILSAFE_SCHEMA, so YAML
+// Core Schema null spellings arrive as literal strings rather than `null`.
+// On `current_phase` they mean "no phase" and must fall through to the body
+// ladder; other STATE.md fields keep literal `"null"`/`"~"` text intact.
+const YAML_NULL_SCALAR_RE = /^(?:null|Null|NULL|~)$/;
+
 /**
  * Single owner of the #1760 STATE.md field-extraction fallback chain: "read
  * field F, preferring the YAML frontmatter scalar, falling back to the body
@@ -817,12 +823,6 @@ export function stateExtractField(content: string, fieldName: string): string | 
  *
  * #1760 is the fallback chain's origin.
  */
-// #7010: `extractFrontmatter` parses under js-yaml FAILSAFE_SCHEMA, so YAML
-// Core Schema null spellings arrive as literal strings rather than `null`.
-// On `current_phase` they mean "no phase" and must fall through to the body
-// ladder; other STATE.md fields keep literal `"null"`/`"~"` text intact.
-const YAML_NULL_SCALAR_RE = /^(?:null|Null|NULL|~)$/;
-
 export function stateFieldValue(
   fm: Record<string, unknown>,
   body: string,
