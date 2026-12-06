@@ -1075,6 +1075,7 @@ the mapper. See [Post-Execute Codebase Drift Detection](FEATURES.md#27a-post-exe
 **What counts as drift:** additions are drift outside mapped territory;
 modifications and deletions are drift inside it.
 - New directory outside mapped paths (`new_dir`)
+- New file at the repository root, unmapped (`new_file`)
 - New barrel export at `(packages|apps)/*/src/index.*` (`barrel`)
 - New migration file (supabase/prisma/drizzle/src/migrations/…) (`migration`)
 - New route module under `routes/` or `api/` (`route`)
