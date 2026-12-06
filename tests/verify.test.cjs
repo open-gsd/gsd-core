@@ -4201,6 +4201,68 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
       { numRuns: 200 },
     );
   });
+
+  // ── #6233: a backtick span naming several paths is probed one path at a time ──
+
+  const probe = (body, files = {}) => verifySummaryCore(
+    resolveProjectContext(repo(body, files)), 'SUMMARY.md', Infinity, { checkCommits: false },
+  );
+
+  test('#6233: a span naming several paths is probed per path, not as one joined string', () => {
+    const r = probe(
+      'Built `src/a.py src/b.py` and `src/gone.py`.\n',
+      { 'src/a.py': 'x\n', 'src/b.py': 'x\n' },
+    );
+    assert.strictEqual(r.checks.files_created.checked, 3);
+    assert.strictEqual(r.checks.files_created.found, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, ['src/gone.py']);
+  });
+
+  test('#6233: a single-path span is unchanged', () => {
+    const r = probe('Built `src/only.py`.\n', { 'src/only.py': 'x\n' });
+    assert.deepStrictEqual(
+      { checked: r.checks.files_created.checked, found: r.checks.files_created.found, missing: r.checks.files_created.missing },
+      { checked: 1, found: 1, missing: [] },
+    );
+  });
+
+  test('#6233: comma-separated paths in one span are probed without the trailing comma', () => {
+    const r = probe('Built `src/a.py, src/b.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: tab and repeated spaces separate paths', () => {
+    const r = probe('Built `src/a.py \t  src/b.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: noise tokens in a multi-path span stay filtered', () => {
+    const r = probe(
+      'Touched `src/a.py https://example.com/y.html src/*.ts ../../etc/passwd.x docs.example.com/g.html`.\n',
+      { 'src/a.py': 'x\n' },
+    );
+    assert.strictEqual(r.checks.files_created.checked, 1);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: tokens without a file extension are not probed', () => {
+    const r = probe('Ran `cd src/foo && node scripts/x.cjs`.\n', { 'scripts/x.cjs': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 1);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: a future-mention line excludes every token of a multi-path span', () => {
+    const r = probe('The next phase will add `src/p.py src/q.py`.\n');
+    assert.strictEqual(r.checks.files_created.checked, 0);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: a path repeated across spans is probed once', () => {
+    const r = probe('Built `src/a.py src/b.py` then `src/a.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 2);
+  });
 });
 
 
