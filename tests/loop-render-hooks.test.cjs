@@ -18,7 +18,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const { cleanup, createTempDir, createTempProject, runGsdToolsCaptured } = require('./helpers.cjs');
-const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const {
   resolveLoopHooks,
@@ -1631,7 +1631,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   for (const [opts, drop] of [[{ phase: '' }, 'INVALID_TOKEN'], [{ phaseDir: '' }, 'PHASE_DIR_ALONE']]) {
     test(`[phase] resolveActiveHooksForPoint with ${JSON.stringify(opts)} drops as ${drop}`, (t) => {
       const dir = widgets.make(t);
-      expectOutcome(resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', opts), drops(drop), resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', {}));
+      expectOutcome(resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', opts), drops(drop), resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', {}));
     });
   }
 
@@ -1642,10 +1642,10 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       const st = realStat(p, ...rest);
       return st && st.isDirectory() ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: rest[0] && rest[0].bigint ? 0n : 0 }) : st;
     });
-    const result = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/07-other' });
+    const result = resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/07-other' });
     assert.strictEqual(result.context, undefined);
     assert.strictEqual(result.phaseDrop, PHASE_DROP.DIR_MISMATCH);
-    const same = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/05-widgets' });
+    const same = resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '05', phaseDir: '.planning/phases/05-widgets' });
     assert.deepStrictEqual(same.context, W05.context);
   });
 
@@ -1656,7 +1656,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
       fc.oneof(fc.string(), fc.constantFrom('05', '5', '005', '05-widgets', '../05', '')),
       fc.option(fc.string(), { nil: undefined }),
       (phase, phaseDir) => {
-        const { context } = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase, phaseDir });
+        const { context } = resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase, phaseDir });
         if (context !== undefined) assert.deepStrictEqual(context, W05.context);
         // A --phase-dir that names no phase directory of this project never yields a context (it is a cross-check).
         if (phaseDir !== undefined && phaseDir !== '' && !phaseDir.includes('05-widgets')) assert.strictEqual(context, undefined);
@@ -1667,7 +1667,7 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
   test('[property] every spelling of the real phase yields context with the real directory', (t) => {
     const dir = widgets.make(t);
     fc.assert(fc.property(fc.constantFrom('05', '5', '005', '05-widgets'), (phase) => {
-      const { context } = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase });
+      const { context } = resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase });
       assert.ok(context, `${phase} must resolve`);
       assert.strictEqual(context.phaseDir, W05.context.phaseDir);
       assert.strictEqual(typeof context.phase, 'string');
@@ -1706,18 +1706,18 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const fresh = resolverWithLocator(t, (orig) => (...a) => { calls.push(a[1]); return orig(...a); });
     // positive control: a safe token on a safe directory is looked up and resolves
     const ok = custom('05-x').make(t);
-    const good = fresh.resolveActiveHooksForPoint(contextForRoot(ok), 'plan:pre', { phase: '05' });
+    const good = fresh.resolveActiveHooksForPoint(resolveProjectContext(ok), 'plan:pre', { phase: '05' });
     assert.deepStrictEqual(calls, ['05']);
     assert.deepStrictEqual(good.context, resolves('05', '05-x').context);
     for (const id of ['a`id`', 'a;id', 'AB$(id)']) {
       calls.length = 0;
       const dir = custom(`${id}-hostile`).make(t);
-      const hostile = fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: id });
+      const hostile = fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: id });
       assert.strictEqual(hostile.context, undefined, id);
       assert.strictEqual(hostile.phaseDrop, PHASE_DROP.INVALID_TOKEN, id);
       assert.deepStrictEqual(calls, [], `${id}: no lookup before the token check`);
       // a safe token on the same fixture is still looked up and merely unresolved
-      assert.strictEqual(fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: 'a' }).phaseDrop, PHASE_DROP.UNRESOLVED);
+      assert.strictEqual(fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: 'a' }).phaseDrop, PHASE_DROP.UNRESOLVED);
     }
   });
 
@@ -1731,9 +1731,9 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     });
     const dir = plain('02-beta').make(t);
     // positive control: the same project resolves while the lookup does not throw
-    assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);
+    assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);
     hostile = true;
-    const r = fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' });
+    const r = fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '02' });
     assert.strictEqual(r.context, undefined);
     assert.strictEqual(r.phaseDrop, PHASE_DROP.CONFIG_FAULT);
     assert.ok(r.warnings.length > 0, 'a drop carries a warning');
@@ -1744,10 +1744,10 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     const fresh = resolverWithLocator(t, (orig) => (...a) => ({ ...orig(...a), phase_number: returned }));
     const dir = plain('02-beta').make(t);
     returned = '02';
-    assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);
+    assert.deepStrictEqual(fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '02' }).context, resolves('02', '02-beta').context);
     for (const bad of ['02;id', '$(id)', '`id`', '', 'a'.repeat(65)]) {
       returned = bad;
-      const r = fresh.resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: '02' });
+      const r = fresh.resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: '02' });
       assert.strictEqual(r.context, undefined, JSON.stringify(bad));
       assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN, JSON.stringify(bad));
     }
@@ -1813,7 +1813,7 @@ describe('cmdLoopRenderHooks --phase echoed values (#4030)', () => {
     const [bidi, zeroWidth] = [String.fromCharCode(0x202e), String.fromCharCode(0x200b)];
     const token = `9a${bidi}b${zeroWidth}c`;
     const dir = plain('01-x').make(t);
-    const r = resolveActiveHooksForPoint(contextForRoot(dir), 'plan:pre', { phase: token });
+    const r = resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: token });
     assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN);
     const [w] = atLeast(r.phaseEchoed, 1, JSON.stringify(r));
     assert.ok(!w.includes(bidi) && !w.includes(zeroWidth), 'no raw bidi or zero-width character in the echoed token');
