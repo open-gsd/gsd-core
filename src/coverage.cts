@@ -31,7 +31,7 @@ const { output, error } = io;
 import coreUtils = require('./core-utils.cjs');
 const { toPosixPath } = coreUtils;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 
 // ─── Frozen typed-IR surface ────────────────────────────────────────────────
@@ -466,7 +466,9 @@ function classifyContent(content: string, summaryFile: string): ClassifyResult {
 
 // ─── CLI command ────────────────────────────────────────────────────────────
 
-function cmdClassify(cwd: string, options: { summary?: string; file?: string } = {}, raw: boolean): void {
+function cmdClassify(ctx: ProjectContext, options: { summary?: string; file?: string } = {}, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdClassify');
+  const cwd = ctx.projectRoot;
   const filePath = options.summary || options.file;
   if (!filePath) {
     error('SUMMARY file required: use uat classify-coverage --summary <path>');
