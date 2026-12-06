@@ -637,6 +637,7 @@
   "hooks/lib/isolation-deny-reason.js",
   "hooks/lib/isolation-sentinel.js",
   "hooks/lib/secret-read-exemptions.js",
+  "hooks/lib/shell-tool-command.js",
   "hooks/managed-hooks-registry.cjs",
   "hooks/package.json",
   "mcp_config.json",

@@ -24,6 +24,7 @@ const { tokenize, skipToSubcommand } = require('./lib/git-cmd.js');
 const { HOOK_ON_CRASH, allow, deny, crash } = require('./lib/hook-exit.js');
 const { readConfigFileBounded, projectConfigPath } = require('./lib/config-read.js');
 const { reportIfUndetermined, gitEnv, BLOCKING_GUARD_PROBE_TIMEOUT_MS } = require('./lib/git-probe.js');
+const { normalizeShellToolPayload } = require('./lib/shell-tool-command.js');
 
 // This guard is almost entirely advisory (fail open — a broken advisory must
 // never wedge every tool call), with ONE hard block (#3504 force-add-on-
@@ -156,7 +157,7 @@ function emitForceAddBlock(origin) {
 function failClosedBlockContext(rawInput) {
   let data;
   try {
-    data = normalizeKimiPayload(JSON.parse(rawInput));
+    data = normalizeShellToolPayload(normalizeKimiPayload(JSON.parse(rawInput)));
   } catch {
     return false;
   }
@@ -290,7 +291,8 @@ process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', () => {
   clearTimeout(stdinTimeout);
   try {
-    const data = normalizeKimiPayload(JSON.parse(input));
+    // #6982: a shell command run through another tool (lean-ctx ctx_shell/ctx_execute/ctx_call) is judged as Bash.
+    const data = normalizeShellToolPayload(normalizeKimiPayload(JSON.parse(input)));
     // #3504 test-only fault seam: throws right after parse so the fail-closed
     // posture of the outer catch is exercisable — no JSON-expressible input
     // throws in this handler today (#2547/#2595 hardened every read). Gated on
