@@ -5263,6 +5263,12 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
       if (hit) return hit;
     }
 
+    // GNU parallel and its `sem` alias run the command they are given (#6419).
+    if (base === 'parallel' || base === 'sem') {
+      const hit = scanParallel(operands, s, bySeg, sepAfter, depth, reading);
+      if (hit) return hit;
+    }
+
     if (SHELL_INTERPRETERS.has(base)) {
       const hit = scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading);
       if (hit) return hit;
@@ -6313,6 +6319,7 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
+  if (cmd.base === 'parallel' || cmd.base === 'sem') return scanParallel(cmd.operands, s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'xargs') return scanXargsPipe(cmd.operands, s, bySeg, sepAfter, depth, reading);
   return null;
 }
@@ -6361,6 +6368,54 @@ function scanWatch(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, r
   // itself may be a shell or a launcher that does (`watch -x sh -c 'cat .env'`).
   if (exec) return scanLaunchedCommand(operands.slice(k), s, bySeg, sepAfter, depth, reading);
   return findSecretRead(operands.slice(k).map((w) => w.text).join(' '), depth + 1);
+}
+
+// GNU parallel and `sem` (its `--semaphore` alias) (#6419). Parallel runs its command words through a shell when they
+// are one string, runs a shell given as the command, takes its arguments from stdin the way xargs does, and with no
+// command runs each stdin line as one. The command is the words after parallel's own options up to the first
+// argument separator; the words after it are arguments, which the ordinary operand check reads. `parallel cat ::::
+// list` reads names from a file the guard cannot see: a documented gap.
+const PARALLEL_SEPARATORS = new Set([':::', '::::', ':::+', '::::+']);
+// Short options that take a value in the next word (or attached). Only options known to: an unlisted valued option
+// leaves its value to be read as the command, which can only add a deny, while a wrongly listed flag would hide it.
+const PARALLEL_VALUE_SHORT = 'aCdEIjLlNnPS';
+const PARALLEL_VALUE_LONG = new Set(['--arg-file', '--colsep', '--delay', '--delimiter', '--eof', '--id', '--jobs', '--joblog',
+  '--load', '--max-args', '--max-procs', '--max-replace-args', '--nice', '--replace', '--results', '--retries', '--sshlogin',
+  '--sshloginfile', '--timeout', '--tmpdir', '--workdir']);
+function scanParallel(operands, s, bySeg, sepAfter, depth, reading) {
+  let k = 0;
+  for (; k < operands.length; k++) {
+    const text = operands[k].text;
+    if (text === '--') { k++; break; }
+    if (!text.startsWith('-') || text === '-') break;
+    if (text.startsWith('--')) {
+      if (!text.includes('=') && PARALLEL_VALUE_LONG.has(text)) k++;
+      continue;
+    }
+    for (let c = 1; c < text.length; c++) {
+      if (PARALLEL_VALUE_SHORT.includes(text[c])) {
+        if (c === text.length - 1) k++; // `-j 4`: the value is the next word; `-j4` carries it
+        break;
+      }
+    }
+  }
+  let end = k;
+  while (end < operands.length && !PARALLEL_SEPARATORS.has(operands[end].text)) end++;
+  const command = operands.slice(k, end);
+  if (command.length === 0) {
+    // No command: each stdin line is one, so the text piped in is a script.
+    const piped = pipeSourceText(s, bySeg, sepAfter);
+    return piped === null ? null : findSecretRead(piped, depth + 1);
+  }
+  // One command string is a shell script; several words are joined into one as `watch` does.
+  const script = findSecretRead(command.map((w) => w.text).join(' '), depth + 1);
+  if (script) return script;
+  const launched = scanLaunchedCommand(command, s, bySeg, sepAfter, depth, reading);
+  if (launched) return launched;
+  // The words parallel reads on stdin fill the command, as xargs's do: `{}` is the replace string.
+  const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
+  if ((op !== '|' && op !== '|&') || prevSeg < 0) return null;
+  return scanXargsPipe([{ text: '-I{}' }, ...command], s, bySeg, sepAfter, depth, reading);
 }
 
 // ---------------------------------------------------------------------------
