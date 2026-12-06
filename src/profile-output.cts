@@ -27,6 +27,8 @@ import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import frontmatterModule from './frontmatter.cjs';
+const { extractFrontmatter } = frontmatterModule;
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -547,8 +549,20 @@ function generateSkillsSection(ctx: ProjectContext): SectionResult {
 
   const lines = ['| Skill | Description | Path |', '|-------|-------------|------|'];
   for (const skill of discovered) {
-    // Sanitize table cell content (escape backslashes first, then pipes)
-    const desc = skill.description.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ').trim();
+    // Sanitize table cell content (escape backslashes first, then pipes). Split on every line
+    // terminator (LF, CR, NEL, LS, PS; `splitLines` takes only `\r?\n`), trim the pieces, drop
+    // empty ones and join with one space, so the skill stays one row; any remaining C0/C1 control
+    // but tab, and DEL, becomes a space. Single-character matches keep this linear (ADR-3212 §5)
+    // (#7039).
+    const desc = skill.description
+      .replace(/\\/g, '\\\\')
+      .replace(/\|/g, '\\|')
+      .split(/[\r\n\u0085\u2028\u2029]/)
+      .map((piece) => piece.trim())
+      .filter((piece) => piece !== '')
+      .join(' ')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u0084\u0086-\u009F]/g, ' ')
+      .trim();
     const safeName = skill.name.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
     lines.push(`| ${safeName} | ${desc} | \`${skill.path}/SKILL.md\` |`);
   }
@@ -557,8 +571,9 @@ function generateSkillsSection(ctx: ProjectContext): SectionResult {
 }
 
 /**
- * Extract name and description from YAML-like frontmatter in a SKILL.md file.
- * Handles multi-line description values (continuation lines indented with spaces).
+ * Extract name and description from the frontmatter of a SKILL.md file. The description is the
+ * `extractFrontmatter` value when it parses to a string; otherwise, and for the name, a line
+ * reader that joins indented continuation lines is used.
  */
 function extractSkillFrontmatter(content: string): { name: string; description: string } {
   const result = { name: '', description: '' };
@@ -587,6 +602,13 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
       currentKey = '';
     }
   }
+
+  // The description is the YAML-parsed value, as the skills manifest (`init.cts`) and the
+  // project-skills health rule read it, so no block-scalar indicator or quotes reach the table
+  // (#7039). A block that YAML refuses (it reads as `{}`) or a non-string keeps the line reader's
+  // value.
+  const parsedDescription: unknown = extractFrontmatter(content).description;
+  if (typeof parsedDescription === 'string') result.description = parsedDescription;
 
   return result;
 }
