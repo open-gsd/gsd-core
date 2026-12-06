@@ -2669,10 +2669,11 @@ describe('enh-770: Claude install is idempotent for the new hook events', () => 
     const result2 = install(false, 'claude', { installerMigrations: [] });
     const s2 = result2.settings;
 
-    for (const event of ['SubagentStop', 'Stop', 'PreCompact']) {
+    // Stop carries two managed hooks since #7027 (the context monitor and the autopause hook); the count must not grow.
+    for (const [event, expected] of [['SubagentStop', 1], ['Stop', 2], ['PreCompact', 1]]) {
       const cmds = hooksForEvent(s2, event);
-      assert.strictEqual(cmds.length, 1,
-        `Event ${event} should have exactly 1 hook after idempotent reinstall; got ${cmds.length}: ${JSON.stringify(cmds)}`);
+      assert.strictEqual(cmds.length, expected,
+        `Event ${event} should have exactly ${expected} hook(s) after idempotent reinstall; got ${cmds.length}: ${JSON.stringify(cmds)}`);
     }
   });
 
