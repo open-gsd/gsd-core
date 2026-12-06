@@ -15,7 +15,7 @@ import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -253,7 +253,7 @@ function cmdListTodos(ctx: ProjectContext, area: string | undefined, raw: boolea
   // #4256: todos are root-scoped shared state — resolve via todosDir(cwd),
   // never planningDir(cwd) (workstream-scoped), or the listing goes empty
   // under a workstream.
-  const pendingDir = path.join(todosDir(cwd), 'pending');
+  const pendingDir = path.join(todosDir(ctx), 'pending');
 
   let count = 0;
   const todos: Array<{ file: string; created: string; title: string; area: string; path: string; severity?: string }> = [];
@@ -346,7 +346,7 @@ function deriveSeedIdentity(stem: string, rawFmId: unknown): { seed_id: string; 
 function cmdListSeeds(ctx: ProjectContext, statusFilter: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdListSeeds');
   const cwd = ctx.projectRoot;
-  const planDir = planningDir(cwd);
+  const planDir = planningDir(ctx);
   const seedsDir = path.join(planDir, 'seeds');
   const wantStatus = statusFilter ? statusFilter.trim().toLowerCase() : null;
 
@@ -465,8 +465,7 @@ function cmdVerifyPathExists(ctx: ProjectContext, targetPath: string | undefined
 
 function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdHistoryDigest');
-  const cwd = ctx.projectRoot;
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   const digest: {
     phases: Record<string, { name: string; provides: Set<string> | string[]; affects: Set<string> | string[]; patterns: Set<string> | string[] }>;
     decisions: Array<{ phase: string; decision: string }>;
@@ -2333,7 +2332,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
             };
             /* eslint-enable @typescript-eslint/no-require-imports */
             // git and the base-branch config read run in the worktree root here, as before this took a context.
-            const resolvedBase = gitBaseBranch.resolveBaseBranch(contextForRoot(cwd));
+            const resolvedBase = gitBaseBranch.resolveBaseBranch(resolveProjectContext(cwd, { explicit: cwd }));
             if (resolvedBase && resolvedBase !== currentBranch.stdout.trim()) {
               createBlockReason =
                 `the current branch "${currentBranch.stdout.trim()}" is not the ` +
@@ -3567,10 +3566,9 @@ async function cmdWebsearch(query: string | undefined, options: WebsearchOptions
 
 function cmdProgressRender(ctx: ProjectContext, format: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdProgressRender');
-  const cwd = ctx.projectRoot;
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   const milestone = getMilestoneInfo(ctx).value;
-  const phaseIdConvention = resolvePhaseIdConvention(cwd);
+  const phaseIdConvention = resolvePhaseIdConvention(ctx);
   const milestoneDisplay = phaseIdConvention === 'bracket'
     ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(ctx).project_code)
     : null;
@@ -3702,7 +3700,7 @@ function cmdTodoMatchPhase(ctx: ProjectContext, phase: string | undefined, raw: 
   if (!phase) { error('phase required for todo match-phase'); }
 
   // #4256: root-scoped todos read — see cmdListTodos.
-  const pendingDir = path.join(todosDir(cwd), 'pending');
+  const pendingDir = path.join(todosDir(ctx), 'pending');
   const todos: Array<{
     file: string;
     title: string;
@@ -3879,7 +3877,7 @@ function cmdTodoComplete(ctx: ProjectContext, filename: string | undefined, opti
   // #4256: root-scoped todos read/write — see cmdListTodos. The pending and
   // completed halves of the move must resolve from the SAME root or the
   // completion would strand files where no reader looks.
-  const todosRoot = todosDir(cwd);
+  const todosRoot = todosDir(ctx);
   const pendingDir = path.join(todosRoot, 'pending');
   const completedDir = path.join(todosRoot, 'completed');
 
@@ -4013,7 +4011,7 @@ function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions
       const slug = generateSlugInternal(name);
       // #3287: apply project_code prefix to stay consistent with phase.add/phase.insert
       const scaffoldConfig = phaseDirectoryOptions(ctx, undefined, '');
-      const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+      const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)
         ? fs.readFileSync(roadmapPath, 'utf8') : '';
       const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
@@ -4042,14 +4040,13 @@ function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions
 function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStats');
   // ADR-4908 §3: `.planning` reads resolve against projectRoot; the commit-history git calls run in worktreeRoot.
-  const cwd = ctx.projectRoot;
   const gitCwd = ctx.worktreeRoot;
-  const phasesDir = planningPaths(cwd).phases;
-  const roadmapPath = planningPaths(cwd).roadmap;
-  const reqPath = planningPaths(cwd).requirements;
-  const statePath = planningPaths(cwd).state;
+  const phasesDir = planningPaths(ctx).phases;
+  const roadmapPath = planningPaths(ctx).roadmap;
+  const reqPath = planningPaths(ctx).requirements;
+  const statePath = planningPaths(ctx).state;
   const milestone = getMilestoneInfo(ctx).value;
-  const phaseIdConvention = resolvePhaseIdConvention(cwd);
+  const phaseIdConvention = resolvePhaseIdConvention(ctx);
   const milestoneDisplay = phaseIdConvention === 'bracket'
     ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(ctx).project_code)
     : null;

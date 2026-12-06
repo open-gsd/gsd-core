@@ -85,7 +85,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     splitLines(text).find((l) => l.startsWith('PR_BASE=$(git remote')), // the one resolver; its fence also loads gsd-tools, so only this line runs
     // run-with-timeout <secs> -- cmd...: log the call, then exec cmd (the real verb bounds it; the log proves it was used).
     // `arms` are case arms matched against the command (after the bound), to make one call fail, time out or lose output.
-    `gsd_run() { if [ "$1" = run-with-timeout ]; then echo "$*" >> .git/rwt.log; echo "$2" >> .git/rwt.bound; shift 3; case "$*" in ${arms} esac; "$@"; else echo ${mode}; fi; }`,
+    `gsd_run() { if [ "$1" = run-with-timeout ]; then echo "$*" >> .git/rwt.log; echo "$2" >> .git/rwt.bound; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then git rev-parse --show-toplevel; else echo ${mode}; fi; }`,
     prelude || `gh() { ${gh}; }`, // hermetic: no network lookup unless a test supplies one
     b('PR_STRICT=$(gsd_run query config-get'), // the mode and the filter projections come first; the preconditions read them
     b(TRANSIENT_DIRS_MARKER),

@@ -48,7 +48,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 import verificationMod = require('./verification.cjs');
 const { reportStatusOf, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -983,7 +983,6 @@ interface AuditPhaseTarget {
  */
 function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets: AuditPhaseTarget[]; activeUnreadable: boolean } {
   requireProjectContext(ctx, 'listAuditPhaseTargets');
-  const cwd = ctx.projectRoot;
   const targets: AuditPhaseTarget[] = [];
   let activeUnreadable = false;
 
@@ -1008,7 +1007,7 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
-    for (const archived of getAllArchivedPhaseDirs(contextForRoot(cwd))) {
+    for (const archived of getAllArchivedPhaseDirs(ctx)) {
       targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone });
     }
   } catch {
@@ -1350,13 +1349,12 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
  */
 function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
   requireProjectContext(ctx, 'auditOpenArtifacts');
-  const cwd = ctx.projectRoot;
-  const planDir = planningDir(cwd);
+  const planDir = planningDir(ctx);
 
   const debugSessions = (() => {
     // #5042: debug sessions are shared project state; workflow writers use
     // the root .planning/debug directory even when a workstream is active.
-    try { return scanDebugSessions(debugDir(cwd)); } catch { return { items: [{ scan_error: true, slug: '', status: '', updated: '', hypothesis: '' }], acknowledged: 0 }; }
+    try { return scanDebugSessions(debugDir(ctx)); } catch { return { items: [{ scan_error: true, slug: '', status: '', updated: '', hypothesis: '' }], acknowledged: 0 }; }
   })();
 
   const quickTasks = (() => {
@@ -1373,7 +1371,7 @@ function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
     // scoped planDir every other scan below receives. Reading planDir here
     // made audit-open print "All artifact types clear. Safe to proceed."
     // with pending todos on disk under a workstream.
-    try { return scanTodos(todosDir(cwd)); } catch { return { items: [{ scan_error: true, filename: '', priority: '', area: '', summary: '' }], acknowledged: 0 }; }
+    try { return scanTodos(todosDir(ctx)); } catch { return { items: [{ scan_error: true, filename: '', priority: '', area: '', summary: '' }], acknowledged: 0 }; }
   })();
 
   const seeds = (() => {
@@ -1690,7 +1688,6 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
 
 function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdAuditAcknowledge');
-  const cwd = ctx.projectRoot;
   // args already has the family + subcommand tokens stripped by the caller
   // (audit-command-router.cts:147 passes `hubArgs.slice(2)`), so validation
   // begins at index 0 — there is no positional this handler owns itself.
@@ -1716,7 +1713,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   // through the clock seam, which honors the GSD_NOW_MS pin (#474).
   const at = (atFlag as string | null) || realClock.localToday();
 
-  const planDir = planningDir(cwd);
+  const planDir = planningDir(ctx);
   const markerBase = { milestone: milestone as string, at };
 
   // #3078-CR MEDIUM 2: every `fs.readFileSync` in this function (below, and
@@ -1880,7 +1877,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     // pass it as BOTH the path base and the requireSafePath boundary. The
     // old workstream-scoped planDir boundary would refuse a root todos file
     // outright, and even a path fix alone would have thrown here.
-    const rootTodos = todosDir(cwd);
+    const rootTodos = todosDir(ctx);
     safeFilePath = requireSafePath(path.join(rootTodos, 'pending', filename as string), rootTodos, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     if (!fs.existsSync(safeFilePath)) ioError(`file not found: todos/pending/${filename as string}`);
     currentValue = ''; // presence-only — see scanTodos

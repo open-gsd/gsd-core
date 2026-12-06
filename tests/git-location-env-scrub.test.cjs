@@ -17,6 +17,7 @@ const proj = lib('shell-command-projection');
 const gitOrThrow = (args, o = {}) => rawGitOrThrow(args, { ...o, env: proj.scrubGitLocationEnv(process.env) });
 const probe = require(path.join(ROOT, 'hooks', 'lib', 'git-probe.js'));
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const hookPath = (name) => path.join(ROOT, 'hooks', name);
 
 describe('git location env scrub (#5548)', () => {
@@ -210,7 +211,7 @@ describe('git location env scrub (#5548)', () => {
       // Run the workflow's real lines (the unset, the cd and ROOT, then the dirty scan through DIRTY_REPOS=…), not a copy.
       const md = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8').split('\r').join('');
       const endMark = 'DIRTY_REPOS=$(cat "$DIRTY_FILE")';
-      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^cd "\$\(git rev-parse --show-toplevel\)".*$/m, /^ROOT=\$PWD$/m].map((re) => (md.match(re) || [])[0]);
+      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^cd "\$\(gsd_run query project-context --raw\)".*$/m, /^ROOT=\$PWD$/m].map((re) => (md.match(re) || [])[0]);
       const start = md.indexOf('DIRTY_FILE=$(mktemp)');
       const end = md.indexOf(endMark, start);
       assert.ok(!head.includes(undefined) && start >= 0 && end > start, 'sub-repo dirty-scan block not found');
@@ -225,7 +226,7 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })"`], {
+      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$(cd "$ROOT" && { pwd -W 2>/dev/null || pwd; })"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
       const [dirty, root] = r.stdout.split('\n').slice(-2);

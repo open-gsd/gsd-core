@@ -55,8 +55,8 @@ const MACOS_GENERATED_PATH = path.join(ROOT, 'scripts', 'lib', 'macos-conformanc
 // constant in the same change, so the bound only tightens. Do not raise a number to make a red test green.
 // The count is a fresh sweep of the live tree, the same one the committed generated lists carry. An equal-count
 // swap (one signal-bearing file in, one tier file out) is caught by the list-equality assertions below, not here.
-const WINDOWS_TIER_SIZE_BASELINE = 364; // the per-PR join history lives in git log of this line (ADR-6315: a comment holds no history of a number)
-const MACOS_TIER_SIZE_BASELINE = 310; // same: see git log of this line
+const WINDOWS_TIER_SIZE_BASELINE = 367; // the per-PR join history lives in git log of this line (ADR-6315: a comment holds no history of a number)
+const MACOS_TIER_SIZE_BASELINE = 314; // same: see git log of this line
 
 // A tier of `count` files against its committed baseline: nonzero, not above, not below.
 function assertTierAtBaseline(count, baseline, label, constantName) {
