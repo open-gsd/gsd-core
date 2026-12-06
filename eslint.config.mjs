@@ -49,6 +49,7 @@ import namedArgsSpecFromRegistry from './eslint-rules/named-args-spec-from-regis
 import directiveNamesIssue from './eslint-rules/directive-names-issue.cjs';
 import maxCommentBlockLines from './eslint-rules/max-comment-block-lines.cjs';
 import noAdhocEnvIsolation from './eslint-rules/no-adhoc-env-isolation.cjs';
+import noRawRootResolution from './eslint-rules/no-raw-root-resolution.cjs';
 
 const unconfinedPathJoinAllowlist = require('./eslint-rules/no-unconfined-path-join.allowlist.json');
 const adhocConfigMergeAllowlist = require('./eslint-rules/no-adhoc-config-merge.allowlist.json');
@@ -108,6 +109,7 @@ const localPlugin = {
     'directive-names-issue': directiveNamesIssue,
     'max-comment-block-lines': maxCommentBlockLines,
     'no-adhoc-env-isolation': noAdhocEnvIsolation,
+    'no-raw-root-resolution': noRawRootResolution,
   },
 };
 
@@ -909,6 +911,19 @@ export default tseslint.config(
       // site and must stay empty. The allowlist is validated by identity in
       // tests/no-adhoc-config-merge.allowlist.test.cjs via scripts/lib/allowlist-ratchet.cjs.
       'local/no-adhoc-config-merge': ['error', adhocConfigMergeAllowlist],
+    },
+  },
+
+  // ── first-party source — no-raw-root-resolution (#6047, ADR-4908 §6) ─────────
+  // Only src/project-context.cts resolves a root. gsd-core/bin/lib/** is the emitted copy of src/ and
+  // is not listed; tests/** assert git facts against real git on purpose.
+  {
+    files: ['src/**/*.cts', 'src/**/*.ts', 'bin/**/*.js', 'gsd-core/bin/*.cjs', 'gsd-core/bin/shared/**/*.cjs', 'hooks/**/*.js'],
+    plugins: {
+      local: localPlugin,
+    },
+    rules: {
+      'local/no-raw-root-resolution': 'error',
     },
   },
 
