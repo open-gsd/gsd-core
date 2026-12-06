@@ -5654,10 +5654,11 @@ describe('#5786: readRecordedPlanTotal prefers an explicit Total Plans in Phase'
  * refuses or declines.
  *
  * `advancePlanCore` returned `reassemble(body)` on the `plan_position_unreadable`
- * and `ambiguous_plan_position` refusals. `reassemble` rebuilds the frontmatter
- * (re-quotes scalars, adds synced fields), so the returned document differed
+ * and `ambiguous_plan_position` refusals. `reassemble` re-serializes the
+ * existing frontmatter (re-quoting scalars), so the returned document differed
  * from the input; the read-modify-write no-op guard (`modified === content`)
- * never fired and the refusal was written to disk. A refusal must be a no-op
+ * did not fire, the sync step then added its fields, and the refusal was
+ * written to disk. A refusal must be a no-op
  * whatever shape the frontmatter has.
  */
 
