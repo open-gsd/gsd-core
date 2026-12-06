@@ -106,6 +106,14 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase').verifier_enabled, true);
   });
 
+  test('a stray flat verifier key never vetoes an explicit workflow.verifier: false', (t) => {
+    for (const flat of [false, true]) {
+      const { root, phaseDir } = project(t, { verifier: flat, workflow: { verifier: false } });
+      assert.equal(status(root, phaseDir).status, 'skipped', `flat ${flat}`);
+      assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase').verifier_enabled, false, `flat ${flat}`);
+    }
+  });
+
   test('init execute-phase reports verifier_enabled false for the explicit toggle', (t) => {
     const { root } = project(t, OFF);
     assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase').verifier_enabled, false);
@@ -187,6 +195,25 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
     assert.equal(progress.complete, false);
     assert.match(fs.readFileSync(roadmapPath, 'utf8'), /- \[ \] \*\*Phase 1: Alpha\*\*/);
+  });
+
+  test('roadmap update-plan-progress leaves a skipped phase that phase complete marked complete', (t) => {
+    const { root } = project(t, OFF);
+    const roadmapPath = path.join(root, '.planning', 'ROADMAP.md');
+    fs.writeFileSync(roadmapPath, ROADMAP.replace('## Phase Details', [
+      '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '| --- | --- | --- | --- |',
+      '| 1. Alpha | 0/1 | In Progress | - |', '',
+      '## Phase Details',
+    ].join('\n')));
+    json(runGsdTools(['phase', 'complete', '1'], root), 'phase complete');
+    const marked = fs.readFileSync(roadmapPath, 'utf8');
+    assert.match(marked, /- \[x\] \*\*Phase 1: Alpha\*\*/, 'precondition: phase complete ticked the phase');
+    assert.match(marked, /\| 1\. Alpha \| 1\/1 \| Complete +\| \d{4}-\d{2}-\d{2} \|/, 'precondition: phase complete stamped the row');
+    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
+    assert.equal(progress.complete, true);
+    assert.equal(fs.readFileSync(roadmapPath, 'utf8'), marked, 'the marked phase stays complete, row and date included');
   });
 
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
