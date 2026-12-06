@@ -62,7 +62,7 @@ gsd_run() {
   parts.push(lines(FIX, 'REVIEW_DEPTH=$(REVIEW_PATH=', T));
   parts.push(lines(FIX, 'REVIEW_FILES_ARRAY=()', T));
   parts.push(lines(loop, 'FILES_CONFIG=""', 'fi'));
-  if (arm === 'head') parts.push(lines(loop, '# #5019: re-surface', `[ -n "$B" ] && EXTERNAL_EVIDENCE_BLOCK="$B"$'\\n\\n'`));
+  if (arm === 'head') parts.push(lines(loop, '# #5019: re-surface', `[ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\\n\\n'`));
   parts.push(`PROMPT="${loop.slice(from, to)}"; printf '%s' "$PROMPT"`);
   console.log(parts.join('\n'));
 } else fail('usage: shipped.cjs dispatch|commit|prompt <wt> <project> [head|base]');
