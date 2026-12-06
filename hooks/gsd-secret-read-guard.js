@@ -3653,12 +3653,13 @@ function pushSplitWords(pending, value, source) {
 // read with the next one last. The walk is the one before #5514, with one
 // addition: `env -S STRING` puts the words STRING splits into where the option
 // stood, and env goes on reading options (#5514).
-function skipWrapperArgs(pending, spec) {
+function skipWrapperArgs(pending, spec, assigned) {
   const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
   while (pending.length) {
     const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
+      assigned.push(text);
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
@@ -3693,16 +3694,37 @@ function skipWrapperArgs(pending, spec) {
 // words, which `words` does not hold.
 function resolveCommand(words) {
   const pending = words.slice().reverse();
-  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) pending.pop();
+  // The `VAR=value` words read past on the way to the command, for startupFileAssignment (#6445).
+  const assigned = [];
+  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) assigned.push(pending.pop().text);
   while (pending.length) {
     const spec = WRAPPERS.get(lastSegment(pending[pending.length - 1].text).toLowerCase());
     if (!spec) break;
     pending.pop();
-    skipWrapperArgs(pending, spec);
+    skipWrapperArgs(pending, spec, assigned);
   }
   if (!pending.length) return null;
   const head = pending.pop();
-  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text };
+  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text, assigned };
+}
+
+// The variables a shell reads a startup file from: bash sources $BASH_ENV before a non-interactive script, and an
+// interactive `sh` (or bash in POSIX mode) sources $ENV (#6445). The shell's mode is not the guard's to know, so
+// naming a protected file is enough.
+const STARTUP_FILE_VARS = new Set(['BASH_ENV', 'ENV']);
+
+// The protected file a `BASH_ENV=` / `ENV=` assignment before the command names, or null. The assignment is one the
+// command was resolved past (a prefix, or an `env` argument), or the command word itself where a wrapper that takes
+// no assignments (`sudo BASH_ENV=./.env bash`) left it in front.
+function startupFileAssignment(cmd) {
+  const texts = ASSIGNMENT_RE.test(cmd.word) ? [...cmd.assigned, cmd.word] : cmd.assigned;
+  for (const text of texts) {
+    const eq = text.indexOf('=');
+    if (!STARTUP_FILE_VARS.has(text.slice(0, eq))) continue;
+    const value = text.slice(eq + 1);
+    if (operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null) return value;
+  }
+  return null;
 }
 
 /**
@@ -5156,6 +5178,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     const cmd = heads[s].bare ? heads[s].cmd : resolveCommand(words);
     if (!cmd) continue;
     const { base, operands } = cmd;
+    const startupFile = startupFileAssignment(cmd);
+    if (startupFile !== null) return secretRead(startupFile);
     const heredocs = heredocsBySeg.get(s) || [];
 
     // The command word holds a default (`${x:-cat} .env`, `time ${x:-cat .env}`): the segment is read as the script it
@@ -5490,6 +5514,8 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   // The sub-command is resolved through the same wrappers a top-level command is (`xargs sudo sh -c '…'`,
   // `xargs timeout 5 sh -c '…'`, `xargs env sh -c '…'`, #6114); nothing but wrappers left reads as the bare word.
   const resolvedSub = resolveCommand(operands.slice(subIdx));
+  const startupFile = resolvedSub ? startupFileAssignment(resolvedSub) : null;
+  if (startupFile !== null) return secretRead(startupFile);
   const writtenBase = lastSegment(operands[subIdx].text).toLowerCase();
   const subBase = resolvedSub ? resolvedSub.base : writtenBase;
   const subOperands = resolvedSub ? resolvedSub.operands : operands.slice(subIdx + 1);
@@ -6270,6 +6296,8 @@ function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, de
 function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   const cmd = resolveCommand(words);
   if (!cmd) return null;
+  const startupFile = startupFileAssignment(cmd);
+  if (startupFile !== null) return secretRead(startupFile);
   if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
