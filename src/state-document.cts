@@ -780,7 +780,10 @@ export function stateExtractField(content: string, fieldName: string): string | 
  *
  * Fallback ladder (unchanged from every prior copy this replaces):
  *   1. `fm[fmKey]` is a non-empty (post-`.trim()`) string → that trimmed
- *      string.
+ *      string (except on `current_phase`, where YAML Core Schema null
+ *      spellings `null`/`Null`/`NULL`/`~` — bare or quoted, since
+ *      `extractFrontmatter` decodes scalars under `FAILSAFE_SCHEMA` — count as
+ *      absent, matching `classifyMilestoneScalar`, #7010).
  *   2. `fm[fmKey]` is a `number` or `boolean` → `String(fm[fmKey])`, so `0`
  *      and `false` are VALUES, not absence.
  *   3. Anything else (`null`, `undefined`, an object, an array, or an
@@ -814,6 +817,12 @@ export function stateExtractField(content: string, fieldName: string): string | 
  *
  * #1760 is the fallback chain's origin.
  */
+// #7010: `extractFrontmatter` parses under js-yaml FAILSAFE_SCHEMA, so YAML
+// Core Schema null spellings arrive as literal strings rather than `null`.
+// On `current_phase` they mean "no phase" and must fall through to the body
+// ladder; other STATE.md fields keep literal `"null"`/`"~"` text intact.
+const YAML_NULL_SCALAR_RE = /^(?:null|Null|NULL|~)$/;
+
 export function stateFieldValue(
   fm: Record<string, unknown>,
   body: string,
@@ -822,9 +831,10 @@ export function stateFieldValue(
   opts?: { scope?: Scope },
 ): { value: string | null; scope: Scope } {
   const v = fmKey === null ? undefined : fm[fmKey];
+  const trimmed = typeof v === 'string' ? v.trim() : '';
   let value: string | null;
-  if (typeof v === 'string' && v.trim()) {
-    value = v.trim();
+  if (trimmed && !(fmKey === 'current_phase' && YAML_NULL_SCALAR_RE.test(trimmed))) {
+    value = trimmed;
   } else if (typeof v === 'number' || typeof v === 'boolean') {
     value = String(v);
   } else {
