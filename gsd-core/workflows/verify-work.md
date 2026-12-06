@@ -186,13 +186,13 @@ number (the executor derives it from its on-disk plan commit ledger and records 
 `plan_head_before:`), and this is where that claim is checked against reality with the SAME
 instrument — the executor's own narration is never the last word. For each `*-SUMMARY.md`:
 ```bash
-# Frontmatter only, indented or not (#6230): the templates nest `commits:` under `actuals:`,
-# and an indented example in the SUMMARY body must never override the claim.
+# Frontmatter only, indented or not (#6230): templates nest `commits:` under `actuals:`.
 FRONTMATTER=$(awk 'NR==1 && /^---[[:space:]]*$/ {f=1; next} f && /^---[[:space:]]*$/ {exit} f' "$SUMMARY_FILE")
-BASE=$(printf '%s\n' "$FRONTMATTER" | grep -oE '^[[:space:]]*plan_head_before: [0-9a-f]{7,40}' | head -n 1 | awk '{print $2}')
-CLAIMED=$(printf '%s\n' "$FRONTMATTER" | grep -oE '^[[:space:]]*commits: [0-9]+' | head -n 1 | grep -oE '[0-9]+' || echo absent)
+field() { printf '%s\n' "$FRONTMATTER" | grep -oE "^[[:space:]]*$1: $2" | head -n 1; }
+BASE=$(field plan_head_before '[0-9a-f]{7,40}' | awk '{print $2}')
+CLAIMED=$(field commits '[0-9]+' | grep -oE '[0-9]+' || echo absent)
 ACTUAL=$(git rev-list --count "${BASE}"..HEAD)
-AFTER=$(printf '%s\n' "$FRONTMATTER" | grep -oE '^[[:space:]]*plan_head_after: [0-9a-f]{7,40}' | head -n 1 | awk '{print $2}')
+AFTER=$(field plan_head_after '[0-9a-f]{7,40}' | awk '{print $2}')
 ```
 - A `commits: absent` or `plan_head_before: absent` SUMMARY (pre-#3968 legacy) is reported as
   a WARNING with the measured git state, not a mismatch.
@@ -207,11 +207,10 @@ fi
 ```
   Consistent → done. Anything else is a **BLOCKER** — `commit_claim_mismatch` with both
   numbers and the SUMMARY path: commits claimed but never made (#3968), task commits lost
-  after the fact, or the plan's recorded window rewritten afterwards (a rebase/amend/cherry-pick
-  of those commits makes `$AFTER` a non-ancestor — recount that plan's commits manually
-  before treating it as a genuine mismatch). The unbounded `${BASE}..HEAD` count is NOT
-  evidence either way: it grows with every later plan's commits and execute-phase's own
-  phase-completion commit, so an honest plan would read as a mismatch (#4670).
+  after the fact, or the plan's recorded window rewritten afterwards (a rebase/amend of those
+  commits makes `$AFTER` a non-ancestor — recount them manually first). The unbounded
+  `${BASE}..HEAD` count is NOT evidence either way: it grows with every later commit, so an
+  honest plan would read as a mismatch (#4670).
 - **Legacy fallback (#4670).** A SUMMARY with a base but no `plan_head_after:` (pre-#4670)
   cannot be bounded to its own window — report the measured `${BASE}..HEAD` count as a
   **WARNING** with the SUMMARY's task-commit list for manual counting. The old

@@ -6480,13 +6480,11 @@ describe('verify commits — exit status follows the verdict (#5170)', () => {
   });
 });
 
-
-// #6230: verify-work commit-claim extraction. The shell line under test is
+// #6230: verify-work commit-claim extraction. The shell lines under test are
 // extracted verbatim from the workflow fence and run against fixture SUMMARYs.
-const { execFileSync: execFileSyncClaim } = require('node:child_process');
+const { runHook: runClaimScript } = require('./helpers/process-seam.cjs');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { createTempDir: createClaimTempDir } = require('./helpers.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const VERIFY_WORK_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work.md');
 
 function verifyWorkClaimLine() {
@@ -6494,7 +6492,7 @@ function verifyWorkClaimLine() {
     fs.readFileSync(VERIFY_WORK_WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
     'CLAIMED=$(',
   );
-  const lines = fence.split('\n').filter((l) => /^(FRONTMATTER|BASE|CLAIMED|AFTER)=/.test(l));
+  const lines = fence.split('\n').filter((l) => /^(FRONTMATTER=|BASE=|CLAIMED=|AFTER=|field\(\))/.test(l));
   assert.ok(lines.some((l) => l.startsWith('CLAIMED=')), 'the commit-claim fence must define CLAIMED=');
   return lines.join('\n');
 }
@@ -6504,12 +6502,11 @@ function readVerifyWorkFields(summaryText) {
   try {
     const file = path.join(dir, '01-01-SUMMARY.md');
     fs.writeFileSync(file, summaryText);
-    const out = execFileSyncClaim('sh', ['-c', `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s|%s|%s' "$CLAIMED" "$BASE" "$AFTER"`, 'sh', file], {
-      encoding: 'utf8',
-      timeout: QUICK_SPAWN_TIMEOUT_MS,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const [claimed, base, after] = out.split('|');
+    const script = path.join(dir, 'claim.sh');
+    fs.writeFileSync(script, `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s|%s|%s' "$CLAIMED" "$BASE" "$AFTER"\n`);
+    const result = runClaimScript(script, [file], { interpreter: 'sh' });
+    assert.equal(result.exitCode, 0, result.summary + ' ' + result.stderr);
+    const [claimed, base, after] = result.stdout.split('|');
     return { claimed, base, after };
   } finally {
     cleanup(dir);
