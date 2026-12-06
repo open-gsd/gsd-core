@@ -36,17 +36,17 @@ describe('#6709 the roadmapper starting-number rule defers to the spawn prompt n
     test(`${name}: does not state an unconditional "new milestone starts at 1"`, () => {
       // Sentences that name --reset-phase-numbers are the conditional exception; everything else must not say it.
       const unconditional = rule().replace(/[^.;]*--reset-phase-numbers[^.;]*/g, '');
-      assert.doesNotMatch(unconditional, /new milestone[^.;]*start at (?:phase )?1\b/i);
+      assert.doesNotMatch(unconditional, /new milestone[^.;]*\b(?:re)?(?:start|begin)s? (?:at|from|with) (?:phase )?(?:1|one)\b/i);
     });
 
     test(`${name}: defers to the numbering mode in the spawn prompt`, () => {
-      assert.match(rule(), /spawn prompt/i);
+      assert.match(rule(), /numbering mode in (?:your|the) spawn prompt|numbering mode in it/i);
       assert.match(rule(), /--reset-phase-numbers/);
     });
 
     test(`${name}: states the defaults (new project -> 1, new milestone -> last + 1, continuing -> last + 1)`, () => {
       const r = rule();
-      assert.match(r, /new project[^.;]*\b(?:phase )?1\b/i);
+      assert.match(r, /new project[^.;]*\bPhase 1\b/i);
       assert.match(r, /new milestone[^.;]*last[^.;]*(?:\+ ?1|plus one|next)/i);
       assert.match(r, /continuing milestone[^.;]*last ?\+ ?1/i);
     });
@@ -69,7 +69,7 @@ describe('#6709 the roadmapper starting-number rule defers to the spawn prompt n
     assert.match(text, /default behavior → continue from the previous milestone's last phase number/);
     for (const file of Object.values(VARIANTS)) {
       const r = startingNumberRule(read(file));
-      assert.match(r, /--reset-phase-numbers[^.;]*(?:phase )?1\b/i);
+      assert.match(r, /--reset-phase-numbers[^.;]*then (?:start at )?Phase 1/i);
     }
   });
 });
