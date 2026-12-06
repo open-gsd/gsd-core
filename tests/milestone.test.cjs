@@ -21,6 +21,7 @@ const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -33,8 +34,7 @@ function assertShellExit(res, detail) {
 
 // Pattern asserting that a `RESOLVED_PLAN_PATH=` line names `name` literally (#7047).
 function planPathPattern(name) {
-  const escaped = name.replace(/\./g, '\\.');
-  return new RegExp('RESOLVED_PLAN_PATH=.*' + escaped);
+  return new RegExp(`RESOLVED_PLAN_PATH=.*${escapeRegex(name)}`);
 }
 
 describe('planPathPattern builds a literal pattern from a file name (#7047)', () => {
