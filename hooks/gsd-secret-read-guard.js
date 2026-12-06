@@ -308,6 +308,7 @@
 
 const { HOOK_ON_CRASH, allow, deny, crash } = require('./lib/hook-exit.js');
 const { finalExtension, normalizeWindowsBasename, lastSegment } = require('./lib/filename-classification.js');
+const { normalizeShellToolPayload } = require('./lib/shell-tool-command.js');
 
 // Fail open on a hook-internal error (see header). Declared ONCE so the
 // outer catch states its policy explicitly (#3911). A host that registers this
@@ -8776,7 +8777,8 @@ function main() {
     clearTimeout(stdinTimeout);
     let tool = '';
     try {
-      const data = normalizeKimiPayload(JSON.parse(input));
+      // #6982: a shell command run through another tool (lean-ctx ctx_shell/ctx_execute/ctx_call) is judged as Bash.
+      const data = normalizeShellToolPayload(normalizeKimiPayload(JSON.parse(input)));
 
       // A null/primitive payload has nothing to guard — exit deliberately
       // rather than throwing into the fail-open catch below (#2595 class).

@@ -2933,6 +2933,10 @@ interface SettingsJsonHookTables {
 
 const BASH_UNAVAILABLE_MESSAGE = 'Bash executable path unavailable (#3393)';
 
+// #6982: the tools whose payload is a shell command, as one matcher segment. `Bash`, then the tools hooks/lib/shell-tool-command.js maps to
+// the Bash payload (lean-ctx's ctx_shell, ctx_execute and ctx_call); tests/shell-tool-guard-coverage.test.cjs binds this list to that module.
+const SHELL_TOOL_MATCHER = ['Bash', 'mcp__lean-ctx__ctx_shell', 'mcp__lean-ctx__ctx_execute', 'mcp__lean-ctx__ctx_call'].join('|');
+
 // The tables are exported as a contract; freeze every row (and its nested
 // objects) so no consumer can mutate a matcher or timeout at runtime.
 function deepFreeze<T extends object>(value: T): T {
@@ -2965,7 +2969,7 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
     command: { opts: 'readInjectionScannerCommand' },
     configuredMessage: 'Configured read injection scanner hook', skipLabel: 'read injection scanner hook' },
   // Community hooks — registered on install but opt-in at runtime via .planning/config.json.
-  { file: 'gsd-workflow-guard.js', event: 'pre', matcher: 'Bash|Edit|Write|MultiEdit', timeout: 'blocking',
+  { file: 'gsd-workflow-guard.js', event: 'pre', matcher: `${SHELL_TOOL_MATCHER}|Edit|Write|MultiEdit`, timeout: 'blocking',
     command: { build: 'js' },
     configuredMessage: 'Configured workflow guard hook (opt-in via hooks.workflow_guard)', skipLabel: 'workflow guard hook',
     onPresent: { kind: 'repair-matcher', message: 'Updated workflow guard hook matcher' } },
@@ -2982,14 +2986,16 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
     command: { build: 'js' },
     configuredMessage: 'Configured write guard hook (catastrophic-shrink protection)', skipLabel: 'write guard hook' },
   // Secret-file read protection (#4221).
-  { file: 'gsd-secret-read-guard.js', event: 'pre', matcher: 'Read|Grep|Bash', timeout: 'blocking',
+  { file: 'gsd-secret-read-guard.js', event: 'pre', matcher: `Read|Grep|${SHELL_TOOL_MATCHER}`, timeout: 'blocking',
     command: { build: 'js' },
-    configuredMessage: 'Configured secret read guard hook (.env / .secrets read protection)', skipLabel: 'secret read guard hook' },
+    configuredMessage: 'Configured secret read guard hook (.env / .secrets read protection)', skipLabel: 'secret read guard hook',
+    onPresent: { kind: 'repair-matcher', message: 'Updated secret read guard hook matcher (#6982)' } },
   // The four `.sh` rows: their built commands also feed the #3329 reconcile.
-  { file: 'gsd-validate-commit.sh', event: 'pre', matcher: 'Bash', timeout: 'blocking',
+  { file: 'gsd-validate-commit.sh', event: 'pre', matcher: SHELL_TOOL_MATCHER, timeout: 'blocking',
     command: { build: 'sh' },
     configuredMessage: 'Configured commit validation hook (opt-in via config)', skipLabel: 'commit validation hook',
-    noCommandMessage: BASH_UNAVAILABLE_MESSAGE },
+    noCommandMessage: BASH_UNAVAILABLE_MESSAGE,
+    onPresent: { kind: 'repair-matcher', message: 'Updated commit validation hook matcher (#6982)' } },
   { file: 'gsd-graphify-update.sh', event: 'post', matcher: 'Bash', timeout: 5,
     command: { build: 'sh' },
     configuredMessage: 'Configured graphify auto-update hook (opt-in via graphify.auto_update)', skipLabel: 'graphify auto-update hook',
