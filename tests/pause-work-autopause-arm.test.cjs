@@ -90,7 +90,14 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
     stageHook();
     assert.deepEqual(JSON.parse(run('--request-now').out.trim().split('\n').pop()), { argv: ['arm', 'request-now'] });
     assert.deepEqual(JSON.parse(run('--keep-session').out.trim().split('\n').pop()), { argv: ['arm', 'keep-session'] });
-    assert.deepEqual(JSON.parse(run('--role Lead --keep-session').out.trim().split('\n').pop()), { argv: ['arm', 'keep-session'] });
+    assert.deepEqual(JSON.parse(run('--keep-session --role Lead').out.trim().split('\n').pop()), { argv: ['arm', 'keep-session'] });
+  });
+
+  test('everything after --role is role text, not a flag', () => {
+    stageHook();
+    for (const args of ['--role Lead --keep-session', '--role --request-now', '--role Lead --request-now --keep-session']) {
+      assert.deepEqual(JSON.parse(run(args).out.trim().split('\n').pop()), { argv: ['status'] }, args);
+    }
   });
 
   test('W4 both flags conflict and no hook runs', () => {
