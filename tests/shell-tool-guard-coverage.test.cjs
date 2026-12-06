@@ -39,6 +39,8 @@ const SHAPES = [
   ['ctx_execute (shell)', (command) => ({ tool_name: 'mcp__lean-ctx__ctx_execute', tool_input: { language: 'shell', code: command } })],
   ['ctx_execute (bash)', (command) => ({ tool_name: 'mcp__lean-ctx__ctx_execute', tool_input: { language: 'bash', code: command } })],
   ['ctx_call (shell)', (command) => ({ tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'shell', arguments: { command } } })],
+  ['ctx_call (ctx_execute)', (command) => ({ tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'ctx_execute', arguments: { language: 'shell', code: command } } })],
+  ['ctx_call (ctx_shell, arguments as a JSON string)', (command) => ({ tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'ctx_shell', arguments: JSON.stringify({ command }) } })],
 ];
 const WITH_BASH = [['Bash (control)', (command) => ({ tool_name: 'Bash', tool_input: { command } })], ...SHAPES];
 
@@ -55,6 +57,9 @@ describe('regressions: #6982 — the shell-tool mapping', () => {
     ['ctx_execute in a language that is not a shell', { tool_name: 'mcp__lean-ctx__ctx_execute', tool_input: { language: 'python', code: 'print(1)' } }],
     ['ctx_execute with no language', { tool_name: 'mcp__lean-ctx__ctx_execute', tool_input: { code: 'cat .env' } }],
     ['ctx_call of another tool', { tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'read', arguments: { command: 'cat .env' } } }],
+    ['ctx_call of ctx_call', { tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'ctx_call', arguments: { command: 'cat .env' } } }],
+    ['ctx_call of ctx_execute in python', { tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'ctx_execute', arguments: { language: 'python', code: 'cat .env' } } }],
+    ['ctx_call with unparseable string arguments', { tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'shell', arguments: '{nope' } }],
     ['ctx_call with no arguments', { tool_name: 'mcp__lean-ctx__ctx_call', tool_input: { name: 'shell' } }],
     ['ctx_shell with a non-string command', { tool_name: 'mcp__lean-ctx__ctx_shell', tool_input: { command: ['cat', '.env'] } }],
     ['ctx_shell with no input', { tool_name: 'mcp__lean-ctx__ctx_shell' }],

@@ -23,14 +23,28 @@ const SHELL_TOOLS = new Map([
     typeof input.language === 'string' && SHELL_LANGUAGES.has(input.language.trim().toLowerCase()) && typeof input.code === 'string'
       ? input.code : null)],
   ['mcp__lean-ctx__ctx_call', (input) => {
-    const args = input.arguments;
-    if (typeof input.name !== 'string' || !SHELL_CALL_NAMES.has(input.name.trim().toLowerCase())) return null;
-    return args && typeof args === 'object' && typeof args.command === 'string' ? args.command : null;
+    if (typeof input.name !== 'string') return null;
+    const target = SHELL_CALL_TARGETS.get(input.name.trim().toLowerCase());
+    if (target === undefined) return null;
+    let args = input.arguments;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { return null; }
+    }
+    if (args === null || typeof args !== 'object') return null;
+    return SHELL_TOOLS.get(target)(args);
   }],
 ]);
 
 const SHELL_LANGUAGES = new Set(['shell', 'bash', 'sh', 'zsh']);
-const SHELL_CALL_NAMES = new Set(['shell', 'ctx_shell']);
+// ctx_call dispatches to another lean-ctx tool by name; only the shell-running ones are mapped
+// (never ctx_call itself, so the dispatch cannot recurse).
+const SHELL_CALL_TARGETS = new Map([
+  ['shell', 'mcp__lean-ctx__ctx_shell'],
+  ['ctx_shell', 'mcp__lean-ctx__ctx_shell'],
+  ['mcp__lean-ctx__ctx_shell', 'mcp__lean-ctx__ctx_shell'],
+  ['ctx_execute', 'mcp__lean-ctx__ctx_execute'],
+  ['mcp__lean-ctx__ctx_execute', 'mcp__lean-ctx__ctx_execute'],
+]);
 
 /** The tool names whose input is mapped, for the registration matchers. */
 const SHELL_TOOL_NAMES = Object.freeze([...SHELL_TOOLS.keys()]);
