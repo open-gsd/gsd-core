@@ -123,16 +123,19 @@ describe('#6698 requirements.ready-ids withholds a gap-closure plan', () => {
   });
 
   test('property: a gap plan withholds every ID; an ordinary single plan releases every ID', () => {
-    const gap = writePlan('05-05-02-gap', 'true', ['G-01', 'G-02', 'N-01']);
-    const plain = writePlan('05-05-03-plain', 'false', ['G-01', 'G-02', 'N-01']);
     fc.assert(
-      fc.property(fc.uniqueArray(fc.constantFrom('G-01', 'G-02', 'N-01'), { minLength: 1, maxLength: 3 }), (ids) => {
-        const g = readyIds(gap, ids);
-        const p = readyIds(plain, ids);
-        return g.ready.length === 0 && JSON.stringify(g.blocked) === JSON.stringify(ids) &&
-          JSON.stringify(p.ready) === JSON.stringify(ids);
-      }),
-      { seed: 6698, numRuns: 10 },
+      fc.property(
+        fc.uniqueArray(fc.constantFrom('G-01', 'G-02', 'N-01'), { minLength: 1, maxLength: 3 }),
+        fc.constantFrom('true', '"true"', "'true'"),
+        fc.constantFrom('false', 'True', 'yes', '[true]', ''),
+        (ids, gapFlag, plainFlag) => {
+          const g = readyIds(writePlan('05-05-02-gap', gapFlag, ['G-01', 'G-02', 'N-01']), ids);
+          const p = readyIds(writePlan('05-05-03-plain', plainFlag, ['G-01', 'G-02', 'N-01']), ids);
+          return g.ready.length === 0 && JSON.stringify(g.blocked) === JSON.stringify(ids) &&
+            JSON.stringify(p.ready) === JSON.stringify(ids);
+        },
+      ),
+      { seed: 6698, numRuns: 12 },
     );
   });
 
@@ -166,6 +169,18 @@ describe('#6698 every requirement-completion writer goes through requirements.re
       assert.ok(mark < 0 || ready < mark, 'ready-ids must come first');
     });
   }
+
+  test('every bash block that calls mark-complete first calls ready-ids in the same block', () => {
+    for (const [name, text] of Object.entries(SURFACES)) {
+      for (const m of text.matchAll(/^[ \t]*```(?:bash|sh)\n([\s\S]*?)^[ \t]*```/gm)) {
+        const block = m[1];
+        const mark = block.search(/requirements[. ]mark-complete/);
+        if (mark < 0) continue;
+        const ready = block.search(/requirements[. ]ready-ids|_ready_ids\b/);
+        assert.ok(ready >= 0 && ready < mark, `${name}: a block marks completion without asking ready-ids first`);
+      }
+    }
+  });
 
   test('the executor agent copies load the shared gate reference, so no copy marks completion on its own', () => {
     assert.match(SURFACES['agents/gsd-executor.md'], /executor-ready-ids-gate\.md/);

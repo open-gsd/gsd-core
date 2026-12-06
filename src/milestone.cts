@@ -12,6 +12,8 @@ import path from 'node:path';
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
 import frontmatterMod = require('./frontmatter.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-document.cjs is an export= CommonJS module
+import planDocumentMod = require('./plan-document.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- state.cjs is an export= CommonJS module
 import stateMod = require('./state.cjs');
 import { platformWriteSync, platformReadSync, platformEnsureDir, execGit, retryRenameSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -364,8 +366,8 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
   // writer (execute-plan, the executor agent, the post-wave pass) asks this gate first, so the rule lives
   // here once. Only the parsed value `true` counts: any other flag value is an ordinary plan.
   try {
-    const ownFrontmatter = extractFrontmatter(fs.readFileSync(planAbsPath, 'utf-8'), planAbsPath);
-    if (ownFrontmatter.gap_closure === 'true') {
+    // The same owner `--gaps-only` selection uses, so withholding and selection cannot disagree.
+    if (planDocumentMod.parsePlanDocument(fs.readFileSync(planAbsPath, 'utf-8'), planAbsPath).gapClosure) {
       output(
         { ready: [], blocked: reqIds, total: reqIds.length, gap_closure: true },
         raw,

@@ -119,7 +119,7 @@ if [ -n "$PLAN_PATH" ] && [ -f "$PLAN_PATH" ] && [ -n "$(printf '%s' "${REQ_IDS:
     gsd_run query requirements.mark-complete ${GSD_WS:+--ws=${_ready_ws_name}} ${READY_IDS} || _mc=$?
   else
     _em=$(tr '\n' ' ' <"$_ef" 2>/dev/null || true)
-    echo "WARN: No requirement IDs ready to mark complete for ${PLAN_PATH} (blocked or query failed)${_em:+: $_em}" >&2
+    echo "WARN: No requirement IDs ready to mark complete for ${PLAN_PATH} (blocked, a gap_closure plan, or query failed)${_em:+: $_em}" >&2
   fi
   rm -f "$_ef"
   if [ "$_ready_ifs_set" = x ]; then IFS=$_ready_ifs; else unset IFS; fi
