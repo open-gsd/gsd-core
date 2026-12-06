@@ -3717,7 +3717,20 @@ const STARTUP_FILE_VARS = new Set(['BASH_ENV', 'ENV']);
 // command was resolved past (a prefix, or an `env` argument), or the command word itself where a wrapper that takes
 // no assignments (`sudo BASH_ENV=./.env bash`) left it in front.
 function startupFileAssignment(cmd) {
-  const texts = ASSIGNMENT_RE.test(cmd.word) ? [...cmd.assigned, cmd.word] : cmd.assigned;
+  // A wrapper that takes no assignments leaves them in front, all of them (`sudo FOO=1 BASH_ENV=.env bash`).
+  const texts = [...cmd.assigned];
+  if (ASSIGNMENT_RE.test(cmd.word)) {
+    texts.push(cmd.word);
+    for (const w of cmd.operands) {
+      if (!ASSIGNMENT_RE.test(w.text)) break;
+      texts.push(w.text);
+    }
+  }
+  return startupFileValue(texts);
+}
+
+// The value of the first `BASH_ENV=` / `ENV=` text in `texts` that names a protected file, or null.
+function startupFileValue(texts) {
   for (const text of texts) {
     const eq = text.indexOf('=');
     if (!STARTUP_FILE_VARS.has(text.slice(0, eq))) continue;
@@ -3725,6 +3738,21 @@ function startupFileAssignment(cmd) {
     if (operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null) return value;
   }
   return null;
+}
+
+// The same read on the words of a segment as written: the assignments that open it past reserved words
+// (`then BASH_ENV=.env bash`, `! BASH_ENV=.env bash`), a segment that is only assignments (`BASH_ENV=.env; bash`),
+// and those a declaration builtin sets (`export BASH_ENV=.env`, `declare -x ENV=.env`).
+const DECLARATION_BUILTINS = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+function startupFileInWords(words) {
+  let k = 0;
+  while (k < words.length && (LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin' || words[k].text === 'command')) k++;
+  const texts = [];
+  while (k < words.length && ASSIGNMENT_RE.test(words[k].text)) texts.push(words[k++].text);
+  if (k < words.length && DECLARATION_BUILTINS.has(words[k].text)) {
+    for (const w of words.slice(k + 1)) if (ASSIGNMENT_RE.test(w.text)) texts.push(w.text);
+  }
+  return startupFileValue(texts);
 }
 
 /**
@@ -5174,6 +5202,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
     if (!words.length) continue;
 
+    const startupWords = startupFileInWords(words);
+    if (startupWords !== null) return secretRead(startupWords);
     // The same words segmentHeads read: with no reserved word in front, its reading is this one.
     const cmd = heads[s].bare ? heads[s].cmd : resolveCommand(words);
     if (!cmd) continue;

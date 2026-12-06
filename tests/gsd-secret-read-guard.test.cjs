@@ -7536,11 +7536,26 @@ describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protec
     ['a nested shell body', "bash -c 'BASH_ENV=.env bash -c :'"],
     ['a find -exec command', 'find . -exec env BASH_ENV=.env bash -c : \\;'],
     ['an xargs command', 'echo x | xargs env BASH_ENV=.env bash -c :'],
-    ['an export (unchanged)', 'export BASH_ENV=./.env; bash -c :'],
+    ['an export', 'export BASH_ENV=./.env; bash -c :'],
+    ['an export with a bare name', 'export BASH_ENV=.env; bash -c :'],
+    ['an assignment then an export', 'BASH_ENV=.env; export BASH_ENV; bash -c :'],
+    ['declare -x', 'declare -x BASH_ENV=.env; bash -c :'],
+    ['typeset -x ENV', 'typeset -x ENV=.env'],
+    ['local', 'local BASH_ENV=.env'],
+    ['readonly', 'readonly BASH_ENV=.env'],
+    ['a prefix after then', 'if true; then BASH_ENV=.env bash -c :; fi'],
+    ['a prefix after do', 'while true; do BASH_ENV=.env bash -c :; done'],
+    ['a prefix after !', '! BASH_ENV=.env bash -c :'],
+    ['a prefix in a brace group', '{ BASH_ENV=.env bash -c :; }'],
+    ['a prefix in a subshell', '( BASH_ENV=.env bash -c : )'],
+    ['a second assignment after sudo', 'sudo FOO=1 BASH_ENV=.env bash -c :'],
+    ['a command that starts no shell (the file is named, which is enough)', 'BASH_ENV=.env make'],
   ];
   for (const [label, cmd] of blocked) {
     test(`blocks ${label}`, () => {
       assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+      // the denial names the file the assignment holds
+      assert.match(JSON.parse(runHook(bash(cmd)).stdout).path, /\.env/);
     });
   }
 
@@ -7551,6 +7566,8 @@ describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protec
     ['a lowercase name, which the shell does not read', 'bash_env=.env bash -c :'],
     ['the text as an echo operand', 'echo BASH_ENV=.env'],
     ['a shell with no assignment', 'bash -c :'],
+    ['ENV naming a template', 'ENV=.env.example sh -i'],
+    ['an ordinary file after then', 'if true; then BASH_ENV=notes bash -c :; fi'],
   ];
   for (const [label, cmd] of allowed) {
     test(`allows ${label}`, () => {
