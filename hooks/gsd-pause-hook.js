@@ -7,7 +7,7 @@
 //      two reads one second apart: create `.planning/autopause/pending.<host_pid>.json` exclusively, then spawn the
 //      user's `clear_command` detached (once per pause). A `keep-session` request record opts the session out.
 //   2. Request stage — context used is at or above `autopause.threshold_used_pct` (or a `request-now` record exists):
-//      answer with `decision: block` asking for /gsd-pause-work, at most once per `request_interval_minutes`, never
+//      answer with `decision: block` asking for /gsd:pause-work, at most once per `request_interval_minutes`, never
 //      when `stop_hook_active` is set, never when `guard_command` says "not now".
 // Crash policy ALLOW. `*_command` values come from user defaults and the environment only; the GSD_CLEAR_* environment is
 // data, never interpolated into a command. Windows has no host-process reader: there the cycle degrades to the request.
@@ -103,7 +103,7 @@ function productionDeps() {
 }
 
 function blockReason(used, threshold) {
-  return `Context is ${used}% used (autopause threshold ${threshold}%). Run /gsd-pause-work now, unattended: measure the ` +
+  return `Context is ${used}% used (autopause threshold ${threshold}%). Run /gsd:pause-work now, unattended: measure the ` +
     'state and write the handoff without asking questions, then stop. The session is cleared and resumed from that handoff automatically.';
 }
 

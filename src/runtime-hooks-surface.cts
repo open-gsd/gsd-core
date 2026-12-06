@@ -3051,6 +3051,9 @@ function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | u
   return timeout === 'blocking' ? BLOCKING_GUARD_TIMEOUT_S : timeout;
 }
 
+/** Command keys an installer may omit entirely: a row for one registers nothing and warns about nothing (#7027). */
+const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand']);
+
 function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHooksOpts): string | null {
   if ('opts' in row.command) return opts[row.command.opts] ?? null;
   if (opts.isGlobal) return buildHookCommand(opts.targetDir, row.file, opts.hookOpts);
@@ -3168,6 +3171,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   const shellCommands: Record<string, string | null> = {};
 
   for (const row of tables.rows) {
+    if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     const key = eventKey(row.event);
     if (!settings.hooks[key]) {
       settings.hooks[key] = [];

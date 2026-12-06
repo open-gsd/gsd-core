@@ -2,7 +2,7 @@
 
 /**
  * Shared helpers for the autopause capability (#4846, ADR-7025): the configuration view, the state directory, the
- * handoff pair names, the per-process request/pending records and the Claude Code host-process lookup that its two hooks
+ * handoff pair names, the per-process request/pending records and the host-process lookup that its two hooks
  * use. The configuration view and the lookups never write and never throw into a hook; the record helpers
  * write only under the state directory (`writeExclusive`, `consumeRequest`), and the only spawn is the process-table read.
  *
@@ -288,7 +288,7 @@ function writeExclusive(file, record) {
   }
 }
 
-/** The arming record `/gsd-pause-work` leaves for a host process: `{mode: 'request-now'|'keep-session', at}`, or null. */
+/** The arming record `/gsd:pause-work` leaves for a host process: `{mode: 'request-now'|'keep-session', at}`, or null. */
 function readRequest(dir, pid) {
   const file = pidRecordPath(dir, 'request', pid);
   const body = file === null ? null : readSmallJson(file);
@@ -304,7 +304,7 @@ function consumeRequest(dir, pid) {
   } catch { /* already gone */ }
 }
 
-// --- The Claude Code host process -----------------------------------------------------------------------
+// --- The host agent process -----------------------------------------------------------------------
 
 const HOST_COMM_RE = /^claude(?:\.exe)?$/i;
 const HOST_WALK_MAX = 16;
@@ -336,8 +336,8 @@ function psReadProc(pid, now = Date.now()) {
 }
 
 /**
- * The Claude Code process this hook runs under, or null (fail closed, ADR-7025 Decision 3). The hook's own process
- * ancestry is walked to a `claude` executable; its `<configDir>/sessions/<pid>.json` (an unpublished Claude Code file)
+ * The host agent process this hook runs under, or null (fail closed, ADR-7025 Decision 3). The hook's own process
+ * ancestry is walked to a `claude` executable; its `<configDir>/sessions/<pid>.json` (an unpublished host file)
  * supplies the session id, the start and the name, and is accepted only when its start agrees with the process table.
  * Windows has no reader here: the cycle degrades to the pause request alone.
  */

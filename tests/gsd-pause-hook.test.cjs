@@ -167,11 +167,11 @@ describe('the pause request', () => {
     assert.equal(w.run().output.decision, 'block');
   });
 
-  test('blockReasonNamesPauseWork: the reason names /gsd-pause-work and asks for an unattended run', () => {
+  test('blockReasonNamesPauseWork: the reason names /gsd:pause-work and asks for an unattended run', () => {
     const w = world({ used: 90 });
     const { output } = w.run();
     assert.equal(output.decision, 'block');
-    assert.match(output.reason, /\/gsd-pause-work/);
+    assert.match(output.reason, /\/gsd:pause-work/);
     assert.match(output.reason, /unattended/i);
     assert.match(output.reason, /90%/);
   });
