@@ -587,6 +587,12 @@ no `### Phase N` detail section, and no checklist bullet this command can update
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
 
+A phase whose verification reads `skipped` (`workflow.verifier: false`, #6943)
+counts as complete here only once its checklist bullet is marked complete.
+While unmarked, the command neither ticks the checkbox nor stamps the date,
+because it runs before the gates; only `phase complete` marks the phase. Once
+marked, a later run leaves the row complete.
+
 ### Checkbox conflicts (`roadmap analyze`)
 
 `roadmap analyze` derives `current_phase`, `next_phase`, and `completed_phases`
