@@ -29,6 +29,8 @@ const fc = require('fast-check');
 // ─── module under test ────────────────────────────────────────────────────────
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const { loadConfig, loadConfigResolved, _resetRuntimeWarningCacheForTests, _deepMergeConfig } = configLoader;
 
@@ -61,7 +63,7 @@ describe('loadConfig — defaults when no config.json', () => {
   afterEach(() => { if (tmpDir) cleanup(tmpDir); tmpDir = null; });
 
   test('returns an object with expected default keys when config.json is absent', () => {
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     // Structural checks — should have canonical keys from CONFIG_DEFAULTS
     assert.ok('model_profile' in config, 'must have model_profile');
     assert.ok('commit_docs' in config, 'must have commit_docs');
@@ -75,21 +77,21 @@ describe('loadConfig — defaults when no config.json', () => {
   });
 
   test('model_profile default is "balanced"', () => {
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.model_profile, 'balanced');
   });
 
   test('config.json present with empty object: agent_skills default is an empty object', () => {
     // agent_skills only appears in the return when a config.json is successfully parsed
     writeConfig(tmpDir, {});
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.deepEqual(config.agent_skills, {});
   });
 
   test('config.json present with empty object: model_overrides default is null', () => {
     // model_overrides only appears in the return when a config.json is successfully parsed
     writeConfig(tmpDir, {});
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.model_overrides, null);
   });
 });
@@ -104,31 +106,31 @@ describe('loadConfig — file values override defaults', () => {
 
   test('model_profile from config.json overrides the default', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.model_profile, 'quality');
   });
 
   test('workflow.research from nested config is returned', () => {
     writeConfig(tmpDir, { workflow: { research: 'deep' } });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.research, 'deep');
   });
 
   test('top-level research is returned', () => {
     writeConfig(tmpDir, { research: 'minimal' });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.research, 'minimal');
   });
 
   test('mode from config.json is returned', () => {
     writeConfig(tmpDir, { mode: 'autonomous' });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.mode, 'autonomous');
   });
 
   test('model_overrides from config.json is returned', () => {
     writeConfig(tmpDir, { model_overrides: { planner: 'claude-opus-4-5' } });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.deepEqual(config.model_overrides, { planner: 'claude-opus-4-5' });
   });
 });
@@ -143,14 +145,14 @@ describe('loadConfig — legacy-key normalization', () => {
 
   test('top-level branching_strategy is migrated to git.branching_strategy', () => {
     writeConfig(tmpDir, { branching_strategy: 'milestone' });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.branching_strategy, 'milestone');
   });
 
   test('on-disk file has branching_strategy moved under git.* after migration', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, JSON.stringify({ branching_strategy: 'phase' }, null, 2), 'utf-8');
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     const onDisk = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
     assert.equal(onDisk.git?.branching_strategy, 'phase');
     assert.equal(onDisk.branching_strategy, undefined);
@@ -168,14 +170,14 @@ describe('loadConfig — workstream overlay', () => {
   test('workstream config overrides root config', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
     writeWorkstreamConfig(tmpDir, 'ws-a', { model_profile: 'quality' });
-    const config = loadConfig(tmpDir, { workstream: 'ws-a' });
+    const config = loadConfig(stubProjectContext(tmpDir), { workstream: 'ws-a' });
     assert.equal(config.model_profile, 'quality');
   });
 
   test('root-only keys are inherited by workstream config', () => {
     writeConfig(tmpDir, { model_profile: 'balanced', research: 'deep' });
     writeWorkstreamConfig(tmpDir, 'ws-b', { mode: 'autonomous' });
-    const config = loadConfig(tmpDir, { workstream: 'ws-b' });
+    const config = loadConfig(stubProjectContext(tmpDir), { workstream: 'ws-b' });
     // Root's research should still be visible (inherited)
     assert.equal(config.research, 'deep');
     // Workstream's mode should override
@@ -188,7 +190,7 @@ describe('loadConfig — workstream overlay', () => {
     const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws-no-config');
     fs.mkdirSync(path.join(wsDir, 'phases'), { recursive: true });
     // loadConfig with missing workstream config.json should fall back to root
-    const config = loadConfig(tmpDir, { workstream: 'ws-no-config' });
+    const config = loadConfig(stubProjectContext(tmpDir), { workstream: 'ws-no-config' });
     assert.equal(config.model_profile, 'budget');
   });
 });
@@ -220,15 +222,15 @@ describe('loadConfig — unknown-key warning dedup', () => {
 
   test('unknown key produces a warning mentioning the key name', () => {
     writeConfig(tmpDir, { __gsd_unknown_sentinel__: true });
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     const warnings = stderrLines.filter(l => l.includes('__gsd_unknown_sentinel__'));
     assert.ok(warnings.length >= 1, 'should warn about unknown key');
   });
 
   test('calling loadConfig twice does not double-emit the same unknown-key warning', () => {
     writeConfig(tmpDir, { __gsd_dedup_test__: true });
-    loadConfig(tmpDir);
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
+    loadConfig(stubProjectContext(tmpDir));
     const warnings = stderrLines.filter(l => l.includes('__gsd_dedup_test__'));
     // Should appear at most once
     assert.ok(warnings.length <= 1, `warning emitted more than once: ${warnings.length} times`);
@@ -236,7 +238,7 @@ describe('loadConfig — unknown-key warning dedup', () => {
 
   test('agent_tools is accepted without an unknown-key warning (#4032)', () => {
     writeConfig(tmpDir, { agent_tools: { 'gsd-executor': ['WebFetch'] } });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.deepEqual(config.agent_tools, { 'gsd-executor': ['WebFetch'] });
     assert.equal(
       stderrLines.some((line) => line.includes('agent_tools')),
@@ -256,7 +258,7 @@ describe('loadConfig — unknown-key warning dedup', () => {
   // Prohibited: Raw Text Matching on Test Outputs).
   test('_resetRuntimeWarningCacheForTests clears the unknown-key dedup set', () => {
     writeConfig(tmpDir, { __gsd_reset_probe__: true });
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
     assert.ok(
       configLoader._warnedUnknownConfigKeys.size > 0,
       'precondition: loading an unknown key must populate the unknown-key dedup set',
@@ -284,7 +286,7 @@ describe('loadConfig — malformed JSON', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, '{ invalid json !!', 'utf-8');
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.ok(typeof config === 'object' && config !== null, 'should return an object');
     assert.ok('model_profile' in config, 'should have model_profile key');
   });
@@ -292,7 +294,7 @@ describe('loadConfig — malformed JSON', () => {
   test('empty config.json (empty braces) does not throw and returns defaults', () => {
     writeConfig(tmpDir, {});
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.equal(config.model_profile, 'balanced');
   });
 });
@@ -317,7 +319,7 @@ describe('loadConfig — adversarial fixtures', () => {
     );
     const before = ({}).polluted;
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     const after = ({}).polluted;
     assert.equal(before, after, 'Object prototype must not be polluted');
     // agent_skills should be the parsed value or an empty object — not throw
@@ -327,7 +329,7 @@ describe('loadConfig — adversarial fixtures', () => {
   test('scalars-where-objects-expected: workflow is a string', () => {
     writeConfig(tmpDir, { workflow: 'invalid' });
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.ok(typeof config === 'object', 'should return an object');
   });
 
@@ -335,7 +337,7 @@ describe('loadConfig — adversarial fixtures', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, '   ', 'utf-8');
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.ok('model_profile' in config);
   });
 
@@ -343,7 +345,7 @@ describe('loadConfig — adversarial fixtures', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
     fs.writeFileSync(configPath, 'null', 'utf-8');
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.ok('model_profile' in config);
   });
 
@@ -355,20 +357,20 @@ describe('loadConfig — adversarial fixtures', () => {
       },
     });
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.equal(config.research, 'minimal');
   });
 
   test('dynamic-prefix key agent_skills.* with unusual value type does not throw', () => {
     writeConfig(tmpDir, { agent_skills: { 'my-skill': null } });
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
     assert.ok(typeof config.agent_skills === 'object');
   });
 
   test('config with only unknown keys returns defaults for known keys', () => {
     writeConfig(tmpDir, { completly_unknown_a: 1, completly_unknown_b: 2 });
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     assert.equal(config.model_profile, 'balanced');
   });
 });
@@ -383,7 +385,7 @@ describe('loadConfigResolved — provenance', () => {
 
   test('source is "root" when config.json exists and no workstream requested', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
-    const result = loadConfigResolved(tmpDir);
+    const result = loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(result.source, 'root');
     assert.equal(result.degraded, false);
     assert.ok(typeof result.config === 'object', 'config must be an object');
@@ -393,7 +395,7 @@ describe('loadConfigResolved — provenance', () => {
   test('source is "workstream", degraded:false when workstream config.json present', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
     writeWorkstreamConfig(tmpDir, 'ws-a', { model_profile: 'quality' });
-    const result = loadConfigResolved(tmpDir, { workstream: 'ws-a' });
+    const result = loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws-a' });
     assert.equal(result.source, 'workstream');
     assert.equal(result.degraded, false);
     assert.equal(result.config.model_profile, 'quality');
@@ -404,7 +406,7 @@ describe('loadConfigResolved — provenance', () => {
     // Create ws directory without config.json
     const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws-no-config');
     fs.mkdirSync(path.join(wsDir, 'phases'), { recursive: true });
-    const result = loadConfigResolved(tmpDir, { workstream: 'ws-no-config' });
+    const result = loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws-no-config' });
     assert.equal(result.source, 'root');
     assert.equal(result.degraded, true);
     assert.equal(result.config.model_profile, 'budget');
@@ -412,7 +414,7 @@ describe('loadConfigResolved — provenance', () => {
 
   test('source is "builtin-defaults" when .planning exists but config.json is absent', () => {
     // tmpDir already has .planning/ but no config.json
-    const result = loadConfigResolved(tmpDir);
+    const result = loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(result.source, 'builtin-defaults');
     assert.equal(result.degraded, false);
     assert.ok('model_profile' in result.config);
@@ -428,7 +430,7 @@ describe('loadConfigResolved — provenance', () => {
       process.env['GSD_HOME'] = homeTmp;
       const noPlanning = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-noplanning-'));
       try {
-        const result = loadConfigResolved(noPlanning);
+        const result = loadConfigResolved(stubProjectContext(noPlanning));
         assert.equal(result.source, 'global-defaults');
         assert.equal(result.degraded, false);
         assert.equal(result.config.model_profile, 'home-defaults');
@@ -449,7 +451,7 @@ describe('loadConfigResolved — provenance', () => {
     try {
       // Point GSD_HOME to a directory with no .gsd/defaults.json
       process.env['GSD_HOME'] = homeTmp;
-      const result = loadConfigResolved(noPlanning);
+      const result = loadConfigResolved(stubProjectContext(noPlanning));
       assert.equal(result.source, 'builtin-defaults');
       assert.equal(result.degraded, false);
       assert.ok('model_profile' in result.config);
@@ -463,8 +465,8 @@ describe('loadConfigResolved — provenance', () => {
 
   test('back-compat: loadConfig(tmp) deepEquals loadConfigResolved(tmp).config', () => {
     writeConfig(tmpDir, { model_profile: 'quality', research: 'minimal' });
-    const fromLoadConfig = loadConfig(tmpDir);
-    const { config: fromResolved } = loadConfigResolved(tmpDir);
+    const fromLoadConfig = loadConfig(stubProjectContext(tmpDir));
+    const { config: fromResolved } = loadConfigResolved(stubProjectContext(tmpDir));
     assert.deepEqual(fromLoadConfig, fromResolved);
   });
 
@@ -475,7 +477,7 @@ describe('loadConfigResolved — provenance', () => {
     writeConfig(tmpDir, { model_profile: 'ancestor-config-should-not-appear' });
     const deepDir = path.join(tmpDir, 'src', 'deep');
     fs.mkdirSync(deepDir, { recursive: true });
-    const result = loadConfigResolved(deepDir);
+    const result = loadConfigResolved(stubProjectContext(deepDir));
     // No .planning/ in deepDir → must fall back to defaults, NOT walk up to tmpDir.
     assert.notEqual(result.config.model_profile, 'ancestor-config-should-not-appear',
       'loadConfigResolved must NOT walk up to find ancestor config');
@@ -490,7 +492,7 @@ describe('loadConfigResolved — provenance', () => {
   test('Fix 4: loadConfigResolved(tmp, { workstream: "" }) → source:"root"', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
     // empty-string ws resolves the root path → source must be "root"
-    const result = loadConfigResolved(tmpDir, { workstream: '' });
+    const result = loadConfigResolved(stubProjectContext(tmpDir), { workstream: '' });
     assert.equal(result.source, 'root', 'empty-string workstream should yield source:"root"');
     assert.equal(result.degraded, false);
   });
@@ -498,14 +500,14 @@ describe('loadConfigResolved — provenance', () => {
   test('whitespace-only explicit and environment workstreams resolve and label the root (#4462)', () => {
     writeConfig(tmpDir, { model_profile: 'quality' });
     for (const workstream of ['  ', '\t', '\n', ' \t\n ']) {
-      const explicit = loadConfigResolved(tmpDir, { workstream });
+      const explicit = loadConfigResolved(stubProjectContext(tmpDir), { workstream });
       assert.equal(explicit.source, 'root');
       assert.equal(explicit.degraded, false);
 
       const original = process.env.GSD_WORKSTREAM;
       try {
         process.env.GSD_WORKSTREAM = workstream;
-        const ambient = loadConfigResolved(tmpDir);
+        const ambient = loadConfigResolved(stubProjectContext(tmpDir));
         assert.equal(ambient.source, 'root');
         assert.equal(ambient.degraded, false);
       } finally {
@@ -521,7 +523,7 @@ describe('loadConfigResolved — provenance', () => {
     try {
       process.env['GSD_WORKSTREAM'] = 'nonexistent-ws';
       // Do NOT create the workstream directory
-      const result = loadConfigResolved(tmpDir);
+      const result = loadConfigResolved(stubProjectContext(tmpDir));
       assert.equal(result.source, 'root', 'nonexistent workstream should fall back to source:"root"');
       assert.equal(result.degraded, true, 'should be degraded when workstream dir is absent');
       assert.equal(result.config.model_profile, 'root-value', 'config should equal root config');
@@ -534,7 +536,7 @@ describe('loadConfigResolved — provenance', () => {
   test('Fix 2b: options.workstream missing dir → source:"root", degraded:true', () => {
     writeConfig(tmpDir, { model_profile: 'root-val' });
     // workstream dir NOT created
-    const result = loadConfigResolved(tmpDir, { workstream: 'missing-ws' });
+    const result = loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'missing-ws' });
     assert.equal(result.source, 'root');
     assert.equal(result.degraded, true);
     assert.equal(result.config.model_profile, 'root-val');
@@ -545,7 +547,7 @@ describe('loadConfigResolved — provenance', () => {
     // Create ws dir but no config.json
     const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws-no-cfg');
     fs.mkdirSync(path.join(wsDir, 'phases'), { recursive: true });
-    const result = loadConfigResolved(tmpDir, { workstream: 'ws-no-cfg' });
+    const result = loadConfigResolved(stubProjectContext(tmpDir), { workstream: 'ws-no-cfg' });
     assert.equal(result.source, 'root');
     assert.equal(result.degraded, true);
     assert.equal(result.config.model_profile, 'root-val-c');
@@ -652,7 +654,7 @@ describe('bug #2638 — sub_repos canonical location', () => {
       planning: { sub_repos: ['backend', 'frontend'] },
     });
 
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
 
     assert.ok(
       !stderrCapture.includes('unknown config key'),
@@ -669,7 +671,7 @@ describe('bug #2638 — sub_repos canonical location', () => {
     makeSubRepo(tmpDir, 'frontend');
     writeConfig(tmpDir, { multiRepo: true });
 
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
 
     const after = readConfig(tmpDir);
     assert.deepStrictEqual(
@@ -695,7 +697,7 @@ describe('bug #2638 — sub_repos canonical location', () => {
     makeSubRepo(tmpDir, 'web');
     writeConfig(tmpDir, { planning: { sub_repos: ['api'] } });
 
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
 
     const after = readConfig(tmpDir);
     assert.deepStrictEqual(after.planning?.sub_repos, ['api', 'web']);
@@ -717,7 +719,7 @@ describe('bug #2638 — sub_repos canonical location', () => {
       planning: { sub_repos: ['backend'] },
     });
 
-    loadConfig(tmpDir);
+    loadConfig(stubProjectContext(tmpDir));
 
     const after = readConfig(tmpDir);
     assert.strictEqual(
@@ -1144,7 +1146,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
 
   // The repro from the issue: absent and malformed were byte-identical.
   test("absent config resolves not_configured and is NOT degraded", () => {
-    const res = configLoader.loadConfigResolved(tmpDir);
+    const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(res.degraded, false, "a missing config is legitimate absence");
     assert.equal(res.reason, R.NOT_CONFIGURED);
     assert.equal(res.reason, "not_configured", "enum value is the wire contract");
@@ -1152,17 +1154,17 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
 
   test("malformed config is degraded with reason config_unparseable", () => {
     fs.writeFileSync(configPath(tmpDir), '{"model_profile":"budget",}', "utf-8");
-    const res = configLoader.loadConfigResolved(tmpDir);
+    const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(res.reason, R.CONFIG_UNPARSEABLE,
       "a trailing comma must not read as \"no config here\"");
     assert.equal(res.degraded, true, "corruption is a degraded resolution");
   });
 
   test("absent and malformed no longer produce the same resolution", () => {
-    const absent = configLoader.loadConfigResolved(tmpDir);
+    const absent = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     configLoader._resetRuntimeWarningCacheForTests();
     fs.writeFileSync(configPath(tmpDir), '{"model_profile":"budget",}', "utf-8");
-    const corrupt = configLoader.loadConfigResolved(tmpDir);
+    const corrupt = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     assert.notEqual(absent.reason, corrupt.reason,
       "the whole defect: these two were indistinguishable");
     assert.notEqual(absent.degraded, corrupt.degraded);
@@ -1182,7 +1184,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
       }
       return realOpen(f, ...rest);
     };
-    const res = configLoader.loadConfigResolved(tmpDir);
+    const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(res.reason, R.CONFIG_UNREADABLE);
     assert.equal(res.degraded, true);
   });
@@ -1191,16 +1193,16 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
   // without a diagnostic the reason field is unreachable to nearly every consumer.
   test("the plain loadConfig path still surfaces the cause on stderr", () => {
     fs.writeFileSync(configPath(tmpDir), '{"model_profile":"budget",}', "utf-8");
-    configLoader.loadConfig(tmpDir);
+    configLoader.loadConfig(stubProjectContext(tmpDir));
     assert.equal(configLoader._warnedUnusableConfig.size, 1,
       "a loadConfig caller must still get a signal it can act on");
   });
 
   test("the diagnostic is deduplicated across repeat loads", () => {
     fs.writeFileSync(configPath(tmpDir), '{"model_profile":"budget",}', "utf-8");
-    configLoader.loadConfig(tmpDir);
-    configLoader.loadConfig(tmpDir);
-    configLoader.loadConfig(tmpDir);
+    configLoader.loadConfig(stubProjectContext(tmpDir));
+    configLoader.loadConfig(stubProjectContext(tmpDir));
+    configLoader.loadConfig(stubProjectContext(tmpDir));
     assert.equal(configLoader._warnedUnusableConfig.size, 1, "keyed on path+errno, warned once");
   });
 
@@ -1214,7 +1216,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
     fs.mkdirSync(wsDir, { recursive: true });
     fs.writeFileSync(configPath(tmpDir), '{"model_profile":"budget",}', "utf-8");
     fs.writeFileSync(path.join(wsDir, "config.json"), '{"mode":"autonomous"}', "utf-8");
-    const res = configLoader.loadConfigResolved(tmpDir, { workstream: "ws-a" });
+    const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir), { workstream: "ws-a" });
     assert.equal(res.reason, R.CONFIG_UNPARSEABLE,
       "the root config was discarded — that must not report as a clean resolve");
     assert.equal(res.degraded, true);
@@ -1228,7 +1230,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
     fs.mkdirSync(wsDir, { recursive: true });
     fs.writeFileSync(configPath(tmpDir), '{"model_profile":"quality"}', "utf-8");
     fs.writeFileSync(path.join(wsDir, "config.json"), "{}", "utf-8");
-    const res = configLoader.loadConfigResolved(tmpDir, { workstream: "ws-b" });
+    const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir), { workstream: "ws-b" });
     assert.equal(res.reason, R.CONFIGURED_EMPTY,
       "emptiness is a property of the file read, not of the merged result");
     assert.equal(res.degraded, false, "an empty file is not corruption");
@@ -1241,7 +1243,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
   for (const body of ["0", '"a string"', "[]", "null", "true"]) {
     test(`valid JSON that is not an object is unusable, not absent: ${body}`, () => {
       fs.writeFileSync(configPath(tmpDir), body, "utf-8");
-      const res = configLoader.loadConfigResolved(tmpDir);
+      const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
       assert.equal(res.reason, R.CONFIG_UNPARSEABLE,
         "a present-but-unusable file must never report as not_configured");
       assert.equal(res.degraded, true);
@@ -1256,7 +1258,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
       fc.property(fc.string(), (body) => {
         configLoader._resetRuntimeWarningCacheForTests();
         fs.writeFileSync(configPath(tmpDir), body, "utf-8");
-        const res = configLoader.loadConfigResolved(tmpDir);
+        const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
         let parses = true;
         try { const v = JSON.parse(body); parses = v !== null && typeof v === "object" && !Array.isArray(v); }
         catch { parses = false; }
@@ -1274,7 +1276,7 @@ describe("loadConfigResolved — corrupt config is distinguishable from absent",
   // configured_empty and not_configured must stay distinguishable.
   test("an empty config object is configured_empty, not not_configured", () => {
     fs.writeFileSync(configPath(tmpDir), "{}", "utf-8");
-    const res = configLoader.loadConfigResolved(tmpDir);
+    const res = configLoader.loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(res.reason, R.CONFIGURED_EMPTY,
       "configured_empty and not_configured must be distinguishable (ADR-1411 rule 3)");
     assert.equal(res.reason, "configured_empty", "enum value is the wire contract");
@@ -1293,7 +1295,7 @@ describe('#2997: phase_id_convention is not silently dropped on a clean read', (
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
       fs.writeFileSync(cfgPath(tmpDir), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }), 'utf-8');
-      const res = loadConfigResolved(tmpDir);
+      const res = loadConfigResolved(stubProjectContext(tmpDir));
       assert.equal(res.degraded, false, 'read must report as non-degraded');
       assert.equal(res.config.phase_id_convention, 'milestone-prefixed',
         `phase_id_convention must survive resolution; got: ${JSON.stringify(res.config.phase_id_convention)}`);
@@ -1305,7 +1307,7 @@ describe('#2997: phase_id_convention is not silently dropped on a clean read', (
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
       fs.writeFileSync(cfgPath(tmpDir), JSON.stringify({ phase_id_convention: null }), 'utf-8');
-      const res = loadConfigResolved(tmpDir);
+      const res = loadConfigResolved(stubProjectContext(tmpDir));
       assert.equal(res.config.phase_id_convention, null,
         'null phase_id_convention must round-trip as null');
     } finally { cleanup(tmpDir); }
@@ -1316,7 +1318,7 @@ describe('#2997: phase_id_convention is not silently dropped on a clean read', (
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
       fs.writeFileSync(cfgPath(tmpDir), JSON.stringify({ commit_docs: true }), 'utf-8');
-      const res = loadConfigResolved(tmpDir);
+      const res = loadConfigResolved(stubProjectContext(tmpDir));
       assert.equal(res.config.phase_id_convention, null,
         'absent phase_id_convention must resolve to null, not undefined');
     } finally { cleanup(tmpDir); }
@@ -1371,7 +1373,7 @@ describe('#4071 the global defaults file produces no shadow warning', () => {
   test('project config + global model keys: merged per key, no warning', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
     writeGlobalDefaults({ model_overrides: { 'gsd-executor': 'haiku' }, model_profile: 'quality' });
-    const resolution = loadConfigResolved(tmpDir);
+    const resolution = loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(resolution.config['model_profile'], 'balanced', 'the project key wins on collision');
     assert.deepEqual(resolution.config['model_overrides'], { 'gsd-executor': 'haiku' }, 'a key only the global file sets is honored');
     assert.equal(stderrLines.filter(l => l.includes('defaults.json')).length, 0, stderrLines.join(''));
@@ -1379,7 +1381,7 @@ describe('#4071 the global defaults file produces no shadow warning', () => {
 
   test('absent global defaults never warn', () => {
     writeConfig(tmpDir, { model_profile: 'balanced' });
-    loadConfigResolved(tmpDir);
+    loadConfigResolved(stubProjectContext(tmpDir));
     assert.equal(stderrLines.length, 0, `unexpected warnings: ${stderrLines.join('')}`);
   });
 
@@ -1387,7 +1389,7 @@ describe('#4071 the global defaults file produces no shadow warning', () => {
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3532-bare-'));
     try {
       writeGlobalDefaults({ model_profile: 'quality' });
-      const resolution = loadConfigResolved(bare);
+      const resolution = loadConfigResolved(stubProjectContext(bare));
       assert.equal(resolution.source, 'global-defaults');
       assert.equal(resolution.config['model_profile'], 'quality');
       assert.equal(stderrLines.length, 0, `Branch D must not warn: ${stderrLines.join('')}`);
@@ -1402,7 +1404,7 @@ describe('#4071 the global defaults file produces no shadow warning', () => {
     const saved = process.env.GSD_RUNTIME;
     delete process.env.GSD_RUNTIME;
     try {
-      assert.notEqual(loadConfigResolved(tmpDir).config['runtime'], 'codex');
+      assert.notEqual(loadConfigResolved(stubProjectContext(tmpDir)).config['runtime'], 'codex');
     } finally {
       if (saved !== undefined) process.env.GSD_RUNTIME = saved;
     }
@@ -1452,7 +1454,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     const before = readRawConfig();
 
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
 
     assert.equal(readRawConfig(), before, 'the config file must not be rewritten with an expanded section');
     assert.equal(config.branching_strategy, 'none', 'the legacy value must still resolve');
@@ -1462,7 +1464,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     writeConfig(tmpDir, { planning: 'docs', sub_repos: ['a'] });
     const before = readRawConfig();
 
-    assert.doesNotThrow(() => { loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { loadConfig(stubProjectContext(tmpDir)); });
 
     assert.equal(readRawConfig(), before);
     assert.equal(JSON.parse(readRawConfig()).planning, 'docs');
@@ -1477,7 +1479,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     const before = readRawConfig();
 
     let config;
-    assert.doesNotThrow(() => { config = loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { config = loadConfig(stubProjectContext(tmpDir)); });
 
     assert.equal(
       config.model_profile, 'balanced',
@@ -1494,7 +1496,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     fs.mkdirSync(path.join(tmpDir, 'sub', '.git'), { recursive: true });
     writeConfig(tmpDir, { multiRepo: true });
 
-    assert.doesNotThrow(() => { loadConfig(tmpDir); });
+    assert.doesNotThrow(() => { loadConfig(stubProjectContext(tmpDir)); });
 
     assert.deepEqual(JSON.parse(readRawConfig()).planning.sub_repos, ['sub']);
     assert.equal(JSON.parse(readRawConfig()).multiRepo, undefined, 'the marker is consumed once honored');
@@ -1505,7 +1507,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     const before = readRawConfig();
 
     let resolution;
-    assert.doesNotThrow(() => { resolution = loadConfigResolved(tmpDir); });
+    assert.doesNotThrow(() => { resolution = loadConfigResolved(stubProjectContext(tmpDir)); });
 
     assert.equal(readRawConfig(), before);
     assert.equal(resolution.source, 'root', 'a present, parseable config still resolves from the project');
@@ -1534,10 +1536,10 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     _resetUnusableInputWarningsForTests();
     writeConfig(tmpDir, { git: 'main', branching_strategy: 'none' });
 
-    const first = emissionsDuring(() => { loadConfig(tmpDir); });
+    const first = emissionsDuring(() => { loadConfig(stubProjectContext(tmpDir)); });
     assert.equal(first, 1, 'the operator must be told once');
 
-    const second = emissionsDuring(() => { loadConfig(tmpDir); });
+    const second = emissionsDuring(() => { loadConfig(stubProjectContext(tmpDir)); });
     assert.equal(second, 0, 'the ADR-1411 dedup guard must suppress the repeat');
   });
 
@@ -1545,7 +1547,7 @@ describe('regressions — #3760 loader never expands or persists a non-object se
     // Negative space: the guard must not suppress a legitimate hoist.
     writeConfig(tmpDir, { git: { remote: 'origin' }, branching_strategy: 'none' });
 
-    const config = loadConfig(tmpDir);
+    const config = loadConfig(stubProjectContext(tmpDir));
     // Assert on the FILE for the section shape (the loader flattens `git.*` into
     // top-level keys, so the resolved object has no `git` to inspect) and on the
     // resolved value for the projection.
@@ -1574,7 +1576,7 @@ describe('#3894 research_before_questions global-defaults forwarding', () => {
       process.env['GSD_HOME'] = homeTmp;
       const noPlanning = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3894-noplanning-'));
       try {
-        const result = loadConfigResolved(noPlanning);
+        const result = loadConfigResolved(stubProjectContext(noPlanning));
         assert.equal(result.config.post_planning_gaps, true, 'control: the already-forwarded key resolves');
         assert.equal(
           result.config.research_before_questions, true,
@@ -1600,7 +1602,7 @@ describe('#3894 research_before_questions global-defaults forwarding', () => {
       process.env['GSD_HOME'] = homeTmp;
       const noPlanning = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3894b-noplanning-'));
       try {
-        const result = loadConfigResolved(noPlanning);
+        const result = loadConfigResolved(stubProjectContext(noPlanning));
         assert.equal(result.config.research_before_questions, true);
       } finally {
         cleanup(noPlanning);
@@ -1618,7 +1620,7 @@ describe('#3894 research_before_questions global-defaults forwarding', () => {
     const origGsdHome = process.env['GSD_HOME'];
     try {
       process.env['GSD_HOME'] = homeTmp; // no .gsd/defaults.json — builtin defaults
-      const result = loadConfigResolved(noPlanning);
+      const result = loadConfigResolved(stubProjectContext(noPlanning));
       assert.equal(result.config.research_before_questions, false, 'CANONICAL_CONFIG_DEFAULTS.workflow.research_before_questions is false');
     } finally {
       if (origGsdHome === undefined) delete process.env['GSD_HOME'];
@@ -1679,7 +1681,7 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
   test('an empty config.runtime is filled from the install marker (#4717)', (t) => {
     const projDir = mkTmp4717('gsd-4717-proj-');
     t.after(() => cleanup4717(projDir));
-    const resolved = loadConfigResolved(projDir, { persist: false });
+    const resolved = loadConfigResolved(stubProjectContext(projDir), { persist: false });
     assert.equal(resolved.config.runtime, 'codex',
       'the marker-owned runtime fills an empty config.runtime (copy-on-write)');
   });
@@ -1688,7 +1690,7 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
     const projDir = mkTmp4717('gsd-4717-proj-');
     t.after(() => cleanup4717(projDir));
     process.env.GSD_RUNTIME = 'kimi';
-    const resolved = loadConfigResolved(projDir, { persist: false });
+    const resolved = loadConfigResolved(stubProjectContext(projDir), { persist: false });
     assert.equal(resolved.config.runtime, 'kimi');
   });
 
@@ -1714,7 +1716,7 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
 
     const projDir = bareProjDir(t, 'gsd-4717-proj-stamped-');
 
-    const resolved = loadConfigResolved(projDir);
+    const resolved = loadConfigResolved(stubProjectContext(projDir));
     assert.equal(resolved.source, 'global-defaults', 'fixture: the shared-defaults branch must fire');
     assert.equal(
       resolved.config.runtime,
@@ -1733,7 +1735,7 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
 
     const projDir = bareProjDir(t, 'gsd-4717-proj-stamped-nomarker-');
 
-    const resolved = loadConfigResolved(projDir);
+    const resolved = loadConfigResolved(stubProjectContext(projDir));
     assert.equal(resolved.config.runtime, 'codex', 'no own identity — the stamped value is all we know');
   });
 
@@ -1742,7 +1744,7 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
 
     const projDir = bareProjDir(_t, 'gsd-4717-proj-garbage-');
 
-    const resolved = loadConfigResolved(projDir);
+    const resolved = loadConfigResolved(stubProjectContext(projDir));
     assert.equal(
       resolved.config.runtime || null,
       null,
@@ -1758,7 +1760,7 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
       pathx.join(projDir, '.planning', 'config.json'),
       JSON.stringify({ runtime: 'claude' }),
     );
-    const resolved = loadConfigResolved(projDir, { persist: false });
+    const resolved = loadConfigResolved(stubProjectContext(projDir), { persist: false });
     assert.equal(resolved.config.runtime, 'claude',
       'an explicit project runtime is never overwritten by the marker fill');
   });
@@ -1766,9 +1768,9 @@ describe('loadConfigResolved — runtime identity fill (#4717)', () => {
   test('copy-on-write: the shared builtin-defaults object is never mutated (#4717)', (t) => {
     const projDir = mkTmp4717('gsd-4717-proj-');
     t.after(() => cleanup4717(projDir));
-    const resolved = loadConfigResolved(projDir, { persist: false });
+    const resolved = loadConfigResolved(stubProjectContext(projDir), { persist: false });
     assert.equal(resolved.config.runtime, 'codex');
-    const again = loadConfigResolved(projDir, { persist: false });
+    const again = loadConfigResolved(stubProjectContext(projDir), { persist: false });
     assert.equal(again.config.runtime, 'codex');
   });
 });
@@ -1841,7 +1843,7 @@ describe('#4071: global defaults merge per key inside a project', () => {
     const saved = process.env.GSD_HOME;
     process.env.GSD_HOME = home;
     try {
-      assert.equal(loadConfigResolved(proj, { persist: false }).config.commit_docs, true);
+      assert.equal(loadConfigResolved(stubProjectContext(proj), { persist: false }).config.commit_docs, true);
     } finally {
       if (saved === undefined) delete process.env.GSD_HOME; else process.env.GSD_HOME = saved;
     }
@@ -1876,9 +1878,9 @@ describe('#4071: global defaults merge per key inside a project', () => {
     const saved = process.env.GSD_HOME;
     process.env.GSD_HOME = home;
     try {
-      assert.equal(readSmartZoneBudget(proj), 77777, 'the project value still wins');
+      assert.equal(readSmartZoneBudget(resolveProjectContext(proj)), 77777, 'the project value still wins');
       writeProject({ model_profile: 'quality' });
-      assert.equal(readSmartZoneBudget(proj), 100000, 'the global file does not supply workflow.smart_zone_tokens');
+      assert.equal(readSmartZoneBudget(resolveProjectContext(proj)), 100000, 'the global file does not supply workflow.smart_zone_tokens');
       const result = runGsdTools(['config-get', 'git.base_branch', '--default', 'none', '--raw'], proj, hermeticEnv());
       assert.equal(result.output.trim(), 'none', 'the git namespace never resolves from the global file');
     } finally {

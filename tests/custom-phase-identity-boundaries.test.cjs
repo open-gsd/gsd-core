@@ -5,6 +5,7 @@ const path = require('node:path');
 const { createCustomPhaseProject: fixture, runCustomPhaseCommand: run, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 test('custom lifecycle identity: a checked markerless A-b does not complete A', (t) => {
   const cwd = fixture(null);
@@ -66,7 +67,7 @@ for (const id of ['PRODUCT-BOUNDARY', 'SETUP-2']) {
       fs.mkdirSync(path.join(ws, 'phases', extra));
       fs.writeFileSync(path.join(ws, 'phases', extra, '02-01-PLAN.md'), '---\nphase: 2\nplan: 01\n---\n# Plan\n');
       if (id === 'SETUP-2') fs.appendFileSync(path.join(ws, 'ROADMAP.md'), '| 2. Numeric | v1.0 | 0/1 | Not started | - |\n\n### Phase 2: Numeric\n');
-      const inv = require('../gsd-core/bin/lib/workstream-inventory.cjs').inspectWorkstream(cwd, 'custom', {active: null});
+      const inv = require('../gsd-core/bin/lib/workstream-inventory.cjs').inspectWorkstream(resolveProjectContext(cwd), 'custom', {active: null});
       assert.ok(inv);
       assert.equal(inv.total_plans, id === 'SETUP-2' ? 2 : 1, JSON.stringify(inv));
     } finally { cleanup(cwd); }
@@ -105,7 +106,7 @@ for (const verb of ['add', 'scaffold']) {
       const lib = path.resolve(__dirname, '../gsd-core/bin/lib');
       const call = verb === 'add'
         ? `require(${JSON.stringify(path.join(lib, 'phase.cjs'))}).cmdPhaseAdd(require(${JSON.stringify(path.join(lib, 'project-context.cjs'))}).resolveProjectContext(${JSON.stringify(cwd)}), 'x', false, 'bad\\0id')`
-        : `require(${JSON.stringify(path.join(lib, 'commands.cjs'))}).cmdScaffold(${JSON.stringify(cwd)}, 'phase-dir', {phase: 'bad\\0id', name: 'Foo'}, false)`;
+        : `require(${JSON.stringify(path.join(lib, 'commands.cjs'))}).cmdScaffold(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, 'phase-dir', {phase: 'bad\\0id', name: 'Foo'}, false)`;
       const script = `require(${JSON.stringify(path.join(lib, 'io.cjs'))}).setJsonErrorMode(true); const {ExitError} = require(${JSON.stringify(path.join(lib, 'cli-exit.cjs'))}); try { ${call} } catch (cause) { if (cause instanceof ExitError) process.exitCode = cause.code; else throw cause; }`;
       const result = require('./helpers/process-seam.cjs').runNode(['-e', script], {
         timeoutMs: PROBE_TIMEOUT_MS, env: {...process.env, ...homeSandboxEnv(cwd)},

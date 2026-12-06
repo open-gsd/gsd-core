@@ -32,7 +32,7 @@
 
 import path from 'node:path';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
-import { resolveProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { readTextEvidence, evidenceFound, evidenceFromError } from './gate-evidence.cjs';
@@ -52,17 +52,21 @@ function parseRecordEvidence(text: string, span: string): Evidence<Record<string
  * The linked worktree the process runs in, when `projectDir` is not already it. Absent outside a
  * linked worktree (then only `projectDir` contains the record).
  */
-function currentLinkedWorktree(projectDir: string): string | null {
-  const ctx = resolveProjectContext(process.cwd());
-  return ctx.isLinkedWorktree && path.resolve(ctx.worktreeRoot) !== path.resolve(projectDir) ? ctx.worktreeRoot : null;
+function currentLinkedWorktree(projectCtx: ProjectContext): string | null {
+  const projectDir = projectCtx.projectRoot;
+  const processCtx = resolveProjectContext(process.cwd());
+  return processCtx.isLinkedWorktree && path.resolve(processCtx.worktreeRoot) !== path.resolve(projectDir) ? processCtx.worktreeRoot : null;
 }
 
 export function evaluateTddRedEvidence(input: {
-  projectDir: string;
+  ctx: ProjectContext;
   args: readonly string[];
   /** The executor's linked worktree; defaults to the one the process runs in. `null` = none. */
   worktreeDir?: string | null;
 }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateTddRedEvidence');
+  const ctx = input.ctx;
+  const projectDir = ctx.projectRoot;
   const recordPath = typeof input.args[0] === 'string' ? input.args[0] : '';
   if (!recordPath) {
     return gateUsageFailure(
@@ -73,9 +77,9 @@ export function evaluateTddRedEvidence(input: {
   const resolved = path.resolve(recordPath);
   // Containment BEFORE the read (the read follows symlinks, so it is decided on the resolved
   // target). Only the verdict of the predicate is used; the echoed path stays `resolved`.
-  const worktreeDir = input.worktreeDir === undefined ? currentLinkedWorktree(input.projectDir) : input.worktreeDir;
+  const worktreeDir = input.worktreeDir === undefined ? currentLinkedWorktree(ctx) : input.worktreeDir;
   const inside = (root: string): boolean => tryWithinRoot(resolved, root, PathAcceptance.AbsoluteInsideRoot) !== null;
-  if (!inside(input.projectDir) && !(worktreeDir !== null && inside(worktreeDir))) {
+  if (!inside(projectDir) && !(worktreeDir !== null && inside(worktreeDir))) {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `path escapes its allowed directory: ${recordPath}`);
   }
   const read = readTextEvidence(resolved);

@@ -15,16 +15,49 @@
  * compact copies on upgrade.
  */
 
+/**
+ * #6887 — the same holds on the surface path (capability set/enable,
+ * `/gsd-surface reset`): the exclusion lives at staging, so applySurface
+ * copies the same set install does and prunes twins an earlier apply left.
+ */
+
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const {
+  createTempDir,
+  cleanup,
+  runGsdToolsAsync,
+  sandboxHome,
+  scrubConfigLocationEnv,
+} = require('./helpers.cjs');
 const { runMinimalInstall } = require('./helpers/install-shared.cjs');
 
 const SOURCE_AGENTS_DIR = path.join(__dirname, '..', 'agents');
+const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 const listAgents = (agentsDir) => (fs.existsSync(agentsDir) ? fs.readdirSync(agentsDir) : []);
 const isCompact = (f) => f.endsWith('.compact.md');
+const isCanonicalAgent = (f) => f.startsWith('gsd-') && f.endsWith('.md') && !isCompact(f);
+const sourceCanonical = () => fs.readdirSync(SOURCE_AGENTS_DIR).filter(isCanonicalAgent).sort();
+const sourceCompact = () => fs.readdirSync(SOURCE_AGENTS_DIR).filter(isCompact).sort();
+
+/**
+ * Approximate `/gsd-surface reset` (commands/gsd/surface.md): the same call,
+ * with the static capability registry, CLUSTERS, `surfaceState: null` and the
+ * installed file manifest, but the repo's engine modules rather than the
+ * installed copies. (`capability set` passes the composed registry
+ * capability-writer builds instead; that only changes third-party skills.)
+ */
+function surfaceReset(runtime, configDir, scope = 'global') {
+  const { applySurface } = require(path.join(LIB_DIR, 'surface.cjs'));
+  const { resolveRuntimeArtifactLayout } = require(path.join(LIB_DIR, 'runtime-artifact-layout.cjs'));
+  const { CLUSTERS } = require(path.join(LIB_DIR, 'clusters.cjs'));
+  const registry = require(path.join(LIB_DIR, 'capability-registry.cjs'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(configDir, 'gsd-file-manifest.json'), 'utf8'));
+  const layout = resolveRuntimeArtifactLayout(runtime, configDir, scope);
+  applySurface(configDir, layout, manifest, CLUSTERS, registry, { surfaceState: null });
+}
 
 describe('#4782 compact agent staging', () => {
   test('claude install stages no *.compact.md and leaves canonical agents intact', (t) => {
@@ -36,19 +69,16 @@ describe('#4782 compact agent staging', () => {
 
     const staged = listAgents(path.join(configDir, 'agents'));
     const compact = staged.filter(isCompact);
-    const canonical = staged.filter((f) => f.startsWith('gsd-') && f.endsWith('.md') && !isCompact(f));
 
     assert.deepStrictEqual(
       compact,
       [],
       `claude agents dir must not contain compact variants; got: ${compact.join(', ')}`,
     );
-    const sourceCanonical = fs.readdirSync(SOURCE_AGENTS_DIR)
-      .filter((f) => f.startsWith('gsd-') && f.endsWith('.md') && !isCompact(f));
-    assert.strictEqual(
-      canonical.length,
-      sourceCanonical.length,
-      `canonical agent count must be unchanged (source: ${sourceCanonical.length})`,
+    assert.deepStrictEqual(
+      staged.filter(isCanonicalAgent).sort(),
+      sourceCanonical(),
+      'every canonical agent must still be staged',
     );
   });
 
@@ -91,12 +121,108 @@ describe('#4782 compact agent staging', () => {
 
     const { configDir } = runMinimalInstall({ runtime: 'opencode', scope: 'global', root });
 
-    const compact = listAgents(path.join(configDir, 'agents')).filter(isCompact);
-    const sourceCompact = fs.readdirSync(SOURCE_AGENTS_DIR).filter(isCompact);
-    assert.strictEqual(
-      compact.length,
-      sourceCompact.length,
-      `opencode must still stage every compact variant (source: ${sourceCompact.length})`,
+    assert.deepStrictEqual(
+      listAgents(path.join(configDir, 'agents')).filter(isCompact).sort(),
+      sourceCompact(),
+      'opencode must still stage every compact variant',
+    );
+  });
+
+  // #6887: the skip above lived only in the install copy loop. Every surface
+  // apply that ends on the unmodified `full` surface (capability set/enable,
+  // `/gsd-surface reset`) staged the agents kind with no exclusion and copied
+  // every staged file, so the twins came back on the first surface apply.
+  test('#6887: claude install then capability set --on leaves no compact variants', async (t) => {
+    const root = createTempDir('gsd-6887-capset-');
+    t.after(() => cleanup(root));
+
+    const { configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global', root });
+    const agentsDir = path.join(configDir, 'agents');
+    assert.deepStrictEqual(listAgents(agentsDir).filter(isCompact), [], 'precondition: install stages no compact variants');
+
+    sandboxHome(t, root);
+    t.after(scrubConfigLocationEnv());
+    const cwd = path.join(root, 'project');
+    fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), '{}');
+
+    const r = await runGsdToolsAsync(
+      ['capability', 'set', 'code-review', '--on', '--runtime', 'claude', '--scope', 'global', '--config-dir', configDir, '--raw'],
+      cwd,
+      { GSD_HOME: path.join(root, '.gsd') },
+    );
+    assert.equal(r.success, true, `capability set failed: ${r.error || r.output}`);
+    assert.deepStrictEqual(JSON.parse(r.output).errors, [], 'capability set must materialize without errors');
+
+    const after = listAgents(agentsDir);
+    assert.deepStrictEqual(after.filter(isCompact), [], 'a surface apply must not stage compact variants for claude');
+    assert.deepStrictEqual(after.filter(isCanonicalAgent).sort(), sourceCanonical(), 'every canonical agent stays staged');
+  });
+
+  test('#6887: a claude surface apply removes a compact variant planted beside its canonical agent', (t) => {
+    const root = createTempDir('gsd-6887-plant-');
+    t.after(() => cleanup(root));
+
+    const { configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global', root });
+    const agentsDir = path.join(configDir, 'agents');
+    // What an earlier surface apply left behind: a GSD-owned compact twin.
+    fs.copyFileSync(
+      path.join(SOURCE_AGENTS_DIR, 'gsd-doc-writer.compact.md'),
+      path.join(agentsDir, 'gsd-doc-writer.compact.md'),
+    );
+    const canonicalBefore = fs.readFileSync(path.join(agentsDir, 'gsd-doc-writer.md'));
+
+    sandboxHome(t, root);
+    t.after(scrubConfigLocationEnv());
+    surfaceReset('claude', configDir);
+
+    const after = listAgents(agentsDir);
+    assert.deepStrictEqual(after.filter(isCompact), [], 'the planted compact twin must be pruned');
+    assert.deepStrictEqual(
+      fs.readFileSync(path.join(agentsDir, 'gsd-doc-writer.md')),
+      canonicalBefore,
+      'the canonical agent stays, byte-identical to what install wrote',
+    );
+    assert.deepStrictEqual(after.filter(isCanonicalAgent).sort(), sourceCanonical(), 'every canonical agent stays staged');
+  });
+
+  test('#6887: a claude local surface apply removes a planted compact variant', (t) => {
+    const root = createTempDir('gsd-6887-local-');
+    t.after(() => cleanup(root));
+
+    const { configDir } = runMinimalInstall({ runtime: 'claude', scope: 'local', root });
+    const agentsDir = path.join(configDir, 'agents');
+    assert.deepStrictEqual(listAgents(agentsDir).filter(isCompact), [], 'precondition: local install stages no compact variants');
+    fs.copyFileSync(
+      path.join(SOURCE_AGENTS_DIR, 'gsd-doc-writer.compact.md'),
+      path.join(agentsDir, 'gsd-doc-writer.compact.md'),
+    );
+
+    sandboxHome(t, root);
+    t.after(scrubConfigLocationEnv());
+    surfaceReset('claude', configDir, 'local');
+
+    const after = listAgents(agentsDir);
+    assert.deepStrictEqual(after.filter(isCompact), [], 'the planted compact twin must be pruned');
+    assert.deepStrictEqual(after.filter(isCanonicalAgent).sort(), sourceCanonical(), 'every canonical agent stays staged');
+  });
+
+  test('#6887: a surface apply for a runtime that keeps compact variants still stages them (opencode) (control)', (t) => {
+    const root = createTempDir('gsd-6887-opencode-');
+    t.after(() => cleanup(root));
+
+    const { configDir } = runMinimalInstall({ runtime: 'opencode', scope: 'global', root });
+    const agentsDir = path.join(configDir, 'agents');
+    fs.unlinkSync(path.join(agentsDir, 'gsd-doc-writer.compact.md'));
+
+    sandboxHome(t, root);
+    t.after(scrubConfigLocationEnv());
+    surfaceReset('opencode', configDir);
+
+    assert.deepStrictEqual(
+      listAgents(agentsDir).filter(isCompact).sort(),
+      sourceCompact(),
+      'opencode surface apply must stage every compact variant, including one missing before it ran',
     );
   });
 });
