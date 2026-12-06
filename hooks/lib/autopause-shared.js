@@ -304,6 +304,65 @@ function consumeRequest(dir, pid) {
   } catch { /* already gone */ }
 }
 
+/** The pending record a Stop hook left for a host process, or null: absent, oversize, not a regular file or not an object. */
+function readPending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  return file === null ? null : readSmallJson(file);
+}
+
+/**
+ * Take a pending record by renaming it to `pending.<pid>.claimed.json`, so a hook that acted on it never acts on it twice.
+ * True when this call performed the rename; false when the record was already gone (another resume took it) or the rename
+ * failed. Never throws.
+ */
+function claimPending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null) return false;
+  try {
+    fs.renameSync(file, path.join(dir, `pending.${pid}.claimed.json`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove a pending record that is stale or answers the session it was written for. Never throws. */
+function removePending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null) return;
+  try { fs.unlinkSync(file); } catch { /* already gone */ }
+}
+
+/** Create or replace a per-process record atomically (temp file + rename): 'written' or 'failed'. Same directory guard as writeExclusive. */
+function writeReplace(file, record) {
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  try {
+    const dir = path.dirname(file);
+    for (const candidate of [path.dirname(dir), dir]) {
+      let st = null;
+      try { st = fs.lstatSync(candidate); } catch { /* absent: created below */ }
+      if (st !== null && !st.isDirectory()) return 'failed';
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmpFile, JSON.stringify(record), { flag: 'wx' });
+    fs.renameSync(tmpFile, file);
+    return 'written';
+  } catch {
+    try { fs.unlinkSync(tmpFile); } catch { /* none to remove */ }
+    return 'failed';
+  }
+}
+
+// --- Commands the user configured --------------------------------------------------------------------
+
+// A command with none of these is a plain program path: run it directly, with no shell between it and the user's value.
+const SHELL_META_RE = /[\s|&;<>()$`\\"'*?[\]#~=%{}!]/;
+
+/** True when `command` can be spawned as one program with no shell interpreting it. */
+function isPlainProgram(command) {
+  return typeof command === 'string' && command !== '' && !SHELL_META_RE.test(command);
+}
+
 // --- The host agent process -----------------------------------------------------------------------
 
 const HOST_COMM_RE = /^claude(?:\.exe)?$/i;
@@ -380,15 +439,21 @@ module.exports = {
   autopauseConfig,
   classifyHandoffName,
   consumeRequest,
+  HOST_START_SKEW_MS,
+  claimPending,
   handoffPairNames,
   hostProcess,
   isOwnHandoff,
+  isPlainProgram,
   pidRecordPath,
   psReadProc,
+  readPending,
   readRequest,
+  removePending,
   readSmallJson,
   resolveSessionId,
   sanitizeSessionId,
   statePaths,
   writeExclusive,
+  writeReplace,
 };

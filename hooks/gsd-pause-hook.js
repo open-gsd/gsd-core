@@ -23,9 +23,6 @@ const ON_CRASH = HOOK_ON_CRASH.ALLOW;
 
 const BRIDGE_STALE_SECONDS = 60;
 const SETTLE_MS = 1000;
-// A command with none of these is a plain program path: run it directly, with no shell between it and the user's value.
-const SHELL_META_RE = /[\s|&;<>()$`\\"'*?[\]#~=%{}!]/;
-
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function statSnapshot(file) {
@@ -70,18 +67,14 @@ function pairIsSettled(cwd, names, floorMs, settle) {
 const isControl = (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127;
 const cleanName = (name) => (typeof name === 'string' ? Array.from(name).filter((ch) => !isControl(ch)).join('') : '');
 
-function plainProgram(command) {
-  return !SHELL_META_RE.test(command);
-}
-
 function spawnDetached(command, env, cwd) {
-  const child = spawn(command, [], { shell: !plainProgram(command), detached: true, stdio: 'ignore', env, cwd, windowsHide: true });
+  const child = spawn(command, [], { shell: !shared.isPlainProgram(command), detached: true, stdio: 'ignore', env, cwd, windowsHide: true });
   child.on('error', () => {});
   child.unref();
 }
 
 function runGuard(command, env, cwd) {
-  const r = spawnSync(command, [], { shell: !plainProgram(command), stdio: 'ignore', env, cwd, windowsHide: true });
+  const r = spawnSync(command, [], { shell: !shared.isPlainProgram(command), stdio: 'ignore', env, cwd, windowsHide: true });
   return r.error ? 1 : r.status === null ? 1 : r.status;
 }
 
