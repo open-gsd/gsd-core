@@ -646,7 +646,6 @@ describe('planning-config.md documents #1494 keys', () => {
   });
 }
 
-// allow-test-rule: source-text-is-the-product — the planning-config.md and CONFIGURATION.md rows are the deployed config contract (#5231)
 describe('git.commit_timeout_ms doc parity (#5231)', () => {
   const { COMMIT_TIMEOUT_DEFAULT_MS, COMMIT_TIMEOUT_MAX_MS } = require('../gsd-core/bin/lib/git-commit-timeout.cjs');
   const KEY = 'git.commit_timeout_ms';
