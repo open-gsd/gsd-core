@@ -515,37 +515,37 @@ describe('hasStaticFrontendEvidence — native evidence branch (#4658)', () => {
   test('a SwiftUI import counts as static frontend evidence (#4658)', (t) => {
     const dir = nativeProject({ 'Sources/ContentView.swift': 'import SwiftUI\nstruct ContentView: View {}\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true, 'import SwiftUI is unambiguous native UI evidence');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true, 'import SwiftUI is unambiguous native UI evidence');
   });
 
   test('a UIKit import counts as static frontend evidence (#4658)', (t) => {
     const dir = nativeProject({ 'AppDelegate.swift': 'import UIKit\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true);
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true);
   });
 
   test('a Compose import counts as static frontend evidence (#4658)', (t) => {
     const dir = nativeProject({ 'lib/Main.kt': COMPOSE_IMPORT });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true);
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true);
   });
 
   test('a Flutter import counts as static frontend evidence (#4658)', (t) => {
     const dir = nativeProject({ 'lib/main.dart': `${FLUTTER_IMPORT}void main() {}\n` });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true);
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true);
   });
 
   test('a double-quoted Flutter import also counts as evidence (#4658)', (t) => {
     const dir = nativeProject({ 'lib/main.dart': `${FLUTTER_IMPORT_DOUBLE_QUOTED}void main() {}\n` });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true, 'both Dart quote styles are imports');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true, 'both Dart quote styles are imports');
   });
 
   test('a XAML page counts as static frontend evidence (#4658)', (t) => {
     const dir = nativeProject({ 'MainPage.xaml': '<Page x:Class="App.MainPage" />\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true, '.xaml is extension-alone, like .tsx');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true, '.xaml is extension-alone, like .tsx');
   });
 
   test('a non-UI Swift package stays non-evidence (import marker required)', (t) => {
@@ -553,7 +553,7 @@ describe('hasStaticFrontendEvidence — native evidence branch (#4658)', () => {
     // server. Extension-alone matching would misclassify exactly this class.
     const dir = nativeProject({ 'Sources/TaskRunner.swift': 'import Foundation\nstruct TaskRunner { }\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), false);
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), false);
   });
 
   test('plain Kotlin and Dart sources stay non-evidence', (t) => {
@@ -562,43 +562,43 @@ describe('hasStaticFrontendEvidence — native evidence branch (#4658)', () => {
       'bin/main.dart': 'void main() { print(1); }\n',
     });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), false);
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), false);
   });
 
   test('marker matching is exact — prose mentions and case changes are not imports', (t) => {
     const mentioned = nativeProject({ 'Sources/Notes.swift': '// SwiftUI is nice, but this is a comment\nimport Foundation\n' });
     t.after(() => cleanup(mentioned));
-    assert.strictEqual(hasStaticFrontendEvidence(mentioned), false, 'a prose/comment mention is not an import');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(mentioned)), false, 'a prose/comment mention is not an import');
 
     const lowercased = nativeProject({ 'Sources/A.swift': 'import swiftui\n' });
     t.after(() => cleanup(lowercased));
-    assert.strictEqual(hasStaticFrontendEvidence(lowercased), false, 'imports are case-sensitive in all three marker-scanned languages');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(lowercased)), false, 'imports are case-sensitive in all three marker-scanned languages');
 
     const kotlinComment = nativeProject({ 'lib/Main.kt': '// TODO: migrate to androidx.compose\nfun main() {}\n' });
     t.after(() => cleanup(kotlinComment));
-    assert.strictEqual(hasStaticFrontendEvidence(kotlinComment), false, 'a bare framework-name mention is not a Kotlin import');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(kotlinComment)), false, 'a bare framework-name mention is not a Kotlin import');
 
     const dartComment = nativeProject({ 'lib/main.dart': '// see package:flutter docs\nvoid main() {}\n' });
     t.after(() => cleanup(dartComment));
-    assert.strictEqual(hasStaticFrontendEvidence(dartComment), false, 'a bare package-path mention is not a Dart import');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dartComment)), false, 'a bare package-path mention is not a Dart import');
   });
 
   test('native files are found below the project root', (t) => {
     const dir = nativeProject({ 'lib/ui/deep/Chart.kt': 'import androidx.compose.foundation.Canvas\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true);
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true);
   });
 
   test('SKIP_DIRS still excludes vendored native matches', (t) => {
     const dir = nativeProject({ 'node_modules/somepkg/Chart.kt': 'import androidx.compose.foundation.Canvas\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), false, 'vendored trees are not project evidence');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), false, 'vendored trees are not project evidence');
   });
 
   test('extension matching is case-insensitive (.XAML)', (t) => {
     const dir = nativeProject({ 'MainPage.XAML': '<Page />\n' });
     t.after(() => cleanup(dir));
-    assert.strictEqual(hasStaticFrontendEvidence(dir), true, 'matching UI_COMPONENT_FILE_RE\'s existing /i semantics');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true, 'matching UI_COMPONENT_FILE_RE\'s existing /i semantics');
   });
 
   test('unreadable directories degrade to false, never throw', (t) => {
@@ -609,7 +609,7 @@ describe('hasStaticFrontendEvidence — native evidence branch (#4658)', () => {
       if (String(p).endsWith('Sources')) throw new Error('EIO: simulated read failure');
       return origReaddir.call(fs, p, opts);
     });
-    assert.strictEqual(hasStaticFrontendEvidence(dir), false, 'I/O failure = no evidence, per the module contract');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), false, 'I/O failure = no evidence, per the module contract');
   });
 
   test('property: native evidence is exactly the marker-matched source content', () => {
@@ -639,14 +639,14 @@ describe('hasStaticFrontendEvidence — native evidence branch (#4658)', () => {
         fc.constantFrom(...markers),
         filler,
         ([ext, marker], noise) => withFixture({ ext, text: `${noise}\n${marker}\n${noise}\n` }, (dir) => {
-          assert.strictEqual(hasStaticFrontendEvidence(dir), true, `marker ${JSON.stringify(marker)} must be evidence`);
+          assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), true, `marker ${JSON.stringify(marker)} must be evidence`);
         }),
       ),
       { seed: 4658, numRuns: 100 },
     );
     fc.assert(
       fc.property(filler, (noise) => withFixture({ ext: '.swift', text: `${noise}\n${noise}\n` }, (dir) => {
-        assert.strictEqual(hasStaticFrontendEvidence(dir), false, 'filler-only content is not evidence');
+        assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), false, 'filler-only content is not evidence');
       })),
       { seed: 4659, numRuns: 100 },
     );
@@ -718,6 +718,6 @@ describe('computeUiPlanGate — native evidence, additional ecosystems (#4658)',
     t.mock.method(fs, 'readSync', () => {
       throw new Error('EIO: simulated read failure');
     });
-    assert.strictEqual(hasStaticFrontendEvidence(dir), false, 'read failure = no evidence, per the module contract');
+    assert.strictEqual(hasStaticFrontendEvidence(resolveProjectContext(dir)), false, 'read failure = no evidence, per the module contract');
   });
 });

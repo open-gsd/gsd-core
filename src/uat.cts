@@ -47,7 +47,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
@@ -145,8 +145,10 @@ function readNormalizedDocument(filePath: string): string {
   return normalizeLineEndings(fs.readFileSync(filePath, 'utf-8'));
 }
 
-function cmdAuditUat(cwd: string, raw: boolean): void {
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdAuditUat');
+  const cwd = ctx.projectRoot;
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const hasActivePhases = fs.existsSync(phasesDir);
 
   // #2766: on milestone completion `milestone.cts` MOVES each phase dir into
@@ -164,8 +166,7 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
   // #3804: the guard AND the scan use the cross-workstream enumeration —
   // a project whose only phases live in workstream milestone trees is a
   // fully-populated audit, not a broken install.
-  const rootCtx = contextForRoot(cwd);
-  const archivedDirs = getAllArchivedPhaseDirs(rootCtx);
+  const archivedDirs = getAllArchivedPhaseDirs(ctx);
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }
@@ -191,7 +192,7 @@ function cmdAuditUat(cwd: string, raw: boolean): void {
     // #3185 (ADR-3180 Decision 1): routed through the canonical owner
     // instead of a hand-rolled readdirSync + isDirInMilestone filter, which
     // also never excluded sentinels, unlike the owner.
-    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: rootCtx }).value;
+    const dirs = listMilestonePhaseDirs(phasesDir, { ctx: ctx }).value;
     for (const dir of dirs) {
       scanTargets.push({ dir, phaseDir: path.join(phasesDir, dir) });
     }
@@ -822,7 +823,7 @@ function cmdUatCompleteSession(
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const commandsMod = require('./commands.cjs') as {
     cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean): void;
-    commitRefusal(ctx: ProjectContext, planningCwd: string, files: string[] | undefined, filesRemoved: string[] | undefined): { reason: string; message: string } | null;
+    commitRefusal(ctx: ProjectContext, files: string[] | undefined, filesRemoved: string[] | undefined): { reason: string; message: string } | null;
     commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown>, files: string[] | undefined): { resolved: boolean };
   };
   // The UAT file is already written, so a commit the context refuses (not a git repository, or a file
@@ -831,7 +832,7 @@ function cmdUatCompleteSession(
   // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
   // commit; otherwise cmdCommit below reports the skip itself.
   const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx), [relPath]).resolved;
-  const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, ctx.projectRoot, [relPath], undefined) : null;
+  const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, [relPath], undefined) : null;
   if (refusal) {
     process.stderr.write(`${refusal.message}\n`);
     output({ changed: true, status: result.status, committed: false, reason: refusal.reason }, raw);
