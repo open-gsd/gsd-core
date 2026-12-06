@@ -119,11 +119,15 @@ function decide(input, deps = productionDeps()) {
 
   const nowMs = deps.now();
   const dir = shared.statePaths(cwd).dir;
-  const host = deps.host === undefined ? shared.hostProcess({ env, home }) : deps.host;
+  const host = shared.resolveHost(deps.host, { env, home });
   const request = host === null ? null : shared.readRequest(dir, host.pid);
 
   // --- clear stage -----------------------------------------------------------------------------------------
-  if (host !== null && config.clear_command !== null) {
+  if (host !== null && request !== null && request.mode === 'keep-session' && config.clear_command === null) {
+    // Nothing to keep the session out of: the record is spent at the first stop, so it cannot suppress a clear that is
+    // configured later.
+    shared.consumeRequest(dir, host.pid);
+  } else if (host !== null && config.clear_command !== null) {
     if (request !== null && request.mode === 'keep-session') {
       shared.consumeRequest(dir, host.pid);
       return allowed;

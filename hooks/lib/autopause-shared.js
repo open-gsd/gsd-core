@@ -455,6 +455,11 @@ function hostProcess({ startPid = process.ppid, readProc = psReadProc, platform 
   return { pid: found.pid, startedAt: found.started, sessionId: null, name: null, via: 'process-table' };
 }
 
+/** The host process for one entry: a seam value (`undefined` = look it up, `null` = not identified) or the real lookup. */
+function resolveHost(seam, { env, home }) {
+  return seam === undefined ? hostProcess({ env, home }) : seam;
+}
+
 module.exports = {
   COMMAND_KEYS,
   SESSION_ENV_KEYS,
@@ -466,6 +471,7 @@ module.exports = {
   claimPending,
   handoffPairNames,
   hostProcess,
+  resolveHost,
   isOwnHandoff,
   isPlainProgram,
   pidRecordPath,

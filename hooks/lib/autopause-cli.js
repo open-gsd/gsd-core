@@ -23,6 +23,8 @@ const shared = require('./autopause-shared.js');
 
 const ARM_MODES = Object.freeze(['request-now', 'keep-session']);
 const LOG_LIMIT = 20;
+const LOG_VALUE_MAX = 64;
+const LOG_VALUE_SAFE = /^[A-Za-z0-9._:+@=/-]*$/;
 const USAGE = 'status | arm request-now | arm keep-session | logs';
 const ACTIVATION_HINT = 'autopause is off: set autopause.enabled to true in .planning/config.json or ~/.gsd/defaults.json ' +
   '(see docs/how-to/pause-and-resume-unattended.md)';
@@ -33,7 +35,7 @@ const LOG_FIELDS = Object.freeze([
 const line = (body) => ({ exitCode: 0, stdout: `${JSON.stringify(body)}\n` });
 
 function hostOf(deps, env, home) {
-  return deps.host === undefined ? shared.hostProcess({ env, home }) : deps.host;
+  return shared.resolveHost(deps.host, { env, home });
 }
 
 function status(ctx) {
@@ -99,7 +101,10 @@ function logs(ctx) {
       return entry;
     }
     for (const key of LOG_FIELDS) {
-      if (typeof body[key] === 'string' || typeof body[key] === 'number') entry[key] = body[key];
+      const value = body[key];
+      if (typeof value === 'number') entry[key] = value;
+      // A record is repository-writable text the session reads back: only short, plain tokens are shown.
+      else if (typeof value === 'string') entry[key] = value.length <= LOG_VALUE_MAX && LOG_VALUE_SAFE.test(value) ? value : '(not shown)';
     }
     return entry;
   });

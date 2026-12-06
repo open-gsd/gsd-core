@@ -71,7 +71,7 @@ echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FIL
 <step name="autopause">
 ## Autopause (Claude Code, opt-in)
 
-`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (project `.claude/hooks`, then `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`), which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
+`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`, then the project's `.claude/hooks`), run from the project root so the record lands where the Stop hook reads, which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
 
 ```bash
 # fence=pause-autopause-arm
@@ -94,17 +94,17 @@ else
   [ -n "$AP_ROOT" ] || AP_ROOT=$PWD
   AP_HOOK=""
   AP_HOME_HOOKS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks"
-  if [ -f "$AP_ROOT/.claude/hooks/gsd-pause-hook.js" ]; then
-    AP_HOOK="$AP_ROOT/.claude/hooks/gsd-pause-hook.js"
-  elif [ -f "$AP_HOME_HOOKS/gsd-pause-hook.js" ]; then
+  if [ -f "$AP_HOME_HOOKS/gsd-pause-hook.js" ]; then
     AP_HOOK="$AP_HOME_HOOKS/gsd-pause-hook.js"
+  elif [ -f "$AP_ROOT/.claude/hooks/gsd-pause-hook.js" ]; then
+    AP_HOOK="$AP_ROOT/.claude/hooks/gsd-pause-hook.js"
   fi
   if [ -z "$AP_HOOK" ]; then
     echo "autopause=unavailable mode=$AP_MODE"
   elif [ "$AP_MODE" = none ]; then
-    node "$AP_HOOK" status
+    (cd "$AP_ROOT" && node "$AP_HOOK" status)
   else
-    node "$AP_HOOK" arm "$AP_MODE"
+    (cd "$AP_ROOT" && node "$AP_HOOK" arm "$AP_MODE")
   fi
 fi
 ```
@@ -112,7 +112,7 @@ fi
 Act on the output:
 
 - `autopause=conflict`: tell the user `--request-now` and `--keep-session` cannot be combined, and stop.
-- `--request-now`, JSON with `"armed":true`: print `Autopause: a pause is requested for this session's next stop; the session is asked to run /gsd:pause-work then.` When the JSON carries `"clear_command":"unset"`, add `No clear_command is configured: the session pauses but is not cleared.` Stop here: this invocation writes no handoff, because the Stop hook asks the session for a plain pause.
+- `--request-now`, JSON with `"armed":true`: print `Autopause: a pause is requested; the Stop hook asks this session to run /gsd:pause-work at its next stop, unless the context reading is missing or stale, a request was already made within autopause.request_interval_minutes, or guard_command vetoes it.` When the JSON carries `"clear_command":"unset"`, add `No clear_command is configured: the session pauses but is not cleared.` Stop here: this invocation writes no handoff, because the Stop hook asks the session for a plain pause.
 - `--request-now`, anything else (`"armed":false`, `autopause=unavailable`): print the JSON's `reason` or `hint`, or `autopause hooks are not installed (Claude Code only)`, and continue with the normal pause below, so the work is not left unsaved.
 - `--keep-session`: continue with the normal pause; the Stop hook then skips the clear for this session. When it did not arm, print the same `reason`, `hint` or not-installed line.
 - No flag, JSON with `"autopause":"on"`: continue with the normal pause and remember whether `commands.clear` is `true`, for the confirm step.

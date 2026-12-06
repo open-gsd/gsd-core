@@ -251,9 +251,9 @@ function buildMessage({ level, isGsdActive, usage, autopause }) {
     const pct = autopause.threshold_used_pct;
     return level === 'critical'
       ? `CONTEXT ${label}: ${usage}` +
-        `Autopause is on and context is at or past its ${pct}% threshold: the pause is requested at the next stop ` +
-        'and this session is then cleared and resumed from its own handoff. Do not start new complex work and do not ' +
-        'write the handoff yourself until the pause is requested.'
+        `Autopause is on (the pause is requested at ${pct}% used) and context is nearly exhausted. Do not start new ` +
+        'complex work and do not write the handoff yourself: the pause is requested at the next stop at or past that ' +
+        'threshold, and this session is then cleared and resumed from its own handoff.'
       : `CONTEXT ${label}: ${usage}` +
         `Autopause is on: the pause runs at ${pct}% used. Wrap up the current task and avoid starting new complex ` +
         'work; the handoff is written when the pause is requested.';
