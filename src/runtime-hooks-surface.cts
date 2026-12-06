@@ -3510,6 +3510,14 @@ function writeKimiHooksToml(
 }
 
 /**
+ * Whether stripping `existing` leaves the file as it is. The ONE rule removeKimiHooksToml and
+ * kimiHooksTomlRemovalRefusal share, so the refusal can never fire for a strip the uninstall would not perform.
+ */
+function kimiStripIsNoop(existing: string, stripped: string | null): boolean {
+  return stripped === existing;
+}
+
+/**
  * Uninstall-time counterpart to writeKimiHooksToml: strips the GSD block and
  * deletes the file if nothing but GSD's own block was ever in it.
  */
@@ -3518,7 +3526,7 @@ function removeKimiHooksToml(configPath: string): { changed: boolean } {
   if (!fs.existsSync(configPath)) return { changed: false };
   const existing = fs.readFileSync(configPath, 'utf8');
   const stripped = stripKimiHooksTomlBlock(existing);
-  if (stripped === existing) return { changed: false };
+  if (kimiStripIsNoop(existing, stripped)) return { changed: false };
   // #5949: a symlinked config.toml holding a GSD block is refused without the opt-in; with it the
   // strip lands on the link's real target and the link is kept (a GSD-only target is emptied).
   const writePath = resolveKimiConfigDestination(configPath);
@@ -3528,6 +3536,36 @@ function removeKimiHooksToml(configPath: string): { changed: boolean } {
     atomicWriteFileSync(writePath, stripped, 'utf8');
   }
   return { changed: true };
+}
+
+/**
+ * #6522: the reason removeKimiHooksToml could not finish the strip it would perform, or null when it
+ * can (or has nothing to strip). Uninstall asks this before its first removal, so a refusal leaves the
+ * install whole instead of surfacing as an uncaught throw after the skills, agents and hooks are gone
+ * (as windsurfHooksJsonRemovalRefusal does for #5978). Mirrors the strip's own steps: a symlink
+ * without the opt-in or a dangling one is refused by resolveKimiConfigDestination, and
+ * atomicWriteFileSync stages its temp file beside the file it writes, so that directory must accept it.
+ */
+function kimiHooksTomlRemovalRefusal(configPath: string): string | null {
+  if (!fs.existsSync(configPath)) return null;
+  try {
+    const existing = fs.readFileSync(configPath, 'utf8');
+    if (kimiStripIsNoop(existing, stripKimiHooksTomlBlock(existing))) return null;
+    const writePath = resolveKimiConfigDestination(configPath);
+    const writeDir = path.dirname(writePath);
+    try {
+      fs.accessSync(writeDir, fs.constants.W_OK | fs.constants.X_OK);
+    } catch (cause) {
+      return (
+        `Kimi config.toml at "${configPath}" cannot be rewritten: GSD cannot create its temporary file in "${writeDir}" ` +
+        `(${(cause as NodeJS.ErrnoException).code}). Make that directory writable, then re-run.`
+      );
+    }
+    return null;
+  } catch (err) {
+    const message = (err as Error).message;
+    return message.includes(configPath) ? message : `Kimi config.toml at "${configPath}" cannot be read: ${message}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3808,6 +3846,7 @@ export = {
   resolveKimiConfigDestination,
   writeKimiHooksToml,
   removeKimiHooksToml,
+  kimiHooksTomlRemovalRefusal,
   KIMI_HOOKS_TOML_MARKER_BEGIN,
   KIMI_HOOKS_TOML_MARKER_END,
 
