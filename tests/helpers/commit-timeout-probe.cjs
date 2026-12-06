@@ -17,6 +17,8 @@ const projection = require('../../gsd-core/bin/lib/shell-command-projection.cjs'
  * @returns {{success: boolean, output: string, error?: string, timeout: number|null|undefined}} runGsdTools' result plus the timeout; null when `git commit` was never reached.
  */
 function runWithTimedOutCommit(t, args, cwd, { stderr = '', timeoutShape = 'posix' } = {}) {
+  // GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process execGit swap cannot reach.
+  if (process.env.GSD_TEST_CLI_MODE === 'process') throw new Error('runWithTimedOutCommit needs the in-process CLI: unset GSD_TEST_CLI_MODE=process');
   const real = projection.execGit;
   let timeout = null;
   const mock = t.mock.method(projection, 'execGit', (gitArgs, opts) => {
