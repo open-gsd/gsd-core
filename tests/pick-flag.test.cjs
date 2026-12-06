@@ -438,3 +438,93 @@ describe('formatKeyForDiagnosticList escapes untrusted frontmatter keys', () => 
     }
   });
 });
+
+// ─── #6712: object and array-of-object values print as JSON, not "[object Object]" ───
+
+describe('--pick prints object-shaped values as compact JSON (#6712)', () => {
+  const fc = require('fast-check');
+  const { formatPickedValue } = require('../gsd-core/bin/gsd-tools.cjs');
+  const ROADMAP = [
+    '# Roadmap', '', '## Phases', '',
+    '- [ ] **Phase 1: Alpha** - first',
+    '- [ ] **Phase 2: Beta** - second', '',
+    '## Phase Details', '',
+    '### Phase 1: Alpha', '**Goal**: a', '',
+    '### Phase 2: Beta', '**Goal**: b', '',
+  ].join('\n');
+
+  function withRoadmap(fn) {
+    const tmpDir = createTempProject();
+    try {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), ROADMAP);
+      return fn(tmpDir);
+    } finally {
+      cleanup(tmpDir);
+    }
+  }
+
+  test('an object field prints JSON that parses back to the object, exit 0', () => {
+    withRoadmap((tmpDir) => {
+      const whole = JSON.parse(runGsdTools('roadmap analyze', tmpDir).output);
+      const picked = runGsdTools(['roadmap', 'analyze', '--pick', 'phases[0]'], tmpDir);
+      assert.strictEqual(picked.success, true);
+      assert.deepStrictEqual(JSON.parse(picked.output), whole.phases[0]);
+    });
+  });
+
+  test('an array of objects prints JSON that parses back to the array, exit 0', () => {
+    withRoadmap((tmpDir) => {
+      const whole = JSON.parse(runGsdTools('roadmap analyze', tmpDir).output);
+      const picked = runGsdTools(['roadmap', 'analyze', '--pick', 'phases'], tmpDir);
+      assert.strictEqual(picked.success, true);
+      assert.deepStrictEqual(JSON.parse(picked.output), whole.phases);
+      assert.ok(!picked.output.includes('[object Object]'));
+    });
+  });
+
+  test('a scalar inside the same document still prints as before', () => {
+    withRoadmap((tmpDir) => {
+      const picked = runGsdTools(['roadmap', 'analyze', '--pick', 'phases[0].number'], tmpDir);
+      assert.strictEqual(picked.success, true);
+      assert.strictEqual(picked.output, '1');
+    });
+  });
+
+  test('formatPickedValue: scalars, null, empty string, 0 and false are unchanged', () => {
+    assert.strictEqual(formatPickedValue('x'), 'x');
+    assert.strictEqual(formatPickedValue(0), '0');
+    assert.strictEqual(formatPickedValue(false), 'false');
+    assert.strictEqual(formatPickedValue(''), '');
+    assert.strictEqual(formatPickedValue(null), '');
+    assert.strictEqual(formatPickedValue(undefined), '');
+  });
+
+  test('formatPickedValue: arrays of scalars stay comma-joined at 0, 1 and 2 elements', () => {
+    assert.strictEqual(formatPickedValue([]), '');
+    assert.strictEqual(formatPickedValue(['a']), 'a');
+    assert.strictEqual(formatPickedValue(['a', 'b']), 'a,b');
+    assert.strictEqual(formatPickedValue([1, null, 'c']), '1,,c');
+  });
+
+  test('formatPickedValue: an object, or an array holding an object or array, is compact JSON', () => {
+    assert.strictEqual(formatPickedValue({ a: 1 }), '{"a":1}');
+    assert.strictEqual(formatPickedValue({}), '{}');
+    assert.strictEqual(formatPickedValue([{ a: 1 }]), '[{"a":1}]');
+    assert.strictEqual(formatPickedValue(['a', { b: [2] }]), '["a",{"b":[2]}]');
+    assert.strictEqual(formatPickedValue([[1, 2], [3]]), '[[1,2],[3]]');
+  });
+
+  test('property: any JSON value that is or contains an object or array element prints as JSON that parses back', () => {
+    const scalar = fc.oneof(fc.string(), fc.integer(), fc.boolean(), fc.constant(null));
+    const value = fc.jsonValue();
+    fc.assert(fc.property(value, (v) => {
+      const holdsStructure = (v !== null && typeof v === 'object' && !Array.isArray(v))
+        || (Array.isArray(v) && v.some((e) => e !== null && typeof e === 'object'));
+      fc.pre(holdsStructure);
+      assert.deepStrictEqual(JSON.parse(formatPickedValue(v)), v);
+    }));
+    fc.assert(fc.property(fc.array(scalar), (arr) => {
+      assert.strictEqual(formatPickedValue(arr), arr.map((e) => (e === null ? '' : String(e))).join(','));
+    }));
+  });
+});
