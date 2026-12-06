@@ -1360,9 +1360,11 @@ function editProgressTableSlice(content: string, edit: (scoped: string) => strin
 /**
  * #6943: the phase's `roadmap_complete` in `roadmap analyze`, read by `analyzeRoadmap` itself and
  * picked the way execute-phase picks the `--phase-marked` it passes to `verification all-summarized`
- * (the first phase whose number matches with leading zeros dropped). One read, so this writer and
- * that gate cannot disagree. A phase the analysis does not list, or lists with no checklist bullet,
- * is not marked.
+ * (the first phase whose number matches with leading zeros dropped), so this writer and that gate
+ * read the same value. One exception: another phase's report outside the closed set makes
+ * `roadmap analyze` exit non-zero, so execute-phase passes `false` (the gates rerun), while this
+ * writer ignores `statusError` and reads the checkbox (this phase's own refused report already failed
+ * the writer). A phase the analysis does not list, or lists with no checklist bullet, is not marked.
  */
 function roadmapMarksPhaseComplete(ctx: ProjectContext, phaseNum: string): boolean {
   const unpadded = (id: string): string => id.replace(/^0+(?=[0-9])/, '');
@@ -1459,8 +1461,9 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // is off, not that the gates before it ran. This writer runs as each plan lands, before those gates, so
   // it never ticks an unmarked skipped phase: `phase complete` marks it after the gates (#2022's rule).
   // Once marked (the checkbox `roadmap analyze` reports as `roadmap_complete`), it stays complete. A
-  // roadmap with no checklist bullet is never marked: a later run reverts the row `phase complete`
-  // stamped, and as `roadmap_complete` is false there too, execute-phase reruns the gates and `phase complete`.
+  // phase `roadmap analyze` does not list, or lists without a checklist bullet, is never marked: a later
+  // run reverts the row `phase complete` stamped, and as `roadmap_complete` is false there too (or the
+  // phase is absent), execute-phase reruns the gates and `phase complete`.
   const isComplete = completionResult.value.complete
     && unsummarizedPlans.length === 0
     && (verificationResult.status !== VERIFICATION_STATUS.SKIPPED || roadmapMarksPhaseComplete(ctx, phaseNum!));

@@ -611,9 +611,11 @@ While unmarked, the command neither ticks the checkbox nor stamps the date,
 because it runs before the gates; only `phase complete` marks the phase. Once
 marked, a later run leaves the row complete. "Marked" is the phase's
 `roadmap_complete` in `roadmap analyze`, the value execute-phase passes to
-`verification all-summarized`. A roadmap without a checklist bullet for the
-phase is never marked: a later run reverts the row `phase complete` stamped,
-and execute-phase reruns the gates and `phase complete`.
+`verification all-summarized`. A phase `roadmap analyze` does not list, or
+lists without a checklist bullet, is never marked: a later run reverts the row
+`phase complete` stamped, and execute-phase reruns the gates and `phase
+complete`. Another phase's refused report does not change this phase's
+reading: the command reads the checkbox and ignores that error.
 
 ### Checkbox conflicts (`roadmap analyze`)
 
