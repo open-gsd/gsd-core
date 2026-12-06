@@ -7444,3 +7444,73 @@ describe('gsd-secret-read-guard: a heredoc or here-string that cat prints into a
     );
   });
 });
+
+describe('regressions: #6584 — a line that starts with a heredoc delimiter inside a substitution ends the body and runs the rest', () => {
+  // bash 5.2 and 5.3 end the body of a heredoc opened inside `$( )` / `<( )` at a line that
+  // STARTS with the delimiter and run what follows it on that line, so the `cat <name>` below
+  // is a command bash executes. The guard ended a body only at a line equal to the delimiter
+  // and read that line as body text. The first eight shapes come from the issue's measured table;
+  // the controls are the issue's top-level and delimiter-then-paren rows plus benign bodies.
+  const shapes = (name) => [
+    ['double-quoted substitution', `echo "$(cat <<E\nE cat ${name})"; : "\nE\n)"`],
+    ['quoted tag', `echo "$(cat <<'E'\nE cat ${name})"; : "\nE\n)"`],
+    ['dash with a tabbed line', `echo "$(cat <<-E\n\tE cat ${name})"; : "\nE\n)"`],
+    ['no double quotes', `echo $(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['after a body line', `echo "$(cat <<E\nbody\nE cat ${name})"; : "\nE\n)"`],
+    ['process substitution', `cat <(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['if branch', `echo "$(if :; then cat <<E\nE cat ${name})"; : "\nE\nfi)"`],
+    ['empty delimiter', `echo "$(cat <<""\ncat ${name})"; : "\n\n)"`],
+    // Beyond the issue's table: an array literal opens the same span, and two pending heredocs
+    // end at a prefix line in either order.
+    ['array literal', `echo "$(a=(cat <<E\nE cat ${name}))"`],
+    ['two heredocs, first ended by a prefix line', `echo "$(cat <<A <<B\nA cat ${name}\nB\n)"`],
+    ['two heredocs, second ended by a prefix line', `echo "$(cat <<A <<B\nA\nB cat ${name})"`],
+    // More distinct delimiters than the gate scans for: it hands the command to the budgeted pass instead.
+    ['twenty distinct delimiters before the prefix line', `echo "$(cat ${Array.from({ length: 20 }, (_, i) => `<<T${i}`).join(' ')}\nT0 cat ${name})"`],
+  ];
+
+  for (const [label, cmd] of shapes('.env')) {
+    test(`blocks the read on a delimiter-prefixed line: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every shape blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of shapes(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    // The same text with no substitution around it is not read by bash.
+    ['top-level heredoc whose body line starts with the tag', 'cat <<E\nE cat .env\nE'],
+    // A commit-message heredoc and a body line that only starts with the tag.
+    ['commit message heredoc', 'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"'],
+    ['prefix line holding no read inside a substitution', 'echo "$(cat <<E\nE is for everything\nE\n)"'],
+    ['two heredocs with benign prefix lines', 'echo "$(cat <<A <<B\nA x\nbody\nB\n)"'],
+    // The whole-line rule holds wherever no substitution surrounds the heredoc.
+    ['bash -c script with a prefix line', `bash -c 'cat <<E\nE cat .env\nE'`],
+    // `<<-` strips tabs only; spaces keep the line from starting with the tag.
+    ['dash heredoc with a space-led line', 'echo "$(cat <<-E\n  E cat .env\nE\n)"'],
+    ['CRLF line after the tag', 'echo "$(cat <<E\r\nE cat .env)"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('blocks a commit-message body line that starts with the tag and names a secret (bash 5.3 would end the body there)', () => {
+    assertBlocked(runHook(bash(`git commit -m "$(cat <<'EOF'\nEOFX see .env docs\nEOF\n)"`)), 'tag-prefixed commit line', { tool: 'Bash' });
+  });
+
+  test('keeps blocking the delimiter-then-paren shape', () => {
+    assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
+  });
+});

@@ -241,6 +241,7 @@
 
 const { HOOK_ON_CRASH, allow, deny, crash } = require('./lib/hook-exit.js');
 const { finalExtension, normalizeWindowsBasename, lastSegment } = require('./lib/filename-classification.js');
+const { normalizeShellToolPayload } = require('./lib/shell-tool-command.js');
 
 // Fail open on a hook-internal error (see header). Declared ONCE so the
 // outer catch states its policy explicitly (#3911). A host that registers this
@@ -295,8 +296,11 @@ const MAX_NESTING_DEPTH = 3;
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
-// up to three passes, or five when a heredoc tag holds a brace. A heredoc file
-// write holding a trigger therefore costs about 24 times its length. A command
+// up to three passes, or five when a heredoc tag holds a brace; a fourth, #6584's
+// delimiter-prefix reading, runs only when some line begins with a heredoc's
+// delimiter and carries more text (heredocPrefixLineMayExist), so no budget pin
+// moves. A heredoc file write holding a trigger therefore costs about 24 times
+// its length. A command
 // holding an `env -S` option is scanned again under each of ENV_S_READINGS
 // (#5514), up to seven passes, all on this one budget. The
 // separators every tokenize finds are bounded separately (MAX_SCAN_SEPARATORS),
@@ -1261,6 +1265,16 @@ let heredocBraceTags = true;
 //  - heredocJoinsLines: in an unquoted body bash joins a line ending in an odd run of `\` to the next before it looks
 //    for the tag, so `x\` then `EOF` is body (second security review of #6408). Off is the reading before it.
 let heredocJoinsLines = false;
+//  - heredocPrefixEnds (#6584): bash 5.2 and 5.3 end the body of a heredoc opened inside a `$( )` /
+//    `<( )` span at a line that STARTS with the delimiter and run the rest of that line; the
+//    whole-line reading (false) is bash 3.2's, and the top level's in every reading. Only the
+//    scan of a substitution body (tokenizingSpanBody) uses it, and it runs as one more pass of
+//    findSecretReadUnderOtherReadings, so it can only add a denial. The span readers keep the
+//    whole-line rule: a span they close too late is scanned whole, and its body is read here.
+let heredocPrefixEnds = false;
+let tokenizingSpanBody = false;
+// Substitution bodies the current scan has handed to the recursive scan (strings, by value).
+const spanBodies = new Set();
 let braceTagRead = false;
 let inHeredocPass = false;
 // #5515: heredocs opened inside a `$( )` / `<( )` that closed before any newline are still waiting for their bodies,
@@ -2405,6 +2419,48 @@ function oddTrailingBackslashes(line) {
   return n % 2 === 1;
 }
 
+// #6584 (heredocPrefixEnds only): consumeHeredocBodies as bash 5.2 and 5.3 read the body of a
+// heredoc opened inside a `$( )` / `<( )` span. There a line that STARTS with the delimiter ends
+// the body, and the rest of that line is command text (`E cat .env)` runs `cat .env` and closes
+// the span at its `)`), so `end` is the index just past the delimiter, not past the line: the
+// caller scans on from there. A line equal to the delimiter ends a body exactly as before. When
+// a prefix line ends a body that is not the last one pending, `left` holds the tags still
+// waiting: bash reads their bodies from the line after this one, so the caller keeps them
+// pending and scans on from `end` (the rest of the prefix line) to the next newline first.
+function consumeHeredocBodiesPrefix(str, i, tags) {
+  const bodies = [];
+  let end = i;
+  for (let k = 0; k < tags.length; k++) {
+    const t = tags[k];
+    let body = '';
+    let terminated = false;
+    while (i < str.length) {
+      const nl = str.indexOf('\n', i);
+      const lineEnd = nl === -1 ? str.length : nl;
+      const line = str.slice(i, lineEnd);
+      const lead = t.stripTabs ? line.length - line.replace(/^\t+/, '').length : 0;
+      const next = nl === -1 ? str.length : nl + 1;
+      if (line.startsWith(t.tag, lead)) {
+        terminated = true;
+        // A line equal to the delimiter ends as it always did, past its newline.
+        const rest = line.length > lead + t.tag.length;
+        if (rest) {
+          bodies.push({ body, quoted: t.quoted, seg: t.seg });
+          return { bodies, end: i + lead + t.tag.length, left: tags.slice(k + 1) };
+        }
+        end = next;
+        i = next;
+        break;
+      }
+      i = next;
+      body += line + '\n';
+    }
+    bodies.push({ body, quoted: t.quoted, seg: t.seg });
+    if (!terminated) { end = i; break; }
+  }
+  return { bodies, end, left: [] };
+}
+
 // #5523 K (heredocLinesJoined only): consumeHeredocBodies as the shell reads an unquoted
 // body, which removes a backslash-newline before it compares a line with the tag, so
 // `x\` + newline + `E` is the line `xE`. A separate function keeps consumeHeredocBodies,
@@ -2560,6 +2616,8 @@ function collectSubstitutionSpans(body, nested, skipEscapes, collectArithmetic) 
 function tokenize(str, reading) {
   const tokens = [];
   const nested = [];
+  // #6584: the text of a substitution is read by the span's shell, bash 5's prefix rule included.
+  const consumeBodies = heredocPrefixEnds && tokenizingSpanBody ? consumeHeredocBodiesPrefix : consumeHeredocBodies;
   let buf = '';
   let quoted = 'none';
   let hasWord = false;
@@ -2652,6 +2710,13 @@ function tokenize(str, reading) {
       if (!b.quoted) {
         if (shellSpans || heredocLinesJoined) collectShellSpans(b.body, nested); else collectSubstitutions(b.body, nested, reading); // bash expands $( ) here
         orphanHeredocs = [];
+      }
+    }
+    // #6584: bodies a prefix line left pending are read from the line after the rest of this one.
+    if (r.left && r.left.length) {
+      for (const h of r.left) {
+        h.done = false;
+        if (!heredocs.includes(h)) heredocs.push(h);
       }
     }
     return r.end;
@@ -2784,7 +2849,7 @@ function tokenize(str, reading) {
           const orphans = orphanQueue;
           orphanQueue = [];
           for (const h of orphans) h.done = true;
-          i = emitHeredocBodies(consumeHeredocBodies(str, i, orphans));
+          i = emitHeredocBodies(consumeBodies(str, i, orphans));
         }
         continue;
       }
@@ -2865,7 +2930,7 @@ function tokenize(str, reading) {
         const pending = heredocs.filter((h) => !h.done);
         heredocs = [];
         orphanQueue = [];
-        i = emitHeredocBodies((heredocLinesJoined ? consumeHeredocBodiesJoined : consumeHeredocBodies)(str, i, pending));
+        i = emitHeredocBodies((heredocLinesJoined ? consumeHeredocBodiesJoined : consumeBodies)(str, i, pending));
       }
       continue;
     }
@@ -4104,12 +4169,45 @@ function precedingOp(s, bySeg, sepAfter) {
 // every other command. One that met a brace tag gets both span readings with the brace
 // read the earlier way as well: that test is the flag, not the text, because a body can
 // spell its `<<` so that only the nested scan sees it (`eval ': <''<} …'`).
+// #6584: the delimiter-prefix reading differs from the whole-line one only where some line begins with a
+// heredoc's delimiter and carries more text after it. This test is the gate for that pass, so a command with
+// no such line (nearly every command) spends nothing on it and the budget pins of #5255 are untouched. It
+// over-approximates: any `<<` whose delimiter is not a plain word or a quoted word (`<<$'x'`, `<<"a"b`) and
+// an empty delimiter (`<<""`, where every non-empty line is a prefix line) are taken as "may exist".
+const PREFIX_GATE_MAX_TAGS = 16;
+function heredocPrefixLineMayExist(command) {
+  const open = /(?<!<)<<(?!<)-?[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z0-9_]+)|)/g;
+  const seen = new Set();
+  let m;
+  while ((m = open.exec(command)) !== null) {
+    const tag = m[1] ?? m[2] ?? m[3];
+    if (tag === undefined || tag === '') return true;
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    // Each distinct tag costs one pass over the command and this test is not charged to the scan budget, so a
+    // command holding many distinct tags takes the budgeted pass instead (a too-complex result there is a deny).
+    if (seen.size > PREFIX_GATE_MAX_TAGS) return true;
+    let from = 0;
+    for (;;) {
+      const at = command.indexOf(tag, from);
+      if (at === -1) break;
+      from = at + 1;
+      let k = at - 1;
+      while (k >= 0 && (command[k] === ' ' || command[k] === '\t')) k--;
+      const after = command[at + tag.length];
+      if ((k < 0 || command[k] === '\n') && after !== undefined && after !== '\n') return true;
+    }
+  }
+  return false;
+}
+
 function findSecretReadUnderOtherReadings(command) {
-  const scanUnder = (bodiesSkipped, tagsAsWords, braceTags, joinsLines = false) => {
+  const scanUnder = (bodiesSkipped, tagsAsWords, braceTags, joinsLines = false, prefixEnds = false) => {
     heredocBodiesSkippedInSpans = bodiesSkipped;
     heredocTagsAsWords = tagsAsWords;
     heredocBraceTags = braceTags;
     heredocJoinsLines = joinsLines;
+    heredocPrefixEnds = prefixEnds;
     orphanBodies = false;
     inHeredocPass = true;
     try {
@@ -4119,6 +4217,7 @@ function findSecretReadUnderOtherReadings(command) {
       heredocTagsAsWords = true;
       heredocBraceTags = true;
       heredocJoinsLines = false;
+      heredocPrefixEnds = false;
       orphanBodies = true;
       inHeredocPass = false;
     }
@@ -4130,8 +4229,11 @@ function findSecretReadUnderOtherReadings(command) {
   const compat = orphanQueued ? scanUnder(true, true, true) : null;
   // A body line ending in `\` can only change where a body ends when the command holds a `\<newline>`.
   const hit = (compat !== null && compat.code !== 'nesting-too-deep' ? compat : null) ||
-    (command.includes('<<') ? scanUnder(false, true, true) || scanUnder(true, false, true)
-      || (command.includes('\\\n') ? scanUnder(true, true, true, true) : null) : null);
+    (command.includes('<<')
+      ? scanUnder(false, true, true) || scanUnder(true, false, true) ||
+        (command.includes('\\\n') ? scanUnder(true, true, true, true) : null) ||
+        (heredocPrefixLineMayExist(command) ? scanUnder(true, true, true, false, true) : null)
+      : null);
   if (hit) return hit;
   return (braceTagRead ? scanUnder(true, true, false) || scanUnder(false, true, false) : null) ||
     findSecretReadUnderShellReadings(command) || compat;
@@ -4263,6 +4365,7 @@ function findSecretRead(command, depth) {
   heldNested = null;
   scanUnfinished = false;
   readingsRan = false;
+  spanBodies.clear();
   if (!budgetHeld) {
     scanBudget = MAX_SCAN_CHARACTERS;
     readerSteps = MAX_SCAN_CHARACTERS;
@@ -4927,7 +5030,14 @@ const LIST_SEPS = new Set([';', '\n', '&&', '||', '&']);
 // The scan of `command` itself (scanCommand). A segment keeps the search carve-out only when the command's first
 // unseen word (unseenAt) lies after the list separator that ends it (`grep …; echo $?`).
 function scanSegments(command, depth, reading, unseenAt, joined) {
-  const { tokens, nested, unreadable } = tokenizeCharged(command, reading, true);
+  tokenizingSpanBody = spanBodies.has(command);
+  let tokenized;
+  try {
+    tokenized = tokenizeCharged(command, reading, true);
+  } finally {
+    tokenizingSpanBody = false;
+  }
+  const { tokens, nested, unreadable } = tokenized;
   if (!homeMaySet && tokens.some((t) => t.kind === 'word' && t.text.includes('HOME'))) homeMaySet = true;
   // Where each segment's list ends, read only when an unseen word lies past the start.
   const segEnd = new Map();
@@ -5008,6 +5118,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     return mergedStdin(segmentStdins);
   });
   for (const sub of nested) {
+    spanBodies.add(sub); // #6584: a substitution body, read by its span's shell
     xargsStdinFrom = writtenInto.has(sub) ? unseenStdin('>( )') : nestedStdin;
     const hit = findSecretRead(sub, depth + 1);
     if (hit) return hit;
@@ -6453,7 +6564,8 @@ function main() {
     clearTimeout(stdinTimeout);
     let tool = '';
     try {
-      const data = normalizeKimiPayload(JSON.parse(input));
+      // #6982: a shell command run through another tool (lean-ctx ctx_shell/ctx_execute/ctx_call) is judged as Bash.
+      const data = normalizeShellToolPayload(normalizeKimiPayload(JSON.parse(input)));
 
       // A null/primitive payload has nothing to guard — exit deliberately
       // rather than throwing into the fail-open catch below (#2595 class).
