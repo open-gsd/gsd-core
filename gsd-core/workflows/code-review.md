@@ -704,7 +704,7 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # dispatch-step's provenance check would fail closed on an empty --base-sha anyway, but
   # silently — explain why explicitly requested lanes did not run instead of letting that
   # generic rejection stand unexplained.
-  echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
+  echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no resolvable phase-start commit or prior review) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # #4209 R5: a dedicated run-scoped temp dir (same `${TMPDIR:-/tmp}/gsd-review-*` convention as review.md's
   # gather_context), not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
