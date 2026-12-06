@@ -800,6 +800,44 @@ export function readGitLayout(start: string): GitFacts | null {
   return null;
 }
 
+// ─── Seam-owned git probes (ADR-4908 §6, #6047) ───────────────────────────────
+//
+// `local/no-raw-root-resolution` rejects a `rev-parse` argv holding `--show-toplevel` or
+// `--git-common-dir` at every site except this file. A consumer that must ask git which work
+// tree owns a path that is NOT the project root (a sub-repo, a hook's target file) asks here.
+// The argv, the caller's leading `-c` hardening arguments, the timeout and the runner's own
+// result object are passed through unchanged, so a probe answers exactly what the raw call did.
+
+/** A git runner shaped like the shell-projection seam's `execGit`. */
+export type GitProbeRunner = (args: string[], opts: { cwd: string; timeout?: number }) => SpawnResultOutput;
+
+export interface GitProbeOptions {
+  /** Arguments placed before `rev-parse`, e.g. `-c core.fsmonitor=false` hardening. */
+  readonly leading?: readonly string[];
+  /** Bound for the git call in milliseconds; omitted means the runner's own default. */
+  readonly timeout?: number;
+  /**
+   * Further `rev-parse` queries answered by the SAME spawn, placed before `--show-toplevel`
+   * (git prints one line per query, in order). A hook that needs the git dir and the branch
+   * with the top level keeps its single-spawn budget this way.
+   */
+  readonly queries?: readonly string[];
+}
+
+function probeOpts(dir: string, opts: GitProbeOptions | undefined): { cwd: string; timeout?: number } {
+  return opts?.timeout === undefined ? { cwd: dir } : { cwd: dir, timeout: opts.timeout };
+}
+
+/** `git rev-parse --show-toplevel` in `dir`: the top level of the work tree that owns `dir`. */
+export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
+  return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
+}
+
+/** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
+export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
+  return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
+}
+
 function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
   const run = (args: string[]): SpawnResultOutput => {
     try {

@@ -17,6 +17,7 @@ const proj = lib('shell-command-projection');
 const gitOrThrow = (args, o = {}) => rawGitOrThrow(args, { ...o, env: proj.scrubGitLocationEnv(process.env) });
 const probe = require(path.join(ROOT, 'hooks', 'lib', 'git-probe.js'));
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const hookPath = (name) => path.join(ROOT, 'hooks', name);
 
 describe('git location env scrub (#5548)', () => {
@@ -224,7 +225,7 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$ROOT"`], {
+      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$ROOT"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
       const [dirty, root] = r.stdout.split('\n').slice(-2);
