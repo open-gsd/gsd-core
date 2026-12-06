@@ -59,7 +59,7 @@ import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, frontmatterRegion, parseMustHavesBlock } = frontmatter;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
-const { isPhaseComplete, failOnVerificationStatusError, firstStatusError } = verificationMod;
+const { isPhaseComplete, failOnVerificationStatusError, firstStatusError, VERIFICATION_STATUS } = verificationMod;
 // #4906 Phase 2 (#4917/ADR-4910): the PlanningDoc parse -> mutate -> serialize
 // seam, mirroring phase.cts's already-migrated `writePlansField` site.
 import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from './planning-document.cjs';
@@ -1409,7 +1409,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const verificationResult = completionResult.value.verification;
   // #2648 precedent, applied at this write site (ADR-3180 §7.4 / #3186):
   // `isPhaseComplete` deliberately carries NO plan-count precondition — the
-  // owner's `complete` is exactly `verification.status === 'passed'`, and
+  // owner's `complete` is exactly `verificationCompletesPhase(status)`
+  // (`passed`, or `skipped` under `workflow.verifier: false`, #6943), and
   // that must stay true (disk-strict: a zero-plan phase with a passing
   // `*-VERIFICATION.md` IS complete, #3168). But `readVerificationStatus`'s
   // staleness check only compares SUMMARY mtimes against the verification
@@ -1429,7 +1430,12 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // counts everywhere instead of diverging between the ladder and the rest
   // of this verb's output.
   const unsummarizedPlans = findUnsummarizedPlans(coverageScan.planFiles, coverageScan.summaryFiles);
-  const isComplete = completionResult.value.complete && unsummarizedPlans.length === 0;
+  // #6943 / ADR-3180 Amendment 11: `skipped` completes a phase for the readers, but it says the verifier
+  // is off, not that the gates before it ran. This writer runs as each plan lands, before those gates, so
+  // it never ticks a skipped phase: `phase complete` marks it after the gates (#2022's rule, unchanged).
+  const isComplete = completionResult.value.complete
+    && verificationResult.status !== VERIFICATION_STATUS.SKIPPED
+    && unsummarizedPlans.length === 0;
   // #3057 B3: routing above is unchanged (an indeterminate staleness check
   // still routes as if nothing were stale) — this only makes the fact visible
   // to whatever reads this command's JSON output.

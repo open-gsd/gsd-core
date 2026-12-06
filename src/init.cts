@@ -1176,9 +1176,10 @@ function cmdInitExecutePhase(
     phase_branch_template: config.phase_branch_template,
     milestone_branch_template: config.milestone_branch_template,
     // #6943: only an explicit `workflow.verifier: false` turns the verifier off —
-    // a blocked `workflow: null` section (#5096) leaves it on, so this key is
-    // not `flagOrFalse`. verify-phase-goal.md branches on it.
-    verifier_enabled: config.verifier !== false,
+    // a blocked `workflow: null` section (#5096) and the flat legacy `verifier`
+    // key leave it on, so this key is not `flagOrFalse`. The owner's `skipped`
+    // reads the same predicate. verify-phase-goal.md branches on it.
+    verifier_enabled: !verificationMod.workflowVerifierOff(ctx),
 
     phase_found: !!phaseInfo,
     // #2376: absolute (anchored on cwd/project_root), not orchestrator-cwd-relative —
