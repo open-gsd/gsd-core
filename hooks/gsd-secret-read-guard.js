@@ -295,8 +295,9 @@ const MAX_NESTING_DEPTH = 3;
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
-// up to three passes, or five when a heredoc tag holds a brace. A heredoc file
-// write holding a trigger therefore costs about 24 times its length. A command
+// up to four passes (the last one is #6584's delimiter-prefix reading), or six
+// when a heredoc tag holds a brace. A heredoc file write holding a trigger
+// therefore costs about 32 times its length. A command
 // holding an `env -S` option is scanned again under each of ENV_S_READINGS
 // (#5514), up to seven passes, all on this one budget. The
 // separators every tokenize finds are bounded separately (MAX_SCAN_SEPARATORS),
@@ -1264,8 +1265,9 @@ let heredocJoinsLines = false;
 //  - heredocPrefixEnds (#6584): bash 5.2 and 5.3 end the body of a heredoc opened inside a `$( )` /
 //    `<( )` span at a line that STARTS with the delimiter and run the rest of that line; the
 //    whole-line reading (false) is bash 3.2's, and the top level's in every reading. Only the
-//    span readers and the scan of a substitution body (tokenizingSpanBody) use it, and it runs as
-//    one more pass of findSecretReadUnderOtherReadings, so it can only add a denial.
+//    scan of a substitution body (tokenizingSpanBody) uses it, and it runs as one more pass of
+//    findSecretReadUnderOtherReadings, so it can only add a denial. The span readers keep the
+//    whole-line rule: a span they close too late is scanned whole, and its body is read here.
 let heredocPrefixEnds = false;
 let tokenizingSpanBody = false;
 // Substitution bodies the current scan has handed to the recursive scan (strings, by value).
@@ -1309,7 +1311,7 @@ function findTagSpanClose(str, i, reading) {
 // new empty one, which is what lets a read-ahead be undone by truncating.
 function afterNewline(str, i, ctx) {
   if (ctx.orphans.length === 0) return i + 1;
-  const end = consumeSpanHeredocBodies(str, i + 1, ctx.orphans).end;
+  const end = consumeHeredocBodies(str, i + 1, ctx.orphans).end;
   ctx.orphans = [];
   return end;
 }
@@ -1406,7 +1408,7 @@ function findPlainParenClose(str, i, words, ctx, pending) {
     if (ch === '\n') {
       i = afterNewline(str, i, ctx);
       if (pending && pending.length) {
-        i = consumeSpanHeredocBodies(str, i, pending).end;
+        i = consumeHeredocBodies(str, i, pending).end;
         pending.length = 0;
       }
       wordStart = true;
@@ -1726,11 +1728,11 @@ function findParenClose(str, i, reading) {
       // differ from the earlier reading here, so the no-queue pass must run.
       if (orphanHeredocs.length > ownPending) orphanQueued = true;
       ownPending = 0;
-      i = (heredocLinesJoined ? consumeHeredocBodiesJoined : consumeSpanHeredocBodies)(str, i + 1, orphanHeredocs.splice(0)).end;
+      i = (heredocLinesJoined ? consumeHeredocBodiesJoined : consumeHeredocBodies)(str, i + 1, orphanHeredocs.splice(0)).end;
       continue;
     }
     if (ch === '\n' && localTags.length) {
-      i = consumeSpanHeredocBodies(str, i + 1, localTags).end;
+      i = consumeHeredocBodies(str, i + 1, localTags).end;
       localTags = [];
       continue;
     }
@@ -1926,7 +1928,7 @@ function scanCommandParenClose(str, i, ctx) {
   const pastNewline = (at) => {
     let to = afterNewline(str, at, ctx);
     if (heredocTags.length) {
-      to = consumeSpanHeredocBodies(str, to, heredocTags).end;
+      to = consumeHeredocBodies(str, to, heredocTags).end;
       heredocTags.length = 0;
     }
     return to;
@@ -2419,8 +2421,9 @@ function oddTrailingBackslashes(line) {
 // the body, and the rest of that line is command text (`E cat .env)` runs `cat .env` and closes
 // the span at its `)`), so `end` is the index just past the delimiter, not past the line: the
 // caller scans on from there. A line equal to the delimiter ends a body exactly as before. When
-// a prefix line ends a body that is not the last one pending, the next body is read from the
-// lines after it and the rest of that line is passed over, as the whole-line reading passes it.
+// a prefix line ends a body that is not the last one pending, `left` holds the tags still
+// waiting: bash reads their bodies from the line after this one, so the caller keeps them
+// pending and scans on from `end` (the rest of the prefix line) to the next newline first.
 function consumeHeredocBodiesPrefix(str, i, tags) {
   const bodies = [];
   let end = i;
@@ -2436,10 +2439,13 @@ function consumeHeredocBodiesPrefix(str, i, tags) {
       const next = nl === -1 ? str.length : nl + 1;
       if (line.startsWith(t.tag, lead)) {
         terminated = true;
-        // The last body's prefix line hands its remainder back to the caller to scan; a line
-        // equal to the delimiter ends as it always did, past its newline.
+        // A line equal to the delimiter ends as it always did, past its newline.
         const rest = line.length > lead + t.tag.length;
-        end = k === tags.length - 1 && rest ? i + lead + t.tag.length : next;
+        if (rest) {
+          bodies.push({ body, quoted: t.quoted, seg: t.seg });
+          return { bodies, end: i + lead + t.tag.length, left: tags.slice(k + 1) };
+        }
+        end = next;
         i = next;
         break;
       }
@@ -2449,13 +2455,7 @@ function consumeHeredocBodiesPrefix(str, i, tags) {
     bodies.push({ body, quoted: t.quoted, seg: t.seg });
     if (!terminated) { end = i; break; }
   }
-  return { bodies, end };
-}
-
-// Which consumer a span reader uses: bash 5's prefix rule under the #6584 reading, else the
-// whole-line rule.
-function consumeSpanHeredocBodies(str, i, tags) {
-  return (heredocPrefixEnds ? consumeHeredocBodiesPrefix : consumeHeredocBodies)(str, i, tags);
+  return { bodies, end, left: [] };
 }
 
 // #5523 K (heredocLinesJoined only): consumeHeredocBodies as the shell reads an unquoted
@@ -2707,6 +2707,13 @@ function tokenize(str, reading) {
       if (!b.quoted) {
         if (shellSpans || heredocLinesJoined) collectShellSpans(b.body, nested); else collectSubstitutions(b.body, nested, reading); // bash expands $( ) here
         orphanHeredocs = [];
+      }
+    }
+    // #6584: bodies a prefix line left pending are read from the line after the rest of this one.
+    if (r.left && r.left.length) {
+      for (const h of r.left) {
+        h.done = false;
+        if (!heredocs.includes(h)) heredocs.push(h);
       }
     }
     return r.end;
