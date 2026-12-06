@@ -22,7 +22,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import modelResolver = require('./model-resolver.cjs');
-import { contextForRoot } from './project-context.cjs';
+import { resolveProjectContext } from './project-context.cjs';
 
 export type ModelMode = 'passive' | 'active';
 
@@ -58,7 +58,7 @@ export function createModelAdapter(
     return Object.freeze({
       mode: 'passive' as const,
       resolveModel({ cwd, agentType, attempt }: { cwd: string; agentType: string; attempt?: number }): string {
-        return modelResolver.resolveModelForTier(contextForRoot(cwd), agentType, attempt);
+        return modelResolver.resolveModelForTier(resolveProjectContext(cwd, { explicit: cwd }), agentType, attempt);
       },
     });
   }

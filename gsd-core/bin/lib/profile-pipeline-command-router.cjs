@@ -116,7 +116,7 @@ function routeProfileSample({ args, cwd, raw, error, _pipeline }) {
 
 // ─── Output phase commands ─────────────────────────────────────────────────────
 
-function routeWriteProfile({ args, cwd, raw, error, _output }) {
+function routeWriteProfile({ args, raw, error, _output, ctx }) {
   const o = _output ?? require('./profile-output.cjs');
   const inputIdx = args.indexOf('--input');
   const inputPath = inputIdx !== -1 ? args[inputIdx + 1] : null;
@@ -126,7 +126,7 @@ function routeWriteProfile({ args, cwd, raw, error, _output }) {
   }
   const outputIdx = args.indexOf('--output');
   const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
-  o.cmdWriteProfile(cwd, { input: inputPath, output: outputPath }, raw);
+  o.cmdWriteProfile(ctx, { input: inputPath, output: outputPath }, raw);
 }
 
 function routeProfileQuestionnaire({ args, cwd, raw, error, _output }) {
@@ -137,7 +137,7 @@ function routeProfileQuestionnaire({ args, cwd, raw, error, _output }) {
   o.cmdProfileQuestionnaire({ answers }, raw);
 }
 
-function routeGenerateDevPreferences({ args, cwd, raw, error, _output }) {
+function routeGenerateDevPreferences({ args, raw, error, _output, ctx }) {
   void error;
   const o = _output ?? require('./profile-output.cjs');
   const analysisIdx = args.indexOf('--analysis');
@@ -146,10 +146,10 @@ function routeGenerateDevPreferences({ args, cwd, raw, error, _output }) {
   const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
   const stackIdx = args.indexOf('--stack');
   const stack = stackIdx !== -1 ? args[stackIdx + 1] : null;
-  o.cmdGenerateDevPreferences(cwd, { analysis: analysisPath, output: outputPath, stack }, raw);
+  o.cmdGenerateDevPreferences(ctx, { analysis: analysisPath, output: outputPath, stack }, raw);
 }
 
-function routeGenerateClaudeProfile({ args, cwd, raw, error, _output }) {
+function routeGenerateClaudeProfile({ args, raw, error, _output, ctx }) {
   void error;
   const o = _output ?? require('./profile-output.cjs');
   const analysisIdx = args.indexOf('--analysis');
@@ -157,17 +157,17 @@ function routeGenerateClaudeProfile({ args, cwd, raw, error, _output }) {
   const outputIdx = args.indexOf('--output');
   const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
   const globalFlag = args.includes('--global');
-  o.cmdGenerateClaudeProfile(cwd, { analysis: analysisPath, output: outputPath, global: globalFlag }, raw);
+  o.cmdGenerateClaudeProfile(ctx, { analysis: analysisPath, output: outputPath, global: globalFlag }, raw);
 }
 
-function routeGenerateClaudeMd({ args, cwd, raw, error, _output }) {
+function routeGenerateClaudeMd({ args, raw, error, _output, ctx }) {
   void error;
   const o = _output ?? require('./profile-output.cjs');
   const outputIdx = args.indexOf('--output');
   const outputPath = outputIdx !== -1 ? args[outputIdx + 1] : null;
   const autoFlag = args.includes('--auto');
   const forceFlag = args.includes('--force');
-  o.cmdGenerateClaudeMd(cwd, { output: outputPath, auto: autoFlag, force: forceFlag }, raw);
+  o.cmdGenerateClaudeMd(ctx, { output: outputPath, auto: autoFlag, force: forceFlag }, raw);
 }
 
 module.exports = {

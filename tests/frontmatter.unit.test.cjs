@@ -38,6 +38,7 @@ const {
   frontmatterRegion,
   rawFrontmatterField,
 } = require('../gsd-core/bin/lib/frontmatter.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── frontmatterKeyHasValue / frontmatterKeyBlockText / rawFrontmatterField (#5139) ───────────────
 //
@@ -2385,15 +2386,15 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
   describe('cmdFrontmatterGet', () => {
     test('missing file path is a usage error', () => {
-      exitsWith(() => cmdFrontmatterGet(dir, '', 'x', false), 'file path required');
+      exitsWith(() => cmdFrontmatterGet(resolveProjectContext(dir), '', 'x', false), 'file path required');
     });
 
     test('a NUL byte in the path is refused', () => {
-      exitsWith(() => cmdFrontmatterGet(dir, 'a\0b.md', 'x', false), 'file path contains null bytes');
+      exitsWith(() => cmdFrontmatterGet(resolveProjectContext(dir), 'a\0b.md', 'x', false), 'file path contains null bytes');
     });
 
     test('absent file reports File not found with the given path', () => {
-      assert.deepEqual(json(() => cmdFrontmatterGet(dir, 'nope.md', 'x', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterGet(resolveProjectContext(dir), 'nope.md', 'x', false)), {
         error: 'File not found',
         path: 'nope.md',
       });
@@ -2401,7 +2402,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('unparseable block is reported as such, not as a missing field', () => {
       const name = file(BAD_DOC);
-      assert.deepEqual(json(() => cmdFrontmatterGet(dir, name, 'title', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterGet(resolveProjectContext(dir), name, 'title', false)), {
         error: 'Frontmatter is not parseable YAML — fix the syntax error in the frontmatter block',
         path: name,
       });
@@ -2409,13 +2410,13 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('present field returns { field: value }; raw prints the JSON of the value', () => {
       const name = file('---\nwave: 2\nphase: 1\n---\nbody\n');
-      assert.deepEqual(json(() => cmdFrontmatterGet(dir, name, 'wave', false)), { wave: '2' });
-      assert.equal(run(() => cmdFrontmatterGet(dir, name, 'wave', true)).out, '"2"');
+      assert.deepEqual(json(() => cmdFrontmatterGet(resolveProjectContext(dir), name, 'wave', false)), { wave: '2' });
+      assert.equal(run(() => cmdFrontmatterGet(resolveProjectContext(dir), name, 'wave', true)).out, '"2"');
     });
 
     test('absent field reports Field not found', () => {
       const name = file('---\nwave: 2\n---\n');
-      assert.deepEqual(json(() => cmdFrontmatterGet(dir, name, 'zzz', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterGet(resolveProjectContext(dir), name, 'zzz', false)), {
         error: 'Field not found',
         field: 'zzz',
       });
@@ -2423,7 +2424,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('no field returns the whole frontmatter', () => {
       const name = file('---\nwave: 2\nphase: 1\n---\n');
-      assert.deepEqual(json(() => cmdFrontmatterGet(dir, name, undefined, false)), { wave: '2', phase: '1' });
+      assert.deepEqual(json(() => cmdFrontmatterGet(resolveProjectContext(dir), name, undefined, false)), { wave: '2', phase: '1' });
     });
   });
 
@@ -2436,40 +2437,40 @@ describe('frontmatter commands and reader seam (in-process)', () => {
       ['value', 'a.md', 'x', undefined],
     ]) {
       test(`missing ${label} is a usage error`, () => {
-        exitsWith(() => cmdFrontmatterSet(dir, filePath, field, value, false), 'file, field, and value required');
+        exitsWith(() => cmdFrontmatterSet(resolveProjectContext(dir), filePath, field, value, false), 'file, field, and value required');
       });
     }
 
     test('an empty-string value is a value, not a missing one', () => {
       const name = file('---\nwave: 2\n---\n');
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'note', '', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'note', '', false)), {
         updated: true, field: 'note', value: '',
       });
     });
 
     test('a NUL byte in the path is refused', () => {
-      exitsWith(() => cmdFrontmatterSet(dir, 'w\0.md', 'x', '1', false), 'file path contains null bytes');
+      exitsWith(() => cmdFrontmatterSet(resolveProjectContext(dir), 'w\0.md', 'x', '1', false), 'file path contains null bytes');
     });
 
     // Boundary rows of the C0/DEL class: \u001f and \u007f are refused,   (space) is not.
     for (const ch of ['\n', '\u001f', '\u007f']) {
       test(`field name holding U+${ch.charCodeAt(0).toString(16).padStart(4, '0')} is refused`, () => {
         const name = file('---\nwave: 2\n---\n');
-        exitsWith(() => cmdFrontmatterSet(dir, name, `a${ch}b`, '1', false), CONTROL_CHAR_MSG);
+        exitsWith(() => cmdFrontmatterSet(resolveProjectContext(dir), name, `a${ch}b`, '1', false), CONTROL_CHAR_MSG);
         assert.equal(read(name), '---\nwave: 2\n---\n');
       });
     }
 
     test('field name holding a plain space is written (quoted)', () => {
       const name = file('---\nwave: 2\n---\nbody\n');
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'a b', '1', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'a b', '1', false)), {
         updated: true, field: 'a b', value: 1,
       });
       assert.equal(read(name), '---\nwave: 2\n"a b": 1\n---\nbody\n');
     });
 
     test('absent file reports File not found', () => {
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, 'nope.md', 'x', '1', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), 'nope.md', 'x', '1', false)), {
         error: 'File not found', path: 'nope.md',
       });
     });
@@ -2478,13 +2479,13 @@ describe('frontmatter commands and reader seam (in-process)', () => {
   describe('cmdFrontmatterSet: writes', () => {
     test('changes an existing field; JSON value parsed; raw prints true', () => {
       const name = file('---\nwave: 2\n---\nbody\n');
-      assert.equal(run(() => cmdFrontmatterSet(dir, name, 'wave', '3', true)).out, 'true');
+      assert.equal(run(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'wave', '3', true)).out, 'true');
       assert.equal(read(name), '---\nwave: 3\n---\nbody\n');
     });
 
     test('appends a new field; a non-JSON value is kept as text', () => {
       const name = file('---\nwave: 2\n---\nbody\n');
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'owner', 'alice', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'owner', 'alice', false)), {
         updated: true, field: 'owner', value: 'alice',
       });
       assert.equal(read(name), '---\nwave: 2\nowner: alice\n---\nbody\n');
@@ -2492,7 +2493,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('a changed scalar list is not a lossy field', () => {
       const name = file('---\ntags:\n  - a\n  - b\n---\n');
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'tags', '["c"]', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'tags', '["c"]', false)), {
         updated: true, field: 'tags', value: ['c'],
       });
       assert.equal(read(name), '---\ntags: [c]\n---\n');
@@ -2502,7 +2503,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
   describe('cmdFrontmatterSet: refusals', () => {
     test('changing an object-list field is refused and nothing is written', () => {
       const name = file(LOSSY_DOC);
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'artifacts', '["path: a.md"]', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'artifacts', '["path: a.md"]', false)), {
         error: LOSSY_MSG('artifacts'), field: 'artifacts',
       });
       assert.equal(read(name), LOSSY_DOC);
@@ -2511,7 +2512,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     test('re-supplying an object-list field\'s own value is not refused (no-op write)', () => {
       const name = file(LOSSY_DOC);
       const same = JSON.stringify(extractFrontmatter(LOSSY_DOC).artifacts);
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'artifacts', same, false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'artifacts', same, false)), {
         updated: true, field: 'artifacts', value: ['path: a.md, provides: thing'],
       });
       assert.equal(read(name), LOSSY_DOC);
@@ -2520,7 +2521,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     test('a list holding one mapping item among scalars is lossy', () => {
       const doc = '---\nartifacts:\n  - plain\n  - path: a\n    provides: b\n---\n';
       const name = file(doc);
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'artifacts', '["plain"]', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'artifacts', '["plain"]', false)), {
         error: LOSSY_MSG('artifacts'), field: 'artifacts',
       });
       assert.equal(read(name), doc);
@@ -2530,7 +2531,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
       const doc = '---\nmust_haves:\n  truths:\n    - t1\n  artifacts:\n    - path: a\n      provides: b\n---\n';
       const name = file(doc);
       const value = '{"truths":["t1"],"artifacts":["path: a"]}';
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'must_haves', value, false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'must_haves', value, false)), {
         error: LOSSY_MSG('must_haves'), field: 'must_haves',
       });
       assert.equal(read(name), doc);
@@ -2538,7 +2539,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('a nested-object value the writer cannot represent throws (not a refusal) and writes nothing', () => {
       const name = file(LOSSY_DOC);
-      const r = run(() => cmdFrontmatterSet(dir, name, 'artifacts', '[{"path":"x"}]', false));
+      const r = run(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'artifacts', '[{"path":"x"}]', false));
       assert.ok(r.thrown instanceof Error);
       assert.notEqual(r.thrown.name, 'ExitError');
       assert.match(r.thrown.message, /^frontmatter: cannot faithfully serialize key "artifacts"/);
@@ -2548,7 +2549,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('an unparseable block is a write refusal reported with its code', () => {
       const name = file(BAD_DOC);
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'title', '"x"', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'title', '"x"', false)), {
         error: UNPARSEABLE_REFUSAL, code: 'FRONTMATTER_UNPARSEABLE', path: name,
       });
       assert.equal(read(name), BAD_DOC);
@@ -2557,7 +2558,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     test('a dict value equal to the field under the parser is reported as having no effect', () => {
       const doc = '---\ntitle:\n  x: y\n---\n';
       const name = file(doc);
-      assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, 'title', '{"x":"y"}', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, 'title', '{"x":"y"}', false)), {
         error: 'frontmatter set had no effect — the supplied value is equivalent to the existing field under the frontmatter parser, which cannot faithfully round-trip object-list fields like must_haves. Edit the file directly.',
         field: 'title',
       });
@@ -2595,7 +2596,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     ]) {
       test(`${label} is refused with its code and nothing is written`, () => {
         const name = file(doc);
-        assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, field, '100', false)), DOTTED(field, prefix));
+        assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, field, '100', false)), DOTTED(field, prefix));
         assert.equal(read(name), doc);
       });
     }
@@ -2609,7 +2610,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     ]) {
       test(`a dotted field with ${label} is written as a literal key (control)`, () => {
         const name = file(doc);
-        assert.deepEqual(json(() => cmdFrontmatterSet(dir, name, field, 'v', false)), { updated: true, field, value: 'v' });
+        assert.deepEqual(json(() => cmdFrontmatterSet(resolveProjectContext(dir), name, field, 'v', false)), { updated: true, field, value: 'v' });
         assert.equal(read(name), written);
       });
     }
@@ -2654,37 +2655,37 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
   describe('cmdFrontmatterMerge', () => {
     test('missing file or data is a usage error', () => {
-      exitsWith(() => cmdFrontmatterMerge(dir, '', '{}', false), 'file and data required');
-      exitsWith(() => cmdFrontmatterMerge(dir, 'a.md', '', false), 'file and data required');
+      exitsWith(() => cmdFrontmatterMerge(resolveProjectContext(dir), '', '{}', false), 'file and data required');
+      exitsWith(() => cmdFrontmatterMerge(resolveProjectContext(dir), 'a.md', '', false), 'file and data required');
     });
 
     test('absent file reports File not found', () => {
-      assert.deepEqual(json(() => cmdFrontmatterMerge(dir, 'nope.md', '{}', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterMerge(resolveProjectContext(dir), 'nope.md', '{}', false)), {
         error: 'File not found', path: 'nope.md',
       });
     });
 
     test('invalid JSON is a usage error', () => {
       const name = file('---\nwave: 2\n---\n');
-      exitsWith(() => cmdFrontmatterMerge(dir, name, '{x', false), 'Invalid JSON for --data');
+      exitsWith(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{x', false), 'Invalid JSON for --data');
     });
 
     for (const data of ['null', '[1]', '5', '"s"']) {
       test(`--data ${data} (not a JSON object) is refused`, () => {
         const name = file('---\nwave: 2\n---\n');
-        exitsWith(() => cmdFrontmatterMerge(dir, name, data, false), '--data must be a JSON object of field names to values');
+        exitsWith(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, data, false), '--data must be a JSON object of field names to values');
         assert.equal(read(name), '---\nwave: 2\n---\n');
       });
     }
 
     test('a key holding a control character is refused', () => {
       const name = file('---\nwave: 2\n---\n');
-      exitsWith(() => cmdFrontmatterMerge(dir, name, '{"a\\nb":"x"}', false), CONTROL_CHAR_MSG);
+      exitsWith(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{"a\\nb":"x"}', false), CONTROL_CHAR_MSG);
     });
 
     test('a lossy key is refused before any key is written', () => {
       const name = file(LOSSY_DOC);
-      assert.deepEqual(json(() => cmdFrontmatterMerge(dir, name, '{"note":"n","artifacts":["path: a.md"]}', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{"note":"n","artifacts":["path: a.md"]}', false)), {
         error: LOSSY_MSG('artifacts'), field: 'artifacts',
       });
       assert.equal(read(name), LOSSY_DOC);
@@ -2703,7 +2704,7 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     ]) {
       test(`${label} is refused with its code and nothing is written (#6278)`, () => {
         const name = file(doc);
-        assert.deepEqual(json(() => cmdFrontmatterMerge(dir, name, data, false)), DOTTED(field, 'progress', 'merge'));
+        assert.deepEqual(json(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, data, false)), DOTTED(field, 'progress', 'merge'));
         assert.equal(read(name), doc);
       });
     }
@@ -2714,14 +2715,14 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     ]) {
       test(`a dotted key with ${label} is merged as a literal key (#6278) (control)`, () => {
         const name = file(doc);
-        assert.deepEqual(json(() => cmdFrontmatterMerge(dir, name, data, false)), { merged: true, fields: Object.keys(JSON.parse(data)) });
+        assert.deepEqual(json(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, data, false)), { merged: true, fields: Object.keys(JSON.parse(data)) });
         assert.equal(read(name), written);
       });
     }
 
     test('an unparseable block is a write refusal reported with its code', () => {
       const name = file(BAD_DOC);
-      assert.deepEqual(json(() => cmdFrontmatterMerge(dir, name, '{"title":"x"}', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{"title":"x"}', false)), {
         error: UNPARSEABLE_REFUSAL, code: 'FRONTMATTER_UNPARSEABLE', path: name,
       });
       assert.equal(read(name), BAD_DOC);
@@ -2729,17 +2730,17 @@ describe('frontmatter commands and reader seam (in-process)', () => {
 
     test('merges changed and new keys; raw prints true', () => {
       const name = file('---\nwave: 2\n---\nbody\n');
-      assert.deepEqual(json(() => cmdFrontmatterMerge(dir, name, '{"wave":"4","phase":"9"}', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{"wave":"4","phase":"9"}', false)), {
         merged: true, fields: ['wave', 'phase'],
       });
       assert.equal(read(name), '---\nwave: 4\nphase: 9\n---\nbody\n');
-      assert.equal(run(() => cmdFrontmatterMerge(dir, name, '{"wave":"5"}', true)).out, 'true');
+      assert.equal(run(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{"wave":"5"}', true)).out, 'true');
       assert.equal(read(name), '---\nwave: 5\nphase: 9\n---\nbody\n');
     });
 
     test('a nested-object value the writer cannot represent throws and writes nothing', () => {
       const name = file('---\nwave: 2\n---\n');
-      const r = run(() => cmdFrontmatterMerge(dir, name, '{"x":[{"a":"b"}]}', false));
+      const r = run(() => cmdFrontmatterMerge(resolveProjectContext(dir), name, '{"x":[{"a":"b"}]}', false));
       assert.ok(r.thrown instanceof Error);
       assert.match(r.thrown.message, /^frontmatter: cannot faithfully serialize key "x"/);
       assert.equal(read(name), '---\nwave: 2\n---\n');
@@ -2753,25 +2754,25 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     const PLAN_FIELDS = ['phase', 'plan', 'type', 'wave', 'depends_on', 'files_modified', 'autonomous', 'must_haves'];
 
     test('missing file or schema is a usage error', () => {
-      exitsWith(() => cmdFrontmatterValidate(dir, '', 'plan', false), 'file and schema required');
-      exitsWith(() => cmdFrontmatterValidate(dir, 'a.md', '', false), 'file and schema required');
+      exitsWith(() => cmdFrontmatterValidate(resolveProjectContext(dir), '', 'plan', false), 'file and schema required');
+      exitsWith(() => cmdFrontmatterValidate(resolveProjectContext(dir), 'a.md', '', false), 'file and schema required');
     });
 
     test('a NUL byte in the path is refused', () => {
-      exitsWith(() => cmdFrontmatterValidate(dir, 'a\0.md', 'plan', false), 'file path contains null bytes');
+      exitsWith(() => cmdFrontmatterValidate(resolveProjectContext(dir), 'a\0.md', 'plan', false), 'file path contains null bytes');
     });
 
     test('an unknown schema (including a prototype key) lists the available ones', () => {
       for (const schema of ['bogus', '__proto__']) {
         exitsWith(
-          () => cmdFrontmatterValidate(dir, 'a.md', schema, false),
+          () => cmdFrontmatterValidate(resolveProjectContext(dir), 'a.md', schema, false),
           `Unknown schema: ${schema}. Available: plan, plan-gap-closure, summary, verification`,
         );
       }
     });
 
     test('absent file reports File not found', () => {
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, 'nope.md', 'plan', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), 'nope.md', 'plan', false)), {
         error: 'File not found', path: 'nope.md',
       });
     });
@@ -2779,45 +2780,45 @@ describe('frontmatter commands and reader seam (in-process)', () => {
     test('NUL-corrupted content is invalid with the encoding error; raw prints invalid', () => {
       const content = '---\nphase: 1\n---\n\0\0';
       const name = file(content);
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, name, 'plan', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'plan', false)), {
         valid: false, errors: [textEncodingError(content, name)], schema: 'plan',
       });
-      assert.equal(run(() => cmdFrontmatterValidate(dir, name, 'plan', true)).out, 'invalid');
+      assert.equal(run(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'plan', true)).out, 'invalid');
     });
 
     test('a complete document is valid; raw prints valid', () => {
       const name = file('---\nphase: 1\nverified: yes\nstatus: ok\nscore: 5\n---\n');
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, name, 'verification', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'verification', false)), {
         valid: true, missing: [], present: ['phase', 'verified', 'status', 'score'], invalidValue: [], schema: 'verification',
       });
-      assert.equal(run(() => cmdFrontmatterValidate(dir, name, 'verification', true)).out, 'valid');
+      assert.equal(run(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'verification', true)).out, 'valid');
     });
 
     test('a partial document lists what is missing; raw prints invalid', () => {
       const name = file('---\nphase: 1\nstatus: ok\n---\n');
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, name, 'verification', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'verification', false)), {
         valid: false, missing: ['verified', 'score'], present: ['phase', 'status'], invalidValue: [], schema: 'verification',
       });
-      assert.equal(run(() => cmdFrontmatterValidate(dir, name, 'verification', true)).out, 'invalid');
+      assert.equal(run(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'verification', true)).out, 'invalid');
     });
 
     test('a required value that is present but wrong is missing AND invalidValue', () => {
       const name = file(`---\n${PLAN}gap_closure: false\n---\n`);
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, name, 'plan-gap-closure', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'plan-gap-closure', false)), {
         valid: false, missing: ['gap_closure'], present: PLAN_FIELDS, invalidValue: ['gap_closure'], schema: 'plan-gap-closure',
       });
     });
 
     test('a required value that is present and right satisfies the schema', () => {
       const name = file(`---\n${PLAN}gap_closure: true\n---\n`);
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, name, 'plan-gap-closure', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'plan-gap-closure', false)), {
         valid: true, missing: [], present: [...PLAN_FIELDS, 'gap_closure'], invalidValue: [], schema: 'plan-gap-closure',
       });
     });
 
     test('a schema with no required values accepts any value of a present field', () => {
       const name = file(`---\n${PLAN}---\n`);
-      assert.deepEqual(json(() => cmdFrontmatterValidate(dir, name, 'plan', false)), {
+      assert.deepEqual(json(() => cmdFrontmatterValidate(resolveProjectContext(dir), name, 'plan', false)), {
         valid: true, missing: [], present: PLAN_FIELDS, invalidValue: [], schema: 'plan',
       });
     });
@@ -2933,4 +2934,34 @@ describe('frontmatter commands and reader seam (in-process)', () => {
       assert.equal(stripFrontmatter('---\na: 1\n---\n\n\nbody'), 'body');
     });
   });
+});
+
+// #6937 (ADR-4908 section 3): the four frontmatter commands take the resolved ProjectContext. The Stryker shard of this module runs only
+// this file, so the guard (the call and the name it reports) is pinned here: a string root, an absent context and a partial context all
+// throw a TypeError that names the command.
+describe('the frontmatter commands reject a root that is not a ProjectContext (#6937)', () => {
+  const frontmatterCommands = require('../gsd-core/bin/lib/frontmatter.cjs');
+  const commands = {
+    cmdFrontmatterGet: (root) => frontmatterCommands.cmdFrontmatterGet(root, 'f.md', 'a', true),
+    cmdFrontmatterSet: (root) => frontmatterCommands.cmdFrontmatterSet(root, 'f.md', 'a', '1', true),
+    cmdFrontmatterMerge: (root) => frontmatterCommands.cmdFrontmatterMerge(root, 'f.md', '{}', true),
+    cmdFrontmatterValidate: (root) => frontmatterCommands.cmdFrontmatterValidate(root, 'f.md', 'plan', true),
+  };
+  const notContexts = [
+    ['a string', '/tmp/not-a-context'],
+    ['null', null],
+    ['undefined', undefined],
+    ['an empty object', {}],
+    ['a partial context', { projectRoot: '/x', worktreeRoot: '/x' }],
+  ];
+  for (const [name, run] of Object.entries(commands)) {
+    for (const [label, value] of notContexts) {
+      test(`${name} rejects ${label}`, () => {
+        assert.throws(
+          () => run(value),
+          (err) => err instanceof TypeError && err.message.startsWith(`${name}: a ProjectContext is required`),
+        );
+      });
+    }
+  }
 });

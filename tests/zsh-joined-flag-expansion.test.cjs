@@ -26,6 +26,7 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SHIPPED_DIRS = ['gsd-core', 'agents', 'commands', 'skills', 'pi'];
@@ -237,7 +238,7 @@ describe('/gsd-code-review --files resolves the listed files under bash and zsh,
   /** Run the shipped Tier 1 fence in a fresh shell with only FILES_OVERRIDE set; report what it left in REVIEW_FILES. */
   function tier1(shell, fx, filesOverride) {
     const quoted = `'${filesOverride.replace(/'/g, `'\\''`)}'`;
-    const script = [`FILES_OVERRIDE=${quoted}`, fenceAfter('**Tier 1'), 'printf "COUNT=%s\\n" "${#REVIEW_FILES[@]}"',
+    const script = [gsdRunPrelude(), `FILES_OVERRIDE=${quoted}`, fenceAfter('**Tier 1'), 'printf "COUNT=%s\\n" "${#REVIEW_FILES[@]}"',
       'for f in "${REVIEW_FILES[@]}"; do printf "FILE=%s\\n" "$f"; done'].join('\n');
     const args = shell === 'bash' ? ['--noprofile', '--norc', '-c', script] : ['-f', '-c', script];
     const r = runHook(args[0], args.slice(1), { interpreter: shell, timeoutMs: PROBE_TIMEOUT_MS, cwd: fx.repo, env: fx.env });

@@ -47,6 +47,12 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 // The stub driver never blocks, so one fence run is a handful of sh spawns; distinct
 // from PROBE (a single probe) and BUILD (a compiler) — its own class, bounded generously.
 const FENCE_RUN_TIMEOUT_MS = 30000;
+// The step ceiling (seconds) the hung-step tests shrink the fence to. The fence also issues its
+// `stop` under this ceiling, and a loaded Windows runner needs more than one second to launch the
+// stub `npx` and write its log line: at 1 s the stop was killed before it logged and the test read
+// "no stop" (run 47624844801, shard 2/6). Three seconds covers the launch and stays well under
+// FENCE_RUN_TIMEOUT_MS even when two captures hang in one run.
+const HUNG_STEP_CEILING_S = '3';
 
 const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
@@ -585,9 +591,9 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     const dir = shotsDir(t);
     const out = runInteractionFence(t, {
       chrome: true,
-      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: dir, STUB_HANG: 'take_screenshot', CHROME_DEVTOOLS_STEP_TIMEOUT: '1' },
+      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: dir, STUB_HANG: 'take_screenshot', CHROME_DEVTOOLS_STEP_TIMEOUT: HUNG_STEP_CEILING_S },
     });
-    // two hung captures, each cut off by its 1 s ceiling: the harness cap never fired
+    // two hung captures, each cut off by its HUNG_STEP_CEILING_S ceiling: the harness cap never fired
     assert.notEqual(out.r.error && out.r.error.code, 'ETIMEDOUT', 'the ceilings, not the harness cap, ended both captures');
     const verbs = out.calls.map((c) => c.split(' ')[6]);
     assert.equal(verbs[verbs.length - 1], 'stop', 'a timed-out step still reaches the stop');
@@ -602,7 +608,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     // for the stub's full 300 s (measured on the pre-fix wrapper against a real npx tree).
     const out = runInteractionFence(t, {
       chrome: true,
-      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t), STUB_HANG: 'new_page', CHROME_DEVTOOLS_STEP_TIMEOUT: '1' },
+      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t), STUB_HANG: 'new_page', CHROME_DEVTOOLS_STEP_TIMEOUT: HUNG_STEP_CEILING_S },
     });
     assert.notEqual(out.r.error && out.r.error.code, 'ETIMEDOUT', 'the process-group kill must release the capture before the harness cap');
     assert.deepEqual(out.calls.map((c) => c.split(' ')[6]), ['start', 'new_page', 'stop'], out.calls.join(' | '));
@@ -617,7 +623,7 @@ describe('interaction fence (bash, stub driver)', { skip: HAS_BASH ? false : 'ba
     // down the moment the leader is gone and this blocks for the stub's full 300 s.
     const out = runInteractionFence(t, {
       chrome: true,
-      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t), STUB_ORPHAN: 'new_page', CHROME_DEVTOOLS_STEP_TIMEOUT: '1' },
+      env: { INTERACTION_CAPTURE: 'true', SCREENSHOT_DIR: shotsDir(t), STUB_ORPHAN: 'new_page', CHROME_DEVTOOLS_STEP_TIMEOUT: HUNG_STEP_CEILING_S },
     });
     assert.notEqual(out.r.error && out.r.error.code, 'ETIMEDOUT', 'the group must be watched, not the leader, so the harness cap never fires');
     assert.deepEqual(out.calls.map((c) => c.split(' ')[6]), ['start', 'new_page', 'stop'], out.calls.join(' | '));

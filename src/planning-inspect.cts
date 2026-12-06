@@ -1256,8 +1256,7 @@ function extractDependencyTokens(sectionBody: string, phaseIdConvention: string 
  * hijacked.
  */
 function findPhaseRoadmapSection(ctx: ProjectContext, roadmapText: string, phaseId: string, directoryContext: phaseIdMod.PhaseDirectoryContext): string | null {
-  const cwd = ctx.projectRoot;
-  const scoped = extractCurrentMilestone(roadmapText, cwd);
+  const scoped = extractCurrentMilestone(roadmapText, ctx);
   const headingRe = new RegExp(
     `^(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${phaseMarkdownRegexSource(phaseId, directoryContext)}(?=[\\s:(]|$)`,
     'i',
@@ -1357,8 +1356,8 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
   const cwd = ctx.projectRoot;
   let statusError: VerificationStatusErrorT | null = null;
   const diagnostics: Diagnostic[] = [];
-  const paths = planningPaths(cwd);
-  const phaseIdConvention = resolvePhaseIdConvention(cwd);
+  const paths = planningPaths(ctx);
+  const phaseIdConvention = resolvePhaseIdConvention(ctx);
   const planningExists = fs.existsSync(paths.planning);
   if (!planningExists) {
     diagnostics.push({

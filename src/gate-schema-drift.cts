@@ -50,8 +50,7 @@ function schemaDriftUnreadable(message: string, detail?: { file: string; reason:
 }
 
 function runSchemaDriftGate(ctx: ProjectContext, phaseArg: string, skipFlag: boolean): GateVerdict {
-  const cwd = ctx.projectRoot;
-  const pDir = planningDir(cwd);
+  const pDir = planningDir(ctx);
   const phasesDir = path.join(pDir, 'phases');
   // An ABSENT phases directory is the documented "nothing to check" (`none`); one that cannot be
   // examined (an EACCES on a parent — `fs.existsSync` said `false` for it) is `unreadable`.

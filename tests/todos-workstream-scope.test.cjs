@@ -27,6 +27,7 @@ const path = require('node:path');
 
 const { createTempProject, cleanup, runGsdTools, toPosixPath } = require('./helpers.cjs');
 const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const TODO_A = '2026-09-01-one.md';
 const TODO_B = '2026-09-02-two.md';
@@ -295,15 +296,15 @@ describe('#4256: todosDir resolver owns the path (planning-workspace)', () => {
       else process.env.GSD_WORKSTREAM = saved;
     });
 
-    assert.equal(todosDir('/fake/repo'), path.join('/fake', 'repo', '.planning', 'todos'));
-    assert.equal(todosDir('/fake/repo'), path.join(planningRoot('/fake/repo'), 'todos'));
+    assert.equal(todosDir(stubProjectContext('/fake/repo')), path.join('/fake', 'repo', '.planning', 'todos'));
+    assert.equal(todosDir(stubProjectContext('/fake/repo')), path.join(planningRoot(stubProjectContext('/fake/repo')), 'todos'));
   });
 
   test('planningPaths keeps workstream keys scoped while todos stays root-scoped', () => {
     const saved = process.env.GSD_WORKSTREAM;
     delete process.env.GSD_WORKSTREAM;
     try {
-      const paths = planningPaths('/fake/repo', 'feature-x');
+      const paths = planningPaths(stubProjectContext('/fake/repo'), 'feature-x');
       assert.ok(toPosixPath(paths.planning).endsWith('.planning/workstreams/feature-x'));
       assert.ok(toPosixPath(paths.state).endsWith('.planning/workstreams/feature-x/STATE.md'));
       assert.ok(toPosixPath(paths.quick).endsWith('.planning/workstreams/feature-x/quick'));

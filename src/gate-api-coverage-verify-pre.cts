@@ -48,7 +48,7 @@ import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 
 /**
@@ -149,7 +149,7 @@ export function evaluateApiCoverageVerifyPre(input: { ctx: ProjectContext; args:
     );
   }
 
-  const pDir = planningDir(projectDir);
+  const pDir = planningDir(ctx);
   const phasesRoot = path.join(pDir, 'phases');
 
   // SECURITY (path traversal): the phase argument is taken ONLY as a phase
@@ -192,7 +192,7 @@ export function evaluateApiCoverageVerifyPre(input: { ctx: ProjectContext; args:
   let resolvedDir: string | null = null;
   let phaseNumber = '';
   if (token) {
-    const rootCtx = contextForRoot(projectDir);
+    const rootCtx = ctx;
     const found = findPhaseInternal(rootCtx, token, undefined, phaseDirectoryOptions(rootCtx));
     if (found && found.directory) {
       // findPhaseInternal's `directory` is relative to the project root; anchor it to `projectDir`

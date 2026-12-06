@@ -94,7 +94,7 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
   // ADR-4908 §3: git runs in the worktree root; `.planning` and config resolve from the project root.
   const gitCwd = ctx.worktreeRoot;
   const projectRoot = ctx.projectRoot;
-  const codebaseDir = path.join(planningDir(projectRoot), 'codebase');
+  const codebaseDir = path.join(planningDir(ctx), 'codebase');
   const structurePath = path.join(codebaseDir, 'STRUCTURE.md');
 
   let structureMd: string;
@@ -169,7 +169,7 @@ function runCodebaseDriftGate(ctx: ProjectContext): GateResult {
   // resolver spells through another producer and which put `..` chains into the relative path on Windows).
   const prefixProbe = execGit(['rev-parse', '--show-prefix'], { cwd: projectRoot }) as unknown as { exitCode: number; stdout: string };
   const repoPrefix = prefixProbe.exitCode === 0 ? prefixProbe.stdout.trim() : '';
-  const planningPrefix = repoPrefix + path.relative(projectRoot, planningRoot(projectRoot)).split(path.sep).join('/') + '/';
+  const planningPrefix = repoPrefix + path.relative(projectRoot, planningRoot(ctx)).split(path.sep).join('/') + '/';
   const isPlanningArtifact = (file: string): boolean => file.split('\\').join('/').startsWith(planningPrefix);
 
   const added: string[] = [];

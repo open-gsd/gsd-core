@@ -32,6 +32,7 @@ const {
   resolveSkillsBaseFromDescriptor,
   detectAntigravityDirAmbiguity,
 } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-homes.cjs'));
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // #6034 (epic #4635 Phase 2): every test in this file runs against a FRESH, EMPTY
 // fixture home with every config-location variable scrubbed, so a default path
@@ -1434,7 +1435,7 @@ describe('bug #3126: buildAgentSkillsBlock resolves the agent-skills path per ru
       const block = buildAgentSkillsBlock(
         { runtime: 'cursor', agent_skills: { 'gsd-executor': 'global:gsd-executor' } },
         'gsd-executor',
-        tmpConfigDir,
+        resolveProjectContext(tmpConfigDir),
         diagnostics,
       );
       const expectedRef = path.join(tmpConfigDir, 'skills', 'gsd-executor', 'SKILL.md').replace(/\\/g, '/');
@@ -1450,7 +1451,7 @@ describe('bug #3126: buildAgentSkillsBlock resolves the agent-skills path per ru
       const block = buildAgentSkillsBlock(
         { runtime: 'claude', agent_skills: { 'gsd-executor': 'global:gsd-executor' } },
         'gsd-executor',
-        tmpConfigDir,
+        resolveProjectContext(tmpConfigDir),
         diagnostics,
       );
       const expectedRef = path.join(tmpConfigDir, 'skills', 'gsd-executor', 'SKILL.md').replace(/\\/g, '/');
@@ -1466,10 +1467,10 @@ describe('bug #3126: buildAgentSkillsBlock resolves the agent-skills path per ru
     withSkillFixture('CURSOR_CONFIG_DIR', 'gsd-executor', (cursorDir) => {
       withSkillFixture('CLAUDE_CONFIG_DIR', 'gsd-executor', (claudeDir) => {
         const cursorBlock = buildAgentSkillsBlock(
-          { runtime: 'cursor', agent_skills: { x: 'global:gsd-executor' } }, 'x', cursorDir, { warnings: [] },
+          { runtime: 'cursor', agent_skills: { x: 'global:gsd-executor' } }, 'x', resolveProjectContext(cursorDir), { warnings: [] },
         );
         const claudeBlock = buildAgentSkillsBlock(
-          { runtime: 'claude', agent_skills: { x: 'global:gsd-executor' } }, 'x', claudeDir, { warnings: [] },
+          { runtime: 'claude', agent_skills: { x: 'global:gsd-executor' } }, 'x', resolveProjectContext(claudeDir), { warnings: [] },
         );
         const cursorPosix = cursorDir.replace(/\\/g, '/');
         const claudePosix = claudeDir.replace(/\\/g, '/');

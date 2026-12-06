@@ -27,6 +27,7 @@ const { cleanup } = require('./helpers.cjs');
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   loadConfig,
   _setFederatedRegistryForTests,
@@ -489,8 +490,8 @@ describe('ADR-1244 D2: overlay config-key federation (cwd-aware, real loader)', 
   });
 
   test('overlay config key is valid in its own project, unknown elsewhere and with no cwd', () => {
-    assert.equal(configSchema.isValidConfigKey(KEY, withOverlay), true, 'valid in the project that installs the overlay');
-    assert.equal(configSchema.isValidConfigKey(KEY, withoutOverlay), false, 'unknown in a project without the overlay (cwd-correct)');
+    assert.equal(configSchema.isValidConfigKey(KEY, resolveProjectContext(withOverlay)), true, 'valid in the project that installs the overlay');
+    assert.equal(configSchema.isValidConfigKey(KEY, resolveProjectContext(withoutOverlay)), false, 'unknown in a project without the overlay (cwd-correct)');
     assert.equal(configSchema.isValidConfigKey(KEY), false, 'unknown with no cwd (first-party only)');
   });
 
@@ -526,9 +527,9 @@ describe('ADR-1244 D2: overlay config-key federation (cwd-aware, real loader)', 
       'utf-8',
     );
     // Sanity: the WITH-consent fixture DOES federate (proves the only difference is the consent record).
-    assert.equal(configSchema.isValidConfigKey(KEY, withOverlay), true, 'precondition: the consented fixture federates the key');
+    assert.equal(configSchema.isValidConfigKey(KEY, resolveProjectContext(withOverlay)), true, 'precondition: the consented fixture federates the key');
     // The unconsented project: key is unknown + does not federate.
-    assert.equal(configSchema.isValidConfigKey(KEY, noConsent), false, 'unconsented project ledger does NOT make the key valid');
+    assert.equal(configSchema.isValidConfigKey(KEY, resolveProjectContext(noConsent)), false, 'unconsented project ledger does NOT make the key valid');
     writeConfig(noConsent, {});
     const cfg = loadConfig(stubProjectContext(noConsent));
     assert.strictEqual(

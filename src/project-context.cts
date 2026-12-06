@@ -800,6 +800,44 @@ export function readGitLayout(start: string): GitFacts | null {
   return null;
 }
 
+// ─── Seam-owned git probes (ADR-4908 §6, #6047) ───────────────────────────────
+//
+// `local/no-raw-root-resolution` rejects a `rev-parse` argv holding `--show-toplevel` or
+// `--git-common-dir` at every site except this file. A consumer that must ask git which work
+// tree owns a path that is NOT the project root (a sub-repo, a hook's target file) asks here.
+// The argv, the caller's leading `-c` hardening arguments, the timeout and the runner's own
+// result object are passed through unchanged, so a probe answers exactly what the raw call did.
+
+/** A git runner shaped like the shell-projection seam's `execGit`. */
+export type GitProbeRunner = (args: string[], opts: { cwd: string; timeout?: number }) => SpawnResultOutput;
+
+export interface GitProbeOptions {
+  /** Arguments placed before `rev-parse`, e.g. `-c core.fsmonitor=false` hardening. */
+  readonly leading?: readonly string[];
+  /** Bound for the git call in milliseconds; omitted means the runner's own default. */
+  readonly timeout?: number;
+  /**
+   * Further `rev-parse` queries answered by the SAME spawn, placed before `--show-toplevel`
+   * (git prints one line per query, in order). A hook that needs the git dir and the branch
+   * with the top level keeps its single-spawn budget this way.
+   */
+  readonly queries?: readonly string[];
+}
+
+function probeOpts(dir: string, opts: GitProbeOptions | undefined): { cwd: string; timeout?: number } {
+  return opts?.timeout === undefined ? { cwd: dir } : { cwd: dir, timeout: opts.timeout };
+}
+
+/** `git rev-parse --show-toplevel` in `dir`: the top level of the work tree that owns `dir`. */
+export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
+  return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
+}
+
+/** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
+export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
+  return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
+}
+
 function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
   const run = (args: string[]): SpawnResultOutput => {
     try {
@@ -913,43 +951,6 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
     isLinkedWorktree,
     provenance,
   });
-}
-
-/**
- * #6932 (2c-3 program of #6898): the ProjectContext whose `projectRoot` is `path.resolve(root)`, with no walk up to
- * an ancestor `.planning` and no main-checkout fallback. A caller in a subsystem that has not converted yet still
- * holds a string root that the old code used as that directory; this hands it to a converted function without
- * changing which directory is read. The root must be a string. An empty string names the working directory, as it
- * did when it was joined onto paths (`path.join('', '.planning')` is `.planning`), so it is passed as `.` rather
- * than falling through to the ancestor walk, which `resolveProjectContext` does for a falsy `explicit`.
- * Transitional: each later tranche passes its own `ctx` instead, and #6898 deletes this.
- */
-export function contextForRoot(root: string): ProjectContext {
-  if (typeof root !== 'string') {
-    throw new TypeError(`contextForRoot: a project root string is required; got ${root === null ? 'null' : typeof root}`);
-  }
-  return resolveProjectContext(root, { explicit: root === '' ? '.' : root });
-}
-
-/**
- * Transitional cwd for SKIP_ROOT_RESOLUTION commands and the workstream
- * resolution input (Phase 2 deletes this as it migrates skip commands to named
- * fields). Equivalent to the retired `resolveMainWorktreeCwd` remap for
- * non-bare, non-submodule layouts; for bare-main and submodule layouts it uses
- * the first non-bare `git worktree list` entry (the old `dirname(git-common-dir)`
- * pointed at a non-checkout there). The remap: the start
- * directory when it owns `.planning/`; otherwise, inside a linked worktree,
- * that worktree's top level when it owns `.planning/`, else the main checkout;
- * outside a linked worktree the start directory unchanged.
- */
-export function legacyDispatchCwd(
-  ctx: Pick<ProjectContext, 'isLinkedWorktree' | 'repoRoot' | 'worktreeRoot'>,
-  startDir: string,
-): string {
-  if (fs.existsSync(path.join(startDir, '.planning'))) return startDir;
-  if (!ctx.isLinkedWorktree) return startDir;
-  if (fs.existsSync(path.join(ctx.worktreeRoot, '.planning'))) return ctx.worktreeRoot;
-  return ctx.repoRoot;
 }
 
 /** `candidate` relative to `root` when it sits strictly inside it, else null. A child named `..x` is inside. */

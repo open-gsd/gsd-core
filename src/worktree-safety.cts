@@ -28,6 +28,13 @@ function requireProjectContext(ctx: ProjectContext, verb: string): void {
   const guard: (candidate: unknown, name: string) => void = projectContextMod.requireProjectContext;
   guard(ctx, verb);
 }
+
+/** The seam's git probes (ADR-4908 §6, #6047), resolved at call time for the same cycle reason as above. */
+function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTopLevel' | 'probeGitDirs'> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above
+  const { probeGitTopLevel, probeGitDirs } = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  return { probeGitTopLevel, probeGitDirs };
+}
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 io.cts is an `export =` module, which only `import x = require` can name
 import ioMod = require('./io.cjs');
 
@@ -2781,8 +2788,9 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const readDirSafe = deps.readDirSafe || defaultReadDirSafe;
 
-  const top = execGit(['rev-parse', '--show-toplevel'], { cwd: repoRoot });
-  const dirs = execGit(['rev-parse', '--git-dir', '--git-common-dir'], { cwd: repoRoot });
+  const probes = seamProbes();
+  const top = probes.probeGitTopLevel(repoRoot, execGit);
+  const dirs = probes.probeGitDirs(repoRoot, execGit);
   if (!gitResultOk(top) || !gitResultOk(dirs)) return { scan: 'top_unresolved', sweep: null };
   const [gitDirRaw, commonDirRaw] = dirs.stdout.replace(/\r\n/g, '\n').split('\n');
   if (!gitDirRaw || !commonDirRaw || !top.stdout.trim()) return { scan: 'top_unresolved', sweep: null };

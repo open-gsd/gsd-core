@@ -79,8 +79,7 @@ function contextDriftPayload(
 }
 
 function runContextDriftGate(ctx: ProjectContext, phaseArg: string): GateVerdict {
-  const cwd = ctx.projectRoot;
-  const pDir = planningDir(cwd);
+  const pDir = planningDir(ctx);
   const phasesDir = path.join(pDir, 'phases');
   // `none`: a documented "nothing to compare" (no CONTEXT.md, no upstream artifact).
   const skip = (reason: string, message = ''): GateVerdict =>

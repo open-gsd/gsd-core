@@ -73,7 +73,8 @@ export function evaluateVerifyCommandPaths(input: { ctx: ProjectContext; args: r
     return unresolvable(`could not resolve phase directory for phase ${phase}`);
   }
 
-  const probed = probePhaseVerifyCommands({ phaseDir, projectRoot: projectDir });
+  // #6045 (ADR-4908 section 4): the command executes in the worktree, so its targets are contained against `ctx.worktreeRoot`.
+  const probed = probePhaseVerifyCommands({ phaseDir, projectRoot: projectDir, worktreeRoot: ctx.worktreeRoot });
   const blocked = probed.counts.blocker > 0;
   // A probe that could not look (`unresolvable`) is `unreadable`: never a pass, exit UNAVAILABLE (#5170).
   if (!blocked && probed.status === 'unresolvable') return gateUnreadable(false, { ...probed });

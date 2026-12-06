@@ -42,6 +42,7 @@ const { spawnSync } = require('node:child_process');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -267,7 +268,7 @@ describe('#5519: Tier 1 --files containment guard', () => {
   // against both forms on any host: `node` is stubbed for the fence's resolver call (the path arrives in
   // GSD_RESOLVE_PATH) and answers the way the MSYS resolver does.
   const GIT_BASH_FORMS = String.raw`
-git() { if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then echo "C:/R"; else command git "$@"; fi; }
+gsd_run() { if [ "$1" = query ] && [ "$2" = project-context ]; then echo "C:/R"; else return 127; fi; }
 node() {
   command node -e 'const path=require("path");let p=process.env.GSD_RESOLVE_PATH;if(p.length>2&&p[1]===":"&&p[2]==="/"){p="/"+p[0].toLowerCase()+p.slice(2);}else if(p[0]!=="/"){p="/c/R/"+p;}process.stdout.write(path.posix.normalize(p));'
 }
@@ -283,6 +284,7 @@ cygpath() {
     const script = [
       '#!/usr/bin/env bash',
       'set -uo pipefail',
+      gsdRunPrelude(),
       prelude,
       `FILES_OVERRIDE='${files.join(',')}'`,
       tier1,
@@ -366,8 +368,8 @@ cygpath() {
     assert.deepEqual(r.outside, [escape], 'a ".." path that leaves the repository is not inside it');
   }));
 
-  test('an empty repository root (git failed) accepts nothing', withTmp((dir) => {
-    const r = runTier1(dir, ['/etc/hosts', 'src/a.js'], 'git() { return 128; }');
+  test('an empty repository root (the root query failed) accepts nothing', withTmp((dir) => {
+    const r = runTier1(dir, ['/etc/hosts', 'src/a.js'], 'gsd_run() { return 128; }');
     assert.deepEqual(r.kept, []);
     assert.deepEqual(r.outside, ['/etc/hosts', 'src/a.js']);
     assert.notEqual(r.status, 0, 'nothing resolved, so the override fails closed');

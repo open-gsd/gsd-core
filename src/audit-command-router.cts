@@ -35,7 +35,7 @@ const { routeHubCommandFamily } = cjsCommandRouterAdapter;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface UatModule {
-  cmdAuditUat(cwd: string, raw: boolean): void;
+  cmdAuditUat(ctx: unknown, raw: boolean): void;
 }
 
 interface AuditModule {
@@ -60,6 +60,8 @@ interface RouteAuditUatOptions {
   cwd: string;
   raw: boolean;
   error: (message: string, reason?: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
   /** Test seam: inject a mock uat module. Defaults to the real module. */
   _uat?: UatModule;
 }
@@ -79,7 +81,7 @@ interface RouteAuditOpenOptions {
 
 // ─── routeAuditUat ────────────────────────────────────────────────────────────
 
-function routeAuditUat({ args, cwd, raw, error, _uat }: RouteAuditUatOptions): void {
+function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOptions): void {
   // Suppress unused-variable warnings for args/error — this command has no
   // subcommands and passes raw through directly to the uat module.
   void args;
@@ -98,7 +100,7 @@ function routeAuditUat({ args, cwd, raw, error, _uat }: RouteAuditUatOptions): v
     subcommands: ['run'],
     defaultSubcommand: 'run',
     handlers: {
-      run: () => u.cmdAuditUat(cwd, raw),
+      run: () => u.cmdAuditUat(ctx, raw),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-uat subcommand: "${subcommand}". audit-uat takes no subcommands.`,

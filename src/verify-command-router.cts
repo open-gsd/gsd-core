@@ -22,11 +22,11 @@ type VerifyCtx = Parameters<typeof routeCheckCommand>[0]['ctx'];
 
 interface VerifyModule {
   cmdVerifyPlanStructure(ctx: VerifyCtx, phase: string | undefined, raw: boolean, opts?: { replay?: boolean }): void;
-  cmdVerifyPhaseCompleteness(cwd: string, phase: string | undefined, raw: boolean): void;
-  cmdVerifyReferences(cwd: string, phase: string | undefined, raw: boolean): void;
+  cmdVerifyPhaseCompleteness(ctx: VerifyCtx, phase: string | undefined, raw: boolean): void;
+  cmdVerifyReferences(ctx: VerifyCtx, phase: string | undefined, raw: boolean): void;
   cmdVerifyCommits(ctx: VerifyCtx, args: string[], raw: boolean): void;
-  cmdVerifyArtifacts(cwd: string, phase: string | undefined, raw: boolean): void;
-  cmdVerifyKeyLinks(cwd: string, phase: string | undefined, raw: boolean): void;
+  cmdVerifyArtifacts(ctx: VerifyCtx, phase: string | undefined, raw: boolean): void;
+  cmdVerifyKeyLinks(ctx: VerifyCtx, phase: string | undefined, raw: boolean): void;
 }
 
 interface RouteVerifyCommandOptions {
@@ -41,7 +41,7 @@ interface RouteVerifyCommandOptions {
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeVerifyCommand({ verify, args, cwd, raw, error, ctx }: RouteVerifyCommandOptions): void {
+function routeVerifyCommand({ verify, args, raw, error, ctx }: RouteVerifyCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: VERIFY_SUBCOMMANDS,
@@ -55,11 +55,11 @@ function routeVerifyCommand({ verify, args, cwd, raw, error, ctx }: RouteVerifyC
         const positional = rest.filter((a) => a !== '--replay');
         verify.cmdVerifyPlanStructure(ctx, positional[0], raw, { replay });
       },
-      'phase-completeness': () => verify.cmdVerifyPhaseCompleteness(cwd, args[2], raw),
-      references: () => verify.cmdVerifyReferences(cwd, args[2], raw),
+      'phase-completeness': () => verify.cmdVerifyPhaseCompleteness(ctx, args[2], raw),
+      references: () => verify.cmdVerifyReferences(ctx, args[2], raw),
       commits: () => verify.cmdVerifyCommits(ctx, args.slice(2), raw),
-      artifacts: () => verify.cmdVerifyArtifacts(cwd, args[2], raw),
-      'key-links': () => verify.cmdVerifyKeyLinks(cwd, args[2], raw),
+      artifacts: () => verify.cmdVerifyArtifacts(ctx, args[2], raw),
+      'key-links': () => verify.cmdVerifyKeyLinks(ctx, args[2], raw),
       // The three drift verbs are the `drift` capability's gates (#5219, ADR-5057 §4): each is one gate
       // module (src/gate-{schema,codebase,context}-drift.cts) that the check router formats; this
       // surface hands them to it. `--skip` is this surface's bypass of the schema gate (it reads no

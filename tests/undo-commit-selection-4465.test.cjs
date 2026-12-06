@@ -120,8 +120,8 @@ describe('#4465: undo commit selection is bounded', () => {
     // git dir but shares the object database, and gsd-tools maps its planning to the MAIN worktree, so a
     // per-worktree comparison refuses a legitimate undo there (review round 5, third pass).
     const gates = code.filter((b) => /PHASE_DIR_FOREIGN=""/.test(b)
-      && /_gd_here=\$\(_d=\$\(git rev-parse --git-common-dir 2>\/dev\/null\)/.test(b)
-      && /_gd_root=\$\(cd "\$\{PROJECT_ROOT\}" 2>\/dev\/null && _d=\$\(git rev-parse --git-common-dir 2>\/dev\/null\)/.test(b)
+      && /_gd_here=\$\(_d=\$\(gsd_run query project-context --pick gitCommonDir 2>\/dev\/null\)/.test(b)
+      && /_gd_root=\$\(cd "\$\{PROJECT_ROOT\}" 2>\/dev\/null && _d=\$\(gsd_run query project-context --pick gitCommonDir 2>\/dev\/null\)/.test(b)
       && /PHASE_DIR_FOREIGN="\$\{PROJECT_ROOT\}"; PHASE_DIR=""/.test(b));
     assert.equal(gates.length, 2, `both modes must refuse a phase directory in another repository; found ${gates.length}`);
     assert.ok(!/--absolute-git-dir/.test(code.join('\n')),

@@ -24,6 +24,7 @@ const CONTEXT_PATH = path.join(__dirname, '..', 'CONTEXT.md');
 
 const mod = require('../gsd-core/bin/lib/milestone-release-tags.cjs');
 const { execGit: realExecGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   preflightReleaseTags,
   createReleaseTags,
@@ -128,7 +129,7 @@ function writeMap(root, entries, name = 'map.json') {
 describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
   test('creates annotated tags in each repo (row 1)', (t) => {
     const { root, shas } = makeProject(t, ['api', 'web']);
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1.2.0' },
       { repo: 'web', tag: 'v3.4.0', message: 'web release' },
     ]);
@@ -150,7 +151,7 @@ describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
   test('skip entry writes nothing (row 2)', (t) => {
     const { root } = makeProject(t, ['api', 'web']);
     const exec = countingGit();
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1.0.0' },
       { repo: 'web', skip: true },
     ]);
@@ -160,7 +161,7 @@ describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
     assert.equal(git(path.join(root, 'web'), 'tag', '-l'), '');
     assert.deepEqual(res.created, ['api:v1.0.0']);
     // A skip entry with no tag fields at all is not preflighted.
-    const only = createReleaseTags(root, [{ repo: 'web', skip: true }], { execGit: exec });
+    const only = createReleaseTags(resolveProjectContext(root), [{ repo: 'web', skip: true }], { execGit: exec });
     assert.equal(only.ok, true);
     assert.equal(only.repos.web.status, 'skipped');
     assert.equal(exec.calls.length, 0);
@@ -172,15 +173,15 @@ describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
     const second = addCommit(repo, 'b.txt');
     const branch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
 
-    const def = createReleaseTags(root, [{ repo: 'api', tag: 'tdefault' }]);
+    const def = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'tdefault' }]);
     assert.equal(def.repos.api.commit, second);
 
-    const prev = createReleaseTags(root, [{ repo: 'api', tag: 'tprev', ref: 'HEAD~1' }]);
+    const prev = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'tprev', ref: 'HEAD~1' }]);
     assert.equal(prev.ok, true);
     assert.equal(prev.repos.api.commit, shas.api);
     assert.equal(git(repo, 'rev-parse', 'tprev^{commit}'), shas.api);
 
-    const byBranch = createReleaseTags(root, [{ repo: 'api', tag: 'tbranch', ref: branch }]);
+    const byBranch = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'tbranch', ref: branch }]);
     assert.equal(byBranch.repos.api.commit, second);
   });
 
@@ -190,11 +191,11 @@ describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
     git(repo, 'tag', '-a', '-m', 'pre', 'v1.0.0');
     const objBefore = git(repo, 'rev-parse', 'v1.0.0');
 
-    const pre = preflightReleaseTags(root, [{ repo: 'api', tag: 'v1.0.0' }]);
+    const pre = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'v1.0.0' }]);
     assert.equal(pre.ok, true);
     assert.equal(pre.repos.api.status, 'already_tagged');
 
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'v1.0.0' }]);
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'v1.0.0' }]);
     assert.equal(res.ok, true);
     assert.equal(res.repos.api.status, 'already_tagged');
     assert.equal(res.repos.api.commit, shas.api);
@@ -206,21 +207,21 @@ describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
     const { root, shas } = makeProject(t, ['api']);
     const repo = path.join(root, 'api');
     git(repo, 'checkout', '-q', '--detach');
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'vd' }]);
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'vd' }]);
     assert.equal(res.ok, true);
     assert.equal(res.repos.api.status, 'created');
     assert.equal(res.repos.api.detached_head, true);
     assert.equal(git(repo, 'rev-parse', 'vd^{commit}'), shas.api);
 
     const attached = makeProject(t, ['web']);
-    const ok = createReleaseTags(attached.root, [{ repo: 'web', tag: 'va' }]);
+    const ok = createReleaseTags(resolveProjectContext(attached.root), [{ repo: 'web', tag: 'va' }]);
     assert.notEqual(ok.repos.web.detached_head, true);
   });
 
   test('dry run writes nothing (row 16)', (t) => {
     const { root, shas } = makeProject(t, ['api', 'web']);
     const res = createReleaseTags(
-      root,
+      resolveProjectContext(root),
       [{ repo: 'api', tag: 'v1.0.0' }, { repo: 'web', tag: 'v2.0.0' }],
       { dryRun: true },
     );
@@ -237,7 +238,7 @@ describe('release tags: creation (rows 1, 2, 7, 9, 12, 16)', () => {
   test('uncommitted changes are not an error', (t) => {
     const { root } = makeProject(t, ['api']);
     fs.writeFileSync(path.join(root, 'api', 'a.txt'), 'dirty\n');
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'vdirty' }]);
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'vdirty' }]);
     assert.equal(res.ok, true);
     assert.equal(res.repos.api.status, 'created');
   });
@@ -249,7 +250,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     // loadConfig auto-syncs sub_repos with first-level git directories, so a repo only
     // counts as unconfigured when it is nested deeper than the project root's children.
     initRepo(path.join(root, 'nested', 'stray'));
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1.0.0' },
       { repo: 'nested/stray', tag: 'v1.0.0' },
     ]);
@@ -263,7 +264,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
 
   test('normalizes ./ prefix and trailing slash for configuration match (row 3)', (t) => {
     const { root } = makeProject(t, ['api']);
-    const res = preflightReleaseTags(root, [{ repo: './api/', tag: 'v1.0.0' }]);
+    const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: './api/', tag: 'v1.0.0' }]);
     assert.equal(res.ok, true);
     assert.equal(res.repos.api.status, 'would_create');
   });
@@ -272,7 +273,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     const { root } = makeProject(t, ['a']);
     for (const bad of ['../x', '/abs', 'a\\..\\b', './a/..', 'a/../..', '..\\x', 'C:\\x']) {
       const exec = countingGit();
-      const res = createReleaseTags(root, [{ repo: bad, tag: 'v1' }], { execGit: exec });
+      const res = createReleaseTags(resolveProjectContext(root), [{ repo: bad, tag: 'v1' }], { execGit: exec });
       assert.equal(res.ok, false, bad);
       assert.equal(res.errors.length, 1, bad);
       assert.equal(res.errors[0].reason, 'repo_path_invalid', bad);
@@ -284,7 +285,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     const { root } = makeProject(t, ['gone', 'plain', 'okrepo']);
     cleanup(path.join(root, 'gone'));
     cleanup(path.join(root, 'plain', '.git'));
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'gone', tag: 'v1' },
       { repo: 'plain', tag: 'v1' },
       { repo: 'okrepo', tag: 'v1' },
@@ -309,7 +310,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     };
     let res;
     try {
-      res = createReleaseTags(root, [
+      res = createReleaseTags(resolveProjectContext(root), [
         { repo: 'ghost', tag: 'v1' },
         { repo: 'okrepo', tag: 'v1' },
       ]);
@@ -325,7 +326,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     const { root } = makeProject(t, ['plain'], { init: false });
     initRepo(root);
     fs.mkdirSync(path.join(root, 'plain'), { recursive: true });
-    const res = preflightReleaseTags(root, [{ repo: 'plain', tag: 'v1' }]);
+    const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'plain', tag: 'v1' }]);
     assert.equal(res.ok, false);
     assert.equal(res.repos.plain.reason, 'not_a_git_repo');
   });
@@ -333,16 +334,16 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
   test('validates tag names (row 6)', (t) => {
     const { root } = makeProject(t, ['api']);
     for (const bad of ['', '-x', 'a b', 'a..b', 'a/', '--force']) {
-      const res = preflightReleaseTags(root, [{ repo: 'api', tag: bad }]);
+      const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: bad }]);
       assert.equal(res.ok, false, JSON.stringify(bad));
       assert.equal(res.repos.api.reason, 'tag_invalid', JSON.stringify(bad));
     }
     for (const good of ['v1.0', 'release/1.2']) {
-      const res = preflightReleaseTags(root, [{ repo: 'api', tag: good }]);
+      const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: good }]);
       assert.equal(res.ok, true, good);
       assert.equal(res.repos.api.status, 'would_create', good);
     }
-    const slashed = createReleaseTags(root, [{ repo: 'api', tag: 'release/1.2' }]);
+    const slashed = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'release/1.2' }]);
     assert.equal(slashed.ok, true);
     assert.equal(tagExists(path.join(root, 'api'), 'release/1.2'), true);
   });
@@ -353,7 +354,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     const blob = git(repo, 'hash-object', '-w', 'a.txt');
     git(repo, 'tag', 'blobtag', blob);
     for (const ref of ['no-such-ref', 'blobtag', '-evil']) {
-      const res = createReleaseTags(root, [{ repo: 'api', tag: 'v9', ref }]);
+      const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'v9', ref }]);
       assert.equal(res.ok, false, ref);
       assert.equal(res.repos.api.reason, 'ref_unresolved', ref);
       assert.equal(tagExists(repo, 'v9'), false, ref);
@@ -367,7 +368,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     git(apiRepo, 'tag', '-a', '-m', 'old', 'v1.0.0', shas.api);
     const before = git(apiRepo, 'rev-parse', 'v1.0.0');
 
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1.0.0' },
       { repo: 'web', tag: 'v1.0.0' },
     ]);
@@ -383,7 +384,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
 
   test('rejects duplicate entries (row 11)', (t) => {
     const { root } = makeProject(t, ['api']);
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1.0.0' },
       { repo: 'api', tag: 'v1.0.0' },
     ]);
@@ -394,7 +395,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
 
   test('one repo may receive two different tags, keyed repo:tag (row 11 negative space)', (t) => {
     const { root, shas } = makeProject(t, ['api', 'web']);
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1.0.0' },
       { repo: 'api', tag: 'stable' },
       { repo: 'web', tag: 'v2.0.0' },
@@ -415,7 +416,7 @@ describe('release tags: preflight rejections (rows 3-6, 8, 10, 11, 17)', () => {
     writeConfig(root, []);
     initRepo(path.join(root, 'api'));
     const exec = countingGit();
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'v1' }], { execGit: exec });
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'v1' }], { execGit: exec });
     assert.equal(res.ok, false);
     assert.equal(res.errors[0].reason, 'no_sub_repos');
     assert.equal(exec.calls.length, 0);
@@ -436,7 +437,7 @@ describe('release tags: partial failure and retry (rows 13, 14)', () => {
 
   test('partial failure reports created tags (row 13)', (t) => {
     const { root } = setup(t);
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v2' },
       { repo: 'web', tag: 'v2' },
     ]);
@@ -456,10 +457,10 @@ describe('release tags: partial failure and retry (rows 13, 14)', () => {
       { repo: 'api', tag: 'v2' },
       { repo: 'web', tag: 'v2' },
     ];
-    const first = createReleaseTags(root, map);
+    const first = createReleaseTags(resolveProjectContext(root), map);
     assert.equal(first.ok, false);
     cleanup(blocker);
-    const second = createReleaseTags(root, map);
+    const second = createReleaseTags(resolveProjectContext(root), map);
     assert.equal(second.ok, true);
     assert.equal(second.repos.api.status, 'already_tagged');
     assert.equal(second.repos.web.status, 'created');
@@ -468,7 +469,7 @@ describe('release tags: partial failure and retry (rows 13, 14)', () => {
 
   test('failure of an earlier repo does not stop later repos (row 13)', (t) => {
     const { root } = setup(t, ['web', 'api']);
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'web', tag: 'v2' },
       { repo: 'api', tag: 'v2' },
     ]);
@@ -508,7 +509,7 @@ describe('release tags: cwd independence, bounds, argv safety (rows 15, 18, 19)'
   test('every git call runs in the repo directory with a 15s bound (row 15)', (t) => {
     const { root } = makeProject(t, ['api']);
     const exec = countingGit(realExecGit);
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'vc' }], { execGit: exec });
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'vc' }], { execGit: exec });
     assert.equal(res.ok, true);
     assert.ok(exec.calls.length > 0);
     for (const call of exec.calls) {
@@ -520,7 +521,7 @@ describe('release tags: cwd independence, bounds, argv safety (rows 15, 18, 19)'
   test('bounds git subprocesses (row 18)', (t) => {
     const { root } = makeProject(t, ['api', 'web']);
     // Every git call times out: preflight reports git_timeout per repo, never throws.
-    const pre = createReleaseTags(root, [
+    const pre = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v1' },
       { repo: 'web', tag: 'v1' },
     ], { execGit: () => timeoutResult() });
@@ -533,7 +534,7 @@ describe('release tags: cwd independence, bounds, argv safety (rows 15, 18, 19)'
       if (args[0] === 'tag' && args.includes('-a') && opts.cwd.endsWith(`${path.sep}api`)) return timeoutResult();
       return realExecGit(args, opts);
     };
-    const res = createReleaseTags(root, [
+    const res = createReleaseTags(resolveProjectContext(root), [
       { repo: 'api', tag: 'v2' },
       { repo: 'web', tag: 'v2' },
     ], { execGit: tagTimesOutInApi });
@@ -548,7 +549,7 @@ describe('release tags: cwd independence, bounds, argv safety (rows 15, 18, 19)'
     const { root } = makeProject(t, ['api']);
     const marker = path.join(root, 'PWNED');
     const message = `-rf "quoted" $(touch ${marker}) \`touch ${marker}\` 'single'\nsecond line`;
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'vm', message }]);
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'vm', message }]);
     assert.equal(res.ok, true);
     assert.equal(fs.existsSync(marker), false);
     assert.equal(git(path.join(root, 'api'), 'tag', '-l', '--format=%(contents)', 'vm'), message);
@@ -572,14 +573,14 @@ describe('release tags: request size and shape (row 20)', () => {
     const { root, names } = bigProject(t);
     for (const n of [MAX_RELEASE_TAG_ENTRIES - 1, MAX_RELEASE_TAG_ENTRIES]) {
       const exec = countingGit();
-      const res = createReleaseTags(root, names.slice(0, n).map((repo) => ({ repo, skip: true })), { execGit: exec });
+      const res = createReleaseTags(resolveProjectContext(root), names.slice(0, n).map((repo) => ({ repo, skip: true })), { execGit: exec });
       assert.equal(res.ok, true, `n=${n}`);
       assert.equal(Object.keys(res.repos).length, n);
       assert.equal(exec.calls.length, 0, `n=${n}`);
     }
     const exec = countingGit();
     const over = createReleaseTags(
-      root,
+      resolveProjectContext(root),
       names.slice(0, MAX_RELEASE_TAG_ENTRIES + 1).map((repo) => ({ repo, skip: true })),
       { execGit: exec },
     );
@@ -604,7 +605,7 @@ describe('release tags: request size and shape (row 20)', () => {
     ];
     for (const req of bad) {
       const exec = countingGit();
-      const res = createReleaseTags(root, req, { execGit: exec });
+      const res = createReleaseTags(resolveProjectContext(root), req, { execGit: exec });
       assert.equal(res.ok, false, JSON.stringify(req));
       assert.equal(res.errors[0].reason, 'invalid_request', JSON.stringify(req));
       assert.equal(exec.calls.length, 0, JSON.stringify(req));
@@ -635,7 +636,7 @@ describe('release tags: invariant property (row 21)', () => {
               else entries.push({ repo, tag: 'vprop' });
             });
             if (duplicate && entries.length > 0) entries.push({ ...entries[0] });
-            const res = createReleaseTags(root, entries);
+            const res = createReleaseTags(resolveProjectContext(root), entries);
             if (res.phase === 'preflight' && res.ok === false) {
               for (const n of names) {
                 if (git(path.join(root, n), 'tag', '-l') !== '') return false;
@@ -729,7 +730,7 @@ describe('release tags: review-found edge cases', () => {
       [{ repo: 'api', skip: true }, { repo: 'api', tag: 'v1' }],
     ];
     for (const entries of orders) {
-      const res = createReleaseTags(root, entries);
+      const res = createReleaseTags(resolveProjectContext(root), entries);
       assert.equal(res.ok, false);
       assert.ok(res.errors.some((e) => e.reason === 'duplicate_entry'));
       // The repo result must show the error in either order, never `skipped`.
@@ -744,7 +745,7 @@ describe('release tags: review-found edge cases', () => {
     const dir = path.join(root, 'api');
     fs.mkdirSync(dir, { recursive: true });
     git(dir, 'init', '-q');
-    const res = preflightReleaseTags(root, [{ repo: 'api', tag: 'v1' }]);
+    const res = preflightReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'v1' }]);
     assert.equal(res.ok, false);
     assert.equal(res.errors[0].reason, 'ref_unresolved');
     assert.equal(git(dir, 'tag', '-l'), '');
@@ -753,7 +754,7 @@ describe('release tags: review-found edge cases', () => {
   test('an existing lightweight tag at the same commit is already_tagged', (t) => {
     const { root, shas } = makeProject(t, ['api']);
     git(path.join(root, 'api'), 'tag', 'v1');
-    const res = createReleaseTags(root, [{ repo: 'api', tag: 'v1' }]);
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'api', tag: 'v1' }]);
     assert.equal(res.ok, true);
     assert.equal(res.repos.api.status, 'already_tagged');
     assert.equal(res.repos.api.commit, shas.api);
@@ -772,7 +773,7 @@ describe('release tags: review-found edge cases', () => {
       return;
     }
     writeConfig(root, ['ext']);
-    const res = createReleaseTags(root, [{ repo: 'ext', tag: 'v1' }]);
+    const res = createReleaseTags(resolveProjectContext(root), [{ repo: 'ext', tag: 'v1' }]);
     assert.equal(res.ok, false);
     assert.equal(res.errors[0].reason, 'repo_path_invalid');
     assert.equal(git(outside, 'tag', '-l'), '');

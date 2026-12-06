@@ -53,7 +53,7 @@ import ledgerMod = require('./capability-ledger.cjs');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import surfaceMod = require('./surface.cjs');
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { resolveSurface } = surfaceMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -532,11 +532,13 @@ function _resolveManifest(commandsGsdDir: string, configDir: string): Map<string
  * @param _options         Reserved for future use
  */
 function resolveCapabilityRuntimeState(
-  cwd: string,
+  ctx: ProjectContext,
   runtimeConfigDir: string | undefined | null,
   configOverride?: Record<string, unknown>,
   runtimeOverride?: string,
 ): ResolveCapabilityRuntimeStateResult {
+  requireProjectContext(ctx, 'resolveCapabilityRuntimeState');
+  const cwd = ctx.projectRoot;
   const warnings: string[] = [];
 
   // Resolve runtimeConfigDir using the canonical runtime-homes resolver.
@@ -667,7 +669,7 @@ function resolveCapabilityRuntimeState(
     config = configOverride;
   } else {
     try {
-      config = loadConfig(contextForRoot(cwd));
+      config = loadConfig(ctx);
     } catch {
       config = {};
     }
@@ -691,15 +693,16 @@ function resolveCapabilityRuntimeState(
 }
 
 function cmdCapabilityState(
-  cwd: string,
+  ctx: ProjectContext,
   runtimeConfigDir: string | undefined | null,
   raw: boolean,
   options: Record<string, unknown> = {},
 ): void {
+  requireProjectContext(ctx, 'cmdCapabilityState');
   // #2003: thread an explicit --runtime override so the config-dir resolution
   // bypasses the persisted-runtime fallback (GSD_RUNTIME → config.runtime).
   const runtimeOverride = typeof options['runtime'] === 'string' ? options['runtime'] : undefined;
-  const result = resolveCapabilityRuntimeState(cwd, runtimeConfigDir, undefined, runtimeOverride);
+  const result = resolveCapabilityRuntimeState(ctx, runtimeConfigDir, undefined, runtimeOverride);
   for (const warning of result.warnings) {
     coreError(`capability state: ${warning}`);
   }
@@ -733,8 +736,9 @@ function cmdCapabilityState(
  * @param capId  Capability identifier (e.g. 'graphify', 'intel')
  * @param cwd    Project root directory for config resolution
  */
-function isCapabilityActive(capId: string, cwd: string): boolean {
-  const result = resolveCapabilityRuntimeState(cwd, undefined);
+function isCapabilityActive(capId: string, ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'isCapabilityActive');
+  const result = resolveCapabilityRuntimeState(ctx, undefined);
   const entry = result.capabilities.find((c) => c.id === capId);
   return entry !== undefined ? entry.active : false;
 }

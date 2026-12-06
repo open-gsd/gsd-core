@@ -12,6 +12,7 @@ const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { createFixture, seedWorkstream } = require('./fixtures/index.cjs');
 const { migrateToWorkstreams, getOtherActiveWorkstreams } = require('../gsd-core/bin/lib/workstream.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Helper ──────────────────────────────────────────────────────────────────
 
@@ -1075,7 +1076,7 @@ describe('path traversal rejection', () => {
     for (const name of maliciousNames) {
       test(`throws for ${name}`, () => {
         assert.throws(
-          () => setActiveWorkstream(tmpDir, name),
+          () => setActiveWorkstream(stubProjectContext(tmpDir), name),
           { message: /Invalid workstream name/ },
           `should throw for: ${name}`
         );

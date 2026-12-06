@@ -81,7 +81,7 @@ export function computeUiSafetyGate(ctx: ProjectContext, phase: string): UiSafet
   // language), so on its own it halted projects with no frontend that the plan gate had cleared. Only
   // probed when it could change the answer. `unreadable` (#5170) is a manifest or tree the probe could
   // not look at: absence of evidence is then not established, and the verdict says so (below).
-  const frontendEvidence = frontend && hasUiFiles ? readStaticFrontendEvidence(projectDir) : evidenceNone<true>();
+  const frontendEvidence = frontend && hasUiFiles ? readStaticFrontendEvidence(ctx) : evidenceNone<true>();
   const hasFrontendEvidence = frontendEvidence.kind === 'found';
 
   // (d) phase directory and *-UI-SPEC.md
