@@ -146,7 +146,7 @@ function checkW021(content: string): W021Warning[] {
 
 // ─── Router ───────────────────────────────────────────────────────────────────
 
-function routeRoadmapCommand({ roadmap, args, cwd, ctx, raw, error }: RouteRoadmapCommandOptions): void {
+function routeRoadmapCommand({ roadmap, args, ctx, raw, error }: RouteRoadmapCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: ROADMAP_SUBCOMMANDS,
@@ -202,7 +202,7 @@ function routeRoadmapCommand({ roadmap, args, cwd, ctx, raw, error }: RouteRoadm
         // the field there directly).
         let convention: string | undefined | null;
         try {
-          const cfg = loadConfig(cwd);
+          const cfg = loadConfig(ctx);
           convention = cfg['phase_id_convention'] as string | undefined | null;
         } catch {
           convention = undefined;
@@ -247,7 +247,7 @@ function routeRoadmapCommand({ roadmap, args, cwd, ctx, raw, error }: RouteRoadm
         try {
           // #3641: thread the resolved convention so the scope axis's
           // hasPhaseEntries comparison recognizes bracket phase entries.
-          const scoped = extractCurrentMilestoneScoped(contentAfterBom, cwd, undefined, convention);
+          const scoped = extractCurrentMilestoneScoped(contentAfterBom, ctx, undefined, convention);
           if (scoped.scope === SCOPE.TRUNCATED) {
             warnings.push({
               code: 'V005',

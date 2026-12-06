@@ -8,6 +8,7 @@ const ROUND_TRIP_TIMEOUT_MS = 120000;
 const { createCustomPhaseProject: fixture, runCustomPhaseCommand: run, addCustomPhase: add, seedCustomPhaseDirectory: existingCustomDirectory, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, toPosixPath } = require('./helpers.cjs');
 const locator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function options(code, naming = 'custom') { return {phaseNaming: naming, projectCode: code}; }
 
@@ -644,7 +645,7 @@ test('custom readers: health rules claim directories and detect missing custom p
     const configPath = path.join(cwd, '.planning/config.json');
     const beforeConfig = JSON.stringify({phase_naming: 'custom', project_code: 'CCM', branching_strategy: 'bogus-strategy'});
     fs.writeFileSync(configPath, beforeConfig);
-    const snapshot = require('../gsd-core/bin/lib/planning-snapshot.cjs').buildPlanningSnapshot(cwd);
+    const snapshot = require('../gsd-core/bin/lib/planning-snapshot.cjs').buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(fs.readFileSync(configPath, 'utf8'), beforeConfig);
     const diskRules = require('../gsd-core/bin/lib/health-diagnostic-rules/roadmap-disk-consistency.cjs').RULES;
     assert.deepEqual(diskRules.find(r => r.code === 'W007').check(snapshot), []);
@@ -652,7 +653,7 @@ test('custom readers: health rules claim directories and detect missing custom p
     const warnings = stateRules.find(r => r.code === 'W026').check(snapshot);
     assert.equal(warnings.length, 1);
     fs.writeFileSync(path.join(cwd, '.planning/ROADMAP.md'), '# Roadmap\n### Phase PRODUCT-BOUNDARY: Boundary\n');
-    const resolved = require('../gsd-core/bin/lib/planning-snapshot.cjs').buildPlanningSnapshot(cwd);
+    const resolved = require('../gsd-core/bin/lib/planning-snapshot.cjs').buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(stateRules.find(r => r.code === 'W026').check(resolved), []);
   } finally { cleanup(cwd); }
 });
@@ -757,7 +758,7 @@ for (const code of [null, 'CCM']) {
     const cwd = fixture(code);
     try {
       for (const id of ['AUTH', 'A-2', '2FA', '7b']) add(cwd, id, 'Sign In', code);
-      const snapshot = require('../gsd-core/bin/lib/planning-snapshot.cjs').buildPlanningSnapshot(cwd);
+      const snapshot = require('../gsd-core/bin/lib/planning-snapshot.cjs').buildPlanningSnapshot(resolveProjectContext(cwd));
       const rule = require('../gsd-core/bin/lib/health-diagnostic-rules/phase-structure.cjs').RULES.find(r => r.code === 'W005');
       assert.deepEqual(rule.check(snapshot), []);
       const result = run(cwd, ['validate', 'health']);
@@ -1168,7 +1169,7 @@ test('read-only naming: two-key projection agrees with loadConfig across resolut
             if (scenario.ws !== undefined) writeConfig(path.join(cwd, '.planning', scenario.project ? 'project' : '', 'workstreams/alpha'), scenario.ws);
           }
         }
-        const expected = loader.loadConfig(cwd, {persist: false, ...(scenario.override !== undefined ? {workstream: scenario.override} : {})});
+        const expected = loader.loadConfig(stubProjectContext(cwd), {persist: false, ...(scenario.override !== undefined ? {workstream: scenario.override} : {})});
         const context = locator.phaseDirectoryOptions(stubProjectContext(cwd), undefined, '', scenario.override);
         assert.deepEqual([context.phaseNaming, context.projectCode], [expected.phase_naming, expected.project_code], scenario.name);
       } finally { cleanup(cwd); }

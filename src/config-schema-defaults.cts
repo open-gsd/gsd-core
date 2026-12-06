@@ -5,6 +5,7 @@ import configLoader = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS } = configLoader;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5096 CJS interop import, as in the sibling config modules
 import configSchema = require('./config-schema.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { getCapabilityConfigSchema } = configSchema;
 
 /**
@@ -85,10 +86,11 @@ const SCHEMA_DEFAULTS: Record<string, unknown> = {
  * per-key resolution; CLI callers keep their existing lazy lookup.
  */
 function resolveSchemaDefault(
-  cwd: string,
+  ctx: ProjectContext,
   kp: string,
-  capabilitySchema: () => Record<string, unknown> = () => getCapabilityConfigSchema(cwd),
+  capabilitySchema: () => Record<string, unknown> = () => getCapabilityConfigSchema(ctx),
 ): { found: boolean; value: unknown } {
+  requireProjectContext(ctx, 'resolveSchemaDefault');
   if (Object.prototype.hasOwnProperty.call(SCHEMA_DEFAULTS, kp)) {
     return { found: true, value: SCHEMA_DEFAULTS[kp] };
   }

@@ -18,6 +18,7 @@
  *   - ./unusable-input.cjs   (warnUnusableInput, UNUSABLE_REASON — #3760)
  *   - ./config-schema.cjs    (VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS)
  *   - ./planning-workspace.cjs (planningDir, planningRoot)
+ *   - ./project-context.cjs  (requireProjectContext, ProjectContext — the loader takes the resolved context, #6934)
  *   - ./shell-command-projection.cjs (execGit, platformWriteSync)
  *   - ./config-file-read.cjs (CONFIG_MAX_BYTES, readConfigFileBounded — bounded regular-file read, #5759)
  *   - ./core-utils.cjs       (detectSubRepos)
@@ -60,7 +61,7 @@ const { mergeFederatedConfig } = federatedConfigModule;
 // Both config-loader.cjs and capability-registry.cjs land in gsd-core/bin/lib/ at build time.
 // This is the FROZEN first-party registry — used as the test-seam default and the
 // fallback. Overlay (installed third-party) config-key federation is cwd-dependent
-// and composed PER loadConfig CALL by _federatedConfigSchema(cwd) below (ADR-1244 D2),
+// and composed PER loadConfig CALL by _federatedConfigSchema(ctx) below (ADR-1244 D2),
 // never eagerly at module load.
 // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
 const _capabilityRegistryReal: { configSchema?: Record<string, unknown> } = require('./capability-registry.cjs');
@@ -402,7 +403,9 @@ interface ParsedConfig {
 
 const _gitIgnoredCache = new Map<string, boolean>();
 
-function isGitIgnored(cwd: string, targetPath: string, env?: Record<string, string>): boolean {
+function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean {
+  requireProjectContext(ctx, 'isGitIgnored');
+  const cwd = ctx.projectRoot;
   // #2206: strip trailing slashes — `git check-ignore` has a quirk where a
   // CRLF .gitignore with blank lines falsely reports a trailing-slash path
   // (e.g. `.planning/`) as ignored. Normalizing here protects every call site.
@@ -552,6 +555,7 @@ function _resetRuntimeWarningCacheForTests(): void {
 // re-reads a .gitignore that changed.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- invocation-scope.cjs is an export= CommonJS module
 import invocationScopeMod = require('./invocation-scope.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 invocationScopeMod.registerInvocationReset('config-loader.warnings', _resetRuntimeWarningCacheForTests);
 invocationScopeMod.registerInvocationReset('config-loader.gitIgnoredCache', () => { _gitIgnoredCache.clear(); });
 
@@ -626,9 +630,10 @@ function globalDefaultsPath(home: string = resolveGsdHome()): string {
  * one is silent.
  */
 function readConfigFilesQuiet(
-  cwd: string,
+  ctx: ProjectContext,
   ws?: string | null,
 ): { config: Record<string, unknown> | null; configError?: { path: string; message: string } } {
+  requireProjectContext(ctx, 'readConfigFilesQuiet');
   let configError: { path: string; message: string } | undefined;
   const readConfig = (file: string): Record<string, unknown> | null => {
     try {
@@ -646,10 +651,10 @@ function readConfigFilesQuiet(
     }
   };
   const activeWs = ws === undefined ? planningWorkspace.resolveEnvWorkstream() : ws?.trim() || null;
-  const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(cwd)) : null;
-  const scoped = readConfig(planningWorkspace.projectConfigPath(cwd, activeWs));
+  const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(ctx)) : null;
+  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs));
   const config = scoped ? (root ? _deepMergeConfig(root, scoped) as Record<string, unknown> : scoped)
-    : root ? readConfig(planningWorkspace.projectConfigPath(cwd, null)) : null;
+    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null)) : null;
   return configError ? { config, configError } : { config };
 }
 
@@ -670,10 +675,11 @@ function claudeSettingsPath(claudeDir: string, kind: 'shared' | 'local' = 'share
  * to each file, so the precedence is named once.
  */
 function claudeSettingsLayers(
-  projectDir: string,
+  ctx: ProjectContext,
   userDir: string | null,
 ): Array<{ scope: 'projectLocal' | 'project' | 'user'; file: string }> {
-  const dir = path.join(projectDir, '.claude');
+  requireProjectContext(ctx, 'claudeSettingsLayers');
+  const dir = path.join(ctx.projectRoot, '.claude');
   const layers: Array<{ scope: 'projectLocal' | 'project' | 'user'; file: string }> = [
     { scope: 'projectLocal', file: claudeSettingsPath(dir, 'local') },
     { scope: 'project', file: claudeSettingsPath(dir) },
@@ -769,16 +775,18 @@ function _applyFederatedValues(
  * mutating shared CONFIG_DEFAULTS/module constants.
  */
 // Resolve the federated capability config-schema for a project (ADR-1244 D2).
-// A test override (via _setFederatedRegistryForTests) wins; otherwise, when a
-// project cwd is available, compose the installed overlay for THAT project —
+// A test override (via _setFederatedRegistryForTests) wins; otherwise
+// compose the installed overlay for THAT project —
 // LAZILY (never at module load, so a bare require never scans the filesystem and
 // the result is never cached for the wrong cwd) — falling back to the frozen
-// first-party schema when there is no cwd or the loader is unavailable.
-function _federatedConfigSchema(cwd?: string): Record<string, unknown> | undefined {
+// first-party schema when the loader is unavailable.
+function _federatedConfigSchema(ctx: ProjectContext): Record<string, unknown> | undefined {
+  const cwd = ctx.projectRoot;
   if (_capabilityRegistry !== _capabilityRegistryReal) {
     return _capabilityRegistry.configSchema; // explicit test override
   }
-  if (typeof cwd === 'string' && cwd) {
+  // projectRoot is always a non-empty string for a resolved context; the check keeps an empty root on the first-party schema.
+  if (cwd) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
       const loaderMod: { loadRegistry: (o?: Record<string, unknown>) => { configSchema?: Record<string, unknown> } } = require('./capability-loader.cjs');
@@ -794,9 +802,9 @@ function _federatedConfigSchema(cwd?: string): Record<string, unknown> | undefin
 function _applyFederatedOverlay(
   baseConfig: Record<string, unknown>,
   userConfig: Record<string, unknown>,
-  cwd?: string,
+  ctx: ProjectContext,
 ): Record<string, unknown> {
-  const _fedRegistrySchema = _federatedConfigSchema(cwd);
+  const _fedRegistrySchema = _federatedConfigSchema(ctx);
   if (!_fedRegistrySchema || typeof _fedRegistrySchema !== 'object') return baseConfig;
   const _fedOverlay = mergeFederatedConfig({
     configSchema: _fedRegistrySchema,
@@ -988,7 +996,7 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
  * cannot dirty the working tree; the ~30 callers that omit it keep persisting, so
  * a legacy config is still migrated exactly once by ordinary use.
  */
-function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown> = {}): ConfigResolution {
+function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string, unknown> = {}): ConfigResolution {
   // Opt-OUT, not opt-in: omitting the option must preserve the historical
   // write-back for every existing caller.
   const persist = options['persist'] !== false;
@@ -1009,7 +1017,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
 
   let cachedSubRepos: string[] | undefined;
   const getDetectedSubRepos = (): string[] => {
-    if (cachedSubRepos === undefined) cachedSubRepos = detectSubRepos(cwd);
+    if (cachedSubRepos === undefined) cachedSubRepos = detectSubRepos(ctx);
     return cachedSubRepos.slice();
   };
   // Faults are captured, not thrown: the existing control flow (one broad catch
@@ -1036,7 +1044,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
 
   let rootParsed: ParsedConfig | null = null;
   if (ws) {
-    const rootConfigPath = path.join(planningRoot(cwd), 'config.json');
+    const rootConfigPath = path.join(planningRoot(ctx), 'config.json');
     try {
       const rootRead = _readConfigFile(rootConfigPath);
       if (rootRead.kind === 'fault') {
@@ -1082,7 +1090,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
     }
   }
 
-  const configPath = path.join(planningDir(cwd, ws), 'config.json');
+  const configPath = path.join(planningDir(ctx, ws), 'config.json');
   const defaults = CONFIG_DEFAULTS;
 
   try {
@@ -1160,7 +1168,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
 
     let _preWarningFedValidKeys: string[] = [];
     try {
-      const _fedRegistrySchemaEarly = _federatedConfigSchema(cwd);
+      const _fedRegistrySchemaEarly = _federatedConfigSchema(ctx);
       if (_fedRegistrySchemaEarly && typeof _fedRegistrySchemaEarly === 'object') {
         const _earlyOverlay = mergeFederatedConfig({
           configSchema: _fedRegistrySchemaEarly,
@@ -1230,7 +1238,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
         // global defaults supply, which would otherwise commit docs the user keeps out of git (#4071).
         const projectExplicit = _getConfigValue(projectParsed, 'commit_docs', { section: 'planning', field: 'commit_docs' });
         if (projectExplicit !== undefined) return projectExplicit;
-        if (isGitIgnored(cwd, '.planning/')) return false;
+        if (isGitIgnored(ctx, '.planning/')) return false;
         return getAliased('commit_docs') ?? defaults.commit_docs;
       })(),
       search_gitignored: getAliased('search_gitignored') ?? defaults.search_gitignored,
@@ -1305,7 +1313,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
     // ADR-857 phase 3b: federated config overlay
     try {
       if (_preWarningFedValidKeys.length > 0) {
-        const _fedRegistrySchema = _federatedConfigSchema(cwd);
+        const _fedRegistrySchema = _federatedConfigSchema(ctx);
         if (_fedRegistrySchema && typeof _fedRegistrySchema === 'object') {
           const _fedOverlay = mergeFederatedConfig({
             configSchema: _fedRegistrySchema,
@@ -1357,21 +1365,21 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
     // `workstream: null` still wins the `hasOwnProperty` check at the top of this
     // function, so spreading cannot let `workstreamContext` reintroduce a workstream.
     if (wsRequested && rootParsed) {
-      const fb = loadConfigResolvedInternal(cwd, { ...options, workstream: null });
+      const fb = loadConfigResolvedInternal(ctx, { ...options, workstream: null });
       return fallback({ config: fb.config, source: 'root', degraded: true });
     }
 
     // Branch B, C, D, E
-    if (fs.existsSync(planningDir(cwd, ws))) {
+    if (fs.existsSync(planningDir(ctx, ws))) {
       if (rootParsed) {
         // Branch B: workstream requested but ws config.json absent; root config present.
         // (Only reached when wsRequested is false — e.g. ws='' with .planning/workstreams//config.json)
-        const fb = loadConfigResolvedInternal(cwd, { ...options, workstream: null });
+        const fb = loadConfigResolvedInternal(ctx, { ...options, workstream: null });
         return fallback({ config: fb.config, source: 'root', degraded: true });
       }
       // Branch C: .planning/ exists but no config.json and no root config — federated/builtin defaults
       try {
-        return fallback({ config: _applyFederatedOverlay(defaults, {}, cwd), source: 'builtin-defaults', degraded: false });
+        return fallback({ config: _applyFederatedOverlay(defaults, {}, ctx), source: 'builtin-defaults', degraded: false });
       } catch {
         return fallback({ config: defaults, source: 'builtin-defaults', degraded: false });
       }
@@ -1435,7 +1443,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
       // Branch D: global-defaults
       let globalConfig: Record<string, unknown>;
       try {
-        globalConfig = _applyFederatedOverlay(_globalBaseCfg, globalDefaults, cwd);
+        globalConfig = _applyFederatedOverlay(_globalBaseCfg, globalDefaults, ctx);
       } catch {
         globalConfig = _globalBaseCfg;
       }
@@ -1444,7 +1452,7 @@ function loadConfigResolvedInternal(cwd: string, options: Record<string, unknown
     } catch {
       // Branch E: no global defaults
       try {
-        return fallback({ config: _applyFederatedOverlay(defaults, {}, cwd), source: 'builtin-defaults', degraded: false });
+        return fallback({ config: _applyFederatedOverlay(defaults, {}, ctx), source: 'builtin-defaults', degraded: false });
       } catch {
         return fallback({ config: defaults, source: 'builtin-defaults', degraded: false });
       }
@@ -1493,16 +1501,18 @@ function fillRuntimeIdentity(resolved: ConfigResolution): ConfigResolution {
   return resolved;
 }
 
-function loadConfigResolved(cwd: string, options: Record<string, unknown> = {}): ConfigResolution {
-  return fillRuntimeIdentity(loadConfigResolvedInternal(cwd, options));
+function loadConfigResolved(ctx: ProjectContext, options: Record<string, unknown> = {}): ConfigResolution {
+  requireProjectContext(ctx, 'loadConfigResolved');
+  return fillRuntimeIdentity(loadConfigResolvedInternal(ctx, options));
 }
 
 /**
  * loadConfig — backwards-compatible config loading, now a thin wrapper over loadConfigResolved.
  * Returns the config object only; for provenance metadata use loadConfigResolved.
  */
-function loadConfig(cwd: string, options: Record<string, unknown> = {}): Record<string, unknown> {
-  return loadConfigResolved(cwd, options).config;
+function loadConfig(ctx: ProjectContext, options: Record<string, unknown> = {}): Record<string, unknown> {
+  requireProjectContext(ctx, 'loadConfig');
+  return loadConfigResolved(ctx, options).config;
 }
 
 export = {
