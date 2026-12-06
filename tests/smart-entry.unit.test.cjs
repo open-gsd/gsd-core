@@ -1700,10 +1700,10 @@ describe('#6176 — Awaiting next milestone classifies as complete', () => {
     }
   });
 
-  test('control (passes on the base too): a missing status does not throw and is not complete', () => {
+  test('control (passes on the base too): a missing status does not throw and classifies unknown', () => {
     const base = detectSignals(stubProjectContext(allPhasesCompleteProject('Awaiting next milestone')));
     for (const status of [null, undefined, '']) {
-      assert.notEqual(classify({ ...base, status }), 'complete', String(status));
+      assert.equal(classify({ ...base, status }), 'unknown', String(status));
     }
   });
 
