@@ -17,6 +17,7 @@ const { createTempProject, cleanup } = require('./helpers.cjs');
 
 const { evaluateTddRedEvidence } = require('../gsd-core/bin/lib/gate-tdd-red-evidence.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // Complete Node TAP (plan and YAML diagnostic block): the #4692 TAP adapter rejects non-TAP lines.
 const RED_OK = {
@@ -60,7 +61,7 @@ describe('tdd-red-evidence record path containment', () => {
     withDirs((project, outside) => {
       const record = path.join(outside, 'red.json');
       fs.writeFileSync(record, JSON.stringify(RED_OK));
-      const { result, reads } = withReadLog(() => evaluateTddRedEvidence({ projectDir: project, args: [record] }));
+      const { result, reads } = withReadLog(() => evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [record] }));
       assert.equal(isGateUsageFailure(result), true);
       assert.deepStrictEqual(result, { failure: { code: 'usage', message: `path escapes its allowed directory: ${record}` } });
       assert.deepStrictEqual(reads.filter((file) => file.includes('red.json')), [], 'the escaping record was never opened');
@@ -70,7 +71,7 @@ describe('tdd-red-evidence record path containment', () => {
   test('a relative record path that climbs out of the project is a usage failure', () => {
     withDirs((project) => {
       const arg = path.join('..', '..', '..', 'etc', 'hosts');
-      const result = evaluateTddRedEvidence({ projectDir: project, args: [arg] });
+      const result = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [arg] });
       assert.deepStrictEqual(result, { failure: { code: 'usage', message: `path escapes its allowed directory: ${arg}` } });
     });
   });
@@ -78,7 +79,7 @@ describe('tdd-red-evidence record path containment', () => {
   test('an absent file outside the project is an escape, not "record not found"', () => {
     withDirs((project, outside) => {
       const record = path.join(outside, 'absent.json');
-      const result = evaluateTddRedEvidence({ projectDir: project, args: [record] });
+      const result = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [record] });
       assert.equal(isGateUsageFailure(result), true);
     });
   });
@@ -89,7 +90,7 @@ describe('tdd-red-evidence record path containment', () => {
       fs.writeFileSync(target, JSON.stringify(RED_OK));
       const link = path.join(project, 'link.json');
       fs.symlinkSync(target, link);
-      const { result, reads } = withReadLog(() => evaluateTddRedEvidence({ projectDir: project, args: [link] }));
+      const { result, reads } = withReadLog(() => evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [link] }));
       assert.deepStrictEqual(result, { failure: { code: 'usage', message: `path escapes its allowed directory: ${link}` } });
       assert.deepStrictEqual(reads.filter((file) => file.endsWith('red.json') || file.endsWith('link.json')), []);
     });
@@ -100,7 +101,7 @@ describe('tdd-red-evidence record path containment', () => {
       const record = path.join(project, 'records', 'red.json');
       fs.mkdirSync(path.dirname(record), { recursive: true });
       fs.writeFileSync(record, JSON.stringify(RED_OK));
-      const result = evaluateTddRedEvidence({ projectDir: project, args: [record] });
+      const result = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [record] });
       assert.equal(isGateUsageFailure(result), false);
       assert.equal(result.outcome, 'pass');
       assert.equal(result.payload.verdict, 'RED_EVIDENCE_OK');
@@ -113,9 +114,9 @@ describe('tdd-red-evidence record path containment', () => {
       const priorCwd = process.cwd();
       process.chdir(elsewhere);
       try {
-        const relative = evaluateTddRedEvidence({ projectDir: project, args: ['r.json'] });
+        const relative = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: ['r.json'] });
         assert.deepStrictEqual(relative, { failure: { code: 'usage', message: 'path escapes its allowed directory: r.json' } });
-        const absolute = evaluateTddRedEvidence({ projectDir: project, args: [path.join(project, 'r.json')] });
+        const absolute = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [path.join(project, 'r.json')] });
         assert.equal(absolute.outcome, 'pass');
         assert.equal(absolute.payload.verdict, 'RED_EVIDENCE_OK');
       } finally {
@@ -131,17 +132,17 @@ describe('tdd-red-evidence record path containment', () => {
       const record = path.join(worktree, '.gsd', 'tdd-evidence', '01-01', 'red.json');
       fs.mkdirSync(path.dirname(record), { recursive: true });
       fs.writeFileSync(record, JSON.stringify(RED_OK));
-      const inWorktree = evaluateTddRedEvidence({ projectDir: project, worktreeDir: worktree, args: [record] });
+      const inWorktree = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), worktreeDir: worktree, args: [record] });
       assert.equal(inWorktree.outcome, 'pass');
       assert.equal(inWorktree.payload.verdict, 'RED_EVIDENCE_OK');
       // without the worktree root the same record is outside the project (the pre-fix behavior)
       assert.deepStrictEqual(
-        evaluateTddRedEvidence({ projectDir: project, worktreeDir: null, args: [record] }),
+        evaluateTddRedEvidence({ ctx: resolveProjectContext(project), worktreeDir: null, args: [record] }),
         { failure: { code: 'usage', message: `path escapes its allowed directory: ${record}` } },
       );
       // a path outside BOTH roots is still an escape
       const elsewhere = path.join(path.dirname(worktree), 'not-a-root.json');
-      assert.equal(isGateUsageFailure(evaluateTddRedEvidence({ projectDir: project, worktreeDir: worktree, args: [elsewhere] })), true);
+      assert.equal(isGateUsageFailure(evaluateTddRedEvidence({ ctx: resolveProjectContext(project), worktreeDir: worktree, args: [elsewhere] })), true);
     });
   });
 
@@ -153,7 +154,7 @@ describe('tdd-red-evidence record path containment', () => {
         fs.writeFileSync(target, JSON.stringify(RED_OK));
         const link = path.join(worktree, 'link.json');
         fs.symlinkSync(target, link);
-        const result = evaluateTddRedEvidence({ projectDir: project, worktreeDir: worktree, args: [link] });
+        const result = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), worktreeDir: worktree, args: [link] });
         assert.deepStrictEqual(result, { failure: { code: 'usage', message: `path escapes its allowed directory: ${link}` } });
       } finally {
         cleanup(outside);
@@ -164,7 +165,7 @@ describe('tdd-red-evidence record path containment', () => {
   test('an absent record inside the project is still the INVALID_RED unreadable_record arm, echoing the resolved path', () => {
     withDirs((project) => {
       const record = path.join(project, 'nope.json');
-      const result = evaluateTddRedEvidence({ projectDir: project, args: [record] });
+      const result = evaluateTddRedEvidence({ ctx: resolveProjectContext(project), args: [record] });
       assert.equal(result.outcome, 'block');
       assert.equal(result.payload.reason, 'unreadable_record');
       assert.equal(result.payload.record, record);

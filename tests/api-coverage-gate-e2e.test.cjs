@@ -29,6 +29,7 @@ const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // gate. Those tests monkeypatch fs rather than drive a subprocess.
 const { readPhaseScope } = require('../gsd-core/bin/lib/check-command-router.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
@@ -336,7 +337,7 @@ describe('readPhaseScope — fail-closed on a real read failure (#2365 review)',
     writePlan(phaseDir, '01-PLAN.md', '# Plan\nRefactor the UI.');
     writePlan(phaseDir, '02-PLAN.md', '# Plan\nIntegrate the Stripe API.');
     const res = withFsThrow('readFileSync', /02-PLAN\.md$/, 'EACCES', () =>
-      readPhaseScope(tmpDir, phaseDir, '01'));
+      readPhaseScope(resolveProjectContext(tmpDir), phaseDir, '01'));
     assert.ok(res.readError, 'a real plan read failure must set readError, not read as empty scope');
     assert.match(res.readError, /could not read/i);
   });
@@ -346,7 +347,7 @@ describe('readPhaseScope — fail-closed on a real read failure (#2365 review)',
     const phaseDir = makePhaseDir(tmpDir, '01-pay');
     writePlan(phaseDir, '01-PLAN.md', '# Plan\nIntegrate the Stripe API.');
     const res = withFsThrow('readdirSync', new RegExp(escapeRegex(phaseDir) + '$'), 'EACCES', () =>
-      readPhaseScope(tmpDir, phaseDir, '01'));
+      readPhaseScope(resolveProjectContext(tmpDir), phaseDir, '01'));
     assert.ok(res.readError, 'an unreadable phase directory must set readError, not read as empty');
   });
 
@@ -359,14 +360,14 @@ describe('readPhaseScope — fail-closed on a real read failure (#2365 review)',
       'utf8'
     );
     const res = withFsThrow('readFileSync', /ROADMAP\.md$/, 'EACCES', () =>
-      readPhaseScope(tmpDir, phaseDir, '01'));
+      readPhaseScope(resolveProjectContext(tmpDir), phaseDir, '01'));
     assert.ok(res.readError, 'an unreadable roadmap fallback must set readError, not read as absent');
   });
 
   test('a MISSING phase dir / roadmap is legitimate absence (ENOENT) → readError null', () => {
     tmpDir = makeProject({ api_coverage_gate: true });
     const missing = path.join(tmpDir, '.planning', 'phases', '99-does-not-exist');
-    const res = readPhaseScope(tmpDir, missing, '99');
+    const res = readPhaseScope(resolveProjectContext(tmpDir), missing, '99');
     assert.strictEqual(res.readError, null, 'ENOENT is absence, not a read failure — must not block');
     assert.strictEqual(res.text, '');
   });
@@ -513,7 +514,7 @@ describe('api-coverage scope emptiness — properties (#3909)', () => {
           writePlan(phaseDir, '01-PLAN.md', body);
           // No ROADMAP.md is written, so the roadmap fallback contributes
           // nothing and the plan body is the entire scope.
-          const res = readPhaseScope(tmpDir, phaseDir, '01');
+          const res = readPhaseScope(resolveProjectContext(tmpDir), phaseDir, '01');
           assert.strictEqual(res.readError, null, 'a written plan file must always be readable');
           assert.strictEqual(
             res.text.trim() === '',

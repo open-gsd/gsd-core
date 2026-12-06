@@ -10,6 +10,7 @@
  */
 
 import { readWorkflowConfigValue } from './gate-config.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 export interface AutoModeState {
   active: boolean;
@@ -18,14 +19,15 @@ export interface AutoModeState {
   auto_advance: boolean;
 }
 
-function flag(projectDir: string, dotKey: string): boolean {
-  const resolved = readWorkflowConfigValue(projectDir, dotKey);
+function flag(ctx: ProjectContext, dotKey: string): boolean {
+  const resolved = readWorkflowConfigValue(ctx, dotKey);
   return Boolean(resolved.found ? resolved.value ?? false : false);
 }
 
-export function readAutoModeState(projectDir: string): AutoModeState {
-  const autoAdvance = flag(projectDir, 'workflow.auto_advance');
-  const autoChainActive = flag(projectDir, 'workflow._auto_chain_active');
+export function readAutoModeState(ctx: ProjectContext): AutoModeState {
+  requireProjectContext(ctx, 'readAutoModeState');
+  const autoAdvance = flag(ctx, 'workflow.auto_advance');
+  const autoChainActive = flag(ctx, 'workflow._auto_chain_active');
   let source: AutoModeState['source'] = 'none';
   if (autoChainActive && autoAdvance) source = 'both';
   else if (autoChainActive) source = 'auto_chain';
