@@ -130,9 +130,12 @@ gives each item room for its crash-recovery records (`planned`, `merged`,
   a schema-2 batch, including one it started that a newer GSD has since
   touched. Finish or abandon every batch in flight before you go back to an
   older GSD.
-- **Size.** GSD refuses to write a `BATCH.json` longer than the 1,048,576
-  characters it can read back. The command fails and leaves the previous file
-  as it was, so the batch stays resumable.
+
+Whatever the version, GSD refuses to write a `BATCH.json` longer than the
+1,048,576 characters it can read back. The upgrade adds four fields to every
+item, so a large schema-1 batch can reach that limit on its first write. The
+command fails and leaves the previous file as it was, so the batch stays
+resumable.
 
 ### Diagnosing a preserved worktree
 
