@@ -155,7 +155,7 @@ applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceSt
 1. Read surface state; if null, nothing to enable — print "No surface delta active."
 2. Remove the cluster from `surfaceState.disabledClusters`. `cluster` is the name the user typed:
 ```js
-const surfaceState = readSurface(runtimeConfigDir);
+const surfaceState = readSurface(runtimeConfigDir); // null: nothing to enable, stop
 surfaceState.disabledClusters = surfaceState.disabledClusters.filter((c) => c !== cluster);
 ```
 3. Apply the in-memory candidate:

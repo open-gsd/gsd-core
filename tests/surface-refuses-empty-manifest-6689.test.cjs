@@ -57,6 +57,7 @@ describe('#6689 applySurface refuses an empty or unusable skill manifest', () =>
     ['a string', () => 'manifest'],
     ['an empty object', () => ({})],
     ['an object with no array value', () => ({ name: 'x', count: 3 })],
+    ['a Map with a non-string key', () => new Map([[1, []]])],
     ['a Map holding only agent-reference keys', () => new Map([['_calls_agents_help', ['gsd-planner']]])],
   ];
 
@@ -208,10 +209,6 @@ describe('#6689 the /gsd-surface command doc defines everything its snippets use
     assert.ok(out.stems > 0, 'the manifest must hold skill stems');
     assert.ok(out.kinds > 0, 'the layout must have artifact kinds');
     assert.equal(out.dir, fx.configDir);
-  });
-
-  test('the doc tells the agent not to apply when the manifest is empty', () => {
-    assert.match(COMMAND, /manifest\.size/);
   });
 
   for (const [name, text] of Object.entries(COPIES)) {

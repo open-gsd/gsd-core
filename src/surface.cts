@@ -391,12 +391,6 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
   if (path.resolve(runtimeConfigDir) !== path.resolve(layout.configDir)) {
     throw new TypeError('applySurface runtimeConfigDir must match layout.configDir');
   }
-  // #5637: re-staged commands and skills keep the typed-text terminator nonce the install wrote,
-  // when it wrote one; this process is not an installer, so nothing armed it.
-  // A directory with no nonce (an install from before this change) is re-staged canonical, and a
-  // nonce armed earlier in this process for another directory is not carried over.
-  if (readInstalledNonce(layout.configDir) !== null) armArgsNonce(layout.configDir, true);
-  else disarmArgsNonce();
   // #3712: the dest selection below prefers `kind.home` over layout.configDir and
   // then hands it to the destructive _syncGsdDir, so surface apply is a third
   // escape route into the developer's real home alongside install/uninstall.
@@ -411,9 +405,15 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
     throw new Error(
       'applySurface refused: the skill manifest is empty or unusable (no skill entries), so no surface can be derived and nothing was changed. ' +
       'Pass a Map of skill stem to required stems built with loadSkillsManifest(findInstallSourceRoot(runtimeConfigDir)); ' +
-      'if the install source is missing or incomplete, run `npm i -g @opengsd/gsd-core` to reinstall GSD.',
+      'if the install source is missing or incomplete, install or upgrade gsd-core (`npm i -g @opengsd/gsd-core`) before materializing this surface.',
     );
   }
+  // #5637: re-staged commands and skills keep the typed-text terminator nonce the install wrote,
+  // when it wrote one; this process is not an installer, so nothing armed it.
+  // A directory with no nonce (an install from before this change) is re-staged canonical, and a
+  // nonce armed earlier in this process for another directory is not carried over.
+  if (readInstalledNonce(layout.configDir) !== null) armArgsNonce(layout.configDir, true);
+  else disarmArgsNonce();
   const hasCandidateState = opts !== undefined && Object.prototype.hasOwnProperty.call(opts, 'surfaceState');
   const candidateState = hasCandidateState ? (opts.surfaceState ?? null) : undefined;
   const resolved = resolveSurface(layout.configDir, skillManifest, clusterMap, registry, candidateState);
