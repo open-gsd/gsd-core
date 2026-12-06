@@ -2461,23 +2461,22 @@ function isPhaseComplete(
 
 /**
  * #6811: the phase directory a verb was given, spelled under
- * `ctx.projectRoot`. The root comes from the process working directory,
- * which the OS reports with links resolved (`/private/var/...` on macOS),
- * or from `--cwd` or `--project-dir` as typed; an absolute argument keeps
- * whatever spelling the caller used (`/var/...`, a symlinked checkout path).
- * Code that relates the
- * phase directory to the root with `path.relative` would then see it outside
- * the project. Only the root prefix is re-spelled: the nearest ancestor of
- * the argument whose realpath is the root's realpath is replaced by
- * `ctx.projectRoot`, and the rest of the path keeps its spelling, so a
- * symlinked phase directory or `.planning` store below the root is still
- * judged by the path the caller named. An argument with no such ancestor
+ * `ctx.projectRoot`. The root comes from the process working directory, which
+ * the OS reports with links resolved (`/private/var/...` on macOS), or from
+ * `--cwd` or `--project-dir` as typed; an absolute argument keeps the caller's
+ * spelling (`/var/...`, a symlinked checkout path), so `path.relative` to the
+ * root would see it outside the project. Only the root prefix is re-spelled:
+ * the nearest ancestor whose realpath is the root's realpath becomes
+ * `ctx.projectRoot`, and the rest keeps its spelling, so a symlinked phase
+ * directory or `.planning` store below the root is still judged by the path
+ * the caller named. An argument with no such ancestor, or a phase directory
+ * that does not exist (the `phase_dir_not_found` answer names it as given),
  * resolves as before.
  */
 function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
   const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
   const root = path.resolve(ctx.projectRoot);
-  if (isContainedIn(phaseDir, root)) return phaseDir;
+  if (isContainedIn(phaseDir, root) || isPhaseDirNotFound(defaultFsImpl, phaseDir)) return phaseDir;
   let realRoot: string;
   try {
     realRoot = fs.realpathSync(root);
