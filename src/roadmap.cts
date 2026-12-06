@@ -727,12 +727,27 @@ function collectAnalyzePhases(
 
 function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapAnalyze');
-  const roadmapPath = planningPaths(ctx).roadmap;
-
-  if (!fs.existsSync(roadmapPath)) {
+  const analysis = analyzeRoadmap(ctx);
+  if (analysis === null) {
     output({ error: 'ROADMAP.md not found', milestones: [], phases: [], current_phase: null }, raw, undefined);
     return;
   }
+  // #5118: a read-only aggregate over a refused report prints nothing and
+  // fails with the error's own reason.
+  if (analysis.statusError) failOnVerificationStatusError(analysis.statusError);
+  output(analysis.result, raw, undefined);
+}
+
+/**
+ * `roadmap analyze`'s whole read, without the output: null when there is no
+ * ROADMAP.md. `statusError` is the first refused verification report; the
+ * command fails on it, and a caller that reads one phase's fact may ignore it.
+ */
+function analyzeRoadmap(ctx: ProjectContext): { result: { phases: AnalyzePhase[] } & Record<string, unknown>; statusError: PhaseStatusError } | null {
+  requireProjectContext(ctx, 'analyzeRoadmap');
+  const roadmapPath = planningPaths(ctx).roadmap;
+
+  if (!fs.existsSync(roadmapPath)) return null;
 
   const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
   // #3184/#3165: use the scoped variant so a truncated window is a
@@ -1074,10 +1089,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
     scope,
   };
 
-  // #5118: a read-only aggregate over a refused report prints nothing and
-  // fails with the error's own reason.
-  if (statusError) failOnVerificationStatusError(statusError);
-  output(result, raw, undefined);
+  return { result, statusError };
 }
 
 // ─── cmdRoadmapMilestoneScope ────────────────────────────────────────────────
@@ -1346,25 +1358,16 @@ function editProgressTableSlice(content: string, edit: (scoped: string) => strin
 }
 
 /**
- * #6943: the roadmap's own checklist bullet for this phase is checked (`- [x] **Phase N: …**`), the
- * `roadmap_complete` fact execute-phase passes to `verification all-summarized` as `--phase-marked`. Read
- * with archived `<details>` blocks masked and the same bullet grammar the writer below ticks. An unreadable
- * roadmap or a phase with no bullet is not marked.
+ * #6943: the phase's `roadmap_complete` in `roadmap analyze`, read by `analyzeRoadmap` itself and
+ * picked the way execute-phase picks the `--phase-marked` it passes to `verification all-summarized`
+ * (the first phase whose number matches with leading zeros dropped). One read, so this writer and
+ * that gate cannot disagree. A phase the analysis does not list, or lists with no checklist bullet,
+ * is not marked.
  */
-function roadmapMarksPhaseComplete(
-  ctx: ProjectContext,
-  roadmapPath: string,
-  phaseNum: string,
-  directoryContext: ReturnType<typeof phaseDirectoryOptions>,
-): boolean {
-  let visible: string;
-  try {
-    visible = roadmapParserModule.maskArchivedDetails(fs.readFileSync(roadmapPath, 'utf-8'), ctx).visible;
-  } catch {
-    return false;
-  }
-  const phasePattern = phaseMarkdownRegexSource(phaseNum, directoryContext);
-  return phaseChecklistBulletFor(phasePattern, true).test(visible) && !phaseChecklistBulletFor(phasePattern, false).test(visible);
+function roadmapMarksPhaseComplete(ctx: ProjectContext, phaseNum: string): boolean {
+  const unpadded = (id: string): string => id.replace(/^0+(?=[0-9])/, '');
+  const phase = analyzeRoadmap(ctx)?.result.phases.find((p) => unpadded(String(p.number)) === unpadded(phaseNum));
+  return phase?.roadmap_complete === true;
 }
 
 function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | null | undefined, raw: boolean): void {
@@ -1455,10 +1458,12 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // #6943 / ADR-3180 Amendment 11: `skipped` completes a phase for the readers, but it says the verifier
   // is off, not that the gates before it ran. This writer runs as each plan lands, before those gates, so
   // it never ticks an unmarked skipped phase: `phase complete` marks it after the gates (#2022's rule).
-  // Once marked (the checkbox `roadmap analyze` reports as `roadmap_complete`), it stays complete.
+  // Once marked (the checkbox `roadmap analyze` reports as `roadmap_complete`), it stays complete. A
+  // roadmap with no checklist bullet is never marked: a later run reverts the row `phase complete`
+  // stamped, and as `roadmap_complete` is false there too, execute-phase reruns the gates and `phase complete`.
   const isComplete = completionResult.value.complete
     && unsummarizedPlans.length === 0
-    && (verificationResult.status !== VERIFICATION_STATUS.SKIPPED || roadmapMarksPhaseComplete(ctx, roadmapPath, phaseNum!, directoryContext));
+    && (verificationResult.status !== VERIFICATION_STATUS.SKIPPED || roadmapMarksPhaseComplete(ctx, phaseNum!));
   // #3057 B3: routing above is unchanged (an indeterminate staleness check
   // still routes as if nothing were stale) — this only makes the fact visible
   // to whatever reads this command's JSON output.
