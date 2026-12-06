@@ -1345,6 +1345,28 @@ function editProgressTableSlice(content: string, edit: (scoped: string) => strin
   return editRoadmapProgress(content, (scoped) => editFromPhaseTable(scoped, edit), { active });
 }
 
+/**
+ * #6943: the roadmap's own checklist bullet for this phase is checked (`- [x] **Phase N: …**`), the
+ * `roadmap_complete` fact execute-phase passes to `verification all-summarized` as `--phase-marked`. Read
+ * with archived `<details>` blocks masked and the same bullet grammar the writer below ticks. An unreadable
+ * roadmap or a phase with no bullet is not marked.
+ */
+function roadmapMarksPhaseComplete(
+  ctx: ProjectContext,
+  roadmapPath: string,
+  phaseNum: string,
+  directoryContext: ReturnType<typeof phaseDirectoryOptions>,
+): boolean {
+  let visible: string;
+  try {
+    visible = roadmapParserModule.maskArchivedDetails(fs.readFileSync(roadmapPath, 'utf-8'), ctx).visible;
+  } catch {
+    return false;
+  }
+  const phasePattern = phaseMarkdownRegexSource(phaseNum, directoryContext);
+  return phaseChecklistBulletFor(phasePattern, true).test(visible) && !phaseChecklistBulletFor(phasePattern, false).test(visible);
+}
+
 function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | null | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdRoadmapUpdatePlanProgress');
   const cwd = ctx.projectRoot;
@@ -1432,10 +1454,11 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const unsummarizedPlans = findUnsummarizedPlans(coverageScan.planFiles, coverageScan.summaryFiles);
   // #6943 / ADR-3180 Amendment 11: `skipped` completes a phase for the readers, but it says the verifier
   // is off, not that the gates before it ran. This writer runs as each plan lands, before those gates, so
-  // it never ticks a skipped phase: `phase complete` marks it after the gates (#2022's rule, unchanged).
+  // it never ticks an unmarked skipped phase: `phase complete` marks it after the gates (#2022's rule).
+  // Once marked (the checkbox `roadmap analyze` reports as `roadmap_complete`), it stays complete.
   const isComplete = completionResult.value.complete
-    && verificationResult.status !== VERIFICATION_STATUS.SKIPPED
-    && unsummarizedPlans.length === 0;
+    && unsummarizedPlans.length === 0
+    && (verificationResult.status !== VERIFICATION_STATUS.SKIPPED || roadmapMarksPhaseComplete(ctx, roadmapPath, phaseNum!, directoryContext));
   // #3057 B3: routing above is unchanged (an indeterminate staleness check
   // still routes as if nothing were stale) — this only makes the fact visible
   // to whatever reads this command's JSON output.

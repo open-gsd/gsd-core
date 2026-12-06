@@ -1853,18 +1853,21 @@ interface ReadVerificationStatusOptions {
 }
 
 /**
- * #6943: the project turned the post-execution verifier off. The resolved
- * `workflow.verifier` is an explicit `false`, and it does not come from the
- * legacy flat `verifier` key, which the loader still resolves but warns it
- * ignores: only `workflow.verifier` counts. A section the config marks as a
- * present non-object (`workflow: null`, #5096) resolves `verifier` to
- * undefined, which leaves the verifier on. init's `verifier_enabled` and the
- * owner's `skipped` share this one predicate.
+ * #6943: the project turned the post-execution verifier off. Only
+ * `workflow.verifier` counts: a project (or workstream) config that sets it
+ * decides, and an explicit `false` is off whatever a stray flat `verifier`
+ * key says. The legacy flat key, which the loader resolves but warns it
+ * ignores, never turns the verifier off. With neither set, the resolved value
+ * decides (the `~/.gsd/defaults.json` layer); a blocked `workflow: null`
+ * section (#5096) resolves to undefined and leaves the verifier on. init's
+ * `verifier_enabled` and the owner's `skipped` share this one predicate.
  */
 function workflowVerifierOff(ctx: ProjectContext): boolean {
   requireProjectContext(ctx, 'workflowVerifierOff');
-  if (configLoaderMod.loadConfig(ctx, { persist: false })['verifier'] !== false) return false;
-  return !planningWorkspaceMod.readScopedConfigValue(ctx, ['verifier']).present;
+  const nested = planningWorkspaceMod.readScopedConfigValue(ctx, ['workflow', 'verifier']);
+  if (nested.present) return nested.value === false;
+  if (planningWorkspaceMod.readScopedConfigValue(ctx, ['verifier']).present) return false;
+  return configLoaderMod.loadConfig(ctx, { persist: false })['verifier'] === false;
 }
 
 /**
