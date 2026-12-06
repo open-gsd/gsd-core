@@ -2837,6 +2837,7 @@ function writeCopilotHookConfig(targetDir: string): string {
 //   readInjectionScannerCommand - command string or null
 //   configReloadCommand       - command string or null
 //   pauseHookCommand          - autopause Stop hook command string or null (optional; absent registers nothing)
+//   resumeHookCommand         - autopause SessionStart(clear) resume hook command string or null (optional; absent registers nothing)
 //   hookOpts                  - { portableHooks, runtime } passed to buildHookCommand
 //   localCmd                  - (hookFile: string) => string|null
 //   localShellCmd             - (hookFile: string) => string|null
@@ -2861,6 +2862,8 @@ interface ApplySettingsJsonHooksOpts {
   configReloadCommand: string | null;
   /** #7027: the autopause Stop hook command. Optional so an installer that predates the key registers nothing. */
   pauseHookCommand?: string | null;
+  /** #7028: the autopause SessionStart(clear) resume hook command. Optional for the same reason. */
+  resumeHookCommand?: string | null;
   hookOpts: BuildHookCommandOpts;
   localCmd: (hookFile: string) => string | null;
   localShellCmd: (hookFile: string) => string | null;
@@ -2894,7 +2897,8 @@ type SettingsJsonCommandKey =
   | 'readGuardCommand'
   | 'readInjectionScannerCommand'
   | 'configReloadCommand'
-  | 'pauseHookCommand';
+  | 'pauseHookCommand'
+  | 'resumeHookCommand';
 
 interface SettingsJsonHookRow {
   /** Hook script basename under <targetDir>/hooks/; its extension-less stem is what `referencesHook` matches. */
@@ -2953,6 +2957,9 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
   // #5465: persists the gsd-core bin directory on PATH through $CLAUDE_ENV_FILE (SessionStart-only).
   { file: 'gsd-path-export.js', event: 'SessionStart', timeout: 5, command: { build: 'js' },
     configuredMessage: 'Configured PATH persistence hook', skipLabel: 'PATH persistence hook' },
+  // #7028: the autopause resume hook. SessionStart(clear) only; Claude-only (the installer omits the key elsewhere).
+  { file: 'gsd-resume-hook.js', event: 'SessionStart', matcher: 'clear', timeout: 30, command: { opts: 'resumeHookCommand' },
+    configuredMessage: 'Configured SessionStart(clear) autopause resume hook (inert unless autopause.enabled)', skipLabel: 'autopause resume hook' },
   { file: 'gsd-context-monitor.js', event: 'post', matcher: 'Bash|Edit|Write|MultiEdit|Agent|Task', timeout: 10,
     command: { opts: 'contextMonitorCommand' },
     configuredMessage: 'Configured context window monitor hook', skipLabel: 'context monitor hook',
@@ -3058,7 +3065,7 @@ function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | u
 }
 
 /** Command keys an installer may omit entirely: a row for one registers nothing and warns about nothing (#7027). */
-const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand']);
+const OPTIONAL_COMMAND_KEYS: ReadonlySet<SettingsJsonCommandKey> = new Set<SettingsJsonCommandKey>(['pauseHookCommand', 'resumeHookCommand']);
 
 function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHooksOpts): string | null {
   if ('opts' in row.command) return opts[row.command.opts] ?? null;
@@ -3177,6 +3184,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   const shellCommands: Record<string, string | null> = {};
 
   for (const row of tables.rows) {
+    if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     const key = eventKey(row.event);
     if (!settings.hooks[key]) {
       settings.hooks[key] = [];

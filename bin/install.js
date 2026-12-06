@@ -14570,6 +14570,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     : isGlobal
       ? buildHookCommand(targetDir, 'gsd-pause-hook.js', hookOpts)
       : localCmd('gsd-pause-hook.js');
+  // #7028: the autopause SessionStart(clear) resume hook, gated like the Stop hook above.
+  const resumeHookCommand = !_capabilitySupportsRuntime('autopause', runtime)
+    ? undefined
+    : isGlobal
+      ? buildHookCommand(targetDir, 'gsd-resume-hook.js', hookOpts)
+      : localCmd('gsd-resume-hook.js');
 
   // #3002 CR: when resolveNodeRunner() returns null, every dependent JS-hook
   // command is null too. Emit one warning here so the operator sees the cause
@@ -14605,6 +14611,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     readInjectionScannerCommand,
     configReloadCommand,
     pauseHookCommand,
+    resumeHookCommand,
     hookOpts,
     localCmd,
     localShellCmd,
