@@ -3690,13 +3690,18 @@ function skipWrapperArgs(pending, spec) {
 // beyond it belongs to that command and is not read.
 const FLOCK_COMMAND_RE = /^--com(?:m(?:a(?:n(?:d)?)?)?)?(?:=([\s\S]*))?$/;
 const FLOCK_CLUSTER_RE = /^-[sxenuoF]*c([\s\S]*)$/;
-const FLOCK_VALUE_OPTION_RE = /^(?:-[wE]|--(?:timeout|wait|conflict-exit-code))$/;
+// A value option, alone or ending a cluster (`-nw 5`): its value is the next word, not the FILE.
+const FLOCK_VALUE_OPTION_RE = /^(?:-[sxenuoF]*[wE]|--(?:timeout|wait|conflict-exit-code))$/;
 function flockShellScript(pending) {
   let sawFile = false;
+  let ended = false;
   for (let i = pending.length - 1; i >= 0; i--) {
     const word = pending[i];
     const text = word.text;
-    if (text.length > 1 && text.startsWith('-') && text !== '--') {
+    if (!ended && text === '--') { ended = true; continue; }
+    // After `--` flock still takes an exact `-c` / `--command` right behind FILE as its shell form.
+    if (ended && sawFile && (text === '-c' || text === '--command')) return pending[i - 1] || null;
+    if (!ended && text.length > 1 && text.startsWith('-')) {
       const long = FLOCK_COMMAND_RE.exec(text);
       const short = long ? null : FLOCK_CLUSTER_RE.exec(text);
       if (long || short) {
@@ -3707,7 +3712,7 @@ function flockShellScript(pending) {
       if (FLOCK_VALUE_OPTION_RE.test(text)) i--;
       continue;
     }
-    if (text === '--' || sawFile) return null;
+    if (sawFile) return null;
     sawFile = true;
   }
   return null;

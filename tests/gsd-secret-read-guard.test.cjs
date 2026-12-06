@@ -7532,6 +7532,10 @@ describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so
     ['-c before the file', `flock -c "cat ${name}" /tmp/x`],
     ['absolute path to flock', `/usr/bin/flock /tmp/x -c "cat ${name}"`],
     ['nested flock string', `flock /tmp/x -c "flock /tmp/y -c 'cat ${name}'"`],
+    ['cluster ending in a value option -E', `flock -nE 3 /tmp/x -c "cat ${name}"`],
+    ['cluster ending in a value option -w', `flock -nw 5 /tmp/x -c "cat ${name}"`],
+    ['-- before the file', `flock -- /tmp/x -c "cat ${name}"`],
+    ['option then -- before the file with --command', `flock -n -- /tmp/x --command "cat ${name}"`],
   ];
 
   for (const [label, cmd] of forms('.env')) {
@@ -7556,8 +7560,8 @@ describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so
     ['a benign -c string', 'flock /tmp/x -c "echo hi"'],
     ['a benign --command string', 'flock /tmp/x --command "ls -a"'],
     ['-c with no script (limit-1)', 'flock /tmp/x -c'],
-    ['a -c that belongs to the command', 'flock /tmp/x echo -c hi'],
-    ['a secret name only as a flock option value', 'flock /tmp/x -c "echo .env.example"'],
+    ['a -c that belongs to the command, whose own operand names a secret', 'flock /tmp/x echo -c .env'],
+    ['a benign string naming an example file', 'flock /tmp/x -c "echo .env.example"'],
   ];
   for (const [label, cmd] of allows) {
     test(`allows ${label}`, () => {
