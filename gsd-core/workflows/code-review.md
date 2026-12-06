@@ -248,7 +248,7 @@ if [ -z "$FILES_OVERRIDE" ]; then
     if (files.length) console.log(files.join('\n'));
 NODE
   }
-
+  
   if [ -n "$SUMMARIES" ]; then
     # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
     # `$VAR` word-splits under bash but not zsh, collapsing every element onto
@@ -265,7 +265,7 @@ NODE
       # Extract key_files.created and key_files.modified using node for reliable YAML parsing
       # This avoids fragile awk parsing that breaks on indentation differences
       EXTRACTED=$(extract_summary_files "$summary")
-
+      
       # Add extracted files to REVIEW_FILES array
       if [ -n "$EXTRACTED" ]; then
         while IFS= read -r file; do
@@ -275,7 +275,7 @@ NODE
         done <<< "$EXTRACTED"
       fi
     done
-
+    
     if [ ${#REVIEW_FILES[@]} -eq 0 ]; then
       echo "Warning: SUMMARY artifacts found but contained no file paths. Falling back to the phase evaluation scope."
     fi
@@ -705,10 +705,8 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # generic rejection stand unexplained.
   echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
-  # #4209 R5: a run-scoped temp dir (review.md's `${TMPDIR:-/tmp}/gsd-review-*` convention),
-  # not $PHASE_DIR: lane artifacts are read-once evidence for THIS run, never committed, and a
-  # second dispatch must not overwrite them. commit_review removes it; a reviewer failure removes it
-  # only via persisted state (none: it stays).
+  # #4209 R5: a run-scoped temp dir, not $PHASE_DIR: lane artifacts are read-once evidence for
+  # THIS run and never committed. The commit_review fence owns its removal.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
@@ -936,14 +934,10 @@ else
   echo "No REVIEW.md to commit. Please retry with /gsd:code-review ${PHASE_ARG}"
 fi
 
-# #4209 R5, #5019: the lane dir is removed here, now that the agent has read every evidence
-# path it cited. A `--fix --auto` run persisted its evidence state at dispatch. A valid
-# REVIEW.md keeps the state and the lane dir for code-review-fix.md's re-reviews, which remove
-# both when the loop ends. Otherwise both go now. A persist that failed to read the block left a
-# `once` state naming the dir, so this clear removes that dir too. A persist whose state write
-# failed left no state for the loop to read, so the dir goes by its own removal, valid REVIEW.md
-# or not. Any other run persisted nothing and keeps the single removal it always had (no-op when
-# no lane was dispatched); it never touches another run's persisted state.
+# #4209 R5, #5019: remove the lane dir here, after the agent read its evidence. A `--fix --auto`
+# run persisted evidence state at dispatch: a valid REVIEW.md keeps state and dir for
+# code-review-fix.md's re-reviews (they remove both); otherwise both go now. A failed state write
+# left no state, so the dir goes by its own removal. Any other run persisted nothing.
 if [ "${FIX_AUTO:-}" = "true" ]; then
   KEEP_AUTO=""; [ "$HAS_STATUS" = "valid" ] && KEEP_AUTO="--keep-auto"
   gsd_run lane-evidence-clear "$REVIEW_PATH" $KEEP_AUTO || true
