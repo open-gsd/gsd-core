@@ -4262,6 +4262,43 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
   test('#6233: a path repeated across spans is probed once', () => {
     const r = probe('Built `src/a.py src/b.py` then `src/a.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
     assert.strictEqual(r.checks.files_created.checked, 2);
+    assert.strictEqual(r.checks.files_created.found, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: a single path containing a space is still probed whole (present and missing)', () => {
+    const present = probe('Wrote `docs/My Notes.md`.\n', { 'docs/My Notes.md': 'x\n' });
+    assert.strictEqual(present.checks.files_created.checked, 1);
+    assert.deepStrictEqual(present.checks.files_created.missing, []);
+    const gone = probe('Wrote `docs/My Notes.md`.\n');
+    assert.deepStrictEqual(gone.checks.files_created.missing, ['docs/My Notes.md']);
+  });
+
+  test('#6233: the check budget caps a multi-path span at limit-1, limit and limit+1', () => {
+    const body = 'Built `src/a.py src/b.py src/c.py`.\n';
+    const files = { 'src/a.py': 'x\n', 'src/b.py': 'x\n', 'src/c.py': 'x\n' };
+    const at = (n) => verifySummaryCore(
+      resolveProjectContext(repo(body, files)), 'SUMMARY.md', n, { checkCommits: false },
+    ).checks.files_created.checked;
+    assert.deepStrictEqual([at(2), at(3), at(4)], [2, 3, 3]);
+  });
+
+  test('#6233 property: N distinct existing paths joined by any whitespace are all probed and none is missing', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.stringMatching(/^[a-z]{1,6}$/), { minLength: 1, maxLength: 6 }),
+        fc.array(fc.constantFrom(' ', '  ', '\t', ' \t '), { minLength: 6, maxLength: 6 }),
+        (names, seps) => {
+          const paths = names.map((n) => `src/${n}.py`);
+          const span = paths.map((p, i) => (i === 0 ? p : seps[i] + p)).join('');
+          const r = probe(`Built \`${span}\`.\n`, Object.fromEntries(paths.map((p) => [p, 'x\n'])));
+          return r.checks.files_created.checked === paths.length
+            && r.checks.files_created.missing.length === 0;
+        },
+      ),
+      { numRuns: 15 },
+    );
   });
 });
 

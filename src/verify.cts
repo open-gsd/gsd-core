@@ -237,11 +237,17 @@ function verifySummaryCore(
       // (which can never exist). A token must end in a file extension (the capture's own
       // contract), so a shell-ish span (`cd src/foo && node x.cjs`) adds no directory or
       // operator candidates. Trailing `,`/`;` from a list written inside one span is dropped.
-      for (const token of m[1].split(/\s+/)) {
-        const filePath = token.replace(/[,;]+$/, '');
-        if (!/\.[a-zA-Z]+$/.test(filePath) || !isProbableProjectFile(filePath)) continue;
-        mentionedFiles.add(filePath);
+      // When no token qualifies, the span is probed whole, as before: a single path whose
+      // directory or file name contains a space (`docs/My Notes.md`) must keep being checked.
+      const tokens = m[1]
+        .split(/\s+/)
+        .map((token) => token.replace(/[,;]+$/, ''))
+        .filter((token) => /\.[a-zA-Z]+$/.test(token) && isProbableProjectFile(token));
+      if (tokens.length === 0) {
+        if (isProbableProjectFile(m[1])) mentionedFiles.add(m[1]);
+        continue;
       }
+      for (const token of tokens) mentionedFiles.add(token);
     }
   }
 
