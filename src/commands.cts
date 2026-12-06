@@ -2433,7 +2433,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // the same way — an unwritable index must not be swallowed here either.
       // `--ignore-unmatch` already makes "no such path" a success, so a non-zero
       // exit is a real I/O failure, not a missing file.
-      const rmResult = execGit(['rm', '--cached', '--ignore-unmatch', file], { cwd });
+      const rmResult = execGit(['rm', '--cached', '--ignore-unmatch', '--', file], { cwd });
       if (rmResult.exitCode !== 0) {
         stagingFailures.push({
           file,
@@ -2442,7 +2442,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         });
       }
     } else {
-      const addResult = execGit(['add', file], { cwd });
+      const addResult = execGit(['add', '--', file], { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
       // out-of-repo edge) must not enter the commit pathspec (#2523). Mirrors
       // cmdCommitToSubrepo's exitCode-gated push.
@@ -3064,7 +3064,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     const subStagingFailures: Array<{ file: string; error: string; timed_out: boolean }> = [];
     for (const file of repoFiles) {
       const relativePath = file.slice(repo.length + 1);
-      const addResult = execGit(['add', relativePath], { cwd: repoCwd });
+      const addResult = execGit(['add', '--', relativePath], { cwd: repoCwd }); // #6256
       if (addResult.exitCode === 0) {
         stagedRelPaths.push(relativePath);
       } else {
