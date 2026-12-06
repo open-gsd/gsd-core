@@ -7492,12 +7492,21 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     ['commit message heredoc', 'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"'],
     ['prefix line holding no read inside a substitution', 'echo "$(cat <<E\nE is for everything\nE\n)"'],
     ['two heredocs with benign prefix lines', 'echo "$(cat <<A <<B\nA x\nbody\nB\n)"'],
+    // The whole-line rule holds wherever no substitution surrounds the heredoc.
+    ['bash -c script with a prefix line', `bash -c 'cat <<E\nE cat .env\nE'`],
+    // `<<-` strips tabs only; spaces keep the line from starting with the tag.
+    ['dash heredoc with a space-led line', 'echo "$(cat <<-E\n  E cat .env\nE\n)"'],
+    ['CRLF line after the tag', 'echo "$(cat <<E\r\nE cat .env)"'],
   ];
   for (const [label, cmd] of allows) {
     test(`allows ${label}`, () => {
       assertAllowed(runHook(bash(cmd)), label);
     });
   }
+
+  test('blocks a commit-message body line that starts with the tag and names a secret (bash 5.3 would end the body there)', () => {
+    assertBlocked(runHook(bash(`git commit -m "$(cat <<'EOF'\nEOFX see .env docs\nEOF\n)"`)), 'tag-prefixed commit line', { tool: 'Bash' });
+  });
 
   test('keeps blocking the delimiter-then-paren shape', () => {
     assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
