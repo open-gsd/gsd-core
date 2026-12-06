@@ -1439,7 +1439,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
 
   test('#5966 row 4: the refresh re-reads the index from the orchestrator worktree, inside the scope', () => {
     const text = refresh();
-    assert.match(text, /ORCHESTRATOR_WT=\$\(git rev-parse --show-toplevel 2>\/dev\/null\) \|\| \{/,
+    assert.match(text, /\[ "\$\(git rev-parse --is-inside-work-tree 2>\/dev\/null\)" = true \] && ORCHESTRATOR_WT=\$\(gsd_run query project-context --raw 2>\/dev\/null\) && \[ -n "\$ORCHESTRATOR_WT" \] \|\| \{/,
       'fenced blocks are separate shells: the re-read block must re-derive the root itself');
     assert.match(text, /case "\$\(git rev-parse --abbrev-ref HEAD 2>\/dev\/null\)" in agent-\*\|worktree-agent-\*\|worktree-wf_\*\) .*exit 1 ;; esac/,
       'the re-read must refuse inside an agent worktree, as the execute_waves guard does');
@@ -1682,14 +1682,14 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
   });
 
   test('a read that fails stops the block', (t) => {
-    const r = runRefresh(refreshFixture(t), { gsdRun: 'gsd_run() { return 3; }' });
+    const r = runRefresh(refreshFixture(t), { gsdRun: `gsd_run() { case "$2" in project-context) node '${REFRESH_TOOLS}' "$@" ;; *) return 3 ;; esac; }` });
     assert.equal(r.exitCode, 1);
     assert.equal(r.stdout, '');
     assert.match(r.stderr, /FATAL: the phase-plan-index re-read failed/);
   });
 
   test('an answer that is not a plan index stops the block', (t) => {
-    const r = runRefresh(refreshFixture(t), { gsdRun: "gsd_run() { printf 'not json\\n'; }" });
+    const r = runRefresh(refreshFixture(t), { gsdRun: `gsd_run() { case "$2" in project-context) node '${REFRESH_TOOLS}' "$@" ;; *) printf 'not json\\n' ;; esac; }` });
     assert.equal(r.exitCode, 1);
     assert.equal(r.stdout, '');
     assert.match(r.stderr, /FATAL: the phase-plan-index re-read is not a plan index/);
@@ -1742,7 +1742,7 @@ describe('#5966: the wave-boundary re-read fence, run under bash', () => {
     const branch = refreshGit(['checkout', '-q', '-b', 'worktree-agent-x'], { cwd: proj });
     assert.equal(branch.exitCode, 0, branch.stderr);
     const marker = path.join(proj, 'read.flag');
-    const r = runRefresh(proj, { gsdRun: `gsd_run() { : > '${marker}'; node '${REFRESH_TOOLS}' "$@"; }` });
+    const r = runRefresh(proj, { gsdRun: `gsd_run() { [ "$2" = phase-plan-index ] && : > '${marker}'; node '${REFRESH_TOOLS}' "$@"; }` });
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /inside an agent worktree/);
     assert.equal(fs.existsSync(marker), false, 'the index is never read from an agent worktree');
