@@ -42,6 +42,7 @@ import ioMod = require('./io.cjs');
 const { formatDiagnosticToken } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import capabilityLoaderMod = require('./capability-loader.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Result taxonomy ──────────────────────────────────────────────────────────
 
@@ -471,7 +472,9 @@ function resolveTaskContent(input: ResolveTaskContentInput): TaskContentResoluti
  * (first-party only, would miss a third-party capability's
  * `taskContentResolver` declaration entirely).
  */
-function loadResolverCapabilities(cwd: string): CapabilityLike[] {
+function loadResolverCapabilities(ctx: ProjectContext): CapabilityLike[] {
+  requireProjectContext(ctx, 'loadResolverCapabilities');
+  const cwd = ctx.projectRoot;
   const registry = capabilityLoaderMod.loadRegistry({ includeInstalled: true, cwd }) as {
     capabilities?: Record<string, CapabilityLike>;
   };

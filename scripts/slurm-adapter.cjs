@@ -51,7 +51,7 @@ function resolveExternalJobSettings({ cwd, env, config, registry } = {}) {
     if (cfg === undefined) {
         try {
             cfg = require('../gsd-core/bin/lib/config-loader.cjs').loadConfig(
-                require('../gsd-core/bin/lib/project-context.cjs').contextForRoot(cwd),
+                (() => { const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs'); return resolveProjectContext(cwd, { explicit: cwd }); })(),
             );
         } catch {
             cfg = {}; // resolveConfigKey still falls back to the registry default

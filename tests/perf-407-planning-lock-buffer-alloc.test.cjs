@@ -35,6 +35,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { cleanup } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -180,7 +181,7 @@ describe('perf #407: withPlanningLock hoists sleep buffer — exactly one SAB pe
       let fnRan = false;
       let callErr = null;
       try {
-        withPlanningLock(tmpDir, () => { fnRan = true; }, fakeClock);
+        withPlanningLock(stubProjectContext(tmpDir), () => { fnRan = true; }, fakeClock);
       } catch (e) {
         callErr = e;
       }

@@ -37,6 +37,7 @@ const {
 
 // The real capability registry
 const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Synthetic registry fixture ───────────────────────────────────────────────
 
@@ -1829,7 +1830,7 @@ describe('isCapabilityActive — convenience predicate (Phase 2)', () => {
     // still returns a capabilities array from the real registry.
     // Any truly-unknown capId must return false regardless.
     const nonExistentCwd = path.join(os.tmpdir(), 'cap-active-nonexistent-' + Date.now());
-    const result = isCapabilityActive('__definitely_not_a_capability__', nonExistentCwd);
+    const result = isCapabilityActive('__definitely_not_a_capability__', resolveProjectContext(nonExistentCwd));
     assert.strictEqual(result, false, 'unknown capId must return false');
   });
 
@@ -1850,12 +1851,12 @@ describe('isCapabilityActive — convenience predicate (Phase 2)', () => {
     const capId = 'ui';
 
     // resolveCapabilityRuntimeState resolves state from the real environment.
-    const runtimeResult = resolveCapabilityRuntimeState(nonExistentCwd, undefined);
+    const runtimeResult = resolveCapabilityRuntimeState(resolveProjectContext(nonExistentCwd), undefined);
     const entry = runtimeResult.capabilities.find((c) => c.id === capId);
     assert.ok(entry, `'${capId}' must be present in the real registry`);
 
     // isCapabilityActive must return exactly the same boolean as the resolved entry.
-    const actual = isCapabilityActive(capId, nonExistentCwd);
+    const actual = isCapabilityActive(capId, resolveProjectContext(nonExistentCwd));
     assert.strictEqual(
       actual,
       entry.active,
@@ -1863,7 +1864,7 @@ describe('isCapabilityActive — convenience predicate (Phase 2)', () => {
     );
 
     // Also verify the already-covered false case for unknown capId:
-    assert.strictEqual(isCapabilityActive('__no_such_cap__', nonExistentCwd), false);
+    assert.strictEqual(isCapabilityActive('__no_such_cap__', resolveProjectContext(nonExistentCwd)), false);
   });
 });
 
@@ -1947,7 +1948,7 @@ describe('resolveCapabilityRuntimeState configOverride — honors caller snapsho
         'utf8',
       );
       // No override → reads on-disk config → graphify active=false
-      const result = resolveCapabilityRuntimeState(tmpCwd, undefined);
+      const result = resolveCapabilityRuntimeState(resolveProjectContext(tmpCwd), undefined);
       const graphifyEntry = result.capabilities.find((c) => c.id === 'graphify');
       assert.ok(graphifyEntry, 'graphify capability must be present in the real registry');
       assert.strictEqual(
@@ -1968,7 +1969,7 @@ describe('resolveCapabilityRuntimeState configOverride — honors caller snapsho
     // The tmpDir from before() has graphify.enabled=false on disk. We pass
     // configOverride with graphify.enabled=true. The returned active must be true.
     const override = { graphify: { enabled: true } };
-    const result = resolveCapabilityRuntimeState(tmpDir, undefined, override);
+    const result = resolveCapabilityRuntimeState(resolveProjectContext(tmpDir), undefined, override);
     const graphifyEntry = result.capabilities.find((c) => c.id === 'graphify');
     assert.ok(graphifyEntry, 'graphify capability must be present in the real registry');
     assert.strictEqual(
@@ -1986,7 +1987,7 @@ describe('resolveCapabilityRuntimeState configOverride — honors caller snapsho
     // This is a clean test that avoids any interaction with the on-disk fixture in tmpDir.
     const nonExistentCwd = path.join(os.tmpdir(), 'cap-override-nonexistent-' + Date.now());
     const override = { graphify: { enabled: true } };
-    const result = resolveCapabilityRuntimeState(nonExistentCwd, undefined, override);
+    const result = resolveCapabilityRuntimeState(resolveProjectContext(nonExistentCwd), undefined, override);
     const graphifyEntry = result.capabilities.find((c) => c.id === 'graphify');
     assert.ok(graphifyEntry, 'graphify capability must be present in the real registry');
     assert.strictEqual(
@@ -2077,7 +2078,7 @@ describe('isCapabilityActive cross-runtime detection (GSD_RUNTIME → config.run
 
       // With GSD_RUNTIME=codex, the resolver must look at CODEX_HOME (graphify surfaced)
       // and return true. Pre-fix it would look at CLAUDE_CONFIG_DIR (not surfaced) → false.
-      const active = isCapabilityActive('graphify', tmpProjectDir);
+      const active = isCapabilityActive('graphify', resolveProjectContext(tmpProjectDir));
       assert.strictEqual(
         active,
         true,
@@ -2096,7 +2097,7 @@ describe('isCapabilityActive cross-runtime detection (GSD_RUNTIME → config.run
         JSON.stringify({ baseProfile: 'full', disabledClusters: [], explicitAdds: [], explicitRemoves: [] }, null, 2) + '\n',
         'utf8',
       );
-      const activeSwapped = isCapabilityActive('graphify', tmpProjectDir);
+      const activeSwapped = isCapabilityActive('graphify', resolveProjectContext(tmpProjectDir));
       assert.strictEqual(
         activeSwapped,
         false,
@@ -2160,7 +2161,7 @@ describe('ADR-1244 D2: overlay-aware registry wiring in capability-state', () =>
 
       // Use a non-existent cwd so no project-scope overlay is scanned — pure global
       const nonExistentCwd = path.join(os.tmpdir(), 'cap-state-overlay-cwd-' + Date.now());
-      const result = resolveCapabilityRuntimeState(nonExistentCwd, undefined);
+      const result = resolveCapabilityRuntimeState(resolveProjectContext(nonExistentCwd), undefined);
 
       const overlayEntry = result.capabilities.find((c) => c.id === 'my-overlay-cap');
       assert.ok(
@@ -2202,7 +2203,7 @@ describe('#1459 IC-04: capability-state threads gsdHome to the overlay loader', 
     });
     try {
       process.env.GSD_HOME = home;
-      resolveCapabilityRuntimeState(cwd, null);
+      resolveCapabilityRuntimeState(resolveProjectContext(cwd), null);
       const overlayCalls = calls.filter((o) => o.includeInstalled === true);
       assert.ok(overlayCalls.length > 0, 'at least one overlay-aware loadRegistry call was made on this path');
       for (const o of overlayCalls) {
@@ -2246,7 +2247,7 @@ describe('regressions: --runtime override bypasses persisted runtime (#2003)', (
       // Persisted runtime is codex; explicit override is claude. The override
       // MUST win (resolveRuntime is never consulted when an override is given,
       // so GSD_RUNTIME env cannot interfere either).
-      const result = resolveCapabilityRuntimeState(tmpDir, undefined, undefined, 'claude');
+      const result = resolveCapabilityRuntimeState(resolveProjectContext(tmpDir), undefined, undefined, 'claude');
       assert.strictEqual(result.runtimeConfigDir, expectedClaudeDir,
         '--runtime claude must override persisted runtime:"codex"');
       assert.notStrictEqual(result.runtimeConfigDir, expectedCodexDir,
@@ -2266,7 +2267,7 @@ describe('regressions: --runtime override bypasses persisted runtime (#2003)', (
       const runtimeHomes = require('../gsd-core/bin/lib/runtime-homes.cjs');
       const expectedCodexDir = runtimeHomes.getGlobalConfigDir('codex');
       // No override → persisted codex wins (existing behavior preserved).
-      const result = resolveCapabilityRuntimeState(tmpDir, undefined, undefined, undefined);
+      const result = resolveCapabilityRuntimeState(resolveProjectContext(tmpDir), undefined, undefined, undefined);
       assert.strictEqual(result.runtimeConfigDir, expectedCodexDir,
         'without --runtime, persisted config.runtime:"codex" still drives resolution (unchanged)');
     } finally {
@@ -2283,7 +2284,7 @@ describe('regressions: --runtime override bypasses persisted runtime (#2003)', (
       const runtimeHomes = require('../gsd-core/bin/lib/runtime-homes.cjs');
       const expectedCodexDir = runtimeHomes.getGlobalConfigDir('codex');
       // Alias "codex-app" canonicalizes to "codex" via runtime-name-policy.
-      const result = resolveCapabilityRuntimeState(tmpDir, undefined, undefined, 'codex-app');
+      const result = resolveCapabilityRuntimeState(resolveProjectContext(tmpDir), undefined, undefined, 'codex-app');
       assert.strictEqual(result.runtimeConfigDir, expectedCodexDir,
         '--runtime codex-app (alias) must canonicalize to codex');
     } finally {
@@ -2355,7 +2356,7 @@ describe('regressions: --runtime override bypasses persisted runtime (#2003)', (
       const expectedCodexDir = runtimeHomes.getGlobalConfigDir('codex');
       const crafted = ['../../etc/passwd', '__proto__', 'constructor', '--config-dir', 'garbage', 'foo bar', 'cluade'];
       for (const bad of crafted) {
-        const result = resolveCapabilityRuntimeState(tmpDir, undefined, undefined, bad);
+        const result = resolveCapabilityRuntimeState(resolveProjectContext(tmpDir), undefined, undefined, bad);
         assert.strictEqual(result.runtimeConfigDir, expectedCodexDir,
           `crafted --runtime "${bad}" must fall through to persisted codex dir, not be embedded in a path`);
         assert.ok(result.warnings.some((w) => w.includes('--runtime') && w.includes(bad)),

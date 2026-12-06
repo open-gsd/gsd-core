@@ -55,6 +55,8 @@ const WRITE_NAME_RE = /^(?:platform)?(?:write|rename|unlink|mkdir|copy)|Write(?:
 const LAYER_HELPERS = new Set([
   'projectConfigPath',
   'rootConfigPath',
+  'projectConfigPathFrom',
+  'rootConfigPathFrom',
   'globalDefaultsPath',
   'claudeSettingsPath',
   'claudeSettingsPaths',
@@ -234,8 +236,8 @@ const rule = {
     /** The layer kinds a helper call names (a list for the plural settings helper). */
     function helperKinds(node) {
       const name = calleeName(node.callee);
-      if (name === 'projectConfigPath') return ['project'];
-      if (name === 'rootConfigPath') return ['root'];
+      if (name === 'projectConfigPath' || name === 'projectConfigPathFrom') return ['project'];
+      if (name === 'rootConfigPath' || name === 'rootConfigPathFrom') return ['root'];
       if (name === 'globalDefaultsPath') return ['global'];
       if (name === 'claudeSettingsPaths') return ['claude-local', 'claude-shared'];
       const kind = node.arguments[1];

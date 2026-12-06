@@ -24,7 +24,6 @@ const { withHome } = require('./helpers/isolated-env.cjs');
 
 const {
   resolveProjectContext,
-  legacyDispatchCwd,
   readGitLayout,
   parseGitConfig,
 } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -448,54 +447,6 @@ describe('project-context: repository shapes', () => {
     assert.equal(ctx.worktreeRoot, sub);
     assert.equal(ctx.repoRoot, sub, 'repoRoot is the submodule checkout, never the superproject');
     assert.equal(ctx.isLinkedWorktree, false);
-  });
-});
-
-describe('project-context: legacyDispatchCwd parity', () => {
-  // Encodes the resolveMainWorktreeCwd cases of tests/commands.test.cjs (#3050)
-  // as expected outputs of legacyDispatchCwd, plus the real-layout analogues.
-  test('project-context: legacyDispatchCwd parity', (t) => {
-    // (1) git_timed_out: fallback root is the start itself.
-    const timedOut = resolveProjectContext('/repo/wt', { deps: { readGitLayout: () => null, execGit: () => TIMED_OUT } });
-    assert.equal(legacyDispatchCwd(timedOut, '/repo/wt'), '/repo/wt');
-
-    // (2) benign linked_worktree: no .planning in the worktree -> main checkout.
-    const linked = { isLinkedWorktree: true, repoRoot: '/repo', worktreeRoot: '/repo/wt' };
-    assert.equal(legacyDispatchCwd(linked, '/repo/wt'), '/repo');
-
-    // (3) benign not_git_repo: unchanged.
-    const notGit = { isLinkedWorktree: false, repoRoot: '/repo/wt', worktreeRoot: '/repo/wt' };
-    assert.equal(legacyDispatchCwd(notGit, '/repo/wt'), '/repo/wt');
-
-    // (4) .planning already in cwd: short-circuits to cwd, even inside a linked worktree.
-    const main = real(mkRepo(path.join(mkTmp(t), 'main'), { planning: true }));
-    const wt = addWorktree(main, path.join(path.dirname(main), 'wt'), 'feat-a');
-    assert.equal(legacyDispatchCwd(resolveProjectContext(wt), wt), wt);
-  });
-
-  test('project-context: legacyDispatchCwd parity on real layouts', (t) => {
-    const tmp = mkTmp(t);
-    const main = real(mkRepo(path.join(tmp, 'main'), { planning: true }));
-    const tracked = addWorktree(main, path.join(tmp, 'wt-tracked'), 'feat-a');
-
-    // linked worktree subdir whose top level has .planning (#4885): top level.
-    const trackedSub = subdir(tracked, 2);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(trackedSub), trackedSub), tracked);
-
-    // main checkout subdir (not linked, no .planning there): unchanged.
-    const mainSub = subdir(main, 1);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(mainSub), mainSub), mainSub);
-
-    // linked worktree with no .planning anywhere inside: main checkout.
-    const bareMain = real(mkRepo(path.join(tmp, 'main2')));
-    const untracked = addWorktree(bareMain, path.join(tmp, 'wt-untracked'), 'feat-b');
-    write(path.join(bareMain, '.planning', 'config.json'), '{}');
-    const untrackedSub = subdir(untracked, 1);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(untrackedSub), untrackedSub), bareMain);
-
-    // not a git repository: unchanged.
-    const plain = subdir(mkTmp(t), 1);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(plain), plain), plain);
   });
 });
 

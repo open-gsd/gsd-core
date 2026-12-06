@@ -187,10 +187,9 @@ function validateKnownConfigKeyPath(keyPath: string): void {
  * disagree about which keys they accept or about the error text.
  */
 function assertKnownConfigKey(ctx: ProjectContext, kp: string): void {
-  const cwd = ctx.projectRoot;
   validateKnownConfigKeyPath(kp);
 
-  if (!isValidConfigKey(kp, cwd)) {
+  if (!isValidConfigKey(kp, ctx)) {
     error(`Unknown config key: "${kp}". Valid keys: ${[...VALID_CONFIG_KEYS].sort().join(', ')}, agent_skills.<agent-type>, features.<feature_name>, phase_commit_docs.<phase-id>`, ERROR_REASON.CONFIG_INVALID_KEY);
   }
 }
@@ -522,13 +521,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * family).
  */
 function hasChildConfigKeys(ctx: ProjectContext, keyPath: string): boolean {
-  const cwd = ctx.projectRoot;
   const childPrefix = `${keyPath}.`;
   for (const known of VALID_CONFIG_KEYS) {
     if (known.startsWith(childPrefix)) return true;
   }
   if (DYNAMIC_KEY_PATTERNS.some((family) => family['topLevel'] === keyPath)) return true;
-  return Object.keys(getCapabilityConfigSchema(cwd)).some((known) => known.startsWith(childPrefix));
+  return Object.keys(getCapabilityConfigSchema(ctx)).some((known) => known.startsWith(childPrefix));
 }
 
 /**
@@ -559,7 +557,6 @@ function isConfigSection(ctx: ProjectContext, keyPath: string): boolean {
  * of the result either way.
  */
 function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, unknown>, prefix = ''): Record<string, unknown> {
-  const cwd = ctx.projectRoot;
   const checked: Record<string, unknown> = {};
   for (const key of Object.keys(choices)) {
     const kp = prefix ? `${prefix}.${key}` : key;
@@ -587,11 +584,11 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
     }
     const value = choices[key];
 
-    if (isPlainObject(value) && (!isValidConfigKey(kp, cwd) || hasChildConfigKeys(ctx, kp))) {
+    if (isPlainObject(value) && (!isValidConfigKey(kp, ctx) || hasChildConfigKeys(ctx, kp))) {
       // A non-empty section has its name checked through its leaves. An empty
       // one has no leaves, so its name is checked here: config-set refuses
       // `bogus '{}'` as an unknown key, and so does this.
-      if (Object.keys(value).length === 0 && !isValidConfigKey(kp, cwd) && !isConfigSection(ctx, kp)) {
+      if (Object.keys(value).length === 0 && !isValidConfigKey(kp, ctx) && !isConfigSection(ctx, kp)) {
         assertKnownConfigKey(ctx, kp);
       }
       const section = validateNewProjectChoices(ctx, value, kp);
@@ -602,7 +599,7 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
 
     // A section given a value that is not an object. config-set would call
     // the name unknown, which misdescribes a real section; say what is wrong.
-    if (!isValidConfigKey(kp, cwd) && isConfigSection(ctx, kp)) {
+    if (!isValidConfigKey(kp, ctx) && isConfigSection(ctx, kp)) {
       error(
         `Invalid choice "${kp}" for config-new-project: it is a section, so its value must be an object of settings, e.g. {"workflow":{"research":true}}.`,
         ERROR_REASON.CONFIG_INVALID_KEY,
@@ -870,8 +867,7 @@ function _unsetNestedValue(
  * drift apart).
  */
 function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
   let config: Record<string, unknown> = {};
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws.
@@ -886,8 +882,7 @@ function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
 }
 
 function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValueResult {
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   return withPlanningLock(ctx, () => {
     const config = loadConfigJson(ctx);
@@ -932,8 +927,7 @@ function isNoopFlagClear(config: Record<string, unknown>, keyPath: string, parse
  */
 function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unknown): SetConfigValueResult {
   requireProjectContext(ctx, 'setConfigValue');
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   return withPlanningLock(ctx, () => {
     const config = loadConfigJson(ctx);
@@ -998,12 +992,11 @@ function setConfigValues(
   entries: Array<{ keyPath: string; value: unknown }>,
 ): { updated: boolean; results: SetConfigValueResult[] } {
   requireProjectContext(ctx, 'setConfigValues');
-  const cwd = ctx.projectRoot;
   if (entries.length === 0) {
     return { updated: false, results: [] };
   }
 
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   return withPlanningLock(ctx, () => {
     const config = loadConfigJson(ctx);
@@ -1189,7 +1182,6 @@ function normalizeSecretReadExemptEntry(entry: unknown): string | null {
  * to persist, so it is refused through `error()` instead.
  */
 function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unknown, val: string): unknown {
-  const cwd = ctx.projectRoot;
   // #1581: project_code is an identifier, and config-set stores it as the text
   // typed. Through config-set this never fires; it holds a JSON choice (#5268)
   // to the type config-set stores, rather than writing a number readers cast
@@ -1403,7 +1395,7 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   // Generic capability-registry validation (#1628). Capability-owned keys declare
   // their type/values in the registry but most lack a hardcoded guard, so out-of-
   // domain values (including JSON array/object coercion) were stored silently.
-  const capDef = getCapabilityConfigSchema(cwd)[kp] as { type?: string; values?: unknown[] } | undefined;
+  const capDef = getCapabilityConfigSchema(ctx)[kp] as { type?: string; values?: unknown[] } | undefined;
   if (capDef && typeof capDef.type === 'string') {
     switch (capDef.type) {
       case 'enum':
@@ -1477,8 +1469,7 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
 
 function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boolean, defaultValue: string | undefined): void {
   requireProjectContext(ctx, 'cmdConfigGet');
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   if (!keyPath) {
     error('Usage: config-get <key.path> [--default <value>]');
@@ -1495,7 +1486,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     const rootVal = resolveInheritedValue(ctx, kp);
     if (rootVal.found) { emitConfigValue(kp, rootVal.value, raw); return; }
     if (defaultValue !== undefined) { emitConfigValue(kp, parseConfigArgValue(defaultValue), raw, defaultValue); return; }
-    const sd = resolveSchemaDefault(cwd, kp);
+    const sd = resolveSchemaDefault(ctx, kp);
     if (sd.found) { emitConfigValue(kp, sd.value, raw); return; }
     error(message, reason);
   };
@@ -1609,12 +1600,11 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
  * that file directly.
  */
 function resolveUndeclaredFromRoot(ctx: ProjectContext, kp: string): { found: boolean; value: unknown } {
-  const cwd = ctx.projectRoot;
   if (!resolveEnvWorkstream()) return { found: false, value: undefined };
   let current: unknown;
   try {
     // Bounded read (#5759): null is an absent root config; a FIFO/device/oversized one throws.
-    const rawRoot = configLoader.readConfigFileBounded(planningWorkspace.rootConfigPath(cwd));
+    const rawRoot = configLoader.readConfigFileBounded(planningWorkspace.rootConfigPath(ctx));
     if (rawRoot === null) return { found: false, value: undefined };
     current = JSON.parse(rawRoot) as unknown;
   } catch {
@@ -1716,12 +1706,11 @@ function getCmdConfigSetModelProfileResultMessage(
  */
 function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
   requireProjectContext(ctx, 'cmdConfigPath');
-  const cwd = ctx.projectRoot;
   // Always emit as plain text — a file path is used via shell substitution,
   // never consumed as JSON. Passing raw=true forces plain-text output.
   const configPath = workstreamContext && workstreamContext.configPath
     ? workstreamContext.configPath
-    : planningWorkspace.projectConfigPath(cwd);
+    : planningWorkspace.projectConfigPath(ctx);
   output(configPath, true, configPath);
 }
 
@@ -1743,19 +1732,18 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
  */
 function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdMigrateConfig');
-  const cwd = ctx.projectRoot;
   const ws = resolveEnvWorkstream();
   // #3749: resolve the migration target through the project-aware resolver so
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
-  const scopedConfigPath = planningWorkspace.projectConfigPath(cwd, ws || undefined);
+  const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
   const report = migrateOnDisk(ctx, scopedConfigPath);
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {
     warnUnusableInput({
       reason: UNUSABLE_REASON.CONFIG_SECTION_NOT_OBJECT,
-      source: planningWorkspace.projectConfigPath(cwd, ws || undefined),
+      source: planningWorkspace.projectConfigPath(ctx, ws || undefined),
     });
   }
 

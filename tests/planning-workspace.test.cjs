@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { cleanup, toPosixPath } = require('./helpers.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const planningWorkspaceDirect = require('../gsd-core/bin/lib/planning-workspace.cjs');
 
@@ -39,41 +40,41 @@ describe('planning-workspace: planningDir/planningPaths parity', () => {
   });
 
   test('matches expected path resolution', () => {
-    assert.strictEqual(planningDir(cwd, null, null), path.join(cwd, '.planning'));
-    assert.strictEqual(planningDir(cwd, 'feature-x', null), path.join(cwd, '.planning', 'workstreams', 'feature-x'));
-    assert.strictEqual(planningDir(cwd, 'feature-x', 'my-app'), path.join(cwd, '.planning', 'my-app', 'workstreams', 'feature-x'));
+    assert.strictEqual(planningDir(stubProjectContext(cwd), null, null), path.join(cwd, '.planning'));
+    assert.strictEqual(planningDir(stubProjectContext(cwd), 'feature-x', null), path.join(cwd, '.planning', 'workstreams', 'feature-x'));
+    assert.strictEqual(planningDir(stubProjectContext(cwd), 'feature-x', 'my-app'), path.join(cwd, '.planning', 'my-app', 'workstreams', 'feature-x'));
 
-    const paths = planningPaths(cwd, 'feature-x');
+    const paths = planningPaths(stubProjectContext(cwd), 'feature-x');
     assert.strictEqual(paths.planning, path.join(cwd, '.planning', 'workstreams', 'feature-x'));
     assert.strictEqual(paths.state, path.join(cwd, '.planning', 'workstreams', 'feature-x', 'STATE.md'));
     assert.strictEqual(paths.config, path.join(cwd, '.planning', 'workstreams', 'feature-x', 'config.json'));
   });
 
   test('rejects traversal and path separators', () => {
-    assert.throws(() => planningDir(cwd, null, '../../etc'), /invalid path characters/);
-    assert.throws(() => planningDir(cwd, 'foo/bar', null), /invalid path characters/);
-    assert.throws(() => planningDir(cwd, 'foo\\bar', null), /invalid path characters/);
+    assert.throws(() => planningDir(stubProjectContext(cwd), null, '../../etc'), /invalid path characters/);
+    assert.throws(() => planningDir(stubProjectContext(cwd), 'foo/bar', null), /invalid path characters/);
+    assert.throws(() => planningDir(stubProjectContext(cwd), 'foo\\bar', null), /invalid path characters/);
   });
 
   test('normalizes whitespace-only and padded environment scope names (#4462)', () => {
     for (const whitespace of ['  ', '\t', '\n', ' \t\n ']) {
       process.env.GSD_WORKSTREAM = whitespace;
       process.env.GSD_PROJECT = whitespace;
-      assert.strictEqual(planningDir(cwd), path.join(cwd, '.planning'));
+      assert.strictEqual(planningDir(stubProjectContext(cwd)), path.join(cwd, '.planning'));
     }
 
     process.env.GSD_WORKSTREAM = '  feature-x  ';
     process.env.GSD_PROJECT = '  my-app  ';
     assert.strictEqual(
-      planningDir(cwd),
+      planningDir(stubProjectContext(cwd)),
       path.join(cwd, '.planning', 'my-app', 'workstreams', 'feature-x'),
     );
   });
 
   test('normalizes explicit project and workstream arguments before routing (#4462)', () => {
-    assert.strictEqual(planningDir(cwd, '\t', '\n'), path.join(cwd, '.planning'));
+    assert.strictEqual(planningDir(stubProjectContext(cwd), '\t', '\n'), path.join(cwd, '.planning'));
     assert.strictEqual(
-      planningDir(cwd, '  feature-x  ', '  my-app  '),
+      planningDir(stubProjectContext(cwd), '  feature-x  ', '  my-app  '),
       path.join(cwd, '.planning', 'my-app', 'workstreams', 'feature-x'),
     );
   });
@@ -89,7 +90,7 @@ describe('planning-workspace: planningDir/planningPaths parity', () => {
     fc.assert(fc.property(whitespace, segment, whitespace, (leading, name, trailing) => {
       process.env.GSD_WORKSTREAM = `${leading}${name}${trailing}`;
       assert.strictEqual(
-        planningDir(cwd),
+        planningDir(stubProjectContext(cwd)),
         path.join(cwd, '.planning', 'workstreams', name),
         'the environment value must resolve exactly as its trimmed form',
       );
@@ -98,7 +99,7 @@ describe('planning-workspace: planningDir/planningPaths parity', () => {
     fc.assert(fc.property(whitespace, (value) => {
       process.env.GSD_WORKSTREAM = value;
       assert.strictEqual(
-        planningDir(cwd),
+        planningDir(stubProjectContext(cwd)),
         path.join(cwd, '.planning'),
         'an all-whitespace environment value must be indistinguishable from unset',
       );
@@ -128,7 +129,7 @@ describe('planning-workspace: session adapter precedence', () => {
 
       const session = createMemoryPointerAdapter('session-ws');
       const shared = createMemoryPointerAdapter('shared-ws');
-      const workspace = createPlanningWorkspace(tmpDir, {
+      const workspace = createPlanningWorkspace(stubProjectContext(tmpDir), {
         activeWorkstreamAdapters: { session, shared },
       });
 
@@ -142,7 +143,7 @@ describe('planning-workspace: session adapter precedence', () => {
 describe('planning-workspace: self-heal behavior', () => {
   test('clears invalid pointer names and returns null', () => {
     const adapter = createMemoryPointerAdapter('bad/name');
-    const workspace = createPlanningWorkspace('/fake/repo', {
+    const workspace = createPlanningWorkspace(stubProjectContext('/fake/repo'), {
       activeWorkstreamAdapter: adapter,
     });
 
@@ -155,7 +156,7 @@ describe('planning-workspace: self-heal behavior', () => {
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams'), { recursive: true });
       const adapter = createMemoryPointerAdapter('ghost');
-      const workspace = createPlanningWorkspace(tmpDir, {
+      const workspace = createPlanningWorkspace(stubProjectContext(tmpDir), {
         activeWorkstreamAdapter: adapter,
       });
 
@@ -171,7 +172,7 @@ describe('planning-workspace: lock seam', () => {
   test('exports withPlanningLock and acquires/release lock', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-planning-lock-'));
     try {
-      const result = withPlanningLock(tmpDir, () => 'ok');
+      const result = withPlanningLock(stubProjectContext(tmpDir), () => 'ok');
       assert.strictEqual(result, 'ok');
       assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')));
     } finally {
@@ -184,7 +185,7 @@ describe('planning-workspace: lock seam', () => {
     let attempts = 0;
     try {
       assert.throws(() => {
-        withPlanningLock(tmpDir, () => {
+        withPlanningLock(stubProjectContext(tmpDir), () => {
           attempts += 1;
           const err = new Error('write failed inside critical section');
           err.code = 'EIO';
@@ -217,21 +218,21 @@ describe('planning-workspace direct: functions expose matching behavior', () => 
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'alpha'), { recursive: true });
 
-      planningWorkspaceDirect.setActiveWorkstream(tmpDir, 'alpha');
-      assert.strictEqual(planningWorkspaceDirect.getActiveWorkstream(tmpDir), 'alpha');
-      assert.strictEqual(getActiveWorkstream(tmpDir), 'alpha');
+      planningWorkspaceDirect.setActiveWorkstream(stubProjectContext(tmpDir), 'alpha');
+      assert.strictEqual(planningWorkspaceDirect.getActiveWorkstream(stubProjectContext(tmpDir)), 'alpha');
+      assert.strictEqual(getActiveWorkstream(stubProjectContext(tmpDir)), 'alpha');
 
       assert.strictEqual(
-        planningWorkspaceDirect.planningDir(tmpDir, 'feature-x', 'my-project'),
-        planningDir(tmpDir, 'feature-x', 'my-project')
+        planningWorkspaceDirect.planningDir(stubProjectContext(tmpDir), 'feature-x', 'my-project'),
+        planningDir(stubProjectContext(tmpDir), 'feature-x', 'my-project')
       );
       assert.deepStrictEqual(
-        planningWorkspaceDirect.planningPaths(tmpDir, 'feature-x'),
-        planningPaths(tmpDir, 'feature-x')
+        planningWorkspaceDirect.planningPaths(stubProjectContext(tmpDir), 'feature-x'),
+        planningPaths(stubProjectContext(tmpDir), 'feature-x')
       );
 
-      setActiveWorkstream(tmpDir, null);
-      assert.strictEqual(planningWorkspaceDirect.getActiveWorkstream(tmpDir), null);
+      setActiveWorkstream(stubProjectContext(tmpDir), null);
+      assert.strictEqual(planningWorkspaceDirect.getActiveWorkstream(stubProjectContext(tmpDir)), null);
     } finally {
       cleanup(tmpDir);
     }
@@ -309,7 +310,7 @@ describe('withPlanningLock PID-liveness staleness + EEXIST safety (audit M1+M2)'
     // The racer's replacement is held by a LIVE pid → the acquirer must wait on it and
     // budget out, NOT delete it and run the critical section (which a double-steal does).
     assert.throws(
-      () => withPlanningLock(tmpDir, () => { ranCriticalSection = true; return 'x'; }, clock),
+      () => withPlanningLock(stubProjectContext(tmpDir), () => { ranCriticalSection = true; return 'x'; }, clock),
       (err) => err && err.lockTimeout === true,
       'acquirer must not double-steal the racer\'s live replacement — it must wait + time out'
     );
@@ -340,7 +341,7 @@ describe('withPlanningLock PID-liveness staleness + EEXIST safety (audit M1+M2)'
     // loop budgets out; the live holder must survive and the waiter must throw.
     const clock = makeFakeClock(0);
     assert.throws(
-      () => withPlanningLock(tmpDir, () => { ranCriticalSection = true; return 'stolen'; }, clock),
+      () => withPlanningLock(stubProjectContext(tmpDir), () => { ranCriticalSection = true; return 'stolen'; }, clock),
       /lock/i,
       'a live holder must never be force-stolen on timeout — the waiter must throw a clear timeout error'
     );
@@ -363,7 +364,7 @@ describe('withPlanningLock PID-liveness staleness + EEXIST safety (audit M1+M2)'
     planningWorkspaceDirect._setLockProbes({ isPidAlive: () => false });
 
     const clock = makeFakeClock(0);
-    const result = withPlanningLock(tmpDir, () => 'acquired', clock);
+    const result = withPlanningLock(stubProjectContext(tmpDir), () => 'acquired', clock);
     assert.strictEqual(result, 'acquired', 'dead holder lock must be stolen and the critical section must run');
     assert.ok(!fs.existsSync(lockPath), 'lock must be released after the critical section completes');
   });
@@ -381,7 +382,7 @@ describe('withPlanningLock PID-liveness staleness + EEXIST safety (audit M1+M2)'
     const clock = makeFakeClock(0);
     let caught;
     try {
-      withPlanningLock(tmpDir, () => 'x', clock);
+      withPlanningLock(stubProjectContext(tmpDir), () => 'x', clock);
     } catch (err) {
       caught = err;
     }
@@ -406,7 +407,7 @@ describe('withPlanningLock PID-liveness staleness + EEXIST safety (audit M1+M2)'
     // age = clock.now() - mtimeMs ≫ ceiling → the lock must be recovered despite "alive".
     // Without the ceiling, withPlanningLock would throw on every call with no self-heal.
     const clock = makeFakeClock(Date.now() + 120000);
-    const result = withPlanningLock(tmpDir, () => 'self-healed', clock);
+    const result = withPlanningLock(stubProjectContext(tmpDir), () => 'self-healed', clock);
     assert.strictEqual(result, 'self-healed', 'a false-alive lock past the deadman ceiling must be stolen (no infinite block)');
     assert.ok(!fs.existsSync(lockPath), 'lock must be released after the critical section completes');
   });
@@ -782,13 +783,13 @@ describe('#2142: quick task workspace path (planningPaths().quick)', () => {
   });
 
   test('exposesQuickDirectoryPath: planningPaths(cwd).quick ends with .planning/quick', () => {
-    const paths = planningPaths(cwd, null);
+    const paths = planningPaths(stubProjectContext(cwd), null);
     assert.strictEqual(toPosixPath(paths.quick), toPosixPath(path.join(cwd, '.planning', 'quick')));
     assert.ok(toPosixPath(paths.quick).endsWith('.planning/quick'));
   });
 
   test('resolvesQuickPathUnderWorkstream: quick resolves under the workstream base like phases', () => {
-    const paths = planningPaths(cwd, 'feature-x');
+    const paths = planningPaths(stubProjectContext(cwd), 'feature-x');
     assert.strictEqual(
       toPosixPath(paths.quick),
       toPosixPath(path.join(cwd, '.planning', 'workstreams', 'feature-x', 'quick')),
@@ -919,7 +920,7 @@ describe('#4975: readScopedConfigValue agrees with config-get on every ladder sh
 
         const expected = configGet(keyPath, env);
         Object.assign(process.env, env);
-        assert.deepStrictEqual(readScopedConfigValue(tmpDir, keyPath), expected);
+        assert.deepStrictEqual(readScopedConfigValue(stubProjectContext(tmpDir), keyPath), expected);
       });
     }
   }
@@ -928,7 +929,7 @@ describe('#4975: readScopedConfigValue agrees with config-get on every ladder sh
     test(`unparseable root config, no workstream: config-get fails, the reader reports not present (${keyPath.join('.')})`, () => {
       writeUnparseableConfig([]);
       assertConfigGetParseFailure(keyPath, {});
-      assert.deepStrictEqual(readScopedConfigValue(tmpDir, keyPath), { present: false, value: undefined });
+      assert.deepStrictEqual(readScopedConfigValue(stubProjectContext(tmpDir), keyPath), { present: false, value: undefined });
     });
 
     test(`unparseable workstream config: config-get fails, the reader inherits the root value (${keyPath.join('.')})`, () => {
@@ -937,14 +938,14 @@ describe('#4975: readScopedConfigValue agrees with config-get on every ladder sh
       const env = { GSD_WORKSTREAM: 'alpha' };
       assertConfigGetParseFailure(keyPath, env);
       Object.assign(process.env, env);
-      assert.deepStrictEqual(readScopedConfigValue(tmpDir, keyPath), { present: true, value: true });
+      assert.deepStrictEqual(readScopedConfigValue(stubProjectContext(tmpDir), keyPath), { present: true, value: true });
     });
   }
 
   test('never throws: a traversal-shaped GSD_WORKSTREAM resolves to not present', () => {
     writeConfig([], nest(['audit', 'enabled'], true));
     process.env.GSD_WORKSTREAM = '../escape';
-    assert.deepStrictEqual(readScopedConfigValue(tmpDir, ['audit', 'enabled']), { present: false, value: undefined });
+    assert.deepStrictEqual(readScopedConfigValue(stubProjectContext(tmpDir), ['audit', 'enabled']), { present: false, value: undefined });
   });
 
   test('worktreesOptedOut and the audit gate read through it: an inherited root value reaches both', (t) => {
@@ -959,7 +960,7 @@ describe('#4975: readScopedConfigValue agrees with config-get on every ladder sh
     writeConfig([], { audit: { enabled: true }, workflow: { use_worktrees: false } });
     writeConfig(WORKSTREAM, { model_profile: 'balanced' });
     process.env.GSD_WORKSTREAM = 'alpha';
-    assert.equal(worktreesOptedOut(tmpDir), true, 'the workstream inherits the root opt-out');
+    assert.equal(worktreesOptedOut(stubProjectContext(tmpDir)), true, 'the workstream inherits the root opt-out');
     assert.notEqual(resolveDispatchLogger(tmpDir), undefined, 'the workstream inherits the root audit opt-in');
   });
 });

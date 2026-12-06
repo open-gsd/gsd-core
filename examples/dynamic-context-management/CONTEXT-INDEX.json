@@ -1727,7 +1727,7 @@
     {
       "id": "SEAM.project-context.owns",
       "klass": "SEAM",
-      "value": "Project Context Module — resolveProjectContext, legacyDispatchCwd, walkUpForPlanning; the only code that resolves which root a process acts in (projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance) (ADR-4908, #6043)",
+      "value": "Project Context Module — resolveProjectContext, walkUpForPlanning; the only code that resolves which root a process acts in (projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance) (ADR-4908, #6043)",
       "line": 922
     },
     {

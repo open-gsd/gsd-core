@@ -35,10 +35,13 @@ import { partitionPredicateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir, unresolvableProbeVerdict as unresolvable } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verifyCommandGroundingMod = require('./verify-command-grounding.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { probePhaseVerifyCommands } = verifyCommandGroundingMod;
 
-export function evaluateVerifyCommandPaths(input: { projectDir: string; args: readonly string[] }): GateResult {
-  const { projectDir } = input;
+export function evaluateVerifyCommandPaths(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateVerifyCommandPaths');
+  const ctx = input.ctx;
+  const projectDir = ctx.projectRoot;
   const { flags, positionals } = partitionPredicateArgs(input.args);
   const dirFlag = typeof flags['dir'] === 'string' ? flags['dir'] : '';
   // First non-flag positional: `--raw` (valueless) lands in positionals too, and its position
@@ -53,13 +56,13 @@ export function evaluateVerifyCommandPaths(input: { projectDir: string; args: re
     // `--dir` is CALLER-SUPPLIED: contain it before it reaches the reads in the probe. Read the
     // value the predicate RETURNED; never re-derive the path. An escape degrades to the same
     // non-throwing payload the unresolvable-phase arm emits.
-    const contained = resolveContainedPath(dirFlag, projectDir);
+    const contained = resolveContainedPath(dirFlag, ctx);
     if (isGateUsageFailure(contained)) {
       return unresolvable(`--dir resolves outside the project root: ${dirFlag}`);
     }
     phaseDir = contained;
   } else {
-    const located = resolvePhaseDir(projectDir, phase);
+    const located = resolvePhaseDir(ctx, phase);
     if (located.kind === 'unreadable') {
       return unresolvable(`could not read the phase directory for phase ${phase}: ${located.reason}`);
     }
@@ -70,7 +73,8 @@ export function evaluateVerifyCommandPaths(input: { projectDir: string; args: re
     return unresolvable(`could not resolve phase directory for phase ${phase}`);
   }
 
-  const probed = probePhaseVerifyCommands({ phaseDir, projectRoot: projectDir });
+  // #6045 (ADR-4908 section 4): the command executes in the worktree, so its targets are contained against `ctx.worktreeRoot`.
+  const probed = probePhaseVerifyCommands({ phaseDir, projectRoot: projectDir, worktreeRoot: ctx.worktreeRoot });
   const blocked = probed.counts.blocker > 0;
   // A probe that could not look (`unresolvable`) is `unreadable`: never a pass, exit UNAVAILABLE (#5170).
   if (!blocked && probed.status === 'unresolvable') return gateUnreadable(false, { ...probed });

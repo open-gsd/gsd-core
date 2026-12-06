@@ -39,37 +39,38 @@ function makeErrorRecorder() {
 
 describe('audit routers: unit tests via recording mocks', () => {
   const CWD = '/fake/cwd';
+  const CTX = { projectRoot: CWD };
   const RAW = false;
 
   // ── routeAuditUat ──────────────────────────────────────────────────────────
 
-  test('routeAuditUat: calls _uat.cmdAuditUat(cwd, raw) exactly once', () => {
+  test('routeAuditUat: calls _uat.cmdAuditUat(ctx, raw) exactly once', () => {
     const uatCalls = [];
     const mockUat = {
-      cmdAuditUat: (cwd, raw) => uatCalls.push({ cwd, raw }),
+      cmdAuditUat: (ctx, raw) => uatCalls.push({ ctx, raw }),
     };
     const errFn = makeErrorRecorder();
 
     routeAuditUat({
       args: ['audit-uat'],
-      cwd: CWD, raw: RAW, error: errFn,
+      cwd: CWD, ctx: CTX, raw: RAW, error: errFn,
       _uat: mockUat,
     });
 
     assert.strictEqual(errFn.calls.length, 0, 'error must not be called');
     assert.strictEqual(uatCalls.length, 1, 'cmdAuditUat must be called exactly once');
-    assert.strictEqual(uatCalls[0].cwd, CWD, 'cwd passed through correctly');
+    assert.strictEqual(uatCalls[0].ctx, CTX, 'ctx passed through correctly');
     assert.strictEqual(uatCalls[0].raw, RAW, 'raw passed through correctly');
   });
 
   test('routeAuditUat: raw=true is forwarded correctly', () => {
     const uatCalls = [];
     const mockUat = {
-      cmdAuditUat: (cwd, raw) => uatCalls.push({ cwd, raw }),
+      cmdAuditUat: (ctx, raw) => uatCalls.push({ ctx, raw }),
     };
     routeAuditUat({
       args: ['audit-uat'],
-      cwd: CWD, raw: true, error: makeErrorRecorder(),
+      cwd: CWD, ctx: CTX, raw: true, error: makeErrorRecorder(),
       _uat: mockUat,
     });
     assert.strictEqual(uatCalls[0].raw, true, 'raw=true must be forwarded');

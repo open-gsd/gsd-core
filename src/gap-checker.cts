@@ -36,6 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -228,8 +229,8 @@ function parseJsonEvidence(text: string, span: string): Evidence<unknown> {
  * silently switched off), and is reported in `unreadable` so the verdict is never a clean pass
  * (#5170, ADR-5057 §4).
  */
-function readGate(cwd: string): { enabled: boolean; unreadable: UnreadableRead[] } {
-  const cfgPath = planningWorkspace.projectConfigPath(cwd);
+function readGate(ctx: ProjectContext): { enabled: boolean; unreadable: UnreadableRead[] } {
+  const cfgPath = planningWorkspace.projectConfigPath(ctx);
   // Bounded read (#5759): a FIFO/device/oversized config is `unreadable` (reported), never waited on.
   let text: Evidence<string>;
   try {
@@ -389,9 +390,11 @@ function normalizePhaseReqIds(rawVal: unknown): string[] | null | undefined {
   return filtered.length === 0 ? null : filtered;
 }
 
-function runGapAnalysis(cwd: string, phaseDir: string, options: RunGapAnalysisOptions = {}): GapResult {
+function runGapAnalysis(ctx: ProjectContext, phaseDir: string, options: RunGapAnalysisOptions = {}): GapResult {
+  requireProjectContext(ctx, 'runGapAnalysis');
+  const cwd = ctx.projectRoot;
   const phaseReqIds = normalizePhaseReqIds(options.phaseReqIds);
-  const gate = readGate(cwd);
+  const gate = readGate(ctx);
   const unreadable: UnreadableRead[] = [...gate.unreadable];
   const unreadableField = (): { unreadable?: UnreadableRead[] } => (unreadable.length > 0 ? { unreadable } : {});
   if (!gate.enabled) {
@@ -408,7 +411,7 @@ function runGapAnalysis(cwd: string, phaseDir: string, options: RunGapAnalysisOp
 
   const absPhaseDir = path.isAbsolute(phaseDir) ? phaseDir : path.join(cwd, phaseDir);
 
-  const reqPath = planningPaths(cwd).requirements;
+  const reqPath = planningPaths(ctx).requirements;
   // An absent REQUIREMENTS.md has no requirements; one that exists but cannot be read is `unreadable`
   // (a thrown read used to crash, and `existsSync` said "absent" for an EACCES on a parent).
   const reqRead = readTextEvidence(reqPath);
@@ -586,7 +589,8 @@ function runGapAnalysis(cwd: string, phaseDir: string, options: RunGapAnalysisOp
   };
 }
 
-function cmdGapAnalysis(cwd: string, args: string[], raw: boolean): void {
+function cmdGapAnalysis(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'cmdGapAnalysis');
   const idx = args.indexOf('--phase-dir');
   if (idx === -1 || !args[idx + 1]) {
     error('Usage: gap-analysis --phase-dir <path-to-phase-directory>');
@@ -598,7 +602,7 @@ function cmdGapAnalysis(cwd: string, args: string[], raw: boolean): void {
   const reqIdx = args.indexOf('--phase-req-ids');
   const phaseReqIds = reqIdx === -1 ? undefined : (args[reqIdx + 1] ?? '');
 
-  const result = runGapAnalysis(cwd, phaseDir, { phaseReqIds });
+  const result = runGapAnalysis(ctx, phaseDir, { phaseReqIds });
   output(result, raw, result.table || result.summary);
 }
 

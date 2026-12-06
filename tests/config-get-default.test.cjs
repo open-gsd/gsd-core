@@ -48,6 +48,7 @@ const io = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'io.cjs'
 // observes anything, since error() never calls it.
 const { ExitError } = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'cli-exit.cjs'));
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /**
  * cmdConfigGet's error() path (gsd-core/bin/lib/io.cjs) now throws ExitError
@@ -1802,7 +1803,7 @@ describe('#6029: schema-default arm (#2256) emits the declared default on both o
   });
 
   test('a capability-registry key with a number default', () => {
-    const entry = Object.entries(getCapabilityConfigSchema(tmp))
+    const entry = Object.entries(getCapabilityConfigSchema(resolveProjectContext(tmp)))
       .find(([, def]) => def && typeof def === 'object' && typeof def.default === 'number');
     assert.ok(entry, 'the capability registry declares at least one number default');
     const [key, def] = entry;

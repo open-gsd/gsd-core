@@ -8,6 +8,7 @@ const { makeFakeClock } = require('./helpers/clock.cjs');
 
 // Built lib is the test target (same surface the rest of the suite imports).
 const planningWorkspaceDirect = require('../gsd-core/bin/lib/planning-workspace.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { withPlanningLock } = planningWorkspaceDirect;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -70,7 +71,7 @@ describe('withPlanningLock surfaces mkdir failure fast (epic #1879 / F16, #1884)
     const clock = makeFakeClock(0);
     let ran = false;
     assert.throws(
-      () => withPlanningLock(tmpDir, () => { ran = true; return 'should-not-run'; }, clock),
+      () => withPlanningLock(stubProjectContext(tmpDir), () => { ran = true; return 'should-not-run'; }, clock),
       (err) => err && err.code === 'EACCES',
       'mkdir EACCES must surface as EACCES, not be swallowed into a phantom lock contention'
     );
@@ -83,7 +84,7 @@ describe('withPlanningLock surfaces mkdir failure fast (epic #1879 / F16, #1884)
     failMkdirFor(t, path.join(tmpDir, '.planning'), 'ENOSPC');
     const clock = makeFakeClock(0);
     assert.throws(
-      () => withPlanningLock(tmpDir, () => 'x', clock),
+      () => withPlanningLock(stubProjectContext(tmpDir), () => 'x', clock),
       (err) => err && err.code === 'ENOSPC',
       'mkdir ENOSPC must surface as ENOSPC immediately'
     );
@@ -95,7 +96,7 @@ describe('withPlanningLock surfaces mkdir failure fast (epic #1879 / F16, #1884)
     const clock = makeFakeClock(0);
     let captured;
     try {
-      withPlanningLock(tmpDir, () => 'x', clock);
+      withPlanningLock(stubProjectContext(tmpDir), () => 'x', clock);
     } catch (err) {
       captured = err;
     }
@@ -107,7 +108,7 @@ describe('withPlanningLock surfaces mkdir failure fast (epic #1879 / F16, #1884)
   test('normal path is unaffected: creatable .planning/ still runs the critical section', () => {
     // No monkeypatch — .planning/ is creatable in the writable tmpDir.
     const clock = makeFakeClock(0);
-    const result = withPlanningLock(tmpDir, () => 'ran-ok', clock);
+    const result = withPlanningLock(stubProjectContext(tmpDir), () => 'ran-ok', clock);
     assert.strictEqual(result, 'ran-ok', 'fn() must run and return when the planning dir is creatable');
     assert.ok(fs.existsSync(path.join(tmpDir, '.planning', '.lock')) === false,
       'lock is released after the critical section');
@@ -131,7 +132,7 @@ describe('withPlanningLock surfaces mkdir failure fast (epic #1879 / F16, #1884)
     });
 
     const clock = makeFakeClock(0);
-    const result = withPlanningLock(tmpDir, () => 'survived-the-race', clock);
+    const result = withPlanningLock(stubProjectContext(tmpDir), () => 'survived-the-race', clock);
     assert.strictEqual(result, 'survived-the-race', 'the critical section must still run after the transient race resolves');
     assert.strictEqual(writeAttempts, 1, 'the race must have been hit exactly once (sanity check on the mock)');
     assert.ok(clock.nowValue > 0, 'a genuine retry must have consumed at least one sleep cycle (nowValue=' + clock.nowValue + 'ms)');

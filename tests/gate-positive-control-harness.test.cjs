@@ -129,7 +129,7 @@ describe('runScenario — isolation', () => {
 
   test('each scenario gets its own project: state does not leak between runs', () => {
     const dirs = [];
-    const record = (input) => { dirs.push(input.projectDir); return verdict('pass', false); };
+    const record = (input) => { dirs.push(input.ctx.projectRoot); return verdict('pass', false); };
     runScenario(record, { args: [] });
     runScenario(record, { args: [] });
     assert.equal(new Set(dirs).size, 2);

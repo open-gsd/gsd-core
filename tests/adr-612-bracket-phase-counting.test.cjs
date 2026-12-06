@@ -38,6 +38,7 @@ const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const phaseIdHelpers = require('../gsd-core/bin/lib/phase-id.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 let tmpDir;
 
@@ -1021,7 +1022,7 @@ describe('#612 PR-2: extractCurrentMilestone never throws on a poisoned env', ()
     try {
       process.env.GSD_WORKSTREAM = '../evil';
       const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
-      const out = rp.extractCurrentMilestone(ROADMAP, dir);
+      const out = rp.extractCurrentMilestone(ROADMAP, resolveProjectContext(dir));
       assert.equal(typeof out, 'string', 'must return content, not throw');
       assert.ok(out.length > 0);
     } finally {
@@ -1559,7 +1560,7 @@ describe('#612 PR-2 B2 round-2: the bracket boundary is a CONTENT discriminator,
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     const scope = rp.extractCurrentMilestone(
       fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8'),
-      tmpDir,
+      resolveProjectContext(tmpDir),
     );
     assert.ok(scope.length < roadmap.length, 'pinned scope === full document before this fix (fell through to content.length)');
     assert.ok(scope.includes('01: One') && scope.includes('02: Two'), 'the milestone\'s own phases must survive scoping');
@@ -1700,7 +1701,7 @@ Docs for authors:
     const ms = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
     const scope = rp.extractCurrentMilestone(
       fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8'),
-      tmpDir,
+      resolveProjectContext(tmpDir),
     );
     const fenceCount = (scope.match(/^```/gm) || []).length;
     assert.equal(fenceCount % 2, 0, 'pinned an ODD (unbalanced) fence count before this fix');
@@ -2039,7 +2040,7 @@ Phases are listed under their milestone.
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     const scope = rp.extractCurrentMilestone(
       fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8'),
-      tmpDir,
+      resolveProjectContext(tmpDir),
     );
     assert.equal(scope, roadmap, 'pinned a truncated scope (bytes [11,124) dropped) before this fix');
     const f = rp.getMilestonePhaseFilter(stubProjectContext(tmpDir));
@@ -2203,7 +2204,7 @@ Some prose that happens to mention v2.0 in a deep heading.
     const rp = require('../gsd-core/bin/lib/roadmap-parser.cjs');
     const scope = rp.extractCurrentMilestone(
       fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8'),
-      tmpDir,
+      resolveProjectContext(tmpDir),
     );
     assert.ok(scope.includes('v2.0 notes'), 'pinned dropped before this fix — the level-4 heading wrongly won the earliest-of-either scan and truncated the preamble at itself');
     assert.equal(readTotal(), 2);

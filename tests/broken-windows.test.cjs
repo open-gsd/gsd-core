@@ -38,6 +38,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const brokenWindowsLib = require('../gsd-core/bin/lib/broken-windows.cjs');
 const lockMod = require('../gsd-core/bin/lib/capability-lock.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   REASON,
   WindowsError,
@@ -1760,7 +1761,7 @@ describe('#1950-H2 / #3689: writeLedgerAtomic pre-image read failure', () => {
     // Seed a real, on-disk ledger via a genuine (unmocked) append. The
     // branch under test is reached only when readFileSync throws something
     // OTHER than ENOENT, which requires a pre-image to actually exist.
-    cmdWindowsAppend(tmp, ['--kind', 'stub', '--phase', '1', '--description', 'seed entry'], {});
+    cmdWindowsAppend(resolveProjectContext(tmp), ['--kind', 'stub', '--phase', '1', '--description', 'seed entry'], {});
     const ledgerPath = path.join(tmp, '.planning', LEDGER_FILE_NAME);
     assert.ok(fs.existsSync(ledgerPath), 'guard: seed append must have written a ledger file');
     const pristine = fs.readFileSync(ledgerPath, 'utf8');
@@ -1776,7 +1777,7 @@ describe('#1950-H2 / #3689: writeLedgerAtomic pre-image read failure', () => {
       };
 
       try {
-        cmdWindowsAppend(tmp, ['--kind', 'stub', '--phase', '2', '--description', 'second entry'], {});
+        cmdWindowsAppend(resolveProjectContext(tmp), ['--kind', 'stub', '--phase', '2', '--description', 'second entry'], {});
       } catch (e) {
         caught = e;
       }

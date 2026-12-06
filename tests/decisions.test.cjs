@@ -36,6 +36,7 @@ const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { routeCheckCommand } = require('../gsd-core/bin/lib/check-command-router.cjs');
 const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Regression #1364: markdown-header fallback ───────────────────────────────
 
@@ -982,7 +983,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nREQ-01 is covered here.\n');
 
-    const result = runGapAnalysis(tmpDir, phaseDir);
+    const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
     assert.ok(
       result.summary.includes('format mismatch') || result.summary.includes('possible format'),
       `Summary must mention format mismatch. Got: "${result.summary}"`
@@ -999,7 +1000,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nSome plan.\n');
 
-    const result = runGapAnalysis(tmpDir, phaseDir);
+    const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
     assert.ok(
       result.summary.includes('format mismatch') || result.summary.includes('possible format'),
       `Summary must mention format mismatch. Got: "${result.summary}"`
@@ -1015,7 +1016,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nREQ-01 is covered. D-01 is covered.\n');
 
-    const result = runGapAnalysis(tmpDir, phaseDir);
+    const result = runGapAnalysis(resolveProjectContext(tmpDir), phaseDir);
     assert.ok(
       !result.summary.includes('format mismatch') && !result.summary.includes('possible format'),
       `Valid input must NOT show format mismatch. Got: "${result.summary}"`
@@ -3372,7 +3373,7 @@ describe('#4939: decision-coverage answers a caller error for a phase directory 
       return realWriteSync.call(fs, fd, ...args);
     });
     try {
-      routeCheckCommand({ args: ['check', subcommand, phaseDir, contextPath], cwd: tmpDir, raw: false });
+      routeCheckCommand({ args: ['check', subcommand, phaseDir, contextPath], ctx: resolveProjectContext(tmpDir), raw: false });
     } finally {
       t.mock.restoreAll();
     }

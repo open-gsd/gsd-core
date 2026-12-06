@@ -634,7 +634,7 @@ const {
 // #5759: bounded config.json reader shared with the runtime (non-blocking open, regular file, 1 MiB cap).
 const { readConfigFileBounded } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
 // #6032: the owner names the project config path; the installer's walk-up probe takes it from there.
-const { rootConfigPath: gsdRootConfigPath } = require(path.join(_gsdLibDir, 'planning-workspace.cjs'));
+const { rootConfigPathFrom: gsdRootConfigPath } = require(path.join(_gsdLibDir, 'planning-workspace.cjs'));
 let _capabilityRegistry;
 try {
   _capabilityRegistry = require(path.join(_gsdLibDir, 'capability-registry.cjs'));

@@ -15,6 +15,7 @@ const { isDeepStrictEqual } = require('node:util');
 const declaredDefaults = require('../gsd-core/bin/shared/config-defaults.manifest.json');
 const { VALID_CONFIG_KEYS, getCapabilityConfigSchema } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function withLayers(run) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-config-value-'));
@@ -534,7 +535,7 @@ describe('Config Value Resolution Module (#5096)', () => {
     for (const section of ['workflow', 'git', 'planning', 'planner', 'review']) {
       const samples = ['root', 'global-defaults'].map((source) =>
         withLayers((cwd) => {
-          const schema = getCapabilityConfigSchema(cwd);
+          const schema = getCapabilityConfigSchema(resolveProjectContext(cwd));
           const defaults = declaredDefaults[section];
           const fields = new Set(Object.keys(defaults));
           for (const key of [...VALID_CONFIG_KEYS, ...Object.keys(schema)]) {

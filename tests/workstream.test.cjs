@@ -11,6 +11,8 @@ const path = require('path');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { createFixture, seedWorkstream } = require('./fixtures/index.cjs');
 const { migrateToWorkstreams, getOtherActiveWorkstreams } = require('../gsd-core/bin/lib/workstream.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ─── Helper ──────────────────────────────────────────────────────────────────
 
@@ -298,7 +300,7 @@ describe('session inherits shared marker when pointer-less (#3579)', () => {
       else delete process.env.GSD_SESSION_KEY;
     });
 
-    const resolved = peekActiveWorkstream(tmpDir);
+    const resolved = peekActiveWorkstream(resolveProjectContext(tmpDir));
     assert.strictEqual(resolved, 'alpha');
     assert.strictEqual(fs.readFileSync(markerPath, 'utf-8'), 'alpha\n', 'peek must not mutate the shared marker');
     assert.ok(!fs.existsSync(sessionDir), 'peek must not create a session pointer file');
@@ -354,8 +356,8 @@ describe('session inherits shared marker when pointer-less (#3579)', () => {
       else delete process.env.GSD_SESSION_KEY;
     });
 
-    assert.strictEqual(getActiveWorkstream(flatDir), null);
-    assert.strictEqual(peekActiveWorkstream(flatDir), null);
+    assert.strictEqual(getActiveWorkstream(resolveProjectContext(flatDir)), null);
+    assert.strictEqual(peekActiveWorkstream(resolveProjectContext(flatDir)), null);
   });
 
   test('marker names a non-existent workstream, session has no pointer -> resolves null and the marker file is NOT deleted', () => {
@@ -635,7 +637,7 @@ describe('migrateToWorkstreams', () => {
     const tmpDir = createFixture();
     try {
       assert.throws(
-        () => migrateToWorkstreams(tmpDir, 'bad/name'),
+        () => migrateToWorkstreams(resolveProjectContext(tmpDir), 'bad/name'),
         /Invalid workstream name for migration/
       );
     } finally {
@@ -648,7 +650,7 @@ describe('migrateToWorkstreams', () => {
     try {
       fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'existing'), { recursive: true });
       assert.throws(
-        () => migrateToWorkstreams(tmpDir, 'new-stream'),
+        () => migrateToWorkstreams(resolveProjectContext(tmpDir), 'new-stream'),
         /Already in workstream mode/
       );
     } finally {
@@ -856,7 +858,7 @@ describe('getOtherActiveWorkstreams', () => {
       '---\nstatus: passed\n---\n# Verification\n',
     );
 
-    const others = getOtherActiveWorkstreams(tmpDir, 'alpha');
+    const others = getOtherActiveWorkstreams(resolveProjectContext(tmpDir), 'alpha');
     assert.strictEqual(others.length, 1);
     assert.strictEqual(others[0].name, 'beta');
     assert.strictEqual(others[0].phases, '1/1');
@@ -1074,7 +1076,7 @@ describe('path traversal rejection', () => {
     for (const name of maliciousNames) {
       test(`throws for ${name}`, () => {
         assert.throws(
-          () => setActiveWorkstream(tmpDir, name),
+          () => setActiveWorkstream(stubProjectContext(tmpDir), name),
           { message: /Invalid workstream name/ },
           `should throw for: ${name}`
         );

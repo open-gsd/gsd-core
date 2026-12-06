@@ -16,6 +16,7 @@ const {
   providerAvailability,
   planResearch,
 } = require('../gsd-core/bin/lib/research-provider.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // ---------------------------------------------------------------------------
 // Shared fake-store helpers
@@ -46,7 +47,7 @@ describe('research-provider: TRACER — docs question, store miss', () => {
     const result = await planResearch({
       questions: [{ text: 'How does React useState work?', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -71,7 +72,7 @@ describe('research-provider: fresh cache hit', () => {
     const result = await planResearch({
       questions: [{ text: 'lodash chunk docs', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: true, stale: false }),
     });
@@ -91,7 +92,7 @@ describe('research-provider: stale cache', () => {
     const result = await planResearch({
       questions: [{ text: 'lodash chunk docs', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: true, stale: true }),
     });
@@ -185,7 +186,7 @@ describe('research-provider: providerAvailability', () => {
     const result = await planResearch({
       questions: [{ text: 'latest trends in AI', kind: 'web' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: { exa_search: false, tavily_search: true },
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -247,7 +248,7 @@ describe('research-provider: terminal fallback to websearch', () => {
     const result = await planResearch({
       questions: [{ text: 'current js bundler comparison', kind: 'web' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: noPremiConfig,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -275,7 +276,7 @@ describe('research-provider: serply is opt-in (#4942)', () => {
     const result = await planResearch({
       questions: [{ text: 'current js bundler comparison', kind }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -337,7 +338,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
         { text: 'use zod', kind: 'docs' },   // valid — must be emitted
       ],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -355,7 +356,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     const result = await planResearch({
       questions: [{ text: null, kind: 'docs' }, { text: 'valid', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -368,7 +369,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     const result = await planResearch({
       questions: [{ text: '', kind: 'docs' }, { text: 'valid2', kind: 'docs' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });
@@ -381,7 +382,7 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     const result = await planResearch({
       questions: [{ kind: 'docs' }, { kind: 'web' }],
       ecosystem: 'npm',
-      cwd: '/tmp',
+      ctx: stubProjectContext('/tmp'),
       config: FULL_CONFIG,
       store: makeFakeStore({ hit: false, stale: false }),
     });

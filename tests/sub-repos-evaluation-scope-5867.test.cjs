@@ -21,6 +21,7 @@ const {
   evaluateEvaluationScope,
   commitIsAncestor,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.io',
@@ -66,7 +67,7 @@ function commit(repo, rel, message, time) {
   return repo.git('rev-parse', 'HEAD');
 }
 
-const planScope = (ws, options = {}) => resolveEvaluationScope(ws.root, { kind: 'plan', planId: '01-01' }, options);
+const planScope = (ws, options = {}) => resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'plan', planId: '01-01' }, options);
 
 describe('#5867 plan unit across planning.sub_repos', () => {
   test('[regression] the reproduction resolves the commit of a configured sub-repo', () => {
@@ -147,7 +148,7 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     const ws = makeWorkspace(['api', 'web']);
     const a = commit(ws.repos.api, 'a.js', 'fix(quick-260101-abc): a', 1_700_000_000);
     const w = commit(ws.repos.web, 'w.js', 'fix(quick-260101-abc): w', 1_700_000_100);
-    const scope = resolveEvaluationScope(ws.root, { kind: 'quick', id: 'quick-260101-abc' }, { commitsOnly: true });
+    const scope = resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'quick', id: 'quick-260101-abc' }, { commitsOnly: true });
     assert.deepEqual(scope.commits.map((c) => c.sha), [w, a]);
   });
 
@@ -396,7 +397,7 @@ describe('#5867 phase unit across planning.sub_repos', () => {
     const rows = shas.map((sha, i) => `${i + 1}. **Task ${i + 1}: work** - \`${sha}\``).join('\n');
     write(ws.root, `${PHASE_DIR}/01-01-SUMMARY.md`, `# Summary\n\n## Task Commits\n\n${rows}\n\n## Next\n`);
   }
-  const phaseScope = (ws, options = {}) => resolveEvaluationScope(ws.root, { kind: 'phase', phase: '1' }, options);
+  const phaseScope = (ws, options = {}) => resolveEvaluationScope(resolveProjectContext(ws.root), { kind: 'phase', phase: '1' }, options);
 
   test('[happy] task commits listed from two sub-repos resolve to one workspace-relative union', () => {
     const ws = makeWorkspace(['api', 'web']);
@@ -504,7 +505,7 @@ describe('#5867 phase unit across planning.sub_repos', () => {
     assert.equal(scope.source, 'phase-range');
     assert.equal(scope.reason, 'no-summary:no-phase-start-anchor');
     assert.deepEqual(scope.files, []);
-    const verdict = evaluateEvaluationScope({ projectDir: ws.root, args: ['--phase', '1'] });
+    const verdict = evaluateEvaluationScope({ ctx: resolveProjectContext(ws.root), args: ['--phase', '1'] });
     assert.equal(verdict.outcome, 'advisory');
   });
 
@@ -522,7 +523,7 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
   test('[regression] the verb resolves (outcome pass-shaped, not unavailable) for a sub_repos workspace', () => {
     const ws = makeWorkspace(['app']);
     const sha = commit(ws.repos.app, 'src/thing.js', 'feat(01-01): add thing', 1_700_000_000);
-    const result = evaluateEvaluationScope({ projectDir: ws.root, args: ['--plan', '01-01', '--commits-only'] });
+    const result = evaluateEvaluationScope({ ctx: resolveProjectContext(ws.root), args: ['--plan', '01-01', '--commits-only'] });
     assert.notEqual(result.outcome, 'unreadable');
     assert.equal(result.payload.status, 'resolved');
     assert.deepEqual(result.payload.commits.map((c) => c.sha), [sha]);
@@ -533,8 +534,8 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     const red = commit(ws.repos.api, 'a.js', 'test(01-01): red', 1_700_000_000);
     const green = commit(ws.repos.api, 'b.js', 'feat(01-01): green', 1_700_000_100);
     commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_200);
-    assert.equal(commitIsAncestor(ws.root, red, green), true);
-    assert.equal(commitIsAncestor(ws.root, green, red), false);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), red, green), true);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), green, red), false);
   });
 
   test('[negative] a timeout in one repo is never read as "no" because a clone listed after it answered false', () => {
@@ -549,13 +550,13 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
       ? { exitCode: 1, stdout: '', stderr: '', timedOut: true }
       : execGit(args, opts));
     // The clone holds both commits and would say "no" (green is not an ancestor of red).
-    assert.equal(commitIsAncestor(ws.root, green, red), false);
-    assert.equal(commitIsAncestor(ws.root, green, red, timingOutInApi), null);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), green, red), false);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), green, red, timingOutInApi), null);
   });
 
   test('[negative] commitIsAncestor is null when no sub-repo knows the commits', () => {
     const ws = makeWorkspace(['api']);
     const known = commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.equal(commitIsAncestor(ws.root, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', known), null);
+    assert.equal(commitIsAncestor(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', known), null);
   });
 });

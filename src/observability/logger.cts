@@ -31,7 +31,6 @@ import path from 'node:path';
 import { redactEvent } from './redaction.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('../planning-workspace.cjs');
-const { readScopedConfigValue } = planningWorkspace;
 
 const AUDIT_FILE_NAME = '.gsd-trace.jsonl';
 const PLANNING_DIR = '.planning';
@@ -199,7 +198,7 @@ type AuditConfig = { audit: { enabled: boolean } };
  * CONFIG_PARSE_FAILED); otherwise the GSD_AUDIT env var alone decides.
  */
 function _readAuditConfig(cwd: string): AuditConfig {
-  const { present, value } = readScopedConfigValue(cwd, ['audit', 'enabled']);
+  const { present, value } = planningWorkspace.readScopedConfigValueFrom(cwd, ['audit', 'enabled']);
   return { audit: { enabled: present && value === true } };
 }
 
