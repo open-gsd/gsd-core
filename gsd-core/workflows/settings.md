@@ -579,9 +579,7 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": save with `config-save-defaults`, never by writing the file: it merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`, keeping keys this flow omits.
-
-Fill each `<current>` with this run's value (the user's answer, else what `read_current` parsed, its per-key defaults included) as JSON: strings quoted and escaped, booleans and numbers bare. A setting still without a value loses its line and any comma left before `}`. Never write `null`: it deletes the saved default.
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value (default included). Drop a valueless line and any comma before `}`. No `null`: it deletes the key.
 
 ```bash
 DEFAULTS_JSON=$(cat <<'JSON'
@@ -629,7 +627,7 @@ JSON
 gsd_run query config-save-defaults "$DEFAULTS_JSON"
 ```
 
-Non-zero exit: show the error and report Saved as Defaults: No, unless the error reads "Error: Saved" (the save landed). A held lock can take 30 s.
+On non-zero exit show the error; set Saved as Defaults: No unless it reads "Error: Saved".
 </step>
 
 <step name="confirm">
