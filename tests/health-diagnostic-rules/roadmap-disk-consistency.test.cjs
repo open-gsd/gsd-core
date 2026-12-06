@@ -39,6 +39,7 @@ const { RULES } = roadmapDiskConsistency;
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
 const { SCOPE } = require('../../gsd-core/bin/lib/planning-scope.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 function planningDirOf(cwd) {
   return path.join(cwd, '.planning');
@@ -86,7 +87,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     // Phase 2 deliberately has no matching directory.
     makePhaseDir(cwd, '03-baz');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W006').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -109,7 +110,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     makePhaseDir(cwd, '01-foo');
     makePhaseDir(cwd, '02-bar');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W006').check(snapshot), []);
   });
 
@@ -129,7 +130,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     ].join('\n'));
     makePhaseDir(cwd, '01-foo');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W006').check(snapshot), []);
   });
 
@@ -147,7 +148,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     ].join('\n'));
     makePhaseDir(cwd, '01-foo');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W006').check(snapshot), []);
   });
 
@@ -156,7 +157,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 999.1: Icebox'].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W006').check(snapshot), []);
   });
 
@@ -165,7 +166,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## Phases', '', '- [ ] **Phase 5: Widgets** - build them'].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     // Sanity: the phase IS declared (so this is genuinely testing the
     // not-started exclusion, not an empty-declared-phases no-op).
     assert.ok(snapshot.roadmapDeclaredPhases.value.some((p) => p.phaseId === '5'));
@@ -182,7 +183,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
       ),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W006').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].message, 'Phase 6 in ROADMAP.md but no directory on disk');
@@ -193,7 +194,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## Progress', '', '(no phases declared yet)'].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(snapshot.roadmapDeclaredPhases.value, []);
     assert.deepEqual(ruleFor('W006').check(snapshot), []);
   });
@@ -203,7 +204,7 @@ describe('W006 — ROADMAP phase with no disk dir', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W006').check(snapshot), []);
   });
 });
@@ -224,7 +225,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     // Deliberately orphaned: no roadmap entry claims this directory.
     makePhaseDir(cwd, '04-extra');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W007').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -247,7 +248,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     makePhaseDir(cwd, '01-foo');
     makePhaseDir(cwd, '02-bar');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W007').check(snapshot), []);
   });
 
@@ -258,7 +259,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     makePhaseDir(cwd, '01-foo');
     makePhaseDir(cwd, '999-interim');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W007').check(snapshot), []);
   });
 
@@ -271,7 +272,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     makePhaseDir(cwd, 'GSD.03-01-foo');
     makePhaseDir(cwd, 'GSD.999-07-icebox');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W007').check(snapshot);
     assert.deepEqual(
       diagnostics.filter((d) => d.message.includes('999-07-icebox')),
@@ -287,7 +288,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     makePhaseDir(cwd, 'GSD.03-01-foo');
     makePhaseDir(cwd, 'GSD.00-01-backlog');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W007').check(snapshot);
     assert.deepEqual(
       diagnostics.filter((d) => d.message.includes('00-01-backlog')),
@@ -309,7 +310,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     makePhaseDir(cwd, '01-foo');
     makePhaseDir(cwd, 'P0.1-2-x');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W007').check(snapshot);
     assert.ok(
       diagnostics.some((d) => d.message.includes('P0.1-2')),
@@ -322,7 +323,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## Progress', '', '(no phases declared yet)'].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(snapshot.allPhaseDirNames.value, []);
     assert.deepEqual(ruleFor('W007').check(snapshot), []);
   });
@@ -337,7 +338,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     makePhaseDir(cwd, '01-foo');
     makePhaseDir(cwd, '04-extra');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(
       snapshot.phaseDirs.value,
       ['01-foo'],
@@ -356,7 +357,7 @@ describe('W007 — disk dir with no ROADMAP entry', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     makePhaseDir(cwd, '01-foo');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(snapshot.roadmapDeclaredPhases, { value: [], scope: SCOPE.UNREADABLE });
     assert.deepEqual(ruleFor('W007').check(snapshot), []);
   });

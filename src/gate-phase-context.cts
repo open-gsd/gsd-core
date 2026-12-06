@@ -36,7 +36,7 @@ import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapModule = require('./roadmap.cjs');
-import { contextForRoot } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { getRoadmapPhaseWithFallback } = roadmapModule;
 
 /**
@@ -55,11 +55,13 @@ const { getRoadmapPhaseWithFallback } = roadmapModule;
  * read paths, they do not grant access the user's own shell lacks. Only the project's own
  * `.planning` is honoured; any other symlink target is still refused.
  */
-export function resolveContainedPath(inputPath: string, projectDir: string): string | GateUsageFailure {
+export function resolveContainedPath(inputPath: string, ctx: ProjectContext): string | GateUsageFailure {
+  requireProjectContext(ctx, 'resolveContainedPath');
+  const projectDir = ctx.projectRoot;
   const candidate = path.isAbsolute(inputPath) ? inputPath : path.join(projectDir, inputPath);
   const contained =
     tryWithinRoot(candidate, projectDir, PathAcceptance.AbsoluteInsideRoot) ??
-    tryWithinRoot(candidate, planningRoot(projectDir), PathAcceptance.AbsoluteInsideRoot);
+    tryWithinRoot(candidate, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot);
   if (contained === null) {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, `path escapes its allowed directory: ${inputPath}`);
   }
@@ -88,11 +90,12 @@ export function unresolvableProbeVerdict(readError: string): UnreadableVerdict {
  * inlined before #5139. `found` is the absolute directory; `none` is "no such phase"; `unreadable`
  * is a locator that failed while looking (a gate must not read that as "no phase").
  */
-export function resolvePhaseDir(projectDir: string, phase: string): Evidence<string> {
+export function resolvePhaseDir(ctx: ProjectContext, phase: string): Evidence<string> {
+  requireProjectContext(ctx, 'resolvePhaseDir');
+  const projectDir = ctx.projectRoot;
   let result: ReturnType<typeof findPhaseInternal> | string;
   try {
-    const rootCtx = contextForRoot(projectDir);
-    result = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
+    result = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx));
   } catch (err) {
     return evidenceFromError<string>(err, `phase ${phase}`);
   }
@@ -122,14 +125,14 @@ export function resolvePhaseDir(projectDir: string, phase: string): Evidence<str
  * scope. Throws when `phasesDir` cannot be listed; both callers sit inside their non-blocking catch.
  */
 export function resolvePhaseDirByToken(
-  cwd: string,
+  ctx: ProjectContext,
   phasesDir: string,
   phaseArg: string,
   directoryContext?: PhaseDirectoryContext,
 ): string | null {
-  const rootCtx = contextForRoot(cwd);
-  const dirCtx = directoryContext ?? phaseDirectoryOptions(rootCtx);
-  const lookup = resolvePhaseDirectoryLookup(rootCtx, phaseArg, undefined, dirCtx);
+  requireProjectContext(ctx, 'resolvePhaseDirByToken');
+  const dirCtx = directoryContext ?? phaseDirectoryOptions(ctx);
+  const lookup = resolvePhaseDirectoryLookup(ctx, phaseArg, undefined, dirCtx);
   const dirEntries = fs.readdirSync(phasesDir, { withFileTypes: true });
   const dirNames = dirEntries.filter((e) => e.isDirectory()).map((e) => e.name);
   // #4304: both drift gates resolve a directory in the current checkout.
@@ -153,8 +156,9 @@ export function findUiSpecInDir(phaseDir: string): Evidence<string> {
  * The phase's `*-UI-SPEC.md`: `found` (absolute path), `none` (no phase directory, or no spec in
  * it), or `unreadable` (the phase lookup or the directory read failed — the spec may exist).
  */
-export function locateUiSpec(projectDir: string, phase: string): Evidence<string> {
-  const phaseDir = resolvePhaseDir(projectDir, phase);
+export function locateUiSpec(ctx: ProjectContext, phase: string): Evidence<string> {
+  requireProjectContext(ctx, 'locateUiSpec');
+  const phaseDir = resolvePhaseDir(ctx, phase);
   if (phaseDir.kind !== 'found') return phaseDir;
   return findUiSpecInDir(phaseDir.value);
 }
@@ -177,10 +181,11 @@ export interface RoadmapPhaseLookup {
  * — "could not look" — instead of reading as an empty, non-frontend roadmap. Shared by
  * `ui-plan-gate` and `ui-safety-gate`.
  */
-export function lookupRoadmapPhase(projectDir: string, phase: string): RoadmapPhaseLookup {
+export function lookupRoadmapPhase(ctx: ProjectContext, phase: string): RoadmapPhaseLookup {
+  requireProjectContext(ctx, 'lookupRoadmapPhase');
   let section: string | null;
   try {
-    section = getRoadmapPhaseWithFallback(contextForRoot(projectDir), phase);
+    section = getRoadmapPhaseWithFallback(ctx, phase);
   } catch (err) {
     const failure = evidenceFromError<string>(err, 'ROADMAP.md');
     if (failure.kind === 'unreadable') {
@@ -190,7 +195,7 @@ export function lookupRoadmapPhase(projectDir: string, phase: string): RoadmapPh
   }
   if (section !== null) return { phaseSection: section, phaseLookupFailed: false };
   // Distinguish: ROADMAP.md missing (no-roadmap project) vs phase not found in ROADMAP.
-  const roadmap = readTextEvidence(path.join(planningDir(projectDir), 'ROADMAP.md'));
+  const roadmap = readTextEvidence(path.join(planningDir(ctx), 'ROADMAP.md'));
   if (roadmap.kind === 'unreadable') {
     return { phaseSection: '', phaseLookupFailed: false, readError: roadmap.reason };
   }

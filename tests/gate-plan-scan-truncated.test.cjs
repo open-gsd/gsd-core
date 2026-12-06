@@ -31,6 +31,7 @@ const { evaluateGapAnalysisPlanPost } = require('../gsd-core/bin/lib/gate-gap-an
 const { evaluateApiCoverageVerifyPre } = require('../gsd-core/bin/lib/gate-api-coverage-verify-pre.cjs');
 const { resolveEvaluationScope } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { readPlanScanEvidence, readPlanSetEvidence } = require('../gsd-core/bin/lib/gate-evidence.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const dirs = [];
 afterEach(() => { while (dirs.length > 0) cleanup(dirs.pop()); });
@@ -60,11 +61,11 @@ function project() {
 }
 
 const IN_PROCESS_HOSTS = [
-  ['check tdd-review-checkpoint', (dir) => evaluateTddReviewCheckpoint({ projectDir: dir, args: ['1'] })],
-  ['check decision-coverage-plan', (dir) => evaluateDecisionCoveragePlan({ projectDir: dir, args: [PHASE, `${PHASE}/01-CONTEXT.md`] })],
-  ['check decision-coverage-verify', (dir) => evaluateDecisionCoverageVerify({ projectDir: dir, args: [PHASE, `${PHASE}/01-CONTEXT.md`] })],
-  ['check gap-analysis-plan-post', (dir) => evaluateGapAnalysisPlanPost({ projectDir: dir, args: [PHASE] })],
-  ['check api-coverage-verify-pre', (dir) => evaluateApiCoverageVerifyPre({ projectDir: dir, args: ['1'] })],
+  ['check tdd-review-checkpoint', (dir) => evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] })],
+  ['check decision-coverage-plan', (dir) => evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: [PHASE, `${PHASE}/01-CONTEXT.md`] })],
+  ['check decision-coverage-verify', (dir) => evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(dir), args: [PHASE, `${PHASE}/01-CONTEXT.md`] })],
+  ['check gap-analysis-plan-post', (dir) => evaluateGapAnalysisPlanPost({ ctx: resolveProjectContext(dir), args: [PHASE] })],
+  ['check api-coverage-verify-pre', (dir) => evaluateApiCoverageVerifyPre({ ctx: resolveProjectContext(dir), args: ['1'] })],
 ];
 
 describe('an unreadable nested plans/ is outcome unreadable in every gate that sources plans from the scan (in-process)', () => {
@@ -84,12 +85,12 @@ describe('an unreadable nested plans/ is outcome unreadable in every gate that s
 
   test('check evaluation-scope (phase): the summaries of a truncated scan are not a narrower scope — it is unresolvable', () => {
     const dir = project();
-    const broken = withFsFailure('readdirSync', isNestedPlansDir, 'EACCES', () => resolveEvaluationScope(dir, { kind: 'phase', phase: '1' }));
+    const broken = withFsFailure('readdirSync', isNestedPlansDir, 'EACCES', () => resolveEvaluationScope(resolveProjectContext(dir), { kind: 'phase', phase: '1' }));
     assert.equal(broken.status, 'unresolvable');
     assert.match(broken.reason, /phase-dir-unreadable/, JSON.stringify(broken));
     // Control: with a readable plans/ the scope resolves the summaries (it may still be unresolvable for
     // lack of commits in this fixture, but never because the phase directory could not be read).
-    const control = resolveEvaluationScope(dir, { kind: 'phase', phase: '1' });
+    const control = resolveEvaluationScope(resolveProjectContext(dir), { kind: 'phase', phase: '1' });
     assert.doesNotMatch(control.reason ?? '', /phase-dir-unreadable/, JSON.stringify(control));
   });
 });

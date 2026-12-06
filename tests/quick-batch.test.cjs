@@ -51,6 +51,7 @@ const { filterAlreadyExecuted } = require('../gsd-core/bin/lib/quick-batch-dispa
 const { generateSlugInternal } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /**
  * A single `mkfifo` subprocess call, near-instant. Distinct from
@@ -143,7 +144,7 @@ describe('quick-batch: task-list parsing', () => {
       const listPath = path.join(dir, '.planning', 'tasks.txt');
       fs.writeFileSync(listPath, '- alpha\n- beta\n');
       const inline = parseTaskList('- alpha\n- beta\n');
-      const fromFile = parseTaskListFromFile(dir, listPath);
+      const fromFile = parseTaskListFromFile(resolveProjectContext(dir), listPath);
       assert.equal(fromFile.ok, true);
       assert.deepEqual(fromFile.value, inline.value);
     } finally {
@@ -154,7 +155,7 @@ describe('quick-batch: task-list parsing', () => {
   test('row 6: --file ../../../etc/passwd is rejected as a traversal escape', () => {
     const dir = mkTmpProject();
     try {
-      const result = parseTaskListFromFile(dir, '../../../etc/passwd');
+      const result = parseTaskListFromFile(resolveProjectContext(dir), '../../../etc/passwd');
       assert.equal(result.ok, false);
       assert.match(result.reason, /escapes allowed directory|validation failed/);
     } finally {
@@ -170,7 +171,7 @@ describe('quick-batch: task-list parsing', () => {
       fs.writeFileSync(secretPath, '- a\n- b\n');
       const linkPath = path.join(dir, '.planning', 'escape.txt');
       fs.symlinkSync(secretPath, linkPath);
-      const result = parseTaskListFromFile(dir, linkPath);
+      const result = parseTaskListFromFile(resolveProjectContext(dir), linkPath);
       assert.equal(result.ok, false);
       assert.match(result.reason, /escapes allowed directory|validation failed/);
     } finally {
@@ -184,7 +185,7 @@ describe('quick-batch: task-list parsing', () => {
     try {
       const subdir = path.join(dir, '.planning', 'a-directory');
       fs.mkdirSync(subdir);
-      const result = parseTaskListFromFile(dir, subdir);
+      const result = parseTaskListFromFile(resolveProjectContext(dir), subdir);
       assert.equal(result.ok, false);
       assert.match(result.reason, /not a regular file/);
     } finally {
@@ -211,7 +212,7 @@ describe('quick-batch: task-list parsing', () => {
         t.skip('mkfifo exited successfully but created no file on this platform');
         return;
       }
-      const result = parseTaskListFromFile(dir, fifoPath);
+      const result = parseTaskListFromFile(resolveProjectContext(dir), fifoPath);
       assert.equal(result.ok, false);
       assert.match(result.reason, /not a regular file/);
     } finally {
@@ -289,7 +290,7 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
   test('row 13: allocate N=5 quick ids in one batch-init call — 5 distinct ids', () => {
     const dir = mkTmpProject();
     try {
-      const result = allocateQuickIds(dir, 5);
+      const result = allocateQuickIds(resolveProjectContext(dir), 5);
       assert.equal(result.ok, true);
       assert.equal(result.value.length, 5);
       assert.equal(new Set(result.value).size, 5);
@@ -302,7 +303,7 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
   test('row 13 boundary-1: allocate N=1', () => {
     const dir = mkTmpProject();
     try {
-      const result = allocateQuickIds(dir, 1);
+      const result = allocateQuickIds(resolveProjectContext(dir), 1);
       assert.equal(result.ok, true);
       assert.equal(result.value.length, 1);
     } finally {
@@ -313,7 +314,7 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
   test('row 13 boundary invalid: allocate N=0 is rejected', () => {
     const dir = mkTmpProject();
     try {
-      const result = allocateQuickIds(dir, 0);
+      const result = allocateQuickIds(resolveProjectContext(dir), 0);
       assert.equal(result.ok, false);
     } finally {
       cleanupDir(dir);
@@ -324,13 +325,13 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
     const dir = mkTmpProject();
     try {
       const clock = makeFakeClock(Date.UTC(2026, 0, 15, 10, 0, 0)); // fixed instant
-      const first = allocateQuickIds(dir, 1, { clock });
+      const first = allocateQuickIds(resolveProjectContext(dir), 1, { clock });
       assert.equal(first.ok, true);
       const naturalId = first.value[0];
       // Simulate a real dispatched quick-task directory already claiming that id.
       fs.mkdirSync(path.join(dir, '.planning', 'quick', `${naturalId}-existing-task`), { recursive: true });
 
-      const second = allocateQuickIds(dir, 1, { clock });
+      const second = allocateQuickIds(resolveProjectContext(dir), 1, { clock });
       assert.equal(second.ok, true);
       assert.notEqual(second.value[0], naturalId);
       assert.match(second.value[0], /^\d{6}-[0-9a-z]{3}$/);
@@ -565,7 +566,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(resumed.ok, true);
       assert.deepEqual(resumed.value.eligible.slice().sort(), [item2.quick_id, item3.quick_id].sort());
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.value.items.find((it) => it.quick_id === item1.quick_id).status, 'complete');
     } finally {
       cleanupDir(dir);
@@ -613,7 +614,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       const batchDir = path.join(dir, '.planning', 'quick-batches', 'x1');
       fs.mkdirSync(batchDir, { recursive: true });
       fs.writeFileSync(path.join(batchDir, 'BATCH.json'), '{"schema_version":1,"items":[');
-      const result = loadBatch(dir, 'x1');
+      const result = loadBatch(resolveProjectContext(dir), 'x1');
       assert.equal(result.ok, false);
       assert.match(result.reason, /not valid JSON/);
     } finally {
@@ -632,7 +633,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
         created_at: '2026-01-01T00:00:00.000Z',
         items: [{ quick_id: '260101-abc', description: 'ok', status: 'not-a-real-status', depends_on: [], planned_files: [] }],
       }));
-      const result = loadBatch(dir, 'x2');
+      const result = loadBatch(resolveProjectContext(dir), 'x2');
       assert.equal(result.ok, false);
       assert.match(result.reason, /invalid or missing status/);
     } finally {
@@ -646,7 +647,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       const batchDir = path.join(dir, '.planning', 'quick-batches', 'x2b');
       fs.mkdirSync(batchDir, { recursive: true });
       fs.writeFileSync(path.join(batchDir, 'BATCH.json'), JSON.stringify({ schema_version: 1, batch_id: 'x2b' }));
-      const result = loadBatch(dir, 'x2b');
+      const result = loadBatch(resolveProjectContext(dir), 'x2b');
       assert.equal(result.ok, false);
     } finally {
       cleanupDir(dir);
@@ -667,7 +668,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
           worktree: path.join(dir, 'nonexistent-worktree'),
         }],
       }));
-      const result = loadBatch(dir, 'x3');
+      const result = loadBatch(resolveProjectContext(dir), 'x3');
       assert.equal(result.ok, false);
       assert.match(result.reason, /worktree that does not exist/);
     } finally {
@@ -680,7 +681,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
     try {
       const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
-      const loaded = loadBatch(dir, created.value.batchId);
+      const loaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(loaded.ok, true);
       assert.ok(loaded.value.items.every((it) => it.status === 'pending'));
     } finally {
@@ -734,7 +735,7 @@ describe('quick-batch: exactly-once STATE completion', () => {
       assert.equal(appended.ok, true);
       fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), appended.value.content);
 
-      const preResume = loadBatch(dir, created.value.batchId);
+      const preResume = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(preResume.value.items.find((it) => it.quick_id === item.quick_id).status, 'pending');
 
       const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
@@ -747,7 +748,7 @@ describe('quick-batch: exactly-once STATE completion', () => {
       const occurrences = state.split(item.quick_id).length - 1;
       assert.equal(occurrences, 1, 'never a duplicate row');
 
-      const postResume = loadBatch(dir, created.value.batchId);
+      const postResume = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(postResume.value.items.find((it) => it.quick_id === item.quick_id).status, 'complete');
     } finally {
       cleanupDir(dir);
@@ -783,14 +784,14 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       // merge. BATCH.json is untouched — still `pending` — and no STATE.md
       // row exists (that is written only in Step 9, well after this point).
       const slug = generateSlugInternal(crashed.description);
-      const itemDir = path.join(planningPaths(dir).quick, `${crashed.quick_id}-${slug}`);
+      const itemDir = path.join(planningPaths(stubProjectContext(dir)).quick, `${crashed.quick_id}-${slug}`);
       fs.mkdirSync(itemDir, { recursive: true });
       fs.writeFileSync(
         path.join(itemDir, `${crashed.quick_id}-SUMMARY.md`),
         '---\nstatus: complete\n---\n\n# Summary\n\nDid the thing.\n',
       );
 
-      const preResume = loadBatch(dir, created.value.batchId);
+      const preResume = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(
         preResume.value.items.find((it) => it.quick_id === crashed.quick_id).status,
         'pending',
@@ -816,7 +817,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       const executedIds = resumed.value.eligible.filter((quickId) => {
         const item = resumed.value.manifest.items.find((it) => it.quick_id === quickId);
         const itemSlug = generateSlugInternal(item.description);
-        const summaryPath = path.join(planningPaths(dir).quick, `${quickId}-${itemSlug}`, `${quickId}-SUMMARY.md`);
+        const summaryPath = path.join(planningPaths(stubProjectContext(dir)).quick, `${quickId}-${itemSlug}`, `${quickId}-SUMMARY.md`);
         return fs.existsSync(summaryPath);
       });
       assert.deepEqual(executedIds, [crashed.quick_id], 'only the crashed item has a real on-disk SUMMARY.md');
@@ -830,7 +831,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       // SUMMARY.md on disk, not yet merged) already expects to find.
       assert.equal(fs.existsSync(path.join(itemDir, `${crashed.quick_id}-SUMMARY.md`)), true);
       assert.equal(
-        loadBatch(dir, created.value.batchId).value.items.find((it) => it.quick_id === crashed.quick_id).status,
+        loadBatch(resolveProjectContext(dir), created.value.batchId).value.items.find((it) => it.quick_id === crashed.quick_id).status,
         'pending',
         'filterAlreadyExecuted performs no BATCH.json write — merge-wave.md still finds it pending with an on-disk SUMMARY.md',
       );
@@ -854,7 +855,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       const executedIds = resumed.value.eligible.filter((quickId) => {
         const it = resumed.value.manifest.items.find((x) => x.quick_id === quickId);
         const s = generateSlugInternal(it.description);
-        return fs.existsSync(path.join(planningPaths(dir).quick, `${quickId}-${s}`, `${quickId}-SUMMARY.md`));
+        return fs.existsSync(path.join(planningPaths(stubProjectContext(dir)).quick, `${quickId}-${s}`, `${quickId}-SUMMARY.md`));
       });
       assert.deepEqual(executedIds, []);
 
@@ -977,7 +978,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
         description: item.description, date: '2026-01-01', commit: 'sha-abc123',
       });
       assert.equal(result.ok, true);
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.value.items.find((it) => it.quick_id === item.quick_id).commit, 'sha-abc123');
     } finally {
       cleanupDir(dir);
@@ -1024,7 +1025,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
       assert.equal(result.ok, false);
       assert.match(result.reason, /base revision diverged/);
       // Refusal must not touch the manifest.
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.ok(reloaded.value.items.every((it) => it.status === 'pending'));
     } finally {
       cleanupDir(dir);
@@ -1069,7 +1070,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
         options: 'not-an-object',
         items: [{ quick_id: '260101-abc', description: 'ok', status: 'pending', depends_on: [], planned_files: [] }],
       }));
-      const result = loadBatch(dir, 'x4');
+      const result = loadBatch(resolveProjectContext(dir), 'x4');
       assert.equal(result.ok, false);
       assert.match(result.reason, /invalid options/);
     } finally {
@@ -1088,7 +1089,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
         created_at: '2026-01-01T00:00:00.000Z',
         items: [{ quick_id: '260101-abc', description: 'ok', status: 'pending', depends_on: [], planned_files: [] }],
       }));
-      const result = loadBatch(dir, 'x5');
+      const result = loadBatch(resolveProjectContext(dir), 'x5');
       assert.equal(result.ok, true);
       assert.deepEqual(result.value.options, {});
       assert.equal(result.value.base_revision, null);
@@ -1155,7 +1156,7 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
       assert.deepEqual(updatedB.planned_files, ['src/b.ts']);
 
       // Durably persisted — a fresh loadBatch sees the same values.
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       const reloadedB = reloaded.value.items.find((it) => it.quick_id === itemB.quick_id);
       assert.deepEqual(reloadedB.depends_on, [itemA.quick_id]);
@@ -1261,7 +1262,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
         // A FRESH loadBatch call — standing in for a brand-new coordinator
         // process (its own ephemeral worktree manifest would be empty) —
         // must still recover the durable triple.
-        const reloaded = loadBatch(dir, created.value.batchId);
+        const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
         assert.equal(reloaded.ok, true);
         const reloadedA = reloaded.value.items.find((it) => it.quick_id === itemA.quick_id);
         assert.equal(reloadedA.dispatched_worktree, wtDir);
@@ -1302,7 +1303,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
       ]);
       assert.equal(cleared.ok, true, 'clearing must succeed even though the path no longer exists on disk — this is exactly why these fields are NOT the pre-existing `worktree` field');
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true, 'a SUBSEQUENT loadBatch must not fail on the now-null dispatched_worktree field');
       const reloadedA = reloaded.value.items.find((it) => it.quick_id === itemA.quick_id);
       assert.equal(reloadedA.dispatched_worktree, null);
@@ -1329,7 +1330,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
       manifest.items[0].dispatched_branch = 12345;
       fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, false);
       assert.match(reloaded.reason, /dispatched_branch/);
     } finally {
@@ -1351,7 +1352,7 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
       assert.equal(result.ok, false);
       assert.match(result.reason, /no item 999999-zzz/);
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       assert.deepEqual(reloaded.value.items, created.value.manifest.items, 'manifest is byte-unchanged after a rejected update');
     } finally {
@@ -1372,7 +1373,7 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
       assert.equal(result.ok, false);
       assert.match(result.reason, /unknown dependency reference/);
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       assert.deepEqual(reloaded.value.items.find((it) => it.quick_id === itemA.quick_id).depends_on, []);
     } finally {
@@ -1422,7 +1423,7 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
 
       // The manifest still reflects only the first (valid) update — the
       // rejected cyclic update never persisted.
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       const reloadedA = reloaded.value.items.find((it) => it.quick_id === itemA.quick_id);
       assert.deepEqual(reloadedA.depends_on, [], 'A was never actually updated to depend on B');
@@ -1587,7 +1588,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       delete doc.head_revision;
       fs.writeFileSync(manifestPath, JSON.stringify(doc, null, 2));
-      assert.equal(loadBatch(dir, id).ok, true);
+      assert.equal(loadBatch(resolveProjectContext(dir), id).ok, true);
       assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, true);
       assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, false);
     });
@@ -1599,7 +1600,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       doc.head_revision = 42;
       fs.writeFileSync(manifestPath, JSON.stringify(doc, null, 2));
-      const r = loadBatch(dir, id);
+      const r = loadBatch(resolveProjectContext(dir), id);
       assert.equal(r.ok, false);
       assert.match(r.reason, /invalid head_revision field/);
     });

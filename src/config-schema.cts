@@ -20,6 +20,7 @@ import {
   RUNTIME_STATE_KEYS,
   DYNAMIC_KEY_PATTERNS,
 } from './configuration.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // Frozen first-party capability config-schema — the fallback when no project cwd
 // is available (cwd-agnostic call sites).
@@ -32,7 +33,9 @@ const capabilityRegistry = require('./capability-registry.cjs') as {
 // supplied, compose installed overlay capabilities for THAT project — LAZILY (never
 // at module load: a bare require of this module never scans the filesystem) —
 // falling back to the frozen first-party schema. Without a cwd, first-party only.
-function _capabilityConfigSchema(cwd?: string): Record<string, unknown> {
+function _capabilityConfigSchema(ctx?: ProjectContext): Record<string, unknown> {
+  if (ctx !== undefined) requireProjectContext(ctx, '_capabilityConfigSchema');
+  const cwd = ctx?.projectRoot;
   if (typeof cwd === 'string' && cwd) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
@@ -47,9 +50,10 @@ function _capabilityConfigSchema(cwd?: string): Record<string, unknown> {
   return fp && typeof fp === 'object' ? fp : {};
 }
 
-function isCapabilityConfigKey(keyPath: string, cwd?: string): boolean {
+function isCapabilityConfigKey(keyPath: string, ctx?: ProjectContext): boolean {
+  if (ctx !== undefined) requireProjectContext(ctx, 'isCapabilityConfigKey');
   if (typeof keyPath !== 'string') return false;
-  return Object.prototype.hasOwnProperty.call(_capabilityConfigSchema(cwd), keyPath);
+  return Object.prototype.hasOwnProperty.call(_capabilityConfigSchema(ctx), keyPath);
 }
 
 /**
@@ -67,9 +71,10 @@ function isCentralConfigKey(keyPath: string): boolean {
  * Returns true if keyPath is a valid central, runtime-state, dynamic, or
  * federated Capability config key.
  */
-function isValidConfigKey(keyPath: string, cwd?: string): boolean {
+function isValidConfigKey(keyPath: string, ctx?: ProjectContext): boolean {
+  if (ctx !== undefined) requireProjectContext(ctx, 'isValidConfigKey');
   if (isCentralConfigKey(keyPath)) return true;
-  return isCapabilityConfigKey(keyPath, cwd);
+  return isCapabilityConfigKey(keyPath, ctx);
 }
 
 export = {
