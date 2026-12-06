@@ -60,7 +60,7 @@ const { buildPlanningSnapshot } = planningSnapshotMod;
 import onboardProjectionMod = require('./onboard-projection.cjs');
 const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
@@ -117,11 +117,13 @@ interface SummaryVerification {
  *   stays a pure-filesystem check with no subprocess cost.
  */
 function verifySummaryCore(
-  cwd: string,
+  ctx: ProjectContext,
   summaryPath: string,
   checkFileCount?: number,
   opts?: { checkCommits?: boolean; worktreeRoot?: string },
 ): SummaryVerification {
+  requireProjectContext(ctx, 'verifySummaryCore');
+  const cwd = ctx.projectRoot;
   // #5859: init emits absolute paths (#2376); resolve keeps a relative path cwd-anchored.
   const fullPath = path.resolve(cwd, summaryPath);
   const checkCount = checkFileCount || 2;
@@ -296,7 +298,7 @@ function cmdVerifySummary(
   if (!summaryPath) {
     error('summary-path required');
   }
-  const result = verifySummaryCore(ctx.projectRoot, summaryPath, checkFileCount, { worktreeRoot: ctx.worktreeRoot });
+  const result = verifySummaryCore(ctx, summaryPath, checkFileCount, { worktreeRoot: ctx.worktreeRoot });
   output(result, raw, result.passed ? 'passed' : 'failed');
 }
 
@@ -1777,11 +1779,13 @@ function cmdVerifyPlanStructure(ctx: ProjectContext, filePath: string, raw: bool
   );
 }
 
-function cmdVerifyPhaseCompleteness(cwd: string, phase: string, raw: boolean): void {
+function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyPhaseCompleteness');
+  const cwd = ctx.projectRoot;
   if (!phase) {
     error('phase required');
   }
-  const rootCtx = contextForRoot(cwd);
+  const rootCtx = ctx;
   const phaseInfoRaw = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   if (!phaseInfoRaw || !(phaseInfoRaw as unknown as Record<string, unknown>)['found']) {
     // An unresolvable phase is "could not look" (#5170): there is no phase to evaluate.
@@ -1845,7 +1849,9 @@ function stripLineSuffix(ref: string): string {
   return ref.replace(/:\d+(?:-\d+)?$/, '');
 }
 
-function cmdVerifyReferences(cwd: string, filePath: string, raw: boolean): void {
+function cmdVerifyReferences(ctx: ProjectContext, filePath: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyReferences');
+  const cwd = ctx.projectRoot;
   if (!filePath) {
     error('file path required');
   }
@@ -1949,7 +1955,9 @@ function cmdVerifyCommits(ctx: ProjectContext, hashes: string[], raw: boolean): 
   );
 }
 
-function cmdVerifyArtifacts(cwd: string, planFilePath: string, raw: boolean): void {
+function cmdVerifyArtifacts(ctx: ProjectContext, planFilePath: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyArtifacts');
+  const cwd = ctx.projectRoot;
   if (!planFilePath) {
     error('plan file path required');
   }
@@ -2109,7 +2117,9 @@ function collectPromisedFilesAtOrAfterWave(phaseDir: string, minWave: number): {
   return { files: promised, unreadable };
 }
 
-function cmdVerifyKeyLinks(cwd: string, planFilePath: string, raw: boolean): void {
+function cmdVerifyKeyLinks(ctx: ProjectContext, planFilePath: string, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyKeyLinks');
+  const cwd = ctx.projectRoot;
   if (!planFilePath) {
     error('plan file path required');
   }
@@ -2398,8 +2408,10 @@ function diagnosticToIssueEntry(diagnostic: HealthDiagnostic, slash: (name: stri
   };
 }
 
-function cmdValidateConsistency(cwd: string, raw: boolean): void {
-  const planBase = planningDir(cwd);
+function cmdValidateConsistency(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdValidateConsistency');
+  const cwd = ctx.projectRoot;
+  const planBase = planningDir(ctx);
   const roadmapPath = path.join(planBase, 'ROADMAP.md');
   const errors: string[] = [];
   const warnings: IssueEntry[] = [];
@@ -2421,7 +2433,7 @@ function cmdValidateConsistency(cwd: string, raw: boolean): void {
   // verbatim — not a second, independently-drifting copy) plus the four new
   // C001-C004 rules, against the same `PlanningSnapshot` `validate.health`
   // builds.
-  const snapshot = buildPlanningSnapshot(cwd);
+  const snapshot = buildPlanningSnapshot(ctx);
   const diagnostics = evaluateConsistencyRules(snapshot);
 
   // Every current C0NN/W006/W007 diagnostic is `SEVERITY.WARNING` (confirmed
@@ -2474,7 +2486,7 @@ function cmdValidateHealth(
   // rootBase resolves to the PROJECT-scoped planning root (`.planning[/<project>]`
   // — PROJECT.md, config.json live here; #3749). Workstream-free by construction:
   // planningDir(cwd, null) honors GSD_PROJECT and suppresses GSD_WORKSTREAM.
-  const rootBase = planningDir(cwd, null);
+  const rootBase = planningDir(ctx, null);
   const _slashRuntime = resolveRuntime(cwd);
   const slash = (name: string) => formatGsdSlash(name, _slashRuntime) as string;
 
@@ -2502,7 +2514,7 @@ function cmdValidateHealth(
   // function used to run inline (verify.cts, pre-migration) — see the
   // design doc's "Output-shape preservation" section for the exact
   // Diagnostic -> IssueEntry mapping contract this reproduces.
-  const snapshot = buildPlanningSnapshot(cwd, { repoRoot: ctx.repoRoot });
+  const snapshot = buildPlanningSnapshot(ctx, { repoRoot: ctx.repoRoot });
   const diagnostics = evaluateRules(snapshot);
   // #5118: an out-of-set verification report status is carried by the
   // snapshot (`verificationStatusError`) and reported as the W030 finding — a
@@ -2537,13 +2549,13 @@ function cmdValidateHealth(
   // (`verify.cts`, W024) verbatim, advisory-only: it only ever appends to
   // `warnings`, never touches `status`/`errors`/the repair set.
   {
-    const wsBase = planningDir(cwd);
+    const wsBase = planningDir(ctx);
     const statePath = path.join(wsBase, 'STATE.md');
     if (fs.existsSync(statePath)) {
       try {
         const stateContent = fs.readFileSync(statePath, 'utf-8');
         const fm = extractFrontmatter(stateContent) as Record<string, unknown>;
-        const freshness = readStateHeadFreshness(cwd, fm['state_head']);
+        const freshness = readStateHeadFreshness(ctx, fm['state_head']);
         if (
           freshness.commits_behind !== null &&
           freshness.commits_behind >= STATE_HEAD_ADVISORY_COMMITS
@@ -2571,7 +2583,7 @@ function cmdValidateHealth(
   // alone now actually trigger `backfillMilestones` — the disclosed latent-
   // bug fix from `verify.cts:2504`'s previously-unreachable inner gate (see
   // design doc "Known limits").
-  const repairResult = applyRepairs(cwd, diagnostics, Boolean(options['repair']), Boolean(options['backfill']));
+  const repairResult = applyRepairs(ctx, diagnostics, Boolean(options['repair']), Boolean(options['backfill']));
   // The legacy `repairs_performed` shape never carried a `code` field —
   // strip it before it reaches JSON output.
   const repairActions = repairResult.details.map(({ code: _code, ...rest }) => rest);
@@ -2600,7 +2612,9 @@ function cmdValidateHealth(
   return result;
 }
 
-function cmdValidateAgents(cwd: string, raw: boolean): void {
+function cmdValidateAgents(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdValidateAgents');
+  const cwd = ctx.projectRoot;
   const runtime = resolveRuntime(cwd);
   const agentStatus = checkAgentsInstalled(runtime, cwd);
   const expected = Object.keys(MODEL_PROFILES);
@@ -2663,7 +2677,6 @@ function cmdValidateAgents(cwd: string, raw: boolean): void {
 function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[]): void {
   requireProjectContext(ctx, 'cmdStampCodebaseMap');
   // #6879 (ADR-4908 §3): the map documents live under the project root; the stamped HEAD is the checkout's.
-  const cwd = ctx.projectRoot;
   const gitCwd = ctx.worktreeRoot;
   // Non-hoisted: load-order matters for circular dep guard
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- drift.cjs is an export= CommonJS module
@@ -2685,7 +2698,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // must not conjure the directory. The per-document existence check inside
     // the lock is the one that matters -- a map deleted after this probe lands
     // on `no-codebase-map` there rather than being recreated as stubs.
-    const codebaseDir = path.join(planningDir(cwd), 'codebase');
+    const codebaseDir = path.join(planningDir(ctx), 'codebase');
     if (!fs.existsSync(codebaseDir)) {
       emit(skip('no-codebase-dir'));
       return;
@@ -2719,7 +2732,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // one that resolved HEAD or listed the present documents before waiting on
     // the lock would write its now-stale sha over the newer one, or recreate a
     // document deleted while it waited as a frontmatter-only stub.
-    const result = withPlanningLock(cwd, () => {
+    const result = withPlanningLock(ctx, () => {
       const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
       if (revProbe.exitCode !== 0) return skip('not-a-git-repo');
       const commit = revProbe.stdout.trim();

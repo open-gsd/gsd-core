@@ -274,7 +274,7 @@ The shape is **hybrid**:
 - A `reviewer` body is admissible on `role: "runtime"`, so an existing runtime capability — `codex`, `antigravity` — keeps **one** manifest that is both an installable runtime and a reviewer lane.
 - A third role, `role: "reviewer"`, exists for lane-only CLIs that GSD never installs into. There are currently 4: `coderabbit`, `llama-cpp`, `lm-studio`, `ollama`.
 
-Current role counts across `capabilities/`: `feature` 24, `runtime` 19, `reviewer` 4.
+Current role counts across `capabilities/`: `feature` 25, `runtime` 19, `reviewer` 4.
 
 All 11 shipped lane declarations carry all 18 fields below.
 

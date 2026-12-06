@@ -16,6 +16,7 @@ const { renderPendingTodosMarkdown } = initLib;
 const { cleanup } = require('./helpers.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const MAX = 240;
 
@@ -209,8 +210,8 @@ test('renderPendingTodosMarkdown: cap is deterministic w.r.t. base-path length (
   const todoAt = (base) =>
     makeTodo({ path: path.join(base, TODO_RELATIVE_TAIL), needs: 'Add a max-attempts cap.' });
 
-  const fromShort = renderPendingTodosMarkdown([todoAt(shortBase)], shortBase);
-  const fromLong = renderPendingTodosMarkdown([todoAt(longBase)], longBase);
+  const fromShort = renderPendingTodosMarkdown([todoAt(shortBase)], resolveProjectContext(shortBase));
+  const fromLong = renderPendingTodosMarkdown([todoAt(longBase)], resolveProjectContext(longBase));
 
   assert.equal(fromLong, fromShort, 'bullet must not depend on where the repo is checked out');
   assert.match(fromShort, /Needs Add a max-attempts cap\.$/);
@@ -223,7 +224,7 @@ test('renderPendingTodosMarkdown: cap is deterministic w.r.t. base-path length (
 
 test('renderPendingTodosMarkdown: already-relative path is byte-stable with and without projectRoot', () => {
   const todo = makeTodo({ needs: 'define retry behavior' });
-  const withRoot = renderPendingTodosMarkdown([todo], path.resolve('/', 'gsd-2618-rel-root'));
+  const withRoot = renderPendingTodosMarkdown([todo], resolveProjectContext(path.resolve('/', 'gsd-2618-rel-root')));
   assert.equal(withRoot, renderPendingTodosMarkdown([todo]));
 });
 
@@ -244,7 +245,7 @@ test('renderPendingTodosMarkdown: long base + long title still bounds the bullet
     title: 'A'.repeat(300),
     needs: 'something',
   });
-  const line = renderPendingTodosMarkdown([todo], base);
+  const line = renderPendingTodosMarkdown([todo], resolveProjectContext(base));
   assert.ok(line.length <= MAX, `expected <= ${MAX}, got ${line.length}`);
   assert.doesNotMatch(line, /Needs/, 'needs clause must be dropped before title is touched');
   assert.match(line, /…/);
@@ -257,7 +258,7 @@ test('renderPendingTodosMarkdown: absolute path outside projectRoot renders a ..
     path.resolve('/', 'gsd-2618-outside-sibling'),
     TODO_RELATIVE_TAIL,
   );
-  const line = renderPendingTodosMarkdown([makeTodo({ path: outsideTodo })], root);
+  const line = renderPendingTodosMarkdown([makeTodo({ path: outsideTodo })], resolveProjectContext(root));
   // The ../-form legitimately CONTAINS the absolute path as a substring, so a
   // plain includes() negative is a false positive — assert the property
   // itself: the link target is relative, never the absolute path.
@@ -273,14 +274,14 @@ test('renderPendingTodosMarkdown: absolute path outside projectRoot renders a ..
 
 test('renderPendingTodosMarkdown: path equal to projectRoot falls back to the raw link target', () => {
   const root = path.resolve('/', 'gsd-2618-eq-root');
-  const line = renderPendingTodosMarkdown([makeTodo({ path: root })], root);
+  const line = renderPendingTodosMarkdown([makeTodo({ path: root })], resolveProjectContext(root));
   assert.ok(line.includes(`[todo file](${root})`));
 });
 
 test('renderPendingTodosMarkdown: non-string path keeps the empty-link fallback', () => {
   const line = renderPendingTodosMarkdown(
     [makeTodo({ path: 42 })],
-    path.resolve('/', 'gsd-2618-num-root'),
+    resolveProjectContext(path.resolve('/', 'gsd-2618-num-root')),
   );
   assert.match(line, /\[todo file\]\(\)$/);
 });

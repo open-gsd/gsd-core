@@ -5,6 +5,11 @@
       "id": "statusline",
       "file": "hooks/gsd-statusline.js",
       "why": "a hook cannot require the compiled CLI (#3582), so it carries an inline copy of the grammar"
+    },
+    {
+      "id": "autopause-shared",
+      "file": "hooks/lib/autopause-shared.js",
+      "why": "the autopause hooks (#4846, ADR-7025) cannot require the compiled CLI (#3582), so the shared hook library carries an inline copy of the grammar"
     }
   ],
   "cases": [

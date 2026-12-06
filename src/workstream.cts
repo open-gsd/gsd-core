@@ -67,7 +67,8 @@ interface MigrateResult {
  * into .planning/workstreams/{name}/. Shared files (PROJECT.md, config.json,
  * milestones/, research/, codebase/, todos/) stay in place.
  */
-function migrateToWorkstreams(cwd: string, workstreamName: string): MigrateResult {
+function migrateToWorkstreams(ctx: ProjectContext, workstreamName: string): MigrateResult {
+  requireProjectContext(ctx, 'migrateToWorkstreams');
   try {
     assertValidActiveWorkstreamName(workstreamName, 'Invalid workstream name for migration');
   } catch {
@@ -77,7 +78,7 @@ function migrateToWorkstreams(cwd: string, workstreamName: string): MigrateResul
     throw new Error(reservedWorkstreamNameMessage(workstreamName));
   }
 
-  const baseDir = planningRoot(cwd);
+  const baseDir = planningRoot(ctx);
   const wsDir = path.join(baseDir, 'workstreams', workstreamName);
 
   if (fs.existsSync(path.join(baseDir, 'workstreams'))) {
@@ -132,7 +133,7 @@ function cmdWorkstreamCreate(ctx: ProjectContext, name: string | null | undefine
     error(reservedWorkstreamNameMessage(slug));
   }
 
-  const baseDir = planningRoot(cwd);
+  const baseDir = planningRoot(ctx);
   if (!fs.existsSync(baseDir)) {
     error(`.planning/ directory not found — run ${formatGsdSlash('new-project', resolveRuntime(cwd)) as string} first`);
   }
@@ -176,7 +177,7 @@ function cmdWorkstreamCreate(ctx: ProjectContext, name: string | null | undefine
       }
 
       try {
-        migration = migrateToWorkstreams(cwd, existingWsName);
+        migration = migrateToWorkstreams(ctx, existingWsName);
       } catch (e) {
         output({ created: false, error: 'migration_failed', message: (e as Error).message }, raw, undefined);
         return;
@@ -219,7 +220,7 @@ function cmdWorkstreamCreate(ctx: ProjectContext, name: string | null | undefine
     platformWriteSync(statePath, stateContent);
   }
 
-  setActiveWorkstream(cwd, slug);
+  setActiveWorkstream(ctx, slug);
 
   const relPath = toPosixPath(path.relative(cwd, wsDir));
   output({
@@ -235,8 +236,7 @@ function cmdWorkstreamCreate(ctx: ProjectContext, name: string | null | undefine
 
 function cmdWorkstreamList(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdWorkstreamList');
-  const cwd = ctx.projectRoot;
-  const inventory = listWorkstreamInventories(cwd);
+  const inventory = listWorkstreamInventories(ctx);
   if (inventory.mode === 'flat') {
     output({ mode: 'flat', workstreams: [], message: inventory.message }, raw, undefined);
     return;
@@ -262,7 +262,6 @@ function cmdWorkstreamList(ctx: ProjectContext, raw: boolean): void {
 
 function cmdWorkstreamStatus(ctx: ProjectContext, name: string | null | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdWorkstreamStatus');
-  const cwd = ctx.projectRoot;
   if (!name) error('workstream name required. Usage: workstream status <name>');
   try {
     assertValidActiveWorkstreamName(name, INVALID_ACTIVE_WORKSTREAM_NAME_MESSAGE);
@@ -270,13 +269,13 @@ function cmdWorkstreamStatus(ctx: ProjectContext, name: string | null | undefine
     error(INVALID_ACTIVE_WORKSTREAM_NAME_MESSAGE);
   }
 
-  const wsDir = path.join(planningRoot(cwd), 'workstreams', name!);
+  const wsDir = path.join(planningRoot(ctx), 'workstreams', name!);
   if (!fs.existsSync(wsDir)) {
     output({ found: false, workstream: name }, raw, undefined);
     return;
   }
 
-  const inv = inspectWorkstream(cwd, name!);
+  const inv = inspectWorkstream(ctx, name!);
   if (!inv) {
     output({ found: false, workstream: name }, raw, undefined);
     return;
@@ -307,7 +306,7 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
     error(INVALID_ACTIVE_WORKSTREAM_NAME_MESSAGE);
   }
 
-  const root = planningRoot(cwd);
+  const root = planningRoot(ctx);
   const wsRoot = path.join(root, 'workstreams');
   const wsDir = path.join(wsRoot, name!);
 
@@ -316,8 +315,8 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
     return;
   }
 
-  const active = getActiveWorkstream(cwd);
-  if (active === name) setActiveWorkstream(cwd, null as unknown as string);
+  const active = getActiveWorkstream(ctx);
+  if (active === name) setActiveWorkstream(ctx, null as unknown as string);
 
   const archiveDir = path.join(root, 'milestones');
   const today = realClock.localToday();
@@ -341,7 +340,7 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
       try { retryRenameSync(path.join(archivePath, fname), path.join(wsDir, fname)); } catch { /* ignore */ }
     }
     try { fs.rmSync(archivePath, { recursive: true }); } catch { /* ignore */ }
-    if (active === name) setActiveWorkstream(cwd, name!);
+    if (active === name) setActiveWorkstream(ctx, name!);
     output({ completed: false, error: 'archive_failed', message: (err as Error).message, workstream: name }, raw, undefined);
     return;
   }
@@ -367,13 +366,12 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
 
 function cmdWorkstreamSet(ctx: ProjectContext, name: string | null | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdWorkstreamSet');
-  const cwd = ctx.projectRoot;
   if (!name || name === '--clear') {
     if (name !== '--clear') {
       error('Workstream name required. Usage: workstream set <name> (or workstream set --clear to unset)');
     }
-    const previous = getActiveWorkstream(cwd);
-    setActiveWorkstream(cwd, null as unknown as string);
+    const previous = getActiveWorkstream(ctx);
+    setActiveWorkstream(ctx, null as unknown as string);
     output({ active: null, cleared: true, previous: previous || null }, raw, undefined);
     return;
   }
@@ -386,28 +384,26 @@ function cmdWorkstreamSet(ctx: ProjectContext, name: string | null | undefined, 
     return;
   }
 
-  const wsDir = path.join(planningRoot(cwd), 'workstreams', name);
+  const wsDir = path.join(planningRoot(ctx), 'workstreams', name);
   if (!fs.existsSync(wsDir)) {
     output({ active: null, error: 'not_found', workstream: name }, raw, undefined);
     return;
   }
 
-  setActiveWorkstream(cwd, name);
+  setActiveWorkstream(ctx, name);
   output({ active: name, set: true }, raw, name);
 }
 
 function cmdWorkstreamGet(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdWorkstreamGet');
-  const cwd = ctx.projectRoot;
-  const active = getActiveWorkstream(cwd);
-  const wsRoot = path.join(planningRoot(cwd), 'workstreams');
+  const active = getActiveWorkstream(ctx);
+  const wsRoot = path.join(planningRoot(ctx), 'workstreams');
   output({ active, mode: fs.existsSync(wsRoot) ? 'workstream' : 'flat' }, raw, active || 'none');
 }
 
 function cmdWorkstreamProgress(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdWorkstreamProgress');
-  const cwd = ctx.projectRoot;
-  const inventory = listWorkstreamInventories(cwd);
+  const inventory = listWorkstreamInventories(ctx);
   if (inventory.mode === 'flat') {
     output({ mode: 'flat', workstreams: [], message: inventory.message }, raw, undefined);
     return;
@@ -434,13 +430,14 @@ function cmdWorkstreamProgress(ctx: ProjectContext, raw: boolean): void {
  * Used to detect whether the milestone has active parallel work
  * when a workstream finishes its last phase.
  */
-function getOtherActiveWorkstreams(cwd: string, excludeWs: string): Array<{
+function getOtherActiveWorkstreams(ctx: ProjectContext, excludeWs: string): Array<{
   name: string;
   status: string;
   current_phase: string | null;
   phases: string;
 }> {
-  return getOtherActiveWorkstreamInventories(cwd, excludeWs).map(ws => ({
+  requireProjectContext(ctx, 'getOtherActiveWorkstreams');
+  return getOtherActiveWorkstreamInventories(ctx, excludeWs).map(ws => ({
     name: ws.name,
     status: ws.status,
     current_phase: ws.current_phase ?? null,
