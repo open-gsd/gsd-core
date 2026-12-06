@@ -1746,7 +1746,7 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
 
   test('a v1 batch is upgraded to schema 2 by its first write, with planned set by the upgrade rule', () => {
     withProject((dir) => {
-      const id = createViaCli(dir, ['one', 'two', 'three', 'four', 'five', 'six']);
+      const id = createViaCli(dir, ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']);
       const doc = toV1(readDoc(dir, id));
       doc.items[0].status = 'complete';
       doc.items[0].commit = 'aaaa001';
@@ -1755,13 +1755,15 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       doc.items[3].status = 'failed';
       doc.items[4].commit = 'aaaa005'; // pending with a commit
       doc.items[5].status = 'blocked';
+      doc.items[6].dispatched_worktree = '/wt/seven'; // pending, dispatched (worktree only)
+      doc.items[7].dispatched_base = 'aaaa008'; // pending, dispatched (base only)
       writeDoc(dir, id, doc);
 
       const r = qb(dir, ['update', '--batch', id, '--updates', '[]']);
       assert.equal(r.success, true, r.error);
       const after = readDoc(dir, id);
       assert.equal(after.schema_version, 2);
-      assert.deepEqual(after.items.map((it) => it.planned), [true, true, false, true, true, true]);
+      assert.deepEqual(after.items.map((it) => it.planned), [true, true, false, true, true, true, true, true]);
       for (const it of after.items) {
         assert.deepEqual(
           { merged: it.merged, merge_in_flight: it.merge_in_flight, verifier_status: it.verifier_status },
@@ -1769,6 +1771,25 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
         );
       }
       assert.deepEqual(JSON.parse(r.output).manifest, after, 'the verb returns what it wrote');
+    });
+  });
+
+  test('a v1 batch whose first write is a planning update is upgraded before the update applies', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['first task', 'second task']);
+      writeDoc(dir, id, toV1(readDoc(dir, id)));
+      const [a, b] = readDoc(dir, id).items;
+      const updates = [
+        { quickId: a.quick_id, dependsOn: [], plannedFiles: ['src/a.ts'] },
+        { quickId: b.quick_id, dispatchedBranch: 'qb/b' },
+      ];
+      const r = qb(dir, ['update', '--batch', id, '--updates', JSON.stringify(updates)]);
+      assert.equal(r.success, true, r.error);
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      // a is marked by the update; b is judged as loaded (pending, nothing dispatched yet)
+      assert.deepEqual(after.items.map((it) => it.planned), [true, false]);
+      assert.equal(after.items[1].dispatched_branch, 'qb/b');
     });
   });
 
@@ -1792,6 +1813,28 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       // planned is judged on the batch as loaded, plus every item the same write completes
       assert.deepEqual(after.items.map((it) => it.planned), [false, true]);
       assert.deepEqual(after.items.map((it) => it.status), ['pending', 'complete']);
+    });
+  });
+
+  test('a resume that upgrades a v1 batch judges planned before its status transitions', () => {
+    withProject((dir) => {
+      const id = createViaCli(dir, ['task a', 'task b', 'task c', 'task d']);
+      const doc = toV1(readDoc(dir, id));
+      const [a, b, c, d] = doc.items;
+      b.status = 'blocked'; // blocked on a; a completes, so b reverts to pending
+      b.depends_on = [a.quick_id];
+      c.depends_on = [d.quick_id]; // pending on a failed item, so c becomes blocked
+      d.status = 'failed';
+      writeDoc(dir, id, doc);
+      writeStateRowFor(dir, a); // a completed in the crash window
+
+      const r = qb(dir, ['resume', '--batch', id]);
+      assert.equal(r.success, true, r.error);
+      const after = readDoc(dir, id);
+      assert.equal(after.schema_version, 2);
+      assert.deepEqual(after.items.map((it) => it.status), ['complete', 'pending', 'blocked', 'failed']);
+      // as loaded: a pending but completed by this write, b blocked, c pending, d failed
+      assert.deepEqual(after.items.map((it) => it.planned), [true, true, false, true]);
     });
   });
 
@@ -1835,17 +1878,18 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
 
   test('an update that persists dependsOn and plannedFiles marks the item planned; no other update does', () => {
     withProject((dir) => {
-      const id = createViaCli(dir, ['first task', 'second task', 'third task']);
-      const [a, b, c] = readDoc(dir, id).items;
+      const id = createViaCli(dir, ['first task', 'second task', 'third task', 'fourth task']);
+      const [a, b, c, d] = readDoc(dir, id).items;
       const updates = [
         { quickId: a.quick_id, dependsOn: [], plannedFiles: ['src/a.ts'] },
         { quickId: b.quick_id, dispatchedWorktree: '/wt/b', dispatchedBranch: 'qb/b', dispatchedBase: 'aaaa111' },
         { quickId: c.quick_id, dependsOn: [a.quick_id] },
+        { quickId: d.quick_id, plannedFiles: ['src/d.ts'] },
       ];
       assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify(updates)]).success);
-      assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false]);
+      assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false, false]);
       assert.ok(qb(dir, ['update', '--batch', id, '--head-revision', 'bbbb222']).success);
-      assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false]);
+      assert.deepEqual(readDoc(dir, id).items.map((it) => it.planned), [true, false, false, false]);
       // a planned mark is never cleared by a later update
       assert.ok(qb(dir, ['update', '--batch', id, '--updates', JSON.stringify([{ quickId: a.quick_id, dependsOn: [] }])]).success);
       assert.equal(readDoc(dir, id).items[0].planned, true);
