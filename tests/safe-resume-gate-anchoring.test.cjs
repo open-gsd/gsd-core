@@ -26,6 +26,7 @@ const path = require('node:path');
 const { createTempGitProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveEvaluationScope, planSubjectPattern } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 
@@ -90,7 +91,7 @@ describe('#4003 / #5164 — safe_resume_gate plan-commit lookups ask the resolve
     g(['commit', '--allow-empty', '-m', 'feat(2-20): adjacent plan must not match']);
     g(['commit', '--allow-empty', '-m', 'feat: mentions 02-02 in prose but not in scope']);
 
-    const subjects = (options) => resolveEvaluationScope(repo, { kind: 'plan', planId: '02-02' }, { commitsOnly: true, ...options })
+    const subjects = (options) => resolveEvaluationScope(resolveProjectContext(repo), { kind: 'plan', planId: '02-02' }, { commitsOnly: true, ...options })
       .commits.map((c) => c.subject);
 
     const bounded = subjects({ milestoneBound: true });
@@ -218,7 +219,7 @@ describe('#4379 — the TDD RED pathspec is language-agnostic', () => {
     const dir = createTempGitProject('gsd-4379-resolver-');
     t.after(() => cleanup(dir));
     const specs = shippedRedPathspec();
-    const redCommits = () => resolveEvaluationScope(dir, { kind: 'plan', planId: '1-01' }, { pathspecs: specs, commitsOnly: true, maxCommits: 1 }).commits;
+    const redCommits = () => resolveEvaluationScope(resolveProjectContext(dir), { kind: 'plan', planId: '1-01' }, { pathspecs: specs, commitsOnly: true, maxCommits: 1 }).commits;
 
     fs.writeFileSync(path.join(dir, 'impl.go'), 'package x\n');
     gitOrThrow(['add', '-A'], { cwd: dir });

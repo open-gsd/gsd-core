@@ -96,7 +96,7 @@ function runEffortSync({ cwd, home, configDir, runtime, dryRun, preload = '' }) 
   const script = [
     preload,
     `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-    `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+    `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
   ].join('\n');
   const spawned = runNode(['-e', script], {
     cwd,

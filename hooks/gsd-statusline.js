@@ -69,8 +69,8 @@ const {
 const { resolveActiveWorkstream, peekActiveWorkstream } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
 // #6935: the store takes the ProjectContext; the hook walks up from the session's directory itself, so each directory
 // it probes is handed over as exactly that root (no ancestor walk, no main-checkout fallback).
-const { contextForRoot } = require('../gsd-core/bin/lib/project-context.cjs');
-const { listAvailableWorkstreams, planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { listAvailableWorkstreamsFrom, planningPathsFrom } = require('../gsd-core/bin/lib/planning-workspace.cjs');
 
 // --- Per-session pause marker (#6797, ADR-4962 Decisions 1, 2, 4, 7) --------------------------------
 // "This session is paused" means a handoff file that belongs to it exists under .planning/. The handoff
@@ -705,17 +705,17 @@ function readGsdState(dir, opts = {}) {
       return flatState;
     }
 
-    if (listAvailableWorkstreams(current).length > 0) {
+    if (listAvailableWorkstreamsFrom(current).length > 0) {
       let resolvedWs = null;
       try {
-        resolvedWs = resolveActiveWorkstream(contextForRoot(current), [], process.env, { getStored: peekActiveWorkstream }).ws;
+        resolvedWs = resolveActiveWorkstream(resolveProjectContext(current, { explicit: current }), [], process.env, { getStored: peekActiveWorkstream }).ws;
       } catch (e) {
         resolvedWs = null;
       }
 
       if (!resolvedWs) return { noActiveWorkstream: true };
 
-      const wsState = readStateFileOrNull(planningPaths(current, resolvedWs).state);
+      const wsState = readStateFileOrNull(planningPathsFrom(current, resolvedWs).state);
       if (wsState !== null && stateFreshness && wsState.stateHead) {
         wsState.freshness = deriveStateFreshness(current, wsState.stateHead);
       }

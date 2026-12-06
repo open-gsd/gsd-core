@@ -503,6 +503,22 @@ Three things are different, and a test must not depend on the old behavior:
 
 Do not write into a template (`gitTemplateRoot`). A test process that changes one fails at exit.
 
+### A lint rule over source is paired with a control that measures behavior
+
+A syntactic rule sees spelled-out code and nothing else, so the property it protects also gets a
+test that runs the code (#6047, ADR-4908 §6). `local/no-raw-root-resolution` rejects a raw root
+resolver in source; `tests/worktree-subdir-controls.test.cjs` runs every verb of `verbUniverse()`
+from a linked-worktree subdirectory and requires the main checkout's HEAD, status and file digest
+to be byte-identical afterwards.
+
+- A verb not named in `CONTROLS` or `EXEMPT` is swept with no arguments, so adding a verb adds
+  coverage without an edit. Do not add a verb to `EXEMPT` to make the test pass: an entry needs a
+  reason that says why the verb cannot run, and an entry naming no verb fails.
+- A `CONTROLS` entry also requires the worktree to change (`acts`) or a non-zero exit (`refuses`).
+  A control that cannot fail is removed, not kept.
+- A rule's known limit (an argv assembled at run time) is stated in the rule's header and covered
+  by the control, not by widening the rule until it flags unrelated code.
+
 ---
 
 ## ESLint rule reference
@@ -514,6 +530,7 @@ Do not write into a template (`gitTemplateRoot`). A test process that changes on
 | `local/no-elapsed-assertion` | `error` (promoted by #3331, precondition delivered by #3314) | Assertions on `Date.now()` delta, `process.hrtime()`, `performance.now()` comparisons |
 | `local/no-adhoc-timeout-literal` | `error` | Bare numeric `timeout`/`timeoutMs` option literal in `tests/**/*.cjs` (PR #4428) |
 | `local/no-adhoc-env-isolation` | `error` (no options; allowlist retired by #6040) | A hand-written PATH split/filter or HOME/USERPROFILE env in `tests/**/*.cjs`; `tests/helpers/isolated-env.cjs` is the only route and the only exempt file |
+| `local/no-raw-root-resolution` | `error` (#6047) | In `src/`, `bin/`, `gsd-core/bin/` and `hooks/` outside `src/project-context.cts`: a call to a retired root resolver, or an argv array holding `rev-parse` with `--show-toplevel` or `--git-common-dir` |
 | `no-only-tests/no-only-tests` | `error` | `test.only`/`describe.only`/`it.only` committed to non-scratch files |
 | `no-restricted-syntax` (ban 1) | `error` | Top-level `setTimeout` in `ExpressionStatement` |
 | `no-restricted-syntax` (ban 2) | `error` | `.only` member access on `test`/`it`/`describe` (belt-and-suspenders) |

@@ -1439,12 +1439,12 @@
     {
       "id": "SEAM.project-context.enforced-by",
       "klass": "SEAM",
-      "value": "test:tests/project-context.test.cjs"
+      "value": "lint-rule:no-raw-root-resolution"
     },
     {
       "id": "SEAM.project-context.owns",
       "klass": "SEAM",
-      "value": "Project Context Module — resolveProjectContext, legacyDispatchCwd, walkUpForPlanning; the only code that resolves which root a process acts in (projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance) (ADR-4908, #6043)"
+      "value": "Project Context Module — resolveProjectContext, walkUpForPlanning; the only code that resolves which root a process acts in (projectRoot, planningRoot, worktreeRoot, repoRoot, gitCommonDir, isLinkedWorktree, provenance) (ADR-4908, #6043)"
     },
     {
       "id": "SEAM.runtime-descriptor-owner.enforced-by",

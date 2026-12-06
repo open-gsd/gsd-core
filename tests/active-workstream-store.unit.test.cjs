@@ -47,6 +47,44 @@ function makePlanningDir(base, ...workstreams) {
   }
 }
 
+// ── the context guard (#6935) ─────────────────────────────────────────────────
+//
+// Each exported function that takes the project root starts with requireProjectContext(ctx, '<name>'). The shared
+// contract suite (tests/library-root-contract.test.cjs) pins the same rows across modules; they are repeated here
+// because this file is the Stryker surface for the module, and a guard that no test of this shard rejects through
+// is a statement the mutation run removes and a verb string it blanks without a single test noticing.
+
+describe('every exported function that takes the project root rejects a value that is not a ProjectContext', () => {
+  const rootTakers = {
+    createSharedPointerAdapter: (root) => createSharedPointerAdapter(root),
+    createSessionScopedPointerAdapter: (root) => createSessionScopedPointerAdapter(root, 'session-key'),
+    pickActiveWorkstreamAdapter: (root) => pickActiveWorkstreamAdapter(root),
+    pickActiveWorkstreamAdapterChain: (root) => pickActiveWorkstreamAdapterChain(root),
+    getActiveWorkstream: (root) => getActiveWorkstream(root),
+    peekActiveWorkstream: (root) => peekActiveWorkstream(root),
+    diagnoseUnresolvedActiveWorkstream: (root) => diagnoseUnresolvedActiveWorkstream(root),
+    setActiveWorkstream: (root) => setActiveWorkstream(root, 'alpha'),
+    clearActiveWorkstream: (root) => clearActiveWorkstream(root),
+    resolveActiveWorkstream: (root) => resolveActiveWorkstream(root, [], {}),
+  };
+  const namesTheFunction = (name) => (err) =>
+    err instanceof TypeError && err.message.startsWith(`${name}: a ProjectContext is required`);
+
+  for (const [name, call] of Object.entries(rootTakers)) {
+    test(`${name} throws a TypeError naming it for a string root`, () => {
+      assert.throws(() => call('/repo'), namesTheFunction(name));
+    });
+
+    test(`${name} throws a TypeError naming it for an object without a worktreeRoot`, () => {
+      assert.throws(() => call({ projectRoot: '/repo' }), namesTheFunction(name));
+    });
+
+    test(`${name} throws a TypeError naming it for null`, () => {
+      assert.throws(() => call(null), namesTheFunction(name));
+    });
+  }
+});
+
 // ── validateWorkstreamName ────────────────────────────────────────────────────
 
 describe('validateWorkstreamName — exact values', () => {
