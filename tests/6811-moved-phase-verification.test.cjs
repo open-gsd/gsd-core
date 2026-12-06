@@ -546,6 +546,23 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
     assert.equal(path.dirname(res.output.trimEnd()), p.viaLink);
   });
 
+  test('status and all-summarized report a missing phase directory through the link in the caller\'s spelling', { skip: SYMLINK_SKIP }, (t) => {
+    // The answer carries the path only inside `message`; the check is on that path value, not the wording.
+    const p = project(t);
+    const link = linkTo(t, p.root);
+    const missing = path.join(link, '.planning', 'phases', '09-nope');
+    const realMissing = path.join(fs.realpathSync(p.root), '.planning', 'phases', '09-nope');
+    assert.notEqual(missing, realMissing, 'precondition: the link spelling differs from the real path');
+    const planIndex = JSON.stringify({ phase: '09', plans: [] });
+    const summarized = runGsdTools(['verification', 'all-summarized', missing, '--plan-index', planIndex], p.root);
+    assert.equal(summarized.success, true, summarized.error);
+    for (const [verb, r] of [['status', status(p.root, missing)], ['all-summarized', JSON.parse(summarized.output)]]) {
+      assert.equal(r.status, 'phase_dir_not_found', verb);
+      assert.ok(r.message.includes(missing), `${verb} names the path the caller gave`);
+      assert.ok(!r.message.includes(realMissing), `${verb} does not re-spell the root of a missing directory`);
+    }
+  });
+
   test('a covered source byte changed after the move: stale, moved_files names only that file', { skip: SYMLINK_SKIP }, (t) => {
     const p = linkedArchive(t);
     editLater(path.join(p.root, 'src', 'a.js'), 'export const a = 2;\n');
