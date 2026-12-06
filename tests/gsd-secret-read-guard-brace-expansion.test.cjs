@@ -94,7 +94,6 @@ describe('gsd-secret-read-guard: an unquoted brace group is read as its alternat
     ['cat < {,.env}', '.env'],
     ['cat <{.env,}', '.env'],
     ['source {.env,x}', '.env'],
-    ['echo {.env,x} | xargs cat', '.env'],
     ['echo cat {.env,x} | bash', '.env'],
     ['echo $(cat {.env,x})', '.env'],
     ['sudo cat {.env,x}', '.env'],
@@ -112,6 +111,12 @@ describe('gsd-secret-read-guard: an unquoted brace group is read as its alternat
     test(`denies ${cmd}`, () => assertBlocked(cmd, { code: 'secret-read', path: alt }));
     test(`denies bash -c '${cmd}'`, () => assertBlocked(`bash -c '${cmd.replace(/'/g, "'\\''")}'`, { code: 'secret-read', path: alt }));
   }
+
+  // #6282 does not render a brace word echo prints, so the stdin xargs reads is unseen and its `cat` is denied for it.
+  test('denies echo {.env,x} | xargs cat, its stdin unrendered (#6282)', () => {
+    assertBlocked('echo {.env,x} | xargs cat', { code: 'xargs-input-unseen', path: '{.env,x}' });
+    assertBlocked("bash -c 'echo {.env,x} | xargs cat'", { code: 'xargs-input-unseen', path: '{.env,x}' });
+  });
 
   test('a group inside a here-string script is read when the shell runs it', () => {
     assertBlocked('bash <<< "cat {.env,x}"', { code: 'secret-read', path: '.env' });
@@ -271,7 +276,6 @@ describe('gsd-secret-read-guard: zsh reads a group of any two characters around 
     // A `..` just before a `}` closes no group, so the outer braces stay and the range inside them is read.
     ['cat {x/{-..9}env..}', '{x/.env..}'],
     ['grep -n KEY {-..9}env', '.env'],
-    ['echo {-..9}env | xargs cat', '.env'],
     ['cat < {-..9}env', '.env'],
     ['echo $(cat {-..9}env)', '.env'],
   ];
@@ -279,6 +283,11 @@ describe('gsd-secret-read-guard: zsh reads a group of any two characters around 
     test(`denies ${cmd}`, () => assertBlocked(cmd, { code: 'secret-read', path: alt }));
     test(`denies bash -c '${cmd}'`, () => assertBlocked(`bash -c '${cmd.replace(/'/g, "'\\''")}'`, { code: 'secret-read', path: alt }));
   }
+
+  test('denies echo {-..9}env | xargs cat, its stdin unrendered (#6282)', () => {
+    assertBlocked('echo {-..9}env | xargs cat', { code: 'xargs-input-unseen', path: '{-..9}env' });
+    assertBlocked("bash -c 'echo {-..9}env | xargs cat'", { code: 'xargs-input-unseen', path: '{-..9}env' });
+  });
 
   test('a range of 64 characters is judged, and one of more is denied as too complex', () => {
     assertBlocked('cat {-..l}env', { code: 'secret-read', path: '.env' });
@@ -324,21 +333,27 @@ describe('gsd-secret-read-guard: zsh reads a bare `-` as 0 in a numeric range (#
     test(`denies bash -c '${cmd}'`, () => assertBlocked(`bash -c '${cmd.replace(/'/g, "'\\''")}'`, { code: 'secret-read', path: alt }));
   }
 
-  // No digit at either end, a `+`, a `-1..-`, a zero or missing step: literal or braces dropped, so `.env` stays the pattern.
   const allows = [
     'echo {-..10}',
     'touch {-..100}',
     'cat .env{..}',
+  ];
+  for (const cmd of allows) {
+    test(`allows ${cmd}`, () => assertAllowed(cmd));
+  }
+
+  // No digit at either end, a `+`, a `-1..-`, a zero or missing step (or a step past 1 landing on the lower end,
+  // `-5 -2`) leaves `.env` the pattern, but #6282 withdraws the pattern carve-out from a grep with a `..` group
+  // before its pattern, a group that may spell a variable grep reads or an option, so `.env` is judged as a file.
+  for (const cmd of [
     'grep -m {+..12} .env',
     'grep -m {-1..-} .env',
     'grep -m {-..10..0} .env',
     'grep -m {1..3..} .env',
     'grep -m {5..} .env',
-    // A step past 1 lands on the lower end: `-5 -2`, so `-2` is an option and `.env` the pattern.
     'grep -m {-5..-..3} .env',
-  ];
-  for (const cmd of allows) {
-    test(`allows ${cmd}`, () => assertAllowed(cmd));
+  ]) {
+    test(`denies ${cmd}, the carve-out withdrawn (#6282)`, () => assertBlocked(cmd, { code: 'secret-read', path: '.env' }));
   }
 
   test('a range zsh and bash read alike brings on no third scan', () => {
@@ -449,20 +464,25 @@ describe('gsd-secret-read-guard: where the guard ends a brace word and bash does
     'arr=({1..100}); echo "${arr[@]}"', 'X={1..100}', 'X={1..100} make', 'arr+=({1..100})',
     'declare -a arr=({1..100})', 'local arr=({1..100})', 'X+={1..100}', 'X[1]={1..100}', 'a[k]+={1..100} make',
     // Nor for words it could not prove harmless: they are not made at all.
-    'X={a..z}{a..z} make', 'arr=({a..z}{a..z})', 'X={-e,K}{1..70} grep .env', 'make; X={1..100}',
+    'X={a..z}{a..z} make', 'arr=({a..z}{a..z})', 'make; X={1..100}',
   ]) {
     test(`allows ${cmd}`, () => assertAllowed(cmd));
   }
+  // #6282: a `..` group anywhere may spell a variable grep reads, so grep's pattern carve-out is withdrawn.
+  test('denies X={-e,K}{1..70} grep .env, the carve-out withdrawn (#6282)', () => {
+    assertBlocked('X={-e,K}{1..70} grep .env', { code: 'secret-read', path: '.env' });
+  });
   test('an assignment or array does not exempt the rest of the command', () => {
     assertBlocked('X={1..100} cat .env', { code: 'secret-read', path: '.env' });
     assertBlocked('make X={a..z}{a..z}', { code: 'glob-too-complex', path: 'X={a..z}{a..z}' });
     assertBlocked('arr=({1..100}); cat {a..z}{a..z}', { code: 'glob-too-complex', path: '{a..z}{a..z}' });
-    // An assignment-shaped operand is a word bash makes many of: `-m X=1`, then `X=2` is the pattern.
-    assertBlocked('grep -m X={1..100} .env', { code: 'glob-too-complex', path: 'X={1..100}' });
+    // An assignment-shaped operand is a word bash makes many of: `-m X=1`, then `X=2` is the pattern. #6282
+    // withdraws grep's pattern carve-out for the `..` group first, so `.env` is found as a file before the budget.
+    assertBlocked('grep -m X={1..100} .env', { code: 'secret-read', path: '.env' });
     // Only a `(` straight after a word ending `NAME=` opens an array.
-    assertBlocked('X= ; grep -m {1..100} .env', { code: 'glob-too-complex', path: '{1..100}' });
-    assertBlocked('time (grep -m {1..100} .env)', { code: 'glob-too-complex', path: '{1..100}' });
-    assertBlocked('arr=(a); grep -m {1..100} .env', { code: 'glob-too-complex', path: '{1..100}' });
+    assertBlocked('X= ; grep -m {1..100} .env', { code: 'secret-read', path: '.env' });
+    assertBlocked('time (grep -m {1..100} .env)', { code: 'secret-read', path: '.env' });
+    assertBlocked('arr=(a); grep -m {1..100} .env', { code: 'secret-read', path: '.env' });
   });
 
   test('printf joins its operands into what it prints, so a word past the budget there is not judged as written', () => {
@@ -583,17 +603,25 @@ describe('gsd-secret-read-guard: past the budget, a word judged as written must 
   // of, a slot the guard skips: none may start with `-` or `+`, it may not be the command or a wrapper's
   // operand, and its command may have no positional carve-out (search tools, git, cp/mv, xargs, find, …).
   const tooMany = (word) => ({ code: 'glob-too-complex', path: word });
-  for (const [cmd, word] of [
+  // #6282 withdraws a search tool's carve-out for a `..` group, or a group at or before its pattern, so these find
+  // `.env` as a file before the budget is reported.
+  for (const cmd of [
     // `-e1 … K70`: grep reads `.env` as a file.
-    ['grep .env {-e,K}{1..70}', '{-e,K}{1..70}'],
-    ['rg .env {-e,K}{1..70}', '{-e,K}{1..70}'],
+    'grep .env {-e,K}{1..70}',
+    'rg .env {-e,K}{1..70}',
     // `-f1` makes jq read its program from a file, so `.env` is that file.
-    ["jq '.env' {-f,x}{1..70}", '{-f,x}{1..70}'],
-    ['cat {-a,b}{1..70}', '{-a,b}{1..70}'],
+    "jq '.env' {-f,x}{1..70}",
     // `--label` and `-m` take the first word made; the next is the pattern, and `.env` a file.
-    ['grep --label {a..z}{0..9}{0..9} .env', '{a..z}{0..9}{0..9}'],
-    ['grep -m {1..100} .env', '{1..100}'],
-    ['grep --label {a..z}{a..z}{a..z} .env', '{a..z}{a..z}{a..z}'],
+    'grep --label {a..z}{0..9}{0..9} .env',
+    'grep -m {1..100} .env',
+    'grep --label {a..z}{a..z}{a..z} .env',
+  ]) {
+    const want = { code: 'secret-read', path: '.env' };
+    test(`denies ${cmd}`, () => assertBlocked(cmd, want));
+    test(`denies bash -c '${cmd}'`, () => assertBlocked(`bash -c '${cmd.replace(/'/g, "'\\''")}'`, want));
+  }
+  for (const [cmd, word] of [
+    ['cat {-a,b}{1..70}', '{-a,b}{1..70}'],
     // The command word, and a wrapper's operand.
     ['{cat,x}{1..70}', '{cat,x}{1..70}'],
     ['timeout {1..100} cat x', '{1..100}'],
