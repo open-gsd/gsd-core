@@ -11,8 +11,10 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { parseDecisions, extractDecisions } = require('../gsd-core/bin/lib/decisions.cjs');
+const { parseDecisions } = require('../gsd-core/bin/lib/decisions.cjs');
 const { buildPlanMessage } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
+const gate = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const WORKFLOWS = path.join(__dirname, '..', 'gsd-core', 'workflows');
 
@@ -61,6 +63,15 @@ describe('#6701 a body-leading tag is honored, never silently trackable', () => 
     assert.equal(a.trackable, false);
     const [b] = parseDecisions(block('- **D-11** — [deferred] body'));
     assert.equal(b.trackable, false);
+    const [c] = parseDecisions(block('- **D-12 — Title** [deferred] body'));
+    assert.equal(c.trackable, false);
+  });
+
+  test('several leading non-trackable brackets are all consumed; a trailing ordinary bracket is kept', () => {
+    const [d] = parseDecisions(block('- **D-10:** [informational] [deferred] [see D-3] text'));
+    assert.equal(d.trackable, false);
+    assert.deepEqual(d.tags, ['informational', 'deferred']);
+    assert.equal(d.text, '[see D-3] text');
   });
 });
 
@@ -103,9 +114,27 @@ describe('#6701 gap analysis and the gate agree on which decisions are trackable
     assert.deepEqual(rows.map((r) => r.item).sort(), ['D-01', 'D-02']);
   });
 
-  test('parity: the gap rows are exactly the trackable ids the parser reports', () => {
-    const trackable = extractDecisions(CONTEXT).decisions.filter((d) => d.trackable).map((d) => d.id).sort();
-    assert.deepEqual(gapRows(CONTEXT).map((r) => r.item).sort(), trackable);
+  /** The ids the decision-coverage plan gate reports uncovered for `context` and a plan citing nothing. */
+  function gateUncovered(context) {
+    const tmp = createTempProject('gate-6701-');
+    try {
+      const phase = '.planning/phases/01-x';
+      fs.mkdirSync(path.join(tmp, phase), { recursive: true });
+      fs.writeFileSync(path.join(tmp, phase, '01-CONTEXT.md'), context);
+      fs.writeFileSync(path.join(tmp, phase, '01-01-PLAN.md'), '# Plan\n\nNothing cited here.\n');
+      const verdict = gate.evaluateDecisionCoveragePlan({
+        ctx: resolveProjectContext(tmp),
+        args: [phase, '--context', `${phase}/01-CONTEXT.md`],
+      });
+      return verdict.payload.uncovered.map((u) => u.id).sort();
+    } finally {
+      cleanup(tmp);
+    }
+  }
+
+  test('parity: the gap rows are exactly the ids the coverage gate reports uncovered', () => {
+    assert.deepEqual(gapRows(CONTEXT).map((r) => r.item).sort(), gateUncovered(CONTEXT));
+    assert.deepEqual(gateUncovered(CONTEXT), ['D-01']);
   });
 
   test('property: for any mix of tags, gap rows equal the parser trackable ids', () => {
@@ -119,10 +148,12 @@ describe('#6701 gap analysis and the gate agree on which decisions are trackable
     fc.assert(
       fc.property(fc.array(fc.integer({ min: 0, max: forms.length - 1 }), { minLength: 1, maxLength: 5 }), (picks) => {
         const ctx = block(...picks.map((f, i) => forms[f](`D-${String(i + 1).padStart(2, '0')}`)));
-        const want = extractDecisions(ctx).decisions.filter((d) => d.trackable).map((d) => d.id).sort();
+        const want = gateUncovered(ctx);
         const got = gapRows(ctx).map((r) => r.item).sort();
         return JSON.stringify(got) === JSON.stringify(want);
       }),
+      // Each run builds two temp projects and spawns the gap-analysis CLI, so the run count stays small; the
+      // five tag forms are few enough that 12 runs over 1-5 decisions cover every pairing in practice.
       { numRuns: 12 },
     );
   });

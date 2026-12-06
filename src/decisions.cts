@@ -451,13 +451,15 @@ function joinWrappedBoldLeadIns(lines: string[]): string[] {
  * marked informational. A bracket naming anything else (`[see D-3]`) stays ordinary text.
  */
 function honorBodyLeadingTags(d: Decision): void {
-  const m = d.text.match(/^\[([^\]]*)\]\s*/);
-  if (!m) return;
-  const tags = m[1].split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
-  if (tags.length === 0 || !tags.every((t) => NON_TRACKABLE_TAGS.has(t))) return;
-  d.tags = [...d.tags, ...tags.filter((t) => !d.tags.includes(t))];
-  d.trackable = false;
-  d.text = d.text.slice(m[0].length);
+  for (;;) {
+    const m = d.text.match(/^\[([^\]]*)\]\s*/);
+    if (!m) return;
+    const tags = m[1].split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+    if (tags.length === 0 || !tags.every((t) => NON_TRACKABLE_TAGS.has(t))) return;
+    d.tags = [...d.tags, ...tags.filter((t) => !d.tags.includes(t))];
+    d.trackable = false;
+    d.text = d.text.slice(m[0].length);
+  }
 }
 
 interface ParseDecisionLinesResult {
