@@ -1957,7 +1957,7 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
     }
 
     for (const delta of [-1, 0, 1]) {
-      test(`an update whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written'}`, () => {
+      test(`an update whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written (control)'}`, () => {
         withProject((dir) => {
           const { id, doc } = paddedBatch(dir, MAX - 4096);
           const grown = structuredClone(doc);
@@ -1983,7 +1983,7 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
     }
 
     for (const delta of [0, 1]) {
-      test(`a completion whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused before the STATE row' : 'is written'}`, () => {
+      test(`a completion whose result is ${MAX + delta} code units ${delta > 0 ? 'is refused before the STATE row' : 'is written (control)'}`, () => {
         withProject((dir) => {
           writeState(dir, stateWithQuickTasksSection());
           const commit = 'c'.repeat(40);
@@ -2009,7 +2009,7 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
     }
 
     for (const delta of [0, 1]) {
-      test(`a resume whose crash-window transition makes ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written'}`, () => {
+      test(`a resume whose crash-window transition makes ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written (control)'}`, () => {
         withProject((dir) => {
           // status "pending" -> "complete" adds 1
           const { id, doc } = paddedBatch(dir, MAX + delta - 1);
