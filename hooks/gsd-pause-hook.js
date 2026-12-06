@@ -9,6 +9,7 @@
 //   2. Request stage — context used is at or above `autopause.threshold_used_pct` (or a `request-now` record exists):
 //      answer with `decision: block` asking for /gsd:pause-work, at most once per `request_interval_minutes`, never
 //      when `stop_hook_active` is set, never when `guard_command` says "not now".
+// With a subcommand argument the same file is the operator entry (hooks/lib/autopause-cli.js): `status`, `arm`, `logs`.
 // Crash policy ALLOW. `*_command` values come from user defaults and the environment only; the GSD_CLEAR_* environment is
 // data, never interpolated into a command. Windows has no host-process reader: there the cycle degrades to the request.
 
@@ -196,7 +197,25 @@ function decide(input, deps = productionDeps()) {
   return { outcome: 'block', output: { decision: 'block', reason: blockReason(used, config.threshold_used_pct) } };
 }
 
+/**
+ * `node gsd-pause-hook.js <subcommand>` is the operator entry (`/gsd-autopause`, the pause-work arm step); the Stop hook
+ * is the same file with no argument and the event on stdin. The entry prints one JSON line and always exits 0.
+ */
+function operatorEntry(argv) {
+  let stdout;
+  try {
+    stdout = require('./lib/autopause-cli.js').run(argv).stdout;
+  } catch {
+    stdout = '{"error":"internal"}\n';
+  }
+  process.stdout.write(stdout);
+}
+
 function main() {
+  if (process.argv.length > 2) {
+    operatorEntry(process.argv.slice(2));
+    return;
+  }
   let raw = '';
   const stdinTimeout = setTimeout(() => allow(undefined), 8000);
   process.stdin.on('error', () => { clearTimeout(stdinTimeout); allow(undefined); });
