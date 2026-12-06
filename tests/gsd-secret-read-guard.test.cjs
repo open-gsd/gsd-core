@@ -7449,7 +7449,7 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
   // bash 5.2 and 5.3 end the body of a heredoc opened inside `$( )` / `<( )` at a line that
   // STARTS with the delimiter and run what follows it on that line, so the `cat <name>` below
   // is a command bash executes. The guard ended a body only at a line equal to the delimiter
-  // and read that line as body text. The eight shapes come from the issue's measured table;
+  // and read that line as body text. The first eight shapes come from the issue's measured table;
   // the controls are the issue's top-level and delimiter-then-paren rows plus benign bodies.
   const shapes = (name) => [
     ['double-quoted substitution', `echo "$(cat <<E\nE cat ${name})"; : "\nE\n)"`],
@@ -7460,6 +7460,11 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     ['process substitution', `cat <(cat <<E\nE cat ${name}); : \nE\n)`],
     ['if branch', `echo "$(if :; then cat <<E\nE cat ${name})"; : "\nE\nfi)"`],
     ['empty delimiter', `echo "$(cat <<""\ncat ${name})"; : "\n\n)"`],
+    // Beyond the issue's table: an array literal opens the same span, and two pending heredocs
+    // end at a prefix line in either order.
+    ['array literal', `echo "$(a=(cat <<E\nE cat ${name}))"`],
+    ['two heredocs, first ended by a prefix line', `echo "$(cat <<A <<B\nA cat ${name}\nB\n)"`],
+    ['two heredocs, second ended by a prefix line', `echo "$(cat <<A <<B\nA\nB cat ${name})"`],
   ];
 
   for (const [label, cmd] of shapes('.env')) {
@@ -7486,6 +7491,7 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     // A commit-message heredoc and a body line that only starts with the tag.
     ['commit message heredoc', 'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"'],
     ['prefix line holding no read inside a substitution', 'echo "$(cat <<E\nE is for everything\nE\n)"'],
+    ['two heredocs with benign prefix lines', 'echo "$(cat <<A <<B\nA x\nbody\nB\n)"'],
   ];
   for (const [label, cmd] of allows) {
     test(`allows ${label}`, () => {
