@@ -7444,3 +7444,56 @@ describe('gsd-secret-read-guard: a heredoc or here-string that cat prints into a
     );
   });
 });
+
+describe('regressions: #6584 — a line that starts with a heredoc delimiter inside a substitution ends the body and runs the rest', () => {
+  // bash 5.2 and 5.3 end the body of a heredoc opened inside `$( )` / `<( )` at a line that
+  // STARTS with the delimiter and run what follows it on that line, so the `cat <name>` below
+  // is a command bash executes. The guard ended a body only at a line equal to the delimiter
+  // and read that line as body text. The eight shapes come from the issue's measured table;
+  // the controls are the issue's top-level and delimiter-then-paren rows plus benign bodies.
+  const shapes = (name) => [
+    ['double-quoted substitution', `echo "$(cat <<E\nE cat ${name})"; : "\nE\n)"`],
+    ['quoted tag', `echo "$(cat <<'E'\nE cat ${name})"; : "\nE\n)"`],
+    ['dash with a tabbed line', `echo "$(cat <<-E\n\tE cat ${name})"; : "\nE\n)"`],
+    ['no double quotes', `echo $(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['after a body line', `echo "$(cat <<E\nbody\nE cat ${name})"; : "\nE\n)"`],
+    ['process substitution', `cat <(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['if branch', `echo "$(if :; then cat <<E\nE cat ${name})"; : "\nE\nfi)"`],
+    ['empty delimiter', `echo "$(cat <<""\ncat ${name})"; : "\n\n)"`],
+  ];
+
+  for (const [label, cmd] of shapes('.env')) {
+    test(`blocks the read on a delimiter-prefixed line: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every shape blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of shapes(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    // The same text with no substitution around it is not read by bash.
+    ['top-level heredoc whose body line starts with the tag', 'cat <<E\nE cat .env\nE'],
+    // A commit-message heredoc and a body line that only starts with the tag.
+    ['commit message heredoc', 'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"'],
+    ['prefix line holding no read inside a substitution', 'echo "$(cat <<E\nE is for everything\nE\n)"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('keeps blocking the delimiter-then-paren shape', () => {
+    assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
+  });
+});
