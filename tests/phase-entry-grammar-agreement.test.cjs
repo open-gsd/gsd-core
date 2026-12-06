@@ -27,6 +27,7 @@ const { checklistBulletExtent, getRoadmapPhaseInternal } = require('../gsd-core/
 const { buildStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const SEED = 5763;
 const WRITER_SEED = 5764;
@@ -517,7 +518,7 @@ describe('the remaining bullet readers accept every form the grammar accepts (#5
     for (const template of forms) {
       const ticked = /\[[xX]\]/.test(template);
       writeProject(dir, ['# Roadmap', '', '## Phases', '', template.replace('{ID}', '1'), ''].join('\n'));
-      const snapshot = buildPlanningSnapshot(dir);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(dir));
       assert.deepEqual(snapshot.roadmapPhaseCheckboxes.value, { 1: ticked }, `state for ${JSON.stringify(template)}`);
     }
   });

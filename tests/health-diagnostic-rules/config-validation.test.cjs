@@ -50,6 +50,7 @@ const { RULES } = configValidation;
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK, applyRepairs } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
 const { SCOPE } = require('../../gsd-core/bin/lib/planning-scope.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 // Real shipped default, parsed once — the mutation base for every
 // MECHANICAL MUTATION fixture below (design doc Fixture provenance §4).
@@ -111,7 +112,7 @@ describe('W003 — config.json not found', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W003').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -129,7 +130,7 @@ describe('W003 — config.json not found', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W003').check(snapshot), []);
   });
 });
@@ -142,7 +143,7 @@ describe('E005 — config.json invalid JSON', () => {
     t.after(() => cleanup(cwd));
     writeRawConfig(cwd, '{ not valid json');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('E005').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -160,7 +161,7 @@ describe('E005 — config.json invalid JSON', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E005').check(snapshot), []);
     assert.equal(ruleFor('W003').check(snapshot).length, 1);
   });
@@ -170,7 +171,7 @@ describe('E005 — config.json invalid JSON', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E005').check(snapshot), []);
   });
 });
@@ -186,7 +187,7 @@ describe('W004 — invalid model_profile', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W004').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -211,7 +212,7 @@ describe('W004 — invalid model_profile', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W004').check(snapshot), []);
   });
 
@@ -220,7 +221,7 @@ describe('W004 — invalid model_profile', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W004').check(snapshot), []);
   });
 });
@@ -236,7 +237,7 @@ describe('W008 — workflow.nyquist_validation absent', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W008').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -254,7 +255,7 @@ describe('W008 — workflow.nyquist_validation absent', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W008').check(snapshot), []);
   });
 
@@ -266,7 +267,7 @@ describe('W008 — workflow.nyquist_validation absent', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W008').check(snapshot), []);
   });
 });
@@ -279,7 +280,7 @@ describe('W016 — workflow.ai_integration_phase absent', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W016').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -301,7 +302,7 @@ describe('W016 — workflow.ai_integration_phase absent', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W016').check(snapshot), []);
   });
 
@@ -313,7 +314,7 @@ describe('W016 — workflow.ai_integration_phase absent', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W016').check(snapshot), []);
   });
 });
@@ -329,7 +330,7 @@ describe('W012 — invalid branching_strategy', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W012').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -355,7 +356,7 @@ describe('W012 — invalid branching_strategy', () => {
       });
       writeConfig(cwd, cfg);
 
-      const snapshot = buildPlanningSnapshot(cwd);
+      const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
       assert.deepEqual(ruleFor('W012').check(snapshot), []);
     });
   }
@@ -365,7 +366,7 @@ describe('W012 — invalid branching_strategy', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W012').check(snapshot), []);
   });
 });
@@ -381,7 +382,7 @@ describe('W013 — context_window not a positive integer', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W013').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -406,7 +407,7 @@ describe('W013 — context_window not a positive integer', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(ruleFor('W013').check(snapshot).length, 1);
   });
 
@@ -418,7 +419,7 @@ describe('W013 — context_window not a positive integer', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(ruleFor('W013').check(snapshot).length, 1);
   });
 
@@ -430,7 +431,7 @@ describe('W013 — context_window not a positive integer', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W013').check(snapshot), []);
   });
 
@@ -442,7 +443,7 @@ describe('W013 — context_window not a positive integer', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W013').check(snapshot), []);
   });
 
@@ -451,7 +452,7 @@ describe('W013 — context_window not a positive integer', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W013').check(snapshot), []);
   });
 });
@@ -467,7 +468,7 @@ describe('W014 — phase_branch_template missing {phase} placeholder', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W014').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -492,7 +493,7 @@ describe('W014 — phase_branch_template missing {phase} placeholder', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W014').check(snapshot), []);
   });
 
@@ -501,7 +502,7 @@ describe('W014 — phase_branch_template missing {phase} placeholder', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W014').check(snapshot), []);
   });
 });
@@ -517,7 +518,7 @@ describe('W015 — milestone_branch_template missing {milestone} placeholder', (
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W015').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -542,7 +543,7 @@ describe('W015 — milestone_branch_template missing {milestone} placeholder', (
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W015').check(snapshot), []);
   });
 
@@ -551,7 +552,7 @@ describe('W015 — milestone_branch_template missing {milestone} placeholder', (
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W015').check(snapshot), []);
   });
 });
@@ -567,7 +568,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W022').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -594,7 +595,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W022').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -619,7 +620,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W022').check(snapshot);
 
     assert.deepEqual(diagnostics, [
@@ -647,7 +648,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W022').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].code, 'W022');
@@ -661,7 +662,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W022').check(snapshot);
     assert.equal(diagnostics.length, 2);
     for (const d of diagnostics) assert.equal(d.code, 'W022');
@@ -675,7 +676,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W022').check(snapshot), []);
   });
 
@@ -684,7 +685,7 @@ describe('W022 — config.json models malformed', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, BASE_CONFIG);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W022').check(snapshot), []);
   });
 
@@ -696,7 +697,7 @@ describe('W022 — config.json models malformed', () => {
     });
     writeConfig(cwd, cfg);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W022').check(snapshot), []);
   });
 });
@@ -727,7 +728,7 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     writeGitignore(cwd, '.planning/\n');
     commitAll(cwd, 'add gitignore');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W029').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -743,7 +744,7 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     t.after(() => cleanup(cwd));
     // No .gitignore at all.
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W029').check(snapshot), []);
   });
 
@@ -759,7 +760,7 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.planning', 'PROJECT.md'), '# Project\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W029').check(snapshot), []);
   });
 
@@ -774,7 +775,7 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.planning', 'PROJECT.md'), '# Project\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W029').check(snapshot), []);
   });
 
@@ -784,7 +785,7 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
     // No `git init` at all — the probe degrades to UNREADABLE/not_a_git_repo.
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.notEqual(snapshot.planningTracked.scope, 'complete');
     assert.deepEqual(ruleFor('W029').check(snapshot), []);
   });
@@ -826,7 +827,7 @@ describe('W029 — .planning/ ignored but still tracked', () => {
       return originalSpawnSync.call(childProcess, cmd, args, opts);
     });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snapshot.planningTracked.value.tracked, true);
     assert.strictEqual(snapshot.planningTracked.scope, SCOPE.COMPLETE);
 
@@ -843,11 +844,11 @@ describe('W029 — .planning/ ignored but still tracked', () => {
     writeGitignore(cwd, '.planning/\n');
     commitAll(cwd, 'add gitignore');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W029').check(snapshot);
     assert.equal(diagnostics.length, 1);
 
-    const result = applyRepairs(cwd, diagnostics, /* repair */ true, /* backfill */ false);
+    const result = applyRepairs(resolveProjectContext(cwd), diagnostics, /* repair */ true, /* backfill */ false);
     assert.deepEqual(result.applied, []);
     assert.deepEqual(result.refused, []);
     assert.deepEqual(result.details, []);
