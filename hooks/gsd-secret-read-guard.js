@@ -4543,6 +4543,10 @@ let asBefore = false;
 // anyway, so it is not read again; nor is one no reading reached, which that
 // scan reads exactly as the plain one does.
 function readAsBefore(command) {
+  // #6560: this reading flips a tokenizer flag too, so it judges the exempt line's read-only verdict itself
+  // and leaves the earlier readings' cached one as it found it (as findSecretReadUnderShellReadings does).
+  const readOnlyBefore = exemption.bashReadOnly;
+  exemption.bashReadOnly = null;
   asBefore = true;
   scanUnfinished = false;
   let hit = null;
@@ -4553,6 +4557,7 @@ function readAsBefore(command) {
     scanUnfinished = true;
   } finally {
     asBefore = false;
+    exemption.bashReadOnly = readOnlyBefore;
   }
   return hit;
 }

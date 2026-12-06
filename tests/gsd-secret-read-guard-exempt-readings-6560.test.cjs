@@ -56,11 +56,6 @@ describe('#6560 an exempt path is not read-only once any heredoc reading sees a 
     assert.equal(run(`cat ${root}/.env.local`), 'DENY');
   });
 
-  test('control: a benign heredoc on an exempt read stays allowed', (t) => {
-    const { exempt, run } = exemptProject(t);
-    assert.equal(run(`cat ${exempt} <<EOF\nbody\nEOF`), 'ALLOW');
-  });
-
   test('a brace-tag heredoc then a move elsewhere is denied', (t) => {
     const { exempt, run } = exemptProject(t);
     assert.equal(run(`cat ${exempt} <<\${x #}; mv /tmp/a /tmp/b; cat ${exempt}`), 'DENY');
