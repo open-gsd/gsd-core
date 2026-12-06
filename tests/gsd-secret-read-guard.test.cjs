@@ -7679,6 +7679,13 @@ describe('regressions: #6899 — a quote inside a nested ${…} must not end the
     ['a secret as a quoted default', 'cat ${GSD_WS:-".env"}'],
     ['an expansion that never closes', 'cat ${GSD_WS:+"${GSD_WS##* }'],
     ['a read inside a substitution beside the nested expansion', 'echo "$(cat ${X:+"${X##*/}"} .env)"'],
+    // The later close must not hide a read that ending the word at the first `}` exposes (isolated review).
+    ['a read the first-brace close exposes (valid name)', '"${x%\'$(${y:-"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (shorter)', '"${x%\'$(${"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (invalid name, next line)', '"${$(${"}"}}"\ncat .env'],
+    ['a quoted brace in a default, then a read', "echo ${x:-'}'}; cat .env"],
+    ['a double-quoted brace in a default, then a read', 'echo ${x:-"}"}; cat .env'],
+    ['a substitution in a quoted default', 'echo ${x:-"$(cat .env)"}'],
   ];
   for (const [label, cmd] of blocked) {
     test(`blocks ${label}`, () => {

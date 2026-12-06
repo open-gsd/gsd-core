@@ -2903,6 +2903,9 @@ function tokenize(str, reading) {
           asBefore = wasBefore;
         }
         if (closed !== -1) {
+          // A shell that ends the word at the first `}` (the plain reading's own end) runs what follows it: that text is
+          // scanned too, so the later close cannot hide a read the earlier one exposes (`"${x%'$(${y:-"}"}'}"cat .env`).
+          if (closed !== j) nested.push(str.slice(j + 1));
           j = closed;
           inner.push(...quoted);
         }
