@@ -7573,3 +7573,48 @@ describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so
     assertBlocked(runHook(bash('flock /tmp/x cat .env')), 'command word', { tool: 'Bash' });
   });
 });
+
+describe('regressions: #6749 — a lone `-` after env is an option (GNU: implies -i), so the debugger launch behind it is still read', () => {
+  const LAUNCH = 'claude --agent gsd-debugger -p hi';
+  const blocked = [
+    ['lone dash then an assignment', `env - PATH="$PATH" ${LAUNCH}`],
+    ['lone dash then two assignments', `env - A=1 PATH="$PATH" ${LAUNCH}`],
+    ['-i then a lone dash', `env -i - PATH="$PATH" ${LAUNCH}`],
+    ['a lone dash then -i', `env - -i PATH="$PATH" ${LAUNCH}`],
+    ['lone dash then an absolute path', 'env - /abs/path/claude --agent gsd-debugger -p hi'],
+    ['lone dash with no assignment', `env - ${LAUNCH}`],
+    ['a leading assignment before env', `X=1 env - PATH="$PATH" ${LAUNCH}`],
+    ['env behind sudo', `sudo env - PATH="$PATH" ${LAUNCH}`],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks the debugger launch: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash', code: 'debugger-cli-spawn' });
+    });
+  }
+
+  test('property: any number of assignments after the lone dash still blocks', () => {
+    fc.assert(
+      fc.property(fc.array(fc.constantFrom('A=1', 'B=two', 'PATH="$PATH"'), { maxLength: 4 }), (assigns) => {
+        const cmd = ['env', '-', ...assigns, LAUNCH].join(' ');
+        assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', code: 'debugger-cli-spawn' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  test('still blocks a secret read behind the lone dash', () => {
+    assertBlocked(runHook(bash('env - cat .env')), 'env - cat .env', { tool: 'Bash' });
+  });
+
+  const allows = [
+    ['another agent behind the lone dash', 'env - PATH="$PATH" claude --agent gsd-planner -p hi'],
+    ['a lone dash after the command word', 'echo hi | cat -'],
+    ['env -- followed by a dash as the command name', 'env -- - claude --agent gsd-planner'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+});
