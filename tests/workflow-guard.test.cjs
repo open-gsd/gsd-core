@@ -397,4 +397,41 @@ describe('#3504: global-flag spellings of git add -f reach the shared classifier
     assert.equal(r.exitCode, 0);
     assert.equal(r.stdout, '');
   });
+
+  // #6242: a separator glued to a word was never split, so the statement after it
+  // was not examined. Each of these exited 0 pre-fix.
+  for (const [label, command] of [
+    ['glued ; after a word', 'echo hi; git add -f secrets.env'],
+    ['; with no spaces at all', 'echo hi;git add -f secrets.env'],
+    ['glued && between words', 'true&&git add -f secrets.env'],
+    ['glued || between words', 'false||git add -f secrets.env'],
+    ['glued | between words', 'echo x|git add -f secrets.env'],
+    ['background & before the next statement', 'sleep 1 &git add -f secrets.env'],
+    ['newline between statements', 'echo hi\ngit add -f secrets.env'],
+    ['glued ; with a quoted operator earlier on the line', 'echo "a;b"; git add --force secrets.env'],
+  ]) {
+    test(`#6242: force-add after a glued separator is blocked (${label})`, () => {
+      const r = runGuard(command, agentRepo);
+      assert.equal(r.exitCode, 2, `must block. stdout: ${r.stdout}`);
+      assert.equal(JSON.parse(r.stdout).origin, 'force-add-detected');
+    });
+  }
+
+  for (const [label, command] of [
+    ['an operator inside double quotes', 'echo "a;b" && git status'],
+    ['an operator inside single quotes', "git commit -m 'x; git add -f y'"],
+    ['a quoted && in a commit message', 'git commit -m "fix a&&git add -f b"'],
+    ['a plain add with no force flag after a glued ;', 'echo hi; git add secrets.env'],
+  ]) {
+    test(`#6242: a quoted or force-free operator is not a force-add (${label})`, () => {
+      const r = runGuard(command, agentRepo);
+      assert.equal(r.exitCode, 0, `must allow. stdout: ${r.stdout}`);
+    });
+  }
+
+  test('#6242: the glued spellings on a non-agent branch stay allowed (no over-block)', () => {
+    const r = runGuard('echo hi; git add -f secrets.env', mainRepo);
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.stdout, '');
+  });
 });
