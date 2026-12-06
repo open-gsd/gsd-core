@@ -215,15 +215,23 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
 - **Phase part (`--keep-recent K`).** Decisions, Recently Completed entries, resolved Blockers and Performance
   Metrics rows tagged with a phase at or below `current phase - K` are archived. Without `--keep-recent-quick` this
   is the whole command, and a cutoff of 0 or less returns `{ "pruned": false, "reason": ... }`.
+- **Values.** `K` and `N` follow one rule: a whole number written in ASCII digits, at most 9007199254740991; leading
+  zeros are allowed (`007` is 7). `K` defaults to 3, and `0` keeps no recent phase: everything tagged up to the
+  current phase is archived. A missing, empty, repeated, negative (`-0` too), signed, fractional, exponent, hex,
+  whitespace-padded, non-ASCII-digit or larger value is refused with a usage error (reason `usage`) before anything
+  is read or written, and so is the `--keep-recent=K` or `--keep-recent-quick=N` form, which is an unknown flag:
+  pass the value as a separate argument. The exception is `-h` or `--help` in the value's place: those are the
+  global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value up to 64
+  UTF-16 code units, then `…` and its length in code units (the message calls them characters).
 - **Quick part (`--keep-recent-quick N`, opt-in).** Keeps the last N rows of the "Quick Tasks Completed" table, in
   table order (the order rows are appended), and moves the older rows, unchanged, into the archive under a copy of
   the table's header and delimiter, so they still render as a table. Rows without a task directory (`/gsd-fast`) are
-  moved like any other. `N` is a whole number written in digits; `0` archives every row. It works on the table
-  `quick-tasks-append` writes to (the first Quick Tasks section with a recognized schema); other suffixed Quick
-  Tasks sections, such as an older `(v1.0)` table, are left alone. It needs no phase position. Given alone, only the
-  quick part runs; given with `--keep-recent`, both run in one archive block and one STATE.md write, and a phase
-  cutoff of 0 or less skips only the phase part. A STATE.md without a Quick Tasks section has nothing to prune
-  there (exit 0). Nothing runs it automatically; `workflow.auto_prune_state` keeps its phase-only meaning.
+  moved like any other. `0` archives every row. It works on the table `quick-tasks-append` writes to (the first
+  Quick Tasks section with a recognized schema); other suffixed Quick Tasks sections, such as an older `(v1.0)`
+  table, are left alone. It needs no phase position. Given alone, only the quick part runs; given with
+  `--keep-recent`, both run in one archive block and one STATE.md write, and a phase cutoff of 0 or less skips only
+  the phase part. A STATE.md without a Quick Tasks section has nothing to prune there (exit 0). Nothing runs it
+  automatically; `workflow.auto_prune_state` keeps its phase-only meaning.
 - **Archive block.** Each run that archives something appends a `## Pruned <date> (...)` block whose heading records
   the options it ran with: `(phases 1-N, kept recent K)`, `(quick: kept recent Q)`, or
   `(phases 1-N, kept recent K; quick: kept recent Q)`, where `phases none` stands for a phase part with no positive
@@ -241,8 +249,7 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   `.planning/quick-batches/*/BATCH.json` has an item that is not `complete`, or whose manifest cannot be read (a
   FIFO, device or directory there counts as unreadable and is never waited on) (`quick_batch_unfinished`), because
   a resumed batch treats a missing row as "not yet run"; and when the Quick Tasks section is not a table GSD can
-  address (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table). A missing, empty,
-  repeated or non-digit `--keep-recent-quick` value is a usage error.
+  address (`quick_table_unrecognized`; `gsd-tools quick-tasks-migrate` converts a legacy table).
 - **Output.** `{ pruned, cutoff_phase, keep_recent, sections: [{ section, entries_archived }], total_archived,
   archive_file }`; `--dry-run` reports `dry_run: true`, `entries_would_archive` and `total_would_archive` and writes
   nothing. With `--keep-recent-quick` the result also carries `keep_recent_quick` (the N applied, which is an

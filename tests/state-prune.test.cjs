@@ -1574,17 +1574,12 @@ describe('#6389: a phase-only state prune is unchanged (characterization)', () =
       out: { pruned: false, reason: 'Only 8 phases — nothing to prune with --keep-recent 8' },
       raw: 'false', body: state([ONE, FOUR, SEVEN]), block: null,
     },
-    // Today's handling of 0 and of a negative value, which #6542 changes: 0 becomes 3, and -2 moves the cutoff past
-    // the current phase (8 + 2) and archives every phase-tagged entry. Pinned here as the behavior this PR keeps.
+    // #6542 (on next): 0 keeps no recent phase, so the cutoff is the current phase (8) and every phase-tagged entry
+    // is archived; a negative value is refused (the #6542 suite below covers the refusals).
     {
-      name: '--keep-recent 0 (as today: read as 3)', args: ['--keep-recent', '0'], decisions: [ONE, FOUR, SEVEN], keys: RESULT_KEYS,
-      out: archivedResult(5, 3, 2), raw: 'true', body: state([SEVEN]),
-      block: { cutoff: 5, keepRecent: 3, lines: [ONE, FOUR] },
-    },
-    {
-      name: '--keep-recent -2 (as today: cutoff past the current phase)', args: ['--keep-recent', '-2'], decisions: [ONE, FOUR, SEVEN], keys: RESULT_KEYS,
-      out: archivedResult(10, -2, 3), raw: 'true', body: [...BODY_HEAD, ...QUICK].join('\n'),
-      block: { cutoff: 10, keepRecent: -2, lines: [ONE, FOUR, SEVEN] },
+      name: '--keep-recent 0 (#6542: the cutoff is the current phase)', args: ['--keep-recent', '0'], decisions: [ONE, FOUR, SEVEN], keys: RESULT_KEYS,
+      out: archivedResult(8, 0, 3), raw: 'true', body: [...BODY_HEAD, ...QUICK].join('\n'),
+      block: { cutoff: 8, keepRecent: 0, lines: [ONE, FOUR, SEVEN] },
     },
     {
       name: 'a run with nothing old enough', args: ['--keep-recent', '3'], decisions: [SEVEN], keys: RESULT_KEYS,
@@ -2200,18 +2195,17 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.strictEqual(blockCount(), 1);
   });
 
-  // The legacy --keep-recent parsing (unchanged here, see #6542) can record a negative or unsafe K; the recorded K
-  // is compared exactly as it was printed, so an identical retry still matches.
-  // '-1000000000000000000000' parses to -1e21, which the heading prints as `-1e+21`.
-  for (const k of ['-2', '-9007199254740992', '-1000000000000000000000']) {
-    test(`a recorded --keep-recent of ${k} still matches an identical combined retry`, () => {
+  // #6542 merge: the combined path used to parse K with `parseInt(...) || 3`, so a negative or unsafe K could be
+  // recorded in a block heading. It now takes parseKeepRecent's rule: such a K is refused before anything is
+  // read or written, so no combined block can record one.
+  for (const k of ['-2', '-9007199254740992', '-1000000000000000000000', -2]) {
+    test(`a combined run with --keep-recent ${JSON.stringify(k)} is refused before anything is written`, () => {
       write(stateDoc({ phase: 3, table: rows(1, 30) }));
-      killedAfterArchive({ keepRecent: k, keepRecentQuick: 20 });
-      const writes = captureArchiveWrites();
-      run({ keepRecent: k, keepRecentQuick: 20 });
-      assert.strictEqual(writes.length, 0, 'the retry recognizes its own publication');
-      for (const line of [D1, D4, D7, ...rows(1, 10)]) assert.ok(archiveCount(line) <= 1, `${line} at most once`);
-      for (const line of [D1, D4, ...rows(1, 10)]) assert.strictEqual(archiveCount(line), 1, `${line} once`);
+      const before = fs.readFileSync(statePath);
+      assert.throws(() => run({ keepRecent: k, keepRecentQuick: 20 }), TypeError);
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.deepStrictEqual(archiveWrites, [], 'no archive write');
+      assert.strictEqual(archiveText(), null, 'no archive');
     });
   }
 
@@ -2684,14 +2678,79 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
   }
 
-  for (const bad of [-1, 1.5, NaN, '3', Number.MAX_SAFE_INTEGER + 1]) {
-    test(`cmdStatePrune refuses a programmatic keepRecentQuick of ${String(bad)}`, () => {
+  for (const bad of [-1, 1.5, NaN, '-1', '1.5', ' 3', '', null, Number.MAX_SAFE_INTEGER + 1]) {
+    test(`cmdStatePrune refuses a programmatic keepRecentQuick of ${JSON.stringify(bad)}`, () => {
       write(stateDoc({ phase: null }));
       const before = fs.readFileSync(statePath);
       assert.throws(() => run({ keepRecentQuick: bad }), TypeError);
       assert.deepStrictEqual(fs.readFileSync(statePath), before);
+      assert.strictEqual(archiveText(), null, 'no archive');
     });
   }
+
+  // #6542 merge: keepRecentQuick takes parseKeepRecent's rule, so a programmatic digit string is accepted like
+  // keepRecent's ('3' is 3) and the number -0 is reported as 0.
+  for (const [value, expected] of [['3', 3], ['007', 7], [-0, 0]]) {
+    test(`cmdStatePrune accepts a programmatic keepRecentQuick of ${Object.is(value, -0) ? '-0' : JSON.stringify(value)} as ${expected}`, () => {
+      write(stateDoc({ phase: null }));
+      const out = run({ keepRecentQuick: value, dryRun: true });
+      assert.ok(Object.is(out.keep_recent_quick, expected), `keep_recent_quick is ${expected}`);
+    });
+  }
+
+  test('a refused --keep-recent-quick value is echoed up to 64 UTF-16 code units, then … and its length (as --keep-recent)', () => {
+    write(stateDoc({ phase: null }));
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent-quick', '9'.repeat(5000)], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { reason, message } = JSON.parse(result.error);
+    assert.strictEqual(reason, 'usage');
+    assert.strictEqual(message, `state prune: --keep-recent-quick must be a whole number >= 0 (got "${'9'.repeat(64)}"… (5000 characters))`);
+  });
+
+  // #6542 merge: with --keep-recent-quick, --keep-recent is validated by the same rule as without it (it used to be
+  // parsed with `parseInt(...) || 3` on this path, so -2 moved the phase cutoff past the current phase).
+  const INVALID_WITH_QUICK = [
+    ['a negative --keep-recent', ['--keep-recent', '-2', '--keep-recent-quick', '1']],
+    ['an empty --keep-recent', ['--keep-recent', '', '--keep-recent-quick', '1']],
+    ['a fractional --keep-recent', ['--keep-recent', '1.5', '--keep-recent-quick', '1']],
+    ['a repeated --keep-recent', ['--keep-recent', '3', '--keep-recent', '3', '--keep-recent-quick', '1']],
+    ['the --keep-recent= form', ['--keep-recent=3', '--keep-recent-quick', '1']],
+  ];
+  for (const [label, args] of INVALID_WITH_QUICK) {
+    test(`--keep-recent-quick with ${label} is refused before anything is read or written`, () => {
+      write(stateDoc());
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(JSON.parse(result.error).reason, 'usage');
+      assert.strictEqual(result.output, '', 'no result on stdout');
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(archiveText(), null, 'no archive');
+    });
+  }
+
+  test('--keep-recent 0 with --keep-recent-quick: the phase cutoff is the current phase (as without it, #6542)', () => {
+    write(stateDoc());
+    const out = JSON.parse(cli('--keep-recent', '0', '--keep-recent-quick', '5', '--dry-run').output);
+    assert.strictEqual(out.keep_recent, 0);
+    assert.strictEqual(out.cutoff_phase, 8);
+    assert.strictEqual(out.keep_recent_quick, 5);
+  });
+
+  test('parseKeepRecentQuick and parseKeepRecent share one rule: the same number, or a TypeError from both', () => {
+    const accepts = (f, v) => { try { return { ok: true, n: f(v) }; } catch (err) { assert.ok(err instanceof TypeError); return { ok: false }; } };
+    const values = fc.oneof(
+      fc.string(), fc.stringMatching(/^[0-9]{1,20}$/), fc.integer(), fc.double(),
+      fc.constantFrom(null, true, -0, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1, '-0', '1e2', '\uff13'),
+    );
+    fc.assert(fc.property(values, (v) => {
+      const quick = accepts(stateLib.parseKeepRecentQuick, v);
+      const phase = accepts(stateLib.parseKeepRecent, v);
+      assert.deepStrictEqual(quick, phase);
+      if (quick.ok) assert.ok(!Object.is(quick.n, -0), 'never -0');
+    }), { seed: 6389 });
+    assert.throws(() => stateLib.parseKeepRecentQuick(undefined), TypeError, 'no default: absent is the caller\'s case');
+  });
 
   // ── an unfinished quick batch blocks the quick prune ───────────────────
 
@@ -2761,5 +2820,336 @@ describe('#6389: state prune --keep-recent-quick', () => {
     assert.strictEqual(again.ok, true);
     assert.strictEqual(again.value.appended, false);
     assert.deepStrictEqual(tableIds(), [], 'the pruned row is not written back');
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────
+// #6542 — --keep-recent takes a whole number >= 0. `0` keeps no recent phase
+// (it used to become 3), and a negative, fractional or non-numeric value is
+// refused before anything is read or written (a negative value used to move
+// the cutoff past the current phase).
+// ────────────────────────────────────────────────────────────────────────
+describe('#6542: state prune --keep-recent validation', () => {
+  const stateLib = require('../gsd-core/bin/lib/state.cjs');
+  const D1 = '- [Phase 1]: one';
+  const D8 = '- [Phase 8]: eight';
+  const D10 = '- [Phase 10]: ten';
+  const doc = ['# Session State', '', '**Current Phase:** 10', '', '## Decisions', '', D1, D8, D10, ''].join('\n');
+
+  let tmpDir;
+  let statePath;
+  let archivePath;
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    archivePath = path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md');
+    fs.writeFileSync(statePath, doc);
+  });
+  afterEach(() => { cleanup(tmpDir); });
+
+  test('--keep-recent 0 keeps no recent phase: the cutoff is the current phase (regression: it became 3)', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '0', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 0);
+    assert.strictEqual(out.cutoff_phase, 10);
+    assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 3 }]);
+  });
+
+  test('--keep-recent 0 on a real run archives up to the current phase', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '0'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.cutoff_phase, 10);
+    assert.strictEqual(out.total_archived, 3);
+    // The persisted artifacts, not only the JSON echo: STATE.md keeps its Decisions heading but none of the
+    // three entries, and STATE-ARCHIVE.md holds all three.
+    const state = fs.readFileSync(statePath, 'utf8');
+    assert.match(state, /^## Decisions$/m, 'STATE.md keeps the Decisions heading');
+    for (const entry of [D1, D8, D10]) assert.ok(!state.includes(entry), `STATE.md no longer holds ${entry}`);
+    const archive = fs.readFileSync(archivePath, 'utf8');
+    for (const entry of [D1, D8, D10]) assert.ok(archive.includes(entry), `STATE-ARCHIVE.md holds ${entry}`);
+  });
+
+  test('--keep-recent 0 at phase 0 returns the early "nothing to prune" result', () => {
+    fs.writeFileSync(statePath, ['# Session State', '', '## Decisions', '', D1, ''].join('\n'));
+    const before = fs.readFileSync(statePath);
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '0'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'the early-return shape, not a prune result');
+    assert.strictEqual(out.pruned, false);
+    assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+    assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
+  });
+
+  const INVALID = [
+    ['a negative value (regression: the cutoff went past the current phase)', ['--keep-recent', '-2']],
+    ['-1', ['--keep-recent', '-1']],
+    ['negative zero', ['--keep-recent', '-0'], true],
+    ['a missing value', ['--keep-recent']],
+    ['a flag-shaped value', ['--keep-recent', '--dry-run']],
+    ['an empty value', ['--keep-recent', '']],
+    ['a whitespace value', ['--keep-recent', ' ']],
+    ['a tab', ['--keep-recent', '\t']],
+    ['a fraction', ['--keep-recent', '1.5']],
+    ['an exponent', ['--keep-recent', '1e2']],
+    ['hex', ['--keep-recent', '0x10']],
+    ['a plus sign', ['--keep-recent', '+3']],
+    ['a trailing word', ['--keep-recent', '2abc']],
+    ['a word', ['--keep-recent', 'abc']],
+    ['a leading space', ['--keep-recent', ' 3']],
+    ['a trailing space', ['--keep-recent', '3 ']],
+    ['a trailing LF', ['--keep-recent', '3\n']],
+    ['a trailing CR', ['--keep-recent', '3\r']],
+    ['a trailing CRLF', ['--keep-recent', '3\r\n']],
+    ['a trailing U+2028', ['--keep-recent', '3\u2028']],
+    ['a trailing NBSP', ['--keep-recent', '3\u00a0']],
+    ['Unicode digits', ['--keep-recent', '\u0663']],
+    ['fullwidth digits', ['--keep-recent', '\uff13']],
+    ['an unsafe integer', ['--keep-recent', '99999999999999999999']],
+    ['9007199254740992, the smallest unsafe integer (limit + 1)', ['--keep-recent', '9007199254740992'], true],
+    ['a very long value', ['--keep-recent', '9'.repeat(5000)]],
+    ['a repeated flag', ['--keep-recent', '3', '--keep-recent', '4']],
+    ['a repeated flag with the same value', ['--keep-recent', '3', '--keep-recent', '3']],
+    ['the = form', ['--keep-recent=3']],
+    ['command substitution', ['--keep-recent', '$(touch pwned)']],
+    ['backticks', ['--keep-recent', '`touch pwned`']],
+    ['a command separator', ['--keep-recent', '1; touch pwned']],
+    ['an and-list', ['--keep-recent', '1 && touch pwned']],
+    ['quotes', ['--keep-recent', '"1"']],
+  ];
+  for (const [label, args, control] of INVALID) {
+    test(`--keep-recent with ${label} is refused before anything is read or written${control ? ' (control)' : ''}`, () => {
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(JSON.parse(result.error).reason, 'usage');
+      assert.strictEqual(result.output, '', 'no result on stdout');
+      assert.ok(!/\n\s+at /.test(result.error), 'no stack trace');
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
+      assert.ok(!fs.existsSync(path.join(tmpDir, 'pwned')), 'nothing was executed');
+    });
+  }
+
+  test('a refused --keep-recent value is echoed up to 64 UTF-16 code units, then … and its length', () => {
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', '9'.repeat(5000)], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { reason, message } = JSON.parse(result.error);
+    assert.strictEqual(reason, 'usage');
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${'9'.repeat(64)}"… (5000 characters))`);
+  });
+
+  test('the echo of a refused --keep-recent value never ends on half a surrogate pair', () => {
+    const value = 'x'.repeat(63) + '\u{1F600}' + 'x'.repeat(10);
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { message } = JSON.parse(result.error);
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${'x'.repeat(63)}"… (75 characters))`);
+  });
+
+  test('the echo keeps a surrogate pair that ends exactly at the 64-unit bound whole', () => {
+    const value = 'x'.repeat(62) + '\u{1F600}' + 'x'.repeat(10);
+    const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir);
+    assert.strictEqual(result.exitCode, 1);
+    const { message } = JSON.parse(result.error);
+    assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got "${'x'.repeat(62)}\u{1F600}"… (74 characters))`);
+  });
+
+  for (const [length, control] of [[63, true], [64, true], [65, false]]) {
+    test(`a refused --keep-recent value of ${length} code units is ${length <= 64 ? 'echoed whole' : 'cut at 64'}${control ? ' (control)' : ''}`, () => {
+      const value = 'a'.repeat(length);
+      const { message } = JSON.parse(runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir).error);
+      const echo = length <= 64 ? `"${value}"` : `"${'a'.repeat(64)}"… (${length} characters)`;
+      assert.strictEqual(message, `state prune: --keep-recent must be a whole number >= 0 (got ${echo})`);
+    });
+  }
+
+  for (const value of ['-2', 'abc', '2abc', '1.5', '']) {
+    test(`--keep-recent ${JSON.stringify(value)} leaves an existing STATE-ARCHIVE.md byte-identical`, () => {
+      fs.writeFileSync(archivePath, '# STATE Archive\r\n\r\n- [Phase 0]: kept\r\n');
+      const stateBefore = fs.readFileSync(statePath);
+      const archiveBefore = fs.readFileSync(archivePath);
+      const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', value], tmpDir);
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(JSON.parse(result.error).reason, 'usage');
+      assert.deepStrictEqual(fs.readFileSync(statePath), stateBefore, 'STATE.md byte-identical');
+      assert.deepStrictEqual(fs.readFileSync(archivePath), archiveBefore, 'STATE-ARCHIVE.md byte-identical');
+    });
+  }
+
+  for (const [value, keepRecent, cutoff] of [['0', 0, 10], ['00', 0, 10], ['007', 7, 3], ['3', 3, 7]]) {
+    test(`--keep-recent ${value} is a whole number and is accepted as ${keepRecent}`, () => {
+      const result = runGsdTools(['state', 'prune', '--keep-recent', value, '--dry-run'], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const out = JSON.parse(result.output);
+      assert.strictEqual(out.keep_recent, keepRecent);
+      assert.strictEqual(out.cutoff_phase, cutoff);
+    });
+  }
+
+  test('--keep-recent 9007199254740991 (the largest safe integer) at phase 10 is accepted and returns the early "nothing to prune" result', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '9007199254740991', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'the early-return shape, not a prune result');
+    assert.strictEqual(out.pruned, false);
+  });
+
+  test('--keep-recent 9007199254740991 is kept exact: one phase above it, the cutoff is phase 1', () => {
+    fs.writeFileSync(statePath, ['# Session State', '', '**Current Phase:** 9007199254740992', '', '## Decisions', '', D1, D8, ''].join('\n'));
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '9007199254740991', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 9007199254740991);
+    assert.strictEqual(out.cutoff_phase, 1);
+    assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 1 }]);
+  });
+
+  test('--keep-recent 9007199254740990 (limit - 1) is kept exact: two phases above it, the cutoff is phase 2 (control)', () => {
+    fs.writeFileSync(statePath, ['# Session State', '', '**Current Phase:** 9007199254740992', '', '## Decisions', '', D1, D8, ''].join('\n'));
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '9007199254740990', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 9007199254740990);
+    assert.strictEqual(out.cutoff_phase, 2);
+    assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 1 }]);
+  });
+
+  // The cutoff boundary at current phase 10: K = 9 leaves cutoff 1 (prunes phase 1), K = 10 leaves cutoff 0 and
+  // K = 11 a negative cutoff (both return early). A `cutoff <= 0` guard relaxed to `cutoff < 0` fails the K = 10 row.
+  test('--keep-recent 9 at phase 10 prunes up to phase 1 (control)', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '9', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 9);
+    assert.strictEqual(out.cutoff_phase, 1);
+    assert.deepStrictEqual(out.sections, [{ section: 'Decisions', entries_would_archive: 1 }]);
+  });
+  for (const k of ['10', '11']) {
+    test(`--keep-recent ${k} at phase 10 returns the early "nothing to prune" result and writes nothing (control)`, () => {
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['state', 'prune', '--keep-recent', k], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const out = JSON.parse(result.output);
+      assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'the early-return shape, not a prune result');
+      assert.strictEqual(out.pruned, false);
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
+    });
+  }
+
+  for (const flag of ['-h', '--help']) {
+    test(`--keep-recent ${flag} is the global help flag: usage on stdout, exit 0, nothing read or written (control)`, () => {
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['state', 'prune', '--keep-recent', flag], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const usage = runGsdTools([flag], tmpDir);
+      assert.strictEqual(usage.exitCode, 0, usage.error);
+      assert.ok(usage.output.length > 0, 'the global help prints usage');
+      assert.strictEqual(result.output, usage.output, 'the same usage the bare help flag prints');
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(fs.existsSync(archivePath), false, 'no archive');
+    });
+  }
+
+  test('--keep-recent with 5000 leading zeros before 3 is accepted as 3: leading zeros do not count (control)', () => {
+    const result = runGsdTools(['state', 'prune', '--keep-recent', '0'.repeat(5000) + '3', '--dry-run'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.error);
+    const out = JSON.parse(result.output);
+    assert.strictEqual(out.keep_recent, 3);
+    assert.strictEqual(out.cutoff_phase, 7);
+  });
+
+  test('without --keep-recent the default is still 3', () => {
+    const out = JSON.parse(runGsdTools(['state', 'prune', '--dry-run'], tmpDir).output);
+    assert.strictEqual(out.keep_recent, 3);
+    assert.strictEqual(out.cutoff_phase, 7);
+  });
+
+  for (const [bad, echo] of [
+    [-1, '-1'], [1.5, '1.5'], [NaN, 'NaN'], [Infinity, 'Infinity'], ['-1', '"-1"'], ['abc', '"abc"'], ['', '""'],
+    [' 3', '" 3"'], ['1.5', '"1.5"'], [Number.MAX_SAFE_INTEGER + 1, '9007199254740992'], [null, 'object'],
+  ]) {
+    test(`cmdStatePrune refuses a programmatic keepRecent of ${JSON.stringify(String(bad))}`, () => {
+      const before = fs.readFileSync(statePath);
+      assert.throws(
+        () => stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: bad, dryRun: false, silent: true }, true),
+        { name: 'TypeError', message: `state prune: --keep-recent must be a whole number >= 0 (got ${echo})` },
+      );
+      assert.deepStrictEqual(fs.readFileSync(statePath), before);
+      assert.strictEqual(fs.existsSync(archivePath), false);
+    });
+  }
+
+  for (const [good, cutoff] of [[0, 10], ['0', 10], [3, 7], ['3', 7], [undefined, 7]]) {
+    test(`cmdStatePrune accepts a programmatic keepRecent of ${String(good)}`, () => {
+      const out = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: good, dryRun: true, silent: true }, true);
+      assert.strictEqual(out.cutoff_phase, cutoff);
+    });
+  }
+
+  test('a programmatic keepRecent of -0 is 0, and the result reports +0', () => {
+    assert.ok(Object.is(stateLib.parseKeepRecent(-0), 0), 'parseKeepRecent(-0) is +0');
+    const out = stateLib.cmdStatePrune(stubProjectContext(tmpDir), { keepRecent: -0, dryRun: true, silent: true }, true);
+    assert.ok(Object.is(out.keep_recent, 0), 'keep_recent is +0');
+    assert.strictEqual(out.cutoff_phase, 10);
+  });
+
+  // Review of 4b07760 (Minors 1 and 2): `state.parseKeepRecent` is the one owner of the rule. These properties
+  // check it against the rule written out (`/^[0-9]+$/` and a safe integer) and, for the CLI, that the router
+  // accepts exactly what the owner accepts: a value the CLI and `cmdStatePrune` disagree on fails the first one.
+  const ruleAccepts = (s) => /^[0-9]+$/.test(s) && Number.isSafeInteger(Number(s));
+  const ownerParse = (v) => {
+    try {
+      return stateLib.parseKeepRecent(v);
+    } catch (err) {
+      assert.ok(err instanceof TypeError, `parseKeepRecent throws a TypeError, got ${err}`);
+      return null;
+    }
+  };
+
+  test('property: the CLI accepts --keep-recent exactly when the rule and parseKeepRecent do, and reports that number', () => {
+    const value = fc.oneof(
+      // A leading '-' is left to the fixed rows: `-h` and `--help` are the global help flags wherever they appear.
+      fc.string({ maxLength: 24 }).filter((s) => !s.startsWith('-')),
+      fc.stringMatching(/^[0-9]{1,17}$/),
+      fc.bigInt({ min: 0n, max: 2n ** 53n + 2n }).map(String),
+      fc.constantFrom('-0', '+3', ' 3', '3 ', '1e2', '0x10', '1.5', '\u0663', '9007199254740991', '9007199254740992'),
+    );
+    fc.assert(fc.property(value, (s) => {
+      const owner = ownerParse(s);
+      const result = runGsdTools(['--json-errors', 'state', 'prune', '--keep-recent', s, '--dry-run'], tmpDir);
+      if (!ruleAccepts(s)) {
+        assert.strictEqual(owner, null, `parseKeepRecent refuses ${JSON.stringify(s)}`);
+        assert.strictEqual(result.exitCode, 1, `the CLI refuses ${JSON.stringify(s)}`);
+        assert.strictEqual(JSON.parse(result.error).reason, 'usage');
+        return;
+      }
+      const n = Number(s);
+      assert.strictEqual(owner, n, `parseKeepRecent(${JSON.stringify(s)})`);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const out = JSON.parse(result.output);
+      if (n < 10) {
+        assert.strictEqual(out.keep_recent, n);
+        assert.strictEqual(out.cutoff_phase, 10 - n);
+      } else {
+        assert.deepStrictEqual(Object.keys(out).sort(), ['pruned', 'reason'], 'a cutoff <= 0 returns early');
+      }
+    }), { numRuns: 100 }); // half the shared 200: each run spawns the CLI
+  });
+
+  test('property: parseKeepRecent returns a whole number >= 0 as itself, with or without leading zeros, and refuses every other number', () => {
+    fc.assert(fc.property(fc.maxSafeNat(), fc.nat({ max: 40 }), (n, zeros) => {
+      assert.strictEqual(stateLib.parseKeepRecent(n), n);
+      assert.strictEqual(stateLib.parseKeepRecent(String(n)), n);
+      assert.strictEqual(stateLib.parseKeepRecent('0'.repeat(zeros) + String(n)), n);
+    }));
+    const notWhole = fc.oneof(fc.integer({ min: Number.MIN_SAFE_INTEGER, max: -1 }), fc.double())
+      .filter((d) => !(Number.isSafeInteger(d) && d >= 0));
+    fc.assert(fc.property(notWhole, (d) => {
+      assert.throws(() => stateLib.parseKeepRecent(d), TypeError);
+    }));
   });
 });
