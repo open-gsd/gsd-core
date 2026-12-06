@@ -117,6 +117,23 @@ runnable:
 Items unrelated to a failure continue normally in the same or a later batch
 run — one item's problem never blocks the rest of the batch.
 
+### Upgrading or downgrading GSD with a batch in flight
+
+`BATCH.json` carries a `schema_version`. Current GSD writes schema 2, which
+gives each item room for its crash-recovery records (`planned`, `merged`,
+`merge_in_flight`, `verifier_status`). It also still reads schema 1.
+
+- **Upgrading** needs nothing from you. Resume the batch with the new GSD as
+  usual. Its first write to a schema-1 `BATCH.json` upgrades the file in
+  place; a resume that changes nothing leaves the file as it is.
+- **Downgrading** is different: a GSD that predates schema 2 refuses to resume
+  a schema-2 batch, including one it started that a newer GSD has since
+  touched. Finish or abandon every batch in flight before you go back to an
+  older GSD.
+- **Size.** GSD refuses to write a `BATCH.json` longer than the 1,048,576
+  characters it can read back. The command fails and leaves the previous file
+  as it was, so the batch stays resumable.
+
 ### Diagnosing a preserved worktree
 
 When a merge conflicts or a committed diff includes an undeclared file

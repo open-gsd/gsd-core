@@ -1,0 +1,5 @@
+---
+type: Added
+pr: 6531
+---
+**`/gsd-quick-batch` writes `BATCH.json` schema 2, the format for its crash-recovery records** — each item of a schema-2 batch carries four recovery fields: `planned`, `merged`, `merge_in_flight` and `verifier_status`. The loader reads schema 1 and 2, checks those fields, and carries them through every rewrite (`quick-batch create`, `update`, `resume`, `complete`). New batches start at schema 2, and the first write to a schema-1 batch upgrades it in place (a resume that changes nothing writes nothing). When it upgrades, every item that is past `pending`, or already has a commit or a dispatched worktree, is marked `planned`. `quick-batch update` marks an item `planned` when it stores that item's `dependsOn` and `plannedFiles` together. Every write now refuses a `BATCH.json` longer than the 1,048,576 characters the loader reads, and leaves the previous file as it was. **Rollback:** an older GSD refuses to resume a schema-2 batch, including an upgraded one, as it refuses any unknown schema. Finish any batch in flight before you downgrade. (#6531, stage 1: the merge records, the ancestry check on resume and their verbs follow.)
