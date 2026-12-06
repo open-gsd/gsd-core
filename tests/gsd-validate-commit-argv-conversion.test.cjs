@@ -108,6 +108,9 @@ describe('regressions: #6818 — a path-valued git or env-prefix survives argume
     ['an env prefix whose value is a path', 'GIT_EDITOR=/usr/bin/true git commit -m "WIP"'],
     ['two env prefixes, the first a path', 'GIT_EDITOR=/usr/bin/true GIT_AUTHOR_NAME=x git commit -m "WIP"'],
     ['an absolute git path with -C', '/usr/bin/git -C /tmp/x commit -m "WIP"'],
+    ['a heredoc message with newlines and quotes', '/usr/bin/git commit -m "$(cat <<\'EOF\'\nWIP\nEOF\n)"'],
+    // 70000 characters: more than a 64 KiB pipe buffer, so the stdin write must complete before the verdict.
+    ['a command larger than the pipe buffer', `/usr/bin/git commit -m "WIP" && echo ${'x'.repeat(70000)}`],
   ];
   for (const [label, cmd] of blocked) {
     test(`blocks a non-conforming commit: ${label}`, () => {
