@@ -113,7 +113,7 @@ describe('frontmatter set', () => {
     assert.strictEqual(fm.status, 'active');
   });
 
-  test('writes a mapping nested four levels deep in full (#6174)', () => {
+  test('frontmatter set writes a mapping nested four levels deep in full (#6174)', () => {
     const file = writeTempFile('---\nphase: 01\n---\nbody');
     const deep = { a: { b: { c: { d: 'x' } } } };
     const result = runGsdTools(['frontmatter', 'set', file, '--field', 'deep', '--value', JSON.stringify(deep)]);
@@ -171,7 +171,7 @@ describe('frontmatter merge', () => {
     assert.strictEqual(fm.type, 'tdd', 'merged field should be present');
   });
 
-  test('writes a mapping nested four levels deep in full (#6174)', () => {
+  test('frontmatter merge writes a mapping nested four levels deep in full (#6174)', () => {
     const file = writeTempFile('---\nphase: 01\n---\nbody');
     const deep = { a: { b: { c: { d: 'x' } } } };
     const result = runGsdTools(['frontmatter', 'merge', file, '--data', JSON.stringify({ deep })]);
