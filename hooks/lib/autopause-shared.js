@@ -472,6 +472,7 @@ module.exports = {
   handoffPairNames,
   hostProcess,
   resolveHost,
+  stateDirIsPlain,
   isOwnHandoff,
   isPlainProgram,
   pidRecordPath,

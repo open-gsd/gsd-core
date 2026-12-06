@@ -1,6 +1,6 @@
 ---
 name: gsd-autopause
-description: "Show or drive autopause (unattended pause, clear and resume) — status, request a pause now, keep this session, recent records"
+description: "Show or drive autopause: status, request a pause now, keep this session, recent records"
 ---
 Invoke this Pi skill with `/skill:gsd-autopause`.
 

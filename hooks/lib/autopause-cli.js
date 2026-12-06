@@ -2,7 +2,7 @@
 
 /**
  * The autopause operator entry (#4846 Phase 4, ADR-7025): `node gsd-pause-hook.js <subcommand>` reaches `run` here, so
- * `/gsd-autopause` and the `pause-work` workflow have one implementation of host-process identity, the state-directory
+ * `/gsd:autopause` and the `pause-work` workflow have one implementation of host-process identity, the state-directory
  * guards and the configuration view, beside the hooks that act on the records this writes.
  *
  *   status                  - what is configured and what is on disk (never the text of a `*_command`)

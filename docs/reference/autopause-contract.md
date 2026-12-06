@@ -39,7 +39,7 @@ GSD ships no `clear_command`: how `/clear` is typed into the session (tmux `send
 
 ## Operator entry
 
-`node <hooks dir>/gsd-pause-hook.js <subcommand>` is the same file as the Stop hook with an argument. It prints exactly one JSON line and exits 0 for every outcome, including a refusal. `/gsd-autopause` and the `pause-work` workflow call it.
+`node gsd-pause-hook.js <subcommand>`, run on the staged file in the hooks directory, is the same file as the Stop hook with an argument. It prints exactly one JSON line and exits 0 for every outcome, including a refusal. `/gsd-autopause` and the `pause-work` workflow call it.
 
 | Subcommand | Output |
 |------------|--------|

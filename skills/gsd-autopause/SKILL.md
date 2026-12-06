@@ -1,6 +1,6 @@
 ---
 name: gsd-autopause
-description: "Show or drive autopause (unattended pause, clear and resume) — status, request a pause now, keep this session, recent records"
+description: "Show or drive autopause: status, request a pause now, keep this session, recent records"
 argument-hint: "[status | request | keep | logs]"
 allowed-tools:
   - Read
