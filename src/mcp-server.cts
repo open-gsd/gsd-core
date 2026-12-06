@@ -35,6 +35,7 @@ import shellCommandProjection = require('./shell-command-projection.cjs');
 const { dispatchGsdCommand } = shellCommandProjection;
 import fs from 'node:fs';
 import path from 'node:path';
+import { tryWithinRoot, PathAcceptance } from './security.cjs';
 import {
   buildCatalog,
   readResource,
@@ -200,6 +201,19 @@ function wirePrompt(entry: { name: string; title: string; description: string })
   return { name: entry.name, title: entry.title, description: entry.description };
 }
 
+const STATE_PATH_REJECTED = 'state path must be inside .planning/';
+
+/**
+ * Dispatch-edge confinement (#6146): resolve a tool path against the server cwd and
+ * return it only if it stays inside `<cwd>/.planning`; the filesystem state adapter
+ * enforces the same boundary again, so neither layer can drift. Fixed rejection text
+ * only: the helper's own message would disclose the resolved path and the real root.
+ */
+function statePathOrNull(cwd: string, p: string): string | null {
+  const abs = path.resolve(cwd, p);
+  return tryWithinRoot(abs, path.join(cwd, '.planning'), PathAcceptance.AbsoluteInsideRoot) === null ? null : abs;
+}
+
 function callTool(name: string, args: unknown, ctx: McpContext): { content: Array<{ type: string; text: string }>; isError?: boolean } {
   const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
   const cwd = asString(ctx.cwd) || process.cwd();
@@ -222,15 +236,19 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
     if (name === 'gsd_read_state') {
       const p = asString(a.path);
       if (!p) return { isError: true, content: [{ type: 'text', text: 'gsd_read_state requires string "path".' }] };
+      const target = statePathOrNull(cwd, p);
+      if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
       const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
-      return { content: [{ type: 'text', text: io.read(path.resolve(cwd, p)) }] };
+      return { content: [{ type: 'text', text: io.read(target) }] };
     }
     if (name === 'gsd_write_state') {
       const p = asString(a.path);
       const content = asString(a.content);
       if (!p || content === null) return { isError: true, content: [{ type: 'text', text: 'gsd_write_state requires string "path" and "content".' }] };
+      const target = statePathOrNull(cwd, p);
+      if (!target) return { isError: true, content: [{ type: 'text', text: STATE_PATH_REJECTED }] };
       const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
-      io.write(path.resolve(cwd, p), content);
+      io.write(target, content);
       return { content: [{ type: 'text', text: JSON.stringify({ ok: true, path: p }) }] };
     }
     return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] };

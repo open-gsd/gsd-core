@@ -68,7 +68,13 @@ export function createStateIO(
       if (!nodePath.isAbsolute(path)) {
         throw new TypeError(`state path must be absolute (got ${JSON.stringify(path)})`);
       }
-      return assertWithinRoot(path, root, 'state path', PathAcceptance.AbsoluteInsideRoot);
+      try {
+        return assertWithinRoot(path, root, 'state path', PathAcceptance.AbsoluteInsideRoot);
+      } catch {
+        // Fixed text: the helper's message carries the resolved escaping path and the
+        // real root, an existence/realpath oracle for an untrusted MCP client.
+        throw new Error(`state path must be inside ${nodePath.basename(root)}/`);
+      }
     };
     return Object.freeze({
       io: 'filesystem',

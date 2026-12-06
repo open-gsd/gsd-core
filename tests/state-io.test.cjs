@@ -130,7 +130,7 @@ test('filesystem stateIO with a root: the bare parent and a prefix-sharing sibli
 });
 
 test('filesystem stateIO with a root: a symlink inside the root pointing outside is rejected (file, parent dir, dangling) (#6146)', (t) => {
-  const { dir, root, outside, secret } = makeConfinementFixture(t);
+  const { root, outside, secret } = makeConfinementFixture(t);
   const fileLink = path.join(root, 'link.txt');
   const dirLink = path.join(root, 'linkdir');
   const dangling = path.join(root, 'dangling.txt');
@@ -148,7 +148,33 @@ test('filesystem stateIO with a root: a symlink inside the root pointing outside
   assert.strictEqual(fs.readFileSync(secret, 'utf-8'), 'SECRET\n', 'the outside file is untouched');
   assert.strictEqual(fs.existsSync(path.join(outside, 'new.txt')), false);
   assert.strictEqual(fs.existsSync(target), false, 'a dangling target must not be created');
-  assert.ok(dir);
+});
+
+test('filesystem stateIO with a root: a rejection names the boundary and never discloses the escaping path or the real root (#6146)', (t) => {
+  const { dir, root, secret } = makeConfinementFixture(t);
+  const io = createStateIO({ io: 'filesystem' }, { root });
+  let message = '';
+  try { io.read(secret); } catch (e) { message = String(e && e.message); }
+  assert.match(message, /must be inside \.planning\//);
+  assert.ok(!message.includes(secret) && !message.includes(dir), `message leaked a path: ${message}`);
+});
+
+test('filesystem stateIO with a root that is itself a symlink (a supported .planning layout): in-target paths work, escapes are rejected (#6146)', (t) => {
+  const { dir, outside, secret } = makeConfinementFixture(t);
+  const store = path.join(dir, 'store');
+  fs.mkdirSync(store, { recursive: true });
+  const link = path.join(dir, 'linked-planning');
+  if (!trySymlink(store, link, 'dir')) {
+    t.skip('symlink creation is not permitted on this platform');
+    return;
+  }
+  const io = createStateIO({ io: 'filesystem' }, { root: link });
+  io.write(path.join(link, 'STATE.md'), '# via link\n');
+  assert.strictEqual(fs.readFileSync(path.join(store, 'STATE.md'), 'utf-8'), '# via link\n', 'a write through the linked root lands in its target');
+  assert.strictEqual(io.read(path.join(link, 'STATE.md')), '# via link\n');
+  assert.throws(() => io.read(secret), /must be inside linked-planning\//);
+  assert.throws(() => io.write(path.join(link, '..', 'outside', 'x.txt'), 'x'));
+  assert.strictEqual(fs.existsSync(path.join(outside, 'x.txt')), false);
 });
 
 test('filesystem stateIO with a root: an absolute path inside the root still reads and writes (#6146)', (t) => {
