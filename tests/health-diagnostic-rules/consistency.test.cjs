@@ -43,6 +43,7 @@ const {
   evaluateConsistencyRules,
   evaluateRules,
 } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 function ruleFor(code) {
   const rule = RULES.find((r) => r.code === code);
@@ -102,7 +103,7 @@ describe('C001 — gap in disk phase numbering', () => {
     makePhaseDir(cwd, '02-bar');
     makePhaseDir(cwd, '04-baz');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('C001').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -125,7 +126,7 @@ describe('C001 — gap in disk phase numbering', () => {
     makePhaseDir(cwd, '02-bar');
     makePhaseDir(cwd, '03-baz');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('C001').check(snapshot), []);
   });
 
@@ -140,7 +141,7 @@ describe('C001 — gap in disk phase numbering', () => {
     makePhaseDir(cwd, '01-foo');
     makePhaseDir(cwd, '04-baz');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.config.value?.['phase_naming'], 'custom');
     assert.deepEqual(ruleFor('C001').check(snapshot), []);
   });
@@ -152,7 +153,7 @@ describe('C001 — gap in disk phase numbering', () => {
     makePhaseDir(cwd, '02-bar');
     makePhaseDir(cwd, '999-interim');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('C001').check(snapshot), []);
   });
 });
@@ -166,7 +167,7 @@ describe('C002 — gap in plan numbering within a phase', () => {
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
     writePlan(cwd, '.planning/phases/01-foo', '01-03-PLAN.md');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('C002').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -188,7 +189,7 @@ describe('C002 — gap in plan numbering within a phase', () => {
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
     writePlan(cwd, '.planning/phases/01-foo', '01-02-PLAN.md');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     // Sequential (01, 02) is NOT a gap — sanity baseline for the boundary
     // pairing below (a real gap must be > 1, not merely non-empty).
     assert.deepEqual(ruleFor('C002').check(snapshot), []);
@@ -201,7 +202,7 @@ describe('C002 — gap in plan numbering within a phase', () => {
     writePlan(cwd, '.planning/phases/01-foo', '01-02-PLAN.md');
     writePlan(cwd, '.planning/phases/01-foo', '01-03-PLAN.md');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('C002').check(snapshot), []);
   });
 });
@@ -215,7 +216,7 @@ describe('C003 — orphan SUMMARY with no matching live PLAN', () => {
     t.after(() => cleanup(cwd));
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('C003').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -237,7 +238,7 @@ describe('C003 — orphan SUMMARY with no matching live PLAN', () => {
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['status: superseded']);
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('C003').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].code, 'C003', 'a summary paired only to a superseded plan must still fire C003');
@@ -249,7 +250,7 @@ describe('C003 — orphan SUMMARY with no matching live PLAN', () => {
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('C003').check(snapshot), []);
   });
 });
@@ -262,7 +263,7 @@ describe("C004 — PLAN missing 'wave' in frontmatter", () => {
     t.after(() => cleanup(cwd));
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('C004').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -283,7 +284,7 @@ describe("C004 — PLAN missing 'wave' in frontmatter", () => {
     t.after(() => cleanup(cwd));
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['wave: 1']);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('C004').check(snapshot), []);
   });
 
@@ -292,7 +293,7 @@ describe("C004 — PLAN missing 'wave' in frontmatter", () => {
     t.after(() => cleanup(cwd));
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['status: superseded']);
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('C004').check(snapshot), []);
   });
 });
@@ -317,7 +318,7 @@ describe('evaluateConsistencyRules', () => {
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['wave: 1']);
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(evaluateConsistencyRules(snapshot), []);
   });
 
@@ -331,7 +332,7 @@ describe('evaluateConsistencyRules', () => {
     makePhaseDir(cwd, '01-foo');
     // Phase 2 deliberately has no matching directory -> W006.
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
 
     const fromConsistency = evaluateConsistencyRules(snapshot).filter((d) => d.code === 'W006');
     const fromHealth = evaluateRules(snapshot).filter((d) => d.code === 'W006');

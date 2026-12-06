@@ -25,6 +25,7 @@ const { inspectWorkstream } = require('../gsd-core/bin/lib/workstream-inventory.
 const { cleanup } = require('./helpers.cjs');
 const { createFixture, seedWorkstream } = require('./fixtures/index.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const HEADER = '| Phase | Milestone | Plans Complete | Status | Completed |\n| --- | --- | --- | --- | --- |';
 const table = (rows) => `${HEADER}\n${rows.map(([p, ms, status]) => `| ${p} | ${ms} | 1/1 | ${status} | - |`).join('\n')}\n`;
@@ -230,7 +231,7 @@ describe('#5761 readers agree with the owner', () => {
       const wsDir = seedWorkstream(tmp, { name });
       fs.writeFileSync(path.join(wsDir, 'STATE.md'), 'milestone: v2.0\nstatus: executing\n');
       fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), content);
-      const inv = inspectWorkstream(tmp, name, { active: null });
+      const inv = inspectWorkstream(resolveProjectContext(tmp), name, { active: null });
       return Array.from({ length: inv.roadmap_phase_count }, () => '#');
     };
     const expectedCount = (content) => Array.from({ length: expectedFor(content).length }, () => '#');
@@ -245,7 +246,7 @@ describe('#5761 readers agree with the owner', () => {
     const wsDir = seedWorkstream(tmp, { name: 'ws-outside' });
     fs.writeFileSync(path.join(wsDir, 'STATE.md'), 'milestone: v2.0\nstatus: executing\n');
     fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), `## Progress\n\nnothing tracked yet\n\n## Notes\n\n${REAL}`);
-    assert.equal(inspectWorkstream(tmp, 'ws-outside', { active: null }).roadmap_phase_count, 3);
+    assert.equal(inspectWorkstream(resolveProjectContext(tmp), 'ws-outside', { active: null }).roadmap_phase_count, 3);
   });
 
   test('positive control: a deliberately divergent reader goes red', () => {

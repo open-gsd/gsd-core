@@ -122,7 +122,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
     const opts = { dryRun, configDir, runtime };
     const script = [
       `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-      `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+      `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
     ].join('\n');
     const spawned = runNode(['-e', script], {
       cwd,
@@ -263,7 +263,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         '  return result;',
         '};',
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
         'process.stdout.write("###CAPTURE_START###" + JSON.stringify(captures) + "###CAPTURE_END###");',
       ].join('\n');
       const spawned = runNode(['-e', script], {
@@ -607,7 +607,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         `  return originalReadFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, ${raw}, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, ${raw}, ${JSON.stringify(opts)});`,
       ].join('\n');
 
       const jsonRun = runNode(['-e', makeScript(false)], {
@@ -672,7 +672,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         `  return originalWriteFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, ${raw}, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, ${raw}, ${JSON.stringify(opts)});`,
       ].join('\n');
 
       const jsonRun = runNode(['-e', makeScript(false)], {
@@ -747,7 +747,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         `  return originalWriteFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, ${raw}, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, ${raw}, ${JSON.stringify(opts)});`,
       ].join('\n');
 
       const jsonRun = runNode(['-e', makeScript(false)], {
@@ -878,7 +878,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         `  return originalWriteFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
       ].join('\n');
       const spawned = runNode(['-e', script], {
         cwd,
@@ -934,7 +934,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         `  return originalReadFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
       ].join('\n');
       const spawned = runNode(['-e', script], {
         cwd,
@@ -984,7 +984,7 @@ describe('#3706: effort sync maintains OpenCode variant: frontmatter', () => {
         `  return originalWriteFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, true, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, true, ${JSON.stringify(opts)});`,
       ].join('\n');
       const spawned = runNode(['-e', script], {
         cwd,
@@ -1041,7 +1041,7 @@ describe('#3243: effort sync strips Anthropic-flavored model pins from Codex age
       const opts = { dryRun: false, configDir, runtime: 'codex' };
       const script = [
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
       ].join('\n');
       const spawned = runNode(['-e', script], {
         cwd,
@@ -1095,7 +1095,7 @@ describe('#3243: effort sync strips Anthropic-flavored model pins from Codex age
         `  return originalReadFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
       ].join('\n');
       const spawned = runNode(['-e', script], {
         cwd,
@@ -1143,7 +1143,7 @@ describe('#3243: effort sync strips Anthropic-flavored model pins from Codex age
         `  return originalReadFileSync.call(fs, targetPath, ...rest);`,
         `};`,
         `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-        `cmdEffortSync(${JSON.stringify(cwd)}, true, ${JSON.stringify(opts)});`,
+        `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, true, ${JSON.stringify(opts)});`,
       ].join('\n');
       const spawned = runNode(['-e', script], {
         cwd,
@@ -1188,7 +1188,7 @@ describe('#3706: frontmatter line editors are scoped to the matched block', () =
     const opts = { dryRun: false, configDir, runtime: 'claude' };
     const script = [
       `const { cmdEffortSync } = require(${JSON.stringify(COMMANDS_CJS)});`,
-      `cmdEffortSync(${JSON.stringify(cwd)}, false, ${JSON.stringify(opts)});`,
+      `cmdEffortSync(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, false, ${JSON.stringify(opts)});`,
     ].join('\n');
     const spawned = runNode(['-e', script], {
       cwd,
