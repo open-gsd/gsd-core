@@ -6494,24 +6494,30 @@ function verifyWorkClaimLine() {
     fs.readFileSync(VERIFY_WORK_WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
     'CLAIMED=$(',
   );
-  const line = fence.split('\n').find((l) => l.startsWith('CLAIMED='));
-  assert.ok(line, 'the commit-claim fence must define CLAIMED=');
-  return line;
+  const lines = fence.split('\n').filter((l) => /^(FRONTMATTER|BASE|CLAIMED|AFTER)=/.test(l));
+  assert.ok(lines.some((l) => l.startsWith('CLAIMED=')), 'the commit-claim fence must define CLAIMED=');
+  return lines.join('\n');
 }
 
-function readVerifyWorkClaim(summaryText) {
+function readVerifyWorkFields(summaryText) {
   const dir = createClaimTempDir('gsd-claim-');
   try {
     const file = path.join(dir, '01-01-SUMMARY.md');
     fs.writeFileSync(file, summaryText);
-    return execFileSyncClaim('sh', ['-c', `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s' "$CLAIMED"`, 'sh', file], {
+    const out = execFileSyncClaim('sh', ['-c', `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s|%s|%s' "$CLAIMED" "$BASE" "$AFTER"`, 'sh', file], {
       encoding: 'utf8',
       timeout: QUICK_SPAWN_TIMEOUT_MS,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const [claimed, base, after] = out.split('|');
+    return { claimed, base, after };
   } finally {
     cleanup(dir);
   }
+}
+
+function readVerifyWorkClaim(summaryText) {
+  return readVerifyWorkFields(summaryText).claimed;
 }
 
 describe('verify-work commit-claim extraction (#6230)', () => {
@@ -6532,7 +6538,31 @@ describe('verify-work commit-claim extraction (#6230)', () => {
   });
 
   test('a mid-line mention in prose is not a claim', () => {
-    assert.equal(readVerifyWorkClaim('# Summary\n- total commits: 9\n'), 'absent');
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n# Summary\n- total commits: 9\n'), 'absent');
+  });
+
+  test('an indented example in the body never overrides the frontmatter claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\n---\n# Summary\n```yaml\nactuals:\n  commits: 99\n```\n'), '3');
+  });
+
+  test('an indented commits line in the body is not a claim when the frontmatter has none', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n```yaml\n  commits: 99\n```\n'), 'absent');
+  });
+
+  test('plan_head_before and plan_head_after are read whether top-level or nested', () => {
+    const sha1 = 'a'.repeat(40);
+    const sha2 = 'b'.repeat(40);
+    assert.deepEqual(
+      readVerifyWorkFields(`---\nplan_head_before: ${sha1}\nactuals:\n  commits: 2\n  plan_head_after: ${sha2}\n---\n`),
+      { claimed: '2', base: sha1, after: sha2 },
+    );
+  });
+
+  test('a SUMMARY with no frontmatter delimiters reads as legacy (all absent)', () => {
+    assert.deepEqual(
+      readVerifyWorkFields('# Summary\ncommits: 5\n'),
+      { claimed: 'absent', base: '', after: '' },
+    );
   });
 
   test('CRLF line endings still read', () => {

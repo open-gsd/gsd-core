@@ -186,10 +186,13 @@ number (the executor derives it from its on-disk plan commit ledger and records 
 `plan_head_before:`), and this is where that claim is checked against reality with the SAME
 instrument — the executor's own narration is never the last word. For each `*-SUMMARY.md`:
 ```bash
-BASE=$(grep -oE '^plan_head_before: [0-9a-f]{7,40}' "$SUMMARY_FILE" | awk '{print $2}')
-CLAIMED=$(grep -oE '^[[:space:]]*commits: [0-9]+' "$SUMMARY_FILE" | head -n 1 | grep -oE '[0-9]+' || echo absent)
+# Frontmatter only, indented or not (#6230): the templates nest `commits:` under `actuals:`,
+# and an indented example in the SUMMARY body must never override the claim.
+FRONTMATTER=$(awk 'NR==1 && /^---[[:space:]]*$/ {f=1; next} f && /^---[[:space:]]*$/ {exit} f' "$SUMMARY_FILE")
+BASE=$(printf '%s\n' "$FRONTMATTER" | grep -oE '^[[:space:]]*plan_head_before: [0-9a-f]{7,40}' | head -n 1 | awk '{print $2}')
+CLAIMED=$(printf '%s\n' "$FRONTMATTER" | grep -oE '^[[:space:]]*commits: [0-9]+' | head -n 1 | grep -oE '[0-9]+' || echo absent)
 ACTUAL=$(git rev-list --count "${BASE}"..HEAD)
-AFTER=$(grep -oE '^plan_head_after: [0-9a-f]{7,40}' "$SUMMARY_FILE" | awk '{print $2}')
+AFTER=$(printf '%s\n' "$FRONTMATTER" | grep -oE '^[[:space:]]*plan_head_after: [0-9a-f]{7,40}' | head -n 1 | awk '{print $2}')
 ```
 - A `commits: absent` or `plan_head_before: absent` SUMMARY (pre-#3968 legacy) is reported as
   a WARNING with the measured git state, not a mismatch.

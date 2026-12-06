@@ -763,7 +763,7 @@ describe('the batch 9 contracts hold on the real files, and fail when a contract
           const at = text.indexOf('Commit-claim reconciliation');
           return text.slice(0, at) + text.slice(at, at + 1800).split('BLOCKER').join('BLOCKED') + text.slice(at + 1800);
         }, 'summary-commit-verification', /a mismatch must be flagged BLOCKER: the phase must not read as done/],
-        ['the plan_head_after extraction gone from verify-work', 'gsd-core/workflows/verify-work.md', eraseAll('AFTER=$(grep -oE \'^plan_head_after: [0-9a-f]{7,40}\' "$SUMMARY_FILE" | awk \'{print $2}\')'), 'summary-commit-verification', /the reconciliation must extract plan_head_after/],
+        ['the plan_head_after extraction gone from verify-work', 'gsd-core/workflows/verify-work.md', eraseAll('AFTER=$(printf \'%s\\n\' "$FRONTMATTER" | grep -oE \'^[[:space:]]*plan_head_after: [0-9a-f]{7,40}\' | head -n 1 | awk \'{print $2}\')'), 'summary-commit-verification', /the reconciliation must extract plan_head_after/],
         ['the ancestor check gone from verify-work', 'gsd-core/workflows/verify-work.md', eraseAll('git merge-base --is-ancestor "$AFTER" HEAD'), 'summary-commit-verification', /the plan end must be verified to still be in history/],
         ['the bounded count gone from verify-work', 'gsd-core/workflows/verify-work.md', eraseAll('git rev-list --count "${BASE}..${AFTER}"'), 'summary-commit-verification', /the measured count must be bounded to the plan own window/],
         ['the #4670 section gone from verify-work', 'gsd-core/workflows/verify-work.md', eraseAll('#4670'), 'summary-commit-verification', /a bounded mismatch must remain a BLOCKER and keep the commit_claim_mismatch verdict name/],
