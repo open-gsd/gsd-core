@@ -357,10 +357,9 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     const added = '.planning/phases/02-y/02-PLAN.md';
     fs.mkdirSync(path.join(tmpDir, path.dirname(added)), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, added), 'plan\n');
-    const parsed = JSON.parse(runGsdTools(
+    const parsed = commitJson(
       ['commit', 'docs(02): plan and drop backup', '--files', added, '--files-removed', rel],
-      tmpDir,
-    ).output);
+    );
     assert.strictEqual(parsed.committed, true, JSON.stringify(parsed));
     assert.deepStrictEqual(nameStatus(), ['A\t' + added, 'D\t' + rel]);
   });
