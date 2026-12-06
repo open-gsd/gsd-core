@@ -343,8 +343,8 @@ describe('gsd-secret-read-guard: zsh reads a bare `-` as 0 in a numeric range (#
   }
 
   // No digit at either end, a `+`, a `-1..-`, a zero or missing step (or a step past 1 landing on the lower end,
-  // `-5 -2`) leaves `.env` the pattern, but #6282 withdraws the pattern carve-out from a grep with a `..` group
-  // before its pattern, a group that may spell a variable grep reads or an option, so `.env` is judged as a file.
+  // `-5 -2`) leaves `.env` the pattern, but #6282 withdraws grep's pattern carve-out for a brace group at or before
+  // the pattern, which may make an option, so `.env` is judged as a file.
   for (const cmd of [
     'grep -m {+..12} .env',
     'grep -m {-1..-} .env',
