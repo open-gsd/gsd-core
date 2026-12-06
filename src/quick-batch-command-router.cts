@@ -50,9 +50,9 @@ const { routeHubCommandFamily } = cjsCommandRouterAdapter;
 
 interface QuickBatchModule {
   parseTaskList(text: string): unknown;
-  parseTaskListFromFile(cwd: string, filePath: string): unknown;
+  parseTaskListFromFile(ctx: unknown, filePath: string): unknown;
   createBatch(ctx: unknown, items: unknown[], options?: Record<string, unknown>): unknown;
-  loadBatch(cwd: string, batchId: string): unknown;
+  loadBatch(ctx: unknown, batchId: string): unknown;
   resumeBatch(ctx: unknown, batchId: string, options?: Record<string, unknown>): unknown;
   completeQuickItem(ctx: unknown, batchId: string, quickId: string, fields: Record<string, unknown>): unknown;
   updateBatchItems(ctx: unknown, batchId: string, updates: unknown[], options?: Record<string, unknown>): unknown;
@@ -157,7 +157,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         if (!filePath) {
           return makeInvalidArgs('--file', 'Usage: gsd-tools quick-batch create --file <path> [--base-revision <sha>] [--options <json>]', ERROR_REASON.USAGE);
         }
-        const parsed = qb.parseTaskListFromFile(cwd, filePath) as { ok: boolean; reason?: string; value?: Array<{ description: string }> };
+        const parsed = qb.parseTaskListFromFile(ctx, filePath) as { ok: boolean; reason?: string; value?: Array<{ description: string }> };
         if (!parsed.ok) {
           return makeInvalidArgs('--file', parsed.reason ?? 'unable to parse task list', ERROR_REASON.USAGE);
         }

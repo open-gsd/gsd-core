@@ -194,7 +194,7 @@ describe('create refuses an options value that is not a JSON object and writes n
     const r = quickBatch.createBatch(stubProjectContext(dir), [{ description: 'a' }], { batchOptions: { note: 'x', gone: undefined } });
     assert.equal(r.ok, true, r.reason);
     assert.deepEqual(r.value.manifest.options, { note: 'x' });
-    assert.equal(quickBatch.loadBatch(dir, r.value.batchId).ok, true);
+    assert.equal(quickBatch.loadBatch(stubProjectContext(dir), r.value.batchId).ok, true);
   });
 
   test('createBatch still stores no options (undefined or null) as {}, and a prototype-less object as itself', (t) => {
@@ -272,7 +272,7 @@ describe('#6532: the mode rules hold for arbitrary mode arrays', () => {
       const examples = batches.flatMap((_, i) => VALID_MODE_SETS.map((flags) => [i, flags]));
       fc.assert(fc.property(fc.integer({ min: 0, max: VALID_MODE_SETS.length }), flagSets, (i, flags) => {
         const { stored, batchId } = batches[i];
-        const r = quickBatch.resolveBatchModes(dir, batchId, flags);
+        const r = quickBatch.resolveBatchModes(stubProjectContext(dir), batchId, flags);
         if (stored === null) {
           assert.deepEqual(r, { ok: true, value: { modes: flags, stored: false } });
           return;

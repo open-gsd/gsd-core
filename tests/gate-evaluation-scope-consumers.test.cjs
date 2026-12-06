@@ -20,6 +20,7 @@ const { computeUiSafetyGate, evaluateUiSafetyGate } = require('../gsd-core/bin/l
 const { evaluateEvaluationScope } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { evaluateTddReviewCheckpoint } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 const { evaluateDecisionCoverageVerify } = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.io',
@@ -78,7 +79,7 @@ describe('ui-safety-gate reads the phase\'s evaluation scope, not the last commi
     commit(repo, 'src/server.js', 'feat(03-01): server');
     commit(repo, 'docs/notes.md', 'docs: later note');
     summarize(repo, [ui]);
-    const result = computeUiSafetyGate(repo.dir, '3');
+    const result = computeUiSafetyGate(resolveProjectContext(repo.dir), '3');
     assert.equal(result.hasUiFiles, true);
     assert.equal(result.block, true);
     assert.equal(result.scopeStatus, undefined);
@@ -89,7 +90,7 @@ describe('ui-safety-gate reads the phase\'s evaluation scope, not the last commi
     const server = commit(repo, 'src/server.js', 'feat(03-01): server');
     commit(repo, 'src/components/Unrelated.tsx', 'fix(quick): somebody else');
     summarize(repo, [server]);
-    const result = computeUiSafetyGate(repo.dir, '3');
+    const result = computeUiSafetyGate(resolveProjectContext(repo.dir), '3');
     assert.equal(result.hasUiFiles, false);
     assert.equal(result.block, false);
   });
@@ -97,7 +98,7 @@ describe('ui-safety-gate reads the phase\'s evaluation scope, not the last commi
   test('[negative] a phase with no recorded task commits is reported degraded, never silently clean', () => {
     const repo = makeRepo();
     commit(repo, 'src/components/Panel.tsx', 'feat(03-01): panel');
-    const result = computeUiSafetyGate(repo.dir, '3');
+    const result = computeUiSafetyGate(resolveProjectContext(repo.dir), '3');
     assert.equal(result.scopeStatus, 'degraded');
     assert.equal(result.scopeReason, 'no-summary');
     assert.equal(result.hasUiFiles, true);
@@ -105,7 +106,7 @@ describe('ui-safety-gate reads the phase\'s evaluation scope, not the last commi
 
   test('[negative] an unknown phase is reported unresolvable and does not block', () => {
     const repo = makeRepo();
-    const result = computeUiSafetyGate(repo.dir, '9');
+    const result = computeUiSafetyGate(resolveProjectContext(repo.dir), '9');
     assert.equal(result.scopeStatus, 'unresolvable');
     assert.equal(result.scopeReason, 'phase-dir-not-found');
     assert.equal(result.block, false);
@@ -113,10 +114,10 @@ describe('ui-safety-gate reads the phase\'s evaluation scope, not the last commi
 
   test('[negative] the verdict for an unreadable scope is `unreadable` — "could not look" is never a `pass`', () => {
     const repo = makeRepo();
-    const unreadable = evaluateUiSafetyGate({ projectDir: repo.dir, args: ['9'] });
+    const unreadable = evaluateUiSafetyGate({ ctx: resolveProjectContext(repo.dir), args: ['9'] });
     assert.equal(unreadable.outcome, 'unreadable');
     assert.equal(unreadable.block, false);
-    const read = evaluateUiSafetyGate({ projectDir: repo.dir, args: ['3'] });
+    const read = evaluateUiSafetyGate({ ctx: resolveProjectContext(repo.dir), args: ['3'] });
     assert.equal(read.outcome, 'pass', 'a readable (here degraded) scope with no UI-SPEC need keeps the pass outcome');
   });
 });
@@ -125,7 +126,7 @@ describe('tdd-review-checkpoint reads the plan\'s commits from this branch only'
   const tddPlan = '---\ntype: tdd\nphase: 3\nslug: 03-01\n---\n# Plan\n';
 
   function rowOf(repo) {
-    const verdict = evaluateTddReviewCheckpoint({ projectDir: repo.dir, args: ['3'] });
+    const verdict = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(repo.dir), args: ['3'] });
     return verdict.payload.rows[0];
   }
 
@@ -159,7 +160,7 @@ describe('tdd-review-checkpoint reads the plan\'s commits from this branch only'
 
 describe('decision-coverage-verify reads the phase\'s own commit messages', () => {
   function verify(repo) {
-    return evaluateDecisionCoverageVerify({ projectDir: repo.dir, args: [PHASE_DIR, `${PHASE_DIR}/03-CONTEXT.md`] });
+    return evaluateDecisionCoverageVerify({ ctx: resolveProjectContext(repo.dir), args: [PHASE_DIR, `${PHASE_DIR}/03-CONTEXT.md`] });
   }
 
   test('[regression] a decision honored only by an interleaved non-phase commit message is not honored', () => {
@@ -217,7 +218,7 @@ describe('`check evaluation-scope` through the CLI', () => {
     const scope = JSON.parse(result.stdout);
     assert.equal(scope.status, 'unresolvable');
     assert.equal(typeof scope.reason, 'string');
-    assert.deepEqual(scope, JSON.parse(JSON.stringify(evaluateEvaluationScope({ projectDir: repo.dir, args: ['--phase', '9'] }).payload)));
+    assert.deepEqual(scope, JSON.parse(JSON.stringify(evaluateEvaluationScope({ ctx: resolveProjectContext(repo.dir), args: ['--phase', '9'] }).payload)));
   });
 
   test('[independence] a degraded scope is a delivered answer: exit 0', () => {
