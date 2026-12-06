@@ -30,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { requirePlanningArtifactPath } from './project-context.cjs';
+import { requirePlanningArtifactPath, requireProjectContext } from './project-context.cjs';
 import type { ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -521,7 +521,8 @@ interface ContainmentRoots {
  * an admissible containment root.
  */
 
-function enumeratePlanningScopes(projectRoot: string, realRoot: string | null): PlanningScope[] {
+function enumeratePlanningScopes(ctx: ProjectContext, realRoot: string | null): PlanningScope[] {
+  const projectRoot = ctx.projectRoot;
   const BAD_SEGMENT = /[/\\]|\.\./;
   const listDirs = (dirAbs: string): string[] => {
     try {
@@ -597,14 +598,15 @@ function enumeratePlanningScopes(projectRoot: string, realRoot: string | null): 
   return scopes;
 }
 
-function resolveContainmentRoots(projectRoot: string): ContainmentRoots {
+function resolveContainmentRoots(ctx: ProjectContext): ContainmentRoots {
+  const projectRoot = ctx.projectRoot;
   let realRoot: string | null;
   try {
     realRoot = fs.realpathSync(projectRoot);
   } catch {
     realRoot = null;
   }
-  return { realRoot, planningScopes: enumeratePlanningScopes(projectRoot, realRoot) };
+  return { realRoot, planningScopes: enumeratePlanningScopes(ctx, realRoot) };
 }
 
 function bestPlanningScopeForRel(rel: string, planningScopes: readonly PlanningScope[]): PlanningScope | null {
@@ -680,8 +682,9 @@ type PhaseArtifactPathsResult =
   | { ok: true; paths: string[]; scope: Scope; mappedPhaseDir: string | null }
   | { ok: false; reason: string };
 
-function phaseArtifactPaths(phaseDir: string, projectRoot: string): PhaseArtifactPathsResult {
-  const roots = resolveContainmentRoots(projectRoot);
+function phaseArtifactPaths(phaseDir: string, ctx: ProjectContext): PhaseArtifactPathsResult {
+  const projectRoot = ctx.projectRoot;
+  const roots = resolveContainmentRoots(ctx);
   if (roots.realRoot === null) {
     return { ok: false, reason: `project root is unreadable: ${projectRoot}` };
   }
@@ -816,10 +819,12 @@ function phasePlanningRoot(phaseRel: string, archives: boolean): string | null {
  * (#6811) one in `<scope>/milestones/<v>-phases/` adds `<scope>`.
  */
 function sharedPlanningRoots(
-  projectRoot: string,
+  ctx: ProjectContext,
   phaseDir?: string | null,
   version: number = FINGERPRINT_VERSION,
 ): string[] {
+  requireProjectContext(ctx, 'sharedPlanningRoots');
+  const projectRoot = ctx.projectRoot;
   const roots = ['.planning'];
   if (phaseDir) {
     const rel = normalizeRel(path.relative(path.resolve(projectRoot), path.resolve(phaseDir)));
@@ -859,17 +864,17 @@ function isSharedPlanningDoc(rel: string, roots: readonly string[] = ['.planning
  * under an out-of-repo store is still recognized as shared even when
  * `phaseDir` was addressed by its real, non-`.planning`-spelled path (the
  * #4894 `--project-dir` shape). Falls back to the absolute-path derivation
- * (`sharedPlanningRoots(projectRoot, phaseDir, version)`) when no mapped
+ * (`sharedPlanningRoots(ctx, phaseDir, version)`) when no mapped
  * spelling is available. `version` is the fingerprint version being computed:
  * from v5 a `milestones/<v>-phases/` archive also names its scope (#6811).
  */
 function sharedRootsFor(
-  projectRoot: string,
+  ctx: ProjectContext,
   phaseDir: string | null | undefined,
   mappedPhaseDir: string | null,
   version: number = FINGERPRINT_VERSION,
 ): string[] {
-  const roots = sharedPlanningRoots(projectRoot, phaseDir, version);
+  const roots = sharedPlanningRoots(ctx, phaseDir, version);
   if (mappedPhaseDir) {
     const root = phasePlanningRoot(mappedPhaseDir, version >= 5);
     if (root !== null && !roots.includes(root)) roots.push(root);
@@ -886,9 +891,9 @@ function restUnder(rel: string, prefix: string): string | null {
 }
 
 /** #6811: a root-relative path is absent (ENOENT/ENOTDIR). Any other error is not proof of absence. */
-function isAbsentRel(projectRoot: string, rel: string): boolean {
+function isAbsentRel(ctx: ProjectContext, rel: string): boolean {
   try {
-    fs.lstatSync(path.join(projectRoot, rel));
+    fs.lstatSync(path.join(ctx.projectRoot, rel));
     return false;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
@@ -925,7 +930,7 @@ interface PhaseRelocation {
  * only validates such a document, so the copy's presence stands in for it.
  * v1 hashes the copy's bytes, and the archived `REQUIREMENTS.md` gains a header.
  */
-function relocatedRel(projectRoot: string, rel: string, relocation: PhaseRelocation): string {
+function relocatedRel(ctx: ProjectContext, rel: string, relocation: PhaseRelocation): string {
   const phaseRest = restUnder(rel, relocation.from);
   if (phaseRest !== null) return relocation.to + phaseRest;
   const scopeRest = relocation.scopeFrom === null ? null : restUnder(rel, relocation.scopeFrom);
@@ -937,12 +942,12 @@ function relocatedRel(projectRoot: string, rel: string, relocation: PhaseRelocat
     version === null ||
     path.posix.basename(milestones) !== 'milestones' ||
     path.posix.dirname(moved) !== path.posix.dirname(milestones) ||
-    !isAbsentRel(projectRoot, moved)
+    !isAbsentRel(ctx, moved)
   ) {
     return moved;
   }
   const copy = `${milestones}/${version[1]}-${path.posix.basename(moved)}`;
-  return isAbsentRel(projectRoot, copy) ? moved : copy;
+  return isAbsentRel(ctx, copy) ? moved : copy;
 }
 
 /**
@@ -954,8 +959,8 @@ function relocatedRel(projectRoot: string, rel: string, relocation: PhaseRelocat
  * still finds where its artifacts were hashed. The caller accepts a candidate
  * only when it reproduces the stored digest.
  */
-function phaseRelocationCandidates(projectRoot: string, phaseDir: string): PhaseRelocation[] {
-  const current = mappedPhaseDirOf(phaseDir, resolveContainmentRoots(projectRoot));
+function phaseRelocationCandidates(ctx: ProjectContext, phaseDir: string): PhaseRelocation[] {
+  const current = mappedPhaseDirOf(phaseDir, resolveContainmentRoots(ctx));
   if (current === null) return [];
   const currentRoot = phasePlanningRoot(current, true);
   if (currentRoot === null) return [];
@@ -1064,11 +1069,12 @@ type CoveredDigestDerivation =
   | { ok: false; reason: string };
 
 function deriveCoveredDigest(
-  projectRoot: string,
+  ctx: ProjectContext,
   coveredFiles: readonly string[],
   version: number = FINGERPRINT_VERSION,
   opts: { phaseDir?: string | null; relocation?: PhaseRelocation | null } = {},
 ): CoveredDigestDerivation {
+  const projectRoot = ctx.projectRoot;
   // #4623: `version` selects the input shape to hash under — the CURRENT
   // one for a fresh fingerprint (the CLI verb), or the STORED one when
   // `readVerificationStatus` recomputes against a report's own digest.
@@ -1097,7 +1103,7 @@ function deriveCoveredDigest(
   let declared = canonicalizeCoveredFiles(coveredFiles, { version });
   let artifactMappedPhaseDir: string | null = null;
   if (version >= 3 && opts.phaseDir) {
-    const artifacts = phaseArtifactPaths(opts.phaseDir, projectRoot);
+    const artifacts = phaseArtifactPaths(opts.phaseDir, ctx);
     if (!artifacts.ok) return { ok: false, reason: artifacts.reason };
     artifactMappedPhaseDir = artifacts.mappedPhaseDir;
     // #6811: a moved phase's live artifacts enter the union under the
@@ -1115,8 +1121,8 @@ function deriveCoveredDigest(
   let sharedRoots: string[] = [];
   if (version >= 2) {
     sharedRoots = relocation === null
-      ? sharedRootsFor(projectRoot, opts.phaseDir, artifactMappedPhaseDir, version)
-      : sharedRootsFor(projectRoot, path.join(projectRoot, relocation.from), relocation.from, version);
+      ? sharedRootsFor(ctx, opts.phaseDir, artifactMappedPhaseDir, version)
+      : sharedRootsFor(ctx, path.join(projectRoot, relocation.from), relocation.from, version);
   }
   let hashed = 0;
 
@@ -1129,7 +1135,7 @@ function deriveCoveredDigest(
   // containmentEnforcingVerificationFs, confined to `.planning/`, a proper
   // SUBSET of `projectRoot`) would reject the root itself and fail every
   // lookup regardless of whether the covered files are legitimate.
-  const roots = resolveContainmentRoots(projectRoot);
+  const roots = resolveContainmentRoots(ctx);
   if (roots.realRoot === null) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
 
   const parts: string[] = [];
@@ -1141,7 +1147,7 @@ function deriveCoveredDigest(
     // re-check can observe a different answer.
     // #6811: `readRel` is where a relocated path's bytes live now; it gets
     // every check below. `rel` stays the spelling that is hashed.
-    const readRel = relocation === null ? rel : relocatedRel(projectRoot, rel, relocation);
+    const readRel = relocation === null ? rel : relocatedRel(ctx, rel, relocation);
     if ([rel, readRel].some((r) => r === '' || r === '..' || r.startsWith('../') || path.isAbsolute(r))) {
       return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
     }
@@ -1229,12 +1235,13 @@ function deriveCoveredDigest(
  * exactly as the pre-#5095 single-function shape did.
  */
 function computeCoveredDigest(
-  projectRoot: string,
+  ctx: ProjectContext,
   coveredFiles: readonly string[],
   version: number = FINGERPRINT_VERSION,
   opts: { phaseDir?: string | null; relocation?: PhaseRelocation | null } = {},
 ): string | null {
-  const result = deriveCoveredDigest(projectRoot, coveredFiles, version, opts);
+  requireProjectContext(ctx, 'computeCoveredDigest');
+  const result = deriveCoveredDigest(ctx, coveredFiles, version, opts);
   return result.ok ? result.digest : null;
 }
 
@@ -1246,18 +1253,18 @@ function computeCoveredDigest(
  * live now.
  */
 function storedDigestMatches(
-  projectRoot: string,
+  ctx: ProjectContext,
   phaseDir: string,
   coveredFiles: readonly string[],
   version: number,
   storedDigest: string,
 ): { matches: boolean; relocations: PhaseRelocation[] } {
-  if (computeCoveredDigest(projectRoot, coveredFiles, version, { phaseDir }) === storedDigest) {
+  if (computeCoveredDigest(ctx, coveredFiles, version, { phaseDir }) === storedDigest) {
     return { matches: true, relocations: [] };
   }
-  const relocations = phaseRelocationCandidates(projectRoot, phaseDir);
+  const relocations = phaseRelocationCandidates(ctx, phaseDir);
   const matches = relocations.some(
-    (relocation) => computeCoveredDigest(projectRoot, coveredFiles, version, { phaseDir, relocation }) === storedDigest,
+    (relocation) => computeCoveredDigest(ctx, coveredFiles, version, { phaseDir, relocation }) === storedDigest,
   );
   return { matches, relocations };
 }
@@ -1407,7 +1414,7 @@ function defaultPhaseCleanCommitTimesMs(
  * uncommitted report, so a file committed after that mtime is named too.
  */
 function coveredFilesMovedSinceReport(
-  projectRoot: string,
+  ctx: ProjectContext,
   phaseDir: string,
   reportPath: string,
   coveredFiles: readonly string[],
@@ -1416,6 +1423,7 @@ function coveredFilesMovedSinceReport(
   resolver: PhaseCleanCommitTimesFn,
   relocations: readonly PhaseRelocation[] = [],
 ): string[] {
+  const projectRoot = ctx.projectRoot;
   const declared = canonicalizeCoveredFiles(coveredFiles, { version });
   // #6811: the candidate relocation that claims the most declared paths.
   const claims = (r: PhaseRelocation): number =>
@@ -1432,15 +1440,15 @@ function coveredFilesMovedSinceReport(
   let sharedRoots: string[] = [];
   if (version >= 2) {
     sharedRoots = relocation === null
-      ? sharedRootsFor(projectRoot, phaseDir, null, version)
-      : sharedRootsFor(projectRoot, path.join(projectRoot, relocation.from), relocation.from, version);
+      ? sharedRootsFor(ctx, phaseDir, null, version)
+      : sharedRootsFor(ctx, path.join(projectRoot, relocation.from), relocation.from, version);
   }
   const kept = declared.filter((f) => !isVerificationReportPath(f) && !isSharedPlanningDoc(f, sharedRoots));
   // A v1 report can declare both a planning document and its archived copy,
   // which `relocatedRel` reads in its place.
   const files = relocation === null
     ? kept
-    : Array.from(new Set(kept.map((f) => relocatedRel(projectRoot, f, relocation)))).sort();
+    : Array.from(new Set(kept.map((f) => relocatedRel(ctx, f, relocation)))).sort();
   if (files.length === 0) return [];
   const reportRel = toPosix(path.relative(projectRoot, reportPath));
   let commitTimes: Map<string, number>;
@@ -2266,7 +2274,6 @@ function readVerificationStatus(
     // change keeps its own semantics rather than going stale on upgrade. An
     // unknown version parses to `null`, which `computeCoveredDigest`
     // refuses (returns `null`), so the compare below fails closed.
-    const projectRoot = opts.ctx.projectRoot;
     const storedDigest = hasWellFormedFingerprint && typeof coveredDigestVal === 'string' ? coveredDigestVal : null;
     const storedVersion = storedDigest === null ? null : parseFingerprintVersion(storedDigest);
     if (!hasWellFormedFingerprint || storedDigest === null || storedVersion === null) {
@@ -2279,11 +2286,11 @@ function readVerificationStatus(
       // for v3+ and is not run.
       // #6811: a phase directory moved since the report was written is
       // recomputed as it was emitted (`storedDigestMatches`).
-      const check = storedDigestMatches(projectRoot, phaseDir, coveredFilesVal, storedVersion, storedDigest);
+      const check = storedDigestMatches(opts.ctx, phaseDir, coveredFilesVal, storedVersion, storedDigest);
       isStale = !check.matches;
       if (isStale) {
         const moved = coveredFilesMovedSinceReport(
-          projectRoot, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
+          opts.ctx, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
           check.relocations,
         );
         if (moved.length > 0) staleDetail = { uncovered: [], moved, digestMoved: true };
@@ -2291,13 +2298,13 @@ function readVerificationStatus(
     } else {
       // v1/v2: the digest alone cannot see a plan/summary that was never
       // declared, so the live-directory re-scan still runs.
-      const check = storedDigestMatches(projectRoot, phaseDir, coveredFilesVal, storedVersion, storedDigest);
+      const check = storedDigestMatches(opts.ctx, phaseDir, coveredFilesVal, storedVersion, storedDigest);
       const digestMoved = !check.matches;
       const uncovered = uncoveredCurrentArtifacts(phaseDir, coveredFilesVal);
       isStale = digestMoved || uncovered === null || uncovered.length > 0;
       const moved = digestMoved
         ? coveredFilesMovedSinceReport(
-          projectRoot, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
+          opts.ctx, phaseDir, located.filePath, coveredFilesVal, storedVersion, fsImpl, phaseCleanCommitTimesMs,
           check.relocations,
         )
         : [];
@@ -2839,7 +2846,6 @@ function cmdVerificationFingerprint(
     error('at least one covered file required for verification.fingerprint');
     return;
   }
-  const projectRoot = ctx.projectRoot;
   // canonicalizeCoveredFiles here is for `deriveCoveredDigest`'s
   // `coveredFiles` argument — it canonicalizes internally too (it must, for
   // callers like readVerificationStatus that pass raw, un-canonicalized
@@ -2855,7 +2861,7 @@ function cmdVerificationFingerprint(
   // different phase directory and disagree. An artifact-resolution failure
   // fails the WHOLE command (fail closed: the emitter cannot vouch for a set
   // it could not fully see).
-  const derivation = deriveCoveredDigest(projectRoot, declaredCanonical, FINGERPRINT_VERSION, { phaseDir });
+  const derivation = deriveCoveredDigest(ctx, declaredCanonical, FINGERPRINT_VERSION, { phaseDir });
   if (!derivation.ok) {
     error(`could not compute fingerprint — ${derivation.reason}`);
     return;
@@ -2878,10 +2884,10 @@ function cmdVerificationFingerprint(
     // artifacts never reaches this branch — the union above already supplied
     // evidence — so this error is reachable only when every declared path is
     // a shared planning doc AND the phase has no plans/summaries of its own.
-    const sharedRoots = sharedRootsFor(projectRoot, phaseDir, derivation.mappedPhaseDir);
+    const sharedRoots = sharedRootsFor(ctx, phaseDir, derivation.mappedPhaseDir);
     if (
       unionSorted.every((f) => isSharedPlanningDoc(f, sharedRoots)) &&
-      computeCoveredDigest(projectRoot, unionSorted, 1) !== null
+      computeCoveredDigest(ctx, unionSorted, 1) !== null
     ) {
       error(
         `could not compute fingerprint — every covered file is a repo-wide planning document (direct children of ${sharedRoots.join(', ')} never enter the digest); declare the phase's own artifacts and implementation files`,

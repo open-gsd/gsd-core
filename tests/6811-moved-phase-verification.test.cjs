@@ -28,6 +28,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { computeCoveredDigest, parseFingerprintVersion } = require('../gsd-core/bin/lib/verification.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const PHASE = '01-foo';
 const REPORT = '01-VERIFICATION.md';
@@ -120,7 +121,7 @@ function fingerprint(root, phaseDir, declared, extraArgs = []) {
 
 /** A digest of `version` over the CLI's covered set: v5 is the CLI's own output. */
 function digestAt(root, phaseDir, fp, version) {
-  const digest = version === 5 ? fp.covered_digest : computeCoveredDigest(root, fp.covered_files, version, { phaseDir });
+  const digest = version === 5 ? fp.covered_digest : computeCoveredDigest(resolveProjectContext(root), fp.covered_files, version, { phaseDir });
   assert.equal(parseFingerprintVersion(digest), version);
   assert.equal(digest.length, `v${version}:sha256:`.length + 64);
   return digest;
@@ -740,7 +741,7 @@ describe('#6811: what each fingerprint version hashes is pinned', () => {
       for (const [rel, content] of Object.entries(files)) writeFile(root, rel, content);
       const phaseDir = path.join(root, phaseRel);
       digests.forEach((expected, i) => {
-        assert.equal(computeCoveredDigest(root, Object.keys(files), i + 1, { phaseDir }), expected, `v${i + 1}`);
+        assert.equal(computeCoveredDigest(resolveProjectContext(root), Object.keys(files), i + 1, { phaseDir }), expected, `v${i + 1}`);
       });
     });
   }

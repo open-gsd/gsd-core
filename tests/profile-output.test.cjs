@@ -26,6 +26,7 @@ const {
   PROFILING_QUESTIONS,
   CLAUDE_INSTRUCTIONS,
 } = require('../gsd-core/bin/lib/profile-output.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── PROFILING_QUESTIONS data ─────────────────────────────────────────────────
 
@@ -485,7 +486,7 @@ test('link mode writes @-reference for architecture section', () => {
     '.planning/config.json': JSON.stringify({ claude_md_assembly: { mode: 'link' } }),
   });
 
-  cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
 
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   assert.ok(content.includes('@.planning/codebase/ARCHITECTURE.md'), 'should contain @-reference');
@@ -498,7 +499,7 @@ test('link mode writes @-reference for project section', () => {
     '.planning/config.json': JSON.stringify({ claude_md_assembly: { mode: 'link' } }),
   });
 
-  cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
 
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   assert.ok(content.includes('@.planning/PROJECT.md'), 'should contain @-reference for project');
@@ -510,7 +511,7 @@ test('embed mode (default) inlines content as before', () => {
     '.planning/codebase/ARCHITECTURE.md': '# Architecture\n\n- monolith\n',
   });
 
-  cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
 
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   assert.ok(content.includes('- monolith'), 'embed mode should inline content');
@@ -524,7 +525,7 @@ test('per-block override: link only architecture, embed others', () => {
     '.planning/config.json': JSON.stringify({ claude_md_assembly: { mode: 'embed', blocks: { architecture: 'link' } } }),
   });
 
-  cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
 
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   assert.ok(content.includes('@.planning/codebase/ARCHITECTURE.md'), 'architecture should use link');
@@ -537,7 +538,7 @@ test('link mode falls back to embed for workflow section (no linkable source)', 
     '.planning/config.json': JSON.stringify({ claude_md_assembly: { mode: 'link' } }),
   });
 
-  cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
 
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   // workflow section should still be inlined (it has no linkPath)
@@ -551,7 +552,7 @@ test('link mode falls back to embed when source file is missing (hasFallback)', 
   });
   // No .planning/codebase/ARCHITECTURE.md — generator will use fallback
 
-  cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+  cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
 
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   assert.ok(!content.includes('@.planning/codebase/ARCHITECTURE.md'), 'fallback section should not write @-reference');
@@ -567,7 +568,7 @@ for (const [label, skillMd] of [
 ]) {
   test(`project skill with ${label}: the skills table carries its description`, () => {
     const dir = makeTempProject({ '.claude/skills/my-skill/SKILL.md': skillMd });
-    cmdGenerateClaudeMd(dir, { output: path.join(dir, 'CLAUDE.md') }, false);
+    cmdGenerateClaudeMd(resolveProjectContext(dir), { output: path.join(dir, 'CLAUDE.md') }, false);
     const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
     assert.match(content, /^\| my-skill \| Does the thing \| `\.claude\/skills\/my-skill\/SKILL\.md` \|$/m);
   });

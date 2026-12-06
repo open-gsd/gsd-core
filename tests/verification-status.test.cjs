@@ -1782,8 +1782,8 @@ describe('#4155: computeCoveredDigest — direct unit coverage', () => {
     fs.writeFileSync(path.join(root, 'a.txt'), 'A');
     fs.writeFileSync(path.join(root, 'b.txt'), 'B');
 
-    const d1 = computeCoveredDigest(root, ['a.txt', 'b.txt']);
-    const d2 = computeCoveredDigest(root, ['b.txt', 'a.txt']);
+    const d1 = computeCoveredDigest(resolveProjectContext(root), ['a.txt', 'b.txt']);
+    const d2 = computeCoveredDigest(resolveProjectContext(root), ['b.txt', 'a.txt']);
     assert.equal(d1, d2);
     // The version prefix is pinned by the #4623 block below; this test is about order-independence.
     assert.match(d1, /^v\d+:sha256:[0-9a-f]{64}$/);
@@ -1794,12 +1794,12 @@ describe('#4155: computeCoveredDigest — direct unit coverage', () => {
     t.after(() => cleanup(root));
     fs.writeFileSync(path.join(root, 'impl.txt'), 'content');
 
-    const bare = computeCoveredDigest(root, ['impl.txt']);
-    const dotSlash = computeCoveredDigest(root, ['./impl.txt']);
+    const bare = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
+    const dotSlash = computeCoveredDigest(resolveProjectContext(root), ['./impl.txt']);
     assert.equal(dotSlash, bare, '"./impl.txt" must canonicalize to the same key as "impl.txt"');
 
     // Both spellings together must not double-hash the same file into the digest.
-    const combined = computeCoveredDigest(root, ['impl.txt', './impl.txt']);
+    const combined = computeCoveredDigest(resolveProjectContext(root), ['impl.txt', './impl.txt']);
     assert.equal(combined, bare);
   });
 
@@ -1810,7 +1810,7 @@ describe('#4155: computeCoveredDigest — direct unit coverage', () => {
     fs.writeFileSync(path.join(path.dirname(root), 'outside.txt'), 'secret');
     // 'a/../../outside.txt' does not start with '../' as written, but
     // normalizes to '../outside.txt' — an escape a purely-prefix check misses.
-    assert.equal(computeCoveredDigest(root, ['a/../../outside.txt']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['a/../../outside.txt']), null);
   });
 
   test('a covered file whose content changes → digest changes', (t) => {
@@ -1818,30 +1818,30 @@ describe('#4155: computeCoveredDigest — direct unit coverage', () => {
     t.after(() => cleanup(root));
     const target = path.join(root, 'impl.txt');
     fs.writeFileSync(target, 'before');
-    const before = computeCoveredDigest(root, ['impl.txt']);
+    const before = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
     fs.writeFileSync(target, 'after');
-    const after = computeCoveredDigest(root, ['impl.txt']);
+    const after = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
     assert.notEqual(before, after);
   });
 
   test('a covered file that is missing → null (fail closed)', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4155-missing-'));
     t.after(() => cleanup(root));
-    assert.equal(computeCoveredDigest(root, ['does-not-exist.txt']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['does-not-exist.txt']), null);
   });
 
   test('a covered file that is unreadable (directory, not a regular file) → null (fail closed)', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4155-unreadable-'));
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'a-directory'));
-    assert.equal(computeCoveredDigest(root, ['a-directory']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['a-directory']), null);
   });
 
   test('a covered path that escapes the project root via ".." → null (fail closed)', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4155-escape-'));
     t.after(() => cleanup(root));
     fs.writeFileSync(path.join(path.dirname(root), 'outside.txt'), 'secret');
-    assert.equal(computeCoveredDigest(root, ['../outside.txt']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['../outside.txt']), null);
   });
 
   test('an absolute covered path → null (fail closed)', (t) => {
@@ -1849,13 +1849,13 @@ describe('#4155: computeCoveredDigest — direct unit coverage', () => {
     t.after(() => cleanup(root));
     const absolute = path.join(root, 'impl.txt');
     fs.writeFileSync(absolute, 'x');
-    assert.equal(computeCoveredDigest(root, [absolute]), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), [absolute]), null);
   });
 
   test('an empty covered-files array → null', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4155-empty-'));
     t.after(() => cleanup(root));
-    assert.equal(computeCoveredDigest(root, []), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), []), null);
   });
 
   test('an in-root symlink whose TARGET escapes the project root → null (fail closed, not the target\'s content)', (t) => {
@@ -1868,7 +1868,7 @@ describe('#4155: computeCoveredDigest — direct unit coverage', () => {
     const linkPath = path.join(root, 'impl.txt');
     fs.symlinkSync(outsideFile, linkPath);
 
-    assert.equal(computeCoveredDigest(root, ['impl.txt']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt']), null);
   });
 
 });
@@ -1896,7 +1896,7 @@ describe('#4155: readVerificationStatus — fingerprint supersedes legacy mtime 
       fs.mkdirSync(path.dirname(implPath), { recursive: true });
       fs.writeFileSync(implPath, 'export const x = 1;\n');
 
-      const digest = computeCoveredDigest(projectDir, ['src/impl.ts']);
+      const digest = computeCoveredDigest(resolveProjectContext(projectDir), ['src/impl.ts']);
       fs.writeFileSync(
         path.join(phaseDir, '01-VERIFICATION.md'),
         `---\nstatus: passed\ncovered_files:\n  - src/impl.ts\ncovered_digest: "${digest}"\n---\n`,
@@ -1947,7 +1947,7 @@ describe('#4155: readVerificationStatus — fingerprint supersedes legacy mtime 
     fs.writeFileSync(summaryPath, '# Summary');
     // The SUMMARY is a covered artifact too — isolates this test to the mtime
     // vs. content-digest distinction, not the #4155 completeness check below.
-    const digest = computeCoveredDigest(dir, ['impl.txt', '01-01-SUMMARY.md']);
+    const digest = computeCoveredDigest(resolveProjectContext(dir), ['impl.txt', '01-01-SUMMARY.md']);
 
     fs.writeFileSync(
       path.join(dir, '01-VERIFICATION.md'),
@@ -1968,7 +1968,7 @@ describe('#4155: readVerificationStatus — fingerprint supersedes legacy mtime 
     const dir = path.join(baseDir, '01-foo');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'impl.txt'), 'content');
-    const digest = computeCoveredDigest(dir, ['impl.txt']);
+    const digest = computeCoveredDigest(resolveProjectContext(dir), ['impl.txt']);
     fs.writeFileSync(
       path.join(dir, '01-VERIFICATION.md'),
       `---\nstatus: passed\ncovered_files:\n  - impl.txt\ncovered_digest: "${digest}"\n---\n`,
@@ -1988,7 +1988,7 @@ describe('#4155: readVerificationStatus — fingerprint supersedes legacy mtime 
     const dir = path.join(baseDir, '01-foo');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'impl.txt'), 'content');
-    const digest = computeCoveredDigest(dir, ['impl.txt']);
+    const digest = computeCoveredDigest(resolveProjectContext(dir), ['impl.txt']);
     fs.writeFileSync(
       path.join(dir, '01-VERIFICATION.md'),
       `---\nstatus: passed\ncovered_files:\n  - impl.txt\ncovered_digest: "${digest}"\n---\n`,
@@ -2035,7 +2035,7 @@ describe('#4155: readVerificationStatus — fingerprint supersedes legacy mtime 
     const dir = path.join(baseDir, '01-foo');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'impl.txt'), 'original content');
-    const digest = computeCoveredDigest(dir, ['impl.txt']);
+    const digest = computeCoveredDigest(resolveProjectContext(dir), ['impl.txt']);
     fs.writeFileSync(
       path.join(dir, '01-VERIFICATION.md'),
       `---\nstatus: passed\ncovered_files:\n  - impl.txt\ncovered_digest: "${digest}"\n---\n`,
@@ -2131,7 +2131,7 @@ describe('#4155: verification.fingerprint CLI', () => {
         '.planning/phases/01-example/01-01-PLAN.md',
         '.planning/phases/01-example/01-01-SUMMARY.md',
       ]);
-      const expected = computeCoveredDigest(projectDir, [
+      const expected = computeCoveredDigest(resolveProjectContext(projectDir), [
         '.planning/phases/01-example/01-01-PLAN.md',
         '.planning/phases/01-example/01-01-SUMMARY.md',
       ]);
@@ -2273,9 +2273,9 @@ describe('#5351: covered-input fingerprints normalize only CRLF byte pairs in v4
     t.after(() => cleanup(root));
     const target = path.join(root, 'impl.txt');
     fs.writeFileSync(target, 'line one\nline two\n');
-    const lf = computeCoveredDigest(root, ['impl.txt']);
+    const lf = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
     fs.writeFileSync(target, 'line one\r\nline two\r\n');
-    assert.equal(computeCoveredDigest(root, ['impl.txt']), lf);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt']), lf);
     // #6811: v5 keeps the v4 rule.
     assert.match(lf, /^v5:sha256:[0-9a-f]{64}$/);
     assert.equal(parseFingerprintVersion(lf), 5);
@@ -2297,7 +2297,7 @@ describe('#5351: covered-input fingerprints normalize only CRLF byte pairs in v4
       t.after(() => cleanup(root));
       fs.writeFileSync(path.join(root, 'impl.bin'), Buffer.from(input));
       assert.equal(
-        computeCoveredDigest(root, ['impl.bin'], 4),
+        computeCoveredDigest(resolveProjectContext(root), ['impl.bin'], 4),
         expectedDigest(4, [['impl.bin', Buffer.from(normalized)]]),
       );
     });
@@ -2308,13 +2308,13 @@ describe('#5351: covered-input fingerprints normalize only CRLF byte pairs in v4
     t.after(() => cleanup(root));
     const target = path.join(root, 'impl.bin');
     fs.writeFileSync(target, Buffer.from([0xff, 13, 10, 0]));
-    const first = computeCoveredDigest(root, ['impl.bin'], 4);
+    const first = computeCoveredDigest(resolveProjectContext(root), ['impl.bin'], 4);
     assert.equal(first, expectedDigest(4, [['impl.bin', Buffer.from([0xff, 10, 0])]]));
     fs.writeFileSync(target, Buffer.from([0xfe, 13, 10, 0]));
-    const changedByte = computeCoveredDigest(root, ['impl.bin'], 4);
+    const changedByte = computeCoveredDigest(resolveProjectContext(root), ['impl.bin'], 4);
     assert.notEqual(changedByte, first, 'UTF-8 replacement characters must never collapse distinct bytes');
     fs.writeFileSync(target, Buffer.from([0xfe, 13, 0]));
-    assert.notEqual(computeCoveredDigest(root, ['impl.bin'], 4), changedByte, 'a lone CR is preserved');
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), ['impl.bin'], 4), changedByte, 'a lone CR is preserved');
   });
 
   test('property: v4 drops exactly each CR followed by LF and preserves every other byte', async (t) => {
@@ -2327,16 +2327,16 @@ describe('#5351: covered-input fingerprints normalize only CRLF byte pairs in v4
         const bytes = [13, 10, ...randomBytes, 13, 10, 13];
         const normalized = Buffer.from(bytes.filter((byte, i) => byte !== 13 || bytes[i + 1] !== 10));
         fs.writeFileSync(target, Buffer.from(bytes));
-        const actual = computeCoveredDigest(root, ['impl.bin'], 4);
+        const actual = computeCoveredDigest(resolveProjectContext(root), ['impl.bin'], 4);
         assert.equal(actual, expectedDigest(4, [['impl.bin', normalized]]));
         assert.equal(
-          computeCoveredDigest(root, ['impl.bin']),
+          computeCoveredDigest(resolveProjectContext(root), ['impl.bin']),
           expectedDigest(5, [['impl.bin', normalized]]),
           'fresh fingerprints use v5, which keeps the v4 rule',
         );
         for (const version of [1, 2, 3]) {
           assert.equal(
-            computeCoveredDigest(root, ['impl.bin'], version),
+            computeCoveredDigest(resolveProjectContext(root), ['impl.bin'], version),
             expectedDigest(version, [['impl.bin', Buffer.from(bytes)]]),
             'legacy versions preserve raw bytes',
           );
@@ -2354,12 +2354,12 @@ describe('#5351: covered-input fingerprints normalize only CRLF byte pairs in v4
       const target = path.join(root, 'impl.bin');
       fs.writeFileSync(target, Buffer.from([0xff, 13, 10, 0]));
       const digest = expectedDigest(version, covered.map((rel) => [rel, fs.readFileSync(path.join(root, rel))]));
-      assert.equal(computeCoveredDigest(root, covered, version, { phaseDir: phase.phaseDir }), digest);
+      assert.equal(computeCoveredDigest(resolveProjectContext(root), covered, version, { phaseDir: phase.phaseDir }), digest);
       writeReport4623(phase, covered, digest);
       assert.equal(readVerificationStatus(phase.phaseDir, NO_GIT_TIMES).status, 'passed');
 
       fs.writeFileSync(target, Buffer.from([0xff, 10, 0]));
-      assert.notEqual(computeCoveredDigest(root, covered, version, { phaseDir: phase.phaseDir }), digest);
+      assert.notEqual(computeCoveredDigest(resolveProjectContext(root), covered, version, { phaseDir: phase.phaseDir }), digest);
       assert.equal(readVerificationStatus(phase.phaseDir, NO_GIT_TIMES).status, 'stale', 'legacy bytes still decide staleness');
     });
   }
@@ -2431,32 +2431,32 @@ describe('#4623: isSharedPlanningDoc — a repo-wide planning document is a DIRE
     assert.equal(isSharedPlanningDoc('.planning/workstreams/w/ROADMAP.md'), false, 'unknown root without the phase dir');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4623-roots-'));
     t.after(() => cleanup(root));
-    assert.deepEqual(sharedPlanningRoots(root), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'phases', '01-a')), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'proj', 'phases', '01-a')), ['.planning', '.planning/proj']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'proj', 'workstreams', 'w', 'phases', '01-a')), ['.planning', '.planning/proj/workstreams/w']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root)), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'phases', '01-a')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'proj', 'phases', '01-a')), ['.planning', '.planning/proj']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'proj', 'workstreams', 'w', 'phases', '01-a')), ['.planning', '.planning/proj/workstreams/w']);
     // A phase dir outside the project root contributes nothing.
-    assert.deepEqual(sharedPlanningRoots(root, path.join(os.tmpdir(), 'elsewhere', 'phases', '01-a')), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, root), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(os.tmpdir(), 'elsewhere', 'phases', '01-a')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), root), ['.planning']);
     // Structural: the parent must be `phases/` and the root must sit inside .planning/ — an
     // arbitrary accepted directory must never nominate its grandparent as a planning root.
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, 'src', 'phases', '01-fake')), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'proj', 'notphases', '01-a')), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'phases')), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, 'src', 'phases', '01-fake')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'proj', 'notphases', '01-a')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'phases')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning')), ['.planning']);
   });
 
   test('#6811: from v5, a phase in <scope>/milestones/<v>-phases/ shares its scope root; v2-v4 keep their shape', () => {
     // Lexical: nothing is read, so the root need not exist.
     const root = path.join(os.tmpdir(), 'gsd-6811-roots');
     const archived = path.join(root, '.planning', 'workstreams', 'w', 'milestones', 'v1.0-phases', '01-a');
-    assert.deepEqual(sharedPlanningRoots(root, archived), ['.planning', '.planning/workstreams/w']);
-    assert.deepEqual(sharedPlanningRoots(root, archived, 5), ['.planning', '.planning/workstreams/w']);
-    for (const version of [2, 3, 4]) assert.deepEqual(sharedPlanningRoots(root, archived, version), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'milestones', 'v1.0-phases', '01-a')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), archived), ['.planning', '.planning/workstreams/w']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), archived, 5), ['.planning', '.planning/workstreams/w']);
+    for (const version of [2, 3, 4]) assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), archived, version), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'milestones', 'v1.0-phases', '01-a')), ['.planning']);
     // The archive parent must sit under `milestones/`, and the root inside .planning/.
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, '.planning', 'proj', 'old', 'v1.0-phases', '01-a')), ['.planning']);
-    assert.deepEqual(sharedPlanningRoots(root, path.join(root, 'src', 'milestones', 'v1.0-phases', '01-a')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, '.planning', 'proj', 'old', 'v1.0-phases', '01-a')), ['.planning']);
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), path.join(root, 'src', 'milestones', 'v1.0-phases', '01-a')), ['.planning']);
   });
 });
 
@@ -2532,17 +2532,17 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4623-version-'));
     t.after(() => cleanup(root));
     fs.writeFileSync(path.join(root, 'impl.txt'), 'x');
-    assert.match(computeCoveredDigest(root, ['impl.txt']), /^v5:sha256:[0-9a-f]{64}$/);
-    assert.match(computeCoveredDigest(root, ['impl.txt'], 1), /^v1:sha256:[0-9a-f]{64}$/);
-    assert.notEqual(computeCoveredDigest(root, ['impl.txt']), computeCoveredDigest(root, ['impl.txt'], 1));
+    assert.match(computeCoveredDigest(resolveProjectContext(root), ['impl.txt']), /^v5:sha256:[0-9a-f]{64}$/);
+    assert.match(computeCoveredDigest(resolveProjectContext(root), ['impl.txt'], 1), /^v1:sha256:[0-9a-f]{64}$/);
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), ['impl.txt']), computeCoveredDigest(resolveProjectContext(root), ['impl.txt'], 1));
   });
 
   test('an unknown version → null (fail closed, never a digest under guessed semantics)', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4623-unknown-version-'));
     t.after(() => cleanup(root));
     fs.writeFileSync(path.join(root, 'impl.txt'), 'x');
-    assert.equal(computeCoveredDigest(root, ['impl.txt'], 9), null);
-    assert.equal(computeCoveredDigest(root, ['impl.txt'], 0), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt'], 9), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt'], 0), null);
   });
 
   test('a byte change to .planning/ROADMAP.md or REQUIREMENTS.md leaves the v2 digest unchanged; a phase artifact or implementation change still moves it', (t) => {
@@ -2555,16 +2555,16 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
     fs.writeFileSync(path.join(root, 'src', 'thing.cts'), 'export const x = 1;\n');
     const covered = [...SHARED_DOCS_4623, '.planning/phases/01-a/01-01-PLAN.md', 'src/thing.cts'];
 
-    const before = computeCoveredDigest(root, covered);
+    const before = computeCoveredDigest(resolveProjectContext(root), covered);
     writeSharedDocs4623(root, { roadmapDone: true, reqDone: true });
-    assert.equal(computeCoveredDigest(root, covered), before, 'shared-doc bookkeeping must not move a v2 digest');
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), covered), before, 'shared-doc bookkeeping must not move a v2 digest');
 
     fs.writeFileSync(path.join(root, '.planning', 'phases', '01-a', '01-01-PLAN.md'), '# Plan (edited)\n');
-    const afterPlan = computeCoveredDigest(root, covered);
+    const afterPlan = computeCoveredDigest(resolveProjectContext(root), covered);
     assert.notEqual(afterPlan, before, 'a phase artifact change must still move it');
 
     fs.writeFileSync(path.join(root, 'src', 'thing.cts'), 'export const x = 2;\n');
-    assert.notEqual(computeCoveredDigest(root, covered), afterPlan, 'an implementation change must still move it');
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), covered), afterPlan, 'an implementation change must still move it');
   });
 
   test('a nested planning file (.planning/research/…) is NOT shared and still moves the digest', (t) => {
@@ -2573,9 +2573,9 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
     fs.mkdirSync(path.join(root, '.planning', 'research'), { recursive: true });
     const note = path.join(root, '.planning', 'research', 'notes.md');
     fs.writeFileSync(note, 'v1');
-    const before = computeCoveredDigest(root, ['.planning/research/notes.md']);
+    const before = computeCoveredDigest(resolveProjectContext(root), ['.planning/research/notes.md']);
     fs.writeFileSync(note, 'v2');
-    assert.notEqual(computeCoveredDigest(root, ['.planning/research/notes.md']), before);
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), ['.planning/research/notes.md']), before);
   });
 
   test('a declared shared document is validated like any other path — present: inert; missing, a directory, or an escaping symlink: null (fail closed, as v1)', (t) => {
@@ -2583,21 +2583,21 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, '.planning', 'phases'), { recursive: true });
     fs.writeFileSync(path.join(root, 'impl.txt'), 'x');
-    const withoutDecl = computeCoveredDigest(root, ['impl.txt']);
+    const withoutDecl = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
     // Missing → null, exactly as v1.
-    assert.equal(computeCoveredDigest(root, ['impl.txt', '.planning/ROADMAP.md']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt', '.planning/ROADMAP.md']), null);
     fs.writeFileSync(path.join(root, '.planning', 'ROADMAP.md'), '# Roadmap\n');
     // Present → contributes nothing: same digest as if undeclared.
-    assert.equal(computeCoveredDigest(root, ['impl.txt', '.planning/ROADMAP.md']), withoutDecl);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt', '.planning/ROADMAP.md']), withoutDecl);
     // A directory directly under the root is not a document → null, as v1.
-    assert.equal(computeCoveredDigest(root, ['impl.txt', '.planning/phases']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt', '.planning/phases']), null);
     // An in-root symlink whose target escapes → null, as v1 (nothing is read either way,
     // but the declaration is still an escape and still invalidates the set).
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4623-shared-outside-'));
     t.after(() => cleanup(outside));
     fs.writeFileSync(path.join(outside, 'secret.txt'), 'not this project');
     fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(root, '.planning', 'ESCAPE.md'));
-    assert.equal(computeCoveredDigest(root, ['impl.txt', '.planning/ESCAPE.md']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt', '.planning/ESCAPE.md']), null);
   });
 
   test('a declaration made only of shared planning documents hashes nothing → null (fail closed, like an empty one)', (t) => {
@@ -2605,9 +2605,9 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, '.planning'));
     writeSharedDocs4623(root);
-    assert.equal(computeCoveredDigest(root, SHARED_DOCS_4623), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), SHARED_DOCS_4623), null);
     // v1 still hashes them.
-    assert.match(computeCoveredDigest(root, SHARED_DOCS_4623, 1), /^v1:/);
+    assert.match(computeCoveredDigest(resolveProjectContext(root), SHARED_DOCS_4623, 1), /^v1:/);
   });
 
   test('the phase\'s own planning root is shared too: a workstream-scoped ROADMAP.md is inert, a research note beside it is not', (t) => {
@@ -2625,21 +2625,21 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
       '.planning/workstreams/payments/phases/01-a/01-01-PLAN.md',
       '.planning/research/notes.md',
     ];
-    assert.deepEqual(sharedPlanningRoots(root, phaseDir), ['.planning', '.planning/workstreams/payments']);
-    const before = computeCoveredDigest(root, covered, 2, { phaseDir });
+    assert.deepEqual(sharedPlanningRoots(resolveProjectContext(root), phaseDir), ['.planning', '.planning/workstreams/payments']);
+    const before = computeCoveredDigest(resolveProjectContext(root), covered, 2, { phaseDir });
     fs.writeFileSync(path.join(wsRoot, 'ROADMAP.md'), '- [x] Phase 1\n');
-    assert.equal(computeCoveredDigest(root, covered, 2, { phaseDir }), before, 'the workstream roadmap is this phase\'s shared doc');
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), covered, 2, { phaseDir }), before, 'the workstream roadmap is this phase\'s shared doc');
     // Without the phase dir the same path is NOT recognised (lexically it could be .planning/<project>/…).
-    assert.notEqual(computeCoveredDigest(root, covered, 2), before);
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), covered, 2), before);
     fs.writeFileSync(path.join(root, '.planning', 'research', 'notes.md'), 'v2');
-    assert.notEqual(computeCoveredDigest(root, covered, 2, { phaseDir }), before, 'a nested research note is evidence');
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), covered, 2, { phaseDir }), before, 'a nested research note is evidence');
   });
 
   test('a shared-looking path that escapes the root still fails the whole set', (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4623-escape-'));
     t.after(() => cleanup(root));
     fs.writeFileSync(path.join(root, 'impl.txt'), 'x');
-    assert.equal(computeCoveredDigest(root, ['impl.txt', '../.planning/ROADMAP.md']), null);
+    assert.equal(computeCoveredDigest(resolveProjectContext(root), ['impl.txt', '../.planning/ROADMAP.md']), null);
   });
 
   test('v1 semantics are preserved on request: a shared-doc change still moves a v1 digest', (t) => {
@@ -2648,9 +2648,9 @@ describe('#4623: computeCoveredDigest v2 — shared planning documents do not en
     fs.mkdirSync(path.join(root, '.planning'));
     fs.writeFileSync(path.join(root, 'impl.txt'), 'x');
     writeSharedDocs4623(root);
-    const before = computeCoveredDigest(root, ['impl.txt', ...SHARED_DOCS_4623], 1);
+    const before = computeCoveredDigest(resolveProjectContext(root), ['impl.txt', ...SHARED_DOCS_4623], 1);
     writeSharedDocs4623(root, { roadmapDone: true });
-    assert.notEqual(computeCoveredDigest(root, ['impl.txt', ...SHARED_DOCS_4623], 1), before);
+    assert.notEqual(computeCoveredDigest(resolveProjectContext(root), ['impl.txt', ...SHARED_DOCS_4623], 1), before);
   });
 });
 
@@ -2711,7 +2711,7 @@ describe('#4623: readVerificationStatus — shared planning documents no longer 
     writeSharedDocs4623(projectDir);
     const a = makePhase4623(projectDir, '01-alpha');
     const covered = [...a.ownFiles, ...SHARED_DOCS_4623];
-    const v1 = computeCoveredDigest(projectDir, covered, 1);
+    const v1 = computeCoveredDigest(resolveProjectContext(projectDir), covered, 1);
     writeReport4623(a, covered, v1);
     // The upgrade alone must not stale an intact v1 report.
     assert.equal(readVerificationStatus(a.phaseDir, NO_GIT_TIMES).status, 'passed');
@@ -2760,7 +2760,7 @@ describe('#4623: readVerificationStatus — shared planning documents no longer 
     fs.writeFileSync(path.join(projectDir, 'src', 'evidence.cts'), 'export const x = 1;\n');
     fs.writeFileSync(path.join(fakePhase, '01-01-PLAN.md'), '# Plan\n');
     const covered = ['src/evidence.cts', 'src/phases/01-fake/01-01-PLAN.md'];
-    const digest = computeCoveredDigest(projectDir, covered, 2, { phaseDir: fakePhase });
+    const digest = computeCoveredDigest(resolveProjectContext(projectDir), covered, 2, { phaseDir: fakePhase });
     fs.writeFileSync(
       path.join(fakePhase, '01-VERIFICATION.md'),
       `---\nstatus: passed\ncovered_files:\n${covered.map((f) => `  - ${f}`).join('\n')}\ncovered_digest: "${digest}"\n---\n`,
@@ -2829,7 +2829,7 @@ describe('#4623: verification.fingerprint CLI — --files forms and the phase-di
     // the declared list alone — pass phaseDir so the direct call matches.
     assert.equal(
       positional.covered_digest,
-      computeCoveredDigest(projectDir, ['a.rb', 'b.rb'], undefined, { phaseDir: a.phaseDir }),
+      computeCoveredDigest(resolveProjectContext(projectDir), ['a.rb', 'b.rb'], undefined, { phaseDir: a.phaseDir }),
     );
   });
 
@@ -2925,7 +2925,7 @@ describe('#4623: verification.fingerprint CLI — --files forms and the phase-di
     const first = expectJson(run(projectDir, a.phaseDir, '--files', covered.join(',')));
     assert.deepEqual(first.covered_files, [...covered].sort());
     assert.match(first.covered_digest, /^v5:/);
-    assert.equal(first.covered_digest, computeCoveredDigest(projectDir, covered));
+    assert.equal(first.covered_digest, computeCoveredDigest(resolveProjectContext(projectDir), covered));
 
     writeSharedDocs4623(projectDir, { roadmapDone: true, reqDone: true });
     const second = expectJson(run(projectDir, a.phaseDir, ...covered));
@@ -3610,7 +3610,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
       '.planning/phases/01-foo/01-01-SUMMARY.md',
       'src/impl.ts',
     ];
-    const digest = computeCoveredDigest(projectDir, files);
+    const digest = computeCoveredDigest(resolveProjectContext(projectDir), files);
     assert.match(digest, /^v5:sha256:[0-9a-f]{64}$/, 'default fingerprint version must be v5 (#6811)');
 
     const fp = fpCli(projectDir, phaseDir, files);
@@ -3660,7 +3660,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '# Summary\n');
     const reportRel = '.planning/phases/01-foo/01-VERIFICATION.md';
     fs.writeFileSync(path.join(root, reportRel), '---\nstatus: passed\n---\n');
-    const digest = computeCoveredDigest(root, [reportRel], 3, { phaseDir });
+    const digest = computeCoveredDigest(resolveProjectContext(root), [reportRel], 3, { phaseDir });
     assert.ok(
       digest,
       'a report-only declared set on a phase with real plans is evidence, not empty (R5)',
@@ -3678,11 +3678,11 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     // default would hash it and return non-null).
     fs.writeFileSync(path.join(root, reportRel), '---\nstatus: passed\n---\n');
     assert.equal(
-      computeCoveredDigest(root, [reportRel], 3, { phaseDir }), null,
+      computeCoveredDigest(resolveProjectContext(root), [reportRel], 3, { phaseDir }), null,
       'v3: a report-only declared set with no plans/summaries to fall back on filters to empty → null',
     );
     assert.notEqual(
-      computeCoveredDigest(root, [reportRel], 2), null,
+      computeCoveredDigest(resolveProjectContext(root), [reportRel], 2), null,
       'sanity: v2 still hashes the report (proves the v3 null is the filter, not a missing file)',
     );
   });
@@ -3719,8 +3719,8 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.writeFileSync(path.join(root, 'VERIFICATION.md'), '# bare report\n');
     fs.writeFileSync(path.join(root, 'docs', 'VERIFICATION.md'), '# doc report\n');
 
-    const baseline = computeCoveredDigest(root, ['impl.txt']);
-    const withReportShaped = computeCoveredDigest(root, [
+    const baseline = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
+    const withReportShaped = computeCoveredDigest(resolveProjectContext(root), [
       'impl.txt',
       '07-CORRECTION-VERIFICATION.md',
       'VERIFICATION.md',
@@ -3741,8 +3741,8 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.writeFileSync(path.join(root, '07-VERIFICATION.md.bak'), 'backup');
     fs.writeFileSync(path.join(root, 'verification.md'), 'lowercase');
 
-    const baseline = computeCoveredDigest(root, ['impl.txt']);
-    const withNonReport = computeCoveredDigest(root, [
+    const baseline = computeCoveredDigest(resolveProjectContext(root), ['impl.txt']);
+    const withNonReport = computeCoveredDigest(resolveProjectContext(root), [
       'impl.txt', 'VERIFICATION-NOTES.md', '07-VERIFICATION.md.bak', 'verification.md',
     ]);
     assert.ok(withNonReport, 'must produce a real digest, not null');
@@ -3837,7 +3837,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
       fs.mkdirSync(path.join(projectDir, 'src'));
       fs.writeFileSync(path.join(projectDir, 'src', 'impl.ts'), 'export const x = 1;\n');
       const { computeCoveredDigest } = require('../gsd-core/bin/lib/verification.cjs');
-      const digest = computeCoveredDigest(projectDir, declared, version, {});
+      const digest = computeCoveredDigest(resolveProjectContext(projectDir), declared, version, {});
       assert.ok(digest, 'the legacy digest must compute');
       fs.writeFileSync(
         path.join(phaseDir, '01-VERIFICATION.md'),
@@ -4022,7 +4022,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     t.after(() => { cleanup(projectDir); cleanup(store); });
     fs.mkdirSync(path.join(projectDir, 'src'));
     fs.writeFileSync(path.join(projectDir, 'src', 'x.cts'), 'export const x = 1;\n');
-    const digest = computeCoveredDigest(projectDir, ['src/x.cts']);
+    const digest = computeCoveredDigest(resolveProjectContext(projectDir), ['src/x.cts']);
     assert.ok(digest, 'an ordinary checkout-relative file must still hash');
     assert.match(digest, /^v5:sha256:/);
   });
@@ -4038,7 +4038,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.symlinkSync(outsideFile, path.join(store, 'phases', '07', 'evil'));
 
     assert.equal(
-      computeCoveredDigest(projectDir, ['.planning/phases/07/evil']),
+      computeCoveredDigest(resolveProjectContext(projectDir), ['.planning/phases/07/evil']),
       null,
       'a planning-rooted path whose target escapes the planning store must fail closed',
     );
@@ -4054,7 +4054,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.symlinkSync(storeFile, path.join(projectDir, 'src', 'link'));
 
     assert.equal(
-      computeCoveredDigest(projectDir, ['src/link']),
+      computeCoveredDigest(resolveProjectContext(projectDir), ['src/link']),
       null,
       'a non-planning path must be confined to the checkout root, even if its target sits inside the planning store',
     );
@@ -4071,7 +4071,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     const dir = path.join(baseDir, '01-foo');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'impl.txt'), 'content');
-    const v2Digest = computeCoveredDigest(dir, ['impl.txt'], 2);
+    const v2Digest = computeCoveredDigest(resolveProjectContext(dir), ['impl.txt'], 2);
     fs.writeFileSync(
       path.join(dir, '01-VERIFICATION.md'),
       `---\nstatus: passed\ncovered_files:\n  - impl.txt\ncovered_digest: "${v2Digest}"\n---\n`,
@@ -4095,7 +4095,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
 
     // Seed the report file so it exists to be hashed as a v2 covered input.
     fs.writeFileSync(reportPath, '---\nstatus: passed\n---\n');
-    const v2Digest = computeCoveredDigest(projectDir, [planRel, summaryRel, reportRel], 2, { phaseDir });
+    const v2Digest = computeCoveredDigest(resolveProjectContext(projectDir), [planRel, summaryRel, reportRel], 2, { phaseDir });
     // Overwriting the report to embed that digest changes the report's own
     // bytes — the exact #4857 self-covering trap.
     fs.writeFileSync(
@@ -4155,9 +4155,9 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
 
-    const canonical = computeCoveredDigest(projectDir, ['.planning/phases/01-foo/01-01-PLAN.md']);
-    const dotPrefixed = computeCoveredDigest(projectDir, ['./.planning/phases/01-foo/01-01-PLAN.md']);
-    const doubleSlash = computeCoveredDigest(projectDir, ['.planning//phases/01-foo/01-01-PLAN.md']);
+    const canonical = computeCoveredDigest(resolveProjectContext(projectDir), ['.planning/phases/01-foo/01-01-PLAN.md']);
+    const dotPrefixed = computeCoveredDigest(resolveProjectContext(projectDir), ['./.planning/phases/01-foo/01-01-PLAN.md']);
+    const doubleSlash = computeCoveredDigest(resolveProjectContext(projectDir), ['.planning//phases/01-foo/01-01-PLAN.md']);
     assert.equal(dotPrefixed, canonical);
     assert.equal(doubleSlash, canonical);
   });
@@ -4170,8 +4170,8 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), 'line1\r\nline2\r\n');
 
-    const forward = computeCoveredDigest(projectDir, ['.planning/phases/01-foo/01-01-PLAN.md']);
-    const backslash = computeCoveredDigest(projectDir, ['.planning\\phases\\01-foo\\01-01-PLAN.md']);
+    const forward = computeCoveredDigest(resolveProjectContext(projectDir), ['.planning/phases/01-foo/01-01-PLAN.md']);
+    const backslash = computeCoveredDigest(resolveProjectContext(projectDir), ['.planning\\phases\\01-foo\\01-01-PLAN.md']);
     assert.equal(backslash, forward, 'a backslash-spelled path must normalize to the same posix key');
   });
 
@@ -4296,7 +4296,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
       'docs/planning/phases/01-foo/01-01-SUMMARY.md',
     ];
 
-    const v2Digest = computeCoveredDigest(projectDir, aliasFiles, 2, { phaseDir: realPhaseDir });
+    const v2Digest = computeCoveredDigest(resolveProjectContext(projectDir), aliasFiles, 2, { phaseDir: realPhaseDir });
     assert.ok(v2Digest, 'the alias spelling must still hash under v2');
     fs.writeFileSync(
       path.join(realPhaseDir, '01-VERIFICATION.md'),
@@ -4321,7 +4321,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
       './.planning/phases/01-foo/01-01-SUMMARY.md',
     ];
 
-    const v2Digest = computeCoveredDigest(projectDir, dotFiles, 2, { phaseDir });
+    const v2Digest = computeCoveredDigest(resolveProjectContext(projectDir), dotFiles, 2, { phaseDir });
     assert.ok(v2Digest, 'a dot-prefixed but still root-relative spelling must hash under v2');
     fs.writeFileSync(
       path.join(phaseDir, '01-VERIFICATION.md'),
@@ -4428,7 +4428,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     const fsRoot = path.parse(projectDir).root;
     fs.symlinkSync(fsRoot, path.join(projectDir, '.planning'), symlinkType);
 
-    const digest = computeCoveredDigest(projectDir, ['.planning/etc/hosts']);
+    const digest = computeCoveredDigest(resolveProjectContext(projectDir), ['.planning/etc/hosts']);
     assert.equal(
       digest,
       null,
@@ -4463,7 +4463,7 @@ describe('fingerprint input set is closed and idempotent (#5095, ADR-5057 Phase 
     fs.symlinkSync(base, path.join(checkout, '.planning'), symlinkType);
 
     assert.equal(
-      computeCoveredDigest(checkout, ['.planning/outside/secret.txt']),
+      computeCoveredDigest(resolveProjectContext(checkout), ['.planning/outside/secret.txt']),
       null,
       'a file reachable only through an ancestor-of-checkout .planning symlink must never be hashed',
     );
@@ -4836,7 +4836,7 @@ describe('#5118 B: an out-of-set report status is a hard error in the reader', (
     const dir = path.join(parent, '01-foo');
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'impl.txt'), 'original');
-    const digest = computeCoveredDigest(dir, ['impl.txt']);
+    const digest = computeCoveredDigest(resolveProjectContext(dir), ['impl.txt']);
     const report = (status) => `---\nstatus: ${status}\ncovered_files:\n  - impl.txt\ncovered_digest: "${digest}"\n---\n`;
     fs.writeFileSync(path.join(dir, 'impl.txt'), 'drifted');
 
@@ -5590,7 +5590,7 @@ describe('#5118 round 3: containment before read, no write before the error, and
       code: 'X001', severity: 'error', message: 'fabricated',
       remedy: { action: REMEDY_ACTION.REGENERATE_STATE, risk: REMEDY_RISK.NONE, args: {} },
     }];
-    const out = healthDiagnostic.applyRepairs(bad.projectDir, diagnostics, true, false);
+    const out = healthDiagnostic.applyRepairs(resolveProjectContext(bad.projectDir), diagnostics, true, false);
     assert.equal(out.details.length, 1);
     assert.equal(out.details[0].success, false);
     assert.match(out.details[0].error, /outside the closed set/);
@@ -5647,7 +5647,7 @@ describe('#5118 round 3: containment before read, no write before the error, and
       { code: 'E005', severity: 'error', message: 'fabricated', remedy: remedy(REMEDY_ACTION.CREATE_CONFIG) },
       { code: 'X001', severity: 'error', message: 'fabricated', remedy: remedy(REMEDY_ACTION.REGENERATE_STATE) },
     ];
-    const out = healthDiagnostic.applyRepairs(bad.projectDir, diagnostics, true, false);
+    const out = healthDiagnostic.applyRepairs(resolveProjectContext(bad.projectDir), diagnostics, true, false);
     assert.deepEqual(out.applied, [], 'no repair in the run was applied');
     assert.equal(out.details.length, 2);
     assert.ok(out.details.every((d) => d.success === false), JSON.stringify(out.details));
@@ -5658,7 +5658,7 @@ describe('#5118 round 3: containment before read, no write before the error, and
     // CONTROL: the same first diagnostic alone, over an in-set report, does write.
     const good = project(t, 'passed');
     cleanup(path.join(good.projectDir, '.planning', 'config.json'));
-    const ran = healthDiagnostic.applyRepairs(good.projectDir, diagnostics.slice(0, 1), true, false);
+    const ran = healthDiagnostic.applyRepairs(resolveProjectContext(good.projectDir), diagnostics.slice(0, 1), true, false);
     assert.deepEqual(ran.applied, ['E005']);
     assert.equal(fs.existsSync(path.join(good.projectDir, '.planning', 'config.json')), true);
   });
@@ -6095,7 +6095,7 @@ describe('#6078: gaps_found with a covered-input fingerprint', () => {
     fs.writeFileSync(covered, 'export const a = 1;\n');
     const past = new Date(Date.now() - 120000);
     fs.utimesSync(covered, past, past);
-    const digest = computeCoveredDigest(projectDir, ['src/a.ts'], undefined, { phaseDir });
+    const digest = computeCoveredDigest(resolveProjectContext(projectDir), ['src/a.ts'], undefined, { phaseDir });
     const report = path.join(phaseDir, '01-VERIFICATION.md');
     const fingerprint = extraFrontmatter ?? `covered_files:\n  - src/a.ts\ncovered_digest: "${digest}"\n`;
     fs.writeFileSync(report, `---\nstatus: ${status}\n${fingerprint}---\n`);
@@ -6174,7 +6174,7 @@ describe('#6078: gaps_found with a covered-input fingerprint', () => {
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.mkdirSync(path.join(projectDir, 'src'));
     fs.writeFileSync(path.join(projectDir, 'src', 'a.ts'), 'export const a = 1;\n');
-    const digest = computeCoveredDigest(projectDir, ['src/a.ts'], 2, { phaseDir });
+    const digest = computeCoveredDigest(resolveProjectContext(projectDir), ['src/a.ts'], 2, { phaseDir });
     assert.match(digest, /^v2:/);
     fs.writeFileSync(
       path.join(phaseDir, '01-VERIFICATION.md'),
@@ -6200,7 +6200,7 @@ describe('#6078: gaps_found with a covered-input fingerprint', () => {
     for (const [label, key, gUnchanged, gMoved, pUnchanged, pMoved] of rows) {
       for (const [status, unchanged, moved] of [['gaps_found', gUnchanged, gMoved], ['passed', pUnchanged, pMoved]]) {
         const base = project(t, status);
-        const digest = computeCoveredDigest(base.projectDir, ['src/a.ts'], undefined, { phaseDir: base.phaseDir });
+        const digest = computeCoveredDigest(resolveProjectContext(base.projectDir), ['src/a.ts'], undefined, { phaseDir: base.phaseDir });
         const report = path.join(base.phaseDir, '01-VERIFICATION.md');
         fs.writeFileSync(report, `---\nstatus: ${status}\n${fingerprints(digest)[key]}---\n`);
         const reportTime = new Date(Date.now() - 60000);

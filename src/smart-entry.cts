@@ -75,7 +75,7 @@ const { warnUnusableInput, UNUSABLE_REASON } = unusableInput;
 // #5118: the verification-status owner's frontmatter-only report check.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
-import { type ProjectContext, requireProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { findVerificationStatusError } = verificationMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -572,7 +572,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
       // #5228: the ordered phase list of the current milestone, from the same
       // scan the milestone-scoped commands use.
       milestonePhases = [
-        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, cwd), resolvePhaseIdConvention(ctx)),
+        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, ctx), resolvePhaseIdConvention(ctx)),
       ].sort(comparePhaseNum);
     } catch {
       /* ROADMAP.md unreadable — leave null; isComplete falls back to legacy. */

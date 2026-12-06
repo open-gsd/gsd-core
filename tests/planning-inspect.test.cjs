@@ -36,6 +36,7 @@ const fc = require('fast-check');
 
 const { createTempProject, createTempDir, cleanup, runGsdTools, toPosixPath } = require('./helpers.cjs');
 const { generateSlugInternal } = require('../gsd-core/bin/lib/core-utils.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -317,7 +318,7 @@ describe('planning inspect — schema contract', () => {
     buildHealthyFixture(tmpDir);
 
     const planningSnapshotLib = require('../gsd-core/bin/lib/planning-snapshot.cjs');
-    const snapshot = planningSnapshotLib.buildPlanningSnapshot(tmpDir);
+    const snapshot = planningSnapshotLib.buildPlanningSnapshot(resolveProjectContext(tmpDir));
     // PlanningSnapshot's own key set is whatever it is (additive, churning) —
     // asserted only to prove this test is exercising the real module, not a
     // stub.
@@ -1693,7 +1694,7 @@ describe('planning inspect — evidence kept separate, never folded', () => {
         return result;
       });
 
-      const payload = planningInspectLib.buildPlanningInspect(tmpDir);
+      const payload = planningInspectLib.buildPlanningInspect(resolveProjectContext(tmpDir));
       const phase = payload.phases[0];
       assert.strictEqual(phase.scope, 'truncated');
       assert.ok(payload.diagnostics.some((d) => d.code === 'phase_scope_degraded' && d.subject === phase.dir));
@@ -2017,7 +2018,7 @@ describe('planning inspect — percent withholding', () => {
       return originalReaddirSync.call(this, target, ...rest);
     });
 
-    const payload = planningInspectLib.buildPlanningInspect(tmpDir);
+    const payload = planningInspectLib.buildPlanningInspect(resolveProjectContext(tmpDir));
     assert.strictEqual(payload.progress.accepted_phases.percent, null);
     assert.ok(payload.diagnostics.some((d) => d.code === 'percent_withheld'));
   });
@@ -2049,7 +2050,7 @@ describe('planning inspect — fault isolation and combinations', () => {
       return originalReaddirSync.call(this, target, ...rest);
     });
 
-    const payload = planningInspectLib.buildPlanningInspect(tmpDir);
+    const payload = planningInspectLib.buildPlanningInspect(resolveProjectContext(tmpDir));
     assert.strictEqual(payload.phases[0].scope, 'truncated');
     assert.ok(payload.diagnostics.some((d) => d.code === 'phase_scope_degraded'));
   });
@@ -2225,7 +2226,7 @@ describe('planning inspect — fault isolation and combinations', () => {
       return originalReaddirSync.call(this, target, ...rest);
     });
 
-    const payload = planningInspectLib.buildPlanningInspect(tmpDir);
+    const payload = planningInspectLib.buildPlanningInspect(resolveProjectContext(tmpDir));
     const a = payload.phases.find((p) => p.dir === '01-a');
     const b = payload.phases.find((p) => p.dir === '02-b');
     assert.strictEqual(a.scope, 'unreadable');
