@@ -162,9 +162,10 @@ type QuickBatchSchemaVersion = 1 | 2;
 const BATCH_SCHEMA_VERSION = 2;
 
 /**
- * The largest `BATCH.json` text, in UTF-16 code units, the loader reads
- * (`safeJsonParse`'s `maxLength`). #6531: every writer refuses a manifest whose
- * serialization is longer, so a write never leaves a batch it cannot read.
+ * The largest `BATCH.json` text, in UTF-16 code units, the loader and the
+ * sibling-manifest scan read (`safeJsonParse`'s `maxLength`). #6531: every
+ * writer refuses a manifest whose serialization is longer, so a write never
+ * leaves a batch it cannot read.
  */
 const BATCH_JSON_MAX_LENGTH = 1048576;
 
@@ -277,7 +278,7 @@ function collectExistingBatchQuickIds(ctx: ProjectContext, used: Set<string>): v
     } catch {
       continue;
     }
-    const parsed = safeJsonParse(raw, { maxLength: 1048576, label: 'sibling BATCH.json' });
+    const parsed = safeJsonParse(raw, { maxLength: BATCH_JSON_MAX_LENGTH, label: 'sibling BATCH.json' });
     if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object') continue;
     const obj = parsed.value as Record<string, unknown>;
     if (typeof obj.batch_id === 'string') used.add(obj.batch_id);
@@ -1080,7 +1081,7 @@ function updateBatchItems(
         }
         // #6531: the update that persists an item's plan (its `depends_on` and
         // `planned_files` together, planner-wave.md step 8) is the only write that
-        // marks it planned; nothing clears the mark.
+        // marks it planned outside the schema-1 upgrade; nothing clears the mark.
         if (update.dependsOn !== undefined && update.plannedFiles !== undefined) {
           item.planned = true;
         }
