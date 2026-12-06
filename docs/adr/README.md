@@ -309,6 +309,7 @@ Decided in principle, not yet ratified. Do not cite as settled architecture.
 | [ADR-5182](5182-stall-watch-return-receipt.md) | A plan-phase return receipt holds the agent's complete return | Proposed | — |
 | [ADR-5331](5331-opencode-v2-support-and-v1-sunset.md) | OpenCode 2.x support as a version-gated target of the `opencode` runtime, and sunset of OpenCode 1.x support | Proposed | — |
 | [ADR-6315](6315-ci-redesign.md) | CI redesign — a fast static tier, a sharded critical path, one full matrix per merge, and feedback loops that keep it fast | Proposed | — |
+| [ADR-7025](7025-autopause-host-hooks-and-clear-handoff.md) | Autopause — a capability owns its behavior, `hooks.json` owns hook registration, and a per-process pending record carries the pause-to-resume handshake | Proposed | — |
 
 ### Superseded, Retired, and Legacy
 
