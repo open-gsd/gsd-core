@@ -14,6 +14,7 @@ const { runHook } = require('./helpers/process-seam.cjs');
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /**
  * Bound for the grep/sed availability probes and region-extraction calls in
@@ -4010,7 +4011,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
 
   test('returns the structured contract without writing to stdout', () => {
     const dir = repo('# Summary\n\nCreated: `src/a.ts`\n', { 'src/a.ts': 'x\n' });
-    const r = verifySummaryCore(dir, 'SUMMARY.md', 2);
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', 2);
     assert.strictEqual(typeof r, 'object');
     assert.deepStrictEqual(Object.keys(r).sort(), ['checks', 'errors', 'passed']);
     assert.strictEqual(r.checks.summary_exists, true);
@@ -4019,7 +4020,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
 
   test('reports a missing referenced file as a structured check, not a throw', () => {
     const dir = repo('# Summary\n\nCreated: `src/gone.ts`\n');
-    const r = verifySummaryCore(dir, 'SUMMARY.md', 2);
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', 2);
     assert.strictEqual(r.passed, false);
     assert.ok(r.checks.files_created.missing.includes('src/gone.ts'),
       `expected src/gone.ts in missing, got ${JSON.stringify(r.checks.files_created)}`);
@@ -4028,14 +4029,14 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
   test('absent SUMMARY yields summary_exists false — never throws', () => {
     const dir = repo('# Summary\n');
     let r;
-    assert.doesNotThrow(() => { r = verifySummaryCore(dir, 'nope/SUMMARY.md', 2); });
+    assert.doesNotThrow(() => { r = verifySummaryCore(resolveProjectContext(dir), 'nope/SUMMARY.md', 2); });
     assert.strictEqual(r.checks.summary_exists, false);
     assert.strictEqual(r.passed, false);
   });
 
   test('unresolvable commit hash is reported via commits_exist', () => {
     const dir = repo('# Summary\n\nCommit: deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n');
-    const r = verifySummaryCore(dir, 'SUMMARY.md', 2);
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', 2);
     assert.strictEqual(r.checks.commits_exist, false);
     assert.ok(r.errors.some((e) => /commit/i.test(e)), `expected a commit error, got ${JSON.stringify(r.errors)}`);
   });
@@ -4065,7 +4066,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
       '',
     ].join('\n');
     const dir = repo(body, { 'src/auth/login.ts': 'x\n', 'src/auth/session.ts': 'x\n' });
-    const r = verifySummaryCore(dir, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.deepStrictEqual(
       r.checks.files_created.missing, [],
       `#2685 B1 FAILED: every named file exists on disk, so nothing may be reported missing. ` +
@@ -4079,12 +4080,12 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
 
   test('#2685 B1: the check is still ABSENT for a clean phase and PRESENT for a dirty one', () => {
     const clean = repo('# Summary\n\nBuilt `src/kept.ts` here.\n', { 'src/kept.ts': 'x\n' });
-    const rc = verifySummaryCore(clean, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const rc = verifySummaryCore(resolveProjectContext(clean), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.strictEqual(rc.checks.files_created.checked, 1, 'the clean fixture must actually extract a candidate (not vacuously pass)');
     assert.deepStrictEqual(rc.checks.files_created.missing, [], 'clean phase must not warn');
 
     const dirty = repo('# Summary\n\nBuilt `src/kept.ts` and `src/never-landed.ts`.\n', { 'src/kept.ts': 'x\n' });
-    const rd = verifySummaryCore(dirty, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const rd = verifySummaryCore(resolveProjectContext(dirty), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.deepStrictEqual(
       rd.checks.files_created.missing, ['src/never-landed.ts'],
       `dirty phase must name exactly the file that never landed, got ${JSON.stringify(rd.checks.files_created.missing)}`,
@@ -4095,14 +4096,14 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
 
   test('#2685 M1: checkCount boundary — 1, 2, 3 extractable paths against the default cap', () => {
     const mk = (n) => repo('# Summary\n\n' + Array.from({ length: n }, (_, i) => `- \`src/m${i}.ts\``).join('\n') + '\n');
-    assert.strictEqual(verifySummaryCore(mk(1), 'SUMMARY.md', undefined, { checkCommits: false }).checks.files_created.checked, 1);
-    assert.strictEqual(verifySummaryCore(mk(2), 'SUMMARY.md', undefined, { checkCommits: false }).checks.files_created.checked, 2);
+    assert.strictEqual(verifySummaryCore(resolveProjectContext(mk(1)), 'SUMMARY.md', undefined, { checkCommits: false }).checks.files_created.checked, 1);
+    assert.strictEqual(verifySummaryCore(resolveProjectContext(mk(2)), 'SUMMARY.md', undefined, { checkCommits: false }).checks.files_created.checked, 2);
     assert.strictEqual(
-      verifySummaryCore(mk(3), 'SUMMARY.md', undefined, { checkCommits: false }).checks.files_created.checked, 2,
+      verifySummaryCore(resolveProjectContext(mk(3)), 'SUMMARY.md', undefined, { checkCommits: false }).checks.files_created.checked, 2,
       'the CLI default must remain capped at 2 — unchanged from before #2572',
     );
     assert.strictEqual(
-      verifySummaryCore(mk(3), 'SUMMARY.md', Infinity, { checkCommits: false }).checks.files_created.checked, 3,
+      verifySummaryCore(resolveProjectContext(mk(3)), 'SUMMARY.md', Infinity, { checkCommits: false }).checks.files_created.checked, 3,
       'Infinity must lift the cap so an interrupted phase reports every missing file',
     );
   });
@@ -4112,13 +4113,13 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
     const present = Object.fromEntries(refs.slice(0, 3).map((f) => [f, 'x\n']));
     const dir = repo('# Summary\n\n' + refs.map((f) => `- built \`${f}\``).join('\n') + '\n', present);
 
-    const capped = verifySummaryCore(dir, 'SUMMARY.md', undefined, { checkCommits: false });
+    const capped = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', undefined, { checkCommits: false });
     assert.strictEqual(
       capped.checks.files_created.missing.length, 0,
       'precondition: at the 2-file default this real defect is invisible — that is exactly Major 1',
     );
 
-    const all = verifySummaryCore(dir, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const all = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.strictEqual(all.checks.files_created.missing.length, 9,
       `expected all 9 missing, got ${JSON.stringify(all.checks.files_created.missing)}`);
   });
@@ -4128,7 +4129,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
   test('#2685 M3: checkCommits:false skips hash resolution entirely', () => {
     const body = '# Summary\n\n## Task Commits\n- deadbeefdeadbeefdeadbeefdeadbeefdeadbeef initial\n';
     const dir = repo(body);
-    const r = verifySummaryCore(dir, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.strictEqual(r.checks.commits_exist, false, 'commits_exist is false meaning NOT CHECKED');
     assert.deepStrictEqual(
       r.errors.filter((e) => /commit/i.test(e)), [],
@@ -4152,7 +4153,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
       '',
     ].join('\n');
     const dir = repo(body, { 'src/real.ts': 'x\n' });
-    const r = verifySummaryCore(dir, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.strictEqual(
       r.checks.files_created.checked, 1,
       `only src/real.ts is a probeable candidate, got checked=${r.checks.files_created.checked}`,
@@ -4162,7 +4163,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
 
   test('#2685 minor: a dotfile directory is still a valid first segment', () => {
     const dir = repo('# Summary\n\nAdded `.github/workflows/ci.yml`.\n', { '.github/workflows/ci.yml': 'x\n' });
-    const r = verifySummaryCore(dir, 'SUMMARY.md', Infinity, { checkCommits: false });
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
     assert.strictEqual(r.checks.files_created.checked, 1,
       '.github/... must not be mistaken for a hostname');
     assert.deepStrictEqual(r.checks.files_created.missing, []);
@@ -4186,7 +4187,7 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
           ...paths.map((p) => `- built \`${p}\``),
         ].join('\n');
         fs.writeFileSync(summaryPath, body);
-        const r = verifySummaryCore(dir, 'SUMMARY.md', Infinity, { checkCommits: false });
+        const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
         for (const c of r.checks.files_created.missing) {
           assert.ok(!c.includes('['), `bracket artifact leaked: ${JSON.stringify(c)}`);
           assert.ok(!c.includes('*') && !c.includes('?'), `glob leaked: ${JSON.stringify(c)}`);
@@ -6479,3 +6480,127 @@ describe('verify commits — exit status follows the verdict (#5170)', () => {
   });
 });
 
+// #6230: verify-work commit-claim extraction. The shell lines under test are
+// extracted verbatim from the workflow fence and run against fixture SUMMARYs.
+const { runHook: runClaimScript } = require('./helpers/process-seam.cjs');
+const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
+const { createTempDir: createClaimTempDir } = require('./helpers.cjs');
+const VERIFY_WORK_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work.md');
+
+function verifyWorkClaimLine() {
+  const fence = extractBashBlockContaining(
+    fs.readFileSync(VERIFY_WORK_WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
+    'CLAIMED=$(',
+  );
+  const lines = fence.split('\n').filter((l) => /^(FRONTMATTER=|BASE=|CLAIMED=|AFTER=|field\(\))/.test(l));
+  assert.ok(lines.some((l) => l.startsWith('CLAIMED=')), 'the commit-claim fence must define CLAIMED=');
+  return lines.join('\n');
+}
+
+function readVerifyWorkFields(summaryText) {
+  const dir = createClaimTempDir('gsd-claim-');
+  try {
+    const file = path.join(dir, '01-01-SUMMARY.md');
+    fs.writeFileSync(file, summaryText);
+    const script = path.join(dir, 'claim.sh');
+    fs.writeFileSync(script, `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s|%s|%s' "$CLAIMED" "$BASE" "$AFTER"\n`);
+    const result = runClaimScript(script, [file], { interpreter: 'sh' });
+    assert.equal(result.exitCode, 0, result.summary + ' ' + result.stderr);
+    const [claimed, base, after] = result.stdout.split('|');
+    return { claimed, base, after };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+function readVerifyWorkClaim(summaryText) {
+  return readVerifyWorkFields(summaryText).claimed;
+}
+
+describe('verify-work commit-claim extraction (#6230)', () => {
+  test('reads the claim from the indented template field', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n  tasks: 2\n  commits: 3\n---\n'), '3');
+  });
+
+  test('still reads a top-level claim', () => {
+    assert.equal(readVerifyWorkClaim('---\ncommits: 4\n---\n'), '4');
+  });
+
+  test('a SUMMARY with no commits field stays absent (legacy path)', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n---\n'), 'absent');
+  });
+
+  test('indented and top-level copies yield one number: the first', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\ncommits: 7\n---\n'), '3');
+  });
+
+  test('a mid-line mention in prose is not a claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n# Summary\n- total commits: 9\n'), 'absent');
+  });
+
+  test('an indented example in the body never overrides the frontmatter claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\n---\n# Summary\n```yaml\nactuals:\n  commits: 99\n```\n'), '3');
+  });
+
+  test('an indented commits line in the body is not a claim when the frontmatter has none', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n```yaml\n  commits: 99\n```\n'), 'absent');
+  });
+
+  test('plan_head_before and plan_head_after are read whether top-level or nested', () => {
+    const sha1 = 'a'.repeat(40);
+    const sha2 = 'b'.repeat(40);
+    assert.deepEqual(
+      readVerifyWorkFields(`---\nplan_head_before: ${sha1}\nactuals:\n  commits: 2\n  plan_head_after: ${sha2}\n---\n`),
+      { claimed: '2', base: sha1, after: sha2 },
+    );
+  });
+
+  test('a SUMMARY with no frontmatter delimiters reads as legacy (all absent)', () => {
+    assert.deepEqual(
+      readVerifyWorkFields('# Summary\ncommits: 5\n'),
+      { claimed: 'absent', base: '', after: '' },
+    );
+  });
+
+  test('CRLF line endings still read', () => {
+    assert.equal(readVerifyWorkClaim('---\r\nactuals:\r\n  commits: 3\r\n---\r\n'), '3');
+  });
+
+  test('tab indentation still reads', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n\tcommits: 3\n---\n'), '3');
+  });
+
+  test('plan_head shas read at 7 and 40 hex characters and not at 6', () => {
+    const fm = (sha) => `---\nplan_head_before: ${sha}\n---\n`;
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(6))).base, '');
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(7))).base, 'a'.repeat(7));
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(40))).base, 'a'.repeat(40));
+  });
+
+  // The four shipped SUMMARY templates are the shape this check exists to read (#6230):
+  // substitute the placeholder the executor fills and the claim must come back.
+  for (const templateName of ['summary.md', 'summary.compact.md', 'summary-standard.md', 'summary-minimal.md']) {
+    test(`the claim is read from the shipped ${templateName} frontmatter once its placeholder is filled`, () => {
+      const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+      const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', templateName), 'utf-8'));
+      const open = lines.findIndex((l, i) => l === '---' && (i === 0 || lines[i - 1] === '```markdown'));
+      assert.notEqual(open, -1, `${templateName} must carry a SUMMARY frontmatter block`);
+      const close = lines.indexOf('---', open + 1);
+      assert.notEqual(close, -1, `${templateName} frontmatter must close`);
+      const frontmatter = lines.slice(open, close + 1).join('\n').replace('[commits made]', '3');
+      assert.equal(readVerifyWorkClaim(`${frontmatter}\n`), '3');
+    });
+  }
+
+  test('property: no body text after the closing delimiter ever supplies the claim', () => {
+    const fc = require('fast-check');
+    const bodyLine = fc.constantFrom('  commits: 99', 'commits: 98', '\tcommits: 1', '- commits: 7', 'prose', '', '  plan_head_before: ' + 'c'.repeat(40));
+    fc.assert(
+      fc.property(fc.array(bodyLine, { maxLength: 6 }), (body) => {
+        const fields = readVerifyWorkFields(`---\nactuals:\n  tasks: 1\n---\n${body.join('\n')}\n`);
+        return fields.claimed === 'absent' && fields.base === '';
+      }),
+      { numRuns: 12 },
+    );
+  });
+});
