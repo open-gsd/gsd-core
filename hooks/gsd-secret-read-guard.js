@@ -446,7 +446,7 @@ const WRAPPERS = new Map([
     // valued one (`--login` vs `--login-class`).
     flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'] }],
   ['doas', { short: 'aCu' }],
-  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, split: { short: 'S', long: '--split-string' } }],
+  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, dash: true, split: { short: 'S', long: '--split-string' } }],
   ['nice', { short: 'n', long: ['--adjustment'] }],
   ['nohup', {}],
   ['command', {}],
@@ -3662,6 +3662,9 @@ function skipWrapperArgs(pending, spec) {
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
+      pending.pop();
+    } else if (spec.dash && !optionsEnded && text === '-') {
+      // GNU env: a lone `-` is `-i` (#6749); the command word is still ahead.
       pending.pop();
     } else if (!optionsEnded && text.length > 1 && text.startsWith('-')) {
       const word = pending.pop();
