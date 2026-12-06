@@ -3486,6 +3486,14 @@ function writeKimiHooksToml(
 }
 
 /**
+ * Whether stripping `existing` leaves the file as it is. The ONE rule removeKimiHooksToml and
+ * kimiHooksTomlRemovalRefusal share, so the refusal can never fire for a strip the uninstall would not perform.
+ */
+function kimiStripIsNoop(existing: string, stripped: string | null): boolean {
+  return stripped === existing;
+}
+
+/**
  * Uninstall-time counterpart to writeKimiHooksToml: strips the GSD block and
  * deletes the file if nothing but GSD's own block was ever in it.
  */
@@ -3494,7 +3502,7 @@ function removeKimiHooksToml(configPath: string): { changed: boolean } {
   if (!fs.existsSync(configPath)) return { changed: false };
   const existing = fs.readFileSync(configPath, 'utf8');
   const stripped = stripKimiHooksTomlBlock(existing);
-  if (stripped === existing) return { changed: false };
+  if (kimiStripIsNoop(existing, stripped)) return { changed: false };
   // #5949: a symlinked config.toml holding a GSD block is refused without the opt-in; with it the
   // strip lands on the link's real target and the link is kept (a GSD-only target is emptied).
   const writePath = resolveKimiConfigDestination(configPath);
@@ -3518,7 +3526,7 @@ function kimiHooksTomlRemovalRefusal(configPath: string): string | null {
   if (!fs.existsSync(configPath)) return null;
   try {
     const existing = fs.readFileSync(configPath, 'utf8');
-    if (stripKimiHooksTomlBlock(existing) === existing) return null;
+    if (kimiStripIsNoop(existing, stripKimiHooksTomlBlock(existing))) return null;
     const writePath = resolveKimiConfigDestination(configPath);
     const writeDir = path.dirname(writePath);
     try {
