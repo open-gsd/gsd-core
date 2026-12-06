@@ -2469,9 +2469,10 @@ function isPhaseComplete(
  * the nearest ancestor whose realpath is the root's realpath becomes
  * `ctx.projectRoot`, and the rest keeps its spelling, so a symlinked phase
  * directory or `.planning` store below the root is still judged by the path
- * the caller named. An argument with no such ancestor, or a phase directory
- * that does not exist (the `phase_dir_not_found` answer names it as given),
- * resolves as before.
+ * the caller named. An argument with no such ancestor, or a path with no
+ * phase directory behind it (the `phase_dir_not_found` answer names it as
+ * given), resolves as before. The re-spelling serves the root-relative work
+ * only: `readStatusAsGiven` names a refused report in the caller's spelling.
  */
 function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
   const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
@@ -2498,6 +2499,23 @@ function phaseDirUnderRoot(ctx: ProjectContext, phaseDirArg: string): string {
 }
 
 /**
+ * #6811: `readVerificationStatus` over the phase directory the caller named,
+ * judged under `phaseDirUnderRoot`'s spelling. A report refused for an
+ * out-of-set `status` is named in the caller's spelling, as it was before the
+ * re-spelling: the same file, under the path the caller gave.
+ */
+function readStatusAsGiven(ctx: ProjectContext, phaseDirArg: string): VerificationStatusResult {
+  const given = path.resolve(ctx.projectRoot, phaseDirArg);
+  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
+  try {
+    return readVerificationStatus(phaseDir, { runtime: resolveRuntime(ctx.projectRoot), ctx });
+  } catch (err) {
+    if (!(err instanceof VerificationStatusError) || phaseDir === given) throw err;
+    throw new VerificationStatusError(err.rawStatus, path.join(given, path.relative(phaseDir, err.file)));
+  }
+}
+
+/**
  * CLI command handler: resolve phaseDir against cwd, call readVerificationStatus,
  * emit via io.output().
  *
@@ -2517,9 +2535,7 @@ function cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefi
     error('phase directory required for verification.status');
     return;
   }
-  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
-  const result = readVerificationStatus(phaseDir, { runtime: resolveRuntime(ctx.projectRoot), ctx });
-  output(result, raw);
+  output(readStatusAsGiven(ctx, phaseDirArg), raw);
 }
 
 // ─── The all-plans-summarized decision (#6096) ───────────────────────────────────
@@ -2652,8 +2668,7 @@ function cmdVerificationAllSummarized(ctx: ProjectContext, phaseDirArg: string |
     output({ decision: decideAllSummarized(facts, null) }, raw);
     return;
   }
-  const phaseDir = phaseDirUnderRoot(ctx, phaseDirArg);
-  const result = readVerificationStatus(phaseDir, { runtime: resolveRuntime(ctx.projectRoot), ctx });
+  const result = readStatusAsGiven(ctx, phaseDirArg);
   output({ decision: decideAllSummarized(facts, result), ...result }, raw);
 }
 
