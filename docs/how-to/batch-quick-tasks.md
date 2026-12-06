@@ -131,7 +131,7 @@ gives each item room for its crash-recovery records (`planned`, `merged`,
   touched. Finish or abandon every batch in flight before you go back to an
   older GSD.
 
-Whatever the version, GSD refuses to write a `BATCH.json` longer than the
+Whichever schema a batch has, GSD now refuses to write a `BATCH.json` longer than the
 1,048,576 characters it can read back. The upgrade adds four fields to every
 item, so a large schema-1 batch can reach that limit on its first write. The
 command fails and leaves the previous file as it was, so the batch stays
