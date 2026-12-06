@@ -36,8 +36,10 @@ const { reportIfUndetermined, gitEnv, BLOCKING_GUARD_PROBE_TIMEOUT_MS } = requir
 const ON_CRASH = HOOK_ON_CRASH.ALLOW;
 
 function forceGitAddCwds(command, defaultCwd) {
-  const tokens = tokenize(command || '');
-  const separators = new Set(['&&', '||', ';', '|']);
+  // #6242: split glued operators too (`echo hi;git add -f x`, `a&&git add -f x`), else the
+  // statement after a separator that touches a word is never examined.
+  const tokens = tokenize(command || '', { splitOperators: true });
+  const separators = new Set(['&&', '||', ';', '|', '&']);
   const cwdList = [];
   // #3504: per-segment walk driven by git-cmd.js's canonical skipToSubcommand.
   // The previous inline walk knew six global flags and silently missed the

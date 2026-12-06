@@ -26,18 +26,37 @@
  * double-quoted spans taken as one token each. No escape handling, no
  * brace/variable expansion — matches `hooks/lib/git-cmd.js`'s original
  * `tokenize()` exactly (parity-asserted in tests/token-scanner.test.cjs).
+ *
+ * `{ splitOperators: true }` (#6242) additionally emits each UNQUOTED `;`, `&&`,
+ * `||`, `|`, `&` as its own token, even when glued to a word, and a newline as
+ * `;`. Operators inside quotes stay part of their word. Default behavior is
+ * unchanged; only statement-level scanners (the force-add guard) opt in.
  */
-export function tokenizeShellLike(cmd: string): string[] {
+export function tokenizeShellLike(cmd: string, opts: { splitOperators?: boolean } = {}): string[] {
+  const splitOperators = opts.splitOperators === true;
   const tokens: string[] = [];
   let i = 0;
   const len = cmd.length;
 
   while (i < len) {
-    while (i < len && /\s/.test(cmd[i])) i++;
+    while (i < len && /\s/.test(cmd[i])) {
+      // #6242: a newline ends a statement. Emitted as ';' so one separator set covers it.
+      if (splitOperators && cmd[i] === '\n') tokens.push(';');
+      i++;
+    }
     if (i >= len) break;
+
+    if (splitOperators && isOperatorChar(cmd[i])) {
+      const two = cmd.slice(i, i + 2);
+      const op = two === '&&' || two === '||' ? two : cmd[i];
+      tokens.push(op);
+      i += op.length;
+      continue;
+    }
 
     let token = '';
     while (i < len && !/\s/.test(cmd[i])) {
+      if (splitOperators && isOperatorChar(cmd[i])) break;
       if (cmd[i] === "'") {
         i++;
         while (i < len && cmd[i] !== "'") token += cmd[i++];
@@ -54,6 +73,11 @@ export function tokenizeShellLike(cmd: string): string[] {
   }
 
   return tokens;
+}
+
+/** Unquoted shell statement-operator characters: `;`, `|` (also `||`), `&` (also `&&`). */
+function isOperatorChar(ch: string): boolean {
+  return ch === ';' || ch === '|' || ch === '&';
 }
 
 /**
