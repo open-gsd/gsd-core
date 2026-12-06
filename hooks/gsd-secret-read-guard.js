@@ -295,9 +295,11 @@ const MAX_NESTING_DEPTH = 3;
 // `eval`, `bash -c`, a heredoc or here-string fed to a shell) costs 8 times its
 // own length on top, at each level; and a command holding `<<` is scanned
 // again under #5513's other heredoc readings (findSecretReadUnderOtherReadings),
-// up to four passes (the last one is #6584's delimiter-prefix reading), or six
-// when a heredoc tag holds a brace. A heredoc file write holding a trigger
-// therefore costs about 32 times its length. A command
+// up to three passes, or five when a heredoc tag holds a brace; a fourth, #6584's
+// delimiter-prefix reading, runs only when some line begins with a heredoc's
+// delimiter and carries more text (heredocPrefixLineMayExist), so no budget pin
+// moves. A heredoc file write holding a trigger therefore costs about 24 times
+// its length. A command
 // holding an `env -S` option is scanned again under each of ENV_S_READINGS
 // (#5514), up to seven passes, all on this one budget. The
 // separators every tokenize finds are bounded separately (MAX_SCAN_SEPARATORS),
@@ -4166,6 +4168,34 @@ function precedingOp(s, bySeg, sepAfter) {
 // every other command. One that met a brace tag gets both span readings with the brace
 // read the earlier way as well: that test is the flag, not the text, because a body can
 // spell its `<<` so that only the nested scan sees it (`eval ': <''<} …'`).
+// #6584: the delimiter-prefix reading differs from the whole-line one only where some line begins with a
+// heredoc's delimiter and carries more text after it. This test is the gate for that pass, so a command with
+// no such line (nearly every command) spends nothing on it and the budget pins of #5255 are untouched. It
+// over-approximates: any `<<` whose delimiter is not a plain word or a quoted word (`<<$'x'`, `<<"a"b`) and
+// an empty delimiter (`<<""`, where every non-empty line is a prefix line) are taken as "may exist".
+function heredocPrefixLineMayExist(command) {
+  const open = /(?<!<)<<(?!<)-?[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([A-Za-z0-9_]+)|)/g;
+  const seen = new Set();
+  let m;
+  while ((m = open.exec(command)) !== null) {
+    const tag = m[1] ?? m[2] ?? m[3];
+    if (tag === undefined || tag === '') return true;
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    let from = 0;
+    for (;;) {
+      const at = command.indexOf(tag, from);
+      if (at === -1) break;
+      from = at + 1;
+      let k = at - 1;
+      while (k >= 0 && (command[k] === ' ' || command[k] === '\t')) k--;
+      const after = command[at + tag.length];
+      if ((k < 0 || command[k] === '\n') && after !== undefined && after !== '\n') return true;
+    }
+  }
+  return false;
+}
+
 function findSecretReadUnderOtherReadings(command) {
   const scanUnder = (bodiesSkipped, tagsAsWords, braceTags, joinsLines = false, prefixEnds = false) => {
     heredocBodiesSkippedInSpans = bodiesSkipped;
@@ -4196,7 +4226,8 @@ function findSecretReadUnderOtherReadings(command) {
   const hit = (compat !== null && compat.code !== 'nesting-too-deep' ? compat : null) ||
     (command.includes('<<')
       ? scanUnder(false, true, true) || scanUnder(true, false, true) ||
-        (command.includes('\\\n') ? scanUnder(true, true, true, true) : null) || scanUnder(true, true, true, false, true)
+        (command.includes('\\\n') ? scanUnder(true, true, true, true) : null) ||
+        (heredocPrefixLineMayExist(command) ? scanUnder(true, true, true, false, true) : null)
       : null);
   if (hit) return hit;
   return (braceTagRead ? scanUnder(true, true, false) || scanUnder(false, true, false) : null) ||
