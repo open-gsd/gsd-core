@@ -22,6 +22,7 @@
 'use strict';
 
 import fs from 'node:fs';
+import nodePath from 'node:path';
 import { assertWithinRoot, PathAcceptance } from './security.cjs';
 
 export type StateIOMode = 'filesystem' | 'sandboxed-storage' | 'session-log-append';
@@ -61,8 +62,14 @@ export function createStateIO(
     if (typeof root !== 'string' || root === '') {
       throw new TypeError("createStateIO: io 'filesystem' requires a non-empty options.root");
     }
-    const confine = (path: string): string =>
-      assertWithinRoot(path, root, 'state path', PathAcceptance.AbsoluteInsideRoot);
+    // Absolute paths only: a relative path would otherwise resolve silently
+    // against `root`, while the MCP dispatch resolves it against the cwd.
+    const confine = (path: string): string => {
+      if (!nodePath.isAbsolute(path)) {
+        throw new TypeError(`state path must be absolute (got ${JSON.stringify(path)})`);
+      }
+      return assertWithinRoot(path, root, 'state path', PathAcceptance.AbsoluteInsideRoot);
+    };
     return Object.freeze({
       io: 'filesystem',
       read(path: string) { return fs.readFileSync(confine(path), 'utf-8'); },

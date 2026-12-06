@@ -225,6 +225,15 @@ test('gsd_write_state then gsd_read_state: an absolute path inside .planning sti
   assert.strictEqual(stateCall('gsd_read_state', { path: file }, dir).content[0].text, '# S\n');
 });
 
+test('gsd_read_state / gsd_write_state: a relative path resolves against the server cwd, so .planning/STATE.md works and a bare STATE.md is rejected (#6146)', (t) => {
+  const { dir } = makeStateFixture(t);
+  assert.strictEqual(stateCall('gsd_write_state', { path: '.planning/STATE.md', content: '# R\n' }, dir).isError, undefined);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf-8'), '# R\n');
+  assert.strictEqual(stateCall('gsd_read_state', { path: '.planning/STATE.md' }, dir).content[0].text, '# R\n');
+  assert.strictEqual(stateCall('gsd_write_state', { path: 'STATE.md', content: 'x' }, dir).isError, true, 'a bare name lands in cwd, outside .planning');
+  assert.strictEqual(fs.existsSync(path.join(dir, 'STATE.md')), false);
+});
+
 test('tools/call gsd_invoke_command: dispatches to the command hub (point 1); unknown family returns a hub error, not a crash', () => {
   const res = handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'gsd_invoke_command', arguments: { family: 'no-such-family', subcommand: 'x' } } }, { cwd: createTempDirClean() });
   // The hub returns a structured result (ok:false unknown-command) surfaced as text content, not a JSON-RPC error.

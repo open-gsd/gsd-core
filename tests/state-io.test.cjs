@@ -109,6 +109,15 @@ test('filesystem stateIO with a root: .. traversal is rejected, never normalized
   assert.strictEqual(fs.readFileSync(secret, 'utf-8'), 'SECRET\n');
 });
 
+test('filesystem stateIO with a root: a relative path is rejected, never resolved silently against the root (#6146)', (t) => {
+  const { root } = makeConfinementFixture(t);
+  const io = createStateIO({ io: 'filesystem' }, { root });
+  fs.writeFileSync(path.join(root, 'STATE.md'), 'in-root\n');
+  assert.throws(() => io.read('STATE.md'), TypeError, 'a bare relative name must not map to <root>/STATE.md');
+  assert.throws(() => io.write('new.md', 'x'), TypeError);
+  assert.strictEqual(fs.existsSync(path.join(root, 'new.md')), false);
+});
+
 test('filesystem stateIO with a root: the bare parent and a prefix-sharing sibling are rejected (#6146)', (t) => {
   const { dir, root } = makeConfinementFixture(t);
   const io = createStateIO({ io: 'filesystem' }, { root });

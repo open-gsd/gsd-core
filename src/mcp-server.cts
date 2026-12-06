@@ -134,20 +134,20 @@ const TOOLS = [
   },
   {
     name: 'gsd_read_state',
-    description: 'Read a .planning state file (interface point 5).',
+    description: 'Read a .planning state file (interface point 5). Paths outside <cwd>/.planning are rejected.',
     inputSchema: {
       type: 'object',
-      properties: { path: { type: 'string', description: 'Absolute path under .planning/.' } },
+      properties: { path: { type: 'string', description: 'Path under .planning/: absolute, or relative to the server cwd (e.g. .planning/STATE.md). Anything resolving outside <cwd>/.planning is rejected.' } },
       required: ['path'],
     },
   },
   {
     name: 'gsd_write_state',
-    description: 'Write a .planning state file (interface point 5).',
+    description: 'Write a .planning state file (interface point 5). Paths outside <cwd>/.planning are rejected.',
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Absolute path under .planning/.' },
+        path: { type: 'string', description: 'Path under .planning/: absolute, or relative to the server cwd (e.g. .planning/STATE.md). Anything resolving outside <cwd>/.planning is rejected.' },
         content: { type: 'string', description: 'File content.' },
       },
       required: ['path', 'content'],
