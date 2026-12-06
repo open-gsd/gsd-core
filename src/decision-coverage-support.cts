@@ -39,6 +39,7 @@ import planDocumentMod = require('./plan-document.cjs');
 const { parsePlanDocument } = planDocumentMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import taskContentResolutionMod = require('./task-content-resolution.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const {
   resolveTaskContent,
   splitTrackerId,
@@ -202,7 +203,7 @@ export function extractPlanDesignatedSections(planContent: string | null | undef
 }
 
 export interface TrackerResolveDeps {
-  loadCapabilities?: (cwd: string) => CapabilityLike[];
+  loadCapabilities?: (ctx: ProjectContext) => CapabilityLike[];
   resolveTaskContentFn?: typeof resolveTaskContent;
   /** Test seam: monotonic-ish clock for the aggregate budget. */
   now?: () => number;
@@ -218,7 +219,8 @@ const unreadable = (reason: string, span: string): Observed<never> => ({ kind: '
  * `missingResolver` names the first tracker id with no installed resolver: coverage is monotone (a mention anywhere counts), so
  * that can only cause a false "uncovered" — callers go `unreadable` only when a decision would otherwise be uncovered.
  */
-export function resolveTrackerBodies(projectDir: string, planContents: string[], deps: TrackerResolveDeps = {}): Observed<{ bodies: string[]; missingResolver: { span: string; reason: string } | null }> {
+export function resolveTrackerBodies(ctx: ProjectContext, planContents: string[], deps: TrackerResolveDeps = {}): Observed<{ bodies: string[]; missingResolver: { span: string; reason: string } | null }> {
+  requireProjectContext(ctx, 'resolveTrackerBodies');
   let missingResolver: { span: string; reason: string } | null = null;
   let capabilities: CapabilityLike[] | null = null;
   const seen = new Map<string, string[]>();
@@ -243,7 +245,7 @@ export function resolveTrackerBodies(projectDir: string, planContents: string[],
       }
       if (capabilities === null) {
         try {
-          capabilities = (deps.loadCapabilities ?? loadResolverCapabilities)(projectDir);
+          capabilities = (deps.loadCapabilities ?? loadResolverCapabilities)(ctx);
         } catch (err) {
           return unreadable(`capability registry unreadable: ${err instanceof Error ? err.message : String(err)}`, trackerId);
         }
@@ -321,9 +323,10 @@ export function buildVerifyMessage(notHonored: UncoveredItem[]): string {
  * resolver says so); an unreadable phase or repository yields '' ("could not look"), and a git
  * failure on a non-git project dir writes nothing to the terminal.
  */
-export function phaseCommitMessages(projectDir: string, phaseDir: string): string {
+export function phaseCommitMessages(ctx: ProjectContext, phaseDir: string): string {
+  requireProjectContext(ctx, 'phaseCommitMessages');
   const scope = resolveEvaluationScope(
-    projectDir,
+    ctx,
     { kind: 'phase', phase: '', phaseDir },
     { includeBody: true, includeFiles: false },
   );
@@ -338,7 +341,9 @@ const MODIFIED_FILES_MAX_BYTES = 256 * 1024;
  * The contents of every file the SUMMARYs list under frontmatter `files_modified`, contained to
  * `projectDir` and capped at `MODIFIED_FILES_MAX_COUNT` files / `MODIFIED_FILES_MAX_BYTES` each.
  */
-export function readModifiedFilesContent(projectDir: string, summaries: string[]): Observed<string> {
+export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> {
+  requireProjectContext(ctx, 'readModifiedFilesContent');
+  const projectDir = ctx.projectRoot;
   const out: string[] = [];
   let total = 0;
   for (const summary of summaries) {

@@ -30,6 +30,7 @@ const {
   buildRedEvidenceRecord,
 } = require('../gsd-core/bin/lib/tdd-red-evidence.cjs');
 const { parseTestReport } = require('../gsd-core/bin/lib/report-parser.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── TAP fixtures (captured from node --test --test-reporter tap) ─────────────
 
@@ -1398,7 +1399,7 @@ describe('#5721 — gate-level: the crashing file as target blocks, the real fai
     const dir = createTempProject('gate-5721-');
     try {
       fs.writeFileSync(path.join(dir, 'red.json'), JSON.stringify({ command: 'vitest run --reporter=junit', exitCode: 1, output, targetTest }));
-      return gate.evaluateTddRedEvidence({ projectDir: dir, args: [path.join(dir, 'red.json')] });
+      return gate.evaluateTddRedEvidence({ ctx: resolveProjectContext(dir), args: [path.join(dir, 'red.json')] });
     } finally {
       cleanup(dir);
     }

@@ -43,17 +43,17 @@ const CWD = path.join(os.tmpdir(), 'gsd-layer-paths-fixture');
 describe('loader layer path helpers', () => {
   test('projectConfigPath is the planning dir config.json, unscoped and per workstream', () => {
     withEnv(NO_SCOPE, () => {
-      assert.equal(loader.projectConfigPath(CWD), path.join(planningDir(CWD), 'config.json'));
-      assert.equal(loader.projectConfigPath(CWD, 'alpha'), path.join(planningDir(CWD, 'alpha'), 'config.json'));
-      assert.equal(loader.projectConfigPath(CWD, null), path.join(planningDir(CWD, null), 'config.json'));
+      assert.equal(loader.projectConfigPath(stubProjectContext(CWD)), path.join(planningDir(stubProjectContext(CWD)), 'config.json'));
+      assert.equal(loader.projectConfigPath(stubProjectContext(CWD), 'alpha'), path.join(planningDir(stubProjectContext(CWD), 'alpha'), 'config.json'));
+      assert.equal(loader.projectConfigPath(stubProjectContext(CWD), null), path.join(planningDir(stubProjectContext(CWD), null), 'config.json'));
     });
   });
 
   test('projectConfigPath follows GSD_WORKSTREAM; rootConfigPath never does', () => {
     withEnv({ GSD_WORKSTREAM: 'beta', GSD_PROJECT: undefined }, () => {
-      assert.equal(loader.projectConfigPath(CWD), path.join(planningDir(CWD), 'config.json'));
-      assert.equal(loader.rootConfigPath(CWD), path.join(planningRoot(CWD), 'config.json'));
-      assert.notEqual(loader.projectConfigPath(CWD), loader.rootConfigPath(CWD));
+      assert.equal(loader.projectConfigPath(stubProjectContext(CWD)), path.join(planningDir(stubProjectContext(CWD)), 'config.json'));
+      assert.equal(loader.rootConfigPath(stubProjectContext(CWD)), path.join(planningRoot(stubProjectContext(CWD)), 'config.json'));
+      assert.notEqual(loader.projectConfigPath(stubProjectContext(CWD)), loader.rootConfigPath(stubProjectContext(CWD)));
     });
   });
 
@@ -135,7 +135,7 @@ describe('loader readConfigFilesQuiet', () => {
 describe('hook-side helpers agree with the loader', () => {
   test('projectConfigPath matches the loader for an unscoped project', () => {
     withEnv(NO_SCOPE, () => {
-      assert.equal(hook.projectConfigPath(CWD), loader.projectConfigPath(CWD));
+      assert.equal(hook.projectConfigPath(CWD), loader.projectConfigPath(stubProjectContext(CWD)));
     });
   });
 
@@ -168,7 +168,7 @@ describe('property: the hook-side and loader helpers agree for any input', () =>
   test('projectConfigPath: the planning dir config.json for any workstream name', () => {
     fc.assert(fc.property(fc.stringMatching(/^[a-z0-9]{1,8}$/), (ws) => {
       withEnv({ GSD_PROJECT: undefined }, () => {
-        assert.equal(loader.projectConfigPath(CWD, ws), path.join(planningDir(CWD, ws), 'config.json'));
+        assert.equal(loader.projectConfigPath(stubProjectContext(CWD), ws), path.join(planningDir(stubProjectContext(CWD), ws), 'config.json'));
       });
     }));
   });

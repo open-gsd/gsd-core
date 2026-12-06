@@ -69,89 +69,85 @@ function emitGateResult(result: GateResult, raw: boolean): void {
 
 // ─── Thin wrappers: argv[0]='check', argv[1]=verb — a gate takes the argv AFTER the verb ──────────
 
-function cmdAutoMode(projectDir: string, raw: boolean): void {
-  emitGateResult(gateVerdict('pass', false, { ...readAutoModeState(projectDir) }), raw);
+function cmdAutoMode(ctx: ProjectContext, raw: boolean): void {
+  emitGateResult(gateVerdict('pass', false, { ...readAutoModeState(ctx) }), raw);
 }
 
-function cmdDecisionCoveragePlan(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateDecisionCoveragePlan({ projectDir, args: args.slice(2) }), raw);
+function cmdDecisionCoveragePlan(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateDecisionCoveragePlan({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdDecisionCoverageVerify(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateDecisionCoverageVerify({ projectDir, args: args.slice(2) }), raw);
+function cmdDecisionCoverageVerify(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateDecisionCoverageVerify({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdEvaluationScope(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateEvaluationScope({ projectDir, args: args.slice(2) }), raw);
+function cmdEvaluationScope(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateEvaluationScope({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdUiPlanGate(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateUiPlanGate({ projectDir, args: args.slice(2) }), raw);
+function cmdUiPlanGate(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateUiPlanGate({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdUiSafetyGate(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateUiSafetyGate({ projectDir, args: args.slice(2) }), raw);
+function cmdUiSafetyGate(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateUiSafetyGate({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdTddReviewCheckpoint(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateTddReviewCheckpoint({ projectDir, args: args.slice(2) }), raw);
+function cmdTddReviewCheckpoint(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateTddReviewCheckpoint({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdTddRedEvidence(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateTddRedEvidence({ projectDir, args: args.slice(2) }), raw);
+function cmdTddRedEvidence(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateTddRedEvidence({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdVerifyCommandPaths(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateVerifyCommandPaths({ projectDir, args: args.slice(2) }), raw);
+function cmdVerifyCommandPaths(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateVerifyCommandPaths({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdVerifyFailureDirections(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateVerifyFailureDirections({ projectDir, args: args.slice(2) }), raw);
+function cmdVerifyFailureDirections(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateVerifyFailureDirections({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdGapAnalysisPlanPost(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateGapAnalysisPlanPost({ projectDir, args: args.slice(2) }), raw);
+function cmdGapAnalysisPlanPost(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateGapAnalysisPlanPost({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdCheckPredicate(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateCheckPredicate({ projectDir, args: args.slice(2) }), raw);
+function cmdCheckPredicate(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateCheckPredicate({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdApiCoverageVerifyPre(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateApiCoverageVerifyPre({ projectDir, args: args.slice(2) }), raw);
+function cmdApiCoverageVerifyPre(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateApiCoverageVerifyPre({ ctx, args: args.slice(2) }), raw);
 }
 
 /** `GSD_SKIP_SCHEMA_CHECK` is the schema-drift bypass: it arrives as `env`, read here, never by the gate. */
-function cmdSchemaDriftGate(projectDir: string, args: string[], raw: boolean, env: NodeJS.ProcessEnv): void {
-  emitGateResult(evaluateSchemaDriftGate({ projectDir, args: args.slice(2), env }), raw);
+function cmdSchemaDriftGate(ctx: ProjectContext, args: string[], raw: boolean, env: NodeJS.ProcessEnv): void {
+  emitGateResult(evaluateSchemaDriftGate({ ctx, args: args.slice(2), env }), raw);
 }
 
-function cmdCodebaseDriftGate(ctx: ProjectContext | undefined, args: string[], raw: boolean): void {
+function cmdCodebaseDriftGate(ctx: ProjectContext, args: string[], raw: boolean): void {
   emitGateResult(evaluateCodebaseDriftGate({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdContextDriftGate(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateContextDriftGate({ projectDir, args: args.slice(2) }), raw);
+function cmdContextDriftGate(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateContextDriftGate({ ctx, args: args.slice(2) }), raw);
 }
 
-function cmdProhibitionEnforcement(projectDir: string, args: string[], raw: boolean): void {
-  emitGateResult(evaluateProhibitionEnforcementGate({ projectDir, args: args.slice(2) }), raw);
+function cmdProhibitionEnforcement(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateProhibitionEnforcementGate({ ctx, args: args.slice(2) }), raw);
 }
 
 interface RouteCheckCommandOptions {
   args: string[];
-  cwd: string;
   raw: boolean;
   /** The environment the gates' flags are read from; the process environment when absent. */
   env?: NodeJS.ProcessEnv;
-  /**
-   * The resolved ProjectContext (ADR-4908). The gates that run git (`verify-codebase-drift`) take it;
-   * the others still resolve from `cwd`. A gate that needs it and gets none throws a TypeError.
-   */
-  ctx?: ProjectContext;
+  /** The resolved ProjectContext (ADR-4908): every gate takes it. A gate that gets none throws a TypeError. */
+  ctx: ProjectContext;
 }
 
-function routeCheckCommand({ args, cwd, raw, env = process.env, ctx }: RouteCheckCommandOptions): void {
+function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
   // directly runnable as `gsd_run check ui.plan-gate` — the dot is normalized to
@@ -162,56 +158,56 @@ function routeCheckCommand({ args, cwd, raw, env = process.env, ctx }: RouteChec
   const subcommand = typeof rawSubcommand === 'string' ? rawSubcommand.replace(/\./g, '-') : rawSubcommand;
   switch (subcommand) {
     case 'auto-mode':
-      cmdAutoMode(cwd, raw);
+      cmdAutoMode(ctx, raw);
       return;
     case 'decision-coverage-plan':
-      cmdDecisionCoveragePlan(cwd, args, raw);
+      cmdDecisionCoveragePlan(ctx, args, raw);
       return;
     case 'decision-coverage-verify':
-      cmdDecisionCoverageVerify(cwd, args, raw);
+      cmdDecisionCoverageVerify(ctx, args, raw);
       return;
     case 'evaluation-scope':
       // ADR-5057 §4 / #5164: the one resolver for which commits and files a gate or
       // workflow step evaluates (`--phase N`, `--plan P-N` or `--quick ID`).
-      cmdEvaluationScope(cwd, args, raw);
+      cmdEvaluationScope(ctx, args, raw);
       return;
     case 'ui-plan-gate':
-      cmdUiPlanGate(cwd, args, raw);
+      cmdUiPlanGate(ctx, args, raw);
       return;
     case 'gap-analysis-plan-post':
-      cmdGapAnalysisPlanPost(cwd, args, raw);
+      cmdGapAnalysisPlanPost(ctx, args, raw);
       return;
     case 'verify-command-paths':
       // Deterministic filesystem probe for <automated> verify commands (#2401) —
       // never executes anything; see verify-command-grounding.cjs.
-      cmdVerifyCommandPaths(cwd, args, raw);
+      cmdVerifyCommandPaths(ctx, args, raw);
       return;
     case 'verify-failure-directions':
       // Presence probe for a stated <fails_when> per <automated> command
       // (#3172) — never executes anything; see verify-command-grounding.cjs.
-      cmdVerifyFailureDirections(cwd, args, raw);
+      cmdVerifyFailureDirections(ctx, args, raw);
       return;
     case 'api-coverage-verify-pre':
       // ai-integration capability blocking gate at verify:pre (#1562). Dot-to-
       // hyphen normalization means query "api-coverage.verify-pre" routes here.
-      cmdApiCoverageVerifyPre(cwd, args, raw);
+      cmdApiCoverageVerifyPre(ctx, args, raw);
       return;
     case 'tdd-review-checkpoint':
-      cmdTddReviewCheckpoint(cwd, args, raw);
+      cmdTddReviewCheckpoint(ctx, args, raw);
       return;
     case 'tdd-red-evidence':
       // #3770: intentional-RED evidence gate — only a target-test failure may
       // authorize GREEN. Validates the persisted record; never executes anything.
-      cmdTddRedEvidence(cwd, args, raw);
+      cmdTddRedEvidence(ctx, args, raw);
       return;
     case 'ui-safety-gate':
-      cmdUiSafetyGate(cwd, args, raw);
+      cmdUiSafetyGate(ctx, args, raw);
       return;
     case 'verify-schema-drift':
       // The drift capability's gate at execute:wave:post (blocking; src/gate-schema-drift.cts).
       // Dot-to-hyphen normalization means query "verify.schema-drift" routes here.
       // GSD_SKIP_SCHEMA_CHECK=true bypasses the gate: read from `env` here, passed to the gate.
-      cmdSchemaDriftGate(cwd, args, raw, env);
+      cmdSchemaDriftGate(ctx, args, raw, env);
       return;
     case 'verify-codebase-drift':
       // The drift capability's gate at execute:wave:post (non-blocking; src/gate-codebase-drift.cts).
@@ -221,7 +217,7 @@ function routeCheckCommand({ args, cwd, raw, env = process.env, ctx }: RouteChec
     case 'verify-context-drift':
       // The drift capability's gate at plan:pre (non-blocking; src/gate-context-drift.cts).
       // Dot-to-hyphen normalization means query "verify.context-drift" routes here.
-      cmdContextDriftGate(cwd, args, raw);
+      cmdContextDriftGate(ctx, args, raw);
       return;
     case 'predicate':
       // Generic gate-predicate evaluator (#2008). The workflow gate-dispatch calls
@@ -231,7 +227,7 @@ function routeCheckCommand({ args, cwd, raw, env = process.env, ctx }: RouteChec
       // subcommand is flag-driven. `decision-coverage-plan` above now ALSO accepts
       // `--context <path>` (its positionals still work) — both share
       // partitionPredicateArgs, the one flag parser.
-      cmdCheckPredicate(cwd, args, raw);
+      cmdCheckPredicate(ctx, args, raw);
       return;
     case 'prohibition-enforcement':
       // The deterministic test-tier prohibition PRODUCER/gate (#1259, ADR-550 D5d). Locates the
@@ -239,7 +235,7 @@ function routeCheckCommand({ args, cwd, raw, env = process.env, ctx }: RouteChec
       // enforcementEvidence, and emits the dispositionForProhibition verdict
       // (src/gate-prohibition-enforcement.cts). Invocable as
       // `gsd_run check prohibition-enforcement <request.json>`.
-      cmdProhibitionEnforcement(cwd, args, raw);
+      cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:
       error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, evaluation-scope, gap-analysis-plan-post, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
