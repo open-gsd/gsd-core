@@ -2278,7 +2278,6 @@ describe('runner — a lane result reports its review and error file locations (
     assert.equal(r.ok, true);
     assert.equal(r.reviewPath, p.reviewPath);
     assert.equal(r.errPath, p.errPath);
-    assert.ok(r.reviewPath && r.errPath, 'both locations are non-empty strings');
   });
 
   test('a spawn lane that wrote a diagnostic stub still reports where the stub is', async () => {
@@ -2288,6 +2287,18 @@ describe('runner — a lane result reports its review and error file locations (
     assert.equal(r.ok, true);
     assert.equal(r.stubbed, true);
     assert.equal(r.reviewPath, p.reviewPath);
+    assert.equal(r.errPath, p.errPath);
+    assert.ok(p.reviewPath in d.files, 'the reported file exists');
+  });
+
+  test('an antigravity lane that wrote its diagnostic stub still reports where it is', async () => {
+    const p = plan('antigravity');
+    const d = deps({ spawn: () => ({ status: 0, stdout: '', stderr: '' }) });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.stubbed, true);
+    assert.equal(r.reviewPath, p.reviewPath);
+    assert.equal(r.errPath, p.errPath);
     assert.ok(p.reviewPath in d.files, 'the reported file exists');
   });
 
