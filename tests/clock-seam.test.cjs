@@ -855,21 +855,21 @@ describe('withPlanningLock clock seam', () => {
 
   test('fn() return value is propagated when lock is available', () => {
     const clock = makeFakeClock(0);
-    const result = withPlanningLock(tmpDir, () => 'hello from lock', clock);
+    const result = withPlanningLock(stubProjectContext(tmpDir), () => 'hello from lock', clock);
     assert.strictEqual(result, 'hello from lock');
     assert.strictEqual(clock.sleepCalls.length, 0, 'no sleep when lock immediately available');
   });
 
   test('lock file absent after fn() completes', () => {
     const clock = makeFakeClock(0);
-    withPlanningLock(tmpDir, () => {}, clock);
+    withPlanningLock(stubProjectContext(tmpDir), () => {}, clock);
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released after fn()');
   });
 
   test('lock file absent after fn() throws', () => {
     const clock = makeFakeClock(0);
     assert.throws(
-      () => withPlanningLock(tmpDir, () => { throw new Error('fn threw'); }, clock),
+      () => withPlanningLock(stubProjectContext(tmpDir), () => { throw new Error('fn threw'); }, clock),
       /fn threw/
     );
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released even when fn() throws');
@@ -896,7 +896,7 @@ describe('withPlanningLock clock seam', () => {
 
     try {
       assert.throws(
-        () => withPlanningLock(tmpDir, () => 'should-not-run', clock2),
+        () => withPlanningLock(stubProjectContext(tmpDir), () => 'should-not-run', clock2),
         /exceeded.*10000ms budget/,
         'a live holder held past lockTimeout must throw a clear timeout error (not force-steal)'
       );

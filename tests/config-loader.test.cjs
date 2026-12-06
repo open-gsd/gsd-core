@@ -30,6 +30,7 @@ const fc = require('fast-check');
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const { loadConfig, loadConfigResolved, _resetRuntimeWarningCacheForTests, _deepMergeConfig } = configLoader;
 
@@ -1902,9 +1903,9 @@ describe('#4071: global defaults merge per key inside a project', () => {
     const saved = process.env.GSD_HOME;
     process.env.GSD_HOME = home;
     try {
-      assert.equal(readSmartZoneBudget(proj), 77777, 'the project value still wins');
+      assert.equal(readSmartZoneBudget(resolveProjectContext(proj)), 77777, 'the project value still wins');
       writeProject({ model_profile: 'quality' });
-      assert.equal(readSmartZoneBudget(proj), 100000, 'the global file does not supply workflow.smart_zone_tokens');
+      assert.equal(readSmartZoneBudget(resolveProjectContext(proj)), 100000, 'the global file does not supply workflow.smart_zone_tokens');
       const result = runGsdTools(['config-get', 'git.base_branch', '--default', 'none', '--raw'], proj, hermeticEnv());
       assert.equal(result.output.trim(), 'none', 'the git namespace never resolves from the global file');
     } finally {

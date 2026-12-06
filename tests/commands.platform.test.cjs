@@ -61,6 +61,7 @@ const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { runWithTimedOutCommit } = require('./helpers/commit-timeout-probe.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // todo complete — containment boundary (#4327)
@@ -634,7 +635,7 @@ Body of the agent.
       let result;
       try {
         result = captureOutput(() =>
-          cmdEffortSync(tmpDir, false, { dryRun: false, configDir: tmpDir, runtime: 'claude' })
+          cmdEffortSync(resolveProjectContext(tmpDir), false, { dryRun: false, configDir: tmpDir, runtime: 'claude' })
         );
       } finally {
         if (origHome === undefined) {
@@ -669,7 +670,7 @@ Body of the agent.
     function syncCodex(tmpDir, dryRun) {
       const { cmdEffortSync } = require('../gsd-core/bin/lib/commands.cjs');
       return captureOutput(() =>
-        cmdEffortSync(tmpDir, false, { dryRun, configDir: tmpDir, runtime: 'codex' })
+        cmdEffortSync(resolveProjectContext(tmpDir), false, { dryRun, configDir: tmpDir, runtime: 'codex' })
       );
     }
 

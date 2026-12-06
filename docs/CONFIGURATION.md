@@ -703,6 +703,25 @@ The three refusals (an existing hook you did not get from GSD, `core.hooksPath` 
 
 ---
 
+## Autopause Settings (`autopause.*`)
+
+Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader and the capability manifest; the hooks that act on these keys arrive in later changes, so setting them has no effect yet. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `autopause.enabled` | boolean | `false` | Master toggle. Anything other than a JSON boolean is refused and counts as `false`. |
+| `autopause.threshold_used_pct` | number | `75` | Context used, as an integer from 1 to 100, at which a pause is requested. When unset it is 100 minus `hooks.context_critical_threshold` when that is an integer from 0 to 99. |
+| `autopause.request_interval_minutes` | number | `30` | Integer from 1 to 1440: minutes before the same session is asked to pause again. |
+| `autopause.pending_ttl_minutes` | number | `30` | Integer from 1 to 1440: minutes a pending resume record stays claimable. |
+| `autopause.guard_command` | string | `""` | Command that can say "not now" with a non-zero exit. |
+| `autopause.clear_command` | string | `""` | The project's way of typing `/clear` into its own session. GSD ships none. |
+| `autopause.claim_command` | string | `""` | Command run after a handoff is claimed. |
+| `autopause.context_command` | string | `""` | Command whose output (at most 4 KB) is appended to the injected resume context. |
+
+The four `*_command` keys run a shell command on a session event, so they are honored only from `~/.gsd/defaults.json` and from the environment variables `GSD_AUTOPAUSE_GUARD_COMMAND`, `GSD_AUTOPAUSE_CLEAR_COMMAND`, `GSD_AUTOPAUSE_CLAIM_COMMAND` and `GSD_AUTOPAUSE_CONTEXT_COMMAND` (the environment wins). A value in a project's `.planning/config.json` is ignored, so a cloned repository cannot run a command on your session. A command is at most 4096 characters and contains no NUL byte; a blank value means unset.
+
+---
+
 ## Agent Skills Injection
 
 Inject custom skill files into GSD subagent prompts. Skills are read by agents at spawn time, giving them project-specific instructions beyond what CLAUDE.md provides.
