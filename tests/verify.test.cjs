@@ -6572,4 +6572,38 @@ describe('verify-work commit-claim extraction (#6230)', () => {
   test('tab indentation still reads', () => {
     assert.equal(readVerifyWorkClaim('---\nactuals:\n\tcommits: 3\n---\n'), '3');
   });
+
+  test('plan_head shas read at 7 and 40 hex characters and not at 6', () => {
+    const fm = (sha) => `---\nplan_head_before: ${sha}\n---\n`;
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(6))).base, '');
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(7))).base, 'a'.repeat(7));
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(40))).base, 'a'.repeat(40));
+  });
+
+  // The four shipped SUMMARY templates are the shape this check exists to read (#6230):
+  // substitute the placeholder the executor fills and the claim must come back.
+  for (const templateName of ['summary.md', 'summary.compact.md', 'summary-standard.md', 'summary-minimal.md']) {
+    test(`the claim is read from the shipped ${templateName} frontmatter once its placeholder is filled`, () => {
+      const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+      const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', templateName), 'utf-8'));
+      const open = lines.findIndex((l, i) => l === '---' && (i === 0 || lines[i - 1] === '```markdown'));
+      assert.notEqual(open, -1, `${templateName} must carry a SUMMARY frontmatter block`);
+      const close = lines.indexOf('---', open + 1);
+      assert.notEqual(close, -1, `${templateName} frontmatter must close`);
+      const frontmatter = lines.slice(open, close + 1).join('\n').replace('[commits made]', '3');
+      assert.equal(readVerifyWorkClaim(`${frontmatter}\n`), '3');
+    });
+  }
+
+  test('property: no body text after the closing delimiter ever supplies the claim', () => {
+    const fc = require('fast-check');
+    const bodyLine = fc.constantFrom('  commits: 99', 'commits: 98', '\tcommits: 1', '- commits: 7', 'prose', '', '  plan_head_before: ' + 'c'.repeat(40));
+    fc.assert(
+      fc.property(fc.array(bodyLine, { maxLength: 6 }), (body) => {
+        const fields = readVerifyWorkFields(`---\nactuals:\n  tasks: 1\n---\n${body.join('\n')}\n`);
+        return fields.claimed === 'absent' && fields.base === '';
+      }),
+      { numRuns: 12 },
+    );
+  });
 });
