@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, waitFor } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -103,7 +103,7 @@ function world(opts = {}) {
       events.push({ kind: 'tool', args, cwd: dir2 });
       if (args[0] === 'state' && args[1] === 'session-resume') {
         if (opts.resumeStatus) return { status: opts.resumeStatus, stdout: '' };
-        fs.rmSync(path.join(cwd, '.planning', args[args.indexOf('--handoff') + 1]), { force: true });
+        cleanup(path.join(cwd, '.planning', args[args.indexOf('--handoff') + 1]));
         return { status: 0, stdout: JSON.stringify({ recorded: true }) };
       }
       return { status: opts.commitStatus || 0, stdout: JSON.stringify({ committed: true }) };
@@ -239,7 +239,7 @@ describe('the cycle (criterion 4)', () => {
 
   test('markdownMissingFallsBackToJson: with no continue-here file the handoff JSON is injected', () => {
     const w = world();
-    fs.rmSync(planning(w, w.names.md));
+    cleanup(planning(w, w.names.md));
     assert.match(text(w.run()), /execute plan 03/);
   });
 });
@@ -407,7 +407,7 @@ describe('claim (ADR-4962 Decision 3)', () => {
 
   test('slotAbsentReportsNoHandoff: another session consumed it first', () => {
     const w = world();
-    fs.rmSync(planning(w, w.names.json));
+    cleanup(planning(w, w.names.json));
     const body = text(w.run());
     assert.match(body, /no unclaimed handoff/i);
     assert.deepEqual(w.events, []);
@@ -529,7 +529,7 @@ describe('commands (ADR-7025 Decision 4)', () => {
 
   test('commandsNotRunWithoutClaim: no claim, no commands', () => {
     const w = world({ defaults });
-    fs.rmSync(planning(w, w.names.json));
+    cleanup(planning(w, w.names.json));
     w.run();
     assert.equal(w.events.some((e) => e.kind === 'command'), false);
   });
@@ -548,14 +548,14 @@ describe('nothing addressed to this process (listing)', () => {
 
   test('listingExcludesClaimedHandoffs', () => {
     const w = world({ pending: null });
-    fs.rmSync(planning(w, w.names.json));
+    cleanup(planning(w, w.names.json));
     write(planning(w, 'HANDOFF.claimed.beta.s-9.json'), {});
     assert.equal(w.run().output, null);
   });
 
   test('noListingWhenNoHandoffs', () => {
     const w = world({ pending: null });
-    fs.rmSync(planning(w, w.names.json));
+    cleanup(planning(w, w.names.json));
     assert.equal(w.run().output, null);
   });
 
@@ -746,17 +746,14 @@ const e2e = unsupported === null ? {} : { skip: unsupported };
 
 describe('end to end: pause, clear, resume on a scratch git project', e2e, () => {
   /** The detached clear stub appends its line after the pause hook returns; read until it has, in bounded attempts. */
-  function clearedRoles(log, count) {
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
-      if (lines.length >= count) return lines.sort();
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
-    return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).sort() : [];
+  async function clearedRoles(log, count) {
+    const read = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(/\r?\n/).filter(Boolean).sort() : []);
+    await waitFor(() => read().length >= count, { message: `the clear stub logged ${read().length} of ${count} spawns` });
+    return read();
   }
 
   const git = (cwd, ...args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }) });
+    const r = spawnSync('git', args, { cwd, timeout: PROBE_TIMEOUT_MS, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }) });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout;
   };
@@ -806,7 +803,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
   }
 
   /** One role's whole cycle in one host process: the Stop hook with a settled pair, then the SessionStart(clear) hook. */
-  function cycle(cwd, home, role, oldSid, newSid, clearLog) {
+  function cycle(cwd, home, role, oldSid, newSid) {
     const names = shared.handoffPairNames(role);
     write(path.join(cwd, '.planning', 'sessions', `${oldSid}.json`), { session_id: oldSid, role_id: role });
     const env = isolatedEnv({ home, claudeConfigDir: path.join(home, '.claude'), override: { GSD_HOME: home } });
@@ -830,7 +827,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
 
   const planningFile = (cwd, name) => path.join(cwd, '.planning', name);
 
-  test('e2eCycle: pause hook records and spawns once, resume hook claims the slot, runs the real session-resume, commits the removal and writes the record', () => {
+  test('e2eCycle: pause hook records and spawns once, resume hook claims the slot, runs the real session-resume, commits the removal and writes the record', async () => {
     const cwd = project(['alpha']);
     const home = tmp();
     const log = clearStub(home);
@@ -839,7 +836,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
     const [pause, resume] = result.out;
     assert.equal(pause.status, 0, pause.stderr);
     assert.equal(resume.status, 0, resume.stderr);
-    assert.deepEqual(clearedRoles(log, 1), ['alpha'], 'clear_command spawned exactly once');
+    assert.deepEqual(await clearedRoles(log, 1), ['alpha'], 'clear_command spawned exactly once');
     const body = JSON.parse(resume.stdout).hookSpecificOutput.additionalContext;
     assert.match(body, /role alpha: next is plan 03/);
     assert.match(body, /Phase 3 of 5/);
@@ -853,7 +850,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
     assert.equal(fs.existsSync(planningFile(cwd, `autopause/pending.${result.pid}.claimed.json`)), true);
   });
 
-  test('e2eTwoRoles: two roles keep their own pending records, one clear spawn each, and each resumes only its own handoff (ADR-7025 ratification 3)', () => {
+  test('e2eTwoRoles: two roles keep their own pending records, one clear spawn each, and each resumes only its own handoff (ADR-7025 ratification 3)', async () => {
     const cwd = project(['alpha', 'beta']);
     const home = tmp();
     const log = clearStub(home);
@@ -864,7 +861,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
     const betaBody = JSON.parse(beta.out[1].stdout).hookSpecificOutput.additionalContext;
     assert.match(betaBody, /role beta: next is plan 03/);
     assert.doesNotMatch(betaBody, /role alpha:/);
-    assert.deepEqual(clearedRoles(log, 2), ['alpha', 'beta']);
+    assert.deepEqual(await clearedRoles(log, 2), ['alpha', 'beta']);
     assert.notEqual(alpha.pid, beta.pid);
     assert.deepEqual(snapshot(planningFile(cwd, 'autopause')).sort(), [
       `pending.${alpha.pid}.claimed.json`, `pending.${beta.pid}.claimed.json`, `resumed.${alpha.pid}.json`, `resumed.${beta.pid}.json`,

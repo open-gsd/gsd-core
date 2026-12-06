@@ -289,7 +289,8 @@ function resume(ctx) {
 }
 
 function gitState(cwd, rels) {
-  const run = (args) => spawnSync('git', ['-c', 'core.quotepath=off', ...args], {
+  // A hook cannot require the compiled CLI (#3582), so readOnlyGitEnv() is unavailable; GIT_OPTIONAL_LOCKS=0 below is the same block.
+  const run = (args) => spawnSync('git', ['-c', 'core.quotepath=off', ...args], { // allow-index-refresh: GIT_OPTIONAL_LOCKS=0 keeps `status` from taking .git/index.lock
     cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
   });
