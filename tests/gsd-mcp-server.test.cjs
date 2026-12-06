@@ -129,11 +129,13 @@ test('tools/call: explicit subcommand and positional args still reach the CLI (#
 test('tools/call gsd_read_state + gsd_write_state: round-trip through the stateIO seam (point 5)', () => {
   const dir = createTempDir();
   try {
-    const file = path.join(dir, 'STATE.md');
-    const writeRes = handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gsd_write_state', arguments: { path: file, content: '# State\n' } } });
+    // The state tools are confined to <cwd>/.planning/ (#6146): the path lives there.
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    const file = path.join(dir, '.planning', 'STATE.md');
+    const writeRes = handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gsd_write_state', arguments: { path: file, content: '# State\n' } } }, { cwd: dir });
     assert.strictEqual(writeRes.result.isError, undefined, 'write must succeed');
     assert.strictEqual(fs.readFileSync(file, 'utf-8'), '# State\n', 'write went through to fs');
-    const readRes = handleMessage({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'gsd_read_state', arguments: { path: file } } });
+    const readRes = handleMessage({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'gsd_read_state', arguments: { path: file } } }, { cwd: dir });
     assert.strictEqual(readRes.result.content[0].text, '# State\n', 'read returns the written content');
   } finally {
     cleanup(dir);

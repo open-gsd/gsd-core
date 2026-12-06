@@ -13,9 +13,9 @@ const { createStateIO } = require('../gsd-core/bin/lib/state-io.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 test('filesystem stateIO: read/write delegate to fs (today behavior)', () => {
-  const io = createStateIO({ io: 'filesystem' });
-  assert.strictEqual(io.io, 'filesystem');
   const dir = createTempDir();
+  const io = createStateIO({ io: 'filesystem' }, { root: dir });
+  assert.strictEqual(io.io, 'filesystem');
   try {
     const file = path.join(dir, 'STATE.md');
     io.write(file, '# State\n');
