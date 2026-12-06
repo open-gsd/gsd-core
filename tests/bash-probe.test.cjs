@@ -219,11 +219,9 @@ describe('a guarded suite, run for real (fixture under node --test)', () => {
 describe('platformSkip: a host fact no switch changes', () => {
   test('returns the reason and announces it once, without the GSD_REQUIRE_BASH_TOOLS hint', () => {
     const calls = [];
-    const reason = probe.platformSkip(
-      'the fence is POSIX bash, not win32',
-      (...args) => calls.push(args),
-    );
-    assert.strictEqual(reason, 'the fence is POSIX bash, not win32');
-    assert.deepStrictEqual(calls, [['the fence is POSIX bash, not win32', '']]);
+    const why = 'the fence is POSIX bash, not Windows';
+    const reason = probe.platformSkip(why, (...args) => calls.push(args));
+    assert.strictEqual(reason, why);
+    assert.deepStrictEqual(calls, [[why, '']]);
   });
 });
