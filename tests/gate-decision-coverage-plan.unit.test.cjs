@@ -802,6 +802,9 @@ describe('lettered decision citations (#6700)', () => {
 
   test('citesDecisionId: digit continuations never cover a shorter id', () => {
     assert.equal(citesDecisionId('D-080', 'D-08', ['D-08']), false);
+    assert.equal(citesDecisionId('D-08A', 'D-08', ['D-08']), false, 'an uppercase suffix is a different id');
+    assert.equal(citesDecisionId('D-08-x', 'D-08', ['D-08']), true, 'a hyphen tail still cites the bare id');
+    assert.equal(citesDecisionId('D-08_a', 'D-08', ['D-08']), false, 'an underscore tail joins the word');
     assert.equal(citesDecisionId('D-18', 'D-8', ['D-8']), false);
     assert.equal(citesDecisionId('D-8a', 'D-8', ['D-8']), true);
   });
