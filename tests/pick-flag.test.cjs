@@ -521,7 +521,8 @@ describe('--pick prints object-shaped values as compact JSON (#6712)', () => {
       const holdsStructure = (v !== null && typeof v === 'object' && !Array.isArray(v))
         || (Array.isArray(v) && v.some((e) => e !== null && typeof e === 'object'));
       fc.pre(holdsStructure);
-      assert.deepStrictEqual(JSON.parse(formatPickedValue(v)), v);
+      // JSON has no -0: compare against the value's own JSON round trip.
+      assert.deepStrictEqual(JSON.parse(formatPickedValue(v)), JSON.parse(JSON.stringify(v)));
     }));
     fc.assert(fc.property(fc.array(scalar), (arr) => {
       assert.strictEqual(formatPickedValue(arr), arr.map((e) => (e === null ? '' : String(e))).join(','));

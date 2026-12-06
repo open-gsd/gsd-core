@@ -6310,18 +6310,6 @@ function formatKeyForDiagnosticList(key) {
 }
 
 /**
- * Extract a field from an object using dot-notation and bracket syntax.
- * Supports: 'field', 'parent.child', 'arr[-1]', 'arr[0]'
- *
- * Returns a discriminated `{ found, value }` rather than a bare value so a
- * caller can distinguish "the field exists and is null/''/0/false" (an
- * ANSWER, exit 0) from "no such field" (an absence, exit non-zero) — #3365.
- * Reports NOT-FOUND for: a missing key; a dotted path that dies partway; an
- * array index out of range (after negative-index normalization); a bracket
- * applied to a non-array; and any key lookup against a non-object (null, a
- * number, a string, a boolean, or an array root).
- */
-/**
  * #6712: what `--pick` prints for the value it located. A plain object, or an array holding an object
  * or array, prints as compact JSON (what `jq -c` shows) instead of `[object Object]`; every other
  * value, including an array of scalars, keeps the String() coercion the contract has always used.
@@ -6333,6 +6321,18 @@ function formatPickedValue(value) {
   return String(value);
 }
 
+/**
+ * Extract a field from an object using dot-notation and bracket syntax.
+ * Supports: 'field', 'parent.child', 'arr[-1]', 'arr[0]'
+ *
+ * Returns a discriminated `{ found, value }` rather than a bare value so a
+ * caller can distinguish "the field exists and is null/''/0/false" (an
+ * ANSWER, exit 0) from "no such field" (an absence, exit non-zero) — #3365.
+ * Reports NOT-FOUND for: a missing key; a dotted path that dies partway; an
+ * array index out of range (after negative-index normalization); a bracket
+ * applied to a non-array; and any key lookup against a non-object (null, a
+ * number, a string, a boolean, or an array root).
+ */
 function extractField(obj, fieldPath) {
   const parts = fieldPath.split('.');
   let current = obj;
