@@ -131,14 +131,14 @@ describe('code-review workflow: the flag IR capture refuses on a failed parse (#
   const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
   const REAL_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 
-  /** Lines from the capture through the last line before the per-flag extractions. */
+  /** Lines from the stderr temp file through the last line before the per-flag extractions. */
   function captureBlock() {
     const fence = extractBashBlockContaining(
       fs.readFileSync(WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
       'FLAGS_JSON=$(',
     );
     const lines = fence.split('\n');
-    const start = lines.findIndex((l) => l.startsWith('FLAGS_JSON=$('));
+    const start = lines.findIndex((l) => l.startsWith('_gsd_flags_err='));
     const end = lines.findIndex((l) => l.startsWith('FIX_FLAG=$('));
     assert.ok(start !== -1 && end > start, 'the capture block and the first extraction must be found');
     return lines.slice(start, end).join('\n');
