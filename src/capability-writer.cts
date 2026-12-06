@@ -250,7 +250,7 @@ function setCapabilityState(
   // setConfigValues to error() mid-operation leaving a partial write.
   if (pendingGateWrites.length > 0) {
     try {
-      const configJsonPath = planningWorkspaceMod.projectConfigPath(cwd);
+      const configJsonPath = planningWorkspaceMod.projectConfigPath(ctx);
       // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws to the
       // outer catch below ("cannot read the file path — not an error").
       const raw = readConfigFileBounded(configJsonPath);

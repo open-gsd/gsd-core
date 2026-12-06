@@ -1797,6 +1797,7 @@ Print the project context GSD resolved for the current directory: which checkout
 ```bash
 gsd-tools query project-context                       # Full context as JSON
 gsd-tools query project-context --raw                 # Print the worktree top level only
+gsd-tools query project-context --pick gitCommonDir   # Print the common git directory; empty outside git
 gsd-tools query project-context --project-dir <dir>   # Resolve as if started from <dir>
 ```
 

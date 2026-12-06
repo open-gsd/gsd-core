@@ -237,8 +237,8 @@ function buildBeforeProviderRequestHandler({ tier = 'sonnet' } = {}) {
     try {
       const effectiveCwd = (ctx && ctx.cwd) || process.cwd();
       const { loadConfig } = require(path.join(GSD_CORE, 'bin', 'lib', 'config-loader.cjs'));
-      const { contextForRoot } = require(path.join(GSD_CORE, 'bin', 'lib', 'project-context.cjs'));
-      const config = loadConfig(contextForRoot(effectiveCwd));
+      const { resolveProjectContext } = require(path.join(GSD_CORE, 'bin', 'lib', 'project-context.cjs'));
+      const config = loadConfig(resolveProjectContext(effectiveCwd, { explicit: effectiveCwd }));
       const overrides = (config && config.model_profile_overrides) || undefined;
 
       // #2460: FAIL-OPEN when the user has not explicitly configured
@@ -534,6 +534,7 @@ const PI_HOOK_DISPOSITIONS = Object.freeze({
     { claude: 'SubagentStop', status: 'unsupported', reason: 'same metrics source as PostToolUse, and a dispatched role is a separate process with no extensions' },
     { claude: 'Stop', status: 'unsupported', reason: 'same metrics source as PostToolUse' },
   ],
+  'gsd-pause-hook.js': [{ claude: 'Stop', status: 'unsupported', reason: 'rides on the Claude Code Stop event and the statusline bridge file; autopause is a Claude-only capability' }],
   'gsd-config-reload.js': [{ claude: 'FileChanged', status: 'unsupported', reason: 'Pi 1.3.0 has no file-change event for extensions' }],
   'gsd-node-runner.sh': [{ claude: null, status: 'internal', reason: 'portable node resolver for managed Claude hook commands; Pi runs hooks through its own bridge' }],
   'gsd-cursor-post-tool.js': [{ claude: null, status: 'not-applicable', reason: 'Cursor-specific hook' }],

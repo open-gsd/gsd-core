@@ -56,7 +56,7 @@ import runtimeSlash = require('./runtime-slash.cjs');
 import modelResolver = require('./model-resolver.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellProjection = require('./shell-command-projection.cjs');
-import { contextForRoot, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { output } = io;
 const { detectWorkflowBackend, emitWorkflowScript, resolveWaveDispatch } = core;
@@ -219,7 +219,7 @@ function readWorkflowSettingsSources(opts: {
     userDir = path.join(opts.homedir, '.claude');
   }
   // The loader names the layers and their order (#6032); this reads each one and reports its status.
-  const files = new Map(configLoader.claudeSettingsLayers(contextForRoot(opts.cwd), userDir).map((layer) => [layer.scope, layer.file]));
+  const files = new Map(configLoader.claudeSettingsLayers(resolveProjectContext(opts.cwd, { explicit: opts.cwd }), userDir).map((layer) => [layer.scope, layer.file]));
   const sourceFor = (scope: 'projectLocal' | 'project' | 'user'): SettingsSource => {
     const file = files.get(scope);
     return file === undefined ? { scope, status: 'unreadable' } : fileSource(scope, file);

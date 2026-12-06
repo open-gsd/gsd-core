@@ -636,7 +636,7 @@ function resolvePhaseContext(
       let escapes = false;
       try {
         const { planningRoot } = ctx;
-        const realPhases = fs.realpathSync.native(path.join(planningDir(cwd), 'phases'));
+        const realPhases = fs.realpathSync.native(path.join(planningDir(ctx), 'phases'));
         const realDir = fs.realpathSync.native(resolvedDir);
         escapes = !isContainedIn(realPhases, planningRoot) || path.dirname(realDir) !== realPhases;
       } catch { escapes = true; }
