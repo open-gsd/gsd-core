@@ -50,6 +50,7 @@ const { normalizePhaseName } = require('../gsd-core/bin/lib/phase-id.cjs');
 // tests/agent-install-check.test.cjs's own EXPECTED_AGENTS/createCompleteAgents
 // (design doc's "subject-surface gap" §, reused per its provenance rule).
 const { MODEL_PROFILES } = require('../gsd-core/bin/lib/model-profiles.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const EXPECTED_AGENTS = Object.keys(MODEL_PROFILES);
 
 // ─── Fixture helpers (mirrors tests/completion-ratio-scope-withholding.test.cjs) ─
@@ -176,7 +177,7 @@ describe('happy path', () => {
     t.after(() => cleanup(cwd));
     buildHealthyTwoPhaseFixture(cwd);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
 
     assert.strictEqual(snap.milestone.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.phaseDirs.scope, SCOPE.COMPLETE);
@@ -198,7 +199,7 @@ describe('happy path', () => {
     writeRoadmap(cwd, ['## v1.0 Current 🚧', ''].join('\n'));
     fs.mkdirSync(path.join(planningDirOf(cwd), 'phases'), { recursive: true });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.phaseDirs, { value: [], scope: SCOPE.COMPLETE });
     assert.deepStrictEqual(snap.phases, { value: [], scope: SCOPE.COMPLETE });
   });
@@ -210,7 +211,7 @@ describe('happy path', () => {
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 1: Foo'].join('\n'));
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.phaseDirs.value.length, 1);
     assert.strictEqual(snap.phases.value.length, 1);
     assert.strictEqual(snap.phases.value[0].dir, '01-foo');
@@ -232,7 +233,7 @@ describe('happy path', () => {
     writeFile(cwd, '.planning/phases/03-baz/03-01-SUMMARY.md', '# Summary\n');
     writeFile(cwd, '.planning/phases/03-baz/03-VERIFICATION.md', '---\nstatus: gaps_found\n---\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.phases.value.length, 3);
     const foo = snap.phases.value.find((p) => p.dir === '01-foo');
     const bar = snap.phases.value.find((p) => p.dir === '02-bar');
@@ -251,7 +252,7 @@ describe('happy path', () => {
     writeState(cwd, { milestone: 'v1.0' });
     appendToState(cwd, ['', '## Current Position', '', 'Phase: 3 of 8 (User Auth)', ''].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.currentPhaseLabel, { value: '3 of 8 (User Auth)', scope: SCOPE.COMPLETE });
   });
 });
@@ -268,7 +269,7 @@ describe('negative space', () => {
     writeFile(cwd, '.planning/phases/01-foo/01-01-PLAN.md', '# Plan\n');
     writeFile(cwd, '.planning/phases/02-bar/02-01-PLAN.md', '# Plan\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.notStrictEqual(snap.milestone.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.milestone.value, null);
     assert.ok(Array.isArray(snap.phaseDirs.value), 'phase enumeration must not throw');
@@ -281,7 +282,7 @@ describe('negative space', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     // No STATE.md at all.
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.currentPhaseLabel, { value: null, scope: SCOPE.UNREADABLE });
     assert.strictEqual(emitted, 0, 'a project that never ran state.init is not corruption');
   });
@@ -292,7 +293,7 @@ describe('negative space', () => {
     writeState(cwd, { milestone: 'v1.0' });
     appendToState(cwd, ['', '## Notes', '', 'Phase: 3 of 8 (User Auth)', ''].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.currentPhaseLabel.scope, SCOPE.TRUNCATED);
     assert.strictEqual(snap.currentPhaseLabel.value, '3 of 8 (User Auth)');
   });
@@ -309,7 +310,7 @@ describe('negative space', () => {
     writeFile(cwd, '.planning/phases/01-foo/01-01-PLAN.md', '# Plan\n');
     writeFile(cwd, '.planning/phases/02-bar/02-01-PLAN.md', '# Plan\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.phaseDirs.scope, SCOPE.TRUNCATED);
     assert.deepStrictEqual(snap.phaseDirs.value.slice().sort(), ['01-foo', '02-bar']);
   });
@@ -329,7 +330,7 @@ describe('negative space', () => {
     fs.mkdirSync(barDir, { recursive: true });
     injectPhaseDirFault(t, barDir);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const foo = snap.phases.value.find((p) => p.dir === '01-foo');
     const bar = snap.phases.value.find((p) => p.dir === '02-bar');
 
@@ -354,7 +355,7 @@ describe('hostile input', () => {
     writeState(cwd, { milestone: 'v1.0' });
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'ROADMAP.md'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.milestone.scope, SCOPE.UNREADABLE);
   });
 
@@ -369,7 +370,7 @@ describe('hostile input', () => {
     // own (unaffected) readdirSync(phaseDir) call on the same phase.
     makeDirUnreadableAsFile(path.join(planningDirOf(cwd), 'phases', '01-foo', 'plans'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const phase = snap.phases.value.find((p) => p.dir === '01-foo');
     assert.ok(phase, 'expected phase 01-foo in the snapshot');
     assert.strictEqual(phase.complete, true, 'isPhaseComplete alone still reads COMPLETE');
@@ -385,7 +386,7 @@ describe('hostile input', () => {
     fs.mkdirSync(phaseDir, { recursive: true });
     injectPhaseDirFault(t, phaseDir);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const phase = snap.phases.value.find((p) => p.dir === '01-foo');
     assert.ok(phase, 'the phase must still be enumerated — listMilestonePhaseDirs reads the phases/ dir, not this one');
     assert.strictEqual(phase.scope, SCOPE.UNREADABLE, 'worst of two independently-UNREADABLE owner calls');
@@ -396,7 +397,7 @@ describe('hostile input', () => {
     t.after(() => cleanup(cwd));
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'STATE.md'));
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.currentPhaseLabel, { value: null, scope: SCOPE.UNREADABLE });
     assert.strictEqual(emitted, 1);
   });
@@ -416,7 +417,7 @@ describe('hostile input', () => {
       ['---', 'gsd_state_version: 1', 'Phase: 3 of 8 (User Auth)', ''].join('\n'),
     );
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.strictEqual(emitted, 1, 'exactly one diagnostic reaches the operator, from extractFrontmatter itself');
     assert.strictEqual(snap.currentPhaseLabel.value, '3 of 8 (User Auth)');
   });
@@ -436,7 +437,7 @@ describe('independence', () => {
     makeCompletePhaseDir(cwd, '.planning/phases/02-bar');
     makeDirUnreadableAsFile(path.join(planningDirOf(cwd), 'phases', '02-bar', 'plans'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const foo = snap.phases.value.find((p) => p.dir === '01-foo');
     const bar = snap.phases.value.find((p) => p.dir === '02-bar');
     assert.strictEqual(foo.scope, SCOPE.COMPLETE);
@@ -455,7 +456,7 @@ describe('independence', () => {
     ].join('\n'));
     makeCompletePhaseDir(cwd, '.planning/phases/01-foo');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.phaseDirs.scope, SCOPE.TRUNCATED);
     const foo = snap.phases.value.find((p) => p.dir === '01-foo');
     assert.strictEqual(foo.scope, SCOPE.COMPLETE, 'the individual phase read cleanly');
@@ -467,8 +468,8 @@ describe('independence', () => {
     t.after(() => cleanup(cwd));
     buildHealthyTwoPhaseFixture(cwd);
 
-    const first = buildPlanningSnapshot(cwd);
-    const second = buildPlanningSnapshot(cwd);
+    const first = buildPlanningSnapshot(resolveProjectContext(cwd));
+    const second = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(first, second, 'buildPlanningSnapshot must be pure w.r.t. disk state — no hidden mutation/caching');
   });
 });
@@ -585,7 +586,7 @@ describe('config field (Phase 11, #3309, matrix rows 1-3)', () => {
     t.after(() => cleanup(cwd));
     writeConfig(cwd, { model_profile: 'balanced' });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.config, { value: { model_profile: 'balanced' }, scope: SCOPE.COMPLETE, exists: true });
   });
 
@@ -595,7 +596,7 @@ describe('config field (Phase 11, #3309, matrix rows 1-3)', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     // No config.json written at all.
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.config, { value: null, scope: SCOPE.UNREADABLE, exists: false });
     assert.strictEqual(emitted, 0, 'absence is not corruption — no diagnostic');
   });
@@ -608,7 +609,7 @@ describe('config field (Phase 11, #3309, matrix rows 1-3)', () => {
     let snap;
     let emitted;
     assert.doesNotThrow(() => {
-      [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+      [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     });
     assert.deepStrictEqual(snap.config, { value: null, scope: SCOPE.UNREADABLE, exists: true });
     assert.strictEqual(emitted, 1, 'present-but-unparseable config.json is corruption — exactly one CONFIG_UNREADABLE diagnostic');
@@ -623,7 +624,7 @@ describe('agentInstall field (Phase 11, #3309, matrix rows 4-5)', () => {
     createCompleteAgentsDir(agentsDir);
     withAgentsDirOverride(t, agentsDir);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.agentInstall.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.agentInstall.value.agents_installed, true);
     assert.deepStrictEqual(snap.agentInstall.value.missing_agents, []);
@@ -637,7 +638,7 @@ describe('agentInstall field (Phase 11, #3309, matrix rows 4-5)', () => {
     withAgentsDirOverride(t, agentsDir);
     // agentsDir deliberately never created.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.agentInstall.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.agentInstall.value.agents_installed, false);
     assert.deepStrictEqual(snap.agentInstall.value.missing_agents.slice().sort(), EXPECTED_AGENTS.slice().sort());
@@ -651,7 +652,7 @@ describe('worktreeHealth field (Phase 11, #3309, matrix rows 6-7)', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     mockGitWorktreeListOk(t, 'worktree /repo\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/main\n\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.worktreeHealth.scope, SCOPE.COMPLETE);
     assert.ok(Array.isArray(snap.worktreeHealth.value));
   });
@@ -662,7 +663,7 @@ describe('worktreeHealth field (Phase 11, #3309, matrix rows 6-7)', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     mockGitWorktreeListTimeout(t);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.notStrictEqual(snap.worktreeHealth.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.worktreeHealth.scope, SCOPE.UNREADABLE);
     assert.deepStrictEqual(snap.worktreeHealth.value, []);
@@ -675,7 +676,7 @@ describe('Phase-10 fields unchanged by the Phase-11 extension (matrix row 8)', (
     t.after(() => cleanup(cwd));
     buildHealthyTwoPhaseFixture(cwd);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
 
     assert.strictEqual(snap.milestone.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.phaseDirs.scope, SCOPE.COMPLETE);
@@ -740,7 +741,7 @@ describe('projectSections field (Phase 11, #3309)', () => {
       '### Not a top-level heading',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.projectSections, {
       value: ['What This Is', 'Custom Section'],
       scope: SCOPE.COMPLETE,
@@ -753,7 +754,7 @@ describe('projectSections field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.projectSections, { value: null, scope: SCOPE.UNREADABLE, exists: false });
     assert.strictEqual(emitted, 0);
   });
@@ -763,7 +764,7 @@ describe('projectSections field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'PROJECT.md'));
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.projectSections, { value: null, scope: SCOPE.UNREADABLE, exists: true });
     assert.strictEqual(emitted, 1, 'present-but-unreadable PROJECT.md is corruption — exactly one PROJECT_UNREADABLE diagnostic');
   });
@@ -789,7 +790,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '- [Phase 5]: revisit after Phase 2 wraps',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: ['5', '2'], scope: SCOPE.COMPLETE });
   });
 
@@ -798,7 +799,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.UNREADABLE });
     assert.strictEqual(emitted, 0);
   });
@@ -808,7 +809,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'STATE.md'));
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.UNREADABLE });
     assert.deepStrictEqual(snap.currentPhaseLabel, { value: null, scope: SCOPE.UNREADABLE });
     assert.strictEqual(emitted, 1, 'the shared STATE.md read must not double-emit across fields');
@@ -841,7 +842,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -857,7 +858,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -873,7 +874,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -891,7 +892,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -907,7 +908,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -923,7 +924,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -943,7 +944,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: ['5'], scope: SCOPE.COMPLETE });
   });
 
@@ -961,7 +962,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: ['5', '5', '5'], scope: SCOPE.COMPLETE });
   });
 
@@ -979,7 +980,7 @@ describe('statePhaseTokens field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: [], scope: SCOPE.COMPLETE });
   });
 });
@@ -1009,7 +1010,7 @@ describe('workstream field (#4257)', () => {
     writeState(cwd, { milestone: 'v1.0' });
     withWorkstreamEnv(t, null);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.workstream, null);
   });
 
@@ -1028,7 +1029,7 @@ describe('workstream field (#4257)', () => {
     ].join('\n'));
     withWorkstreamEnv(t, 'alpha');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.workstream, 'alpha');
   });
 
@@ -1051,7 +1052,7 @@ describe('workstream field (#4257)', () => {
     ].join('\n'));
     withWorkstreamEnv(t, 'alpha');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.statePhaseTokens, { value: ['5'], scope: SCOPE.COMPLETE });
     assert.strictEqual(snap.workstream, 'alpha');
   });
@@ -1071,7 +1072,7 @@ describe('stateStatus field (Phase 11, #3309)', () => {
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.stateStatus, { value: 'In progress', scope: SCOPE.COMPLETE });
   });
 
@@ -1080,7 +1081,7 @@ describe('stateStatus field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     writeState(cwd, { status: 'planning' });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.stateStatus.value, 'planning');
     assert.strictEqual(snap.stateStatus.scope, SCOPE.TRUNCATED);
   });
@@ -1090,7 +1091,7 @@ describe('stateStatus field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(cwd));
+    const [snap, emitted] = emissionsDuring(() => buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepStrictEqual(snap.stateStatus, { value: null, scope: SCOPE.UNREADABLE });
     assert.strictEqual(emitted, 0);
   });
@@ -1135,7 +1136,7 @@ describe('stateLineCount field (#5830)', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     fs.writeFileSync(path.join(planningDirOf(cwd), 'STATE.md'), '');
 
-    assert.deepStrictEqual(buildPlanningSnapshot(cwd).stateLineCount, { value: 0, scope: SCOPE.COMPLETE });
+    assert.deepStrictEqual(buildPlanningSnapshot(resolveProjectContext(cwd)).stateLineCount, { value: 0, scope: SCOPE.COMPLETE });
   });
 
   test('boundary: a STATE.md without a final line terminator counts its last line', (t) => {
@@ -1144,7 +1145,7 @@ describe('stateLineCount field (#5830)', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     fs.writeFileSync(path.join(planningDirOf(cwd), 'STATE.md'), '# Project State\n\nPhase: 1 of 2');
 
-    assert.deepStrictEqual(buildPlanningSnapshot(cwd).stateLineCount, { value: 3, scope: SCOPE.COMPLETE });
+    assert.deepStrictEqual(buildPlanningSnapshot(resolveProjectContext(cwd)).stateLineCount, { value: 3, scope: SCOPE.COMPLETE });
   });
 
   test('unreadable: STATE.md as a directory yields a non-answer', (t) => {
@@ -1152,7 +1153,7 @@ describe('stateLineCount field (#5830)', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(path.join(planningDirOf(cwd), 'STATE.md'), { recursive: true });
 
-    assert.deepStrictEqual(buildPlanningSnapshot(cwd).stateLineCount, { value: null, scope: SCOPE.UNREADABLE });
+    assert.deepStrictEqual(buildPlanningSnapshot(resolveProjectContext(cwd)).stateLineCount, { value: null, scope: SCOPE.UNREADABLE });
   });
 });
 
@@ -1162,7 +1163,7 @@ describe('roadmapDeclaredPhases field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 1: Foo', '', '### Phase 2: Bar'].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.roadmapDeclaredPhases, {
       value: [
         { phaseId: '1', milestone: 'v1.0' },
@@ -1177,7 +1178,7 @@ describe('roadmapDeclaredPhases field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['### Phase 9: Prelude', '', '## v1.0 Current 🚧', '', '### Phase 1: Foo'].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const prelude = snap.roadmapDeclaredPhases.value.find((p) => p.phaseId === '9');
     const foo = snap.roadmapDeclaredPhases.value.find((p) => p.phaseId === '1');
     assert.deepStrictEqual(prelude, { phaseId: '9', milestone: null });
@@ -1189,7 +1190,7 @@ describe('roadmapDeclaredPhases field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.roadmapDeclaredPhases, { value: [], scope: SCOPE.UNREADABLE });
   });
 
@@ -1199,7 +1200,7 @@ describe('roadmapDeclaredPhases field (Phase 11, #3309)', () => {
     writeState(cwd, { milestone: 'v1.0' });
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'ROADMAP.md'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.roadmapDeclaredPhases, { value: [], scope: SCOPE.UNREADABLE });
   });
 });
@@ -1222,7 +1223,7 @@ describe('currentMilestoneRoadmapPhaseIds field (#5007 Phase 6 migration audit)'
     writeState(cwd, { milestone: 'v1.0' });
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 1: Foo', '', '### Phase 2: Bar'].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.currentMilestoneRoadmapPhaseIds, { value: ['1', '2'], scope: SCOPE.COMPLETE });
   });
 
@@ -1243,7 +1244,7 @@ describe('currentMilestoneRoadmapPhaseIds field (#5007 Phase 6 migration audit)'
       '',
     ].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.currentMilestoneRoadmapPhaseIds, { value: ['3', '4'], scope: SCOPE.COMPLETE });
   });
 
@@ -1252,7 +1253,7 @@ describe('currentMilestoneRoadmapPhaseIds field (#5007 Phase 6 migration audit)'
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.currentMilestoneRoadmapPhaseIds, { value: [], scope: SCOPE.UNREADABLE });
   });
 });
@@ -1263,7 +1264,7 @@ describe('roadmapPhaseCheckboxes field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## Progress', '', '- [x] Phase 1: Foo', '- [ ] Phase 2: Bar'].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.roadmapPhaseCheckboxes, { value: { '1': true, '2': false }, scope: SCOPE.COMPLETE });
   });
 
@@ -1272,7 +1273,7 @@ describe('roadmapPhaseCheckboxes field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 1: Foo'].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.roadmapPhaseCheckboxes, { value: {}, scope: SCOPE.COMPLETE });
   });
 
@@ -1281,7 +1282,7 @@ describe('roadmapPhaseCheckboxes field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     makeFileUnreadableAsDir(path.join(planningDirOf(cwd), 'ROADMAP.md'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.roadmapPhaseCheckboxes, { value: {}, scope: SCOPE.UNREADABLE });
   });
 });
@@ -1295,7 +1296,7 @@ describe('researchValidationStatus field (Phase 11, #3309)', () => {
     writeFile(cwd, '.planning/phases/01-foo/01-RESEARCH.md', '# Research\n\n## Validation Architecture\n\ntext\n');
     writeFile(cwd, '.planning/phases/01-foo/01-VALIDATION.md', '# Validation\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.researchValidationStatus.value.find((r) => r.dir === '01-foo');
     assert.deepStrictEqual(entry, { dir: '01-foo', hasValidationArchitecture: true, hasValidationMd: true });
     assert.strictEqual(snap.researchValidationStatus.scope, SCOPE.COMPLETE);
@@ -1308,7 +1309,7 @@ describe('researchValidationStatus field (Phase 11, #3309)', () => {
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 1: Foo'].join('\n'));
     writeFile(cwd, '.planning/phases/01-foo/01-RESEARCH.md', '# Research\n\nno special section\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.researchValidationStatus.value.find((r) => r.dir === '01-foo');
     assert.deepStrictEqual(entry, { dir: '01-foo', hasValidationArchitecture: false, hasValidationMd: false });
   });
@@ -1325,7 +1326,7 @@ describe('researchValidationStatus field (Phase 11, #3309)', () => {
     writeFile(cwd, '.planning/phases/02-bar/01-RESEARCH.md', '# Research\n\n## Validation Architecture\n\ntext\n');
     writeFile(cwd, '.planning/phases/02-bar/01-VALIDATION.md', '# Validation\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.researchValidationStatus.value.find((r) => r.dir === '02-bar');
     assert.deepStrictEqual(entry, { dir: '02-bar', hasValidationArchitecture: false, hasValidationMd: false },
       'phase 2 must not report validation status from a file that belongs to phase 1');
@@ -1340,7 +1341,7 @@ describe('researchValidationStatus field (Phase 11, #3309)', () => {
     fs.mkdirSync(phaseDir, { recursive: true });
     injectPhaseDirFault(t, phaseDir);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.researchValidationStatus.value.find((r) => r.dir === '01-foo');
     assert.deepStrictEqual(entry, { dir: '01-foo', hasValidationArchitecture: false, hasValidationMd: false });
   });
@@ -1353,7 +1354,7 @@ describe('milestoneArchiveStatus field (Phase 11, #3309)', () => {
     writeMilestoneArchiveRoadmap(cwd, 'v1.0', '# v1.0 archive\n');
     writeMilestonesRegistry(cwd, '## v1.0\n\nShipped.\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.milestoneArchiveStatus, {
       value: { archivedVersions: ['v1.0'], documentedVersions: ['v1.0'] },
       scope: SCOPE.COMPLETE,
@@ -1365,7 +1366,7 @@ describe('milestoneArchiveStatus field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.milestoneArchiveStatus, {
       value: { archivedVersions: [], documentedVersions: [] },
       scope: SCOPE.COMPLETE,
@@ -1378,7 +1379,7 @@ describe('milestoneArchiveStatus field (Phase 11, #3309)', () => {
     writeMilestoneArchiveRoadmap(cwd, 'v1.0', '# v1.0 archive\n');
     // No MILESTONES.md at all.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.milestoneArchiveStatus.value.archivedVersions, ['v1.0']);
     assert.deepStrictEqual(snap.milestoneArchiveStatus.value.documentedVersions, []);
   });
@@ -1390,7 +1391,7 @@ describe('milestoneArchiveStatus field (Phase 11, #3309)', () => {
     // fs.existsSync is true but readdirSync throws ENOTDIR.
     makeDirUnreadableAsFile(path.join(planningDirOf(cwd), 'milestones'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.milestoneArchiveStatus.scope, SCOPE.UNREADABLE);
   });
 });
@@ -1404,7 +1405,7 @@ describe('planningRootFiles field (Phase 11, #3309)', () => {
     writeFile(cwd, '.planning/NOTES.md', 'stray file\n');
     fs.mkdirSync(path.join(planningDirOf(cwd), 'phases'), { recursive: true }); // a directory — must be excluded
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningRootFiles.value.slice().sort(), ['NOTES.md', 'ROADMAP.md', 'STATE.md']);
     assert.strictEqual(snap.planningRootFiles.scope, SCOPE.COMPLETE);
   });
@@ -1414,7 +1415,7 @@ describe('planningRootFiles field (Phase 11, #3309)', () => {
     t.after(() => cleanup(cwd));
     // .planning/ deliberately never created.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningRootFiles, { value: [], scope: SCOPE.UNREADABLE });
   });
 
@@ -1424,7 +1425,7 @@ describe('planningRootFiles field (Phase 11, #3309)', () => {
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
     injectPhaseDirFault(t, planningDirOf(cwd));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningRootFiles, { value: [], scope: SCOPE.UNREADABLE });
   });
 });
@@ -1442,7 +1443,7 @@ describe('allPhaseDirNames field (Phase 11, #3309 — health-diagnostic-rules/ro
     fs.mkdirSync(path.join(planningDirOf(cwd), 'phases', '01-foo'), { recursive: true });
     fs.mkdirSync(path.join(planningDirOf(cwd), 'phases', '04-extra'), { recursive: true }); // undeclared
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.allPhaseDirNames.value.slice().sort(), ['01-foo', '04-extra']);
     assert.strictEqual(snap.allPhaseDirNames.scope, SCOPE.COMPLETE);
     // Sanity: `phaseDirs` (windowed) must NOT include the undeclared dir —
@@ -1455,7 +1456,7 @@ describe('allPhaseDirNames field (Phase 11, #3309 — health-diagnostic-rules/ro
     t.after(() => cleanup(cwd));
     writeRoadmap(cwd, ['## v1.0 Current 🚧', ''].join('\n'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.allPhaseDirNames, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -1466,7 +1467,7 @@ describe('allPhaseDirNames field (Phase 11, #3309 — health-diagnostic-rules/ro
     fs.mkdirSync(phasesDir, { recursive: true });
     injectPhaseDirFault(t, phasesDir);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.allPhaseDirNames, { value: [], scope: SCOPE.UNREADABLE });
   });
 
@@ -1490,7 +1491,7 @@ describe('allPhaseDirNames field (Phase 11, #3309 — health-diagnostic-rules/ro
       fs.mkdirSync(path.join(planningDirOf(cwd), 'phases', name), { recursive: true });
     }
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     // Hardcoded literal — plain JS default Array.prototype.sort() (UTF-16
     // code-unit order, a language guarantee) applied to the fixture list by
     // hand, not by calling into the code under test.
@@ -1529,7 +1530,7 @@ describe('perPhasePlanNumbering field (Phase 12, #3310, matrix rows 1-2)', () =>
     writePlan(cwd, '.planning/phases/01-foo', '01-02-PLAN.md');
     writePlan(cwd, '.planning/phases/01-foo', '01-03-PLAN.md');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.perPhasePlanNumbering.value.find((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entry, { phaseDir: '01-foo', planNums: [1, 2, 3] });
     assert.strictEqual(snap.perPhasePlanNumbering.scope, SCOPE.COMPLETE);
@@ -1541,7 +1542,7 @@ describe('perPhasePlanNumbering field (Phase 12, #3310, matrix rows 1-2)', () =>
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
     writePlan(cwd, '.planning/phases/01-foo', '01-03-PLAN.md');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.perPhasePlanNumbering.value.find((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entry, { phaseDir: '01-foo', planNums: [1, 3] });
   });
@@ -1551,7 +1552,7 @@ describe('perPhasePlanNumbering field (Phase 12, #3310, matrix rows 1-2)', () =>
     t.after(() => cleanup(cwd));
     fs.mkdirSync(path.join(planningDirOf(cwd), 'phases'), { recursive: true });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.perPhasePlanNumbering, { value: [], scope: SCOPE.COMPLETE });
   });
 
@@ -1560,7 +1561,7 @@ describe('perPhasePlanNumbering field (Phase 12, #3310, matrix rows 1-2)', () =>
     t.after(() => cleanup(cwd));
     fs.mkdirSync(path.join(planningDirOf(cwd), 'phases', '01-foo'), { recursive: true });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entry = snap.perPhasePlanNumbering.value.find((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entry, { phaseDir: '01-foo', planNums: [] });
   });
@@ -1573,7 +1574,7 @@ describe('perPhaseOrphanSummaries field (Phase 12, #3310, matrix rows 3-5)', () 
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(
       snap.perPhaseOrphanSummaries.value.filter((e) => e.phaseDir === '01-foo'),
       [],
@@ -1585,7 +1586,7 @@ describe('perPhaseOrphanSummaries field (Phase 12, #3310, matrix rows 3-5)', () 
     t.after(() => cleanup(cwd));
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entries = snap.perPhaseOrphanSummaries.value.filter((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entries, [{ phaseDir: '01-foo', orphanSummary: '01-01-SUMMARY.md' }]);
   });
@@ -1596,7 +1597,7 @@ describe('perPhaseOrphanSummaries field (Phase 12, #3310, matrix rows 3-5)', () 
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['status: superseded']);
     writeFile(cwd, '.planning/phases/01-foo/01-01-SUMMARY.md', '# Summary\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entries = snap.perPhaseOrphanSummaries.value.filter((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entries, [{ phaseDir: '01-foo', orphanSummary: '01-01-SUMMARY.md' }]);
   });
@@ -1608,7 +1609,7 @@ describe('perPhaseWaveMissingPlans field (Phase 12, #3310, matrix rows 6-7)', ()
     t.after(() => cleanup(cwd));
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['wave: 1']);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(
       snap.perPhaseWaveMissingPlans.value.filter((e) => e.phaseDir === '01-foo'),
       [],
@@ -1620,7 +1621,7 @@ describe('perPhaseWaveMissingPlans field (Phase 12, #3310, matrix rows 6-7)', ()
     t.after(() => cleanup(cwd));
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entries = snap.perPhaseWaveMissingPlans.value.filter((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entries, [{ phaseDir: '01-foo', plan: '01-01-PLAN.md' }]);
   });
@@ -1631,7 +1632,7 @@ describe('perPhaseWaveMissingPlans field (Phase 12, #3310, matrix rows 6-7)', ()
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md');
     writePlan(cwd, '.planning/phases/01-foo', '01-02-PLAN.md');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entries = snap.perPhaseWaveMissingPlans.value.filter((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(
       entries.map((e) => e.plan).sort(),
@@ -1645,7 +1646,7 @@ describe('perPhaseWaveMissingPlans field (Phase 12, #3310, matrix rows 6-7)', ()
     writePlan(cwd, '.planning/phases/01-foo', '01-01-PLAN.md', ['wave: 1']);
     writePlan(cwd, '.planning/phases/01-foo', '01-02-PLAN.md', ['wave: 2']);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     const entries = snap.perPhaseWaveMissingPlans.value.filter((e) => e.phaseDir === '01-foo');
     assert.deepStrictEqual(entries, []);
   });
@@ -1657,7 +1658,7 @@ describe('Phase-10/11 fields unchanged by the Phase-12 extension (matrix row 8)'
     t.after(() => cleanup(cwd));
     buildHealthyTwoPhaseFixture(cwd);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
 
     assert.strictEqual(snap.milestone.scope, SCOPE.COMPLETE);
     assert.strictEqual(snap.phases.value.length, 2);
@@ -1778,7 +1779,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     writeGitignore(cwd, '.planning/\n');
     commitAll(cwd, 'add gitignore');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked, {
       value: { tracked: true, ignored: true },
       scope: SCOPE.COMPLETE,
@@ -1795,7 +1796,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(cwd, '.planning', 'PROJECT.md'), '# Project\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked, {
       value: { tracked: false, ignored: true },
       scope: SCOPE.COMPLETE,
@@ -1808,7 +1809,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     t.after(() => cleanup(cwd));
     // No .gitignore at all — the default state of essentially every project.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked, {
       value: { tracked: true, ignored: false },
       scope: SCOPE.COMPLETE,
@@ -1825,7 +1826,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     fs.writeFileSync(path.join(cwd, '.planning', 'PROJECT.md'), '# Project\n');
     // Deliberately never `git add`.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked, {
       value: { tracked: false, ignored: false },
       scope: SCOPE.COMPLETE,
@@ -1840,7 +1841,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     fs.writeFileSync(path.join(cwd, '.planning', 'PROJECT.md'), '# Project\n');
     // No `git init` at all.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.planningTracked.scope, SCOPE.UNREADABLE);
     assert.strictEqual(snap.planningTracked.reason, 'not_a_git_repo');
   });
@@ -1852,7 +1853,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
 
     let snap;
     assert.doesNotThrow(() => {
-      snap = buildPlanningSnapshot(cwd);
+      snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     });
     assert.strictEqual(snap.planningTracked.scope, SCOPE.UNREADABLE);
     assert.strictEqual(snap.planningTracked.reason, 'git_timed_out');
@@ -1865,7 +1866,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
 
     let snap;
     assert.doesNotThrow(() => {
-      snap = buildPlanningSnapshot(cwd);
+      snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     });
     assert.strictEqual(snap.planningTracked.scope, SCOPE.UNREADABLE);
     assert.strictEqual(snap.planningTracked.reason, 'git_list_failed');
@@ -1878,7 +1879,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     gitOrThrow(['commit', '--allow-empty', '-m', 'initial'], { cwd });
     // .planning/ never created at all.
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked, {
       value: { tracked: false, ignored: false },
       scope: SCOPE.COMPLETE,
@@ -1893,7 +1894,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     writeGitignore(cwd, '.planning/\n');
     commitAll(cwd, 'add gitignore');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.planningTracked.value.tracked, true);
     assert.strictEqual(snap.planningTracked.value.ignored, true);
   });
@@ -1908,7 +1909,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     // directory teardown, so the Windows-EBUSY-retry rmSync rule does not apply.)
     fs.unlinkSync(path.join(cwd, '.planning', 'PROJECT.md'));
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked.value, { tracked: true, ignored: true });
   });
 
@@ -1918,7 +1919,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     // Local-only, never committed — check-ignore honors it all the same.
     fs.appendFileSync(path.join(cwd, '.git', 'info', 'exclude'), '.planning/\n');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked.value, { tracked: true, ignored: true });
   });
 
@@ -1928,7 +1929,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     writeGitignore(cwd, '.planning/cache/\n');
     commitAll(cwd, 'add sub-path gitignore');
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked.value, { tracked: true, ignored: false });
   });
 
@@ -1957,7 +1958,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
       else process.env['LC_ALL'] = savedLcAll;
     });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.planningTracked.scope, SCOPE.UNREADABLE);
     assert.strictEqual(snap.planningTracked.reason, 'not_a_git_repo');
     // NOTE: this machine's `git` (Apple Git 2.50.1) ships no German NLS
@@ -1975,7 +1976,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     t.after(() => cleanup(cwd));
     mockGitSpawnNotARepoNoStderr(t);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     // Both `ls-files` and the structural `rev-parse` probe fail here with
     // EMPTY stderr (no "not a git repository" string anywhere) — the old
     // stderr-regex implementation would have misclassified this as
@@ -2000,7 +2001,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
       return originalSpawnSync.call(childProcess, cmd, args, opts);
     });
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.strictEqual(snap.planningTracked.scope, SCOPE.COMPLETE);
     assert.strictEqual(lsFilesCalls, 1, 'ls-files must run exactly once on the happy path');
     assert.strictEqual(
@@ -2026,7 +2027,7 @@ describe('planningTracked field (#3586, matrix rows A1-A12)', () => {
     commitAll(cwd, 'add gitignore');
     mockGitSpawnEnobufs(t);
 
-    const snap = buildPlanningSnapshot(cwd);
+    const snap = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepStrictEqual(snap.planningTracked, {
       value: { tracked: true, ignored: true },
       scope: SCOPE.COMPLETE,
@@ -2064,12 +2065,12 @@ describe('#5676: planning snapshot roadmap readers under milestone-prefixed', ()
   }
 
   test('#5676: roadmapPhaseCheckboxes keys each M-NN checklist row', (t) => {
-    const snap = buildPlanningSnapshot(buildFixture(t));
+    const snap = buildPlanningSnapshot(resolveProjectContext(buildFixture(t)));
     assert.deepStrictEqual(snap.roadmapPhaseCheckboxes.value, { '3-01': true, '3-02': false });
   });
 
   test('#5676: currentMilestoneRoadmapPhaseIds lists each M-NN heading', (t) => {
-    const snap = buildPlanningSnapshot(buildFixture(t));
+    const snap = buildPlanningSnapshot(resolveProjectContext(buildFixture(t)));
     assert.deepStrictEqual(snap.currentMilestoneRoadmapPhaseIds.value, ['3-01', '3-02']);
   });
 });

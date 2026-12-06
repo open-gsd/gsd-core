@@ -39,6 +39,7 @@ const { RULES } = stateConsistency;
 const { buildPlanningSnapshot } = require('../../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION, REMEDY_RISK } = require('../../gsd-core/bin/lib/health-diagnostic.cjs');
 const { SCOPE } = require('../../gsd-core/bin/lib/planning-scope.cjs');
+const { resolveProjectContext } = require('../../gsd-core/bin/lib/project-context.cjs');
 
 function planningDirOf(cwd) {
   return path.join(cwd, '.planning');
@@ -102,7 +103,7 @@ describe('W024 — deliberately inert (no snapshot field backs git-log freshness
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W024').check(snapshot), []);
   });
 
@@ -115,7 +116,7 @@ describe('W024 — deliberately inert (no snapshot field backs git-log freshness
     );
     writeRoadmap(cwd, '## v1.0 Current 🚧\n\n### Phase 1: Foo\n\n### Phase 2: Bar\n');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W024').check(snapshot), []);
   });
 });
@@ -147,7 +148,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
       ].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W002').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -190,7 +191,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
       ].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W002').check(snapshot), []);
   });
 
@@ -207,7 +208,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
       ),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W002').check(snapshot), []);
   });
 
@@ -239,7 +240,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
       ].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W002').check(snapshot);
     assert.deepEqual(diagnostics, []);
   });
@@ -302,7 +303,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
     makeTwoWorkstreamFixture(cwd, '`/gsd-execute-phase 5`');
     withWorkstreamEnv(t, 'alpha');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W002').check(snapshot), []);
   });
 
@@ -340,7 +341,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
     );
     withWorkstreamEnv(t, 'alpha');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W002').check(snapshot), []);
   });
 
@@ -350,7 +351,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
     makeTwoWorkstreamFixture(cwd, 'Phase 5 wrap-up blocked on beta');
     withWorkstreamEnv(t, 'alpha');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W002').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -371,7 +372,7 @@ describe('W002 — STATE.md references a phase not declared on disk or ROADMAP',
     makeTwoWorkstreamFixture(cwd, '`/gsd-execute-phase 2`');
     withWorkstreamEnv(t, 'alpha');
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W002').check(snapshot), []);
   });
 });
@@ -393,7 +394,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W011').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -419,7 +420,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ['---', 'status: complete', '---', '', '## Current Position', '', 'Phase: 3 of 4 (Auth)', 'Status: complete', ''].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W011').check(snapshot), []);
   });
 
@@ -434,7 +435,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W011').check(snapshot), []);
   });
 
@@ -470,7 +471,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.currentPhaseLabel.value, '2', 'frontmatter current_phase must win over the body Phase field');
     const diagnostics = ruleFor('W011').check(snapshot);
 
@@ -489,7 +490,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ['---', 'current_phase: 2', 'status: planning', '---', '', '## Session', '', 'Last activity: 2026-08-01', ''].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.currentPhaseLabel.value, '2');
     const diagnostics = ruleFor('W011').check(snapshot);
     assert.equal(diagnostics.length, 1);
@@ -509,7 +510,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ['---', 'current_phase: 2', 'status: completed', '---', '', '## Current Position', '', 'Phase: 5 of 5', ''].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.currentPhaseLabel.value, '2');
     assert.deepEqual(ruleFor('W011').check(snapshot), []);
   });
@@ -520,7 +521,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '- [x] Phase 2: Auth', ''].join('\n'));
     writeState(cwd, ['---', 'current_phase: 2', 'status: done', '---', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W011').check(snapshot), []);
   });
 
@@ -544,7 +545,7 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
       ].join('\n'),
     );
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.currentPhaseLabel.value, '2 of 5');
     const diagnostics = ruleFor('W011').check(snapshot);
     assert.equal(diagnostics.length, 1);
@@ -561,7 +562,7 @@ describe('W021 — milestone-prefixed phase integer-prefix implies a different m
     writeConfig(cwd, { phase_id_convention: 'milestone-prefixed' });
     writeRoadmap(cwd, ['## v2.0 Current 🚧', '', '### Phase 1-1: Misplaced', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W021').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -583,7 +584,7 @@ describe('W021 — milestone-prefixed phase integer-prefix implies a different m
     writeConfig(cwd, { phase_id_convention: 'milestone-prefixed' });
     writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '### Phase 1-1: Correctly Placed', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W021').check(snapshot), []);
   });
 
@@ -593,7 +594,7 @@ describe('W021 — milestone-prefixed phase integer-prefix implies a different m
     writeConfig(cwd, { phase_id_convention: 'flat' });
     writeRoadmap(cwd, ['## v2.0 Current 🚧', '', '### Phase 1-1: Misplaced', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W021').check(snapshot), []);
   });
 });
@@ -609,7 +610,7 @@ describe('W026 — STATE milestone-complete/archived but ROADMAP lists a phase w
     // Phase 2 deliberately has NO disk directory.
     writeState(cwd, ['---', 'status: milestone complete', 'milestone: v1.0', '---', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W026').check(snapshot);
 
     assert.equal(diagnostics.length, 1);
@@ -635,7 +636,7 @@ describe('W026 — STATE milestone-complete/archived but ROADMAP lists a phase w
     makePhaseDir(cwd, '02-bar');
     writeState(cwd, ['---', 'status: milestone complete', 'milestone: v1.0', '---', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W026').check(snapshot), []);
   });
 
@@ -646,7 +647,7 @@ describe('W026 — STATE milestone-complete/archived but ROADMAP lists a phase w
     makePhaseDir(cwd, '01-foo');
     writeState(cwd, ['---', 'status: In progress', 'milestone: v1.0', '---', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('W026').check(snapshot), []);
   });
 
@@ -657,7 +658,7 @@ describe('W026 — STATE milestone-complete/archived but ROADMAP lists a phase w
     makePhaseDir(cwd, '01-foo');
     writeState(cwd, ['---', 'status: archived', 'milestone: v1.0', '---', ''].join('\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W026').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].code, 'W026');
@@ -735,7 +736,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     writeState(cwd, stateOfLines(threshold() - 1));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.stateLineCount.value, threshold() - 1);
     assert.deepEqual(ruleFor('W031').check(snapshot), []);
   });
@@ -745,7 +746,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     writeState(cwd, stateOfLines(threshold()));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.stateLineCount.value, threshold());
     assert.deepEqual(ruleFor('W031').check(snapshot), []);
   });
@@ -755,7 +756,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     writeState(cwd, stateOfLines(threshold() + 1));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     const diagnostics = ruleFor('W031').check(snapshot);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].code, 'W031');
@@ -923,7 +924,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     writeState(cwd, stateOfLines(threshold() + 1, '\r\n'));
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.stateLineCount.value, threshold() + 1);
     assert.equal(ruleFor('W031').check(snapshot).length, 1);
   });
@@ -933,7 +934,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     writeState(cwd, stateOfLines(40));
 
-    assert.deepEqual(ruleFor('W031').check(buildPlanningSnapshot(cwd)), []);
+    assert.deepEqual(ruleFor('W031').check(buildPlanningSnapshot(resolveProjectContext(cwd))), []);
   });
 
   test('W031 stays silent when STATE.md is absent (unknown is not a finding)', (t) => {
@@ -941,7 +942,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     fs.mkdirSync(planningDirOf(cwd), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(snapshot.stateLineCount.value, null);
     assert.deepEqual(ruleFor('W031').check(snapshot), []);
   });
@@ -951,7 +952,7 @@ describe('W031 — STATE.md far over its documented line target (#5830)', () => 
     t.after(() => cleanup(cwd));
     fs.mkdirSync(path.join(planningDirOf(cwd), 'STATE.md'), { recursive: true });
 
-    const snapshot = buildPlanningSnapshot(cwd);
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(snapshot.stateLineCount, { value: null, scope: SCOPE.UNREADABLE });
     assert.deepEqual(ruleFor('W031').check(snapshot), []);
   });

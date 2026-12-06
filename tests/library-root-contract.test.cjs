@@ -31,6 +31,31 @@ const store = require('../gsd-core/bin/lib/active-workstream-store.cjs');
 const workstream = require('../gsd-core/bin/lib/workstream.cjs');
 const inventory = require('../gsd-core/bin/lib/workstream-inventory.cjs');
 const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
+const checkRouter = require('../gsd-core/bin/lib/check-command-router.cjs');
+const checkAutoMode = require('../gsd-core/bin/lib/check-auto-mode.cjs');
+const decisionSupport = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
+const gapChecker = require('../gsd-core/bin/lib/gap-checker.cjs');
+const gateApiCoverage = require('../gsd-core/bin/lib/gate-api-coverage-verify-pre.cjs');
+const gateConfig = require('../gsd-core/bin/lib/gate-config.cjs');
+const gateContextDrift = require('../gsd-core/bin/lib/gate-context-drift.cjs');
+const gateDecisionPlan = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
+const gateDecisionVerify = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
+const gateEvaluationScope = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const gateGapPlanPost = require('../gsd-core/bin/lib/gate-gap-analysis-plan-post.cjs');
+const gatePhaseContext = require('../gsd-core/bin/lib/gate-phase-context.cjs');
+const gatePredicate = require('../gsd-core/bin/lib/gate-predicate.cjs');
+const gateProhibition = require('../gsd-core/bin/lib/gate-prohibition-enforcement.cjs');
+const gateSchemaDrift = require('../gsd-core/bin/lib/gate-schema-drift.cjs');
+const gateTddRed = require('../gsd-core/bin/lib/gate-tdd-red-evidence.cjs');
+const gateTddReview = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
+const gateUiPlan = require('../gsd-core/bin/lib/gate-ui-plan.cjs');
+const gateUiSafety = require('../gsd-core/bin/lib/gate-ui-safety.cjs');
+const gateVerifyPaths = require('../gsd-core/bin/lib/gate-verify-command-paths.cjs');
+const gateVerifyDirections = require('../gsd-core/bin/lib/gate-verify-failure-directions.cjs');
+const healthDiagnostic = require('../gsd-core/bin/lib/health-diagnostic.cjs');
+const planningInspect = require('../gsd-core/bin/lib/planning-inspect.cjs');
+const planningSnapshot = require('../gsd-core/bin/lib/planning-snapshot.cjs');
+const verification = require('../gsd-core/bin/lib/verification.cjs');
 
 const GUARD_MESSAGE = 'a ProjectContext is required';
 const T = 1_000_000;
@@ -137,9 +162,269 @@ const CASES = [
     run: (root) => inventory.getOtherActiveWorkstreamInventories(root, 'alpha') },
   { module: 'inventory', name: 'countRoadmapPhases', optional: true, safe: true, rootIndex: 2,
     run: (root, dir) => inventory.countRoadmapPhases(path.join(dir, '.planning', 'ROADMAP.md'), 0, root) },
+
+  // #6936: the gates and checks. The check-router wrappers hand the context to the gate that guards it, so the error
+  // names that gate (`verb`); the router may not import project-context.
+  { module: 'checkRouter', name: 'cmdTddReviewCheckpoint', verb: 'evaluateTddReviewCheckpoint', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkRouter.cmdTddReviewCheckpoint(root, [], true) },
+  { module: 'checkRouter', name: 'cmdTddRedEvidence', verb: 'evaluateTddRedEvidence', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkRouter.cmdTddRedEvidence(root, [], true) },
+  { module: 'checkRouter', name: 'cmdVerifyCommandPaths', verb: 'evaluateVerifyCommandPaths', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkRouter.cmdVerifyCommandPaths(root, [], true) },
+  { module: 'checkRouter', name: 'cmdVerifyFailureDirections', verb: 'evaluateVerifyFailureDirections', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkRouter.cmdVerifyFailureDirections(root, [], true) },
+  { module: 'checkRouter', name: 'cmdGapAnalysisPlanPost', verb: 'evaluateGapAnalysisPlanPost', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkRouter.cmdGapAnalysisPlanPost(root, [], true) },
+  { module: 'checkRouter', name: 'cmdCheckPredicate', verb: 'evaluateCheckPredicate', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkRouter.cmdCheckPredicate(root, [], true) },
+  { module: 'gapChecker', name: 'runGapAnalysis', optional: false, safe: false, rootIndex: 0,
+    run: (root, dir) => gapChecker.runGapAnalysis(root, path.join(dir, '.planning', 'phases', '01-x'), {}) },
+  { module: 'gapChecker', name: 'cmdGapAnalysis', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gapChecker.cmdGapAnalysis(root, [], true) },
+  { module: 'gateApiCoverage', name: 'readPhaseScope', optional: false, safe: false, rootIndex: 0,
+    run: (root, dir) => gateApiCoverage.readPhaseScope(root, path.join(dir, '.planning', 'phases', '01-x'), '1') },
+  { module: 'checkAutoMode', name: 'readAutoModeState', optional: false, safe: false, rootIndex: 0,
+    run: (root) => checkAutoMode.readAutoModeState(root) },
+  { module: 'decisionSupport', name: 'resolveTrackerBodies', optional: false, safe: false, rootIndex: 0,
+    run: (root) => decisionSupport.resolveTrackerBodies(root, []) },
+  { module: 'decisionSupport', name: 'phaseCommitMessages', optional: false, safe: false, rootIndex: 0,
+    run: (root) => decisionSupport.phaseCommitMessages(root, '.planning/phases/01-x') },
+  { module: 'decisionSupport', name: 'readModifiedFilesContent', optional: false, safe: false, rootIndex: 0,
+    run: (root) => decisionSupport.readModifiedFilesContent(root, []) },
+  { module: 'gateConfig', name: 'readWorkflowConfigValue', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateConfig.readWorkflowConfigValue(root, 'workflow.decision_coverage_gate') },
+  { module: 'gateConfig', name: 'isDecisionCoverageGateEnabled', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateConfig.isDecisionCoverageGateEnabled(root) },
+  { module: 'gateEvaluationScope', name: 'commitIsAncestor', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateEvaluationScope.commitIsAncestor(root, 'a', 'b') },
+  { module: 'gateEvaluationScope', name: 'resolveEvaluationScope', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateEvaluationScope.resolveEvaluationScope(root, { kind: 'phase', phase: '1' }, {}) },
+  { module: 'gatePhaseContext', name: 'resolveContainedPath', optional: false, safe: false, rootIndex: 1,
+    run: (root) => gatePhaseContext.resolveContainedPath('x', root) },
+  { module: 'gatePhaseContext', name: 'resolvePhaseDir', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gatePhaseContext.resolvePhaseDir(root, '1') },
+  { module: 'gatePhaseContext', name: 'resolvePhaseDirByToken', optional: false, safe: false, rootIndex: 0,
+    run: (root, dir) => gatePhaseContext.resolvePhaseDirByToken(root, path.join(dir, '.planning', 'phases'), '1') },
+  { module: 'gatePhaseContext', name: 'locateUiSpec', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gatePhaseContext.locateUiSpec(root, '1') },
+  { module: 'gatePhaseContext', name: 'lookupRoadmapPhase', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gatePhaseContext.lookupRoadmapPhase(root, '1') },
+  { module: 'gateUiPlan', name: 'computeUiPlanGate', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateUiPlan.computeUiPlanGate(root, '1') },
+  { module: 'gateUiSafety', name: 'computeUiSafetyGate', optional: false, safe: false, rootIndex: 0,
+    run: (root) => gateUiSafety.computeUiSafetyGate(root, '1') },
+  { module: 'healthDiagnostic', name: 'applyRepairs', optional: false, safe: false, rootIndex: 0,
+    run: (root) => healthDiagnostic.applyRepairs(root, [], false, false) },
+  { module: 'planningInspect', name: 'buildPlanningInspect', optional: false, safe: false, rootIndex: 0,
+    run: (root) => planningInspect.buildPlanningInspect(root) },
+  { module: 'planningInspect', name: 'cmdPlanningInspect', optional: false, safe: false, rootIndex: 0,
+    run: (root) => planningInspect.cmdPlanningInspect(root, true) },
+  { module: 'planningSnapshot', name: 'buildPlanningSnapshot', optional: false, safe: false, rootIndex: 0,
+    run: (root) => planningSnapshot.buildPlanningSnapshot(root, {}) },
+  { module: 'verification', name: 'sharedPlanningRoots', optional: false, safe: false, rootIndex: 0,
+    run: (root) => verification.sharedPlanningRoots(root, null) },
+  { module: 'verification', name: 'computeCoveredDigest', optional: false, safe: false, rootIndex: 0,
+    run: (root) => verification.computeCoveredDigest(root, []) },
+
+  // The 15 gate entry points take `{ ctx, args }`: the root is an options property, not a first parameter.
+  ...[
+    ['evaluateApiCoverageVerifyPre', gateApiCoverage], ['evaluateContextDriftGate', gateContextDrift],
+    ['evaluateDecisionCoveragePlan', gateDecisionPlan], ['evaluateDecisionCoverageVerify', gateDecisionVerify],
+    ['evaluateEvaluationScope', gateEvaluationScope], ['evaluateGapAnalysisPlanPost', gateGapPlanPost],
+    ['evaluateCheckPredicate', gatePredicate], ['evaluateProhibitionEnforcementGate', gateProhibition],
+    ['evaluateSchemaDriftGate', gateSchemaDrift], ['evaluateTddRedEvidence', gateTddRed],
+    ['evaluateTddReviewCheckpoint', gateTddReview], ['evaluateUiPlanGate', gateUiPlan],
+    ['evaluateUiSafetyGate', gateUiSafety], ['evaluateVerifyCommandPaths', gateVerifyPaths],
+    ['evaluateVerifyFailureDirections', gateVerifyDirections],
+  ].map(([name, mod]) => ({
+    module: 'gates', name, optional: false, safe: false, rootIndex: null,
+    run: (root) => mod[name]({ ctx: root, args: [] }),
+    legacy: (dir) => mod[name]({ projectDir: dir, args: [] }),
+  })),
 ];
 
-const MODULES = { state, phase, milestone, lock, contract, store, workstream, inventory };
+// #6937: the remaining library functions. One row per exported function that took a string root:
+// [module, export name, root parameter position, accepts an absent root, name the guard reports (when it differs)].
+// Every row is exercised for the guard only: it throws before the function reads anything, so the other arguments are placeholders.
+const MODULES_6937 = Object.fromEntries([
+  ["audit", "audit"],
+  ["brokenWindows", "broken-windows"],
+  ["capabilityState", "capability-state"],
+  ["capabilityWriter", "capability-writer"],
+  ["commands", "commands"],
+  ["configSchemaDefaults", "config-schema-defaults"],
+  ["configSchema", "config-schema"],
+  ["coreUtils", "core-utils"],
+  ["coverage", "coverage"],
+  ["docs", "docs"],
+  ["estimateCli", "estimate-cli"],
+  ["frontmatter", "frontmatter"],
+  ["gitBaseBranch", "git-base-branch"],
+  ["graphify", "graphify"],
+  ["gsd2Import", "gsd2-import"],
+  ["init", "init"],
+  ["loopResolver", "loop-resolver"],
+  ["milestoneReleaseTags", "milestone-release-tags"],
+  ["normalizeTestCommand", "normalize-test-command"],
+  ["profileOutput", "profile-output"],
+  ["quickBatch", "quick-batch"],
+  ["researchStore", "research-store"],
+  ["roadmapParser", "roadmap-parser"],
+  ["taskContentResolution", "task-content-resolution"],
+  ["teamsStatus", "teams-status"],
+  ["template", "template"],
+  ["uat", "uat"],
+  ["uiFrontendEvidence", "ui-frontend-evidence"],
+  ["verify", "verify"],
+].map(([key, file]) => [key, require(`../gsd-core/bin/lib/${file}.cjs`)]));
+
+const ROWS_6937 = [
+  ['audit', 'listAuditPhaseTargets', 1, false],
+  ['brokenWindows', 'withLedgerLock', 0, false],
+  ['brokenWindows', 'cmdWindowsStatus', 0, false],
+  ['brokenWindows', 'cmdWindowsAppend', 0, false],
+  ['brokenWindows', 'cmdWindowsWaive', 0, false],
+  ['brokenWindows', 'cmdWindowsMarkFixed', 0, false],
+  ['capabilityState', 'resolveCapabilityRuntimeState', 0, false],
+  ['capabilityState', 'cmdCapabilityState', 0, false],
+  ['capabilityState', 'isCapabilityActive', 1, false],
+  ['capabilityWriter', 'setCapabilityState', 0, false],
+  ['capabilityWriter', 'cmdCapabilitySet', 0, false],
+  ['commands', 'cmdListTodos', 0, false],
+  ['commands', 'cmdListSeeds', 0, false],
+  ['commands', 'cmdVerifyPathExists', 0, false],
+  ['commands', 'cmdHistoryDigest', 0, false],
+  ['commands', 'cmdResolveModel', 0, false],
+  ['commands', 'cmdResolveGranularity', 0, false],
+  ['commands', 'cmdResolveExecution', 0, false],
+  ['commands', 'effortSurfaceForHost', 0, false],
+  ['commands', 'cmdEffortSync', 0, false],
+  ['commands', 'cmdSummaryExtract', 0, false],
+  ['commands', 'cmdProgressRender', 0, false],
+  ['commands', 'cmdTodoMatchPhase', 0, false],
+  ['commands', 'cmdTodoComplete', 0, false],
+  ['commands', 'cmdScaffold', 0, false],
+  ['configSchemaDefaults', 'resolveSchemaDefault', 0, false],
+  ['configSchema', 'getCapabilityConfigSchema', 0, true, '_capabilityConfigSchema'],
+  ['configSchema', 'isCapabilityConfigKey', 1, true],
+  ['configSchema', 'isValidConfigKey', 1, true],
+  ['coreUtils', 'detectSubRepos', 0, false],
+  ['coreUtils', 'pathExistsInternal', 0, false],
+  ['coverage', 'cmdClassify', 0, false],
+  ['docs', 'detectMonorepoWorkspaces', 0, false],
+  ['docs', 'cmdDocsInit', 0, false],
+  ['estimateCli', 'readSmartZoneBudget', 0, false],
+  ['estimateCli', 'readCalibrationSamples', 0, false],
+  ['estimateCli', 'cmdEstimateCheck', 0, false],
+  ['estimateCli', 'collectCalibrationSamples', 0, false],
+  ['estimateCli', 'cmdEstimateCalibrate', 0, false],
+  ['estimateCli', 'cmdEstimateCalibration', 0, false],
+  ['frontmatter', 'cmdFrontmatterGet', 0, false],
+  ['frontmatter', 'cmdFrontmatterSet', 0, false],
+  ['frontmatter', 'cmdFrontmatterMerge', 0, false],
+  ['frontmatter', 'cmdFrontmatterValidate', 0, false],
+  ['gitBaseBranch', 'trySymbolicRef', 0, false],
+  ['gitBaseBranch', 'tryRemoteShow', 0, false],
+  ['gitBaseBranch', 'tryLocalBranch', 0, false],
+  ['gitBaseBranch', 'resolveBaseBranchDiagnostics', 0, false],
+  ['gitBaseBranch', 'resolveBaseBranch', 0, false],
+  ['gitBaseBranch', 'resolveProtectedBranchStatus', 0, false],
+  ['gitBaseBranch', 'gitWorktreeInfoInternal', 0, false],
+  ['gitBaseBranch', 'phaseStartCommit', 0, false],
+  ['gitBaseBranch', 'changedFilesSince', 0, false],
+  ['graphify', 'execGraphify', 0, false],
+  ['graphify', 'graphifyQuery', 0, false],
+  ['graphify', 'graphifyDiff', 0, false],
+  ['graphify', 'graphifyBuild', 0, false],
+  ['graphify', 'writeSnapshot', 0, false],
+  ['gsd2Import', 'cmdFromGsd2', 1, false],
+  ['init', 'renderPendingTodosMarkdown', 1, true],
+  ['init', 'buildAgentSkillsBlock', 2, false],
+  ['loopResolver', 'resolveActiveHooksForPoint', 0, false],
+  ['loopResolver', 'cmdLoopRenderHooks', 0, false],
+  ['milestoneReleaseTags', 'preflightReleaseTags', 0, false],
+  ['milestoneReleaseTags', 'createReleaseTags', 0, false],
+  ['milestoneReleaseTags', 'cmdMilestoneReleaseTags', 0, false],
+  ['normalizeTestCommand', 'normalizeTestCommand', 1, false],
+  ['normalizeTestCommand', 'cmdNormalizeTestCommand', 0, false],
+  ['normalizeTestCommand', 'resolvePackageManagerCommand', 1, false],
+  ['normalizeTestCommand', 'cmdResolvePackageManager', 0, false],
+  ['profileOutput', 'cmdWriteProfile', 0, false],
+  ['profileOutput', 'cmdGenerateDevPreferences', 0, false],
+  ['profileOutput', 'cmdGenerateClaudeProfile', 0, false],
+  ['profileOutput', 'cmdGenerateClaudeMd', 0, false],
+  ['quickBatch', 'allocateQuickIds', 0, false],
+  ['quickBatch', 'parseTaskListFromFile', 0, false],
+  ['quickBatch', 'loadBatch', 0, false],
+  ['researchStore', 'resolveStorePath', 0, false],
+  ['researchStore', 'putResearch', 0, false],
+  ['researchStore', 'getResearch', 0, false],
+  ['roadmapParser', 'extractCurrentMilestoneScoped', 1, true],
+  ['roadmapParser', 'extractCurrentMilestone', 1, true],
+  ['roadmapParser', 'maskArchivedDetails', 1, false],
+  ['roadmapParser', 'currentMilestoneRawRanges', 1, true],
+  ['roadmapParser', 'activeScope', 1, true],
+  ['roadmapParser', 'activeScopeStart', 1, true],
+  ['roadmapParser', 'readCurrentMilestone', 1, true],
+  ['roadmapParser', 'editCurrentMilestone', 1, true],
+  ['taskContentResolution', 'loadResolverCapabilities', 0, false],
+  ['teamsStatus', 'cmdTeamsStatus', 0, false],
+  ['template', 'cmdTemplateSelect', 0, false],
+  ['template', 'cmdTemplateFill', 0, false],
+  ['uat', 'cmdAuditUat', 0, false],
+  ['uiFrontendEvidence', 'readStaticFrontendEvidence', 0, false],
+  ['uiFrontendEvidence', 'hasStaticFrontendEvidence', 0, false],
+  ['verify', 'verifySummaryCore', 0, false],
+  ['verify', 'cmdVerifyPhaseCompleteness', 0, false],
+  ['verify', 'cmdVerifyReferences', 0, false],
+  ['verify', 'cmdVerifyArtifacts', 0, false],
+  ['verify', 'cmdVerifyKeyLinks', 0, false],
+  ['verify', 'cmdValidateConsistency', 0, false],
+  ['verify', 'cmdValidateAgents', 0, false],
+];
+
+for (const [moduleName, name, rootIndex, optional, verb] of ROWS_6937) {
+  CASES.push({
+    module: moduleName, name, verb, optional, safe: false, rootIndex,
+    run: (root) => {
+      const args = Array(rootIndex).fill("placeholder");
+      args.push(root);
+      return MODULES_6937[moduleName][name](...args);
+    },
+  });
+}
+
+// #6898: the closing PR of the 2c-3 program removes the transitional string form of the planning-workspace helpers.
+// One row per exported helper that took a RootInput: [module, export name, root parameter position, accepts an absent root].
+const MODULES_6898 = {
+  planningWorkspace: require('../gsd-core/bin/lib/planning-workspace.cjs'),
+};
+
+const ROWS_6898 = [
+  'planningDir', 'planningRoot', 'projectConfigPath', 'rootConfigPath', 'readScopedConfigValue', 'worktreesOptedOut',
+  'resolvePhaseIdConvention', 'listAvailableWorkstreams', 'todosDir', 'debugDir', 'planningPaths', 'withPlanningLock',
+  'createPlanningWorkspace', 'getActiveWorkstream', 'peekActiveWorkstream', 'setActiveWorkstream',
+  'diagnoseUnresolvedActiveWorkstream',
+].map((name) => ['planningWorkspace', name, 0, false]);
+
+for (const [moduleName, name, rootIndex, optional, verb] of ROWS_6898) {
+  CASES.push({
+    module: moduleName, name, verb, optional, safe: false, rootIndex,
+    run: (root) => {
+      const args = Array(rootIndex).fill('placeholder');
+      args.push(root);
+      return MODULES_6898[moduleName][name](...args);
+    },
+  });
+}
+
+const MODULES = {
+  state, phase, milestone, lock, contract, store, workstream, inventory,
+  checkRouter, checkAutoMode, decisionSupport, gapChecker, gateApiCoverage, gateConfig, gateContextDrift, gateDecisionPlan, gateDecisionVerify,
+  gateEvaluationScope, gateGapPlanPost, gatePhaseContext, gatePredicate, gateProhibition, gateSchemaDrift, gateTddRed,
+  gateTddReview, gateUiPlan, gateUiSafety, gateVerifyPaths, gateVerifyDirections, healthDiagnostic, planningInspect,
+  planningSnapshot, verification, ...MODULES_6937, ...MODULES_6898,
+};
 
 const NOT_CONTEXTS = [
   ['null', null],
@@ -175,20 +460,28 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
 
     for (const c of CASES) {
       test(`${c.name} rejects a string root`, () => {
-        assert.throws(() => c.run(dir, dir), isGuardError(c.name));
+        assert.throws(() => c.run(dir, dir), isGuardError(c.verb || c.name));
       });
 
       for (const [label, value] of NOT_CONTEXTS) {
         test(`${c.name} rejects ${label}`, () => {
-          assert.throws(() => c.run(value, dir), isGuardError(c.name));
+          assert.throws(() => c.run(value, dir), isGuardError(c.verb || c.name));
         });
       }
 
       if (!c.optional) {
         test(`${c.name} rejects an absent context`, () => {
-          assert.throws(() => c.run(undefined, dir), isGuardError(c.name));
+          assert.throws(() => c.run(undefined, dir), isGuardError(c.verb || c.name));
         });
       }
+    }
+  });
+
+  describe('a gate given the retired projectDir option (#6936)', () => {
+    for (const c of CASES.filter((row) => typeof row.legacy === 'function')) {
+      test(`${c.name} fails loud for { projectDir } and names itself`, () => {
+        assert.throws(() => c.legacy(dir), isGuardError(c.name));
+      });
     }
   });
 
@@ -237,12 +530,23 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       return parts.map((p) => p.replace(/=[\s\S]*$/, '').replace(/^\s*\.\.\./, '').trim()).filter((p) => p.length > 0);
     }
 
-    for (const [moduleName, exported] of Object.entries(MODULES)) {
+    // loop-resolver re-exports capability-activation's `_resolveActivationValue` and `_resolvePointGate`, which keep the optional string root (an in-memory resolution has no project).
+    // gsd2-import keeps `buildPreview(…, projectDir)`: the `--path` import target is a directory per call, not the context root.
+    const PARITY_EXEMPT = new Set(['loopResolver', 'gsd2Import']);
+    // planning-workspace's pure directory forms (#6898) take the directory a caller already holds: a hook, a resolver leaf or a
+    // sibling-planning lookup names one directory per call and has no project context. Each carries its context twin above.
+    const DIRECTORY_FORMS = new Set([
+      'planningDirFrom', 'planningRootFrom', 'projectConfigPathFrom', 'rootConfigPathFrom', 'readScopedConfigValueFrom',
+      'worktreesOptedOutFrom', 'resolvePhaseIdConventionFrom', 'listAvailableWorkstreamsFrom', 'planningPathsFrom',
+    ]);
+    for (const [moduleName, exported] of Object.entries(MODULES).filter(([key]) => !PARITY_EXEMPT.has(key))) {
       test(`${moduleName}: every exported function names its root ctx, never cwd`, () => {
         const offenders = [];
         const unparseable = [];
         for (const [name, value] of Object.entries(exported)) {
           if (typeof value !== 'function') continue;
+          if (moduleName === 'planningWorkspace' && DIRECTORY_FORMS.has(name)) continue;
+          if (/^\s*class\b/.test(Function.prototype.toString.call(value))) continue; // a class is a type, not a root-taking function
           const params = parameterNames(value);
           if (params === null) {
             unparseable.push(name);
@@ -258,6 +562,7 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
     test('the contract table names its root parameter at the position the export declares', () => {
       const wrong = [];
       for (const c of CASES) {
+        if (c.rootIndex === null) continue; // a gate entry point takes `{ ctx, args }`, not a positional root
         const params = parameterNames(MODULES[c.module][c.name]);
         if (params === null || params[c.rootIndex] !== 'ctx') wrong.push(`${c.name}: ${params && params[c.rootIndex]}`);
       }
@@ -326,7 +631,7 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       cleanup(project);
     });
 
-    test('the active-workstream pointer round-trips through the context, and a string through planning-workspace reads the same pointer', () => {
+    test('the active-workstream pointer round-trips through the context, and planning-workspace reads the same pointer', () => {
       assert.equal(store.peekActiveWorkstream(projectCtx), null);
       store.setActiveWorkstream(projectCtx, 'alpha');
       try {
@@ -336,7 +641,6 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
           store.resolveActiveWorkstream(projectCtx, [], {}, { getStored: store.peekActiveWorkstream }).ws,
           'alpha',
         );
-        assert.equal(planningWorkspace.getActiveWorkstream(project), 'alpha', 'the transitional string input names the same root');
         assert.equal(planningWorkspace.getActiveWorkstream(projectCtx), 'alpha');
       } finally {
         store.clearActiveWorkstream(projectCtx);
@@ -375,7 +679,7 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       store.setActiveWorkstream(linkedCtx, 'alpha');
       try {
         assert.equal(store.peekActiveWorkstream(linkedCtx), 'alpha');
-        assert.equal(planningWorkspace.getActiveWorkstream(linkedProject), 'alpha');
+        assert.equal(planningWorkspace.getActiveWorkstream(linkedCtx), 'alpha');
       } finally {
         store.clearActiveWorkstream(linkedCtx);
       }
@@ -593,6 +897,61 @@ describe('the library exports of the 2c-3 program take the ProjectContext', () =
       const crlf = contract.buildStateContract(projectCtx, { now: () => 0 });
       assert.deepEqual(lf.phases.map((p) => p.number), ['1', '2'], 'precondition: the fixture parses to two phases');
       assert.deepEqual(crlf.phases, lf.phases);
+    });
+  });
+
+  describe('the planning snapshot, a gate and the verification digest read the context root (#6936)', () => {
+    let project;
+    let other;
+    let projectCtx;
+
+    before(() => {
+      project = createTempProject('gsd-6936-contract-');
+      other = createTempProject('gsd-6936-contract-other-');
+      projectCtx = resolveProjectContext(project);
+      for (const dir of [project, other]) {
+        fs.writeFileSync(
+          path.join(dir, '.planning', 'ROADMAP.md'),
+          '# Roadmap\n\n## Phases\n\n- [ ] **Phase 1: One** - first\n',
+        );
+        fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      }
+      fs.writeFileSync(path.join(project, 'src', 'a.js'), 'one\n');
+    });
+
+    after(() => {
+      cleanup(project);
+      cleanup(other);
+    });
+
+    test('the planning snapshot names the context root', () => {
+      assert.equal(planningSnapshot.buildPlanningSnapshot(projectCtx).cwd, project);
+      assert.equal(planningSnapshot.buildPlanningSnapshot(resolveProjectContext(other)).cwd, other);
+    });
+
+    test('a gate reads the project under the context root: a project with no UI spec passes, with the frontend flag off', () => {
+      const verdict = gateUiPlan.evaluateUiPlanGate({ ctx: projectCtx, args: ['1'] });
+      assert.equal(verdict.outcome, 'pass');
+      assert.equal(verdict.block, false);
+      assert.equal(verdict.payload.frontend, false);
+      assert.equal(verdict.payload.hasUiSpec, false);
+    });
+
+    test('the verification digest is a function of the covered files under the context root', () => {
+      const first = verification.computeCoveredDigest(projectCtx, ['src/a.js']);
+      assert.equal(typeof first, 'string');
+      assert.equal(verification.computeCoveredDigest(projectCtx, ['src/a.js']), first, 'the same tree gives the same digest');
+      fs.writeFileSync(path.join(project, 'src', 'a.js'), 'two\n');
+      assert.notEqual(verification.computeCoveredDigest(projectCtx, ['src/a.js']), first, 'a changed file changes the digest');
+      assert.equal(
+        verification.computeCoveredDigest(resolveProjectContext(other), ['src/a.js']),
+        null,
+        'a file that exists only under the first root is not covered under the second',
+      );
+    });
+
+    test('the shared planning roots list the planning directory under the context root', () => {
+      assert.deepEqual(verification.sharedPlanningRoots(projectCtx), ['.planning']);
     });
   });
 });

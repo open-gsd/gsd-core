@@ -26,6 +26,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const {
   migrateQuickTasksTable, parseMarkdownTable, matchTableSchema, TABLE_SCHEMAS, appendQuickTaskRow, findTableBySchema, findTableWithColumns, updateTableCell, deleteTableRow, resetQuickTaskRows, QUICK_TASKS_SECTION_ABSENT } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { buildHeader, normalize } = require('../scripts/lint-table-schema-drift.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -701,7 +702,7 @@ describe('CLI: quick-tasks-append (#3356)', () => {
         area: 'api',
         title: 'x'.repeat(STATE_MD_ENTRY_MAX_CHARS * 2),
         path: '.planning/todos/pending/2026-09-01-x.md',
-      }], '/repo');
+      }], stubProjectContext('/repo'));
       assert.equal(bullet.length, STATE_MD_ENTRY_MAX_CHARS, 'an over-long todo bullet is capped at the shared bound');
     });
 
