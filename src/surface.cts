@@ -404,6 +404,16 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
     os: deps.os, env: deps.env,
   });
   const skillManifest = normalizeSkillManifest(layout.configDir, manifest);
+  // #6689: a manifest with no skill stems resolves every profile to an empty surface and would have
+  // restaged, pruned and rewritten state from nothing. Refuse before resolving, staging, copying or
+  // writing anything. Read-only callers (listSurface/resolveSurface) keep the lenient normalization.
+  if (![...skillManifest.keys()].some((key) => !key.startsWith('_calls_agents_'))) {
+    throw new Error(
+      'applySurface refused: the skill manifest is empty or unusable (no skill entries), so no surface can be derived and nothing was changed. ' +
+      'Pass a Map of skill stem to required stems built with loadSkillsManifest(findInstallSourceRoot(runtimeConfigDir)); ' +
+      'if the install source is missing or incomplete, run `npm i -g @opengsd/gsd-core` to reinstall GSD.',
+    );
+  }
   const hasCandidateState = opts !== undefined && Object.prototype.hasOwnProperty.call(opts, 'surfaceState');
   const candidateState = hasCandidateState ? (opts.surfaceState ?? null) : undefined;
   const resolved = resolveSurface(layout.configDir, skillManifest, clusterMap, registry, candidateState);

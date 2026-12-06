@@ -21,6 +21,32 @@ Skill dirs live at `~/.claude/skills/gsd-*/`.
 Sub-commands: list · status · profile · disable · enable · reset
 </objective>
 
+## Setup
+
+Run this first, once per invocation. Every snippet below reuses the values it defines
+(`runtime`, `scope`, `runtimeConfigDir`, `layout`, `manifest`, `CLUSTERS`, `registry`); none of them is
+defined anywhere else. Stop when it throws: an empty manifest means the install source is missing, and
+`applySurface` refuses to run on one (nothing is staged, copied, pruned or written).
+
+```js
+// surface-setup
+const path = require('node:path');
+const os = require('node:os');
+const runtime = 'claude';
+const scope = 'global';
+const runtimeConfigDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const { applySurface, listSurface, readSurface } = require(runtimeConfigDir + '/gsd-core/bin/lib/surface.cjs');
+const { CLUSTERS } = require(runtimeConfigDir + '/gsd-core/bin/lib/clusters.cjs');
+const { loadSkillsManifest, readActiveProfile } = require(runtimeConfigDir + '/gsd-core/bin/lib/install-profiles.cjs');
+const { resolveRuntimeArtifactLayout, findInstallSourceRoot } = require(runtimeConfigDir + '/gsd-core/bin/lib/runtime-artifact-layout.cjs');
+const registry = require(runtimeConfigDir + '/gsd-core/bin/lib/capability-registry.cjs');
+const manifest = loadSkillsManifest(findInstallSourceRoot(runtimeConfigDir));
+if (manifest.size === 0) throw new Error('No skill manifest found for ' + runtimeConfigDir + '; run `npm i -g @opengsd/gsd-core` to reinstall GSD.');
+const layout = resolveRuntimeArtifactLayout(runtime, runtimeConfigDir, scope);
+```
+
+---
+
 ## Sub-command routing
 
 Parse the first token of the `<arguments>` block:
@@ -40,11 +66,13 @@ Parse the first token of the `<arguments>` block:
 
 ## list / status
 
-Load the capability registry and call `listSurface(runtimeConfigDir, manifest, CLUSTERS, registry)` from
-the engine module at `${runtimeConfigDir}/gsd-core/bin/lib/surface.cjs`. The registry is loaded via:
+After Setup, call `listSurface` (from the engine module at
+`${runtimeConfigDir}/gsd-core/bin/lib/surface.cjs`):
+
 ```js
-const registry = require(runtimeConfigDir + '/gsd-core/bin/lib/capability-registry.cjs');
+const { enabled, disabled, tokenCost } = listSurface(runtimeConfigDir, manifest, CLUSTERS, registry);
 ```
+
 Display:
 
 ```
@@ -79,16 +107,22 @@ materialization succeeds. Pass `null` to reset to the install-time profile.
 
 ## profile \<name\>
 
-1. Read current surface: `readSurface(runtimeConfigDir)` → if null, seed from `readActiveProfile(runtimeConfigDir)`.
-2. Set `surfaceState.baseProfile = name`.
-3. Keep the new state in memory; do not write it directly.
-4. Resolve and re-apply:
-   ```js
-   const registry = require(runtimeConfigDir + '/gsd-core/bin/lib/capability-registry.cjs');
-   const layout = resolveRuntimeArtifactLayout(runtime, runtimeConfigDir, scope);
-   applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
-   ```
-5. Confirm: "Surface updated to profile `<name>`. N skills enabled."
+1. Read current surface; if there is none, seed from the install profile. `name` is the profile the user typed:
+```js
+const surfaceState = readSurface(runtimeConfigDir) ?? {
+  baseProfile: readActiveProfile(runtimeConfigDir) || 'full',
+  disabledClusters: [],
+  explicitAdds: [],
+  explicitRemoves: [],
+};
+surfaceState.baseProfile = name;
+```
+2. Keep the new state in memory; do not write it directly.
+3. Re-apply (the layout and manifest come from Setup):
+```js
+applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
+```
+4. Confirm: "Surface updated to profile `<name>`. N skills enabled."
 
 ---
 
@@ -98,28 +132,36 @@ Valid cluster names: `core_loop`, `audit_review`, `milestone`, `research_ideate`
 `workspace_state`, `docs`, `ui`, `ai_eval`, `ns_meta`, `utility`.
 
 1. Validate cluster name against `Object.keys(CLUSTERS)`.
-2. Read or initialize surface state.
-3. Add cluster to `surfaceState.disabledClusters` (deduplicate).
-4. Resolve layout and apply the in-memory candidate:
-   ```js
-   const registry = require(runtimeConfigDir + '/gsd-core/bin/lib/capability-registry.cjs');
-   const layout = resolveRuntimeArtifactLayout(runtime, runtimeConfigDir, scope);
-   applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
-   ```
-5. Confirm: "Disabled cluster `<cluster>`. N skills removed from surface."
+2. Read or initialize surface state, then add the cluster to `surfaceState.disabledClusters` (deduplicate). `cluster` is the name the user typed:
+```js
+const surfaceState = readSurface(runtimeConfigDir) ?? {
+  baseProfile: readActiveProfile(runtimeConfigDir) || 'full',
+  disabledClusters: [],
+  explicitAdds: [],
+  explicitRemoves: [],
+};
+if (!surfaceState.disabledClusters.includes(cluster)) surfaceState.disabledClusters.push(cluster);
+```
+3. Apply the in-memory candidate:
+```js
+applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
+```
+4. Confirm: "Disabled cluster `<cluster>`. N skills removed from surface."
 
 ---
 
 ## enable \<cluster\>
 
 1. Read surface state; if null, nothing to enable — print "No surface delta active."
-2. Remove cluster from `surfaceState.disabledClusters`.
-3. Resolve layout and apply the in-memory candidate:
-   ```js
-   const registry = require(runtimeConfigDir + '/gsd-core/bin/lib/capability-registry.cjs');
-   const layout = resolveRuntimeArtifactLayout(runtime, runtimeConfigDir, scope);
-   applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
-   ```
+2. Remove the cluster from `surfaceState.disabledClusters`. `cluster` is the name the user typed:
+```js
+const surfaceState = readSurface(runtimeConfigDir);
+surfaceState.disabledClusters = surfaceState.disabledClusters.filter((c) => c !== cluster);
+```
+3. Apply the in-memory candidate:
+```js
+applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState });
+```
 4. Confirm: "Enabled cluster `<cluster>`. N skills added back to surface."
 
 ---
@@ -129,7 +171,10 @@ Valid cluster names: `core_loop`, `audit_review`, `milestone`, `research_ideate`
 1. Check if `.gsd-surface.json` exists.
 2. Do not delete it directly.
 3. Re-apply with `{ surfaceState: null }`; the state file is removed only after
-   the install-time profile materializes successfully.
+   the install-time profile materializes successfully:
+```js
+applySurface(runtimeConfigDir, layout, manifest, CLUSTERS, registry, { surfaceState: null });
+```
 4. Confirm: "Surface reset to install-time profile `<name>`."
 
 ---
@@ -144,15 +189,8 @@ receive `~/.claude` as `configDir`. The skill dirs themselves live at
 `~/.claude/skills/gsd-*/` because the `claude global` layout has `destSubpath =
 'skills'` — they are derived from `configDir`, not the root for it.
 
-```bash
-# Claude Code — global install
-RUNTIME_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-SCOPE="global"
-
-# Artifact destinations are derived from runtime layout
-# via resolveRuntimeArtifactLayout(runtime, RUNTIME_CONFIG_DIR, SCOPE)
-# then applySurface(RUNTIME_CONFIG_DIR, layout, manifest, CLUSTERS)
-```
+The Setup snippet resolves it as `process.env.CLAUDE_CONFIG_DIR || ~/.claude` and derives artifact
+destinations from the runtime layout (`resolveRuntimeArtifactLayout(runtime, runtimeConfigDir, scope)`).
 
 Surface state is stored at `${RUNTIME_CONFIG_DIR}/.gsd-surface.json`
 (i.e. `~/.claude/.gsd-surface.json`).
@@ -165,7 +203,7 @@ All paths can be overridden by reading the `CLAUDE_CONFIG_DIR` env var if set.
 
 - Unknown cluster name → list valid cluster names, exit without writing.
 - Unknown profile name → list known profiles (`core`, `standard`, `full`), exit.
-- Missing `surface.cjs` → prompt: "Run `npm i -g @opengsd/gsd-core` to reinstall GSD."
+- Setup throws (no skill manifest, or `applySurface` refuses an empty one) → stop; nothing was changed. Missing `surface.cjs` → prompt: "Run `npm i -g @opengsd/gsd-core` to reinstall GSD."
 
 <execution_context>
 Surface state file: `~/.claude/.gsd-surface.json`
