@@ -6480,3 +6480,66 @@ describe('verify commits — exit status follows the verdict (#5170)', () => {
   });
 });
 
+
+// #6230: verify-work commit-claim extraction. The shell line under test is
+// extracted verbatim from the workflow fence and run against fixture SUMMARYs.
+const { execFileSync: execFileSyncClaim } = require('node:child_process');
+const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
+const { createTempDir: createClaimTempDir } = require('./helpers.cjs');
+const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const VERIFY_WORK_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work.md');
+
+function verifyWorkClaimLine() {
+  const fence = extractBashBlockContaining(
+    fs.readFileSync(VERIFY_WORK_WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
+    'CLAIMED=$(',
+  );
+  const line = fence.split('\n').find((l) => l.startsWith('CLAIMED='));
+  assert.ok(line, 'the commit-claim fence must define CLAIMED=');
+  return line;
+}
+
+function readVerifyWorkClaim(summaryText) {
+  const dir = createClaimTempDir('gsd-claim-');
+  try {
+    const file = path.join(dir, '01-01-SUMMARY.md');
+    fs.writeFileSync(file, summaryText);
+    return execFileSyncClaim('sh', ['-c', `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s' "$CLAIMED"`, 'sh', file], {
+      encoding: 'utf8',
+      timeout: QUICK_SPAWN_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } finally {
+    cleanup(dir);
+  }
+}
+
+describe('verify-work commit-claim extraction (#6230)', () => {
+  test('reads the claim from the indented template field', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n  tasks: 2\n  commits: 3\n---\n'), '3');
+  });
+
+  test('still reads a top-level claim', () => {
+    assert.equal(readVerifyWorkClaim('---\ncommits: 4\n---\n'), '4');
+  });
+
+  test('a SUMMARY with no commits field stays absent (legacy path)', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n---\n'), 'absent');
+  });
+
+  test('indented and top-level copies yield one number: the first', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\ncommits: 7\n---\n'), '3');
+  });
+
+  test('a mid-line mention in prose is not a claim', () => {
+    assert.equal(readVerifyWorkClaim('# Summary\n- total commits: 9\n'), 'absent');
+  });
+
+  test('CRLF line endings still read', () => {
+    assert.equal(readVerifyWorkClaim('---\r\nactuals:\r\n  commits: 3\r\n---\r\n'), '3');
+  });
+
+  test('tab indentation still reads', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n\tcommits: 3\n---\n'), '3');
+  });
+});
