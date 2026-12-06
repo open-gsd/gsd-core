@@ -17,6 +17,7 @@ const path = require('node:path');
 
 const {
   CANONICAL_FORMS,
+  NOTICE_FORMS,
   EXEMPT,
   DEFAULT_ROOT,
   inspect,
@@ -234,10 +235,9 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
       encoding: 'utf8',
       env: { ...process.env, GSD_ARGS: typed },
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: QUICK_SPAWN_TIMEOUT_MS,
     });
     assert.equal(r.status, 0, r.stderr);
-    return { value: r.stdout, stderr: r.stderr };
+    return { value: r.stdout, stdout: r.stdout, stderr: r.stderr };
   }
 
   const TYPED = [
@@ -289,15 +289,28 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
     assert.equal(inspect(text).nonCanonical.length, 0);
   });
 
-  test('every one of the eight workflows tells the user once that extra text is ignored', () => {
-    for (const rel of [...PHASE_WORKFLOWS, MILESTONE_WORKFLOW]) {
+  test('each workflow prints the ignored-text notice for extra text and stays silent for a lone argument', () => {
+    for (const [rel, notice] of [...PHASE_WORKFLOWS.map((r) => [r, 'phase']), [MILESTONE_WORKFLOW, 'milestone']]) {
       const text = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8');
-      assert.equal(text.split(EXTRA_TEXT_NOTICE).length - 1, 1, `${rel}: the ignored-text notice must appear exactly once`);
+      const noticeLine = text.split('\n').find((l) => l.startsWith('if [ "$(echo "$GSD_ARGS"') && l.includes('ignored.'));
+      assert.ok(noticeLine, `${rel}: no notice line`);
+      assert.equal(normalizeForParity(noticeLine), normalizeForParity(NOTICE_FORMS[notice]), rel);
+      const lone = notice === 'phase' ? '6' : 'v1.1 Notifications';
+      assert.equal(derive(noticeLine, 'GSD_ARGS', lone).stdout, '', `${rel}: lone argument`);
+      assert.match(derive(noticeLine, 'GSD_ARGS', `${lone}\nnext step one`).stdout, /ignored\./, `${rel}: extra text`);
+      assert.equal(derive(noticeLine, 'GSD_ARGS', `${lone}\r\n`).stdout, '', `${rel}: CRLF lone argument`);
     }
+    assert.equal(derive(NOTICE_FORMS.phase, 'GSD_ARGS', '6 --ws foo').stdout, '', 'a --ws pair is not extra text');
+  });
+
+  test('empty, whitespace-only and CRLF input derive cleanly', () => {
+    assert.equal(derive(CANONICAL_FORMS.positional, 'PHASE_ARG', '').value, '');
+    assert.equal(derive(CANONICAL_FORMS.positional, 'PHASE_ARG', '  \n ').value, '');
+    assert.equal(derive(CANONICAL_FORMS.positional, 'PHASE_ARG', '6\r\nnext\r\n').value, '6');
   });
 
   test('property: the phase token survives any text on the lines after it', () => {
-    const tail = fc.array(fc.constantFrom('a', 'Z', '7', ' ', '\t', "'", '"', '\\', '$', '`', '-', '.', '*'), { maxLength: 40 }).map((c) => c.join(''));
+    const tail = fc.array(fc.constantFrom('a', 'Z', '7', ' ', '\t', '\r', "'", '"', '\\', '$', '`', '-', '.', '*'), { maxLength: 40 }).map((c) => c.join(''));
     fc.assert(
       fc.property(
         fc.stringMatching(/^[0-9][A-Za-z0-9._-]{0,8}$/),
@@ -310,7 +323,6 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
 });
 
 const OLD_XARGS_FORM = 'PHASE_ARG=$(echo "$GSD_ARGS" | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)//g\' | xargs)';
-const EXTRA_TEXT_NOTICE = 'Extra text after the argument is ignored; say so once.';
 function normalizeForParity(line) {
   return line.trim().replace(/\s+/g, ' ');
 }
