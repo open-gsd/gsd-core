@@ -207,3 +207,111 @@ describe('#4777 the shipped tree', () => {
     }
   });
 });
+
+// #6684: the positional derivation joined every typed line into one argument (and broke on a stray quote).
+// Each case executes the line a workflow actually ships, not the canonical constant, so a workflow that drifts
+// from the canonical form fails here and in the lint.
+describe('#6684 a phase argument followed by more text still resolves', { skip: NO_BASH }, () => {
+  const { spawnSync } = require('node:child_process');
+  const fc = require('fast-check');
+
+  const PHASE_WORKFLOWS = [
+    'verify-work.md', 'secure-phase.md', 'validate-phase.md', 'ui-review.md',
+    'eval-review.md', 'extract-learnings.md', 'ship.md',
+  ];
+  const MILESTONE_WORKFLOW = 'new-milestone.md';
+
+  /** The one shipped assignment line for `name` in a workflow. */
+  function shippedLine(rel, name) {
+    const lines = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8').split('\n');
+    const hits = lines.filter((l) => l.startsWith(`${name}=$(`));
+    assert.equal(hits.length, 1, `${rel}: expected exactly one ${name}= line`);
+    return hits[0];
+  }
+
+  function derive(line, name, typed) {
+    const r = spawnSync('bash', ['-c', `${line}\nprintf '%s' "$${name}"`], {
+      encoding: 'utf8',
+      env: { ...process.env, GSD_ARGS: typed },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: QUICK_SPAWN_TIMEOUT_MS,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return { value: r.stdout, stderr: r.stderr };
+  }
+
+  const TYPED = [
+    '6',
+    '6\nnext step one',
+    '6\nnext step one\nnext step two',
+    '6 --ws foo\nmore',
+    "6\ndon't stop",
+  ];
+
+  for (const rel of PHASE_WORKFLOWS) {
+    test(`${rel}: the first token is the phase, with no error output`, () => {
+      const line = shippedLine(rel, 'PHASE_ARG');
+      for (const typed of TYPED) {
+        const { value, stderr } = derive(line, 'PHASE_ARG', typed);
+        assert.equal(value, '6', JSON.stringify(typed));
+        assert.equal(stderr, '', JSON.stringify(typed));
+      }
+    });
+
+    test(`${rel}: the line is the canonical positional form`, () => {
+      assert.equal(normalizeForParity(shippedLine(rel, 'PHASE_ARG')), normalizeForParity(CANONICAL_FORMS.positional));
+    });
+  }
+
+  test('a --ws pair before the phase leaves the phase as the first token', () => {
+    assert.equal(derive(CANONICAL_FORMS.positional, 'PHASE_ARG', '--ws foo 6\nmore').value, '6');
+    assert.equal(derive(CANONICAL_FORMS.positional, 'PHASE_ARG', '--ws "my team"\n6').value, '6');
+  });
+
+  test('new-milestone keeps the first line whole and drops the lines after it', () => {
+    const line = shippedLine(MILESTONE_WORKFLOW, 'MILESTONE_ARG');
+    assert.equal(normalizeForParity(line), normalizeForParity(CANONICAL_FORMS.milestoneLine));
+    for (const [typed, want] of [
+      ['v1.1 Notifications', 'v1.1 Notifications'],
+      ['v1.1 Notifications\nnext step one', 'v1.1 Notifications'],
+      ["v1.1 Notifications --ws foo\ndon't stop", 'v1.1 Notifications'],
+    ]) {
+      const { value, stderr } = derive(line, 'MILESTONE_ARG', typed);
+      assert.equal(value, want, JSON.stringify(typed));
+      assert.equal(stderr, '', JSON.stringify(typed));
+    }
+  });
+
+  test('the lint rejects a workflow that goes back to the xargs derivation', () => {
+    const text = fs.readFileSync(path.join(DEFAULT_ROOT, 'secure-phase.md'), 'utf8');
+    const reverted = text.replace(shippedLine('secure-phase.md', 'PHASE_ARG'), OLD_XARGS_FORM);
+    assert.equal(inspect(reverted).nonCanonical.length, 1);
+    assert.equal(inspect(text).nonCanonical.length, 0);
+  });
+
+  test('every one of the eight workflows tells the user once that extra text is ignored', () => {
+    for (const rel of [...PHASE_WORKFLOWS, MILESTONE_WORKFLOW]) {
+      const text = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8');
+      assert.equal(text.split(EXTRA_TEXT_NOTICE).length - 1, 1, `${rel}: the ignored-text notice must appear exactly once`);
+    }
+  });
+
+  test('property: the phase token survives any text on the lines after it', () => {
+    const tail = fc.array(fc.constantFrom('a', 'Z', '7', ' ', '\t', "'", '"', '\\', '$', '`', '-', '.', '*'), { maxLength: 40 }).map((c) => c.join(''));
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[0-9][A-Za-z0-9._-]{0,8}$/),
+        fc.array(tail, { maxLength: 4 }),
+        (token, rest) => derive(CANONICAL_FORMS.positional, 'PHASE_ARG', [token, ...rest].join('\n')).value === token,
+      ),
+      { numRuns: 25 },
+    );
+  });
+});
+
+const OLD_XARGS_FORM = 'PHASE_ARG=$(echo "$GSD_ARGS" | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)//g\' | xargs)';
+const EXTRA_TEXT_NOTICE = 'Extra text after the argument is ignored; say so once.';
+function normalizeForParity(line) {
+  return line.trim().replace(/\s+/g, ' ');
+}
+
