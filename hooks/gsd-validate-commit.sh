@@ -133,12 +133,16 @@ INPUT=$(cat)
 
 # Extract command from JSON using Node (handles escaping correctly, no jq needed)
 CMD_ERR=$(mktemp)
-CMD=$(echo "$INPUT" | node -e "
+# #6982: a commit run through another shell tool (lean-ctx ctx_shell/ctx_execute/ctx_call) is mapped to the Bash payload
+# shape by hooks/lib/shell-tool-command.js before the command is read.
+SHELL_TOOL_LIB="$(cd "$(dirname "$0")" && pwd)/lib/shell-tool-command.js"
+CMD=$(echo "$INPUT" | SHELL_TOOL_LIB="$SHELL_TOOL_LIB" node -e "
   let d='';
   process.stdin.on('data',c=>d+=c);
   process.stdin.on('end',()=>{
     try{
-      process.stdout.write(JSON.parse(d).tool_input?.command||'');
+      const {normalizeShellToolPayload}=require(process.env.SHELL_TOOL_LIB);
+      process.stdout.write(normalizeShellToolPayload(JSON.parse(d)).tool_input?.command||'');
     }catch(e){
       process.stderr.write('COMMAND_EXTRACTION_FAILED: '+(e&&e.message?e.message:String(e)));
       process.exit(3);
