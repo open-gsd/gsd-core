@@ -179,7 +179,7 @@ function resume(ctx) {
   if (marked === 'lost') return { text: [`Autopause: the handoff for role ${role} is being claimed by another session; nothing was consumed here.`, ...notes].join('\n') };
   if (marked === 'failed') return { text: [`Autopause: the claim marker for role ${role} could not be written; nothing was consumed.`, ...notes].join('\n') };
 
-  const claimedName = `HANDOFF.claimed.${role}.${sessionId}.json`;
+  const claimedName = shared.claimedHandoffName(role, sessionId);
   const claimedFile = path.join(cwd, '.planning', claimedName);
   let claimed = false;
   try {

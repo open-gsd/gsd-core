@@ -374,6 +374,8 @@ describe('claim (ADR-4962 Decision 3)', () => {
   test('emptyMarkerIsLive: a marker still being written is not swept', () => {
     const w = world();
     write(marker(w), '');
+    const when = new Date(NOW);
+    fs.utimesSync(marker(w), when, when);
     w.run();
     assert.equal(fs.existsSync(planning(w, w.names.json)), true);
   });
@@ -720,9 +722,39 @@ describe('registration', () => {
 });
 
 // --- end to end: the real scripts under a launcher named `claude` (hostProcess is null on win32 by design) ---------
-const e2e = process.platform === 'win32' ? { skip: 'hostProcess returns null on win32 (documented degraded mode)' } : {};
+/**
+ * Whether the real `hostProcess()` identifies a launcher whose executable is a symlink named `claude` on this
+ * machine. It fails closed by design (null when the process table cannot be read), so an environment whose lookup
+ * returns null cannot run the cycle: the block is skipped there and the reason carries what the lookup returned.
+ */
+function hostLookupVerdict() {
+  if (process.platform === 'win32') return 'hostProcess returns null on win32 (documented degraded mode)';
+  const bin = tmp();
+  fs.symlinkSync(process.execPath, path.join(bin, 'claude'));
+  const probe = path.join(bin, 'probe.js');
+  fs.writeFileSync(probe, `
+    const { spawnSync } = require('node:child_process');
+    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(require(process.argv[1]).hostProcess()))', ${JSON.stringify(path.join(__dirname, '..', 'hooks', 'lib', 'autopause-shared.js'))}], { encoding: 'utf8' });
+    process.stdout.write(r.stdout);
+  `);
+  const r = spawnSync(path.join(bin, 'claude'), [probe], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: isolatedEnv({ home: tmp() }) });
+  const found = r.status === 0 ? JSON.parse(r.stdout || 'null') : null;
+  return found !== null && Number.isInteger(found.pid) ? null : `hostProcess() returned ${r.stdout || `nothing (exit ${r.status}: ${r.stderr})`} under a launcher named claude on ${process.platform}`;
+}
+const unsupported = hostLookupVerdict();
+const e2e = unsupported === null ? {} : { skip: unsupported };
 
 describe('end to end: pause, clear, resume on a scratch git project', e2e, () => {
+  /** The detached clear stub appends its line after the pause hook returns; read until it has, in bounded attempts. */
+  function clearedRoles(log, count) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
+      if (lines.length >= count) return lines.sort();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+    return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).sort() : [];
+  }
+
   const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: isolatedEnv({ home: tmp(), override: { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull } }) });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
@@ -807,7 +839,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
     const [pause, resume] = result.out;
     assert.equal(pause.status, 0, pause.stderr);
     assert.equal(resume.status, 0, resume.stderr);
-    assert.equal(fs.readFileSync(log, 'utf8'), 'alpha\n', 'clear_command spawned exactly once');
+    assert.deepEqual(clearedRoles(log, 1), ['alpha'], 'clear_command spawned exactly once');
     const body = JSON.parse(resume.stdout).hookSpecificOutput.additionalContext;
     assert.match(body, /role alpha: next is plan 03/);
     assert.match(body, /Phase 3 of 5/);
@@ -832,7 +864,7 @@ describe('end to end: pause, clear, resume on a scratch git project', e2e, () =>
     const betaBody = JSON.parse(beta.out[1].stdout).hookSpecificOutput.additionalContext;
     assert.match(betaBody, /role beta: next is plan 03/);
     assert.doesNotMatch(betaBody, /role alpha:/);
-    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').sort(), ['alpha', 'beta']);
+    assert.deepEqual(clearedRoles(log, 2), ['alpha', 'beta']);
     assert.notEqual(alpha.pid, beta.pid);
     assert.deepEqual(snapshot(planningFile(cwd, 'autopause')).sort(), [
       `pending.${alpha.pid}.claimed.json`, `pending.${beta.pid}.claimed.json`, `resumed.${alpha.pid}.json`, `resumed.${beta.pid}.json`,

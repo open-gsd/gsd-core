@@ -108,6 +108,11 @@ function handoffPairNames(roleId) {
   return { json: `HANDOFF.latest.${roleId}.json`, md: `.continue-here.latest.${roleId}.md` };
 }
 
+/** The name a consumed slot is renamed to: `HANDOFF.claimed.<role>.<session>.json` (ADR-4962 Decision 3). */
+function claimedHandoffName(roleId, sessionId) {
+  return `HANDOFF.claimed.${roleId}.${sessionId}.json`;
+}
+
 /** Where the capability keeps its records. Computed only: nothing is created here. */
 function statePaths(cwd) {
   return { dir: path.join(cwd, '.planning', 'autopause') };
@@ -455,6 +460,7 @@ module.exports = {
   SESSION_ENV_KEYS,
   autopauseConfig,
   classifyHandoffName,
+  claimedHandoffName,
   consumeRequest,
   HOST_START_SKEW_MS,
   claimPending,
