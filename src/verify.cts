@@ -225,15 +225,23 @@ function verifySummaryCore(
   for (const pattern of patterns) {
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(content)) !== null) {
-      const filePath = m[1];
-      if (!filePath || !isProbableProjectFile(filePath)) continue;
+      if (!m[1]) continue;
       // #2844: skip a backticked path on a future/conditional line — it names a
       // deliverable this phase did NOT produce, so probing it is a false positive.
       const lineStart = content.lastIndexOf('\n', m.index) + 1;
       const lineEnd = content.indexOf('\n', m.index);
       const line = content.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
       if (isFutureMention(line)) continue;
-      mentionedFiles.add(filePath);
+      // #6233: one backtick span may name several paths (`src/a.py src/b.py`). Probe
+      // each whitespace-separated token as its own candidate, never the joined string
+      // (which can never exist). A token must end in a file extension (the capture's own
+      // contract), so a shell-ish span (`cd src/foo && node x.cjs`) adds no directory or
+      // operator candidates. Trailing `,`/`;` from a list written inside one span is dropped.
+      for (const token of m[1].split(/\s+/)) {
+        const filePath = token.replace(/[,;]+$/, '');
+        if (!/\.[a-zA-Z]+$/.test(filePath) || !isProbableProjectFile(filePath)) continue;
+        mentionedFiles.add(filePath);
+      }
     }
   }
 
