@@ -715,7 +715,6 @@ function handleEvaluate(
   git: GitModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
-  const cwd = ctx.projectRoot;
   const rest = args.slice(2);
   const phaseCheck = requirePhaseArg(rest, complexity, EVALUATE_USAGE);
   if (!phaseCheck.ok) return phaseCheck.result;
@@ -752,7 +751,7 @@ function handleEvaluate(
   const { analyzed, successfullyAnalyzedFiles } = analyzeTouchedFiles(ctx, touched, complexity);
 
   // Step 6.
-  const planningDirPath = planningDir(cwd);
+  const planningDirPath = planningDir(ctx);
   const baselineRead = complexity.readBaseline(planningDirPath);
   const evalConfig = readEvalConfig(ctx);
   const evaluation: Evaluation = complexity.evaluateCandidates({
@@ -780,8 +779,7 @@ function scanProposals(
   ctx: ProjectContext,
   complexity: ComplexityModule,
 ): Array<{ phase: string; target_file: string; target_function: string; status: string; score: number }> {
-  const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const results: Array<{ phase: string; target_file: string; target_function: string; status: string; score: number }> = [];
   // #1953 (phase-enumeration-drift guard): phase-directory enumeration has one
   // owner (`listMilestonePhaseDirs`, src/phase-locator.cts). Called unscoped
@@ -902,7 +900,6 @@ function handleDisposition(
   complexity: ComplexityModule,
   windowsOverride: WindowsModule | undefined,
 ): unknown {
-  const cwd = ctx.projectRoot;
   const rest = args.slice(2);
   const usage = dispositionUsage(kind);
 
@@ -969,7 +966,7 @@ function handleDisposition(
   };
   writeTextAtomic(artifactPath, complexity.renderProposal(updatedProposal));
 
-  const planningDirPath = planningDir(cwd);
+  const planningDirPath = planningDir(ctx);
   const baselineRead = complexity.readBaseline(planningDirPath);
   const nextBaselineValue = complexity.reanchorBaseline(baselineRead.baseline, key, liveScore, { phase: resolved.padded });
   const baselineWrite = complexity.writeBaseline(planningDirPath, nextBaselineValue);

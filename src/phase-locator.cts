@@ -430,14 +430,13 @@ function phaseDirectoryContextForRoot(context: PhaseDirectoryContext, root: stri
 /** Usage guidance for every custom-ID writer, using the resolved naming policy. */
 function customPhaseNamingUsage(ctx: ProjectContext, context: PhaseDirectoryContext): string | null {
   requireProjectContext(ctx, 'customPhaseNamingUsage');
-  const cwd = ctx.projectRoot;
   if (context.phaseNaming === 'custom') return null;
   if (context.configError) return `Cannot read phase naming from ${context.configError.path}: ${context.configError.message}. Repair the project config before using a custom ID`;
   let message = 'phase_naming is not custom for this project; configure phase_naming as "custom" before using a custom ID';
   try {
     const defaultsPath = configLoaderModule.globalDefaultsPath();
     const defaults = JSON.parse(fs.readFileSync(defaultsPath, 'utf8')) as Record<string, unknown>;
-    if (typeof defaults.phase_naming === 'string' && defaults.phase_naming.toLowerCase() === 'custom' && fs.existsSync(planningWorkspace.projectConfigPath(cwd))) {
+    if (typeof defaults.phase_naming === 'string' && defaults.phase_naming.toLowerCase() === 'custom' && fs.existsSync(planningWorkspace.projectConfigPath(ctx))) {
       message += `; project config shadows phase_naming from ${defaultsPath}`;
     }
   } catch { /* Missing/unusable defaults do not change effective naming. */ }

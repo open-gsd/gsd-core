@@ -110,10 +110,9 @@ export function readSmartZoneBudget(ctx: ProjectContext): number {
 /** Read and defensively parse the calibration history. Never throws. */
 export function readCalibrationSamples(ctx: ProjectContext): ReturnType<typeof estimation.parseCalibrationDocument> {
   requireProjectContext(ctx, 'readCalibrationSamples');
-  const cwd = ctx.projectRoot;
   let raw: string;
   try {
-    raw = fs.readFileSync(path.join(planningDir(cwd), CALIBRATION_FILENAME), 'utf-8');
+    raw = fs.readFileSync(path.join(planningDir(ctx), CALIBRATION_FILENAME), 'utf-8');
   } catch {
     return [];
   }
@@ -249,8 +248,7 @@ export class PhasesUnreadableError extends Error {
  */
 export function collectCalibrationSamples(ctx: ProjectContext): estimation.CalibrationSample[] {
   requireProjectContext(ctx, 'collectCalibrationSamples');
-  const cwd = ctx.projectRoot;
-  const phasesRoot = path.join(planningDir(cwd), 'phases');
+  const phasesRoot = path.join(planningDir(ctx), 'phases');
   const { value: phases, scope } = listMilestonePhaseDirs(phasesRoot);
   if (scope === SCOPE.UNREADABLE) {
     throw new PhasesUnreadableError(phasesRoot);
@@ -321,7 +319,6 @@ export function collectCalibrationSamples(ctx: ProjectContext): estimation.Calib
  */
 export function cmdEstimateCalibrate(ctx: ProjectContext, _args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdEstimateCalibrate');
-  const cwd = ctx.projectRoot;
   let samples: estimation.CalibrationSample[];
   try {
     samples = collectCalibrationSamples(ctx);
@@ -337,7 +334,7 @@ export function cmdEstimateCalibrate(ctx: ProjectContext, _args: string[], raw: 
   }
   const calibration = estimation.computeCalibration(samples);
 
-  const target = path.join(planningDir(cwd), CALIBRATION_FILENAME);
+  const target = path.join(planningDir(ctx), CALIBRATION_FILENAME);
   let written = true;
   let writeError: string | null = null;
   try {

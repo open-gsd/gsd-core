@@ -188,7 +188,7 @@ function cmdTemplateFill(ctx: ProjectContext, templateType: string | null | unde
         must_haves: { truths: [], artifacts: [], key_links: [] },
         ...fields,
       };
-      const planBase = planningDir(cwd);
+      const planBase = planningDir(ctx);
       const projectRef = toPosixPath(path.relative(cwd, path.join(planBase, 'PROJECT.md')));
       const roadmapRef = toPosixPath(path.relative(cwd, path.join(planBase, 'ROADMAP.md')));
       const stateRef = toPosixPath(path.relative(cwd, path.join(planBase, 'STATE.md')));

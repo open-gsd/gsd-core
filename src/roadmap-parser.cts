@@ -1652,7 +1652,7 @@ function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws
   // not from the in-progress bullet guess below.
   let versionFromState = false;
   try {
-    const statePath = path.join(planningDir(cwd, ws), 'STATE.md');
+    const statePath = path.join(planningDir(ctx, ws), 'STATE.md');
     const stateRaw = platformReadSync(statePath);
     if (stateRaw !== null) {
       const milestoneScalar = readStateMilestoneScalar(stateRaw);
@@ -1718,7 +1718,7 @@ function extractCurrentMilestoneScoped(content: string, ctx?: ProjectContext, ws
   let bracketScopeConvention: string | null = phaseIdConvention ?? null;
   if (phaseIdConvention === undefined) {
     try {
-      bracketScopeConvention = resolvePhaseIdConvention(cwd, ws);
+      bracketScopeConvention = resolvePhaseIdConvention(ctx, ws);
     } catch { /* unresolvable convention → preserve the legacy fallback */ }
   }
   if (headingMatches.length === 0) {
@@ -3177,7 +3177,7 @@ function currentMilestoneRawRanges(
   let version: string | null = null;
   let stateAssertsNoMilestone = false;
   try {
-    const statePath = path.join(planningDir(cwd), 'STATE.md');
+    const statePath = path.join(planningDir(ctx), 'STATE.md');
     const stateRaw = platformReadSync(statePath);
     if (stateRaw !== null) {
       const milestoneScalar = readStateMilestoneScalar(stateRaw);

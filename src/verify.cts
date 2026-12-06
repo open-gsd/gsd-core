@@ -60,7 +60,7 @@ const { buildPlanningSnapshot } = planningSnapshotMod;
 import onboardProjectionMod = require('./onboard-projection.cjs');
 const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
@@ -1785,7 +1785,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
   if (!phase) {
     error('phase required');
   }
-  const rootCtx = contextForRoot(cwd);
+  const rootCtx = ctx;
   const phaseInfoRaw = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   if (!phaseInfoRaw || !(phaseInfoRaw as unknown as Record<string, unknown>)['found']) {
     // An unresolvable phase is "could not look" (#5170): there is no phase to evaluate.
@@ -2411,7 +2411,7 @@ function diagnosticToIssueEntry(diagnostic: HealthDiagnostic, slash: (name: stri
 function cmdValidateConsistency(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdValidateConsistency');
   const cwd = ctx.projectRoot;
-  const planBase = planningDir(cwd);
+  const planBase = planningDir(ctx);
   const roadmapPath = path.join(planBase, 'ROADMAP.md');
   const errors: string[] = [];
   const warnings: IssueEntry[] = [];
@@ -2433,7 +2433,7 @@ function cmdValidateConsistency(ctx: ProjectContext, raw: boolean): void {
   // verbatim — not a second, independently-drifting copy) plus the four new
   // C001-C004 rules, against the same `PlanningSnapshot` `validate.health`
   // builds.
-  const snapshot = buildPlanningSnapshot(contextForRoot(cwd));
+  const snapshot = buildPlanningSnapshot(ctx);
   const diagnostics = evaluateConsistencyRules(snapshot);
 
   // Every current C0NN/W006/W007 diagnostic is `SEVERITY.WARNING` (confirmed
@@ -2486,7 +2486,7 @@ function cmdValidateHealth(
   // rootBase resolves to the PROJECT-scoped planning root (`.planning[/<project>]`
   // — PROJECT.md, config.json live here; #3749). Workstream-free by construction:
   // planningDir(cwd, null) honors GSD_PROJECT and suppresses GSD_WORKSTREAM.
-  const rootBase = planningDir(cwd, null);
+  const rootBase = planningDir(ctx, null);
   const _slashRuntime = resolveRuntime(cwd);
   const slash = (name: string) => formatGsdSlash(name, _slashRuntime) as string;
 
@@ -2549,7 +2549,7 @@ function cmdValidateHealth(
   // (`verify.cts`, W024) verbatim, advisory-only: it only ever appends to
   // `warnings`, never touches `status`/`errors`/the repair set.
   {
-    const wsBase = planningDir(cwd);
+    const wsBase = planningDir(ctx);
     const statePath = path.join(wsBase, 'STATE.md');
     if (fs.existsSync(statePath)) {
       try {
@@ -2677,7 +2677,6 @@ function cmdValidateAgents(ctx: ProjectContext, raw: boolean): void {
 function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[]): void {
   requireProjectContext(ctx, 'cmdStampCodebaseMap');
   // #6879 (ADR-4908 §3): the map documents live under the project root; the stamped HEAD is the checkout's.
-  const cwd = ctx.projectRoot;
   const gitCwd = ctx.worktreeRoot;
   // Non-hoisted: load-order matters for circular dep guard
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- drift.cjs is an export= CommonJS module
@@ -2699,7 +2698,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // must not conjure the directory. The per-document existence check inside
     // the lock is the one that matters -- a map deleted after this probe lands
     // on `no-codebase-map` there rather than being recreated as stubs.
-    const codebaseDir = path.join(planningDir(cwd), 'codebase');
+    const codebaseDir = path.join(planningDir(ctx), 'codebase');
     if (!fs.existsSync(codebaseDir)) {
       emit(skip('no-codebase-dir'));
       return;
@@ -2733,7 +2732,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // one that resolved HEAD or listed the present documents before waiting on
     // the lock would write its now-stale sha over the newer one, or recreate a
     // document deleted while it waited as a frontmatter-only stub.
-    const result = withPlanningLock(cwd, () => {
+    const result = withPlanningLock(ctx, () => {
       const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
       if (revProbe.exitCode !== 0) return skip('not-a-git-repo');
       const commit = revProbe.stdout.trim();

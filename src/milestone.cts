@@ -123,7 +123,6 @@ interface MilestoneCompleteOptions {
 
 function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdRequirementsMarkComplete');
-  const cwd = ctx.projectRoot;
   if (!reqIdsRaw || reqIdsRaw.length === 0) {
     error('requirement IDs required. Usage: requirements mark-complete REQ-01,REQ-02 or REQ-01 REQ-02');
   }
@@ -140,7 +139,7 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
     error('no valid requirement IDs found');
   }
 
-  const reqPath = planningPaths(cwd).requirements;
+  const reqPath = planningPaths(ctx).requirements;
   if (!fs.existsSync(reqPath)) {
     output({ updated: false, reason: 'REQUIREMENTS.md not found', ids: reqIds }, raw, 'no requirements file');
     return;
@@ -451,7 +450,6 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
  */
 function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdRequirementsRevertPhase');
-  const cwd = ctx.projectRoot;
   const reqIds = (reqIdsRaw || [])
     .join(' ')
     .replace(/[\[\]]/g, '')
@@ -464,7 +462,7 @@ function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], ra
     return;
   }
 
-  const reqPath = planningPaths(cwd).requirements;
+  const reqPath = planningPaths(ctx).requirements;
   if (!fs.existsSync(reqPath)) {
     output(
       { reverted: [], unchanged: reqIds, total: reqIds.length, reason: 'REQUIREMENTS.md not found' },
@@ -585,7 +583,6 @@ const SHIP_GATE_RUN_BUDGET_MS = 300_000;
  * `now` and `deps` are the test seams (clock, predicate shell).
  */
 function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs: string[], scope: string, version: string, now: () => number = Date.now, deps?: Parameters<typeof import('./gate-predicate.cjs').evaluateCheckPredicate>[1]): { blocked: ShipGateBlock[]; warnings: ShipGateWarning[] } {
-  const cwd = ctx.projectRoot;
   /* eslint-disable @typescript-eslint/no-require-imports -- #5482 lazy: loop-resolver pulls in the capability registry */
   const { resolveActiveHooksForPoint } = require('./loop-resolver.cjs') as typeof import('./loop-resolver.cjs');
   const { evaluateCheckPredicate } = require('./gate-predicate.cjs') as typeof import('./gate-predicate.cjs');
@@ -610,11 +607,11 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   // (init.cts guardedFindPhase); a dir no roadmap id reaches keeps the literal dir token.
   const tokenByDir = new Map<string, string>();
   if (gates.length > 0 && phaseDirs.length > 0) {
-    const roadmapPath = planningPaths(cwd).roadmap;
+    const roadmapPath = planningPaths(ctx).roadmap;
     const roadmap = fs.existsSync(roadmapPath) ? fs.readFileSync(roadmapPath, 'utf-8') : '';
     const window = milestoneWindow(ctx, roadmap, version);
     const config = configLoader.loadConfig(ctx);
-    for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(cwd))) {
+    for (const id of roadmapParserMod.scanMilestonePhaseIds(window, resolvePhaseIdConvention(ctx))) {
       const found = phaseLocatorMod.guardedFindPhase(ctx, id, config.project_code, config.phase_naming);
       if (found) tokenByDir.set(path.basename(found.directory), found.phase_number);
     }
@@ -705,17 +702,17 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     );
   }
 
-  const roadmapPath = planningPaths(cwd).roadmap;
-  const reqPath = planningPaths(cwd).requirements;
-  const statePath = planningPaths(cwd).state;
+  const roadmapPath = planningPaths(ctx).roadmap;
+  const reqPath = planningPaths(ctx).requirements;
+  const statePath = planningPaths(ctx).state;
   // #1911: derive the archive base from the workstream-aware planning root so
   // `milestone complete --ws` archives into the workstream, not root. planningPaths(cwd).planning
   // resolves to the workstream base when GSD_WORKSTREAM is set and to root .planning otherwise
   // (flat mode is a no-op).
-  const planningBase = planningPaths(cwd).planning;
+  const planningBase = planningPaths(ctx).planning;
   const milestonesPath = path.join(planningBase, 'MILESTONES.md');
   const archiveDir = path.join(planningBase, 'milestones');
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   const today = realClock.localToday();
   const milestoneName = options.name || version;
 
@@ -809,7 +806,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // #2761/#4304: resolve once for every phase-directory consumer in this
   // command. The matcher opts in only for bracket; the milestone enumerator
   // retains the full resolved value it already accepted.
-  const phaseConvention = resolvePhaseIdConvention(cwd);
+  const phaseConvention = resolvePhaseIdConvention(ctx);
 
   // Guard: prevent marking complete when ROADMAP still lists phases that have
   // no directory on disk (disk_status: no_directory). This catches the case
@@ -1483,7 +1480,7 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
   // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
   // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
   const cwd = ctx.projectRoot;
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   const confirm = Array.isArray(args) && args.includes('--confirm');
   // --force skips only the uncommitted-changes guard (#1447); the directories,
   // uncommitted edits included, are still archived.
@@ -1608,7 +1605,6 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
  * pass it explicitly.
  */
 function archivePhaseDirectories(ctx: ProjectContext, phasesDir: string, dirs: ReadonlyArray<{ name: string }>, archiveVersionOverride: string | null = null): { archiveDir: string; archived: number } {
-  const cwd = ctx.projectRoot;
   // Self-protecting (#2288 security defense in depth): the sole current caller
   // (`cmdPhasesClear`) already validates the override, but re-test it here so a
   // future caller cannot reopen the path-traversal sink at line ~742. An override
@@ -1640,7 +1636,7 @@ function archivePhaseDirectories(ctx: ProjectContext, phasesDir: string, dirs: R
   if (!archiveVersion) {
     archiveVersion = `archived-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 8)}`;
   }
-  const archivePhasesDir = path.join(planningPaths(cwd).planning, 'milestones', `${archiveVersion}-phases`);
+  const archivePhasesDir = path.join(planningPaths(ctx).planning, 'milestones', `${archiveVersion}-phases`);
   platformEnsureDir(archivePhasesDir);
   let archived = 0;
   for (const entry of dirs) {
@@ -1847,9 +1843,8 @@ function writeQuickArchiveReadme(archiveQuickDir: string): void {
  * stale-safe proof.
  */
 function listQuickTaskDirsForArchive(ctx: ProjectContext): Array<{ name: string; abs: ContainedPath }> {
-  const cwd = ctx.projectRoot;
-  const planningBase = planningPaths(cwd).planning;
-  const quickDir = planningPaths(cwd).quick;
+  const planningBase = planningPaths(ctx).planning;
+  const quickDir = planningPaths(ctx).quick;
   let sourceEntries: fs.Dirent[];
   try {
     sourceEntries = fs.readdirSync(quickDir, { withFileTypes: true });
@@ -1912,9 +1907,8 @@ function listQuickTaskDirsForArchive(ctx: ProjectContext): Array<{ name: string;
  * TRUE count, never a false `0`/`false`).
  */
 function archiveQuickTaskDirectories(ctx: ProjectContext, version: string): { archiveDir: string; archived: number; entries: string[] } {
-  const cwd = ctx.projectRoot;
-  const planningBase = planningPaths(cwd).planning;
-  const quickDir = planningPaths(cwd).quick;
+  const planningBase = planningPaths(ctx).planning;
+  const quickDir = planningPaths(ctx).quick;
   const archiveQuickDir = path.join(planningBase, 'milestones', `${version}-quick`);
 
   // #2142 MAJOR 5 (review): dirNames is the SAME selection
@@ -2036,8 +2030,8 @@ function cmdQuickArchive(ctx: ProjectContext, version: string, options: QuickArc
     error(`milestone.archive-quick: version "${version}" is invalid — a milestone version label may contain only letters, digits, '.', '-' and '_', and must not contain path separators or "..".`);
   }
 
-  const statePath = planningPaths(cwd).state;
-  const planningBase = planningPaths(cwd).planning;
+  const statePath = planningPaths(ctx).state;
+  const planningBase = planningPaths(ctx).planning;
   const toPosixRel = (p: string): string => path.relative(cwd, p).split(path.sep).join('/');
 
   // --dry-run: preview only, mutates nothing. #2142 MAJOR 5 (review): routed
