@@ -202,7 +202,7 @@ function decide(input, deps = productionDeps()) {
 }
 
 /**
- * `node gsd-pause-hook.js <subcommand>` is the operator entry (`/gsd:autopause`, the pause-work arm step); the Stop hook
+ * `node gsd-pause-hook.js <subcommand>` is the operator entry (the autopause command, the pause-work arm step); the Stop hook
  * is the same file with no argument and the event on stdin. The entry prints one JSON line and always exits 0.
  */
 function operatorEntry(argv) {
