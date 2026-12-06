@@ -975,7 +975,7 @@ for (const [label, opts] of [
   ['WSL_DISTRO_NAME', { env: { WSL_DISTRO_NAME: 'Ubuntu' } }],
   ['/proc/version via FAKE_WSL_HOST_PREAMBLE', { env: { WSL_DISTRO_NAME: '' }, preamble: FAKE_WSL_HOST_PREAMBLE }],
 ]) {
-  test(`#5888 a faked-win32 installer on a WSL host still exits with the WSL warning (${label})`, (t) => {
+  test(`#5888 a faked-win32 installer on a WSL host still exits with the WSL warning (control, ${label})`, (t) => {
     const result = runWin32InstallerChild(t, GSD_5888_BARE_WIN32_REQUIRE, { ...opts, isolateWsl: false, tmpPrefix: 'gsd-5888-wsl-' });
     assert.equal(result.exitCode, 1, `expected exit 1; got outcome=${result.outcome} exitCode=${result.exitCode} stderr=${result.stderr.slice(-800)}`);
     assert.match(result.stderr, WSL_WARNING_PATTERN);

@@ -487,7 +487,7 @@ describe('#5850 the installer writes the shell key', () => {
   // fake host is real), with it the probe must reach finishInstall().
   const fakeWslHost = { preamble: FAKE_WSL_HOST_PREAMBLE, env: { WSL_DISTRO_NAME: 'Ubuntu' } };
 
-  test('#5888 on a faked WSL host the probe takes the installer WSL exit without the isolation', (t) => {
+  test('#5888 on a faked WSL host the probe takes the installer WSL exit without the isolation (control)', (t) => {
     const result = runProbe(t, { ...fakeWslHost, isolateWsl: false });
     assert.equal(result.exitCode, 1, `expected exit 1; got outcome=${result.outcome} exitCode=${result.exitCode} stderr=${result.stderr.slice(-800)}`);
     assert.match(result.stderr, WSL_WARNING_PATTERN);

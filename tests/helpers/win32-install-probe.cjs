@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Faked-win32 installer child (#5100, #5850, #5888).
+ * Faked-win32 installer child (#5100, #5848, #5850, #5888).
  *
  * Several tests present a child process as win32 (`process.platform` is a configurable own property)
  * and then require `bin/install.js`. That child still inherits the real host, and the installer's
