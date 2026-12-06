@@ -6250,15 +6250,21 @@ const DONE = { id: '01-01', has_summary: true };
 describe('#6096: decideAllSummarized', () => {
   const answer = (status) => ({ status, route: ALL_SUMMARIZED_ROUTES[status].command });
 
-  test('parity with the routing table: resume-at-gates holds for exactly the statuses VERIFICATION_ROUTES routes to execute-phase', () => {
+  test('parity with the routing table: resume-at-gates holds for exactly the statuses VERIFICATION_ROUTES routes to execute-phase, plus an unmarked skipped (#6943)', () => {
     const routed = Object.values(VERIFICATION_STATUS).filter((s) => ALL_SUMMARIZED_ROUTES[s].command === 'execute-phase').sort();
     assert.deepEqual(routed, ['missing', 'stale'], 'the table routes exactly these to execute-phase');
     for (const status of Object.values(VERIFICATION_STATUS)) {
       for (const phaseMarked of [true, false]) {
         const got = decideAllSummarized({ ...NO_FACTS, phaseMarked }, answer(status));
-        assert.equal(got === D.RESUME_AT_GATES, routed.includes(status), `${status} marked=${phaseMarked} -> ${got}`);
+        const expected = routed.includes(status) || (status === VERIFICATION_STATUS.SKIPPED && !phaseMarked);
+        assert.equal(got === D.RESUME_AT_GATES, expected, `${status} marked=${phaseMarked} -> ${got}`);
       }
     }
+  });
+
+  test('#6943: skipped resumes at the gates while unmarked and exits unchanged once marked', () => {
+    assert.equal(decideAllSummarized({ ...NO_FACTS, phaseMarked: false }, answer(VERIFICATION_STATUS.SKIPPED)), D.RESUME_AT_GATES);
+    assert.equal(decideAllSummarized({ ...NO_FACTS, phaseMarked: true }, answer(VERIFICATION_STATUS.SKIPPED)), D.EXIT_UNCHANGED);
   });
 
   test('a fresh passed report: exit unchanged when marked, update the roadmap when not', () => {
