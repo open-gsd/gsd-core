@@ -1721,7 +1721,7 @@
     {
       "id": "SEAM.project-context.enforced-by",
       "klass": "SEAM",
-      "value": "test:tests/project-context.test.cjs",
+      "value": "lint-rule:no-raw-root-resolution",
       "line": 923
     },
     {

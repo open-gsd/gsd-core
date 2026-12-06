@@ -35,7 +35,7 @@ import configLoader = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 import { normalizeLegacyKeys } from './configuration.cjs';
-import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { resolveProjectContext, requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 import { sanitizeLabel } from './security.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 
@@ -456,7 +456,7 @@ export function gitWorktreeInfoInternal(
     if (insideStdout !== 'true') {
       return { inside: false, worktreeRoot: null };
     }
-    const rootResult = execGit(['rev-parse', '--show-toplevel'], { cwd, timeout: 5000 });
+    const rootResult = probeGitTopLevel(cwd, execGit, { timeout: 5000 });
     if (rootResult.exitCode !== 0) {
       return { inside: true, worktreeRoot: null };
     }

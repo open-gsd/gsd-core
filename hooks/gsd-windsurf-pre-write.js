@@ -68,16 +68,29 @@ const SPAWNOPT = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeou
 // loses nothing; requiring the artifact unguarded would throw at load and the
 // containment guard would silently stop running.
 let readOnlyGitEnv = (base = process.env) => base;
+// The top-level probe is owned by the Project Context seam (ADR-4908 §6, #6047): no hook spells
+// `rev-parse --show-toplevel` itself. Absent seam => the probe reports "could not run" below and
+// this guard fails open, as its catch block already does.
+let probeGitTopLevel = null;
 try {
   const { ensureRuntimeBuild } = require('../gsd-core/bin/ensure-runtime-build.cjs');
   ensureRuntimeBuild();
   ({ readOnlyGitEnv } = require('../gsd-core/bin/lib/read-only-git-env.cjs'));
+  ({ probeGitTopLevel } = require('../gsd-core/bin/lib/project-context.cjs'));
 } catch {
-  // artifact absent and not buildable: keep the inert fallback above
+  // artifact absent and not buildable: keep the inert fallbacks above
 }
 
 function git(args, cwd) {
   return spawnSync('git', args, { ...SPAWNOPT, cwd, env: readOnlyGitEnv(gitEnv()) });
+}
+
+const SEAM_UNAVAILABLE = Object.freeze({ status: null, stdout: '', signal: null, error: new Error('project-context seam unavailable') });
+
+// The result is the raw spawnSync object, passed through the seam unchanged.
+function gitTopLevel(cwd) {
+  if (probeGitTopLevel === null) return SEAM_UNAVAILABLE;
+  return probeGitTopLevel(cwd, (args, o) => git(args, o.cwd));
 }
 
 // Walk up from `start` to find the nearest existing DIRECTORY (not merely an
@@ -116,7 +129,7 @@ process.stdin.on('end', () => {
 
     // Determine the active project's git root. No git root at all -> nothing
     // to enforce a boundary against -> fail open.
-    const cwdTopResult = git(['rev-parse', '--show-toplevel'], cwd);
+    const cwdTopResult = gitTopLevel(cwd);
     // #3911: a timeout/spawn-failure result is indistinguishable from a clean
     // "no git root here" answer by status/stdout alone — reportIfUndetermined
     // is a no-op on a genuine negative and only fires when the probe itself
@@ -140,7 +153,7 @@ process.stdin.on('end', () => {
     );
     if (!checkDir) { allow(undefined); return; } // synthetic path with no existing ancestor — fail open
 
-    const fileTopResult = git(['rev-parse', '--show-toplevel'], checkDir);
+    const fileTopResult = gitTopLevel(checkDir);
     reportIfUndetermined('gsd-windsurf-pre-write', 'git rev-parse --show-toplevel (file location)', fileTopResult);
     if (fileTopResult.status !== 0 || !fileTopResult.stdout) {
       // Not inside any git worktree. Distinguish "inside a .git/ internals

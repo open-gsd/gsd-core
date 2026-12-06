@@ -53,16 +53,30 @@ const SPAWNOPT = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeou
 // loses nothing; requiring the artifact unguarded would throw at load and the
 // containment guard would silently stop running.
 let readOnlyGitEnv = (base = process.env) => base;
+// The top-level probe is owned by the Project Context seam (ADR-4908 §6, #6047): no hook spells
+// `rev-parse --show-toplevel` itself. Absent seam => the probe reports "could not run" below and
+// this guard fails open, the same policy as any other crash (ON_CRASH above).
+let probeGitTopLevel = null;
 try {
   const { ensureRuntimeBuild } = require('../gsd-core/bin/ensure-runtime-build.cjs');
   ensureRuntimeBuild();
   ({ readOnlyGitEnv } = require('../gsd-core/bin/lib/read-only-git-env.cjs'));
+  ({ probeGitTopLevel } = require('../gsd-core/bin/lib/project-context.cjs'));
 } catch {
-  // artifact absent and not buildable: keep the inert fallback above
+  // artifact absent and not buildable: keep the inert fallbacks above
 }
 
 function git(args, cwd) {
   return spawnSync('git', args, { ...SPAWNOPT, cwd, env: readOnlyGitEnv(gitEnv()) });
+}
+
+const SEAM_UNAVAILABLE = Object.freeze({ status: null, stdout: '', signal: null, error: new Error('project-context seam unavailable') });
+
+// `queries` ride the same spawn as the top level (one line each, in order); the result is the
+// raw spawnSync object, passed through the seam unchanged.
+function gitTopLevel(cwd, queries) {
+  if (probeGitTopLevel === null) return SEAM_UNAVAILABLE;
+  return probeGitTopLevel(cwd, (args, o) => git(args, o.cwd), queries ? { queries } : undefined);
 }
 
 // Walk up from `start` to find the nearest existing directory.
@@ -205,7 +219,7 @@ process.stdin.on('end', () => {
     // regex below also rejects — the same guard outcome as symbolic-ref's
     // exit-128/empty-stdout failure. Do not change any timeout value as part
     // of this change, only the spawn count.
-    const combinedResult = git(['rev-parse', '--git-dir', '--abbrev-ref', 'HEAD', '--show-toplevel'], cwd);
+    const combinedResult = gitTopLevel(cwd, ['--git-dir', '--abbrev-ref', 'HEAD']);
     // #3911: a timeout/spawn-failure result is indistinguishable from a clean
     // "not a git repo" answer by status/stdout alone — reportIfUndetermined
     // is a no-op on a genuine negative and only fires the diagnostic when the
@@ -312,7 +326,7 @@ process.stdin.on('end', () => {
     // case differences between realpathSync and path.resolve, forward- vs
     // back-slash inconsistencies) — both values come from the same git binary
     // in the same format by definition.
-    const fileTopResult = git(['rev-parse', '--show-toplevel'], checkDir);
+    const fileTopResult = gitTopLevel(checkDir);
     reportIfUndetermined('gsd-worktree-path-guard', 'git rev-parse --show-toplevel (file location)', fileTopResult);
 
     if (fileTopResult.status !== 0 || !fileTopResult.stdout) {

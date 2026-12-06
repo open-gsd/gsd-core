@@ -40,7 +40,7 @@ const { output, ERROR_REASON } = ioMod;
 const error: typeof ioMod.error = ioMod.error;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
-import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 const { loadConfig } = configLoaderMod;
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -327,7 +327,7 @@ function runPreflight(
       continue;
     }
 
-    const top = run(dir, ['rev-parse', '--show-toplevel']);
+    const top = probeGitTopLevel(dir, exec, { timeout });
     if (isSpawnTimeout(top)) {
       fail('git_timeout', { error: 'git rev-parse timed out' });
       continue;
