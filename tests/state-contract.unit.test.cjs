@@ -374,7 +374,7 @@ describe('state contract — Phase Status Module consumers (#5060)', () => {
     assert.strictEqual(statusFor(tmpDir, 'COMPLETED - signed off'), PHASE_STATUS.COMPLETE);
   });
 
-  test('mapsCompletenessToPending (a word that merely begins with Complete is not the token)', (t) => {
+  test('(control) mapsCompletenessToPending (a word that merely begins with Complete is not the token)', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     assert.strictEqual(statusFor(tmpDir, 'Completeness pending'), PHASE_STATUS.PENDING);
