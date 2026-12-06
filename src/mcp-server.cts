@@ -222,15 +222,15 @@ function callTool(name: string, args: unknown, ctx: McpContext): { content: Arra
     if (name === 'gsd_read_state') {
       const p = asString(a.path);
       if (!p) return { isError: true, content: [{ type: 'text', text: 'gsd_read_state requires string "path".' }] };
-      const io = stateIo.createStateIO({ io: 'filesystem' });
-      return { content: [{ type: 'text', text: io.read(p) }] };
+      const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
+      return { content: [{ type: 'text', text: io.read(path.resolve(cwd, p)) }] };
     }
     if (name === 'gsd_write_state') {
       const p = asString(a.path);
       const content = asString(a.content);
       if (!p || content === null) return { isError: true, content: [{ type: 'text', text: 'gsd_write_state requires string "path" and "content".' }] };
-      const io = stateIo.createStateIO({ io: 'filesystem' });
-      io.write(p, content);
+      const io = stateIo.createStateIO({ io: 'filesystem' }, { root: path.join(cwd, '.planning') });
+      io.write(path.resolve(cwd, p), content);
       return { content: [{ type: 'text', text: JSON.stringify({ ok: true, path: p }) }] };
     }
     return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] };
