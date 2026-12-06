@@ -604,8 +604,8 @@ describe('#6811: a phase directory argument spelled through a symlinked checkout
       const rootedAtLink = refusal(p.root, argv(viaLink, ['--cwd', link]));
       const real = refusal(p.root, argv(realDir));
       for (const envelope of [linked, rootedAtLink, real]) assert.equal(envelope.reason, 'verification_status_invalid', verb);
-      assert.equal(linked.message, rootedAtLink.message, `${verb} names the report as a call rooted at the link does`);
-      assert.notEqual(linked.message, real.message, `${verb} does not re-spell the root of the report it refuses`);
+      assert.deepEqual(linked, rootedAtLink, `${verb} refuses the report as a call rooted at the link does`);
+      assert.notDeepEqual(linked, real, `${verb} does not re-spell the root of the report it refuses`);
     }
   });
 
