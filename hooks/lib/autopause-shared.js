@@ -268,7 +268,14 @@ function pidRecordPath(dir, name, pid) {
 /** Exclusive create of a per-process record: 'written', 'exists', or 'failed'. Creates the directory only here. */
 function writeExclusive(file, record) {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const dir = path.dirname(file);
+    // A committed directory symlink must not redirect the record out of the project.
+    for (const candidate of [path.dirname(dir), dir]) {
+      let st = null;
+      try { st = fs.lstatSync(candidate); } catch { /* absent: created below */ }
+      if (st !== null && !st.isDirectory()) return 'failed';
+    }
+    fs.mkdirSync(dir, { recursive: true });
     const fd = fs.openSync(file, 'wx');
     try {
       fs.writeFileSync(fd, JSON.stringify(record));

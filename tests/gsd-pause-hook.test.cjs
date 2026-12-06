@@ -199,6 +199,20 @@ describe('the pause request', () => {
     assert.equal(w.run().output.decision, 'block');
   });
 
+  test('symlinkedStateDirIsRefused: a committed .planning/autopause symlink receives no record', (t) => {
+    const w = world({ used: 90 });
+    const target = fs.mkdtempSync(path.join(w.tmpdir, 'elsewhere-'));
+    fs.mkdirSync(path.join(w.cwd, '.planning'), { recursive: true });
+    try {
+      fs.symlinkSync(target, path.join(w.cwd, '.planning', 'autopause'));
+    } catch {
+      t.skip('symlinks unavailable');
+      return;
+    }
+    w.run();
+    assert.deepEqual(fs.readdirSync(target), []);
+  });
+
   test('requestIntervalBoundary: request_interval_minutes is honored', () => {
     const w = world({ autopause: { enabled: true, request_interval_minutes: 5 }, used: 90 });
     assert.equal(w.run().output.decision, 'block');
