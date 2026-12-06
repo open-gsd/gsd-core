@@ -6,8 +6,8 @@
  * GSD Tools Tests — Codebase Drift Detection (#2003)
  *
  * Unit tests for bin/lib/drift.cjs plus CLI surface via verify codebase-drift.
- * Exercises the six drift categories (new dir, barrel, migration, route,
- * modified, deleted),
+ * Exercises the seven drift categories (new dir, new file, barrel, migration,
+ * route, modified, deleted),
  * threshold gating, warn vs. auto-remap, last_mapped_commit round-trip,
  * config validation, mapper --paths passthrough, and graceful failure paths.
  */
@@ -145,6 +145,61 @@ describe('detectDrift — categories', () => {
       newDirs.length,
       0,
       'src/lib is mapped — no new_dir drift',
+    );
+  });
+
+  // #6236: a file added at the repository root adds no directory, so it must not be
+  // reported under `New directories`.
+  test('#6236: a root-level added file is a new_file, not a new_dir', () => {
+    const result = detectDrift({
+      addedFiles: ['engine.py'],
+      modifiedFiles: [],
+      deletedFiles: [],
+      documents: { 'STRUCTURE.md': baseStructure },
+      threshold: 1,
+    });
+    assert.deepStrictEqual(result.elements, [{ category: 'new_file', path: 'engine.py' }]);
+    assert.match(result.message, /New files at the repository root:\n {2}- engine\.py/);
+    assert.doesNotMatch(result.message, /New directories/);
+  });
+
+  test('#6236: a nested added file still reports new_dir', () => {
+    const result = detectDrift({
+      addedFiles: ['newpkg/thing.ts'],
+      modifiedFiles: [],
+      deletedFiles: [],
+      documents: { 'STRUCTURE.md': baseStructure },
+      threshold: 1,
+    });
+    assert.deepStrictEqual(result.elements, [{ category: 'new_dir', path: 'newpkg/thing.ts' }]);
+    assert.match(result.message, /New directories:\n {2}- newpkg\/thing\.ts/);
+    assert.doesNotMatch(result.message, /New files at the repository root/);
+  });
+
+  test('#6236: a mapped root file is not drift', () => {
+    const result = detectDrift({
+      addedFiles: ['engine.py'],
+      modifiedFiles: [],
+      deletedFiles: [],
+      documents: { 'STRUCTURE.md': `${baseStructure}\n- \`engine.py\` — entry point\n` },
+    });
+    assert.deepStrictEqual(result.elements, []);
+  });
+
+  test('#6236: root and nested files are reported under their own headings', () => {
+    const result = detectDrift({
+      addedFiles: ['engine.py', 'newpkg\\thing.ts', 'setup.cfg'],
+      modifiedFiles: [],
+      deletedFiles: [],
+      documents: { 'STRUCTURE.md': baseStructure },
+    });
+    assert.deepStrictEqual(
+      result.elements.map((e) => `${e.category}:${e.path}`).sort(),
+      ['new_dir:newpkg/thing.ts', 'new_file:engine.py', 'new_file:setup.cfg'],
+    );
+    assert.ok(
+      result.message.indexOf('New directories:') < result.message.indexOf('New files at the repository root:'),
+      'headings follow DRIFT_CATEGORIES order',
     );
   });
 
@@ -474,7 +529,7 @@ describe('detectDrift — defensive paths', () => {
     assert.ok(Array.isArray(DRIFT_CATEGORIES));
     assert.deepStrictEqual(
       [...DRIFT_CATEGORIES].sort(),
-      ['barrel', 'deleted', 'migration', 'modified', 'new_dir', 'route'],
+      ['barrel', 'deleted', 'migration', 'modified', 'new_dir', 'new_file', 'route'],
     );
   });
 });
