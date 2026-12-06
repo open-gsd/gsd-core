@@ -4134,9 +4134,10 @@ function curlCertOpensSecret(words, k) {
 }
 
 // Whether the last field of an expansion of `text`, a curl word holding a `${…}`, is a cert option whose value is the
-// next word (`a${o:- -E} f:pw`): the word's own blanks held as curlWordOpensSecret holds them, the expansion cut by
-// curlExpansionFields, and a parameter withoutBareParams takes out read as empty, as curlFieldsOpenSecret reads a cert
-// option. A word that leaves fewer than three blank characters free is judged one.
+// next word (`a${o:- -E} f:pw`, `"a b"${o:- -E } f:pw`): the word's own blanks held as curlWordOpensSecret holds them,
+// the expansion cut by curlExpansionFields, an empty field (which a blank at its end leaves) passed over, and a parameter
+// withoutBareParams takes out read as empty, as curlFieldsOpenSecret reads a cert option. A word that leaves fewer than
+// three blank characters free is judged one.
 function curlWordEndsInCertOption(text) {
   const held = HELD_BLANKS.filter((c) => !text.includes(c)).slice(0, 3);
   if (held.length < 3) return true;
@@ -4144,7 +4145,8 @@ function curlWordEndsInCertOption(text) {
   const restore = (v) => v.replace(heldRe, (c) => ' \t\n'[held.indexOf(c)]);
   return curlExpansionMatches(holdWordBlanks(text, held), (v) => {
     const cut = curlExpansionFields(v);
-    return cut !== null && curlTakesCertValue(restore(withoutBareParams(cut[cut.length - 1])));
+    const fields = cut === null ? [] : cut.filter((f) => f !== '');
+    return fields.length > 0 && curlTakesCertValue(restore(withoutBareParams(fields[fields.length - 1])));
   });
 }
 
