@@ -6480,3 +6480,127 @@ describe('verify commits — exit status follows the verdict (#5170)', () => {
   });
 });
 
+// #6230: verify-work commit-claim extraction. The shell lines under test are
+// extracted verbatim from the workflow fence and run against fixture SUMMARYs.
+const { runHook: runClaimScript } = require('./helpers/process-seam.cjs');
+const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
+const { createTempDir: createClaimTempDir } = require('./helpers.cjs');
+const VERIFY_WORK_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work.md');
+
+function verifyWorkClaimLine() {
+  const fence = extractBashBlockContaining(
+    fs.readFileSync(VERIFY_WORK_WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
+    'CLAIMED=$(',
+  );
+  const lines = fence.split('\n').filter((l) => /^(FRONTMATTER=|BASE=|CLAIMED=|AFTER=|field\(\))/.test(l));
+  assert.ok(lines.some((l) => l.startsWith('CLAIMED=')), 'the commit-claim fence must define CLAIMED=');
+  return lines.join('\n');
+}
+
+function readVerifyWorkFields(summaryText) {
+  const dir = createClaimTempDir('gsd-claim-');
+  try {
+    const file = path.join(dir, '01-01-SUMMARY.md');
+    fs.writeFileSync(file, summaryText);
+    const script = path.join(dir, 'claim.sh');
+    fs.writeFileSync(script, `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s|%s|%s' "$CLAIMED" "$BASE" "$AFTER"\n`);
+    const result = runClaimScript(script, [file], { interpreter: 'sh' });
+    assert.equal(result.exitCode, 0, result.summary + ' ' + result.stderr);
+    const [claimed, base, after] = result.stdout.split('|');
+    return { claimed, base, after };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+function readVerifyWorkClaim(summaryText) {
+  return readVerifyWorkFields(summaryText).claimed;
+}
+
+describe('verify-work commit-claim extraction (#6230)', () => {
+  test('reads the claim from the indented template field', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n  tasks: 2\n  commits: 3\n---\n'), '3');
+  });
+
+  test('still reads a top-level claim', () => {
+    assert.equal(readVerifyWorkClaim('---\ncommits: 4\n---\n'), '4');
+  });
+
+  test('a SUMMARY with no commits field stays absent (legacy path)', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n---\n'), 'absent');
+  });
+
+  test('indented and top-level copies yield one number: the first', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\ncommits: 7\n---\n'), '3');
+  });
+
+  test('a mid-line mention in prose is not a claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n# Summary\n- total commits: 9\n'), 'absent');
+  });
+
+  test('an indented example in the body never overrides the frontmatter claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\n---\n# Summary\n```yaml\nactuals:\n  commits: 99\n```\n'), '3');
+  });
+
+  test('an indented commits line in the body is not a claim when the frontmatter has none', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n```yaml\n  commits: 99\n```\n'), 'absent');
+  });
+
+  test('plan_head_before and plan_head_after are read whether top-level or nested', () => {
+    const sha1 = 'a'.repeat(40);
+    const sha2 = 'b'.repeat(40);
+    assert.deepEqual(
+      readVerifyWorkFields(`---\nplan_head_before: ${sha1}\nactuals:\n  commits: 2\n  plan_head_after: ${sha2}\n---\n`),
+      { claimed: '2', base: sha1, after: sha2 },
+    );
+  });
+
+  test('a SUMMARY with no frontmatter delimiters reads as legacy (all absent)', () => {
+    assert.deepEqual(
+      readVerifyWorkFields('# Summary\ncommits: 5\n'),
+      { claimed: 'absent', base: '', after: '' },
+    );
+  });
+
+  test('CRLF line endings still read', () => {
+    assert.equal(readVerifyWorkClaim('---\r\nactuals:\r\n  commits: 3\r\n---\r\n'), '3');
+  });
+
+  test('tab indentation still reads', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n\tcommits: 3\n---\n'), '3');
+  });
+
+  test('plan_head shas read at 7 and 40 hex characters and not at 6', () => {
+    const fm = (sha) => `---\nplan_head_before: ${sha}\n---\n`;
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(6))).base, '');
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(7))).base, 'a'.repeat(7));
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(40))).base, 'a'.repeat(40));
+  });
+
+  // The four shipped SUMMARY templates are the shape this check exists to read (#6230):
+  // substitute the placeholder the executor fills and the claim must come back.
+  for (const templateName of ['summary.md', 'summary.compact.md', 'summary-standard.md', 'summary-minimal.md']) {
+    test(`the claim is read from the shipped ${templateName} frontmatter once its placeholder is filled`, () => {
+      const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+      const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', templateName), 'utf-8'));
+      const open = lines.findIndex((l, i) => l === '---' && (i === 0 || lines[i - 1] === '```markdown'));
+      assert.notEqual(open, -1, `${templateName} must carry a SUMMARY frontmatter block`);
+      const close = lines.indexOf('---', open + 1);
+      assert.notEqual(close, -1, `${templateName} frontmatter must close`);
+      const frontmatter = lines.slice(open, close + 1).join('\n').replace('[commits made]', '3');
+      assert.equal(readVerifyWorkClaim(`${frontmatter}\n`), '3');
+    });
+  }
+
+  test('property: no body text after the closing delimiter ever supplies the claim', () => {
+    const fc = require('fast-check');
+    const bodyLine = fc.constantFrom('  commits: 99', 'commits: 98', '\tcommits: 1', '- commits: 7', 'prose', '', '  plan_head_before: ' + 'c'.repeat(40));
+    fc.assert(
+      fc.property(fc.array(bodyLine, { maxLength: 6 }), (body) => {
+        const fields = readVerifyWorkFields(`---\nactuals:\n  tasks: 1\n---\n${body.join('\n')}\n`);
+        return fields.claimed === 'absent' && fields.base === '';
+      }),
+      { numRuns: 12 },
+    );
+  });
+});
