@@ -1591,11 +1591,13 @@ function detectPhaseNumberFromFiles(files: string[] | undefined): string | null 
   // name. extractPhaseToken owns the project-code-aware token read.
   for (const file of files) {
     const norm = String(file).replace(/\\/g, '/').replace(/^\.\//, '');
-    const segments = norm.split('/');
+    // #6912: git reads `phases//01-x`, `phases/./01-x` and `phases/../phases/01-x` as `phases/01-x`, so the
+    // path is collapsed here, once; the loop bound below still leaves a trailing `phases/` with no phase
+    // directory to resolve.
+    const segments = path.posix.normalize(norm).split('/').filter(Boolean);
     for (let i = 0; i < segments.length - 1; i++) {
       if (segments[i] === 'phases' || segments[i].endsWith('-phases')) {
         const phaseDir = segments[i + 1];
-        if (!phaseDir) continue;
         const token = extractPhaseToken(phaseDir);
         // normalizePhaseName is the canonical arbiter of "is this a real phase
         // token": it strips the project-code prefix and returns a zero-padded
