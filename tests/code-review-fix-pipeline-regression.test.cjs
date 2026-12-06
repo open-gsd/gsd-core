@@ -678,16 +678,9 @@ describe('#3190 — code-review-fix --auto REVIEW.md commit + FIX_REPORT_PATH en
       'echo "${#BACKUP_FILES[@]}"') !== '0');
     const reader2 = names.map((n) => one(n, span(DISP, '_fix_any=0', 'done'),
       (d) => ['_pd="' + d + '"', 'PADDED=01'], 'echo "$_fix_any"') !== '0');
-    const dispLines = splitLines(fs.readFileSync(path.join(ROOT, DISP), 'utf8'));
-    const from = dispLines.findIndex(
-      (l) => l.includes('const FIX_FINAL = process.env.FIX_REPORT_FILE;'));
-    const to = dispLines.findIndex((l, i) => i >= from && l.trim().startsWith('const iterOf'));
-    assert.ok(
-      from !== -1 && to !== -1,
-      'the disposition node reader must carry FIX_FINAL .. iterOf'
-    );
+    const nodeReader = span(DISP, 'const FIX_FINAL = process.env.FIX_REPORT_FILE;', 'const iterOf');
     const node = runBash(
-      ['node -e "const path = require(\'path\');', ...dispLines.slice(from, to + 1),
+      ['node -e "const path = require(\'path\');', ...nodeReader,
         'for (const n of process.argv.slice(1)) console.log(iterOf(n) !== null)" '
           + names.join(' ')],
       { stdout: '', rc: 0 },

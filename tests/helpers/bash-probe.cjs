@@ -33,7 +33,8 @@ const FAIL_INSTEAD_HINT = '; set GSD_REQUIRE_BASH_TOOLS=1 to fail instead of ski
 /** Register the skip as a named skipped test, so it shows in the run summary and the reporter events. */
 function announceSkip(reason, hint = FAIL_INSTEAD_HINT) {
   const { test } = require('node:test');
-  test(`bash-block behavior tests skipped on this host: ${reason}`, { skip: `${reason}${hint}` }, () => {});
+  const title = `bash-block behavior tests skipped on this host: ${reason}`;
+  test(title, { skip: `${reason}${hint}` }, () => {});
 }
 
 /**

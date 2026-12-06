@@ -331,7 +331,8 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     assert.strictEqual(gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS }).trim(), head);
   });
 
-  // Mixed call: `--files` names no phase, the removed path does; the phase resolves from both lists.
+  // Mixed call: `--files` names no phase, the removed path does;
+  // the phase resolves from both lists.
   test('a mixed commit whose only phase path is removed honors phase_commit_docs false', () => {
     const { rel, head } = seedPhaseBackup();
     const parsed = JSON.parse(runGsdTools(
@@ -342,7 +343,8 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     assert.strictEqual(gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS }).trim(), head);
   });
 
-  // `--files` comes first: its phase 02 (no override) decides, so a removal under phase 01 (override false) still commits.
+  // `--files` comes first: its phase 02 (no override) decides,
+  // so a removal under phase 01 (override false) still commits.
   test('the phase of --files wins over the phase of --files-removed', () => {
     const { rel } = seedPhaseBackup();
     const added = '.planning/phases/02-y/02-PLAN.md';
@@ -356,8 +358,9 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     assert.deepStrictEqual(nameStatus(), ['A\t' + added, 'D\t' + rel]);
   });
 
-  // Near case: a `01-` path outside `.planning/phases/` resolves no phase (#2539 anchor), so the override does not apply.
-  test('a removal-only commit of a 01- path outside a phase dir ignores phase_commit_docs false', () => {
+  // Near case: a `01-` path outside `.planning/phases/` resolves no phase (#2539 anchor),
+  // so the override does not apply.
+  test('a removal-only 01- path outside a phase dir ignores phase_commit_docs false', () => {
     const rel = '.planning/todos/pending/01-mine.md';
     fs.writeFileSync(path.join(tmpDir, rel), 'todo\n');
     gitOrThrow(['add', rel], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
@@ -369,7 +372,8 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     assert.deepStrictEqual(nameStatus(), ['D\t' + rel]);
   });
 
-  // The shipped cleanup call (gsd-core/workflows/cleanup.md) passes the bare `.planning/phases/` entry:
+  // The shipped cleanup call (gsd-core/workflows/cleanup.md) passes the bare
+  // `.planning/phases/` entry:
   // no phase segment follows, so no override applies and the removal still commits.
   test('a removal-only commit of the bare phases/ entry ignores phase_commit_docs false', () => {
     const { rel } = seedPhaseBackup();
