@@ -2629,10 +2629,12 @@ describe('#6389: state prune --keep-recent-quick', () => {
     ['a whitespace value', ['--keep-recent-quick', ' ']],
     ['a tab', ['--keep-recent-quick', '\t']],
     ['a negative value', ['--keep-recent-quick', '-1']],
+    ['negative zero', ['--keep-recent-quick', '-0'], true],
     ['a fraction', ['--keep-recent-quick', '1.5']],
     ['an exponent', ['--keep-recent-quick', '1e2']],
     ['hex', ['--keep-recent-quick', '0x10']],
     ['a plus sign', ['--keep-recent-quick', '+3']],
+    ['a trailing word', ['--keep-recent-quick', '2abc']],
     ['a leading space', ['--keep-recent-quick', ' 3']],
     ['a trailing space', ['--keep-recent-quick', '3 ']],
     ['a trailing LF', ['--keep-recent-quick', '3\n']],
@@ -2643,6 +2645,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
     ['Unicode digits', ['--keep-recent-quick', '\u0663']],
     ['fullwidth digits', ['--keep-recent-quick', '\uff13']],
     ['an unsafe integer', ['--keep-recent-quick', '99999999999999999999']],
+    ['9007199254740992, the smallest unsafe integer (limit + 1)', ['--keep-recent-quick', '9007199254740992'], true],
     ['a very long value', ['--keep-recent-quick', '9'.repeat(5000)]],
     ['a word', ['--keep-recent-quick', 'all']],
     ['a repeated flag', ['--keep-recent-quick', '3', '--keep-recent-quick', '4']],
@@ -2654,8 +2657,8 @@ describe('#6389: state prune --keep-recent-quick', () => {
     ['an and-list', ['--keep-recent-quick', '1 && touch pwned']],
     ['quotes', ['--keep-recent-quick', '"1"']],
   ];
-  for (const [label, args] of INVALID) {
-    test(`--keep-recent-quick with ${label} is refused before anything is read or written`, () => {
+  for (const [label, args, control] of INVALID) {
+    test(`--keep-recent-quick with ${label} is refused before anything is read or written${control ? ' (control)' : ''}`, () => {
       write(stateDoc({ phase: null }));
       const before = fs.readFileSync(statePath);
       const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
@@ -2678,6 +2681,21 @@ describe('#6389: state prune --keep-recent-quick', () => {
     });
   }
 
+  for (const flag of ['-h', '--help']) {
+    test(`--keep-recent-quick ${flag} is the global help flag: usage on stdout, exit 0, nothing read or written (control)`, () => {
+      write(stateDoc({ phase: null }));
+      const before = fs.readFileSync(statePath);
+      const result = runGsdTools(['state', 'prune', '--keep-recent-quick', flag], tmpDir);
+      assert.strictEqual(result.exitCode, 0, result.error);
+      const usage = runGsdTools([flag], tmpDir);
+      assert.strictEqual(usage.exitCode, 0, usage.error);
+      assert.ok(usage.output.length > 0, 'the global help prints usage');
+      assert.strictEqual(result.output, usage.output, 'the same usage the bare help flag prints');
+      assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+      assert.strictEqual(archiveText(), null, 'no archive');
+    });
+  }
+
   for (const bad of [-1, 1.5, NaN, '-1', '1.5', ' 3', '', null, Number.MAX_SAFE_INTEGER + 1]) {
     test(`cmdStatePrune refuses a programmatic keepRecentQuick of ${JSON.stringify(bad)}`, () => {
       write(stateDoc({ phase: null }));
@@ -2687,6 +2705,14 @@ describe('#6389: state prune --keep-recent-quick', () => {
       assert.strictEqual(archiveText(), null, 'no archive');
     });
   }
+
+  test('cmdStatePrune refuses a programmatic keepRecent of null with keepRecentQuick, as it does without it', () => {
+    write(stateDoc());
+    const before = fs.readFileSync(statePath);
+    assert.throws(() => run({ keepRecent: null, keepRecentQuick: 1 }), TypeError);
+    assert.deepStrictEqual(fs.readFileSync(statePath), before);
+    assert.strictEqual(archiveText(), null, 'no archive');
+  });
 
   // #6542 merge: keepRecentQuick takes parseKeepRecent's rule, so a programmatic digit string is accepted like
   // keepRecent's ('3' is 3) and the number -0 is reported as 0.
@@ -2711,13 +2737,13 @@ describe('#6389: state prune --keep-recent-quick', () => {
   // parsed with `parseInt(...) || 3` on this path, so -2 moved the phase cutoff past the current phase).
   const INVALID_WITH_QUICK = [
     ['a negative --keep-recent', ['--keep-recent', '-2', '--keep-recent-quick', '1']],
-    ['an empty --keep-recent', ['--keep-recent', '', '--keep-recent-quick', '1']],
+    ['an empty --keep-recent', ['--keep-recent', '', '--keep-recent-quick', '1'], true],
     ['a fractional --keep-recent', ['--keep-recent', '1.5', '--keep-recent-quick', '1']],
     ['a repeated --keep-recent', ['--keep-recent', '3', '--keep-recent', '3', '--keep-recent-quick', '1']],
-    ['the --keep-recent= form', ['--keep-recent=3', '--keep-recent-quick', '1']],
+    ['the --keep-recent= form', ['--keep-recent=3', '--keep-recent-quick', '1'], true],
   ];
-  for (const [label, args] of INVALID_WITH_QUICK) {
-    test(`--keep-recent-quick with ${label} is refused before anything is read or written`, () => {
+  for (const [label, args, control] of INVALID_WITH_QUICK) {
+    test(`--keep-recent-quick with ${label} is refused before anything is read or written${control ? ' (control)' : ''}`, () => {
       write(stateDoc());
       const before = fs.readFileSync(statePath);
       const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
@@ -2741,6 +2767,10 @@ describe('#6389: state prune --keep-recent-quick', () => {
     const accepts = (f, v) => { try { return { ok: true, n: f(v) }; } catch (err) { assert.ok(err instanceof TypeError); return { ok: false }; } };
     const values = fc.oneof(
       fc.string(), fc.stringMatching(/^[0-9]{1,20}$/), fc.integer(), fc.double(),
+      // Near-numbers, prefix and suffix as separate arms so each is drawn often: a digit string with a sign, a space,
+      // a tab or 0x before it, or with a space, a word, a fraction, an exponent or a newline after it.
+      fc.tuple(fc.constantFrom('+', '-', ' ', '\t', '0x'), fc.stringMatching(/^[0-9]{1,17}$/)).map((p) => p.join('')),
+      fc.tuple(fc.stringMatching(/^[0-9]{1,17}$/), fc.constantFrom(' ', 'abc', '.5', 'e2', '\n', '\u00a0')).map((p) => p.join('')),
       fc.constantFrom(null, true, -0, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1, '-0', '1e2', '\uff13'),
     );
     fc.assert(fc.property(values, (v) => {

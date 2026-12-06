@@ -423,7 +423,8 @@ interface StateSnapshotSession {
 }
 
 interface StatePruneOptions {
-  keepRecent?: number | string | null;
+  /** K, read by parseKeepRecent on the phase-only and the quick path alike, so null is refused on both. */
+  keepRecent?: number | string;
   /** #6389: keep the last N Quick Tasks rows (parseKeepRecentQuick: a whole number >= 0); absent = the phase-only prune. */
   keepRecentQuick?: number | string;
   dryRun?: boolean;
@@ -8588,7 +8589,7 @@ function cmdStatePruneQuick(
   const statePath = planningPaths(ctx).state;
   const dryRun = !!options.dryRun;
   // #6542: K under parseKeepRecent's rule, as the phase-only prune reads it; absent, there is no phase part.
-  const keepRecent = options.keepRecent === undefined || options.keepRecent === null ? null : parseKeepRecent(options.keepRecent);
+  const keepRecent = options.keepRecent === undefined ? null : parseKeepRecent(options.keepRecent);
 
   const stateBytesBefore = platformReadBytesSync(statePath);
   if (stateBytesBefore === null) {
