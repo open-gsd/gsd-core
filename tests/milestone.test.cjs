@@ -20,6 +20,7 @@ const { runGsdTools, createTempProject, cleanup, parseFrontmatter, TOOLS_PATH, T
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -3893,7 +3894,7 @@ describe('bug #2946: unstarted-phase guard runs independent of STATE.md mileston
     };
     const read = (stateText) => {
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), stateText);
-      return JSON.stringify(extractCurrentMilestoneScoped(roadmap, tmpDir));
+      return JSON.stringify(extractCurrentMilestoneScoped(roadmap, resolveProjectContext(tmpDir)));
     };
     fc.assert(
       fc.property(
