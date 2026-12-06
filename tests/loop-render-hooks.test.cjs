@@ -19,6 +19,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const { cleanup, createTempDir, createTempProject, runGsdToolsCaptured } = require('./helpers.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { formatDiagnosticToken } = require('../gsd-core/bin/lib/io.cjs');
 
 const {
   resolveLoopHooks,
@@ -1816,8 +1817,8 @@ describe('cmdLoopRenderHooks --phase echoed values (#4030)', () => {
     const r = resolveActiveHooksForPoint(resolveProjectContext(dir), 'plan:pre', { phase: token });
     assert.strictEqual(r.phaseDrop, PHASE_DROP.INVALID_TOKEN);
     const [w] = atLeast(r.phaseEchoed, 1, JSON.stringify(r));
-    assert.ok(!w.includes(bidi) && !w.includes(zeroWidth), 'no raw bidi or zero-width character in the echoed token');
-    assert.ok(w.includes('\\u202e') && w.includes('\\u200b'), 'both are escaped as \\uXXXX');
+    assert.strictEqual(w, formatDiagnosticToken(token), 'the echoed token is the single owner escape of the caller value');
+    assert.strictEqual(w, `"9a\\u202eb\\u200bc"`, 'the bidi and zero-width characters are escaped as \\uXXXX');
     // The warning also reaches stderr, for a host that reads only stdout JSON.
     // Presence only: the same render without --phase writes nothing there.
     assert.strictEqual(renderRaw(dir, ['--raw']).stderr, '');
