@@ -84,6 +84,10 @@ export interface LaneRunResult {
   model: ResolvedModel;
   /** Proof-of-reading result (#5491); antigravity lanes only, and only when there was something to check. */
   readCheck?: ReadCheck;
+  /** Where the lane's review (or diagnostic stub) was written. Present on every lane that ran (#6488). */
+  reviewPath?: string;
+  /** Where the lane's error output was written. Present on every lane that ran (#6488). */
+  errPath?: string;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1398,7 +1402,7 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
           mode: antigravityFailureMode(repoRoot, mark, deps),
         })}\n`,
       );
-      return { slug: plan.slug, ok: true, stubbed: true, model };
+      return { slug: plan.slug, ok: true, stubbed: true, model, reviewPath: plan.reviewPath, errPath: plan.errPath };
     }
     // #5491: a real review only — the stub above has nothing to prove.
     readCheck = runReadCheck(review, plan.promptPath, repoRoot, deps, {
@@ -1415,7 +1419,7 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
   if (plan.evidenceClass !== 'diff-only') review = stampUngroundedReview(review);
 
   const { stubbed } = writeReviewOrStub(plan, review, deps, extra, out);
-  return { slug: plan.slug, ok: true, stubbed, model, ...(readCheck ? { readCheck } : {}) };
+  return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath, ...(readCheck ? { readCheck } : {}) };
 }
 
 async function runHttpLane(plan: HttpPlan, deps: RunnerDeps): Promise<LaneRunResult> {
@@ -1425,5 +1429,5 @@ async function runHttpLane(plan: HttpPlan, deps: RunnerDeps): Promise<LaneRunRes
   const stamped = plan.evidenceClass !== 'diff-only' ? stampUngroundedReview(review) : review;
   deps.writeFile(plan.errPath, '');
   const { stubbed } = writeReviewOrStub(plan, stamped, deps, rawBody);
-  return { slug: plan.slug, ok: true, stubbed, model };
+  return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath };
 }
