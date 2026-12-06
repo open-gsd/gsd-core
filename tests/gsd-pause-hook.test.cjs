@@ -96,7 +96,14 @@ function world(opts = {}) {
     },
   };
   const input = { session_id: sid, cwd, hook_event_name: 'Stop', stop_hook_active: false, ...(opts.input || {}) };
-  return { cwd, home, tmpdir, sid, deps, calls, input, run: () => hook.decide(input, deps) };
+  // A fresh bridge reading stamped at the seam's current time (the statusline rewrites it continuously).
+  const bridge = (used) => write(path.join(tmpdir, `claude-ctx-${sid}.json`), {
+    session_id: sid,
+    used_pct: used,
+    remaining_percentage: 100 - used,
+    timestamp: Math.floor(deps.now() / 1000),
+  });
+  return { cwd, home, tmpdir, sid, deps, calls, input, bridge, run: () => hook.decide(input, deps) };
 }
 
 function snapshot(dir) {
@@ -179,8 +186,10 @@ describe('the pause request', () => {
     const w = world({ used: 90 });
     assert.equal(w.run().output.decision, 'block');
     w.deps.now = () => NOW + 30 * MINUTE - 1000;
+    w.bridge(90);
     assert.equal(hook.decide(w.input, w.deps).output, null);
     w.deps.now = () => NOW + 30 * MINUTE;
+    w.bridge(90);
     assert.equal(hook.decide(w.input, w.deps).output.decision, 'block');
   });
 
@@ -188,6 +197,7 @@ describe('the pause request', () => {
     const w = world({ autopause: { enabled: true, request_interval_minutes: 5 }, used: 90 });
     assert.equal(w.run().output.decision, 'block');
     w.deps.now = () => NOW + 5 * MINUTE;
+    w.bridge(90);
     assert.equal(hook.decide(w.input, w.deps).output.decision, 'block');
   });
 
@@ -301,6 +311,13 @@ describe('the settled handoff and the clear command', () => {
     const w = world({ used: 10, defaults: { clear_command: 'type-clear $GSD_CLEAR_ROLE_ID' }, pair: NOW - MINUTE });
     w.run();
     assert.equal(w.calls.spawn[0].command, 'type-clear $GSD_CLEAR_ROLE_ID');
+  });
+
+  test('settledPairSpawnsClearOnce: control characters in the host session name never reach the environment', () => {
+    const host = { pid: 4242, startedAt: floor, sessionId: 'x', name: 'build\u0000 one\n', via: 'test' };
+    const w = world({ used: 10, defaults, pair: NOW - MINUTE, host });
+    w.run();
+    assert.equal(w.calls.spawn[0].env.GSD_CLEAR_SESSION_NAME, 'build one');
   });
 
   for (const [label, mtime, spawns] of [['floor-1', floor - 1, false], ['floor', floor, false], ['floor+1', floor + 1, true]]) {

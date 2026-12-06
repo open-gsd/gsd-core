@@ -14556,6 +14556,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const configReloadCommand = isGlobal
     ? buildHookCommand(targetDir, 'gsd-config-reload.js', hookOpts)
     : localCmd('gsd-config-reload.js');
+  // #7027: the autopause Stop hook. Inert unless autopause.enabled; registered like every other managed hook.
+  const pauseHookCommand = isGlobal
+    ? buildHookCommand(targetDir, 'gsd-pause-hook.js', hookOpts)
+    : localCmd('gsd-pause-hook.js');
 
   // #3002 CR: when resolveNodeRunner() returns null, every dependent JS-hook
   // command is null too. Emit one warning here so the operator sees the cause
@@ -14590,6 +14594,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     readGuardCommand,
     readInjectionScannerCommand,
     configReloadCommand,
+    pauseHookCommand,
     hookOpts,
     localCmd,
     localShellCmd,

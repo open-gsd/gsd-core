@@ -2836,6 +2836,7 @@ function writeCopilotHookConfig(targetDir: string): string {
 //   readGuardCommand          - command string or null
 //   readInjectionScannerCommand - command string or null
 //   configReloadCommand       - command string or null
+//   pauseHookCommand          - autopause Stop hook command string or null (optional; absent registers nothing)
 //   hookOpts                  - { portableHooks, runtime } passed to buildHookCommand
 //   localCmd                  - (hookFile: string) => string|null
 //   localShellCmd             - (hookFile: string) => string|null
@@ -2858,6 +2859,8 @@ interface ApplySettingsJsonHooksOpts {
   readGuardCommand: string | null;
   readInjectionScannerCommand: string | null;
   configReloadCommand: string | null;
+  /** #7027: the autopause Stop hook command. Optional so an installer that predates the key registers nothing. */
+  pauseHookCommand?: string | null;
   hookOpts: BuildHookCommandOpts;
   localCmd: (hookFile: string) => string | null;
   localShellCmd: (hookFile: string) => string | null;
@@ -2890,7 +2893,8 @@ type SettingsJsonCommandKey =
   | 'promptGuardCommand'
   | 'readGuardCommand'
   | 'readInjectionScannerCommand'
-  | 'configReloadCommand';
+  | 'configReloadCommand'
+  | 'pauseHookCommand';
 
 interface SettingsJsonHookRow {
   /** Hook script basename under <targetDir>/hooks/; its extension-less stem is what `referencesHook` matches. */
@@ -3024,6 +3028,8 @@ const SETTINGS_JSON_EXTENDED_ROWS: readonly SettingsJsonExtendedRow[] = deepFree
   contextMonitorRow('BeforeAgent', false),
   contextMonitorRow('AfterAgent', false),
   contextMonitorRow('BeforeModel', false),
+  { event: 'Stop', file: 'gsd-pause-hook.js', command: { opts: 'pauseHookCommand' }, timeout: 10,
+    configuredMessage: 'Configured Stop autopause hook (inert unless autopause.enabled)', runtimeLabelSuffix: true },
   { event: 'FileChanged', file: 'gsd-config-reload.js', command: { opts: 'configReloadCommand' }, matcher: 'config.json', timeout: 8,
     configuredMessage: 'Configured FileChanged config-reload hook (Claude Code)',
     noCommandMessage: 'Node executable path unavailable' },
@@ -3046,7 +3052,7 @@ function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | u
 }
 
 function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHooksOpts): string | null {
-  if ('opts' in row.command) return opts[row.command.opts];
+  if ('opts' in row.command) return opts[row.command.opts] ?? null;
   if (opts.isGlobal) return buildHookCommand(opts.targetDir, row.file, opts.hookOpts);
   return row.command.build === 'sh' ? opts.localShellCmd(row.file) : opts.localCmd(row.file);
 }
