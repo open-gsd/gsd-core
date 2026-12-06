@@ -54,6 +54,7 @@ import {
   readTextEvidence,
 } from './gate-evidence.cjs';
 import type { Evidence } from './gate-evidence.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 /** Component-framework file extensions — the static-evidence subset of UI_FILE_EXTENSIONS_RE. */
 export const UI_COMPONENT_FILE_RE = /\.(tsx|jsx|vue|svelte)$/i;
@@ -133,7 +134,8 @@ interface WalkResult {
 }
 
 /** The first read failure of the package.json signal: `unreadable`, or `none` (absent), or `found`. */
-function packageJsonEvidence(projectDir: string): Evidence<true> {
+function packageJsonEvidence(ctx: ProjectContext): Evidence<true> {
+  const projectDir = ctx.projectRoot;
   const read = readTextEvidence(path.join(projectDir, 'package.json'));
   if (read.kind === 'none') return evidenceNone<true>();
   if (read.kind === 'unreadable') return evidenceUnreadable<true>(read.reason, read.span);
@@ -168,9 +170,10 @@ function packageJsonEvidence(projectDir: string): Evidence<true> {
  * part of the tree was never seen (an absent directory is just skipped).
  */
 function walkProjectFiles(
-  projectDir: string,
+  ctx: ProjectContext,
   visit: (name: string, fullPath: string, note: (reason: string) => void) => boolean,
 ): WalkResult {
+  const projectDir = ctx.projectRoot;
   let unreadable: string | null = null;
   const note = (reason: string): void => {
     unreadable = unreadable ?? reason;
@@ -198,8 +201,8 @@ function walkProjectFiles(
   return { found: false, unreadable };
 }
 
-function treeComponentFileEvidence(projectDir: string): WalkResult {
-  return walkProjectFiles(projectDir, (name) => UI_COMPONENT_FILE_RE.test(name));
+function treeComponentFileEvidence(ctx: ProjectContext): WalkResult {
+  return walkProjectFiles(ctx, (name) => UI_COMPONENT_FILE_RE.test(name));
 }
 
 /**
@@ -234,8 +237,8 @@ function readPrefixEvidence(file: string): Evidence<string> {
  * extension alone; `.swift`/`.kt`/`.dart` are evidence only when the file's
  * content carries its ecosystem's import marker.
  */
-function treeNativeUiEvidence(projectDir: string): WalkResult {
-  return walkProjectFiles(projectDir, (name, fullPath, note) => {
+function treeNativeUiEvidence(ctx: ProjectContext): WalkResult {
+  return walkProjectFiles(ctx, (name, fullPath, note) => {
     if (NATIVE_UI_XAML_RE.test(name)) return true;
     if (NATIVE_UI_SOURCE_RE.test(name)) {
       const markers = NATIVE_UI_CONTENT_MARKERS[path.extname(name).toLowerCase()];
@@ -263,16 +266,18 @@ function treeNativeUiEvidence(projectDir: string): WalkResult {
  *          evidence is then not established), else `none`. Affirmative evidence
  *          always wins over a read failure elsewhere.
  */
-export function readStaticFrontendEvidence(projectDir: string): Evidence<true> {
+export function readStaticFrontendEvidence(ctx: ProjectContext): Evidence<true> {
+  requireProjectContext(ctx, 'readStaticFrontendEvidence');
+  const projectDir = ctx.projectRoot;
   if (typeof projectDir !== 'string' || projectDir === '') return evidenceNone<true>();
   let unreadable: string | null = null;
-  const manifest = packageJsonEvidence(projectDir);
+  const manifest = packageJsonEvidence(ctx);
   if (manifest.kind === 'found') return manifest;
   if (manifest.kind === 'unreadable') unreadable = manifest.reason;
-  const components = treeComponentFileEvidence(projectDir);
+  const components = treeComponentFileEvidence(ctx);
   if (components.found) return evidenceFound<true>(true);
   unreadable = unreadable ?? components.unreadable;
-  const native = treeNativeUiEvidence(projectDir);
+  const native = treeNativeUiEvidence(ctx);
   if (native.found) return evidenceFound<true>(true);
   unreadable = unreadable ?? native.unreadable;
   return unreadable === null ? evidenceNone<true>() : evidenceUnreadable<true>(unreadable, projectDir);
@@ -282,6 +287,7 @@ export function readStaticFrontendEvidence(projectDir: string): Evidence<true> {
  * The boolean projection of {@link readStaticFrontendEvidence}: true only on affirmative evidence. It
  * reads nothing itself; a gate that must tell "no frontend" from "could not look" uses the evidence.
  */
-export function hasStaticFrontendEvidence(projectDir: string): boolean {
-  return readStaticFrontendEvidence(projectDir).kind === 'found';
+export function hasStaticFrontendEvidence(ctx: ProjectContext): boolean {
+  requireProjectContext(ctx, 'hasStaticFrontendEvidence');
+  return readStaticFrontendEvidence(ctx).kind === 'found';
 }

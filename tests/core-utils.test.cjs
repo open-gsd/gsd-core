@@ -50,6 +50,7 @@ const gsd2Import = require('../gsd-core/bin/lib/gsd2-import.cjs');
 const commandsMod = require('../gsd-core/bin/lib/commands.cjs');
 const initMod = require('../gsd-core/bin/lib/init.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // #3883/Stryker shard budget (scripts/mutation-matrix.cjs `core-utils` entry,
 // `tests/state-contract.test.cjs`'s header documents the same mechanism):
@@ -157,11 +158,11 @@ describe('detectSubRepos', () => {
 
   test('returns empty array for directory with no sub-repos', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), []);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), []);
   });
 
   test('returns empty array for non-existent directory', () => {
-    assert.deepEqual(coreUtils.detectSubRepos('/nonexistent-path-xyz-' + Date.now()), []);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext('/nonexistent-path-xyz-' + Date.now())), []);
   });
 
   test('detects directory with .git as sub-repo', () => {
@@ -169,7 +170,7 @@ describe('detectSubRepos', () => {
     const subDir = path.join(tmpDir, 'myrepo');
     fs.mkdirSync(subDir);
     fs.mkdirSync(path.join(subDir, '.git'));
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), ['myrepo']);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['myrepo']);
   });
 
   // #4458: a linked git worktree's .git is a FILE (a `gitdir: <path>` pointer),
@@ -182,7 +183,7 @@ describe('detectSubRepos', () => {
     const subDir = path.join(tmpDir, 'myworktree');
     fs.mkdirSync(subDir);
     fs.writeFileSync(path.join(subDir, '.git'), 'gitdir: /some/main/repo/.git/worktrees/myworktree\n');
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), ['myworktree']);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['myworktree']);
   });
 
   test('excludes hidden directories', () => {
@@ -190,7 +191,7 @@ describe('detectSubRepos', () => {
     const hiddenDir = path.join(tmpDir, '.hidden');
     fs.mkdirSync(hiddenDir);
     fs.mkdirSync(path.join(hiddenDir, '.git'));
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), []);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), []);
   });
 
   test('excludes node_modules', () => {
@@ -198,7 +199,7 @@ describe('detectSubRepos', () => {
     const nmDir = path.join(tmpDir, 'node_modules');
     fs.mkdirSync(nmDir);
     fs.mkdirSync(path.join(nmDir, '.git'));
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), []);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), []);
   });
 
   test('returns sorted results for multiple sub-repos', () => {
@@ -208,7 +209,7 @@ describe('detectSubRepos', () => {
       fs.mkdirSync(subDir);
       fs.mkdirSync(path.join(subDir, '.git'));
     }
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), ['a-repo', 'm-repo', 'z-repo']);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), ['a-repo', 'm-repo', 'z-repo']);
   });
 
   test('adversarial: directory name with path-traversal-like characters', () => {
@@ -217,7 +218,7 @@ describe('detectSubRepos', () => {
     const subDir = path.join(tmpDir, 'normal-dir');
     fs.mkdirSync(subDir);
     // No .git, so not a sub-repo
-    assert.deepEqual(coreUtils.detectSubRepos(tmpDir), []);
+    assert.deepEqual(coreUtils.detectSubRepos(resolveProjectContext(tmpDir)), []);
   });
 });
 
@@ -231,30 +232,30 @@ describe('pathExistsInternal', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
     const fp = path.join(tmpDir, 'file.txt');
     fs.writeFileSync(fp, 'hello');
-    assert.strictEqual(coreUtils.pathExistsInternal(tmpDir, 'file.txt'), true);
+    assert.strictEqual(coreUtils.pathExistsInternal(resolveProjectContext(tmpDir), 'file.txt'), true);
   });
 
   test('returns true for an existing directory', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
     const subDir = path.join(tmpDir, 'subdir');
     fs.mkdirSync(subDir);
-    assert.strictEqual(coreUtils.pathExistsInternal(tmpDir, 'subdir'), true);
+    assert.strictEqual(coreUtils.pathExistsInternal(resolveProjectContext(tmpDir), 'subdir'), true);
   });
 
   test('returns false for a non-existent path', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
-    assert.strictEqual(coreUtils.pathExistsInternal(tmpDir, 'nope.txt'), false);
+    assert.strictEqual(coreUtils.pathExistsInternal(resolveProjectContext(tmpDir), 'nope.txt'), false);
   });
 
   test('handles absolute targetPath', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
-    assert.strictEqual(coreUtils.pathExistsInternal(tmpDir, tmpDir), true);
+    assert.strictEqual(coreUtils.pathExistsInternal(resolveProjectContext(tmpDir), tmpDir), true);
   });
 
   test('adversarial: path traversal attempt returns false (no such file)', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-cu-test-'));
     // Traversal resolves via path.join — no crash, just correct false/true
-    const result = coreUtils.pathExistsInternal(tmpDir, '../nonexistent');
+    const result = coreUtils.pathExistsInternal(resolveProjectContext(tmpDir), '../nonexistent');
     assert.strictEqual(typeof result, 'boolean');
   });
 });
@@ -1598,4 +1599,30 @@ describe('#5483 tickAnchoredPlanRow', () => {
   test('plan id ends at a boundary: 01-1 does not tick 01-10', () => {
     assert.strictEqual(tick('- [ ] 01-10-PLAN.md\n', '01-1'), '- [ ] 01-10-PLAN.md\n');
   });
+});
+
+// #6937 (ADR-4908 section 3): the sub-repo and path probes take the resolved ProjectContext. The Stryker shard of this module runs
+// only this file, so the guard (the call and the name it reports) is pinned here.
+describe('the core-utils root probes reject a root that is not a ProjectContext (#6937)', () => {
+  const probes = [
+    ['detectSubRepos', (root) => coreUtils.detectSubRepos(root)],
+    ['pathExistsInternal', (root) => coreUtils.pathExistsInternal(root, 'x')],
+  ];
+  const notContexts = [
+    ['a string', '/tmp/not-a-context'],
+    ['null', null],
+    ['undefined', undefined],
+    ['an empty object', {}],
+    ['a partial context', { projectRoot: '/x', worktreeRoot: '/x' }],
+  ];
+  for (const [name, run] of probes) {
+    for (const [label, value] of notContexts) {
+      test(`${name} rejects ${label}`, () => {
+        assert.throws(
+          () => run(value),
+          (err) => err instanceof TypeError && err.message.startsWith(`${name}: a ProjectContext is required`),
+        );
+      });
+    }
+  }
 });
