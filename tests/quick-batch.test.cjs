@@ -1789,7 +1789,8 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       assert.equal(moved.success, true, moved.error);
       const after = readDoc(dir, id);
       assert.equal(after.schema_version, 2);
-      assert.deepEqual(after.items.map((it) => it.planned), [false, false], 'planned is judged on the batch as loaded');
+      // planned is judged on the batch as loaded, plus every item the same write completes
+      assert.deepEqual(after.items.map((it) => it.planned), [false, true]);
       assert.deepEqual(after.items.map((it) => it.status), ['pending', 'complete']);
     });
   });
@@ -1805,9 +1806,31 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       assert.ok(qb(dir, args).success);
       const once = readRaw(dir, id);
       assert.equal(JSON.parse(once).schema_version, 2);
+      // the item this write completes counts as planned; the untouched pending one does not
+      assert.deepEqual(JSON.parse(once).items.map((it) => it.planned), [true, false]);
       assert.ok(qb(dir, args).success);
       assert.equal(readRaw(dir, id), once);
     });
+  });
+
+  test('a schema-1 batch drops stray recovery fields: the upgrade writes them from the upgrade rule', () => {
+    const strays = {
+      'well-formed strays': { planned: true, merged: true, merge_in_flight: { tip: 'cccc333', head: 'bbbb222' }, verifier_status: 'passed' },
+      'malformed strays': { planned: 'yes', merged: 1, merge_in_flight: 'cccc333', verifier_status: 'verified' },
+    };
+    for (const [label, stray] of Object.entries(strays)) {
+      withProject((dir) => {
+        const id = createViaCli(dir, ['first task', 'second task']);
+        const doc = toV1(readDoc(dir, id));
+        Object.assign(doc.items[0], stray); // a pending item with no commit and nothing dispatched
+        writeDoc(dir, id, doc);
+        assert.equal(qb(dir, ['resume', '--batch', id]).success, true, `${label}: a schema-1 batch still loads`);
+        const r = qb(dir, ['update', '--batch', id, '--updates', '[]']);
+        assert.equal(r.success, true, r.error);
+        const first = readDoc(dir, id).items[0];
+        assert.deepEqual(v2Of(first), { planned: false, merged: false, merge_in_flight: null, verifier_status: null }, label);
+      });
+    }
   });
 
   test('an update that persists dependsOn and plannedFiles marks the item planned; no other update does', () => {
@@ -1932,6 +1955,27 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
             assert.equal(r.success, false);
             assert.equal(readRaw(dir, id), batchBefore, 'the previous BATCH.json stays intact');
             assert.equal(readState(dir), stateBefore, 'no STATE row without its BATCH.json write');
+          } else {
+            assert.equal(r.success, true, r.error);
+            assert.equal(readRaw(dir, id).length, MAX);
+            assert.equal(readDoc(dir, id).items[0].status, 'complete');
+          }
+        });
+      });
+    }
+
+    for (const delta of [0, 1]) {
+      test(`a resume whose crash-window transition makes ${MAX + delta} code units ${delta > 0 ? 'is refused' : 'is written'}`, () => {
+        withProject((dir) => {
+          // status "pending" -> "complete" adds 1
+          const { id, doc } = paddedBatch(dir, MAX + delta - 1);
+          writeStateRowFor(dir, doc.items[0]);
+          const before = readRaw(dir, id);
+
+          const r = qbPick(dir, ['resume', '--batch', id], 'transitions');
+          if (delta > 0) {
+            assert.equal(r.success, false);
+            assert.equal(readRaw(dir, id), before, 'the previous BATCH.json stays intact');
           } else {
             assert.equal(r.success, true, r.error);
             assert.equal(readRaw(dir, id).length, MAX);

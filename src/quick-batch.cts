@@ -817,7 +817,8 @@ function validateSchemaTwoRecords(it: Record<string, unknown>, quickId: string):
  * #6531: the items a schema-1 manifest counts as planned when it is upgraded:
  * every item that is not `pending`, or that has a `commit` or any
  * `dispatched_*` field. Judged on the manifest as loaded, before the write
- * that upgrades it changes anything.
+ * that upgrades it changes anything; a writer that completes an item in the
+ * upgrading write adds that item itself, since a complete item is past `pending`.
  */
 function plannedAtUpgrade(manifest: QuickBatchManifest): Set<string> {
   return new Set(manifest.items
@@ -958,7 +959,8 @@ function completeQuickItem(
       // the STATE row is appended, so a refused write leaves both files as they were.
       let manifestText: string | null = null;
       if (item.status !== 'complete') {
-        upgradeToSchemaTwo(manifest);
+        // The item this write completes counts as planned if the write upgrades.
+        if (manifest.schema_version === 1) upgradeToSchemaTwo(manifest, plannedAtUpgrade(manifest).add(quickId));
         item.status = 'complete';
         item.commit = fields.commit;
         const text = serializeManifest(manifest);
@@ -1183,8 +1185,9 @@ function resumeBatch(
     }
 
     // #6531: a schema-1 batch is upgraded only by a resume that writes; its
-    // planned marks are judged on the batch as loaded, before any transition.
-    const plannedIfUpgraded = plannedAtUpgrade(manifest);
+    // planned marks are judged on the batch as loaded, before any transition,
+    // plus every item this resume completes (added below).
+    const plannedIfUpgraded = manifest.schema_version === 1 ? plannedAtUpgrade(manifest) : null;
 
     const statePath = planningPaths(ctx).state;
     const stateContent = fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf-8') : '';
@@ -1198,6 +1201,7 @@ function resumeBatch(
       if (it.status !== 'complete' && hasQuickTaskRow(stateContent, it.quick_id)) {
         transitions.push({ quickId: it.quick_id, from: it.status, to: 'complete' });
         it.status = 'complete';
+        plannedIfUpgraded?.add(it.quick_id);
       }
     }
 
@@ -1231,7 +1235,7 @@ function resumeBatch(
       .map((it) => it.quick_id);
 
     if (transitions.length > 0) {
-      upgradeToSchemaTwo(manifest, plannedIfUpgraded);
+      if (plannedIfUpgraded !== null) upgradeToSchemaTwo(manifest, plannedIfUpgraded);
       const text = serializeManifest(manifest);
       if (!text.ok) return text;
       platformWriteSync(batchManifestPath(ctx, batchId), text.value);
