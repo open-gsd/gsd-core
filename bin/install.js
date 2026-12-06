@@ -11989,6 +11989,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // symlinked one is refused HERE, before this install writes its shared hooks and skills, when
   // the install would have to write the managed block into a file that does not hold it yet. A
   // link whose target already carries the block proceeds: the writer refuses only if it changes.
+  // #6524: the Windsurf hooks.json refusals (symlink policy, a directory that cannot take the temp file)
+  // run HERE, before the first file of this install is written, instead of inside writeWindsurfHooksJson.
+  if (plan.hooksSurface === 'windsurf-hooks-json') {
+    hooksSurface.windsurfHooksJsonInstallPreflight(targetDir, src, { platform: process.platform });
+  }
+
   if (plan.hooksSurface === 'kimi-hooks-toml') {
     const kimiConfigToml = path.join(resolveKimiHooksTomlDir({ runtime }), 'config.toml');
     let current = '';

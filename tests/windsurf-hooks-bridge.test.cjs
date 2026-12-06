@@ -640,12 +640,13 @@ describe('#6524 — a symlinked Windsurf hooks.json whose target directory is no
     const before = fs.readFileSync(sb.target, 'utf8');
     const r = sb.run(['--uninstall'], true);
     const out = `${r.stdout}${r.stderr}`;
-    assert.notEqual(r.exitCode, 0, 'a refused uninstall exits non-zero');
+    assert.strictEqual(r.exitCode, 1, 'a refused uninstall exits 1');
     assert.match(out, /Nothing was uninstalled\./);
     assert.ok(out.includes(fs.realpathSync(sb.dir)), `the refusal names the directory:\n${out}`);
     assert.doesNotMatch(out, /Node\.js v\d+/, `no uncaught stack trace:\n${out}`);
     assert.ok(fs.existsSync(path.join(sb.cfg, 'hooks', GSD_WINDSURF_PRE_WRITE_HOOK_SCRIPT)), 'the hook scripts are still installed');
-    assert.ok(fs.existsSync(path.join(sb.cfg, '.gsd-profile')) || fs.readdirSync(path.join(sb.cfg, 'agents')).length > 0, 'the profile marker or agents are still there');
+    assert.ok(fs.existsSync(path.join(sb.cfg, '.gsd-profile')), 'the profile marker is still there');
+    assert.ok(fs.readdirSync(path.join(sb.cfg, 'agents')).length > 0, 'the agent files are still there');
     assert.equal(fs.readFileSync(sb.target, 'utf8'), before, 'the target is untouched');
   });
 
@@ -659,9 +660,14 @@ describe('#6524 — a symlinked Windsurf hooks.json whose target directory is no
     fs.chmodSync(sb.dir, 0o555);
     const stagedScript = path.join(sb.cfg, 'hooks', GSD_WINDSURF_PRE_WRITE_HOOK_SCRIPT);
     fs.unlinkSync(stagedScript);
+    // An agent file removed beforehand must stay removed too: the refusal comes before every install step.
+    const agentsDir = path.join(sb.cfg, 'agents');
+    const agentFile = path.join(agentsDir, fs.readdirSync(agentsDir)[0]);
+    fs.unlinkSync(agentFile);
     const r = sb.run([], true);
     const out = `${r.stdout}${r.stderr}`;
     assert.notEqual(r.exitCode, 0);
+    assert.equal(fs.existsSync(agentFile), false, 'a refused reinstall writes no agent file either');
     assert.ok(out.includes(fs.realpathSync(sb.dir)), `the refusal names the directory:\n${out}`);
     assert.doesNotMatch(out, /Node\.js v\d+/, `no uncaught stack trace:\n${out}`);
     assert.equal(fs.existsSync(stagedScript), false, 'a refused reinstall writes nothing');
