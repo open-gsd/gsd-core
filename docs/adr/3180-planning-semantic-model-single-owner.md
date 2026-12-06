@@ -1408,7 +1408,7 @@ user chose explicitly.
 | `isPhaseComplete` (and through it `roadmap analyze`, `init.manager`, `phase_complete`, `completion_status`, STATE frontmatter, workstream progress) | complete | The user turned verification off; reporting the phase incomplete forever is the dead end §7.4 recorded. |
 | `phase.complete` | accepts | Same owner verdict as the read path (§7.4: read and write share the predicate). |
 | `verification all-summarized` (`decideAllSummarized`) | `resume-at-gates` while unmarked, `exit-unchanged` once marked | `skipped` says the verifier is off, not that the gates before it ran. A run that died between the last summary and the end of the gates reruns them; the verify step skips the dispatch, so the verifier is never re-dispatched. |
-| `roadmap update-plan-progress` | never ticks the checkbox or stamps the date | It runs as each plan lands, before the gates (#2022). Only `phase complete`, after the gates, marks a skipped phase. |
+| `roadmap update-plan-progress` | never ticks the checkbox or stamps the date while unmarked; leaves a marked phase complete | It runs as each plan lands, before the gates (#2022). Only `phase complete`, after the gates, marks a skipped phase; a later run does not undo that. |
 | `uat-passed --require-verification` | no blocker | The requirement is that verification is not owed; with the verifier off it is not. |
 | init `verification_passed` | stays `false` | It names a verdict. Nothing passed; completion is carried by `phase_complete`. |
 | Workstream verification ledger | never records `skipped` | `skipped` reflects config, not a verdict; remembering it would outlive the toggle. |
@@ -1427,7 +1427,9 @@ visible config choice, and every surface above says "skipped" rather than "verif
 gate halts, the phase still reads `skipped`, and so complete, to `roadmap analyze`, progress, autonomous
 and ship, although `update-plan-progress` and `all-summarized` no longer mark or close it. Closing that
 gap needs evidence that the gates ran, such as a stub report (shape 2 on #6943), which this amendment
-does not adopt.
+does not adopt. The same gap covers a marked skipped phase that gains and executes a new plan: on resume
+`all-summarized` reads `exit-unchanged`, so the gates never rerun. With the verifier on, the new summary
+makes the report stale, which reruns them.
 
 **Out of scope.** The quick and quick-batch verifier spawns (a quick task directory never reads
 `skipped`), and the gates execute-phase runs before the verifier (security, code review, close-parent,
