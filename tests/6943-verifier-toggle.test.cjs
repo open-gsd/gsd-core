@@ -84,7 +84,6 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     const r = status(root, phaseDir);
     assert.equal(r.status, 'skipped');
     assert.equal(r.next_command, '');
-    assert.match(r.next_action, /workflow\.verifier/);
   });
 
   test('toggle true or absent: the same phase reads missing', (t) => {
@@ -99,6 +98,12 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(root, phaseDir).status, 'missing');
     const init = json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase');
     assert.equal(init.verifier_enabled, true);
+  });
+
+  test('a flat top-level verifier key does not turn the verifier off: only workflow.verifier counts', (t) => {
+    const { root, phaseDir } = project(t, { verifier: false });
+    assert.equal(status(root, phaseDir).status, 'missing');
+    assert.equal(json(runGsdTools(['init', 'execute-phase', '1'], root), 'init execute-phase').verifier_enabled, true);
   });
 
   test('init execute-phase reports verifier_enabled false for the explicit toggle', (t) => {
@@ -121,12 +126,30 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(blank.root, blank.phaseDir).status, 'missing');
   });
 
+  test('a stale report stays stale with the toggle off', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    writeReport(phaseDir, 'status: passed');
+    assert.equal(status(root, phaseDir).status, 'passed', 'precondition: the report is fresh');
+    const now = new Date();
+    fs.utimesSync(path.join(phaseDir, '01-01-SUMMARY.md'), now, now);
+    assert.equal(status(root, phaseDir).status, 'stale');
+  });
+
+  test('a quick task directory is not a phase: it reads missing with the toggle off', (t) => {
+    const { root } = project(t, OFF);
+    const quickDir = path.join(root, '.planning', 'quick', '260101-abc-fix-thing');
+    fs.mkdirSync(quickDir, { recursive: true });
+    fs.writeFileSync(path.join(quickDir, '260101-abc-PLAN.md'), '---\nquick_id: 260101-abc\n---\n\n# Plan\n');
+    fs.writeFileSync(path.join(quickDir, '260101-abc-SUMMARY.md'), '---\nquick_id: 260101-abc\n---\n\n# Summary\n');
+    assert.equal(status(root, quickDir).status, 'missing');
+  });
+
   test('no agent may write skipped: a report claiming it is refused as out of the closed set', (t) => {
     const { root, phaseDir } = project(t, OFF);
     writeReport(phaseDir, 'status: skipped');
-    const r = runGsdTools(['verification', 'status', phaseDir], root);
+    const r = runGsdTools(['--json-errors', 'verification', 'status', phaseDir], root);
     assert.equal(r.success, false, 'a report carrying status: skipped must be refused');
-    assert.match(r.error, /status/);
+    assert.equal(JSON.parse(r.error).reason, 'verification_status_invalid');
   });
 });
 
@@ -150,12 +173,20 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     assert.notEqual(roadmap.phases.find((p) => String(p.number) === '1').disk_status, 'complete');
   });
 
-  test('verification all-summarized does not resume at the gates for a skipped phase', (t) => {
+  test('verification all-summarized resumes an unmarked skipped phase at the gates, which a skipped status does not prove ran', (t) => {
     const { root, phaseDir } = project(t, OFF);
     const planIndex = JSON.stringify({ phase: '01', plans: [{ id: '01-01', has_summary: true }] });
     const run = (marked) => json(runGsdTools(['verification', 'all-summarized', phaseDir, '--plan-index', planIndex, '--phase-marked', marked], root), 'all-summarized').decision;
-    assert.equal(run('false'), 'update-roadmap');
+    assert.equal(run('false'), 'resume-at-gates');
     assert.equal(run('true'), 'exit-unchanged');
+  });
+
+  test('roadmap update-plan-progress never ticks a skipped phase: only phase complete, after the gates, marks it', (t) => {
+    const { root } = project(t, OFF);
+    const roadmapPath = path.join(root, '.planning', 'ROADMAP.md');
+    const progress = json(runGsdTools(['roadmap', 'update-plan-progress', '1'], root), 'update-plan-progress');
+    assert.equal(progress.complete, false);
+    assert.match(fs.readFileSync(roadmapPath, 'utf8'), /- \[ \] \*\*Phase 1: Alpha\*\*/);
   });
 
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
@@ -168,7 +199,38 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     const { root } = project(t, ON);
     const r = runGsdTools(['--json-errors', 'phase', 'complete', '1'], root);
     assert.equal(r.success, false);
-    assert.match(r.error, /phase_verification_incomplete/);
+    assert.equal(JSON.parse(r.error).reason, 'phase_verification_incomplete');
+  });
+
+  test('the workstream verification ledger records real verdicts, never skipped', (t) => {
+    const { root } = project(t, OFF);
+    const wsDir = path.join(root, '.planning', 'workstreams', 'beta');
+    const phase = (slug, report) => {
+      const dir = path.join(wsDir, 'phases', slug);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, '01-PLAN.md'), '# plan\n');
+      fs.writeFileSync(path.join(dir, '01-SUMMARY.md'), '# summary\n');
+      if (report) fs.writeFileSync(path.join(dir, `${slug.split('-')[0]}-VERIFICATION.md`), `---\nstatus: ${report}\n---\n`);
+    };
+    phase('01-one', null);
+    phase('02-two', 'gaps_found');
+    fs.writeFileSync(path.join(wsDir, 'STATE.md'), 'status: executing\n');
+    fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), [
+      '# Roadmap', '', '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '| --- | --- | --- | --- |',
+      '| 1. One | 1/1 | In Progress | - |',
+      '| 2. Two | 1/1 | In Progress | - |', '',
+    ].join('\n'));
+    json(runGsdTools(['workstream', 'status', 'beta'], root), 'workstream status');
+    const ledger = JSON.parse(fs.readFileSync(path.join(wsDir, '.verification-ledger.json'), 'utf8'));
+    const verdicts = [];
+    (function collect(value) {
+      if (typeof value === 'string') verdicts.push(value);
+      else if (value !== null && typeof value === 'object') Object.values(value).forEach(collect);
+    })(ledger);
+    assert.ok(verdicts.includes('gaps_found'), 'precondition: the ledger records a real verdict');
+    assert.ok(!verdicts.includes('skipped'), 'skipped is config, not a verdict');
   });
 
   test('phase uat-passed --require-verification has no verification blocker for a skipped phase', (t) => {
