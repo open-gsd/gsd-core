@@ -3171,7 +3171,6 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   const shellCommands: Record<string, string | null> = {};
 
   for (const row of tables.rows) {
-    if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     const key = eventKey(row.event);
     if (!settings.hooks[key]) {
       settings.hooks[key] = [];
@@ -3218,6 +3217,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   const runtimeLabel = _capabilityTitle(runtime);
   for (const row of tables.extendedRows) {
     if (!extendedEvents.includes(row.event)) continue;
+    if (OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     if (!Array.isArray(settings.hooks[row.event])) {
       settings.hooks[row.event] = [];
     }

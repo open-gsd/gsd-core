@@ -288,7 +288,7 @@ function writeExclusive(file, record) {
   }
 }
 
-/** The arming record `/gsd:pause-work` leaves for a host process: `{mode: 'request-now'|'keep-session', at}`, or null. */
+/** The arming record the pause command leaves for a host process: `{mode: 'request-now'|'keep-session', at}`, or null. */
 function readRequest(dir, pid) {
   const file = pidRecordPath(dir, 'request', pid);
   const body = file === null ? null : readSmallJson(file);
