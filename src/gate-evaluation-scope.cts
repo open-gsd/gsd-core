@@ -808,8 +808,7 @@ function commitTimes(git: Git, shas: readonly string[]): Map<string, number> {
   for (const group of chunk(shas, SHA_CHUNK)) {
     for (const line of git(['log', NO_SHOW_SIGNATURE, '--no-walk=unsorted', '--format=%H%x1f%ct', ...group, '--']).split('\n')) {
       const [sha, time] = line.split('\x1f');
-      const seconds = unixSeconds(time);
-      if (sha && seconds !== null) times.set(sha, seconds);
+      if (sha && time !== undefined && /^[0-9]+$/.test(time)) times.set(sha, Number(time));
     }
   }
   return times;

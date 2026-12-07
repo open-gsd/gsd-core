@@ -51,12 +51,18 @@ interface TddPlanRowBase {
   greenFrom?: string[];
   /** Only set on a FAIL row released by a recorded, attributed acceptance in the phase's TDD-DEVIATIONS.md (#6451). */
   deviationAccepted?: true;
+  /** Evidence this row could not use, named with the reason (ADR-3473 §4). */
+  discarded?: { input: typeof TDD_DISCARDED[keyof typeof TDD_DISCARDED]; why: string }[];
 }
+
+export const TDD_ROW_STATUS = Object.freeze({ PASS: 'Pass', FAIL: 'FAIL', NOT_EVALUABLE: 'NotEvaluable' } as const);
+
+export const TDD_DISCARDED = Object.freeze({ SEAL_ENTRY: 'seal_entry', SUMMARY: 'summary', SEAL_PAIR: 'seal_pair' } as const);
 /** A `NotEvaluable` row always says why (#5354); `reason` on a FAIL row is set only on an order violation (#5275), a missing commit is told by `missing`. */
 type TddRowVerdict =
-  | { status: 'NotEvaluable'; missing: string[]; reason: NotEvaluableReason }
-  | { status: 'Pass'; missing: string[] }
-  | { status: 'FAIL'; missing: string[]; reason?: typeof TDD_ROW_REASON.GREEN_BEFORE_RED };
+  | { status: typeof TDD_ROW_STATUS.NOT_EVALUABLE; missing: string[]; reason: NotEvaluableReason }
+  | { status: typeof TDD_ROW_STATUS.PASS; missing: string[] }
+  | { status: typeof TDD_ROW_STATUS.FAIL; missing: string[]; reason?: typeof TDD_ROW_REASON.GREEN_BEFORE_RED };
 type TddPlanRow = TddPlanRowBase & TddRowVerdict;
 
 export const TDD_ROW_REASON = {
@@ -210,6 +216,7 @@ function planRow(
   seal: SealPlans,
   dependents: ReadonlyMap<string, string[]>,
   historyComplete: () => boolean,
+  record: boolean,
 ): { row: TddPlanRow; evidence?: LiveEvidence | SealEntry } {
   const planId = path.basename(planPath, '-PLAN.md');
   const commits = planCommits(ctx, planId);
@@ -218,17 +225,22 @@ function planRow(
   // tree and the plan file, and RED is off HEAD). A live `test(<plan>):` commit proves nothing, since a squash may carry that title or
   // be followed by one. A seal that does not check out credits nothing. It credits RED and GREEN together.
   const entry = Object.hasOwn(seal, planId) ? seal[planId] : undefined;
-  const sealed = sealCredit(ctx, planPath, entry, historyComplete);
+  const credit = sealCredit(ctx, planPath, entry, historyComplete);
+  const sealed = credit.kind === 'found' ? credit.value : undefined;
   const red = reds.length > 0 || sealed !== undefined;
   const refactor = commits.some((c) => c.kind === 'refactor');
 
   // #5275: with a RED present, a GREEN counts only when it descends from a RED. Without one there is
   // nothing to order against and the plan is already missing RED, so a GREEN commit stays credited.
-  const inOrder = (greens: readonly string[]): boolean =>
-    greens.length > 0 && (reds.length === 0 || orderedPair(ctx, reds, greens) !== false);
+  // One ancestry walk per GREEN list: the verdict and `--record` read the same `pair`.
+  const ordering = (greens: readonly string[]): { ok: boolean; pair: LiveEvidence | null | false } => {
+    const pair = greens.length > 0 && reds.length > 0 ? orderedPair(ctx, reds, greens) : false;
+    return { ok: greens.length > 0 && (reds.length === 0 || pair !== false), pair };
+  };
 
   const ownGreens = greenShas(commits);
-  const ownOk = inOrder(ownGreens);
+  const own = ordering(ownGreens);
+  const ownOk = own.ok;
 
   // #4867: a RED-only probe plan is satisfied by the GREEN of a plan that (transitively) declares
   // `depends_on` it. Only a real `feat(...)` or `fix(...)` commit under such a plan counts, and it must follow the
@@ -236,9 +248,12 @@ function planRow(
   // on its own commits alone.
   const dependentGreens = ownOk
     ? []
-    : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(ctx, id)) }));
-  const greenFrom = dependentGreens.filter((d) => inOrder(d.greens)).map((d) => d.id);
-  // A sealed GREEN needs no `inOrder` check against a live RED: `sealCredit` already proved the sealed RED precedes the sealed GREEN, which precedes the tip.
+    : transitiveDependents(planId, dependents).map((id) => {
+      const greens = greenShas(planCommits(ctx, id));
+      return { id, greens, ...ordering(greens) };
+    });
+  const greenFrom = dependentGreens.filter((d) => d.ok).map((d) => d.id);
+  // A sealed GREEN needs no ordering check against a live RED: `sealCredit` already proved the sealed RED precedes the sealed GREEN, which precedes the tip.
   const green = ownOk || greenFrom.length > 0 || sealed !== undefined;
   const anyGreenCommit = ownGreens.length > 0 || dependentGreens.some((d) => d.greens.length > 0) || sealed !== undefined;
 
@@ -249,27 +264,35 @@ function planRow(
   // are all gone. With a complete-looking seal that did not apply, a shallow clone cannot tell (it lacks the sealed commits).
   const sealedPair = entry !== undefined && isFullSha(entry.red) && isFullSha(entry.green) && entry.red !== entry.green;
   const squashedAway = missing.length > 0 && commits.length === 0;
+  const summary = squashedAway && entry === undefined ? summaryCommitsAllUnreachable(ctx, phaseDir, planPath, historyComplete) : undefined;
   const notEvaluableReason: NotEvaluableReason | undefined = !squashedAway ? undefined
     : entry !== undefined
       ? (sealedPair && !historyComplete() ? TDD_ROW_REASON.SEALED_SHALLOW_HISTORY : undefined)
-      : (summaryCommitsAllUnreachable(ctx, phaseDir, planPath, historyComplete) ? TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE : undefined);
+      : (summary?.kind === 'found' && summary.value ? TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE : undefined);
   // Both commit kinds exist but no GREEN follows a RED: its own reason. A row that fails for a
   // missing commit keeps the exact shape it always had (`missing` already says why).
-  const verdict: TddRowVerdict = notEvaluableReason !== undefined ? { status: 'NotEvaluable', missing, reason: notEvaluableReason }
-    : missing.length === 0 && green ? { status: 'Pass', missing }
-      : { status: 'FAIL', missing, ...(missing.length === 0 ? { reason: TDD_ROW_REASON.GREEN_BEFORE_RED } : {}) };
+  const verdict: TddRowVerdict = notEvaluableReason !== undefined ? { status: TDD_ROW_STATUS.NOT_EVALUABLE, missing, reason: notEvaluableReason }
+    : missing.length === 0 && green ? { status: TDD_ROW_STATUS.PASS, missing }
+      : { status: TDD_ROW_STATUS.FAIL, missing, ...(missing.length === 0 ? { reason: TDD_ROW_REASON.GREEN_BEFORE_RED } : {}) };
   // A credit the seal supplied is written back as the seal has it: a live `test(<plan>):` commit left by the squash is
   // reachable, and sealing it would make the next run read the plan as not squashed and drop the seal's GREEN.
   // It seals a RED and GREEN pair that git confirmed in order, so the seal never holds a pair `sealCredit` would refuse.
-  const sealGreens = ownOk ? ownGreens : (dependentGreens.find((d) => inOrder(d.greens))?.greens ?? []);
-  const pair = orderedPair(ctx, reds, sealGreens);
+  const pair = ownOk ? own.pair : (dependentGreens.find((d) => d.ok)?.pair ?? false);
   const sealEvidence = sealed ?? (pair && isFullSha(pair.red) && isFullSha(pair.green) ? pair : undefined);
 
-  // Key order (status, missing, reason, greenFrom) is part of the payload contract.
+  const discarded: NonNullable<TddPlanRowBase['discarded']> = [];
+  if (verdict.status !== TDD_ROW_STATUS.PASS) {
+    if (credit.kind === 'unreadable') discarded.push({ input: TDD_DISCARDED.SEAL_ENTRY, why: credit.reason });
+    if (summary?.kind === 'unreadable') discarded.push({ input: TDD_DISCARDED.SUMMARY, why: printablePath(`${summary.span ?? 'SUMMARY'}: ${summary.reason}`) });
+  } else if (record && !sealEvidence && pair === null) {
+    discarded.push({ input: TDD_DISCARDED.SEAL_PAIR, why: 'git could not confirm that GREEN descends from RED, so nothing was sealed' });
+  }
+
+  // Key order (status, missing, reason, greenFrom, discarded) is part of the payload contract.
   const head = { planId, red, green, refactor };
   const greenFromKey = greenFrom.length > 0 ? { greenFrom } : {};
   return {
-    row: { ...head, ...verdict, ...greenFromKey },
+    row: { ...head, ...verdict, ...greenFromKey, ...(discarded.length > 0 ? { discarded } : {}) },
     ...(sealEvidence ? { evidence: sealEvidence } : {}),
   };
 }
@@ -398,8 +421,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   let complete: boolean | undefined;
   const historyComplete = (): boolean => complete ??= commitHistoryComplete(ctx);
   for (const planPath of tddPlanFiles) {
-    const { row, evidence: sealEvidence } = planRow(ctx, phaseDir, planPath, seal, dependents, historyComplete);
-    rows.push(row.status === 'FAIL' && acceptedDeviations.has(row.planId) ? { ...row, deviationAccepted: true as const } : row);
+    const { row, evidence: sealEvidence } = planRow(ctx, phaseDir, planPath, seal, dependents, historyComplete, Boolean(parsed.data.record));
+    rows.push(row.status === TDD_ROW_STATUS.FAIL && acceptedDeviations.has(row.planId) ? { ...row, deviationAccepted: true as const } : row);
     if (!sealEvidence || !parsed.data.record) continue;
     if ('tip' in sealEvidence) {
       evidence[row.planId] = sealEvidence;
@@ -408,13 +431,13 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const tip = peeledObject(ctx, 'HEAD', 'commit', sealEvidence.green);
     const tree = tip.kind === 'found' ? peeledObject(ctx, tip.value, 'tree') : tip;
     const plan = planDigest(planPath);
-    if (tip.kind !== 'found' || tree.kind !== 'found' || plan === null) {
+    if (tip.kind !== 'found' || tree.kind !== 'found' || plan.kind !== 'found') {
       return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it` }]);
     }
-    evidence[row.planId] = { ...sealEvidence, tip: tip.value, tree: tree.value, plan };
+    evidence[row.planId] = { ...sealEvidence, tip: tip.value, tree: tree.value, plan: plan.value };
   }
 
-  const violations = rows.filter((r) => r.status === 'FAIL' && !r.deviationAccepted).length;
+  const violations = rows.filter((r) => r.status === TDD_ROW_STATUS.FAIL && !r.deviationAccepted).length;
 
   // Build review table
   const statusWidth = Math.max(6, ...rows.map(r => r.status.length));
@@ -438,9 +461,12 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     table += `\n\nPlan ${r.planId} GREEN is supplied by dependent plan ${(r.greenFrom ?? []).join(', ')}.`;
   }
 
-  const notEvaluable = rows.filter((r): r is Extract<TddPlanRow, { status: 'NotEvaluable' }> => r.status === 'NotEvaluable');
+  const notEvaluable = rows.filter((r): r is Extract<TddPlanRow, { status: typeof TDD_ROW_STATUS.NOT_EVALUABLE }> => r.status === TDD_ROW_STATUS.NOT_EVALUABLE);
   for (const n of notEvaluable) {
     table += `\n\nPlan ${n.planId} not evaluable: ${TDD_NOT_EVALUABLE_WHY[n.reason]}`;
+  }
+  for (const r of rows) {
+    for (const d of r.discarded ?? []) table += `\n\nPlan ${r.planId} ${d.input} not used: ${d.why}.`;
   }
 
   for (const r of rows.filter((row) => row.deviationAccepted)) {

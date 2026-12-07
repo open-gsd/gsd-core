@@ -16,21 +16,22 @@ const { git } = require('./helpers/gate-tdd-git.cjs');
 
 const { commitReachability, commitIsGone, planDigest } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { commitHistoryComplete } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { evidenceFound, evidenceUnreadable } = require('../gsd-core/bin/lib/gate-evidence.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 describe('commitReachability', () => {
   test('tells a reachable, an unreachable and a missing commit apart', (t) => {
     const dir = createTempGitProject('gate-5354-reach-');
     t.after(() => cleanup(dir));
-    const base = git(dir, 'rev-parse', 'HEAD').trim();
+    const base = git(dir, 'rev-parse', 'HEAD');
     git(dir, 'checkout', '-q', '-b', 'side');
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'side');
-    const side = git(dir, 'rev-parse', 'HEAD').trim();
+    const side = git(dir, 'rev-parse', 'HEAD');
     git(dir, 'checkout', '-q', '-');
-    assert.equal(commitReachability(resolveProjectContext(dir), base, 'HEAD'), 'reachable');
-    assert.equal(commitReachability(resolveProjectContext(dir), side, 'HEAD'), 'unreachable');
-    assert.equal(commitReachability(resolveProjectContext(dir), 'f'.repeat(40), 'HEAD'), 'missing');
-    assert.equal(commitReachability(resolveProjectContext(dir), '--all', 'HEAD'), null);
+    assert.equal(commitReachability(resolveProjectContext(dir), base, 'HEAD').value, 'reachable');
+    assert.equal(commitReachability(resolveProjectContext(dir), side, 'HEAD').value, 'unreachable');
+    assert.equal(commitReachability(resolveProjectContext(dir), 'f'.repeat(40), 'HEAD').value, 'missing');
+    assert.equal(commitReachability(resolveProjectContext(dir), '--all', 'HEAD').kind, 'unreadable');
   });
 });
 
@@ -40,7 +41,7 @@ describe('planning.sub_repos workspaces', () => {
     fs.mkdirSync(path.join(root, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ planning: { sub_repos: subRepos } }));
   }
-  const sha = (dir, ref = 'HEAD') => git(dir, 'rev-parse', ref).trim();
+  const sha = (dir, ref = 'HEAD') => git(dir, 'rev-parse', ref);
   function track(t, dir) {
     t.after(() => cleanup(dir));
     return dir;
@@ -53,7 +54,7 @@ describe('planning.sub_repos workspaces', () => {
     const old = sha(origin);
     git(origin, 'commit', '-q', '--allow-empty', '-m', 'second');
     git(root, 'clone', '-q', '--depth', '1', pathToFileURL(origin).href, 'app');
-    assert.equal(git(path.join(root, 'app'), 'rev-parse', '--is-shallow-repository').trim(), 'true', 'positive control: app is shallow');
+    assert.equal(git(path.join(root, 'app'), 'rev-parse', '--is-shallow-repository'), 'true', 'positive control: app is shallow');
     return old;
   }
 
@@ -61,8 +62,8 @@ describe('planning.sub_repos workspaces', () => {
     const root = track(t, createTempGitProject('gate-5354-subrepo-'));
     configure(root, ['app']);
     const old = shallowApp(t, root);
-    assert.equal(git(root, 'rev-parse', '--is-shallow-repository').trim(), 'false', 'positive control: root is complete');
-    assert.equal(commitReachability(resolveProjectContext(root), old, 'HEAD'), 'missing');
+    assert.equal(git(root, 'rev-parse', '--is-shallow-repository'), 'false', 'positive control: root is complete');
+    assert.equal(commitReachability(resolveProjectContext(root), old, 'HEAD').value, 'missing');
     assert.equal(commitHistoryComplete(resolveProjectContext(root)), false);
     assert.equal(commitIsGone(commitReachability(resolveProjectContext(root), old, 'HEAD'), () => commitHistoryComplete(resolveProjectContext(root))), false);
   });
@@ -74,7 +75,7 @@ describe('planning.sub_repos workspaces', () => {
     git(path.join(root, 'app'), 'init', '-q');
     git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '-m', 'first');
     assert.equal(commitHistoryComplete(resolveProjectContext(root)), true);
-    assert.equal(commitReachability(resolveProjectContext(root), 'f'.repeat(40), 'HEAD'), 'missing');
+    assert.equal(commitReachability(resolveProjectContext(root), 'f'.repeat(40), 'HEAD').value, 'missing');
     assert.equal(commitIsGone(commitReachability(resolveProjectContext(root), 'f'.repeat(40), 'HEAD'), () => commitHistoryComplete(resolveProjectContext(root))), false);
   });
 
@@ -85,18 +86,18 @@ describe('planning.sub_repos workspaces', () => {
     git(path.join(root, 'app'), 'init', '-q');
     git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '-m', 'only in app');
     // No repo holds both commits, so the ancestry answer is null; the sub-repo still knows its own commit.
-    assert.equal(commitReachability(resolveProjectContext(root), sha(path.join(root, 'app')), sha(root)), null);
+    assert.equal(commitReachability(resolveProjectContext(root), sha(path.join(root, 'app')), sha(root)).kind, 'unreadable');
   });
 });
 
 describe('commitIsGone', () => {
   test('reads a reachability answer as squashed only when the commit is gone', () => {
-    assert.equal(commitIsGone('reachable', () => true), false);
-    assert.equal(commitIsGone('unreachable', () => true), true);
-    assert.equal(commitIsGone('unreachable', () => false), false);
-    assert.equal(commitIsGone('missing', () => true), false);
-    assert.equal(commitIsGone('missing', () => false), false);
-    assert.equal(commitIsGone(null, () => true), false);
+    assert.equal(commitIsGone(evidenceFound('reachable'), () => true), false);
+    assert.equal(commitIsGone(evidenceFound('unreachable'), () => true), true);
+    assert.equal(commitIsGone(evidenceFound('unreachable'), () => false), false);
+    assert.equal(commitIsGone(evidenceFound('missing'), () => true), false);
+    assert.equal(commitIsGone(evidenceFound('missing'), () => false), false);
+    assert.equal(commitIsGone(evidenceUnreadable('no answer'), () => true), false);
   });
 });
 
@@ -108,6 +109,8 @@ describe('planDigest', () => {
     const crlf = path.join(dir, 'crlf-PLAN.md');
     fs.writeFileSync(lf, '---\ntype: tdd\n---\n# Plan\n');
     fs.writeFileSync(crlf, '---\r\ntype: tdd\r\n---\r\n# Plan\r\n');
-    assert.equal(planDigest(crlf), planDigest(lf));
+    assert.equal(planDigest(lf).kind, 'found');
+    assert.deepEqual(planDigest(crlf), planDigest(lf));
+    assert.equal(planDigest(path.join(dir, 'absent-PLAN.md')).kind, 'none');
   });
 });
