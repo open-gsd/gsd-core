@@ -3590,6 +3590,9 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(recipeMain(['--check'], root), 0);
     assert.deepStrictEqual(syncRecipe(root, false), []);
     assert.equal(unscopedCommitsInMarkdown(fs.readFileSync(path.join(root, stale[0]), 'utf8')).length, 1, 'a doc outside the prompt roots carries no declaration');
+    const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+    doc(stale[0], splitLines(fs.readFileSync(path.join(root, stale[0]), 'utf8')).join('\r\n'));
+    assert.deepStrictEqual(syncRecipe(root, false), [], 'a current CRLF checkout is not stale');
     fc.assert(fc.property(fc.stringMatching(/^[a-z \n`]{0,40}$/), (body) => {
       doc('docs/new-lang/copy.md', marked.replace('drifted', body));
       syncRecipe(root, true);
