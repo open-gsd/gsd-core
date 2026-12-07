@@ -85,13 +85,19 @@ has a window between install and first use to verify what they consented to.
 ### The reviewer lane: the one surface that *receives* data
 
 Three of the four disclosure classes are about code the capability gets to
-**run**. A reviewer lane — one external CLI or model endpoint that `/gsd-review`
-hands a plan to — is different in kind, and the difference is the reason it is
-disclosed at all.
+**run**. A reviewer lane — one external CLI or model endpoint that a GSD review
+workflow hands review material to — is different in kind, and the difference is
+the reason it is disclosed at all.
 
-A lane is piped the plan text, the requirements, the research findings, and the
-`CONTEXT.md` decisions, and its output is read back into `REVIEWS.md`. That is an
-**egress channel for the most sensitive artifacts GSD produces**. Making lanes
+`/gsd-review` selects only the lanes that ship with GSD and sends them the plan
+text, the requirements, the research findings, and the `CONTEXT.md` decisions,
+then reads their output back into `REVIEWS.md`. A lane installed from a
+capability runs through `/gsd-code-review <phase> --<flag>` instead, which sends
+a source-review request (see [Where an installed lane
+runs](../how-to/ship-a-reviewer-lane.md#where-an-installed-lane-runs)). The
+install disclosure names all four plan-review payload classes whichever
+workflow runs the lane, so it states the widest channel a lane can receive. That
+is an **egress channel for the most sensitive artifacts GSD produces**. Making lanes
 pluggable without a disclosure class would have opened a data-exfiltration path
 behind a manifest field, which is why the trust work gates the feature rather
 than following it.

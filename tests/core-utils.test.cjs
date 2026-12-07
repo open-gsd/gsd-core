@@ -1617,7 +1617,7 @@ describe('state.json publish paths (#5505)', () => {
     mkdirs(cwd, '.planning/proj');
     fs.writeFileSync(path.join(cwd, '.planning', 'proj', 'STATE.md'), '');
     for (const [project, ws] of [[null, null], [null, 'ws1'], ['proj', null], ['proj', 'ws1']]) {
-      const rel = path.relative(cwd, path.join(planningDir(cwd, ws, project), 'state.json'));
+      const rel = path.relative(cwd, path.join(planningDir(stubProjectContext(cwd), ws, project), 'state.json'));
       assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), rel), true, rel);
     }
   });
@@ -1652,7 +1652,7 @@ describe('state.json publish paths (#5505)', () => {
           mkdirs(cwd, path.join('.planning', project));
           fs.writeFileSync(path.join(cwd, '.planning', project, 'STATE.md'), '');
         }
-        const dir = path.relative(cwd, planningDir(cwd, ws, project));
+        const dir = path.relative(cwd, planningDir(stubProjectContext(cwd), ws, project));
         assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/state.json`), true, dir);
         assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/state.json${suffix}`), false, suffix);
         assert.strictEqual(coreUtils.isStateJsonPublishPath(stubProjectContext(cwd), `${dir}/${other}/deep/state.json`), false, `${dir}/${other}/deep`);

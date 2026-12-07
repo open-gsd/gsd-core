@@ -1386,7 +1386,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       const before = excludeSize(tmpDir);
       publishStateContract(stubProjectContext(tmpDir));
       // With no workstream directory the publisher writes no state.json and so no entry.
-      const published = path.join(planningPaths(tmpDir).planning, 'state.json');
+      const published = path.join(planningPaths(stubProjectContext(tmpDir)).planning, 'state.json');
       if (expected && fs.existsSync(published)) assert.ok(isIgnored(tmpDir, path.relative(tmpDir, published).split(path.sep).join('/')));
       else assert.strictEqual(excludeSize(tmpDir), before);
     });

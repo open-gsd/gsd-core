@@ -148,7 +148,7 @@ function readNormalizedDocument(filePath: string): string {
 function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdAuditUat');
   const cwd = ctx.projectRoot;
-  const phasesDir = path.join(planningDir(cwd), 'phases');
+  const phasesDir = path.join(planningDir(ctx), 'phases');
   const hasActivePhases = fs.existsSync(phasesDir);
 
   // #2766: on milestone completion `milestone.cts` MOVES each phase dir into

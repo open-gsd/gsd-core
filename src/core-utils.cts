@@ -590,7 +590,7 @@ function planRowPattern(planId: string, opts: { anchored?: boolean; anyState?: b
 const PLANNING_PROJECT_MARKERS = Object.freeze(['STATE.md', 'ROADMAP.md', 'PROJECT.md', 'config.json', 'phases', 'workstreams', 'codebase']);
 
 // the layout owner's planning directory, relative to the project root (`.planning`)
-const PLANNING_DIR_REL = toPosixPath(planningWorkspace.planningDir('.', null, null));
+const PLANNING_DIR_REL = toPosixPath(planningWorkspace.planningDirFrom('.', null, null));
 
 /**
  * The one list of shapes `publishStateContract` writes:
@@ -600,8 +600,8 @@ const PLANNING_DIR_REL = toPosixPath(planningWorkspace.planningDir('.', null, nu
  */
 const STATE_JSON_SCOPES = [false, true].flatMap((project) =>
   [false, true].map((workstream) => {
-    // the directory comes from `planningDir`, the owner of the layout, with `*` standing in for each segment
-    const glob = `${toPosixPath(planningWorkspace.planningDir('.', workstream ? '*' : null, project ? '*' : null))}/state.json`;
+    // the directory comes from `planningDirFrom`, the owner of the layout, with `*` standing in for each segment
+    const glob = `${toPosixPath(planningWorkspace.planningDirFrom('.', workstream ? '*' : null, project ? '*' : null))}/state.json`;
     return {
       project,
       workstream,

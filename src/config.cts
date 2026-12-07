@@ -42,6 +42,7 @@ const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
 import { migrateOnDisk } from './configuration.cjs';
+import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
 // layout holding only itself plus its manifests (#3571) — see the note at the top
@@ -876,8 +877,7 @@ function _unsetNestedValue(
  * drift apart).
  */
 function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
   let config: Record<string, unknown> = {};
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws.
@@ -892,8 +892,7 @@ function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
 }
 
 function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValueResult {
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   return withPlanningLock(ctx, () => {
     const config = loadConfigJson(ctx);
@@ -938,8 +937,7 @@ function isNoopFlagClear(config: Record<string, unknown>, keyPath: string, parse
  */
 function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unknown): SetConfigValueResult {
   requireProjectContext(ctx, 'setConfigValue');
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   return withPlanningLock(ctx, () => {
     const config = loadConfigJson(ctx);
@@ -1004,12 +1002,11 @@ function setConfigValues(
   entries: Array<{ keyPath: string; value: unknown }>,
 ): { updated: boolean; results: SetConfigValueResult[] } {
   requireProjectContext(ctx, 'setConfigValues');
-  const cwd = ctx.projectRoot;
   if (entries.length === 0) {
     return { updated: false, results: [] };
   }
 
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   return withPlanningLock(ctx, () => {
     const config = loadConfigJson(ctx);
@@ -1292,6 +1289,12 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
     }
   }
 
+  if (kp === 'git.commit_timeout_ms') {
+    if (!isValidCommitTimeoutMs(parsedValue)) {
+      error(`Invalid git.commit_timeout_ms '${val}'. Must be a positive integer (milliseconds) up to ${COMMIT_TIMEOUT_MAX_MS}.`, ERROR_REASON.USAGE);
+    }
+  }
+
   // #5706 (epic #3628): per-repository milestone tagging mode, enum only.
   if (kp === 'git.repo_tagging') assertEnumValue(parsedValue, val, VALID_REPO_TAGGING_MODES, 'git.repo_tagging');
 
@@ -1482,8 +1485,7 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
 
 function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boolean, defaultValue: string | undefined): void {
   requireProjectContext(ctx, 'cmdConfigGet');
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.projectConfigPath(cwd);
+  const configPath = planningWorkspace.projectConfigPath(ctx);
 
   if (!keyPath) {
     error('Usage: config-get <key.path> [--default <value>]');
@@ -1614,12 +1616,11 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
  * that file directly.
  */
 function resolveUndeclaredFromRoot(ctx: ProjectContext, kp: string): { found: boolean; value: unknown } {
-  const cwd = ctx.projectRoot;
   if (!resolveEnvWorkstream()) return { found: false, value: undefined };
   let current: unknown;
   try {
     // Bounded read (#5759): null is an absent root config; a FIFO/device/oversized one throws.
-    const rawRoot = configLoader.readConfigFileBounded(planningWorkspace.rootConfigPath(cwd));
+    const rawRoot = configLoader.readConfigFileBounded(planningWorkspace.rootConfigPath(ctx));
     if (rawRoot === null) return { found: false, value: undefined };
     current = JSON.parse(rawRoot) as unknown;
   } catch {
@@ -1721,12 +1722,11 @@ function getCmdConfigSetModelProfileResultMessage(
  */
 function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
   requireProjectContext(ctx, 'cmdConfigPath');
-  const cwd = ctx.projectRoot;
   // Always emit as plain text — a file path is used via shell substitution,
   // never consumed as JSON. Passing raw=true forces plain-text output.
   const configPath = workstreamContext && workstreamContext.configPath
     ? workstreamContext.configPath
-    : planningWorkspace.projectConfigPath(cwd);
+    : planningWorkspace.projectConfigPath(ctx);
   output(configPath, true, configPath);
 }
 
@@ -1748,19 +1748,18 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
  */
 function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdMigrateConfig');
-  const cwd = ctx.projectRoot;
   const ws = resolveEnvWorkstream();
   // #3749: resolve the migration target through the project-aware resolver so
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
-  const scopedConfigPath = planningWorkspace.projectConfigPath(cwd, ws || undefined);
+  const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
   const report = migrateOnDisk(ctx, scopedConfigPath);
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {
     warnUnusableInput({
       reason: UNUSABLE_REASON.CONFIG_SECTION_NOT_OBJECT,
-      source: planningWorkspace.projectConfigPath(cwd, ws || undefined),
+      source: planningWorkspace.projectConfigPath(ctx, ws || undefined),
     });
   }
 

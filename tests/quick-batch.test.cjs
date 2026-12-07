@@ -784,7 +784,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       // merge. BATCH.json is untouched — still `pending` — and no STATE.md
       // row exists (that is written only in Step 9, well after this point).
       const slug = generateSlugInternal(crashed.description);
-      const itemDir = path.join(planningPaths(dir).quick, `${crashed.quick_id}-${slug}`);
+      const itemDir = path.join(planningPaths(stubProjectContext(dir)).quick, `${crashed.quick_id}-${slug}`);
       fs.mkdirSync(itemDir, { recursive: true });
       fs.writeFileSync(
         path.join(itemDir, `${crashed.quick_id}-SUMMARY.md`),
@@ -817,7 +817,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       const executedIds = resumed.value.eligible.filter((quickId) => {
         const item = resumed.value.manifest.items.find((it) => it.quick_id === quickId);
         const itemSlug = generateSlugInternal(item.description);
-        const summaryPath = path.join(planningPaths(dir).quick, `${quickId}-${itemSlug}`, `${quickId}-SUMMARY.md`);
+        const summaryPath = path.join(planningPaths(stubProjectContext(dir)).quick, `${quickId}-${itemSlug}`, `${quickId}-SUMMARY.md`);
         return fs.existsSync(summaryPath);
       });
       assert.deepEqual(executedIds, [crashed.quick_id], 'only the crashed item has a real on-disk SUMMARY.md');
@@ -855,7 +855,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       const executedIds = resumed.value.eligible.filter((quickId) => {
         const it = resumed.value.manifest.items.find((x) => x.quick_id === quickId);
         const s = generateSlugInternal(it.description);
-        return fs.existsSync(path.join(planningPaths(dir).quick, `${quickId}-${s}`, `${quickId}-SUMMARY.md`));
+        return fs.existsSync(path.join(planningPaths(stubProjectContext(dir)).quick, `${quickId}-${s}`, `${quickId}-SUMMARY.md`));
       });
       assert.deepEqual(executedIds, []);
 

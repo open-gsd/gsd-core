@@ -83,8 +83,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
   const capReadStrict = () => {
     let cfgPath;
     try {
-      const { projectConfigPath } = require('./planning-workspace.cjs');
-      cfgPath = projectConfigPath(cwd);
+      const { projectConfigPathFrom } = require('./planning-workspace.cjs');
+      cfgPath = projectConfigPathFrom(cwd);
     } catch {
       return undefined; // cannot even resolve the project config dir — permissive default
     }

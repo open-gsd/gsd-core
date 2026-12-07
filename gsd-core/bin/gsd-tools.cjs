@@ -303,13 +303,13 @@ try {
 const { ExitError, runMain, resolveContractVersion } = require('./lib/cli-exit.cjs');
 const io = require('./lib/io.cjs');
 const { error, ERROR_REASON, setJsonErrorMode, output, formatDiagnosticToken, captureStdoutMaybeSync, resolveAtFileOutput } = io;
-const { resolveProjectContext, legacyDispatchCwd, contextForRoot } = require('./lib/project-context.cjs');
+const { resolveProjectContext } = require('./lib/project-context.cjs');
 
-// The commands in SKIP_ROOT_RESOLUTION keep the invoking directory as their root (#2844): a library function that takes a
-// context for them gets the context of that directory, the resolved one only when the two name the same root. #6898 deletes this
-// together with the dispatcher remap.
-function rootCtxFor(cwd, ctx) {
-  return path.resolve(cwd) === ctx.projectRoot ? ctx : contextForRoot(cwd);
+// The file-path verbs in SKIP_ROOT_RESOLUTION (template, frontmatter, verify-path-exists) keep the invoking directory as the base
+// a relative file argument resolves against (#2844): the library function gets the context of that directory, the resolved one
+// only when the two name the same root. The project-scoped skip commands (research-store, research-plan) take `ctx` itself.
+function invokingDirCtx(cwd, ctx) {
+  return path.resolve(cwd) === ctx.projectRoot ? ctx : resolveProjectContext(cwd, { explicit: cwd });
 }
 
 // #1754: CLI skew detection — warn (stderr, non-blocking) if this gsd-tools.cjs
@@ -971,7 +971,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       if (!researchStore.isValidResearchKey(key)) {
         error('research-store: <key> must be a 64-char sha256 hex (use research-plan to obtain keys)', ERROR_REASON.USAGE);
       }
-      const result = researchStore.getResearch(rootCtxFor(cwd, ctx), key, { homeDir });
+      const result = researchStore.getResearch(ctx, key, { homeDir });
       output(result, raw);
     } else {
       const key = args[2];
@@ -982,7 +982,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
         error('research-store: <key> must be a 64-char sha256 hex (use research-plan to obtain keys)', ERROR_REASON.USAGE);
       }
       const { content, source, provider, confidence, kind } = parsed;
-      const entry = researchStore.putResearch(rootCtxFor(cwd, ctx), key, { content, source, provider, confidence, kind }, { homeDir });
+      const entry = researchStore.putResearch(ctx, key, { content, source, provider, confidence, kind }, { homeDir });
       output(entry, raw);
     }
   }
@@ -1005,7 +1005,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
     const { ecosystem = '', config: planConfig = {}, questions } = planInput;
     const homeDir = process.env.HOME || require('os').homedir();
-    const plan = researchProvider.planResearch({ questions, ecosystem, config: planConfig, ctx: rootCtxFor(cwd, ctx), homeDir });
+    const plan = researchProvider.planResearch({ questions, ecosystem, config: planConfig, ctx, homeDir });
     output(plan, raw);
   }
 
@@ -1074,13 +1074,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * --no-commit` loop over COMMITS are unchanged).
    */
   function routeSelectRevertCommits({ args, cwd, raw, error, invokingCwd }) {
-    // #4906/#4465 review fix: `cwd` here has already been remapped to the
-    // MAIN worktree root by the retired `resolveMainWorktreeCwd` (now legacyDispatchCwd, applied
-    // BLANKET to every command before dispatch — correct for a router that
-    // reads `.planning/`, e.g. `find-phase`, but wrong for this one). This
+    // #4906/#4465 review fix: `cwd` here is the resolved project root (`ctx.projectRoot`),
+    // which in a linked worktree with no local `.planning/` is the MAIN worktree root —
+    // correct for a router that reads `.planning/`, e.g. `find-phase`, but wrong for this one. This
     // command reads NO `.planning/` content — it only runs `git log` — and
     // that git operation must see the CALLER's own worktree: its HEAD, its
-    // branch, its reachable commit range. Using the remapped `cwd` instead
+    // branch, its reachable commit range. Using the project root `cwd` instead
     // silently resolves `--range` against a DIFFERENT repository checkout
     // (reproduced: from a linked worktree with no local `.planning/`, a
     // `--range HEAD~3..HEAD` that succeeds when run directly in that
@@ -1089,7 +1088,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // tests/undo-commit-selection-4465.test.cjs, "linked worktree: the main
     // worktree's planning is the same repository, and is not refused").
     // `invokingCwd` (threaded from main() through dispatchHostCommand) is
-    // the pre-remap value; falling back to `cwd` keeps direct callers that
+    // the raw invoking directory; falling back to `cwd` keeps direct callers that
     // omit it (e.g. `dispatchHostCommand` invoked without the new field)
     // working exactly as before rather than crashing on `undefined`.
     const gitCwd = invokingCwd || cwd;
@@ -1334,7 +1333,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const subcommand = args[1];
           if (subcommand === 'select') {
             parseNamedArgsOrExit(args, specFor('template.select'), error);
-            template.cmdTemplateSelect(rootCtxFor(cwd, ctx), args[2], raw);
+            template.cmdTemplateSelect(invokingDirCtx(cwd, ctx), args[2], raw);
           } else if (subcommand === 'fill') {
             const templateType = args[2];
             const { phase, plan, name, type, wave, fields: fieldsRaw } = parseNamedArgsOrExit(args, specFor('template.fill'), error);
@@ -1345,7 +1344,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               if (!result.ok) error(result.error);
               fields = result.value;
             }
-            template.cmdTemplateFill(rootCtxFor(cwd, ctx), templateType, {
+            template.cmdTemplateFill(invokingDirCtx(cwd, ctx), templateType, {
               phase, plan, name, fields,
               type: type || 'execute',
               wave: wave || '1',
@@ -1395,21 +1394,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (fmGetWords.length > fmGetAllowed) {
               error(`unexpected positional argument ${formatDiagnosticToken(fmGetWords[fmGetAllowed])}`, ERROR_REASON.USAGE);
             }
-            frontmatter.cmdFrontmatterGet(rootCtxFor(cwd, ctx), file, fmGetParsed.field ?? fmGetWords[0], raw);
+            frontmatter.cmdFrontmatterGet(invokingDirCtx(cwd, ctx), file, fmGetParsed.field ?? fmGetWords[0], raw);
           } else if (subcommand === 'set') {
             const { field, value } = parseNamedArgsOrExit(args, specFor('frontmatter.set'), error);
-            frontmatter.cmdFrontmatterSet(rootCtxFor(cwd, ctx), file, field, value !== null ? value : undefined, raw);
+            frontmatter.cmdFrontmatterSet(invokingDirCtx(cwd, ctx), file, field, value !== null ? value : undefined, raw);
           } else if (subcommand === 'merge') {
-            frontmatter.cmdFrontmatterMerge(rootCtxFor(cwd, ctx), file, parseNamedArgsOrExit(args, specFor('frontmatter.merge'), error).data, raw);
+            frontmatter.cmdFrontmatterMerge(invokingDirCtx(cwd, ctx), file, parseNamedArgsOrExit(args, specFor('frontmatter.merge'), error).data, raw);
           } else if (subcommand === 'validate') {
-            frontmatter.cmdFrontmatterValidate(rootCtxFor(cwd, ctx), file, parseNamedArgsOrExit(args, specFor('frontmatter.validate'), error).schema, raw);
+            frontmatter.cmdFrontmatterValidate(invokingDirCtx(cwd, ctx), file, parseNamedArgsOrExit(args, specFor('frontmatter.validate'), error).schema, raw);
           } else {
             error('Unknown frontmatter subcommand. Available: get, set, merge, validate', ERROR_REASON.SDK_UNKNOWN_COMMAND);
           }
   }
 
-  function routeEval({ args, cwd, raw, error }) {
-    routeEvalCommand({ evalMod, args, cwd, raw, error });
+  function routeEval({ args, raw, error, ctx }) {
+    routeEvalCommand({ evalMod, args, cwd: ctx.projectRoot, raw, error });
   }
 
   function routeVerification({ args, cwd, raw, error, ctx }) {
@@ -1532,7 +1531,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeVerifyPathExists({ args, cwd, raw, error, ctx }) {
     parseNamedArgsOrExit(args, specFor('verify-path-exists'), error);
-    commands.cmdVerifyPathExists(rootCtxFor(cwd, ctx), args[1], raw);
+    commands.cmdVerifyPathExists(invokingDirCtx(cwd, ctx), args[1], raw);
   }
 
   function routeQuickTasksMigrate({ args, cwd, raw, ctx }) {
@@ -1542,10 +1541,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // Silent no-op when the section is absent or the table is already canonical
     // — the quick/fast workflows call this before their first append, so the
     // migration runs exactly once, on the first quick run, unprompted otherwise.
-    const planningPath = planningDir(cwd);
+    const planningPath = planningDir(ctx);
     const statePath = path.join(planningPath, 'STATE.md');
     if (!fs.existsSync(statePath)) {
-      if (planningPath !== planningRoot(cwd)) {
+      if (planningPath !== planningRoot(ctx)) {
         throw new ExitError(1, `quick-tasks-migrate: STATE.md not found at ${statePath}`);
       }
       output({ ok: true, migrated: false, reason: `STATE.md not found at ${statePath}` }, raw);
@@ -1617,7 +1616,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             || (qtaQuickId && qtaSlug ? `[${qtaQuickId}-${qtaSlug}](./quick/${qtaQuickId}-${qtaSlug}/)` : undefined);
           const qtaStatus = qtaParsed['status'] || undefined;
 
-          const statePath = path.join(planningDir(cwd), 'STATE.md');
+          const statePath = path.join(planningDir(ctx), 'STATE.md');
           if (!fs.existsSync(statePath)) {
             error(`quick-tasks-append: STATE.md not found at ${statePath}`, ERROR_REASON.USAGE);
           }
@@ -2403,7 +2402,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * (same discipline as resolveDispatchIsolationDecision's resolveRuntime
    * comment above). Never throws.
    */
-  function projectWorktreesOptedOut(cwd) {
+  function projectWorktreesOptedOut(ctx) {
     // #3972: single owner — planning-workspace's worktreesOptedOut ladder
     // (scoped own-key, root inheritance under the ws gate, strict === false).
     // Kept as a local name so routeDispatchIsolation's call sites read the
@@ -2411,7 +2410,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // planningDir/planningRoot where every isolation surface can share it.
     try {
       const { worktreesOptedOut } = require('./lib/planning-workspace.cjs');
-      return worktreesOptedOut(cwd);
+      return worktreesOptedOut(ctx);
     } catch {
       return false;
     }
@@ -2461,7 +2460,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     }
   }
 
-  function routeDispatchIsolation({ args, cwd, raw, error }) {
+  function routeDispatchIsolation({ args, cwd, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('dispatch-isolation'), error);
     // #2584 Phase 3 (#2627): typed query exposing the negotiated
     // `dispatch.isolation` to the execute-phase wave scheduler, so the
@@ -2552,7 +2551,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // key, an unreadable/malformed config, or a non-boolean value degrades
     // to "not opted out" (mirrors readConfigJsonBoolean's no-coercion
     // discipline in lib/init.cjs).
-    if (projectWorktreesOptedOut(cwd)) {
+    if (projectWorktreesOptedOut(ctx)) {
       isolation = 'none';
       harnessFlag = null;
       exec = null;
@@ -2564,7 +2563,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // that holds a caller's `none` (#4904, below) writes no decision record, and its stdout and --json
     // still carry the foreign dispatch resolved here: the hold governs what the guards read, and a
     // foreign plan is launched as a process the guards do not see.
-    const cross = resolveCrossRuntimeDispatch({ cwd, parsed, hostRuntimeId: runtimeId });
+    const cross = resolveCrossRuntimeDispatch({ ctx, parsed, hostRuntimeId: runtimeId });
     const foreign = cross.isolation !== null;
     if (foreign) {
       isolation = cross.isolation;
@@ -2609,8 +2608,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (heldDegrade !== null) {
       const identity = writeExecutorIdentityRecord(cwd, {
         phase: phaseArg, plan: planArg,
-        executorType: planArg ? deriveRecordedExecutor(cwd, phaseArg, planArg).resolved : null,
-        executorTypes: planArg ? [] : deriveRecordedExecutorTypes(cwd, phaseArg, planArg),
+        executorType: planArg ? deriveRecordedExecutor(ctx, phaseArg, planArg).resolved : null,
+        executorTypes: planArg ? [] : deriveRecordedExecutorTypes(ctx, phaseArg, planArg),
       });
       if (identity.recorded) {
         if (identity.dropped.length > 0) warnDropped(identity.dropped);
@@ -2668,8 +2667,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // #6213: a plan-scoped record names its own executor (`executor_type`); a phase-level record
           // (no plan) names every routable hinted executor of its phase (`executor_types`). A held query
           // does not reach this write; it refreshes identity through writeExecutorIdentityRecord above.
-          executorType: deriveRecordedExecutor(cwd, phaseArg, planArg).resolved,
-          executorTypes: planArg ? null : deriveRecordedExecutorTypes(cwd, phaseArg, planArg),
+          executorType: deriveRecordedExecutor(ctx, phaseArg, planArg).resolved,
+          executorTypes: planArg ? null : deriveRecordedExecutorTypes(ctx, phaseArg, planArg),
         });
         if (written.droppedExecutorTypes) warnDropped(written.droppedExecutorTypes);
       } catch {
@@ -3147,11 +3146,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * descriptor's declared `dispatch.isolation`, never a runtime id; the model is `execute.models.<target>`
    * only, so the host's pin cannot reach the spawned argv. Never throws.
    */
-  function resolveCrossRuntimeDispatch({ cwd, parsed, hostRuntimeId }) {
+  function resolveCrossRuntimeDispatch({ ctx, parsed, hostRuntimeId }) {
+    const cwd = ctx.projectRoot;
     const none = { executorRuntime: null, fallback: null, isolation: null, exec: null };
     try {
       if (!parsed.plan) return none;
-      const declared = require('./lib/phase.cjs').resolvePlanExecutorRuntime(contextForRoot(cwd), parsed.phase || null, parsed.plan);
+      const declared = require('./lib/phase.cjs').resolvePlanExecutorRuntime(ctx, parsed.phase || null, parsed.plan);
       if (declared === null) return none;
       const target = declared.trim();
       // The value is plan text. Only a bare runtime id is ever echoed or looked up (verify plan-structure
@@ -3160,9 +3160,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const degrade = (fallback) => ({ executorRuntime: isId ? target : null, fallback, isolation: null, exec: null });
       if (!isId) return degrade('unknown_runtime');
       const { readScopedConfigValue } = require('./lib/planning-workspace.cjs');
-      const gate = readScopedConfigValue(cwd, ['workflow', 'cross_runtime_execution']);
+      const gate = readScopedConfigValue(ctx, ['workflow', 'cross_runtime_execution']);
       if (!gate.present || gate.value !== true) return degrade('gate_off');
-      if (projectWorktreesOptedOut(cwd)) return degrade('worktrees_off');
+      if (projectWorktreesOptedOut(ctx)) return degrade('worktrees_off');
       // A caller that forced this plan's isolation (the #2474 submodule gate, the #683 base-check
       // degrade) has decided it with context this resolver cannot see; the foreign dispatch never overrides it.
       if (dispatchIsolationOwner().isDispatchIsolation(parsed['force-isolation'])) return degrade('forced_isolation');
@@ -3178,7 +3178,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Model: the target runtime's own key only, applied only when its descriptor declares a modelFlag.
       let model;
       if (typeof descriptor.modelFlag === 'string' && descriptor.modelFlag.length > 0) {
-        const pin = readScopedConfigValue(cwd, ['execute', 'models', target]);
+        const pin = readScopedConfigValue(ctx, ['execute', 'models', target]);
         model = resolveDispatchModelPin('gsd-executor', pin.present ? pin.value : null, { foreignTarget: true });
       }
       // Without a worktree yet (the per-plan decision is taken before it is created) the descriptor is
@@ -3699,7 +3699,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
            }
   }
 
-  function routeResolveAgent({ args, cwd, raw, error }) {
+  function routeResolveAgent({ args, cwd, raw, error, ctx }) {
     const parsed = parseNamedArgsOrExit(args, specFor('resolve-agent'), error);
     // #1689: resolve a per-plan agent_hint specialist name to the subagent_type
            // an Agent() call should use. Returns the name unchanged when a
@@ -3722,7 +3722,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // deriveRecordedExecutor, the resolution the dispatch-isolation record uses (routing toggle
       // included), so the dispatched type and the recorded type come from one read.
       if (!parsed.name && parsed.plan) {
-        const { resolved, refused, hit, hint } = deriveRecordedExecutor(cwd, parsed.phase || null, parsed.plan);
+        const { resolved, refused, hit, hint } = deriveRecordedExecutor(ctx, parsed.phase || null, parsed.plan);
         if (refused) warnRefusedHint(hint, FALLBACK);
         if (parsed.json) {
           // `requested` is the plan's agent_hint (null when none); `fallback` is `!hit`, as in --name mode.
@@ -3798,9 +3798,9 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /** `workflow.agent_hint_routing` is off when it is boolean `false` or the string "false" (trimmed, any case). */
-  function agentHintRoutingOff(cwd) {
+  function agentHintRoutingOff(ctx) {
     const { readScopedConfigValue } = require('./lib/planning-workspace.cjs');
-    const routing = readScopedConfigValue(cwd, ['workflow', 'agent_hint_routing']);
+    const routing = readScopedConfigValue(ctx, ['workflow', 'agent_hint_routing']);
     if (!routing.present) return false;
     if (routing.value === false) return true;
     return typeof routing.value === 'string' && routing.value.trim().toLowerCase() === 'false';
@@ -3817,17 +3817,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * 'gsd-executor' (the phase-level list is deriveRecordedExecutorTypes). Returns the full
    * `{ resolved, refused, hit, hint }` so resolve-agent can report a refusal; never throws.
    */
-  function deriveRecordedExecutor(cwd, phaseArg, planArg) {
+  function deriveRecordedExecutor(ctx, phaseArg, planArg) {
+    const cwd = ctx.projectRoot;
     const FALLBACK = 'gsd-executor';
     const none = { resolved: FALLBACK, refused: false, hit: false, hint: null };
     try {
       if (!planArg) return none;
-      if (agentHintRoutingOff(cwd)) return none;
+      if (agentHintRoutingOff(ctx)) return none;
       const phaseLib = require('./lib/phase.cjs');
-      const rootCtx = contextForRoot(cwd);
       const hint = phaseArg
-        ? phaseLib.resolvePlanAgentHint(rootCtx, phaseArg, planArg)
-        : phaseLib.resolvePlanAgentHintAcrossPhases(rootCtx, planArg).hint;
+        ? phaseLib.resolvePlanAgentHint(ctx, phaseArg, planArg)
+        : phaseLib.resolvePlanAgentHintAcrossPhases(ctx, planArg).hint;
       if (hint === null) return none;
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       return { ...resolveRoutedExecutor(hint, resolveRuntime(cwd), cwd), hint };
@@ -3843,15 +3843,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
    * record writer caps at MAX_EXECUTOR_TYPES and reports what it drops). A plan-scoped record, routing off, or any failure gives []. A record with no phase and no
    * plan names the executors of every milestone phase directory. Never throws.
    */
-  function deriveRecordedExecutorTypes(cwd, phaseArg, planArg) {
+  function deriveRecordedExecutorTypes(ctx, phaseArg, planArg) {
+    const cwd = ctx.projectRoot;
     try {
       if (planArg) return [];
-      if (agentHintRoutingOff(cwd)) return [];
+      if (agentHintRoutingOff(ctx)) return [];
       const { resolveRuntime } = require('./lib/runtime-slash.cjs');
       const runtimeId = resolveRuntime(cwd);
       const phaseLib = require('./lib/phase.cjs');
-      const rootCtx = contextForRoot(cwd);
-      const routed = (phaseArg ? phaseLib.listPhaseAgentHints(rootCtx, phaseArg) : phaseLib.listAllPhaseAgentHints(rootCtx))
+      const routed = (phaseArg ? phaseLib.listPhaseAgentHints(ctx, phaseArg) : phaseLib.listAllPhaseAgentHints(ctx))
         .map((hint) => resolveRoutedExecutor(hint, runtimeId, cwd).resolved)
         .filter((type) => type !== 'gsd-executor');
       // Uncapped: writeDispatchIsolationSentinel applies the cap and reports the names it drops.
@@ -5102,7 +5102,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           output({ valid: errors.length === 0, errors, slots }, raw);
   }
 
-  function routeDriftGuard({ args, cwd, raw, error }) {
+  function routeDriftGuard({ args, cwd, raw, error, ctx }) {
     // ADR-22: deterministic authority resolution + severity classification.
           // Subcommands:
           //   drift-guard authority                          → effective authority string
@@ -5121,7 +5121,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           let intelEnabled = false;
           try {
             const { projectConfigPath } = require('./lib/planning-workspace.cjs');
-            const cfgPath = projectConfigPath(cwd);
+            const cfgPath = projectConfigPath(ctx);
             // #5759: bounded regular-file read — a FIFO/device/oversized config throws to the
             // catch below (defaults apply) instead of blocking; null is an absent file.
             const rawCfgText = require('./lib/config-file-read.cjs').readConfigFileBounded(cfgPath);
@@ -5170,8 +5170,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
             const phaseArg = parsed.phase || undefined;
 
-            const dir = planningDir(cwd);
-            const phaseConvention = resolvePhaseIdConvention(cwd);
+            const dir = planningDir(ctx);
+            const phaseConvention = resolvePhaseIdConvention(ctx);
             const proseKey = (value) => phaseKeyFromProse(value, undefined, phaseConvention);
             const statePath = path.join(dir, 'STATE.md');
             const roadmapPath = path.join(dir, 'ROADMAP.md');
@@ -5866,7 +5866,7 @@ const SKIP_ROOT_RESOLUTION = new Set([
   'restore-custom-files',
   'worktree', 'prompt-budget',
   // #6043: project-context prints the resolved ProjectContext itself, so it
-  // needs no remapped cwd; the dispatcher hands every router `ctx`.
+  // needs no cwd of its own; the dispatcher hands every router `ctx`.
   'project-context',
   // context-predicates is a pure repo-root CONTEXT.md read (like
   // prompt-budget); it never touches .planning/, so it needs no project
@@ -6081,16 +6081,13 @@ function main() {
   // #4906/#4465: `invokingCwd` stays the raw pre-resolution cwd — a command
   // whose own git operation must run against the INVOKING worktree's HEAD
   // (routeSelectRevertCommits) needs a path inside that worktree, never a
-  // remapped root (tests/undo-commit-selection-4465.test.cjs).
-  const preWorktreeRemapCwd = cwd;
+  // project root (tests/undo-commit-selection-4465.test.cjs).
+  const invokingDir = cwd;
   const ctx = resolveProjectContext(cwd, { explicit: projectDirExplicit ? cwd : null });
   warnIfGitTimedOut(ctx);
   // #4894/#6820: verification takes `ctx` itself (`ctx.provenance.source` is
   // `explicit` under `--project-dir`), so there is no module global to set or leak.
   warnOnCliSkew(ctx);
-  // SKIP_ROOT_RESOLUTION commands and workstream resolution keep the value the
-  // retired resolveMainWorktreeCwd produced (Phase 2 migrates them to named fields).
-  cwd = legacyDispatchCwd(ctx, cwd);
 
   // Optional workstream override for parallel milestone work.
   // Priority: --ws flag > GSD_WORKSTREAM env var > session/shared pointer > null.
@@ -6109,9 +6106,8 @@ function main() {
     // shares the identical resolution logic and only differs by never
     // calling adapter.clear(); self-heal still happens, exactly once, at
     // whichever call site actually consumes the workstream for real.
-    // #6935: the store takes the context. `cwd` is the legacy-remapped dispatch directory and is not always `ctx.projectRoot` (which walks up): when both name one root `ctx` is reused, so no second resolution starts git (#6355), else the pointer is read from `cwd` as before. #6898 passes `ctx`.
-    const pointerRoot = path.resolve(cwd) === ctx.projectRoot ? ctx : contextForRoot(cwd);
-    workstreamContext = resolveActiveWorkstream(pointerRoot, args, process.env, {
+    // #6898: the workstream store takes the resolved context, so the pointer is read from the project root from any subdirectory.
+    workstreamContext = resolveActiveWorkstream(ctx, args, process.env, {
       getStored: peekActiveWorkstream,
     });
     args = workstreamContext.args;
@@ -6242,7 +6238,7 @@ function main() {
   // payloads (io.cjs output() writes these for JSON > 50KB) are not
   // themselves JSON text, so resolving late would make every large result a
   // false "output was not JSON" (negative space N8).
-  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, preWorktreeRemapCwd, ctx);
+  const runIt = () => runCommand(command, args, cwd, raw, defaultValue, originalCommand, workstreamContext, invokingDir, ctx);
 
   if (pickField) {
     return afterMaybe(captureTranslatingVerificationStatus(runIt), (captured) => {
@@ -6265,7 +6261,7 @@ function main() {
       // N1/N2: `null` and `''` are answers, not failures — an absent field
       // above already exited non-zero, so reaching here means the field EXISTS
       // and this is its real value (including `0` and `false`, #3365).
-      const result = value === null || value === undefined ? '' : String(value);
+      const result = formatPickedValue(value);
       fs.writeSync(1, result);
     });
   }
@@ -6311,6 +6307,18 @@ function describeJsonRootType(v) {
 // stderr "Error:" line or span more than one line.
 function formatKeyForDiagnosticList(key) {
   return formatDiagnosticToken(key).slice(1, -1);
+}
+
+/**
+ * #6712: what `--pick` prints for the value it located. A plain object, or an array holding an object
+ * or array, prints as compact JSON (what `jq -c` shows) instead of `[object Object]`; every other
+ * value, including an array of scalars, keeps the String() coercion the contract has always used.
+ */
+function formatPickedValue(value) {
+  if (value === null || value === undefined) return '';
+  const structured = (v) => v !== null && typeof v === 'object';
+  if (Array.isArray(value) ? value.some(structured) : structured(value)) return JSON.stringify(value);
+  return String(value);
 }
 
 /**
@@ -6457,6 +6465,7 @@ function hostCommandNames() {
 }
 
 module.exports = {
+  formatPickedValue,
   runCli,
   runCliSync,
   asyncHostCommandNames,

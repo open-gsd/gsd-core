@@ -60,7 +60,7 @@ const { buildPlanningSnapshot } = planningSnapshotMod;
 import onboardProjectionMod = require('./onboard-projection.cjs');
 const { REQUIRED_CODEBASE_MAP_FILES } = onboardProjectionMod;
 import { realClock } from './clock.cjs';
-import { requireProjectContext, contextForRoot, type ProjectContext } from './project-context.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const { planningDir, withPlanningLock } = planningWorkspace;
 const { extractFrontmatter, parseMustHavesBlock } = frontmatterMod;
@@ -165,6 +165,13 @@ function verifySummaryCore(
   const isProbableProjectFile = (candidate: string): boolean => {
     // Only repo-relative paths — a bare filename is too ambiguous to locate.
     if (!candidate.includes('/')) return false;
+    // Home-relative (`~/.gitconfig`, `~user/x`) and variable-prefixed (`$HOME/x`,
+    // `${HOME}/x`, `$XDG_CONFIG_HOME/x`) paths name a place outside the project.
+    // Node expands neither `~` nor `$VAR`, so the containment guard below would
+    // resolve them to `<project>/~/...` and probe a file that was never claimed
+    // there (#7024). Skip them like an absolute path outside the project; expanding
+    // them would turn this advisory into a probe outside the project.
+    if (candidate.startsWith('~') || candidate.startsWith('$')) return false;
     // URLs, protocol-relative links, and any other scheme.
     if (candidate.startsWith('http') || candidate.startsWith('//')) return false;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) return false;
@@ -225,15 +232,29 @@ function verifySummaryCore(
   for (const pattern of patterns) {
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(content)) !== null) {
-      const filePath = m[1];
-      if (!filePath || !isProbableProjectFile(filePath)) continue;
+      if (!m[1]) continue;
       // #2844: skip a backticked path on a future/conditional line — it names a
       // deliverable this phase did NOT produce, so probing it is a false positive.
       const lineStart = content.lastIndexOf('\n', m.index) + 1;
       const lineEnd = content.indexOf('\n', m.index);
       const line = content.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
       if (isFutureMention(line)) continue;
-      mentionedFiles.add(filePath);
+      // #6233: one backtick span may name several paths (`src/a.py src/b.py`). Probe
+      // each whitespace-separated token as its own candidate, never the joined string
+      // (which can never exist). A token must end in a file extension (the capture's own
+      // contract), so a shell-ish span (`cd src/foo && node x.cjs`) adds no directory or
+      // operator candidates. Trailing `,`/`;` from a list written inside one span is dropped.
+      // When no token qualifies, the span is probed whole, as before: a single path whose
+      // directory or file name contains a space (`docs/My Notes.md`) must keep being checked.
+      const tokens = m[1]
+        .split(/\s+/)
+        .map((token) => token.replace(/[,;]+$/, ''))
+        .filter((token) => /\.[a-zA-Z]+$/.test(token) && isProbableProjectFile(token));
+      if (tokens.length === 0) {
+        if (isProbableProjectFile(m[1])) mentionedFiles.add(m[1]);
+        continue;
+      }
+      for (const token of tokens) mentionedFiles.add(token);
     }
   }
 
@@ -1785,7 +1806,7 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
   if (!phase) {
     error('phase required');
   }
-  const rootCtx = contextForRoot(cwd);
+  const rootCtx = ctx;
   const phaseInfoRaw = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx));
   if (!phaseInfoRaw || !(phaseInfoRaw as unknown as Record<string, unknown>)['found']) {
     // An unresolvable phase is "could not look" (#5170): there is no phase to evaluate.
@@ -2411,7 +2432,7 @@ function diagnosticToIssueEntry(diagnostic: HealthDiagnostic, slash: (name: stri
 function cmdValidateConsistency(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdValidateConsistency');
   const cwd = ctx.projectRoot;
-  const planBase = planningDir(cwd);
+  const planBase = planningDir(ctx);
   const roadmapPath = path.join(planBase, 'ROADMAP.md');
   const errors: string[] = [];
   const warnings: IssueEntry[] = [];
@@ -2433,7 +2454,7 @@ function cmdValidateConsistency(ctx: ProjectContext, raw: boolean): void {
   // verbatim — not a second, independently-drifting copy) plus the four new
   // C001-C004 rules, against the same `PlanningSnapshot` `validate.health`
   // builds.
-  const snapshot = buildPlanningSnapshot(contextForRoot(cwd));
+  const snapshot = buildPlanningSnapshot(ctx);
   const diagnostics = evaluateConsistencyRules(snapshot);
 
   // Every current C0NN/W006/W007 diagnostic is `SEVERITY.WARNING` (confirmed
@@ -2486,7 +2507,7 @@ function cmdValidateHealth(
   // rootBase resolves to the PROJECT-scoped planning root (`.planning[/<project>]`
   // — PROJECT.md, config.json live here; #3749). Workstream-free by construction:
   // planningDir(cwd, null) honors GSD_PROJECT and suppresses GSD_WORKSTREAM.
-  const rootBase = planningDir(cwd, null);
+  const rootBase = planningDir(ctx, null);
   const _slashRuntime = resolveRuntime(cwd);
   const slash = (name: string) => formatGsdSlash(name, _slashRuntime) as string;
 
@@ -2549,7 +2570,7 @@ function cmdValidateHealth(
   // (`verify.cts`, W024) verbatim, advisory-only: it only ever appends to
   // `warnings`, never touches `status`/`errors`/the repair set.
   {
-    const wsBase = planningDir(cwd);
+    const wsBase = planningDir(ctx);
     const statePath = path.join(wsBase, 'STATE.md');
     if (fs.existsSync(statePath)) {
       try {
@@ -2677,7 +2698,6 @@ function cmdValidateAgents(ctx: ProjectContext, raw: boolean): void {
 function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[]): void {
   requireProjectContext(ctx, 'cmdStampCodebaseMap');
   // #6879 (ADR-4908 §3): the map documents live under the project root; the stamped HEAD is the checkout's.
-  const cwd = ctx.projectRoot;
   const gitCwd = ctx.worktreeRoot;
   // Non-hoisted: load-order matters for circular dep guard
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- drift.cjs is an export= CommonJS module
@@ -2699,7 +2719,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // must not conjure the directory. The per-document existence check inside
     // the lock is the one that matters -- a map deleted after this probe lands
     // on `no-codebase-map` there rather than being recreated as stubs.
-    const codebaseDir = path.join(planningDir(cwd), 'codebase');
+    const codebaseDir = path.join(planningDir(ctx), 'codebase');
     if (!fs.existsSync(codebaseDir)) {
       emit(skip('no-codebase-dir'));
       return;
@@ -2733,7 +2753,7 @@ function cmdStampCodebaseMap(ctx: ProjectContext, raw: boolean, only?: string[])
     // one that resolved HEAD or listed the present documents before waiting on
     // the lock would write its now-stale sha over the newer one, or recreate a
     // document deleted while it waited as a frontmatter-only stub.
-    const result = withPlanningLock(cwd, () => {
+    const result = withPlanningLock(ctx, () => {
       const revProbe = execGit(['rev-parse', 'HEAD'], { cwd: gitCwd }) as unknown as { exitCode: number; stdout: string };
       if (revProbe.exitCode !== 0) return skip('not-a-git-repo');
       const commit = revProbe.stdout.trim();

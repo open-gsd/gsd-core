@@ -455,7 +455,7 @@ function untrackTrackedStateJson(ctx: ProjectContext): void {
   // user's own `git rm --cached` leaves their rule file alone.
   const untrack = [...tracked, ...halfDone].filter((f) => {
     const dir = path.dirname(path.resolve(cwd, f));
-    if (scopeOptsOutOfCommitDocs(cwd, dir)) return false;
+    if (scopeOptsOutOfCommitDocs(ctx, dir)) return false;
     const change = ruleFileVsIndex(cwd, dir, git);
     return halfDone.includes(f) ? change === 'ours' : change !== 'edited';
   });
@@ -487,11 +487,11 @@ function ruleFileVsIndex(cwd: string, dir: string, git: (args: string[]) => Retu
  * True when the commit policy turns `commit_docs` off for the scope whose copy sits in `dir`: the scope (workstream,
  * project) comes from the path, the lookup is planning-workspace's `commitDocsOptedOut`.
  */
-function scopeOptsOutOfCommitDocs(cwd: string, dir: string): boolean {
-  const parts = path.relative(path.resolve(cwd, '.planning'), dir).split(path.sep).filter(Boolean);
+function scopeOptsOutOfCommitDocs(ctx: ProjectContext, dir: string): boolean {
+  const parts = path.relative(path.resolve(ctx.projectRoot, '.planning'), dir).split(path.sep).filter(Boolean);
   const ws = parts.length >= 2 && parts[parts.length - 2] === 'workstreams' ? parts[parts.length - 1] : null;
   const project = (ws === null ? parts : parts.slice(0, -2))[0] ?? null;
-  return owners().commitDocsOptedOut(cwd, ws, project);
+  return owners().commitDocsOptedOut(ctx, ws, project);
 }
 
 /** Hide the derived file when the commit policy keeps planning in git: append the per-clone exclude entry (the owner applies the repo-ownership gate), then migrate a tracked copy (the publisher passes no phase override: it has no phase context, D13). */

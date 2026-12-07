@@ -1356,8 +1356,8 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
   const cwd = ctx.projectRoot;
   let statusError: VerificationStatusErrorT | null = null;
   const diagnostics: Diagnostic[] = [];
-  const paths = planningPaths(cwd);
-  const phaseIdConvention = resolvePhaseIdConvention(cwd);
+  const paths = planningPaths(ctx);
+  const phaseIdConvention = resolvePhaseIdConvention(ctx);
   const planningExists = fs.existsSync(paths.planning);
   if (!planningExists) {
     diagnostics.push({
