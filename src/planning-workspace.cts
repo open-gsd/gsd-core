@@ -218,20 +218,6 @@ type ScopedConfigValue = { present: boolean; value: unknown };
 
 const CONFIG_VALUE_ABSENT: ScopedConfigValue = Object.freeze({ present: false, value: undefined });
 
-/** One config file's parsed top-level object; null when it is absent, unreadable, unparseable, or not a plain object. */
-function readConfigObject(configPath: string): Record<string, unknown> | null {
-  try {
-    // Bounded read (#5759): null (absent) and any throw (FIFO, device, directory, oversized,
-    // errno) both mean this file sets nothing — never a block.
-    const raw = readConfigFileBounded(configPath);
-    if (raw === null) return null;
-    const node: unknown = JSON.parse(raw);
-    return node !== null && typeof node === 'object' && !Array.isArray(node) ? (node as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The value one config file sets at `keyPath`, if it sets one at all. Every
  * segment must be an OWN property of a plain (non-null, non-array) object, so
@@ -239,7 +225,16 @@ function readConfigObject(configPath: string): Record<string, unknown> | null {
  * path — does not set the key.
  */
 function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedConfigValue {
-  let node: unknown = readConfigObject(configPath);
+  let node: unknown;
+  try {
+    // Bounded read (#5759): null (absent) and any throw (FIFO, device, directory, oversized,
+    // errno) both mean this file sets nothing — never a block.
+    const raw = readConfigFileBounded(configPath);
+    if (raw === null) return CONFIG_VALUE_ABSENT;
+    node = JSON.parse(raw);
+  } catch {
+    return CONFIG_VALUE_ABSENT;
+  }
   for (const key of keyPath) {
     if (node === null || typeof node !== 'object' || Array.isArray(node)) return CONFIG_VALUE_ABSENT;
     if (!Object.prototype.hasOwnProperty.call(node, key)) return CONFIG_VALUE_ABSENT;

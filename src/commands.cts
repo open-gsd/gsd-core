@@ -2484,7 +2484,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
   // A probe git cannot answer (non-zero exit, timeout) carries nothing: the half-done migration stays staged and the next
-  // boundary finishes it (`untrackTrackedStateJson`), the same fail-safe as a failed `stagedCount` below.
+  // boundary finishes it (`untrackTrackedStateJson`).
   const migrationProbe = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
