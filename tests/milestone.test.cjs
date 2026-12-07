@@ -21,6 +21,7 @@ const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -30,6 +31,30 @@ function assertShellExit(res, detail) {
   assert.strictEqual(res.timedOut, false, message);
   assert.strictEqual(res.exitCode, 0, message);
 }
+
+// Pattern asserting that a `RESOLVED_PLAN_PATH=` line names `name` literally (#7047).
+function planPathPattern(name) {
+  return new RegExp(`RESOLVED_PLAN_PATH=.*${escapeRegex(name)}`);
+}
+
+describe('planPathPattern builds a literal pattern from a file name (#7047)', () => {
+  const metachars = ['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\'];
+
+  for (const c of metachars) {
+    test(`matches a name containing ${JSON.stringify(c)} literally`, () => {
+      const name = `x${c}y.md`;
+      assert.match(`RESOLVED_PLAN_PATH=/p/${name}`, planPathPattern(name));
+    });
+  }
+
+  test('does not read + as a quantifier', () => {
+    assert.doesNotMatch('RESOLVED_PLAN_PATH=/p/aab.md', planPathPattern('a+b.md'));
+  });
+
+  test('does not read a later . as a wildcard', () => {
+    assert.doesNotMatch('RESOLVED_PLAN_PATH=/p/aXbXc', planPathPattern('a.b.c'));
+  });
+});
 
 // zsh is absent on the ubuntu and windows CI images. skipUnless('zsh') throws
 // there; probe through the seam and skip the test instead.
@@ -2297,8 +2322,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
         REQ_IDS: 'SOLO-01',
       });
       assertShellExit(res, `failed for PLAN=${b.plan}: ${res.stderr || res.stdout}`);
-      const escapedFile = b.file.replace('.', '\\.');
-      assert.match(res.stdout, new RegExp('RESOLVED_PLAN_PATH=.*' + escapedFile), `PLAN=${b.plan} must resolve to ${b.file}`);
+      assert.match(res.stdout, planPathPattern(b.file), `PLAN=${b.plan} must resolve to ${b.file}`);
 
       const content = readRequirements(tmpDir);
       assert.ok(content.includes('- [x] **SOLO-01**'), `SOLO-01 must be marked complete for PLAN=${b.plan}`);
@@ -2427,8 +2451,7 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
         REQ_IDS: '',
       });
       assertShellExit(res, `${name} failed: ${res.stderr || res.stdout}`);
-      const escaped = name.replace(/\./g, '\\.');
-      assert.match(res.stdout, new RegExp('RESOLVED_PLAN_PATH=.*' + escaped), `${name} phase ${phase} plan ${plan}`);
+      assert.match(res.stdout, planPathPattern(name), `${name} phase ${phase} plan ${plan}`);
       fs.unlinkSync(file);
     }
   });
