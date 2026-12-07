@@ -6545,6 +6545,12 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
       if (hit) return hit;
     }
 
+    // GNU parallel and its `sem` alias run the command they are given (#6419).
+    if (base === 'parallel' || base === 'sem') {
+      const hit = scanParallel(operands, s, bySeg, sepAfter, depth, reading);
+      if (hit) return hit;
+    }
+
     if (SHELL_INTERPRETERS.has(base)) {
       const hit = scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading);
       if (hit) return hit;
@@ -8403,6 +8409,7 @@ function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
+  if (cmd.base === 'parallel' || cmd.base === 'sem') return scanParallel(cmd.operands, s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'xargs') return scanXargsPipe(cmd.operands, s, bySeg, sepAfter, depth, reading) || scanXargsPipeWords(cmd.operands, s, bySeg, sepAfter, depth, reading);
   return null;
 }
@@ -8451,6 +8458,118 @@ function scanWatch(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, r
   // itself may be a shell or a launcher that does (`watch -x sh -c 'cat .env'`).
   if (exec) return scanLaunchedCommand(operands.slice(k), s, bySeg, sepAfter, depth, reading);
   return findSecretRead(operands.slice(k).map((w) => w.text).join(' '), depth + 1);
+}
+
+// GNU parallel and `sem` (its `--semaphore` alias) (#6419). Parallel runs its command words through a shell when they
+// are one string, runs a shell given as the command, takes its arguments from stdin the way xargs does, and with no
+// command runs each argument after `:::` (or each stdin line) as one. The command is the words after parallel's own
+// options up to the first argument separator; the words after it are arguments, which the ordinary operand check
+// reads. `parallel cat :::: list` reads names from a file the guard cannot see: a documented gap.
+const PARALLEL_SEPARATORS = new Set([':::', '::::', ':::+', '::::+']);
+// Short options that take a value in the next word (or attached).
+const PARALLEL_VALUE_SHORT = 'aCdEIjJLlNnPsS';
+// Long options that take a value, and the flags; a word is matched exactly, else as the unambiguous abbreviation
+// getopt_long takes. A valued option missed here would leave its value to be read as the command, so the lists are the
+// man page's.
+const PARALLEL_VALUE_LONG = ['--arg-file', '--arg-file-sep', '--arg-sep', '--argsep', '--basefile', '--block', '--block-size',
+  '--blocksize', '--cleanup-basefile', '--colsep', '--delay', '--delimiter', '--env', '--eof', '--halt', '--header', '--hostgroups-sep',
+  '--id', '--jobs', '--joblog', '--limit', '--load', '--max-args', '--max-line-length', '--max-procs', '--max-replace-args',
+  '--memfree', '--memsuspend', '--nice', '--parens', '--plus-sep', '--profile', '--recend', '--recstart', '--results', '--retries',
+  '--return', '--rpl', '--semaphorename', '--semaphoretimeout', '--shebang-wrap-sep', '--sqlandworker', '--sqlmaster', '--sqlworker',
+  '--sshdelay', '--sshlogin', '--sshloginfile', '--slf', '--tagstring', '--termseq', '--timeout', '--tmpdir', '--total-jobs',
+  '--transfer-file', '--trim', '--workdir', '--wd', '--xapply-sep'];
+const PARALLEL_FLAG_LONG = ['--bar', '--bg', '--cat', '--citation', '--compress', '--dry-run', '--eta', '--fifo', '--filter-hosts',
+  '--group', '--help', '--keep-order', '--line-buffer', '--linebuffer', '--link', '--nonall', '--onall', '--pipe', '--pipepart',
+  '--plain', '--plus', '--progress', '--quote', '--replace', '--retry-failed', '--semaphore', '--shellquote', '--shuf', '--silent',
+  '--tag', '--tmux', '--tty', '--ungroup', '--verbose', '--version', '--xargs', '--xapply'];
+function parallelLongTakesValue(name) {
+  if (PARALLEL_FLAG_LONG.includes(name)) return false;
+  if (PARALLEL_VALUE_LONG.includes(name)) return true;
+  if (name.length < 4) return false;
+  const valued = PARALLEL_VALUE_LONG.some((option) => option.startsWith(name));
+  return valued && !PARALLEL_FLAG_LONG.some((option) => option.startsWith(name));
+}
+// `.env.example` through `{.}` is `.env`, through `{/.}` too; a perl expression can strip anything: so when the
+// command holds one, a word is judged with each extension taken off as well.
+function parallelDerivedWords(text) {
+  const out = [text];
+  let word = text.slice(text.lastIndexOf('/') + 1);
+  out.push(word);
+  while (word.lastIndexOf('.') > 0) {
+    word = word.slice(0, word.lastIndexOf('.'));
+    out.push(word);
+  }
+  return out;
+}
+function scanParallel(operands, s, bySeg, sepAfter, depth, reading) {
+  let k = 0;
+  let dataMode = false;
+  for (; k < operands.length; k++) {
+    const text = operands[k].text;
+    if (text === '--') { k++; break; }
+    if (!text.startsWith('-') || text === '-') break;
+    if (text.startsWith('--')) {
+      const name = text.split('=')[0];
+      if (name === '--pipe' || name === '--pipepart') dataMode = true;
+      if (!text.includes('=') && parallelLongTakesValue(name)) k++;
+      continue;
+    }
+    for (let c = 1; c < text.length; c++) {
+      if (PARALLEL_VALUE_SHORT.includes(text[c])) {
+        if (c === text.length - 1) k++; // `-j 4`: the value is the next word; `-j4` carries it
+        break;
+      }
+    }
+  }
+  let end = k;
+  while (end < operands.length && !PARALLEL_SEPARATORS.has(operands[end].text)) end++;
+  const command = operands.slice(k, end);
+  const args = operands.slice(end).filter((w) => !PARALLEL_SEPARATORS.has(w.text));
+  const derives = command.some((w) => w.text.includes('{.') || w.text.includes('{/.') || w.text.includes('{='));
+  const judge = (words) => {
+    for (const w of words) {
+      for (const text of derives ? parallelDerivedWords(w.text) : [w.text]) if (operandNamesSecret(text)) return secretRead(w.text);
+    }
+    return null;
+  };
+
+  // What parallel reads on stdin: piped operands, a here-string, a heredoc body.
+  const hereTexts = hereStringTargets(bySeg.get(s) || []);
+  const bodyTexts = ((heredocBodiesBySegMap.get(bySeg) || new Map()).get(s) || []).map((h) => h.text);
+  const { op, prevSeg } = precedingOp(s, bySeg, sepAfter);
+  const piped = (op === '|' || op === '|&') && prevSeg >= 0;
+  const prevCmd = piped ? resolveCommand((bySeg.get(prevSeg) || []).filter((t) => t.kind === 'word')) : null;
+
+  if (command.length === 0) {
+    // No command: each argument after `:::` and each stdin line is one.
+    const scripts = [...args.map((w) => w.text), ...hereTexts, ...bodyTexts];
+    const text = piped ? pipeSourceText(s, bySeg, sepAfter) : null;
+    if (text !== null) scripts.push(text);
+    for (const script of scripts) {
+      const hit = findSecretRead(script, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  // One command string is a shell script; several words are joined into one as `watch` does.
+  const script = findSecretRead(command.map((w) => w.text).join(' '), depth + 1);
+  if (script) return script;
+  const launched = scanLaunchedCommand(command, s, bySeg, sepAfter, depth, reading);
+  if (launched) return launched;
+  const argHit = derives ? judge(args) : null;
+  if (argHit) return argHit;
+  // With `--pipe` stdin is the command's data, not names it is given.
+  if (dataMode) return null;
+  const stdinWords = [
+    ...hereTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+    ...bodyTexts.flatMap((text) => splitOutsideParams(text)).map((text) => ({ text })),
+    ...(prevCmd ? prevCmd.operands : []),
+  ];
+  const stdinHit = judge(stdinWords);
+  if (stdinHit) return stdinHit;
+  if (stdinWords.length === 0) return null;
+  // The same inference as xargs's, with `{}` as the replace string.
+  return scanXargsPipe([{ text: '-I{}' }, ...command], s, bySeg, sepAfter, depth, reading);
 }
 
 // ---------------------------------------------------------------------------
