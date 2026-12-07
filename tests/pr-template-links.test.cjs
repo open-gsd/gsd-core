@@ -6,14 +6,43 @@
 // ones the #5427 report names.
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fc = require('fast-check');
 
 const { findTemplateLinkViolations } = require('../scripts/lint-pr-template-links.cjs');
+const { slugify } = require('../scripts/gen-features.cjs');
 
 const BLOB = 'https://github.com/open-gsd/gsd-core/blob/next/CONTRIBUTING.md';
 const DOCS = 'Documentation Updates — Update the relevant docs';
 const CONTRIBUTING = `# Guide\n\n## ${DOCS}\n\n## Changesets\n\n## Changesets\n`;
 const check = (md) => findTemplateLinkViolations([{ name: 't.md', md }], CONTRIBUTING);
 const kinds = (md) => check(md).map(({ kind, dest }) => [kind, dest]);
+const FC = { seed: 5427, numRuns: 200 };
+
+// Texts whose slugs collide with each other and with the `-1`, `-2` duplicate suffixes.
+const headingList = fc.array(
+  fc.constantFrom('Setup', 'setup', 'Setup 1', 'setup-1', 'Setup 1 1', 'Setup 2', 'Tests'),
+  { minLength: 1, maxLength: 8 },
+);
+// GitHub's rule (github-slugger): a heading takes the first of `s`, `s-1`, `s-2` not yet taken.
+const githubSlugs = (texts) => [...texts.reduce((taken, text) => {
+  const base = slugify(text);
+  let slug = base;
+  for (let n = 1; taken.has(slug); n += 1) slug = `${base}-${n}`;
+  return taken.add(slug);
+}, new Set())];
+
+const word = fc.stringMatching(/^[a-z0-9_.=-]{0,12}$/);
+const absoluteDest = fc.oneof(
+  fc.tuple(fc.stringMatching(/^[a-zA-Z][a-zA-Z0-9+.-]{0,20}$/), word)
+    .map(([scheme, rest]) => `${scheme}:${rest}`),
+  word.map((name) => `?template=${name}`),
+);
+// No `:` before the first `/`, `?` or `#`, and no `?template=` prefix.
+const relativeDest = fc.oneof(
+  fc.stringMatching(/^[a-zA-Z0-9_./#?=-]{1,24}$/).filter((d) => !d.startsWith('?template=')),
+  fc.tuple(fc.constantFrom('/', './', '../', '#', '?q=', '1', '_'), word, word)
+    .map(([head, a, b]) => `${head}${a}:${b}`),
+);
 
 // Verbatim from .github/PULL_REQUEST_TEMPLATE/{feature,enhancement}.md and
 // .github/pull_request_template.md on `next`, before the #5427 fix.
@@ -87,5 +116,24 @@ describe('PR template links (#5427)', () => {
       assert.deepEqual(kinds(`[t](${'a'.repeat(n)}:x)`), []);
     }
     assert.deepEqual(kinds(`[t](${'a'.repeat(66)}:x)`), [['relative', `${'a'.repeat(66)}:x`]]);
+  });
+
+  test('property: every heading slug is accepted as an anchor, any other one is flagged', () => {
+    fc.assert(fc.property(headingList, (texts) => {
+      const slugs = githubSlugs(texts);
+      const outside = ['gone', ...slugs.map((slug) => `${slug}-9`)];
+      const md = [...slugs, ...outside].map((slug) => `[a](${BLOB}#${slug})`).join(' ');
+      const contributing = texts.map((text) => `## ${text}\n`).join('\n');
+      assert.deepEqual(
+        findTemplateLinkViolations([{ name: 't.md', md }], contributing).map((v) => v.dest),
+        outside,
+      );
+    }), FC);
+  });
+
+  test('property: a scheme or ?template= link passes, any other destination is relative', () => {
+    fc.assert(fc.property(absoluteDest, relativeDest, (absolute, relative) => {
+      assert.deepEqual(kinds(`[a](${absolute}) [r](${relative})`), [['relative', relative]]);
+    }), FC);
   });
 });

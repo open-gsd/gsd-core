@@ -38,15 +38,14 @@ const anchorsOf = (md) => destinationsOf(md)
   .filter(Boolean)
   .map((match) => match[1]);
 
-// GitHub gives the second heading of a text the slug `text-1`, the third `text-2`, and so on.
+// GitHub gives a heading the first of `text`, `text-1`, `text-2` that no earlier heading took.
 function headingSlugs(contributingMd) {
-  const seen = new Map();
   const slugs = new Set();
   for (const { text } of tokenizeHeadings(contributingMd)) {
-    const slug = slugify(text);
-    const count = seen.get(slug) ?? 0;
-    seen.set(slug, count + 1);
-    slugs.add(count === 0 ? slug : `${slug}-${count}`);
+    const base = slugify(text);
+    let slug = base;
+    for (let n = 1; slugs.has(slug); n += 1) slug = `${base}-${n}`;
+    slugs.add(slug);
   }
   return slugs;
 }
