@@ -6,8 +6,8 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { subjectsOccurOnHead: subjectsOccurEvidence } = require('../../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const path = require('node:path');
+const { subjectsOccurOnHead: subjectsOccurEvidence } = require('../../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { gitOrThrow } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { createTempGitProject } = require('../helpers.cjs');

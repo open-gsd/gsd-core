@@ -159,18 +159,17 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   function fixture(subjects = RG, { refs = true, ...options } = {}) {
     const { dir, base } = tddProject(subjects, options);
     dirs.push(dir);
-    if (refs) {
-      w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(tasks(dir, base)));
-      git(dir, 'add', '-A');
-      git(dir, 'commit', '-m', 'docs: summary');
-    }
+    if (refs) commitSummary(dir, summaryOf(tasks(dir, base)));
     return { dir, base };
   }
-  /** Replace the SUMMARY on `feature`, then squash: no listed commit is reachable. */
-  function squashWithSummary(dir, base, text) {
+  function commitSummary(dir, text) {
     fs.writeFileSync(summaryFile(dir), text);
     git(dir, 'add', '-A');
     git(dir, 'commit', '-m', 'docs: summary');
+  }
+  /** Replace the SUMMARY on `feature`, then squash: no listed commit is reachable. */
+  function squashWithSummary(dir, base, text) {
+    commitSummary(dir, text);
     squash(dir, base);
   }
   const tasks = (dir, base) => git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n');
