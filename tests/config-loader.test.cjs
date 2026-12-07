@@ -30,6 +30,7 @@ const fc = require('fast-check');
 
 const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const { loadConfig, loadConfigResolved, _resetRuntimeWarningCacheForTests, _deepMergeConfig } = configLoader;
 
@@ -270,6 +271,31 @@ describe('loadConfig — unknown-key warning dedup', () => {
       0,
       'the documented per-process warning-state reset must clear the unknown-key dedup set too',
     );
+  });
+
+  // #5231 (ADR-1411): an invalid git.commit_timeout_ms falls back to the default at the commit
+  // sites, so the loader reports it once per value and leaves the stored value alone.
+  test('#5231: an invalid git.commit_timeout_ms warns once; a valid or absent one stays silent', () => {
+    for (const bad of [0, '60000', 3600001, 1.5, null]) {
+      assert.equal(configLoader._warnInvalidCommitTimeout(bad, 'label'), true, `${JSON.stringify(bad)} warns`);
+      assert.equal(configLoader._warnInvalidCommitTimeout(bad, 'label'), false, `${JSON.stringify(bad)} warns once`);
+    }
+    for (const fine of [30000, 1, 3600000, undefined]) {
+      assert.equal(configLoader._warnInvalidCommitTimeout(fine, 'label'), false, `${JSON.stringify(fine)} is silent`);
+    }
+    assert.equal(stderrLines.length, 5, 'one stderr write per distinct invalid value');
+  });
+
+  test('#5231: loadConfig reports an invalid git.commit_timeout_ms once across loads and keeps the stored value', () => {
+    writeConfig(tmpDir, { git: { commit_timeout_ms: 0 } });
+    assert.equal(loadConfig(stubProjectContext(tmpDir)).commit_timeout_ms, 0);
+    loadConfig(stubProjectContext(tmpDir));
+    assert.equal(
+      [...configLoader._warnedConfigKeys].filter((k) => k.includes('::git.commit_timeout_ms::')).length,
+      1,
+      'one dedup entry for the invalid value',
+    );
+    assert.equal(stderrLines.length, 1, 'one stderr write across both loads');
   });
 });
 
@@ -1877,9 +1903,9 @@ describe('#4071: global defaults merge per key inside a project', () => {
     const saved = process.env.GSD_HOME;
     process.env.GSD_HOME = home;
     try {
-      assert.equal(readSmartZoneBudget(proj), 77777, 'the project value still wins');
+      assert.equal(readSmartZoneBudget(resolveProjectContext(proj)), 77777, 'the project value still wins');
       writeProject({ model_profile: 'quality' });
-      assert.equal(readSmartZoneBudget(proj), 100000, 'the global file does not supply workflow.smart_zone_tokens');
+      assert.equal(readSmartZoneBudget(resolveProjectContext(proj)), 100000, 'the global file does not supply workflow.smart_zone_tokens');
       const result = runGsdTools(['config-get', 'git.base_branch', '--default', 'none', '--raw'], proj, hermeticEnv());
       assert.equal(result.output.trim(), 'none', 'the git namespace never resolves from the global file');
     } finally {

@@ -264,7 +264,7 @@ describe('bug #3381: verify-work forwards workstream context', () => {
       'verify-work must extract the --ws flag pair from $GSD_ARGS with the canonical parse line',
     );
     assert.ok(
-      workflow.includes(String.raw`PHASE_ARG=$(echo "$GSD_ARGS" | sed -E 's/--ws[[:space:]]+("[^"]*"|'\''[^'\'']*'\''|[A-Za-z0-9._-]+)//g' | xargs)`),
+      workflow.includes(require('../scripts/lint-phase-arg-assignment.cjs').CANONICAL_FORMS.positional),
       'verify-work must derive PHASE_ARG after removing --ws',
     );
     // After #3797 architectural fix, callsites use gsd_run
