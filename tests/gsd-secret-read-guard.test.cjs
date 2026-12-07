@@ -9674,6 +9674,28 @@ describe('gsd-secret-read-guard: the text a here-string or heredoc feeds xargs (
   });
 });
 
+describe('gsd-secret-read-guard: an xargs arg file that is its own stdin (#5779)', () => {
+  // An arg file named in STDIN_PATHS is the pipe: its words are read as with no arg file.
+  const DENIED = [
+    ["printf '.env\\n' | xargs -a/dev/stdin sh -ce 'cat $2' -c 'echo hi'", '.env'],
+    ["printf '.env\\n' | xargs -ta/dev/stdin sh -ce 'cat $2' -c 'echo hi'", '.env'],
+    ["printf '.env\\n' | xargs --arg=/dev/stdin sh -ce 'cat $2' -c 'echo hi'", '.env'],
+    ["printf '.env\\n' | xargs -a/dev/fd/0 sh -ce 'cat $2' -c 'echo hi'", '.env'],
+    ["echo .env | xargs -a/dev/stdin bash -c -euo pipefail 'cat $0'", '.env'],
+  ];
+  for (const [cmd, expectedPath] of DENIED) {
+    test(`denies ${JSON.stringify(cmd)}`, () => {
+      assertBashBlocked(cmd, expectedPath);
+    });
+  }
+  test('in process: the rows above block through the exported scanners', () => {
+    for (const [cmd, expected] of DENIED) assertVerdict(bashVerdict(cmd), expected, cmd);
+  });
+  test("allows a piped word that names no protected file: printf 'notes.txt\\n' | xargs -a/dev/stdin sh -ce …", () => {
+    assertBashAllowed("printf 'notes.txt\\n' | xargs -a/dev/stdin sh -ce 'cat $2' -c 'echo hi'");
+  });
+});
+
 describe('gsd-secret-read-guard: xargs -i and -l, whose value is attached only (#5779)', () => {
   // GNU xargs takes -i's replace string and -l's line count only attached
   // (`-iR`, `-l1`), so the word after a bare -i or -l is the command it runs.

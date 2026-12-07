@@ -7275,7 +7275,9 @@ function scanXargsPipeWords(operands, s, bySeg, sepAfter, depth, reading) {
   const subBase = resolvedSub ? resolvedSub.base : writtenBase;
   const subOperands = resolvedSub ? resolvedSub.operands : operands.slice(subIdx + 1);
   const subIsShell = SHELL_INTERPRETERS.has(subBase);
-  if (argFile !== null) return null; // stdin replaced by a file — no pipeline inference
+  // An arg file other than stdin gives xargs its words, so the piped words are not its arguments. One named in
+  // STDIN_PATHS is the pipe, and its words are read as with no arg file.
+  if (argFile !== null && !STDIN_PATHS.has(xargsUnquoted(argFile))) return null;
   // The exemption stays keyed on the word as written: a wrapper in front (`xargs sudo ls`) does not make a
   // command that reads nothing exempt where it was not before, so nothing denied earlier is allowed now.
   if (curl === null && NON_READING_COMMANDS.has(writtenBase)) return null;
