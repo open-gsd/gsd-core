@@ -2041,4 +2041,83 @@ describe('BATCH.json schema 2 (#6531): loader, carry-through, upgrade and write 
       });
     });
   });
+
+  // The write guard on the write that upgrades: the four fields the upgrade adds
+  // to every item can push a schema-1 batch that is within the cap over it. Each
+  // writer's growth is measured on this batch with the real verb: once on its
+  // schema-2 form (the writer's own change) and once on its schema-1 form (that
+  // change plus the upgrade). The padded schema-1 batch is then `k` code units
+  // under the cap, with `k` at least the writer's own growth and under its growth
+  // with the upgrade, so only the upgrade takes the write over the cap.
+  describe('the write guard on the write that upgrades a schema-1 batch', () => {
+    const commit = 'c'.repeat(40);
+    const writers = {
+      update: {
+        stateFor: () => stateWithQuickTasksSection(),
+        args: (id) => ['update', '--batch', id, '--updates', '[]'],
+        pick: 'manifest.schema_version',
+      },
+      resume: {
+        stateFor: (item) => appendQuickTaskRow(stateWithQuickTasksSection(), {
+          description: item.description, date: '2026-12-06', commit: 'feed123', quickId: item.quick_id,
+        }).value.content, // a crash after the STATE write: the resume completes the item
+        args: (id) => ['resume', '--batch', id],
+        pick: 'transitions',
+      },
+      complete: {
+        stateFor: () => stateWithQuickTasksSection(),
+        args: (id, item) => ['complete', '--batch', id, '--quick-id', item.quick_id, '--description', item.description,
+          '--date', '2026-12-06', '--commit', commit],
+        pick: 'appended',
+      },
+    };
+
+    for (const [verb, w] of Object.entries(writers)) {
+      test(`${verb}: an upgrade that takes a schema-1 batch over the cap is refused and the batch still loads as schema 1`, () => {
+        withProject((dir) => {
+          const id = createViaCli(dir, ['first task', 'second task']);
+          const v2 = readDoc(dir, id);
+          const item = v2.items[0];
+          const state = w.stateFor(item);
+          writeState(dir, state);
+
+          /** The code units `verb` adds to `doc`, run for real; STATE is put back after, and each call writes BATCH.json afresh first. */
+          const growthOf = (doc) => {
+            writeDoc(dir, id, doc);
+            const before = readRaw(dir, id).length;
+            const r = qbPick(dir, w.args(id, item), w.pick);
+            assert.equal(r.success, true, r.error);
+            const grown = readRaw(dir, id).length - before;
+            writeState(dir, state);
+            return grown;
+          };
+          const own = growthOf(structuredClone(v2));
+          const withUpgrade = growthOf(toV1(structuredClone(v2)));
+          assert.ok(withUpgrade > own, `${verb}: the upgrade grows the batch (${own} -> ${withUpgrade})`);
+          const k = own + Math.floor((withUpgrade - own) / 2);
+          assert.ok(MAX - k + own <= MAX, 'without the upgrade the write is within the cap');
+          assert.ok(MAX - k + withUpgrade > MAX, 'with the upgrade the write is over the cap');
+
+          const doc = toV1(structuredClone(v2));
+          doc.options = { pad: '' };
+          doc.options.pad = 'x'.repeat(MAX - k - serialize(doc).length);
+          writeDoc(dir, id, doc);
+          const before = readRaw(dir, id);
+          assert.equal(before.length, MAX - k);
+
+          const r = qbPick(dir, w.args(id, item), w.pick);
+          assert.equal(r.success, false, `${verb} must refuse the upgrading write`);
+          assert.equal(readRaw(dir, id), before, 'the schema-1 BATCH.json stays as it was');
+          assert.equal(readState(dir), state, 'no STATE row without its BATCH.json write');
+
+          // Without the crash-window row a resume writes nothing: it only loads the batch.
+          writeState(dir, stateWithQuickTasksSection());
+          const loaded = qbPick(dir, ['resume', '--batch', id], 'manifest.schema_version');
+          assert.equal(loaded.success, true, loaded.error);
+          assert.equal(JSON.parse(loaded.output), 1, 'the batch still loads as schema 1');
+          assert.equal(readRaw(dir, id), before);
+        });
+      });
+    }
+  });
 });
