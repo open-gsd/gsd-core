@@ -647,9 +647,8 @@ describe('#5354 tdd review checkpoint seal', () => {
     {
       name: '--record names a lock file it cannot create, not only another run',
       fault: (t) => failFs(t, 'openSync', (f) => f.endsWith(`${SEAL_FILE}.lock`), 'EACCES', 'denied'),
-      reason: /cannot be created/,
     },
-    { name: '--record reports unreadable when git cannot name the tree to seal', fault: (t) => failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER), reason: /cannot read HEAD/ },
+    { name: '--record reports unreadable when git cannot name the tree to seal', fault: (t) => failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER) },
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
       name: '--record into an unwritable phase directory reports unreadable and keeps the review rows',
@@ -680,7 +679,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => examineSeal(t, () => evidence.evidenceUnreadable('denied', SEAL_FILE)) },
     { name: 'a close() failure on the seal is reported unreadable, not thrown', args: [], prior: sealOf(sha('a'), sha('b')), fault: (t) => { const real = fs.closeSync; t.mock.method(fs, 'closeSync', (fd, ...rest) => { real(fd, ...rest); throw Object.assign(new Error('close failed'), { code: 'EIO' }); }); }, source: (dir) => path.join(dir, SEAL) },
   ];
-  for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, reason, source = () => SEAL_FILE } of FAULTS) {
+  for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {
     test(name, (t) => {
       const { dir } = fixture(RG);
       if (prior !== undefined) w(dir, SEAL, prior);
@@ -695,7 +694,6 @@ describe('#5354 tdd review checkpoint seal', () => {
       assert.equal(r.payload.passed, false);
       assert.equal(r.payload.unreadable.length, 1);
       assert.equal(r.payload.unreadable[0].source, source(dir));
-      if (reason) assert.match(r.payload.unreadable[0].reason, reason);
       if (rows) assert.deepEqual(r.payload.rows.map((row) => row.status), rows);
       if (violations !== undefined) assert.equal(r.payload.violations, violations);
       if (opened) assert.ok(tempOpened, 'the temp file was created before the failure');

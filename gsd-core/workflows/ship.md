@@ -238,10 +238,7 @@ else
     SEAL_OUTCOME=gitignored
     echo "WARNING: $SEAL is gitignored; the squash will not carry it." >&2
   elif [ -n "$DIRTY" ]; then
-    # The trailer keeps this commit out of the TDD audit's `missing` count (step 8 below).
-    CR=$(gsd_run query commit "docs(${padded_phase}): seal TDD review evidence
-
-gate-status: exempt" --files "$SEAL" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || CR=failed
+    CR=$(gsd_run query commit "docs(${padded_phase}): seal TDD review evidence" --files "$SEAL" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || CR=failed
     case "$CR" in
       skipped) SEAL_OUTCOME=commitSkipped; echo "WARNING: commit_docs resolves false for phase ${PHASE_NUMBER} (or .planning/ is gitignored), so the seal was not committed; $LOSS." >&2 ;;
       failed) echo "SEAL_OUTCOME=commitFailed"; echo "ERROR: TDD seal commit failed" >&2; exit 1 ;;
@@ -386,7 +383,7 @@ git log "${RANGE_BASE}..HEAD" --no-merges --reverse \
   --format='%H%x1f%s%x1f%(trailers:key=gate-status,valueonly,separator=%x2c)%x1e'
 ```
 
-Records are separated by `\x1e`; the fields inside each are `\x1f`-separated — `<sha>`, `<subject>`, `<gate-status value>`.
+Records are separated by `\x1e`; the fields inside each are `\x1f`-separated — `<sha>`, `<subject>`, `<gate-status value>`. Drop each record whose subject is `docs(<padded phase>): seal TDD review evidence` (the `seal_tdd_review` commit): it takes no row and no count.
 
 Pair commits by their conventional-commit type (the `type:` prefix of the subject):
 
