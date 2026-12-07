@@ -1974,7 +1974,22 @@ gsd-tools commit-docs-guard disable
 gsd-tools check tdd-review-checkpoint <phase> [--record]
 ```
 
-Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. `--record` also seals the evidence of each passing plan in `TDD-REVIEW-SEAL.json`, so a squash merge keeps the plan passing. A missing or flag-like `<phase>`, an unknown flag, or `--record=<value>` is a usage error.
+Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. `--record` also seals the evidence of each passing plan in `TDD-REVIEW-SEAL.json`. A missing or flag-like `<phase>`, an unknown flag, an extra argument, or `--record=<value>` is a usage error.
+
+A squash merge keeps a sealed plan passing when all of these hold:
+
+- The seal is committed.
+- Git still knows the sealed commits. A full clone that never fetched them gives no credit, so fetch the plan branch.
+- The tip tree and the plan file match the record. CRLF and LF line endings count as the same plan.
+
+`ship` seals only with `workflow.tdd_mode` on. It commits the seal only when `commit_docs` resolves true for the phase and the seal is not gitignored. When that commit fails, `ship` stops before the push.
+
+A plan row is `NotEvaluable`, not a violation, in two cases:
+
+- A sealed plan in a shallow clone.
+- An unsealed plan whose SUMMARY task commits are all unreachable in a full clone.
+
+A hash git does not know, in the seal or in a SUMMARY, gives no credit. A row that did not use a seal entry, a SUMMARY or a commit pair names it in `discarded`. `--record` reports `unreadable` when it cannot lock or write the seal, and it refuses a phase directory that leaves the project. The unreadable-plan message and its `unreadable` list print a control byte in a path or reason escaped.
 
 ### Workstreams
 
