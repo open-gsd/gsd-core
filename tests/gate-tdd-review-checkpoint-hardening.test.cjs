@@ -162,11 +162,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     if (refs) commitSummary(dir, summaryOf(tasks(dir, base)));
     return { dir, base };
   }
-  function commitSummary(dir, text) {
-    fs.writeFileSync(summaryFile(dir), text);
-    git(dir, 'add', '-A');
-    git(dir, 'commit', '-m', 'docs: summary');
-  }
+  const commitSummary = (dir, text) => commit(dir, `${PHASE}/01-01-SUMMARY.md`, 'docs: summary', text);
   /** Replace the SUMMARY on `feature`, then squash: no listed commit is reachable. */
   function squashWithSummary(dir, base, text) {
     commitSummary(dir, text);

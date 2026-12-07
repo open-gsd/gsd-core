@@ -26,8 +26,8 @@ function w(dir, rel, content) {
   fs.writeFileSync(path.join(dir, rel), content);
 }
 
-function commit(dir, file, msg) {
-  w(dir, file, msg);
+function commit(dir, file, msg, content = msg) {
+  w(dir, file, content);
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', msg);
 }
