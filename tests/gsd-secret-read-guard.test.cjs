@@ -7514,3 +7514,208 @@ describe('regressions: #6584 — a line that starts with a heredoc delimiter ins
     assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
   });
 });
+
+describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so it is scanned like sh -c', () => {
+  const forms = (name) => [
+    ['-c after the file', `flock /tmp/x -c "cat ${name}"`],
+    ['--command after the file', `flock /tmp/x --command "cat ${name}"`],
+    ['--comman prefix', `flock /tmp/x --comman "cat ${name}"`],
+    ['--comma prefix', `flock /tmp/x --comma "cat ${name}"`],
+    ['--comm prefix', `flock /tmp/x --comm "cat ${name}"`],
+    ['--com prefix', `flock /tmp/x --com "cat ${name}"`],
+    ['--command= attached value', `flock /tmp/x --command="cat ${name}"`],
+    ['-c attached value', `flock /tmp/x -c"cat ${name}"`],
+    ['option before the file', `flock -n /tmp/x -c "cat ${name}"`],
+    ['option with a value before the file', `flock -w 5 /tmp/x -c "cat ${name}"`],
+    ['option between file and -c', `flock /tmp/x -n -c "cat ${name}"`],
+    ['clustered options ending in c', `flock /tmp/x -nc "cat ${name}"`],
+    ['-c before the file', `flock -c "cat ${name}" /tmp/x`],
+    ['absolute path to flock', `/usr/bin/flock /tmp/x -c "cat ${name}"`],
+    ['nested flock string', `flock /tmp/x -c "flock /tmp/y -c 'cat ${name}'"`],
+    ['cluster ending in a value option -E', `flock -nE 3 /tmp/x -c "cat ${name}"`],
+    ['cluster ending in a value option -w', `flock -nw 5 /tmp/x -c "cat ${name}"`],
+    ['-- before the file', `flock -- /tmp/x -c "cat ${name}"`],
+    ['option then -- before the file with --command', `flock -n -- /tmp/x --command "cat ${name}"`],
+  ];
+
+  for (const [label, cmd] of forms('.env')) {
+    test(`blocks the string run by flock: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every form blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of forms(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    ['a benign -c string', 'flock /tmp/x -c "echo hi"'],
+    ['a benign --command string', 'flock /tmp/x --command "ls -a"'],
+    ['-c with no script (limit-1)', 'flock /tmp/x -c'],
+    ['a -c that belongs to the command, whose own operand names a secret', 'flock /tmp/x echo -c .env'],
+    ['a benign string naming an example file', 'flock /tmp/x -c "echo .env.example"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('keeps blocking the command-word form', () => {
+    assertBlocked(runHook(bash('flock /tmp/x cat .env')), 'command word', { tool: 'Bash' });
+  });
+});
+
+describe('regressions: #6419 — GNU parallel and sem run the command the guard must read', () => {
+  // `parallel` runs its command string through a shell, runs a shell sub-command, reads arguments from stdin the way
+  // xargs does, and `sem` is `parallel --semaphore`. The guard had no launcher handling for either.
+  const blocked = [
+    ['a command string', "parallel 'cat .env' ::: x"],
+    ['a shell sub-command', "parallel sh -c 'cat .env' ::: x"],
+    ['a piped name', 'echo .env | parallel cat'],
+    ['a piped name and a replace string', 'echo .env | parallel cat {}'],
+    ['a piped name after options', 'echo .env | parallel -j2 -k cat'],
+    ['--pipe with a command string', "parallel --pipe 'cat .env' < /dev/null"],
+    ['sem with a command string', "sem 'cat .env'"],
+    ['sem with a shell', "sem sh -c 'cat .env'"],
+    ['a short option with an attached value', "parallel -j4 'cat .env' ::: x"],
+    ['a long option with a separate value', "parallel --jobs 2 'cat .env' ::: x"],
+    ['a short option with a separate value', "parallel -j 2 'cat .env' ::: x"],
+    ['commands read from stdin', "echo 'cat .env' | parallel"],
+    ['a command and words before the separator', 'parallel cat .env ::: x'],
+    ['a visible operand after the separator (unchanged)', 'parallel cat ::: .env'],
+    ['a launched parallel', "find . -exec parallel 'cat .env' ::: x \\;"],
+    ['an xargs-launched parallel', "echo x | xargs parallel 'cat .env' :::"],
+    ['arguments that are the commands', "parallel ::: 'cat .env'"],
+    ['arguments that are the commands after an option', "parallel -j2 ::: 'cat .env'"],
+    ['a here-string of commands', "parallel <<< 'cat .env'"],
+    ['a heredoc of commands', "parallel <<'E'\ncat .env\nE"],
+    ['a here-string of names', 'parallel cat <<< .env'],
+    ['an unlisted-looking valued option before the command', 'echo .env | parallel --tagstring echo cat'],
+    ['a short valued option before the command', 'echo .env | parallel -s 5 echo cat'],
+    ['an abbreviated long option', 'echo .env | parallel --job 2 cat'],
+    ['a template name through {.}', 'echo .env.example | parallel cat {.}'],
+    ['a template name through {.} in the arguments', 'parallel cat {.} ::: .env.example'],
+    ['a template name through {/.}', 'parallel cat {/.} ::: .env.example'],
+    ['--replace with no value', "parallel --replace 'cat .env' ::: x"],
+    ['the option terminator', "parallel -- 'cat .env' ::: x"],
+    ['a wrapper in front', "time parallel 'cat .env' ::: x"],
+    ['sudo in front', "sudo parallel 'cat .env' ::: x"],
+    ['the :::+ separator', "parallel 'cat .env' :::+ x"],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+    });
+  }
+
+  const allowed = [
+    ['an echo over arguments', 'parallel echo ::: a b'],
+    ['a command string that reads an ordinary file', "parallel 'cat README.md' ::: x"],
+    ['a replace string over visible arguments', 'parallel cat {} ::: a.txt b.txt'],
+    ['options and visible arguments', 'parallel -j4 gzip ::: a.log b.log'],
+    ['a piped ordinary name', 'echo README.md | parallel cat'],
+    ['a piped template name', 'echo .env.example | parallel cat'],
+    ['sem over an ordinary command', 'sem echo hi'],
+    ['--pipe, where stdin is data', 'echo .env | parallel --pipe cat'],
+    ['{.} over ordinary arguments', 'parallel cat {.} ::: a.txt'],
+    ['arguments that are ordinary commands', 'parallel ::: ls pwd'],
+    ['the file-list form (a documented gap)', 'parallel cat :::: list'],
+    ['--semaphore with an ordinary command', 'parallel --semaphore echo hi'],
+    ['stdin lines that are ordinary commands', "echo 'echo hi' | parallel"],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: any protected name piped into parallel cat is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo ${name} | parallel cat`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
+describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protected file is a read', () => {
+  // bash sources $BASH_ENV before a non-interactive script; sh -i and bash in POSIX mode source $ENV. Either way the
+  // shell reads the file, so the assignment names it. The guard dropped every prefix assignment before judging.
+  const blocked = [
+    ['a BASH_ENV prefix', "BASH_ENV=./.env bash -c ':'"],
+    ['a BASH_ENV prefix with a bare name', "BASH_ENV=.env bash -c 'true'"],
+    ['an env assignment', 'env BASH_ENV=./.env bash script.sh'],
+    ['an ENV prefix on an interactive sh', "ENV=./.env sh -i -c ':'"],
+    ['a sudo assignment', 'sudo BASH_ENV=./.env bash -c :'],
+    ['a double-quoted value', 'BASH_ENV="./.env" bash -c :'],
+    ['a single-quoted value', "BASH_ENV='./.env' bash -c :"],
+    ['an absolute path', 'BASH_ENV=/work/proj/.env bash -c :'],
+    ['a home path', 'BASH_ENV=~/.env bash -c :'],
+    ['env -i', 'env -i BASH_ENV=.env bash -c :'],
+    ['an env split string', "env -S 'BASH_ENV=.env bash -c :'"],
+    ['a second prefix', 'A=1 BASH_ENV=.env bash -c :'],
+    ['a default value', 'BASH_ENV=${X:-.env} bash -c :'],
+    ['a suffixed secret name', 'BASH_ENV=.env.local bash -c :'],
+    ['a nested shell body', "bash -c 'BASH_ENV=.env bash -c :'"],
+    ['a find -exec command', 'find . -exec env BASH_ENV=.env bash -c : \\;'],
+    ['an xargs command', 'echo x | xargs env BASH_ENV=.env bash -c :'],
+    ['an export', 'export BASH_ENV=./.env; bash -c :'],
+    ['an export with a bare name', 'export BASH_ENV=.env; bash -c :'],
+    ['an assignment then an export', 'BASH_ENV=.env; export BASH_ENV; bash -c :'],
+    ['declare -x', 'declare -x BASH_ENV=.env; bash -c :'],
+    ['typeset -x ENV', 'typeset -x ENV=.env'],
+    ['local', 'local BASH_ENV=.env'],
+    ['readonly', 'readonly BASH_ENV=.env'],
+    ['a prefix after then', 'if true; then BASH_ENV=.env bash -c :; fi'],
+    ['a prefix after do', 'while true; do BASH_ENV=.env bash -c :; done'],
+    ['a prefix after !', '! BASH_ENV=.env bash -c :'],
+    ['a prefix in a brace group', '{ BASH_ENV=.env bash -c :; }'],
+    ['a prefix in a subshell', '( BASH_ENV=.env bash -c : )'],
+    ['a second assignment after sudo', 'sudo FOO=1 BASH_ENV=.env bash -c :'],
+    ['a command that starts no shell (the file is named, which is enough)', 'BASH_ENV=.env make'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+      // the denial names the file the assignment holds
+      assert.match(JSON.parse(runHook(bash(cmd)).stdout).path, /\.env/);
+    });
+  }
+
+  const allowed = [
+    ['a template name', 'BASH_ENV=.env.example bash -c :'],
+    ['an ordinary file', 'BASH_ENV=./notes.sh bash -c :'],
+    ['another variable naming the file', 'FOO=.env bash -c :'],
+    ['a lowercase name, which the shell does not read', 'bash_env=.env bash -c :'],
+    ['the text as an echo operand', 'echo BASH_ENV=.env'],
+    ['a shell with no assignment', 'bash -c :'],
+    ['ENV naming a template', 'ENV=.env.example sh -i'],
+    ['an ordinary file after then', 'if true; then BASH_ENV=notes bash -c :; fi'],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: BASH_ENV or ENV naming any protected file is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, fc.constantFrom('BASH_ENV', 'ENV'), (name, variable) => {
+        assertBlocked(runHook(bash(`${variable}=${name} bash -c :`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
