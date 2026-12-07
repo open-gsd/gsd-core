@@ -64,6 +64,7 @@ const {
 const { DISPATCH_PHASE_TOKEN_SOURCE } = require('../hooks/lib/dispatch-identity.js');
 const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const { runHook, mkProject, writeConfig } = require('./helpers/agent-isolation-guard-fixtures.cjs');
 
@@ -2165,28 +2166,28 @@ describe('worktreesOptedOut — ladder unit semantics (#3972)', () => {
 
     fs.writeFileSync(ws, JSON.stringify({ workflow: { use_worktrees: false } }));
     process.env['GSD_WORKSTREAM'] = 'alpha';
-    assert.equal(worktreesOptedOut(dir), true, 'scoped own false');
+    assert.equal(worktreesOptedOut(stubProjectContext(dir)), true, 'scoped own false');
 
     fs.writeFileSync(ws, JSON.stringify({ workflow: { use_worktrees: true } }));
-    assert.equal(worktreesOptedOut(dir), false, 'scoped own true wins over any root');
+    assert.equal(worktreesOptedOut(stubProjectContext(dir)), false, 'scoped own true wins over any root');
 
     fs.writeFileSync(ws, JSON.stringify({ runtime: 'claude' }));
     fs.writeFileSync(root, JSON.stringify({ workflow: { use_worktrees: false } }));
-    assert.equal(worktreesOptedOut(dir), true, 'root false inherited under the ws gate');
+    assert.equal(worktreesOptedOut(stubProjectContext(dir)), true, 'root false inherited under the ws gate');
 
     delete process.env['GSD_WORKSTREAM'];
     // Without a workstream, planningDir IS the flat root — the root's own key
     // is the scoped read (the plain-project opt-out), so this answers true.
     // The no-cross-inheritance contract (a GSD_PROJECT-scoped dir ignoring the
     // flat root) is pinned by the resolver-level #3963 boundary test.
-    assert.equal(worktreesOptedOut(dir), true, 'no ws: the root config IS the effective config');
+    assert.equal(worktreesOptedOut(stubProjectContext(dir)), true, 'no ws: the root config IS the effective config');
 
     fs.writeFileSync(ws, JSON.stringify({ workflow: { use_worktrees: 'false' } }));
     process.env['GSD_WORKSTREAM'] = 'alpha';
-    assert.equal(worktreesOptedOut(dir), false, 'string "false" never coerces');
+    assert.equal(worktreesOptedOut(stubProjectContext(dir)), false, 'string "false" never coerces');
 
     fs.writeFileSync(ws, '{ malformed');
-    assert.equal(worktreesOptedOut(dir), true, 'unreadable scoped config falls to the root view under the gate');
+    assert.equal(worktreesOptedOut(stubProjectContext(dir)), true, 'unreadable scoped config falls to the root view under the gate');
   });
 });
 

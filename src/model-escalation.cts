@@ -14,7 +14,7 @@ import path from 'node:path';
 import { ensureToolOwnedGsdDir } from './gsd-tool-dir.cjs';
 import { realClock, type Clock } from './clock.cjs';
 import { platformWriteSync, readBoundedRegularFile } from './shell-command-projection.cjs';
-import { guardRecordRoot, contextForRoot } from './project-context.cjs';
+import { guardRecordRoot, resolveProjectContext } from './project-context.cjs';
 import { CLAUDE_AGENT_ALIASES, sanitizeModelForMessage } from './model-catalog.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isConfigSection } from './configuration.cjs';
@@ -78,7 +78,7 @@ export function escalationRoot(cwd: string): string {
  * The hook and resolve-execution both read it here.
  */
 export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
-  const file = planningWorkspaceMod.rootConfigPath(root);
+  const file = planningWorkspaceMod.rootConfigPathFrom(root);
   try {
     const text = configFileReadMod.readConfigFileBounded(file);
     if (text === null) return { skip: true };
@@ -99,7 +99,7 @@ export function readGuardMode(root: string): { mode?: unknown; skip?: true } {
 export function guardApplies(root: string, workstream?: string | null): boolean {
   const { mode, skip } = readGuardMode(root);
   return !skip && mode !== false &&
-    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(contextForRoot(root), workstream === undefined ? { persist: false } : { persist: false, workstream })));
+    modelResolverMod.hasNativeModelAliases(resolveActiveRuntime(configLoaderMod.loadConfig(resolveProjectContext(root, { explicit: root }), workstream === undefined ? { persist: false } : { persist: false, workstream })));
 }
 
 function canonical(p: string): string {

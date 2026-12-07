@@ -19,14 +19,18 @@ const path = require('node:path');
 const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+// An option value the probes only echo to a recording runner; no process is spawned with it.
+const ECHOED_PROBE_OPTION = 7;
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { withHome } = require('./helpers/isolated-env.cjs');
 
 const {
   resolveProjectContext,
-  legacyDispatchCwd,
   readGitLayout,
   parseGitConfig,
+  probeGitTopLevel,
+  probeGitDirs,
 } = require('../gsd-core/bin/lib/project-context.cjs');
 const shellProjection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
@@ -451,54 +455,6 @@ describe('project-context: repository shapes', () => {
   });
 });
 
-describe('project-context: legacyDispatchCwd parity', () => {
-  // Encodes the resolveMainWorktreeCwd cases of tests/commands.test.cjs (#3050)
-  // as expected outputs of legacyDispatchCwd, plus the real-layout analogues.
-  test('project-context: legacyDispatchCwd parity', (t) => {
-    // (1) git_timed_out: fallback root is the start itself.
-    const timedOut = resolveProjectContext('/repo/wt', { deps: { readGitLayout: () => null, execGit: () => TIMED_OUT } });
-    assert.equal(legacyDispatchCwd(timedOut, '/repo/wt'), '/repo/wt');
-
-    // (2) benign linked_worktree: no .planning in the worktree -> main checkout.
-    const linked = { isLinkedWorktree: true, repoRoot: '/repo', worktreeRoot: '/repo/wt' };
-    assert.equal(legacyDispatchCwd(linked, '/repo/wt'), '/repo');
-
-    // (3) benign not_git_repo: unchanged.
-    const notGit = { isLinkedWorktree: false, repoRoot: '/repo/wt', worktreeRoot: '/repo/wt' };
-    assert.equal(legacyDispatchCwd(notGit, '/repo/wt'), '/repo/wt');
-
-    // (4) .planning already in cwd: short-circuits to cwd, even inside a linked worktree.
-    const main = real(mkRepo(path.join(mkTmp(t), 'main'), { planning: true }));
-    const wt = addWorktree(main, path.join(path.dirname(main), 'wt'), 'feat-a');
-    assert.equal(legacyDispatchCwd(resolveProjectContext(wt), wt), wt);
-  });
-
-  test('project-context: legacyDispatchCwd parity on real layouts', (t) => {
-    const tmp = mkTmp(t);
-    const main = real(mkRepo(path.join(tmp, 'main'), { planning: true }));
-    const tracked = addWorktree(main, path.join(tmp, 'wt-tracked'), 'feat-a');
-
-    // linked worktree subdir whose top level has .planning (#4885): top level.
-    const trackedSub = subdir(tracked, 2);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(trackedSub), trackedSub), tracked);
-
-    // main checkout subdir (not linked, no .planning there): unchanged.
-    const mainSub = subdir(main, 1);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(mainSub), mainSub), mainSub);
-
-    // linked worktree with no .planning anywhere inside: main checkout.
-    const bareMain = real(mkRepo(path.join(tmp, 'main2')));
-    const untracked = addWorktree(bareMain, path.join(tmp, 'wt-untracked'), 'feat-b');
-    write(path.join(bareMain, '.planning', 'config.json'), '{}');
-    const untrackedSub = subdir(untracked, 1);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(untrackedSub), untrackedSub), bareMain);
-
-    // not a git repository: unchanged.
-    const plain = subdir(mkTmp(t), 1);
-    assert.equal(legacyDispatchCwd(resolveProjectContext(plain), plain), plain);
-  });
-});
-
 describe('project-context: invariants property', () => {
   test('project-context: invariants property', () => {
     const arbitrary = fc.record({
@@ -885,5 +841,117 @@ describe('#6355: readGitLayout', () => {
     const declined = resolveProjectContext(main, { deps: { execGit, readGitLayout: () => null } });
     assert.equal(declined.provenance.layout, 'git');
     assert.equal(calls.length, 1);
+  });
+});
+
+// ─── #6047 (Phase 5 of #4908, ADR-4908 §6): the seam-owned git probes relocate argv byte-for-byte ───
+
+/** A runner that records its calls and answers with the given result. */
+function probeRecorder(result = { status: 0, stdout: '/x\n', stderr: '', signal: null }) {
+  const calls = [];
+  const runner = (args, opts) => {
+    calls.push({ args, opts });
+    return result;
+  };
+  return { runner, calls, result };
+}
+
+describe('probeGitTopLevel', () => {
+  test('P1: bare call is rev-parse --show-toplevel with only a cwd', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitTopLevel('/d', runner);
+    assert.deepEqual(calls, [{ args: ['rev-parse', '--show-toplevel'], opts: { cwd: '/d' } }]);
+    assert.equal('timeout' in calls[0].opts, false);
+  });
+
+  test('P3: a timeout is carried exactly, 0 included', () => {
+    for (const timeout of [0, 5000]) {
+      const { runner, calls } = probeRecorder();
+      probeGitTopLevel('/d', runner, { timeout });
+      assert.deepEqual(calls[0].opts, { cwd: '/d', timeout });
+    }
+  });
+
+  test('P4: leading arguments keep their order, an empty list adds none', () => {
+    const a = probeRecorder();
+    probeGitTopLevel('/d', a.runner, { leading: [] });
+    assert.deepEqual(a.calls[0].args, ['rev-parse', '--show-toplevel']);
+    const b = probeRecorder();
+    probeGitTopLevel('/d', b.runner, { leading: ['-C', '/e', '-c', 'core.x=1'] });
+    assert.deepEqual(b.calls[0].args, ['-C', '/e', '-c', 'core.x=1', 'rev-parse', '--show-toplevel']);
+  });
+
+  test('P5: queries sit between rev-parse and --show-toplevel', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitTopLevel('/d', runner, { queries: ['--git-dir', '--abbrev-ref', 'HEAD'] });
+    assert.deepEqual(calls[0].args, ['rev-parse', '--git-dir', '--abbrev-ref', 'HEAD', '--show-toplevel']);
+  });
+
+  test('P6: the runner result is returned by identity', () => {
+    const { runner, result } = probeRecorder({ status: 128, stdout: '', error: new Error('x') });
+    assert.equal(probeGitTopLevel('/d', runner), result);
+  });
+
+  test('P7: a throwing runner propagates', () => {
+    const boom = new Error('spawn failed');
+    assert.throws(() => probeGitTopLevel('/d', () => { throw boom; }), boom);
+  });
+
+  test('P8: a hostile directory name is only ever the cwd', () => {
+    for (const dir of ['/a b', '/$HOME', '/x\ny', '-rf', '--show-toplevel']) {
+      const { runner, calls } = probeRecorder();
+      probeGitTopLevel(dir, runner);
+      assert.equal(calls[0].opts.cwd, dir);
+      assert.deepEqual(calls[0].args, ['rev-parse', '--show-toplevel']);
+    }
+  });
+
+  test('P9: argv is leading ++ rev-parse ++ queries ++ --show-toplevel; inputs are not mutated', () => {
+    const words = fc.array(fc.string(), { maxLength: 6 });
+    fc.assert(
+      fc.property(words, words, fc.option(fc.nat(), { nil: undefined }), (leading, queries, timeout) => {
+        const lead = [...leading];
+        const qs = [...queries];
+        const { runner, calls } = probeRecorder();
+        probeGitTopLevel('/d', runner, { leading, queries, timeout });
+        assert.deepEqual(calls[0].args, [...lead, 'rev-parse', ...qs, '--show-toplevel']);
+        assert.deepEqual(leading, lead);
+        assert.deepEqual(queries, qs);
+        assert.deepEqual(calls[0].opts, timeout === undefined ? { cwd: '/d' } : { cwd: '/d', timeout });
+      }),
+    );
+  });
+});
+
+describe('probeGitDirs', () => {
+  test('P2: bare call is rev-parse --git-dir --git-common-dir', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitDirs('/d', runner);
+    assert.deepEqual(calls, [{ args: ['rev-parse', '--git-dir', '--git-common-dir'], opts: { cwd: '/d' } }]);
+  });
+
+  test('P3/P4: timeout and leading are carried', () => {
+    const { runner, calls } = probeRecorder();
+    probeGitDirs('/d', runner, { leading: ['-C', '/e'], timeout: ECHOED_PROBE_OPTION });
+    assert.deepEqual(calls[0], {
+      args: ['-C', '/e', 'rev-parse', '--git-dir', '--git-common-dir'],
+      opts: { cwd: '/d', timeout: ECHOED_PROBE_OPTION },
+    });
+  });
+
+  test('P6: the runner result is returned by identity', () => {
+    const { runner, result } = probeRecorder();
+    assert.equal(probeGitDirs('/d', runner), result);
+  });
+
+  test('I2: two probes with different runners share no state', () => {
+    const a = probeRecorder();
+    const b = probeRecorder();
+    probeGitTopLevel('/one', a.runner, { queries: ['--git-dir'] });
+    probeGitTopLevel('/two', b.runner);
+    assert.deepEqual(a.calls[0].args, ['rev-parse', '--git-dir', '--show-toplevel']);
+    assert.deepEqual(b.calls[0].args, ['rev-parse', '--show-toplevel']);
+    assert.equal(a.calls.length, 1);
+    assert.equal(b.calls.length, 1);
   });
 });

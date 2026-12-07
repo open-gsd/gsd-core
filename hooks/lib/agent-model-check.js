@@ -53,7 +53,7 @@ function baselineFor(store, root, type, session, args) {
       for (const k of outranking) delete process.env[k];
       process.env.CLAUDE_CODE_SESSION_ID = session;
     }
-    const ctx = require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root);
+    const ctx = require('../../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(root, { explicit: root });
     const { ws } = store.resolveActiveWorkstream(ctx, args, process.env, { getStored: store.peekActiveWorkstream });
     const resolver = require('../../gsd-core/bin/lib/model-resolver.cjs');
     // Only where the guard applies under this candidate's workstream (model-escalation guardApplies, shared with `init --ws`).
@@ -97,14 +97,14 @@ function checkAgentModel(data, { clock } = {}) {
     const store = require('../../gsd-core/bin/lib/active-workstream-store.cjs');
     const session = typeof data.session_id === 'string' && data.session_id ? data.session_id : undefined;
     // Where workstreams exist, a dispatch without a session id cannot establish the workstream `init` used: allow.
-    if (session === undefined && require('../../gsd-core/bin/lib/planning-workspace.cjs').listAvailableWorkstreams(root).length > 0) {
+    if (session === undefined && require('../../gsd-core/bin/lib/planning-workspace.cjs').listAvailableWorkstreamsFrom(root).length > 0) {
       // Under deny this allow is invisible otherwise; under warn nobody expects a verdict here. (An unusable carry reports through warnUnusableInput.)
       if (mode === 'deny') process.stderr.write('gsd: Agent model guard allowed a dispatch: no session id, so the workstream `init` used cannot be established\n');
       return ALLOW;
     }
     // realClock honours the GSD_TEST_MODE + GSD_NOW_MS pin in a hook subprocess (RULESET.TESTS.clock-seam).
     const now = (clock || require('../../gsd-core/bin/lib/clock.cjs').realClock).now();
-    const carried = store.peekInitWorkstream(require('../../gsd-core/bin/lib/project-context.cjs').contextForRoot(root), session, now);
+    const carried = store.peekInitWorkstream(require('../../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(root, { explicit: root }), session, now);
     // A carry that cannot be trusted (unreadable, with an expired or future-dated entry, or with
     // no parseable entry): the run it stands for may still dispatch, so the workstream `init`
     // used cannot be established, as with no session id.

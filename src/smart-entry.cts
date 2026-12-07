@@ -59,7 +59,7 @@ import roadmapParser = require('./roadmap-parser.cjs');
 const { extractCurrentMilestone, scanMilestonePhaseIds } = roadmapParser;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateDocument = require('./state-document.cjs');
-const { stateFieldValue } = stateDocument;
+const { stateFieldValue, normalizeStateStatus, statusKey } = stateDocument;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseId = require('./phase-id.cjs');
 const { comparePhaseNum, extractPhaseToken, customPhaseQuery, customDirectoryOwner, parsePhaseFromProse, stripProjectCodePrefix } = phaseId;
@@ -609,6 +609,8 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
 
 // ─── Situation classification ─────────────────────────────────────────────────
 
+const BARE_DONE_KEY = statusKey('done');
+
 /**
  * True when the workflow has fully completed all phases.
  *
@@ -616,7 +618,9 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
  * authoritative, never stale) when available, with a legacy fallback to
  * STATE.md's cached `total_phases` when the roadmap has no parseable Progress
  * table (e.g. a fresh project or a non-standard roadmap layout). The status
- * regex was tightened to require milestone-level completion language
+ * is read two ways: through the shared status vocabulary (`normalizeStateStatus`
+ * → `completed`, bare `done` excluded, #6176), then through a legacy regex that
+ * was tightened to require milestone-level completion language
  * (`milestone complete` / `all phases complete` / `complete(d)`) and no longer
  * matches per-phase messages like "Phase X shipped — PR #N" that falsely
  * satisfied the pre-fix alternation (`\bcomplete(d)?|done|shipped\b`).
@@ -643,6 +647,11 @@ function isComplete(s: SmartEntrySignals): boolean {
       if (comparePhaseNum(s.current_phase, s.total_phases) < 0) return false;
     }
   }
+  // #6176: terminal statuses come from the shared vocabulary, so a value added
+  // there (ADR-2207's `Awaiting next milestone`) cannot fall through to
+  // `unknown` here again. Bare `done` stays excluded (see below), compared on
+  // the vocabulary's own key so case and spacing cannot slip past it.
+  if (normalizeStateStatus(s.status, null) === 'completed' && statusKey(s.status) !== BARE_DONE_KEY) return true;
   // Status regex: require milestone-level completion language. The pre-fix
   // regex matched any "shipped" / "done" substring (per-phase language).
   // Tightened to match:

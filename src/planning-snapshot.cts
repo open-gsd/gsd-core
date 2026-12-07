@@ -527,8 +527,7 @@ function buildStateFields(statePath: string): StateFields {
  * rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
 function buildConfigField(ctx: ProjectContext): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
-  const cwd = ctx.projectRoot;
-  const configPath = planningWorkspace.rootConfigPath(cwd);
+  const configPath = planningWorkspace.rootConfigPath(ctx);
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
     // reported as present-but-unreadable below.
@@ -736,8 +735,7 @@ function buildPlanningTrackedField(ctx: ProjectContext): { value: { tracked: boo
  * `buildConfigField`'s treatment of a present-but-unparseable config.json.
  */
 function buildProjectSectionsField(ctx: ProjectContext): { value: string[] | null; scope: Scope; exists: boolean } {
-  const cwd = ctx.projectRoot;
-  const projectPath = path.join(planningRoot(cwd), 'PROJECT.md');
+  const projectPath = path.join(planningRoot(ctx), 'PROJECT.md');
   if (!fs.existsSync(projectPath)) {
     return { value: null, scope: SCOPE.UNREADABLE, exists: false };
   }
@@ -1007,8 +1005,7 @@ function buildResearchValidationStatusField(
 function buildMilestoneArchiveStatusField(
   ctx: ProjectContext,
 ): { value: { archivedVersions: string[]; documentedVersions: string[] }; scope: Scope } {
-  const cwd = ctx.projectRoot;
-  const scopeBase = planningDir(cwd);
+  const scopeBase = planningDir(ctx);
   const milestonesArchiveDir = path.join(scopeBase, 'milestones');
   const milestonesPath = path.join(scopeBase, 'MILESTONES.md');
 
@@ -1051,9 +1048,8 @@ function buildMilestoneArchiveStatusField(
  * needs to BE the raw filename list.
  */
 function buildPlanningRootFilesField(ctx: ProjectContext): { value: string[]; scope: Scope } {
-  const cwd = ctx.projectRoot;
   try {
-    const entries = fs.readdirSync(planningRoot(cwd), { withFileTypes: true });
+    const entries = fs.readdirSync(planningRoot(ctx), { withFileTypes: true });
     return { value: entries.filter((e) => e.isFile()).map((e) => e.name), scope: SCOPE.COMPLETE };
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE };
@@ -1325,11 +1321,11 @@ function buildPerPhasePlanScanFields(
 function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } = {}): PlanningSnapshot {
   requireProjectContext(ctx, 'buildPlanningSnapshot');
   const cwd = ctx.projectRoot;
-  const paths = planningPaths(cwd);
+  const paths = planningPaths(ctx);
   // #612: ONE federated (workstream -> root) resolution for the whole snapshot.
   // See the `phaseIdConvention` field's comment for why one resolution point is
   // load-bearing rather than a micro-optimisation.
-  const phaseIdConvention = resolvePhaseIdConvention(cwd) ?? null;
+  const phaseIdConvention = resolvePhaseIdConvention(ctx) ?? null;
   const directoryContext = phaseDirectoryOptions(ctx);
   // #4257: the workstream `planningPaths(cwd)` just scoped every read to
   // (its `planningDir` call applies this exact discriminator when handed no
