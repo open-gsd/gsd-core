@@ -657,9 +657,9 @@ function globalDefaultsPath(home: string = resolveGsdHome()): string {
 /**
  * The project config a quiet reader should see: the loader's own file-selection branches without its
  * warnings, normalization or write-back (#6032, moved from `phase-locator.cts`, which mirrored them).
- * A reader of flat keys that have no legacy aliases and are not inherited from global defaults (the
- * phase naming policy) calls this instead of walking the workstream and root files itself, so the
- * selection lives beside the code it must agree with. `ws` undefined means the environment's
+ * A quiet reader calls this instead of walking the workstream and root files itself, so the selection
+ * lives beside the code it must agree with. It applies no legacy alias and no global default: a caller
+ * of such a key (`commitDocsOptedOut`) adds both. `ws` undefined means the environment's
  * workstream. A usable workstream config is merged over a usable root; a missing or broken
  * workstream with a usable root falls back to the project-scoped config rather than the flat root,
  * as `loadConfig` does. An unusable file never throws: it is named in `configError`, and an absent
@@ -696,9 +696,9 @@ function readConfigFilesQuiet(
 }
 
 /**
- * #5505: true when the named scope's effective config sets `commit_docs` (else `planning.commit_docs`) to a falsy
- * value, the same off test as `resolveCommitDocsTiers`; a parity test pins the two against `loadConfig`. An absent
- * key never opts out. The scope is named by a path, so both names are explicit (null: none).
+ * #5505: true when the named scope's config, over the global defaults, sets `commit_docs` (else
+ * `planning.commit_docs`) to a falsy value, the same off test as `resolveCommitDocsTiers`; a parity test pins the
+ * two against `loadConfig`. An absent key never opts out. The scope is named by a path, so both names are explicit (null: none).
  */
 function commitDocsOptedOut(ctx: ProjectContext, workstream: string | null, project: string | null): boolean {
   requireProjectContext(ctx, 'commitDocsOptedOut');
@@ -708,14 +708,14 @@ function commitDocsOptedOut(ctx: ProjectContext, workstream: string | null, proj
   } catch {
     return false; // planningDir rejects a traversal-shaped name: no config, no opt-out
   }
-  if (!config) return false;
-  if (Object.prototype.hasOwnProperty.call(config, 'commit_docs')) return !config['commit_docs'];
-  if (!Object.prototype.hasOwnProperty.call(config, 'planning')) return false;
-  const planning = config['planning'];
+  if (!config) return false; // a `.planning/` with no config takes no global default in `loadConfig` either
+  const merged = _underGlobalDefaults(config) as Record<string, unknown>;
   // A non-object `planning` is the loader's inheritance barrier (BLOCKED_SECTION_PROJECTIONS): it drops the
   // commit_docs projection, and every reader takes the absent value as off.
-  if (planning === null || typeof planning !== 'object' || Array.isArray(planning)) return true;
-  return Object.prototype.hasOwnProperty.call(planning, 'commit_docs') && !(planning as Record<string, unknown>)['commit_docs'];
+  if (merged['commit_docs'] === undefined && merged['planning'] !== undefined && !isConfigSection(merged['planning'])) return true;
+  const { section, field } = CONFIG_KEY_ALIASES.find((alias) => alias.key === 'commit_docs')!;
+  const value = _getConfigValue(merged, 'commit_docs', { section, field });
+  return value !== undefined && !value;
 }
 
 /**
