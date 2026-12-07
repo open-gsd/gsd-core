@@ -2557,7 +2557,7 @@ A `--fix --auto` `code-review` run persists at dispatch (an empty block persists
 reviewer agent fails. A run without `--fix --auto` persists nothing and keeps the single lane-directory removal in `commit_review` it had before; `code-review-fix` reads before each re-review and clears at every exit after `REVIEW_PATH`
 is computed (its phase-validation exits precede that, and a nonexistent phase has no evidence to remove).
 
-The key is `sha256(path.resolve(reviewPath))`, resolved against the verb's working directory. A failed state write keeps the lane directory, because the initial reviewer still cites it, until `commit_review` removes it; `commit_review` also removes it when a `--fix --auto` run with a valid REVIEW.md finds no readable state.
+The key is `sha256(path.resolve(reviewPath))`, resolved against the verb's working directory. A failed state write keeps the lane directory, because the initial reviewer still cites it, until `commit_review` or a `--fix --auto` reviewer failure removes it; `commit_review` also removes it when a `--fix --auto` run with a valid REVIEW.md finds no readable state.
 `lane-evidence-clear` removes a malformed state. It leaves the lane directory that state may name, because the suffix of a malformed state cannot be trusted.
 The state is bound to the review path, not to one REVIEW.md; `code-review-fix` frames the block it reads UNVERIFIED.
 

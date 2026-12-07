@@ -706,8 +706,8 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # #4209 R5: a run-scoped temp dir, not $PHASE_DIR: lane artifacts are read-once evidence for
-  # THIS run and never committed. commit_review removes it, as does a `--fix --auto` reviewer
-  # failure; every other early exit leaves it on disk.
+  # THIS run and never committed. commit_review removes it (`--fix --auto` may keep it for
+  # code-review-fix.md), as does a `--fix --auto` reviewer failure; other early exits do not.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
