@@ -9,8 +9,9 @@ const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
  * tokenizer, the bare-command-name extraction, the -c payload search, and
  * the `gsd-scan-ignore:` declaration machinery.
  *
- * Commit-specific logic stays in the test file and is deliberately NOT
- * moved here: `isCommitInvocation`, `hasScopedFiles`, `SYNOPSIS_TOKEN_RE`,
+ * `unscopedGitCommits`, the raw `git commit` walk of the shipped-prompt
+ * static checks, lives here too. The gsd_run commit logic stays in the test
+ * file and is deliberately NOT moved here: `isCommitInvocation`, `hasScopedFiles`, `SYNOPSIS_TOKEN_RE`,
  * `METAVAR_REDIR_RE`, `segmentInvocations`, `codeSpans`, and
  * `invocationCandidates` all encode assumptions specific to the commit
  * scan and do not generalize to other guards.
@@ -266,7 +267,8 @@ const ISSUE_REF_RE = /#\d+|https?:\/\//;
 // marker exists to prevent. `# gsd-scan-ignore:` with an empty reason is the
 // likeliest way to get this wrong and so is the case that most needs the
 // specific diagnosis; a `\S`-requiring pattern silently drops it.
-const SCAN_IGNORE_REASON_RE = /gsd-scan-ignore:(.*)$/;
+const SCAN_IGNORE_MARKER = 'gsd-scan-ignore:';
+const SCAN_IGNORE_REASON_RE = new RegExp(`${SCAN_IGNORE_MARKER}(.*)$`);
 const declarationReason = (portion) => {
   const m = SCAN_IGNORE_REASON_RE.exec(portion);
   return m === null ? null : m[1];
@@ -284,7 +286,7 @@ const declarationReason = (portion) => {
 // survives neither as an argv token. Returns null when there is no attempt.
 // `quote` is the quote an earlier line of the same text left open: it prefixes the line, so a closing quote is not read as an opening one.
 const declaredReasonFor = (line, quote = null) => {
-  if (tokenize(`${quote ?? ''}${line}`).some((t) => /gsd-scan-ignore:/.test(t.value))) return null;
+  if (tokenize(`${quote ?? ''}${line}`).some((t) => t.value.includes(SCAN_IGNORE_MARKER))) return null;
   return declarationReason(commentPortion(line, quote));
 };
 const isDeclared = (line, quote = null) => {
@@ -406,7 +408,8 @@ const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/
 const isExcludeMagic = (a) => /^:(?:\([^)]{0,64}\bexclude\b[^)]{0,64}\)|\/{0,64}[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
 // An `echo`/`printf` word that holds `git ... commit` (recovery advice), or an `eval` word, is scanned as a script; other quoted prose is not.
-const unscopedGitCommits = (raw, inline = false) => {
+// `visit(text, args)` sees the argument tokens of every commit the walk reads, payloads included; `text` is what their offsets index.
+const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
   const out = [];
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
   const { text, declared } = commentWalk(raw);
@@ -427,7 +430,7 @@ const unscopedGitCommits = (raw, inline = false) => {
       while (k >= 0 && !toks[k].op && !newlineBetween(text, toks[k].end, toks[k + 1].start)) k -= 1;
       let w = k + 1;
       while (toks[w] && (skippable(toks[w]) || toks[w].value === '{')) w += 1;
-      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(stripBacktick(toks[i].value), inline));
+      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(stripBacktick(toks[i].value), inline, visit));
       continue;
     }
     const c = gitSubcommandIdx(toks, i);
@@ -441,6 +444,7 @@ const unscopedGitCommits = (raw, inline = false) => {
       prev = toks[j];
       skipTo = j;
     }
+    visit(text, toks.slice(c + 1, skipTo + 1));
     // A commit inside `$(...)`, `(...)` or backticks leaves the closer glued to the last word.
     if (argv.length) argv[argv.length - 1] = stripCloser(argv[argv.length - 1]);
     const dd = argv.indexOf('--');
@@ -459,7 +463,7 @@ const unscopedGitCommits = (raw, inline = false) => {
   let from = 0;
   for (let k = 0; k < toks.length; k += 1) {
     if (k + 1 < toks.length && !newlineBetween(text, toks[k].end, toks[k + 1].start)) continue;
-    if (!isDeclaredSpan(toks[from].start, toks[k].end)) for (const p of shellDashCPayloads(text.slice(toks[from].start, toks[k].end))) out.push(...unscopedGitCommits(p, inline));
+    if (!isDeclaredSpan(toks[from].start, toks[k].end)) for (const p of shellDashCPayloads(text.slice(toks[from].start, toks[k].end))) out.push(...unscopedGitCommits(p, inline, visit));
     from = k + 1;
   }
   return out;
@@ -479,13 +483,12 @@ module.exports = {
   commentPortion,
   ISSUE_REF_RE,
   declarationReason,
+  SCAN_IGNORE_MARKER,
   declaredReasonFor,
   isDeclared,
   isUntrackedDeclaration,
   isGit,
   gitSubcommandIdx,
-  newlineBetween,
-  commentWalk,
   unscopedGitCommits,
   GIT_PREFIX_SPELLINGS,
   GIT_PREFIX_ORACLE,

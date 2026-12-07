@@ -12,33 +12,29 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { tokenize, isGit, gitSubcommandIdx, newlineBetween, commentWalk } = require('../../tests/helpers/shipped-command-scan.cjs');
+const { unscopedGitCommits } = require('../../tests/helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 const { shellSegments } = require('./unscoped-git-commit.cjs');
 
 // A `{` that does not open a `${...}` expansion, a quoted `<name>`, or an input redirection `<word` (the tokenizer reads `<path>` as one) is a placeholder.
 const isPlaceholder = (t) => (t.redir ? t.value.startsWith('<') && !t.value.startsWith('<<')
-  : [...t.value].some((c, i) => c === '{' && t.value[i - 1] !== '$') || (t.value.startsWith('<') && t.value.endsWith('>')));
+  : [...t.value].some((c, i) => c === '{' && t.value[i - 1] !== '$') || (t.value.includes('<') && t.value.indexOf('>', t.value.indexOf('<')) !== -1));
 
 /** @returns {{line: number, text: string}[]} the 1-based lines of the shell text `code` that hold a wrongly quoted pasted-path placeholder */
 function badPlaceholderLines(code) {
-  const { text } = commentWalk(code);
-  const toks = tokenize(text);
-  return toks.flatMap((git, g) => {
-    const c = isGit(git) ? gitSubcommandIdx(toks, g) : -1;
-    if (toks[c]?.value !== 'commit') return [];
-    let dashDash = false;
-    // The command ends at the first operator or unescaped newline outside quotes.
-    for (let j = c + 1; j < toks.length && !toks[j].op && !newlineBetween(text, toks[j - 1].end, toks[j].start); j += 1) {
-      const t = toks[j];
-      if (dashDash && isPlaceholder(t) && !text.slice(t.start, t.end).startsWith("':(literal)")) {
-        const line = splitLines(text.slice(0, t.start)).length;
-        return [{ line, text: splitLines(text)[line - 1].trim() }];
-      }
-      if (!t.redir && t.value === '--' && /^0+$/.test(t.qmask)) dashDash = true;
-    }
-    return [];
+  const bad = [];
+  // The commit walk, payloads included, has one owner (shipped-command-scan.cjs).
+  unscopedGitCommits(code, false, (text, args) => {
+    const dashDash = args.findIndex((t) => !t.redir && t.value === '--' && /^0+$/.test(t.qmask));
+    const word = dashDash === -1 ? undefined : args.slice(dashDash + 1).find((t) =>
+      isPlaceholder(t) && !(text.slice(t.start, t.end).startsWith("':(literal)") && /^1+$/.test(t.qmask)));
+    if (!word) return;
+    const src = text.slice(word.start, word.end);
+    const lines = splitLines(code);
+    const at = lines.findIndex((l) => l.includes(src));
+    bad.push({ line: at + 1, text: (lines[at] ?? src).trim() });
   });
+  return bad;
 }
 
 function run({ root }) {

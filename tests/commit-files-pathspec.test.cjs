@@ -3571,6 +3571,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
     assert.equal(holdsRecipe('Run `git rm -r --cached .planning/` to untrack it.'), true, 'a lone mention is no copy');
+    for (const dropped of [RECIPE.replace(' && ', '; '), RECIPE.replace(' && ', '\n')]) assert.equal(holdsRecipe(dropped), false, 'a copy without the && guard is refused');
   });
   test('property: any whitespace spelling of the recipe is accepted and a swapped command order is refused', () => {
     // Written by hand, not derived from RECIPE: the commit runs before the untrack.
@@ -3605,6 +3606,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(badPlaceholderLines('git commit -m x -- <path>').length, 1);
     assert.equal(badPlaceholderLines('git commit -m x -- {file}').length, 1);
     assert.equal(badPlaceholderLines('git commit -m x -- ":(literal){path}"').length, 1);
+    // A placeholder outside the quotes, inside a longer path, or in a printed or `-c` command.
+    for (const cmd of ["git commit -m x -- ':(literal)'{path}", 'git commit -m x -- "src/<file>"', 'echo "git commit -m x -- {file}"', "bash -c 'git commit -m x -- {file}'"]) {
+      assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
+    }
     // The closing line of a multi-line message, indented or not, and a continued command.
     for (const cmd of ['git commit -m "fix\n\nRoot cause: {x}" -- <path>', '  git commit -m "fix\n  " -- {file}', 'git commit -m x \\\n  -- <path>']) {
       assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
