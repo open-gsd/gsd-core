@@ -11,6 +11,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fc = require('fast-check');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -24,8 +25,12 @@ const partFiles = fs
   .sort();
 const timings = JSON.parse(fs.readFileSync(path.join(TESTS_DIR, 'test-timings.json'), 'utf8')).timings;
 
+function countTopLevelDescribes(text) {
+  return text.split(/\r?\n/).filter((l) => l.startsWith('describe(')).length;
+}
+
 function topLevelDescribes(file) {
-  return fs.readFileSync(path.join(TESTS_DIR, file), 'utf8').split(/\r?\n/).filter((l) => l.startsWith('describe(')).length;
+  return countTopLevelDescribes(fs.readFileSync(path.join(TESTS_DIR, file), 'utf8'));
 }
 
 // The limit is checked at limit-1, limit and limit+1 on synthetic counts so the comparison itself is pinned.
@@ -54,5 +59,24 @@ describe('gsd-secret-read-guard is split into parts that fit a run-tests chunk (
     assert.equal(withinLimit(MAX_DESCRIBES_PER_PART - 1), true);
     assert.equal(withinLimit(MAX_DESCRIBES_PER_PART), true);
     assert.equal(withinLimit(MAX_DESCRIBES_PER_PART + 1), false);
+  });
+
+  test('property: the counter sees exactly the column-0 describe lines, whatever else surrounds them (LF or CRLF)', () => {
+    const noise = fc.constantFrom('  describe(\'nested\', () => {', '// describe(', 'test(\'x\', () => {});', '', '});');
+    fc.assert(
+      fc.property(fc.array(fc.boolean(), { maxLength: 40 }), fc.array(noise, { maxLength: 40 }), fc.boolean(), (flags, junk, crlf) => {
+        const lines = [];
+        let expected = 0;
+        flags.forEach((isTop, i) => {
+          if (isTop) {
+            lines.push(`describe('d${i}', () => {`);
+            expected++;
+          }
+          if (junk[i] !== undefined) lines.push(junk[i]);
+        });
+        assert.equal(countTopLevelDescribes(lines.join(crlf ? '\r\n' : '\n')), expected);
+      }),
+      { numRuns: 200 },
+    );
   });
 });
