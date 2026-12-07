@@ -16,7 +16,6 @@ const path = require('node:path');
 
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
   resolveEvaluationScope,
@@ -24,7 +23,6 @@ const {
   commitIsAncestor,
   commitHistoryComplete,
   commitIsKnown,
-  peeledObject,
   subjectsOccurOnHead: subjectsOccurEvidence,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -572,21 +570,6 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
     assert.deepEqual(commitIsKnown(resolveProjectContext(ws.root), inWeb), { kind: 'found', value: true });
     assert.deepEqual(commitIsKnown(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), { kind: 'found', value: false });
-  });
-
-  test('[happy] peeledObject names the commit and tree of a commit only the second sub-repo holds; none when none holds it, unreadable when the argument is unsafe', () => {
-    const ws = makeWorkspace(['api', 'web']);
-    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
-    const tree = gitOrThrow(['rev-parse', `${inWeb}^{tree}`], { cwd: ws.repos.web.dir, env: isolatedEnv({ home: ws.repos.web.dir, override: IDENTITY }) }).trim();
-    assert.deepEqual(peeledObject(resolveProjectContext(ws.root), inWeb, 'commit'), { kind: 'found', value: inWeb });
-    assert.deepEqual(peeledObject(resolveProjectContext(ws.root), inWeb, 'tree'), { kind: 'found', value: tree });
-    assert.equal(peeledObject(resolveProjectContext(ws.root), tree, 'commit').kind, 'none');
-    assert.equal(peeledObject(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'tree').kind, 'none');
-    assert.equal(peeledObject(resolveProjectContext(ws.root), '--all', 'commit').kind, 'unreadable');
-    // `holder` picks the repo: HEAD of the repo that holds `inWeb`, not of the first repo of the walk.
-    assert.deepEqual(peeledObject(resolveProjectContext(ws.root), 'HEAD', 'commit', inWeb), { kind: 'found', value: inWeb });
-    assert.equal(peeledObject(resolveProjectContext(ws.root), 'HEAD', 'commit', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef').kind, 'none');
   });
 
   test('[negative] commitIsKnown is unreadable for an unsafe argument and for an unreadable sub_repos entry, never false', () => {

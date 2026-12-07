@@ -466,7 +466,7 @@
 
 **Prerequisites:** Phase verified and recorded complete in ROADMAP.md, `gh` CLI installed and authenticated, `jq` installed, work on feature branch
 
-**Produces:** GitHub PR with rich body, optional configured PRD-style sections, STATE.md updated, and with `workflow.tdd_mode` on, for a phase with TDD plans a `docs(<padded phase>)` commit that seals the TDD review evidence (not when `commit_docs` resolves false for the phase or the seal is gitignored)
+**Produces:** GitHub PR with rich body, optional configured PRD-style sections, STATE.md updated
 
 **User documentation:** [Custom PR Body Sections](ship-pr-body-sections.md)
 

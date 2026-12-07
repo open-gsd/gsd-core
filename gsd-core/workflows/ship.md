@@ -205,51 +205,7 @@ Verify the work is ready to ship:
    - **`blocking == false`** (advisory) → never halts. If `block == true` or the result carries a non-empty message, print `⚠ {hook.capId} advisory: {message}`, then continue.
    - **`blocking == true` and `block == false`** → continue silently.
 
-   **Step dispatch** (unless a blocking gate halted): `kind == "step"` per @gsd-core/references/loop-hook-dispatch.md; honor `consumes` (skip the hook if a consumed artifact is absent) and treat `onError: halt` as `skip` with a warning, since steps never block ship. ⚠ Validate `ref.command` and `ref.agent` (against `^[A-Za-z0-9][A-Za-z0-9._-]*$`) in-context before any shell use or dispatch; skip a hook that fails. Then continue to the `seal_tdd_review` step.
-</step>
-
-<step name="seal_tdd_review">
-Seal TDD review evidence before push (a squash keeps only the branch tip). No-op when the `tdd` capability is off (`workflow.tdd_mode`) or the phase has no `type: tdd` plans. The seal is committed through `gsd_run query commit`, which applies the phase-resolved `commit_docs` policy (`phase_commit_docs.<phase>` wins over the project value, #3587); when that resolves false the seal stays uncommitted with a warning:
-
-```bash
-SEAL="${PHASE_DIR}/TDD-REVIEW-SEAL.json"
-LOSS="the squash will lose RED/GREEN credit"
-TDD_ON=$(gsd_run loop render-hooks execute:post --active-cap tdd ${GSD_WS:+--ws=${GSD_WS##* }}) || TDD_ON=unknown
-if [ "$TDD_ON" != false ]; then OUT=$(gsd_run check tdd.review-checkpoint "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --record --pick tddPlans) && REC=0 || REC=$?; fi
-SEAL_OUTCOME=quiet
-if [ "$TDD_ON" = false ]; then
-  :
-elif [ "$REC" != 0 ] || [ -z "$OUT" ]; then
-  SEAL_OUTCOME=recordFailed
-  echo "WARNING: TDD review could not record the seal; nothing committed." >&2
-elif [ ! -f "$SEAL" ]; then
-  case "$OUT" in 0) ;; *) SEAL_OUTCOME=noSeal; echo "WARNING: no $SEAL (TDD review failed or was not evaluable); $LOSS." >&2 ;; esac
-else
-  # Bounded git calls (exit 124 = timed out): a hung git must not stall an unattended ship.
-  gsd_run run-with-timeout 10 -- git check-ignore -q "$SEAL" && GI=0 || GI=$?
-  DIRTY=$(gsd_run run-with-timeout 10 -- git status --porcelain --untracked-files=all -- "$SEAL") && GS=0 || GS=$?
-  if [ "$GI" = 124 ] || [ "$GS" = 124 ]; then
-    SEAL_OUTCOME=gitTimedOut
-    echo "WARNING: git timed out while checking $SEAL; the seal was not committed and $LOSS." >&2
-  elif [ "$GI" -gt 1 ] || [ "$GS" != 0 ]; then
-    SEAL_OUTCOME=gitFailed
-    echo "WARNING: git failed while checking $SEAL; the seal was not committed and $LOSS." >&2
-  elif [ "$GI" = 0 ]; then
-    SEAL_OUTCOME=gitignored
-    echo "WARNING: $SEAL is gitignored; the squash will not carry it." >&2
-  elif [ -n "$DIRTY" ]; then
-    CR=$(gsd_run query commit "docs(${padded_phase}): seal TDD review evidence" --files "$SEAL" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || CR=failed
-    case "$CR" in
-      skipped) SEAL_OUTCOME=commitSkipped; echo "WARNING: commit_docs resolves false for phase ${PHASE_NUMBER} (or .planning/ is gitignored), so the seal was not committed; $LOSS." >&2 ;;
-      failed) echo "SEAL_OUTCOME=commitFailed"; echo "ERROR: TDD seal commit failed" >&2; exit 1 ;;
-      *) SEAL_OUTCOME=committed ;;
-    esac
-  fi
-fi
-echo "SEAL_OUTCOME=$SEAL_OUTCOME"
-```
-
-Commit fails → stop; do not push. Then continue to `push_branch`.
+   **Step dispatch** (unless a blocking gate halted): `kind == "step"` per @gsd-core/references/loop-hook-dispatch.md; honor `consumes` (skip the hook if a consumed artifact is absent) and treat `onError: halt` as `skip` with a warning, since steps never block ship. ⚠ Validate `ref.command` and `ref.agent` (against `^[A-Za-z0-9][A-Za-z0-9._-]*$`) in-context before any shell use or dispatch; skip a hook that fails. Then continue to the `push_branch` step.
 </step>
 
 <step name="push_branch">
@@ -383,7 +339,7 @@ git log "${RANGE_BASE}..HEAD" --no-merges --reverse \
   --format='%H%x1f%s%x1f%(trailers:key=gate-status,valueonly,separator=%x2c)%x1e'
 ```
 
-Records are separated by `\x1e`; the fields inside each are `\x1f`-separated — `<sha>`, `<subject>`, `<gate-status value>`. Drop each record whose subject is `docs(<any phase>): seal TDD review evidence` (the `seal_tdd_review` commit): it takes no row and no count.
+Records are separated by `\x1e`; the fields inside each are `\x1f`-separated — `<sha>`, `<subject>`, `<gate-status value>`.
 
 Pair commits by their conventional-commit type (the `type:` prefix of the subject):
 

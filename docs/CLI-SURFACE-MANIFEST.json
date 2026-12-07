@@ -61,16 +61,6 @@
       "workstreamScoped": false
     },
     {
-      "verb": "check.tdd-review-checkpoint",
-      "aliases": [],
-      "positionals": 3,
-      "flags": {
-        "record": "boolean"
-      },
-      "required": [],
-      "workstreamScoped": true
-    },
-    {
       "verb": "classify-confidence",
       "aliases": [],
       "positionals": 1,

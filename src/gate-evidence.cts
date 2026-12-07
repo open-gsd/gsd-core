@@ -46,11 +46,6 @@ export type Evidence<T> =
  */
 export type Observed<T> = Exclude<Evidence<T>, { readonly kind: 'none' }>;
 
-/** A JSON object: not null, not an array. Gate modules check parsed repo content with this. */
-export function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
 export function evidenceFound<T>(value: T): Found<T> {
   return { kind: 'found', value };
 }
@@ -119,22 +114,13 @@ export function statEvidence(targetPath: string): Evidence<fs.Stats> {
   }
 }
 
-/** lstat a path (a symlink is seen as a symlink) as evidence. Never throws. */
-export function lstatEvidence(targetPath: string): Evidence<fs.Stats> {
-  try {
-    return evidenceFound(fs.lstatSync(targetPath));
-  } catch (err) {
-    return classifyFailure<fs.Stats>(err, targetPath);
-  }
-}
-
 /**
- * Read repo-controlled text through the one shared bounded reader (`readSmallRegularFile`, strict): a
- * symlink, a non-regular file, one over `maxBytes` or a close() failure is `unreadable`; absent is `none`.
+ * Read repo-controlled text through the one shared bounded reader (`readSmallRegularFile`): a non-regular
+ * file or one over `maxBytes` is `unreadable`; absent is `none`.
  */
 export function readBoundedTextEvidence(filePath: string, maxBytes: number): Evidence<string> {
   try {
-    const text = readSmallRegularFile(filePath, maxBytes, { strict: true });
+    const text = readSmallRegularFile(filePath, maxBytes);
     return text === null ? evidenceNone<string>() : evidenceFound(text);
   } catch (err) {
     return classifyFailure<string>(err, filePath);

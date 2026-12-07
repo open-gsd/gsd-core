@@ -129,8 +129,6 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     listFlags: ['files', 'files-removed'],
   },
   'check-commit': { positionals: 1 },
-  // #5354: `<phase>` is read by the gate; `--record` seals the review (`--record=...` is rejected here).
-  'check.tdd-review-checkpoint': { positionals: 3, booleanFlags: ['record'], workstreamScoped: true },
   // #6043: prints the ProjectContext main() resolved; it reads no flags of its own.
   'project-context': { positionals: 1 },
   'commit-docs-guard.disable': { positionals: 2 },

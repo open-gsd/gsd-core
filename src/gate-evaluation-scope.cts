@@ -42,7 +42,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceNone, evidenceUnreadable } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, evidenceFound, evidenceUnreadable } from './gate-evidence.cjs';
 import type { Evidence } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
@@ -148,7 +148,7 @@ export interface EvaluationScope {
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** The `unreadable` reason of a git call that gave no answer. */
-export const GIT_UNANSWERED = 'git could not answer';
+const GIT_UNANSWERED = 'git could not answer';
 
 /** Paths that are never part of a code-review or UI scope (planning artifacts, lockfiles). */
 export const SCOPE_EXCLUSION_PATHSPECS: readonly string[] = Object.freeze([
@@ -557,31 +557,19 @@ export function commitHistoryComplete(ctx: ProjectContext): boolean {
  * it does not; `unreadable` when git could not answer for one (a timeout, no git, an unsafe argument): not a "no".
  */
 export function commitIsKnown(ctx: ProjectContext, sha: string): Evidence<boolean> {
-  const peeled = peeledObject(ctx, sha, 'commit');
-  return peeled.kind === 'unreadable' ? peeled : evidenceFound(peeled.kind === 'found');
-}
-
-/**
- * The full name of the `kind` object `rev` peels to, in the first repo `commitIsKnown` walks that holds `holder` (default `rev`; a
- * sub-repos plan seals the `HEAD` of the repo that holds its GREEN commit) (#5354); `none` when no repo holds it, `unreadable` when git
- * could not answer (a timeout, no git, an unsafe argument).
- */
-export function peeledObject(ctx: ProjectContext, rev: string, kind: 'commit' | 'tree', holder: string = rev): Evidence<string> {
-  requireProjectContext(ctx, 'peeledObject');
-  if (!isSafeRefArgument(rev) || !isSafeRefArgument(holder)) return evidenceUnreadable('unsafe revision argument');
+  requireProjectContext(ctx, 'commitIsKnown');
+  if (!isSafeRefArgument(sha)) return evidenceUnreadable('unsafe revision argument');
   try {
     let unanswered = false;
     for (const git of commitGits(ctx, execGitSeam)) {
       try {
-        if (holder !== rev && gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${holder}^{commit}`]) === null) continue;
-        const name = gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${rev}^{${kind}}`]);
-        if (name !== null) return evidenceFound(name.trim());
+        if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]) !== null) return evidenceFound(true);
       } catch (error) {
         if (!(error instanceof ScopeUnreadable)) throw error;
         unanswered = true;
       }
     }
-    return unanswered ? evidenceUnreadable(GIT_UNANSWERED) : evidenceNone();
+    return unanswered ? evidenceUnreadable(GIT_UNANSWERED) : evidenceFound(false);
   } catch (error) {
     if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
     throw error;
