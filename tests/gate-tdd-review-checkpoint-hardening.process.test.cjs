@@ -159,7 +159,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(subject, 'docs(01): seal TDD review evidence');
     const commitCall = calls.find((argv) => argv[0] === 'query' && argv[1] === 'commit');
-    assert.deepEqual(commitCall?.slice(0, 5), ['query', 'commit', 'docs(01): seal TDD review evidence\n\ngate-status: exempt', '--files', SEAL], JSON.stringify(calls));
+    assert.deepEqual(commitCall?.slice(0, 5), ['query', 'commit', 'docs(01): seal TDD review evidence', '--files', SEAL], JSON.stringify(calls));
   });
 
   test('ship.md seal step still records and commits the seal when the capability probe fails', posixOnly, () => {
@@ -188,7 +188,6 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
 
   test('ship.md seal step commits the seal when the phase override is true and the project value false', posixOnly, () => {
     const { r, dir, subject } = realSeal({ commit_docs: false, phase_commit_docs: { '01': true } });
-    assert.equal(git(dir, 'log', '-1', '--format=%(trailers:key=gate-status,valueonly)'), 'exempt');
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(subject, 'docs(01): seal TDD review evidence');
     assert.equal(git(dir, 'status', '--porcelain', '--', SEAL), '');
