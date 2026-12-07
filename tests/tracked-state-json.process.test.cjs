@@ -89,7 +89,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     if (commitDocsOff) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
     const dir = wsName ? path.join(tmpDir, '.planning', 'workstreams', wsName) : path.join(tmpDir, '.planning');
     fs.mkdirSync(dir, { recursive: true });
-    const rel = path.relative(tmpDir, dir).split(path.sep).join('/');
+    const rel = toPosixPath(path.relative(tmpDir, dir));
     fs.writeFileSync(path.join(dir, 'STATE.md'), STATE_MD);
     if (preTracked) fs.writeFileSync(path.join(dir, 'state.json'), '{}\n');
     if (priorIgnore !== undefined) fs.writeFileSync(path.join(dir, '.gitignore'), priorIgnore === true ? 'scratch/\n' : priorIgnore);
@@ -344,6 +344,11 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), unmigrated);
     fs.writeFileSync(ruleFile, rule);
     git(tmpDir, 'add', '.planning/.gitignore');
+    // Nor for the rule line alone: with no staged removal there is no migration to commit.
+    git(tmpDir, 'reset', '-q', 'HEAD', '--', '.planning/state.json');
+    runLine();
+    assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), unmigrated);
+    git(tmpDir, 'rm', '-q', '--cached', '.planning/state.json');
     // A project no git repo owns has no staged migration: a skip, not the not-a-repo refusal.
     const plain = createTempProject();
     t.after(() => cleanup(plain));
@@ -665,7 +670,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
       const c = runGsdTools(['commit', 'docs: malformed', ...argv(rel)], tmpDir);
       assert.strictEqual(c.success, false, 'the CLI refuses the spelling with its own error');
       assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head, 'no commit was made');
-      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
+      assert.deepStrictEqual(stagedPaths(tmpDir), [], 'the index is unchanged');
       assert.strictEqual(git(tmpDir, 'diff', '--name-only'), `${rel}/STATE.md\n`, 'the edit stays uncommitted');
     });
   }
@@ -694,7 +699,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const out = commitResult(runGsdTools(['commit', 'docs: empty', '--files', '', `${rel}/STATE.md`], tmpDir));
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'staging_failed');
-    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
+    assert.deepStrictEqual(stagedPaths(tmpDir), [], 'the index is unchanged');
   });
 
   test('commitFilesWithABareSlashIsRefusedAsOutsideTheWorktreeAndStagesNothing', (t) => {
@@ -705,7 +710,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const out = commitResult({ output: c.error.trim().split('\n').pop(), error: c.error });
     assert.strictEqual(out.committed, false);
     assert.strictEqual(out.reason, 'outside_worktree');
-    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'the index is unchanged');
+    assert.deepStrictEqual(stagedPaths(tmpDir), [], 'the index is unchanged');
   });
 
   test('aRepeatedFilesFlagMergesItsRunsAndTheSkipStillAppliesToEach', (t) => {
@@ -1042,7 +1047,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       publishStateContract(stubProjectContext(tmpDir));
       // With no workstream directory the publisher writes no state.json and so no entry.
       const published = path.join(planningPaths(stubProjectContext(tmpDir)).planning, 'state.json');
-      if (expected && fs.existsSync(published)) assert.ok(isIgnored(tmpDir, path.relative(tmpDir, published).split(path.sep).join('/')));
+      if (expected && fs.existsSync(published)) assert.ok(isIgnored(tmpDir, toPosixPath(path.relative(tmpDir, published))));
       else assert.strictEqual(excludeSize(tmpDir), before);
     });
   }
@@ -1269,7 +1274,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
         interceptGit(t, (args) => (failList && args.includes('--diff-filter=D') ? result : undefined));
         publishStateContract(stubProjectContext(tmpDir));
         assert.ok(isTracked(tmpDir), 'the copy stays tracked');
-        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+        assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
         // control: once git answers, the migration runs
         failList = false;
         publishStateContract(stubProjectContext(tmpDir));
@@ -1502,7 +1507,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       publishStateContract(stubProjectContext(tmpDir));
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
       assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), 'node_modules\nuser-edit\n', 'their edit is left as written');
-      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+      assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
       // control: once the edit is committed, only our line is staged
       git(tmpDir, 'add', '.planning/.gitignore');
       git(tmpDir, 'commit', '-q', '-m', 'user edit');
@@ -1518,7 +1523,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       publishStateContract(stubProjectContext(tmpDir));
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
       assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), 'node_modules\nuser-edit\n', 'their edit is left as written');
-      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+      assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
     });
 
     // A tracked rule file differs from the index by a blank line or by line endings: the user's edit, whatever its size.
@@ -1531,7 +1536,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
         fs.writeFileSync(rulePathOf(tmpDir), edit(fs.readFileSync(rulePathOf(tmpDir), 'utf8')));
         publishStateContract(stubProjectContext(tmpDir));
         assert.ok(isTracked(tmpDir), 'the copy stays tracked');
-        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+        assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
         // control: once the edit is committed, the migration runs
         git(tmpDir, 'add', '.planning/.gitignore');
         git(tmpDir, 'commit', '-q', '-m', 'user edit');
@@ -1548,7 +1553,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
         publishStateContract(stubProjectContext(tmpDir));
         assert.ok(isTracked(tmpDir), 'the copy stays tracked');
         assert.strictEqual(fs.readFileSync(rulePathOf(tmpDir), 'utf8'), body, 'their file is left as written');
-        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+        assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
         // control: with no rule file the migration writes ours
         fs.unlinkSync(rulePathOf(tmpDir));
         publishStateContract(stubProjectContext(tmpDir));
@@ -1598,7 +1603,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
         : undefined));
       publishStateContract(stubProjectContext(tmpDir));
       assert.ok(isTracked(tmpDir), 'the copy stays tracked');
-      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only'), '', 'nothing is staged');
+      assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
       // control: once git answers, the migration runs
       failDiff = false;
       publishStateContract(stubProjectContext(tmpDir));
@@ -1615,11 +1620,11 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
           ? failedGit('fatal: Unable to create index.lock')
           : undefined));
         publishStateContract(stubProjectContext(tmpDir));
-        assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim(), '.planning/state.json', 'only the removal is staged');
+        assert.deepStrictEqual(stagedPaths(tmpDir), ['.planning/state.json'], 'only the removal is staged');
         assert.notStrictEqual(git(tmpDir, 'status', '--porcelain', '--', '.planning/.gitignore'), '', 'the rule is written');
         locked = false;
         publishStateContract(stubProjectContext(tmpDir));
-        assert.deepStrictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim().split('\n'), ['.planning/.gitignore', '.planning/state.json']);
+        assert.deepStrictEqual(stagedPaths(tmpDir), ['.planning/.gitignore', '.planning/state.json']);
       });
     }
 
@@ -1627,7 +1632,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       const tmpDir = trackedProject(t);
       git(tmpDir, 'rm', '--cached', '-q', '--', '.planning/state.json');
       publishStateContract(stubProjectContext(tmpDir));
-      assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-only').trim(), '.planning/state.json');
+      assert.deepStrictEqual(stagedPaths(tmpDir), ['.planning/state.json']);
       assert.ok(!fs.existsSync(rulePathOf(tmpDir)), 'no rule file is written for their removal');
     });
 
