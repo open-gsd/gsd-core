@@ -6915,7 +6915,8 @@ function findPipeSourceText(s, bySeg, sepAfter) {
 const XARGS_ONE_RE = /^\s*\+?0*1$/; // a count of 1, as xargs's strtol reads it (`-n01`)
 const XARGS_LONG_VALUE = ['--arg-file', '--delimiter', '--max-args', '--max-chars', '--max-procs', '--process-slot-var'];
 
-// Index of the command xargs runs among operands[from..to), or -1, as xargsSubCommand reads xargs's options.
+// Index of the command xargs runs among operands[from..to), or -1, read by the same option reader as the
+// main xargs scan.
 function xargsCommandIndex(operands, from, to) {
   const { subIdx } = xargsSubCommand(operands.slice(from, to));
   return subIdx === -1 ? -1 : subIdx + from;
@@ -7260,8 +7261,8 @@ function pipedStdin(s, ctx) {
   return result;
 }
 
-// #5779: the words a printf, echo, tee or bare cat in front of xargs feeds it, and the curl it runs, read beside
-// scanXargsPipe: each call site blocks on either's hit.
+// #5779: the words a printf, echo, tee or bare cat in front of xargs feeds it, and the curl it runs. Each xargs
+// call site runs this after the main xargs scan and blocks on either's hit.
 function scanXargsPipeWords(operands, s, bySeg, sepAfter, depth, reading) {
   const { subIdx, argFile } = xargsSubCommand(operands);
   if (subIdx === -1) return null; // no sub-command: xargs defaults to echo
@@ -7292,7 +7293,7 @@ function scanXargsPipeWords(operands, s, bySeg, sepAfter, depth, reading) {
   };
   const { hereWords, bodyWords } = ownFeedWords(s, bySeg);
 
-  // A here-string feeds xargs its text as stdin (`xargs cat <<< .env`, #6433): each word of it is a candidate.
+  // A here-string feeds xargs its text as stdin (#6433): each word of it is a candidate.
   if (hereWords.length) {
     const hit = judgeStdinWords(hereWords);
     if (hit) return hit;
