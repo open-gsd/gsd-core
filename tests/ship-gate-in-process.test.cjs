@@ -14,15 +14,25 @@ const { REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject,
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { homePair, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { findBlockingShipGates, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
+const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { WOULD_REFUSE_FIELDS } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
+const { WOULD_REFUSE_FIELDS, check: checkOpenWorkText } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
 const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
 const TIMED_OUT = { exitCode: null, stdout: '', stderr: '', signal: 'SIGTERM', timedOut: true };
+
+test('the ship.md text contract compares against the gate caps the engine skips', (t) => {
+  const predicates = new Map();
+  checkOpenWorkText({ doc: (file) => { const d = { satisfies: (fn) => { if (!predicates.has(file)) predicates.set(file, fn); return d; } }; return d; } });
+  const holds = () => predicates.get('gsd-core/workflows/ship.md')('capId == "security" capId == "broken-windows"');
+  assert.equal(holds(), true);
+  SHIP_MD_OWNED_GATE_CAPS.add('third');
+  t.after(() => SHIP_MD_OWNED_GATE_CAPS.delete('third'));
+  assert.notEqual(holds(), true);
+});
 
 describe('ship:pre gate engine in-process (#5482)', () => {
   let project;

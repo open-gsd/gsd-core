@@ -8,9 +8,9 @@
 const { isDeepStrictEqual } = require('node:util');
 const { collectSection, extractFencedBlock } = require('../../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../../gsd-core/bin/lib/text-lines.cjs');
+const { SHIP_MD_OWNED_GATE_CAPS } = require('../../../gsd-core/bin/lib/milestone.cjs');
 const { codeSpans, openWorkStep, openWorkYamlFields, successCriteria } = require('./lib/audit-milestone-open-work-step.cjs');
 
-const SHIP_MD_OWNED = ['broken-windows', 'security'];
 const WOULD_REFUSE_FIELDS = ['cap_id', 'phase', 'reason', 'details', 'gate_message'];
 // The keys of a skipped_phase gate_warnings entry that the audit maps to open_work keys, as one run of code spans of step 5.6.
 const WARNING_KEYS = ['cap_id', 'detail', 'kind', 'phase'];
@@ -69,7 +69,7 @@ module.exports = {
   check(ctx) {
     ctx.doc('gsd-core/workflows/ship.md').satisfies((text) => {
       const named = [...text.matchAll(/capId == "([a-z-]{1,40})"/g)].map((m) => m[1]).sort();
-      return isDeepStrictEqual(named, SHIP_MD_OWNED) || `named ${named.join(', ')}`;
+      return isDeepStrictEqual(named, [...SHIP_MD_OWNED_GATE_CAPS].sort()) || `named ${named.join(', ')}`;
     }, 'ship.md step 6 must hand-enforce exactly security and broken-windows, the two capabilities the engine skips');
     ctx.doc('gsd-core/workflows/complete-milestone.md')
       .satisfies(closePreflight, 'the workflow must preview the close and stop on would_refuse before PROJECT.md, tags or archive')

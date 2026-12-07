@@ -567,7 +567,7 @@ function renderShipGateWarning(w: ShipGateWarning): string {
 
 // ship.md step 6 owns these two: their bespoke fail-closed branches are not the declared predicate.
 // Matching by id is safe: both are first-party ids, and the loader refuses an overlay that reuses one (capability-lifecycle isFirstPartyCapabilityId).
-const SHIP_MD_OWNED_GATE_CAPS: ReadonlySet<string> = new Set(['security', 'broken-windows']);
+const SHIP_MD_OWNED_GATE_CAPS = new Set<string>(['security', 'broken-windows']);
 
 // Aggregate wall-clock budget for all gate runs (one per gate and phase) of one close; a run that starts after it is unevaluable,
 // and a command that starts before it is cut to the time left. 300 s holds 10 runs at the 30 s COMMAND_EXIT_ZERO_DEFAULT_TIMEOUT_MS.
@@ -2121,6 +2121,7 @@ export = {
   cmdRequirementsRevertPhase,
   cmdMilestoneComplete,
   findBlockingShipGates,
+  SHIP_MD_OWNED_GATE_CAPS,
   SHIP_GATE_RUN_BUDGET_MS,
   SHIP_GATE_REASON,
   SHIP_GATE_WARNING_KIND,
