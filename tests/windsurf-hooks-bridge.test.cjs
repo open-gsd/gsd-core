@@ -589,3 +589,97 @@ describe('#5978 — symlinked Windsurf hooks.json honors GSD_ALLOW_SYMLINKED_DES
     assert.deepEqual(JSON.parse(fs.readFileSync(sb.target, 'utf8')), {});
   });
 });
+
+// #6524: with the opt-in, a link into a directory that cannot take the temp file passed the #5978 preflight
+// and then failed mid-run, after the removals (uninstall) or after most writes (install).
+describe('#6524 — a symlinked Windsurf hooks.json whose target directory is not writable is refused up front', () => {
+  function sandbox(t) {
+    const root = createTempDir('gsd-windsurf-6524-');
+    t.after(() => {
+      try { fs.chmodSync(path.join(root, 'dotfiles'), 0o755); } catch (_) { /* absent */ }
+      cleanup(root);
+    });
+    const cfg = path.join(root, '.codeium', 'windsurf');
+    const run = (args, optIn) => {
+      const env = installerEnv(isolatedEnv({ home: root, override: { GSD_HOME: root } }));
+      delete env.GSD_ALLOW_SYMLINKED_DEST;
+      if (optIn) env.GSD_ALLOW_SYMLINKED_DEST = '1';
+      return runNode([INSTALL_SCRIPT, '--windsurf', '--global', ...args], { env, timeoutMs: INSTALL_TIMEOUT_MS });
+    };
+    return { root, cfg, hooksJson: path.join(cfg, 'hooks.json'), run };
+  }
+
+  /** Installs, moves hooks.json behind a link into dotfiles/, then makes dotfiles/ read-only; null = cannot force it. */
+  function linkedReadOnly(t) {
+    const sb = sandbox(t);
+    assert.equal(sb.run([], false).exitCode, 0);
+    const dir = path.join(sb.root, 'dotfiles');
+    fs.mkdirSync(dir);
+    const target = path.join(dir, 'windsurf-hooks.json');
+    fs.writeFileSync(target, fs.readFileSync(sb.hooksJson));
+    fs.unlinkSync(sb.hooksJson);
+    try {
+      fs.symlinkSync(target, sb.hooksJson);
+    } catch (err) {
+      if (err.code === 'EPERM') { t.skip('symlink privilege unavailable'); return null; }
+      throw err;
+    }
+    fs.chmodSync(dir, 0o555);
+    try {
+      fs.writeFileSync(path.join(dir, '.probe'), '');
+      fs.unlinkSync(path.join(dir, '.probe'));
+      t.skip('this process can write into a mode 0555 directory (root or Windows), so the failure cannot be forced');
+      return null;
+    } catch (_) { /* the directory is read-only for this process, as intended */ }
+    return { ...sb, dir, target };
+  }
+
+  test('uninstall refuses before its first removal and names the directory', (t) => {
+    const sb = linkedReadOnly(t);
+    if (!sb) return;
+    const before = fs.readFileSync(sb.target, 'utf8');
+    const r = sb.run(['--uninstall'], true);
+    const out = `${r.stdout}${r.stderr}`;
+    assert.strictEqual(r.exitCode, 1, 'a refused uninstall exits 1');
+    assert.match(out, /Nothing was uninstalled\./);
+    assert.ok(out.includes(fs.realpathSync(sb.dir)), `the refusal names the directory:\n${out}`);
+    assert.doesNotMatch(out, /Node\.js v\d+/, `no uncaught stack trace:\n${out}`);
+    assert.ok(fs.existsSync(path.join(sb.cfg, 'hooks', GSD_WINDSURF_PRE_WRITE_HOOK_SCRIPT)), 'the hook scripts are still installed');
+    assert.ok(fs.existsSync(path.join(sb.cfg, '.gsd-profile')), 'the profile marker is still there');
+    assert.ok(fs.readdirSync(path.join(sb.cfg, 'agents')).length > 0, 'the agent files are still there');
+    assert.equal(fs.readFileSync(sb.target, 'utf8'), before, 'the target is untouched');
+  });
+
+  test('a reinstall that must change hooks.json refuses before its first write', (t) => {
+    const sb = linkedReadOnly(t);
+    if (!sb) return;
+    fs.chmodSync(sb.dir, 0o755);
+    const doc = JSON.parse(fs.readFileSync(sb.target, 'utf8'));
+    for (const e of Object.values(doc.hooks || {}).flat()) if (e && e[GSD_WINDSURF_HOOK_MARKER]) e.command = 'stale-command';
+    fs.writeFileSync(sb.target, `${JSON.stringify(doc, null, 2)}\n`);
+    fs.chmodSync(sb.dir, 0o555);
+    const stagedScript = path.join(sb.cfg, 'hooks', GSD_WINDSURF_PRE_WRITE_HOOK_SCRIPT);
+    fs.unlinkSync(stagedScript);
+    // An agent file removed beforehand must stay removed too: the refusal comes before every install step.
+    const agentsDir = path.join(sb.cfg, 'agents');
+    const agentFile = path.join(agentsDir, fs.readdirSync(agentsDir)[0]);
+    fs.unlinkSync(agentFile);
+    const r = sb.run([], true);
+    const out = `${r.stdout}${r.stderr}`;
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(fs.existsSync(agentFile), false, 'a refused reinstall writes no agent file either');
+    assert.ok(out.includes(fs.realpathSync(sb.dir)), `the refusal names the directory:\n${out}`);
+    // Install-time refusals leave installAllRuntimes as a thrown Error for every runtime (#5978, #5949), so the
+    // message is asserted here; the uninstall row above asserts the plain, stackless form its own catch prints.
+    assert.equal(fs.existsSync(stagedScript), false, 'a refused reinstall writes nothing');
+  });
+
+  test('a link into a writable directory is unchanged: the opted-in uninstall completes', (t) => {
+    const sb = linkedReadOnly(t);
+    if (!sb) return;
+    fs.chmodSync(sb.dir, 0o755);
+    const r = sb.run(['--uninstall'], true);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.ok(fs.lstatSync(sb.hooksJson).isSymbolicLink());
+  });
+});

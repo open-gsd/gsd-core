@@ -41,6 +41,7 @@ const { hasNativeModelAliases } = modelResolver;
 import { resolveActiveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
 import { migrateOnDisk } from './configuration.cjs';
+import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
 // layout holding only itself plus its manifests (#3571) — see the note at the top
@@ -1276,6 +1277,12 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   if (kp === 'git.create_tag') {
     if (typeof parsedValue !== 'boolean') {
       error(`Invalid git.create_tag '${val}'. Must be a boolean (true or false).`);
+    }
+  }
+
+  if (kp === 'git.commit_timeout_ms') {
+    if (!isValidCommitTimeoutMs(parsedValue)) {
+      error(`Invalid git.commit_timeout_ms '${val}'. Must be a positive integer (milliseconds) up to ${COMMIT_TIMEOUT_MAX_MS}.`, ERROR_REASON.USAGE);
     }
   }
 

@@ -184,6 +184,22 @@ describe('parseStateMd', () => {
     assert.equal(parseStateMd(content).status, 'complete');
   });
 
+  test('#6176: body fallback recognizes the terminal `Awaiting next milestone` as complete', () => {
+    const content = 'Status: Awaiting next milestone';
+    assert.equal(parseStateMd(content).status, 'complete');
+  });
+
+  // The fallback now also consults the shared vocabulary, which maps bare
+  // `done` to `completed`, so a frontmatter-less `Status: Done` renders
+  // complete (it rendered no status before), as shortGsdStatus already does.
+  // smart-entry still excludes bare `done` (see isComplete); this row pins
+  // the statusline side on purpose.
+  test('#6176: body fallback reads a bare `Status: Done` as complete, in any case', () => {
+    for (const word of ['Done', 'DONE', 'done']) {
+      assert.equal(parseStateMd(`Status: ${word}`).status, 'complete', word);
+    }
+  });
+
   test('returns empty object for empty content', () => {
     const s = parseStateMd('');
     assert.deepEqual(s, {});
@@ -2457,6 +2473,10 @@ test('config-set statusline.show_context_tokens yes → rejected', () => {
       // token), so the shout is reserved for the recognized token itself.
       assert.equal(shortGsdStatus('paused — waiting on credentials'), 'paused');
       assert.equal(shortGsdStatus('stopped by user'), 'stopped');
+    });
+    test('#6176: the terminal `Awaiting next milestone` status renders the canonical `completed`, not its first word', () => {
+      assert.equal(shortGsdStatus('Awaiting next milestone'), 'completed');
+      assert.equal(shortGsdStatus('awaiting next milestone'), 'completed');
     });
     test('collapses vocabulary values to canonical keywords via normalizeStateStatus (#4186 anchored)', () => {
       // #4186: normalizeStateStatus recognizes the DECLARED vocabulary

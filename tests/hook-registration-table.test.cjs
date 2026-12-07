@@ -135,7 +135,7 @@ describe('settings-json hook registration edge shapes', () => {
     });
   }
 
-  const EXTENDED_EVENTS = SETTINGS_JSON_EXTENDED_ROWS.map((r) => r.event);
+  const EXTENDED_EVENTS = [...new Set(SETTINGS_JSON_EXTENDED_ROWS.map((r) => r.event))];
   for (const bad of ['oops', 42, { not: 'array' }, true]) {
     for (const event of EXTENDED_EVENTS) {
       test(`a malformed ${event} key (${JSON.stringify(bad)}) is repaired, not thrown on`, () => {
@@ -146,7 +146,8 @@ describe('settings-json hook registration edge shapes', () => {
         };
         const out = scenarios.runOne({ ...rt, extendedHookEvents: [event] }, spec);
         assert.ok(Array.isArray(out.settings.hooks[event]));
-        assert.equal(out.settings.hooks[event].length, 1);
+        // One group per extended row of the event (Stop has two since #7027: the context monitor and the autopause hook).
+        assert.equal(out.settings.hooks[event].length, SETTINGS_JSON_EXTENDED_ROWS.filter((r) => r.event === event).length);
       });
     }
   }

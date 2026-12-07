@@ -165,6 +165,13 @@ function verifySummaryCore(
   const isProbableProjectFile = (candidate: string): boolean => {
     // Only repo-relative paths — a bare filename is too ambiguous to locate.
     if (!candidate.includes('/')) return false;
+    // Home-relative (`~/.gitconfig`, `~user/x`) and variable-prefixed (`$HOME/x`,
+    // `${HOME}/x`, `$XDG_CONFIG_HOME/x`) paths name a place outside the project.
+    // Node expands neither `~` nor `$VAR`, so the containment guard below would
+    // resolve them to `<project>/~/...` and probe a file that was never claimed
+    // there (#7024). Skip them like an absolute path outside the project; expanding
+    // them would turn this advisory into a probe outside the project.
+    if (candidate.startsWith('~') || candidate.startsWith('$')) return false;
     // URLs, protocol-relative links, and any other scheme.
     if (candidate.startsWith('http') || candidate.startsWith('//')) return false;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) return false;
@@ -225,15 +232,29 @@ function verifySummaryCore(
   for (const pattern of patterns) {
     let m: RegExpExecArray | null;
     while ((m = pattern.exec(content)) !== null) {
-      const filePath = m[1];
-      if (!filePath || !isProbableProjectFile(filePath)) continue;
+      if (!m[1]) continue;
       // #2844: skip a backticked path on a future/conditional line — it names a
       // deliverable this phase did NOT produce, so probing it is a false positive.
       const lineStart = content.lastIndexOf('\n', m.index) + 1;
       const lineEnd = content.indexOf('\n', m.index);
       const line = content.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
       if (isFutureMention(line)) continue;
-      mentionedFiles.add(filePath);
+      // #6233: one backtick span may name several paths (`src/a.py src/b.py`). Probe
+      // each whitespace-separated token as its own candidate, never the joined string
+      // (which can never exist). A token must end in a file extension (the capture's own
+      // contract), so a shell-ish span (`cd src/foo && node x.cjs`) adds no directory or
+      // operator candidates. Trailing `,`/`;` from a list written inside one span is dropped.
+      // When no token qualifies, the span is probed whole, as before: a single path whose
+      // directory or file name contains a space (`docs/My Notes.md`) must keep being checked.
+      const tokens = m[1]
+        .split(/\s+/)
+        .map((token) => token.replace(/[,;]+$/, ''))
+        .filter((token) => /\.[a-zA-Z]+$/.test(token) && isProbableProjectFile(token));
+      if (tokens.length === 0) {
+        if (isProbableProjectFile(m[1])) mentionedFiles.add(m[1]);
+        continue;
+      }
+      for (const token of tokens) mentionedFiles.add(token);
     }
   }
 
