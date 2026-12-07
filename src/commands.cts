@@ -11,6 +11,7 @@ import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
 import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
@@ -1591,11 +1592,13 @@ function detectPhaseNumberFromFiles(files: string[] | undefined): string | null 
   // name. extractPhaseToken owns the project-code-aware token read.
   for (const file of files) {
     const norm = String(file).replace(/\\/g, '/').replace(/^\.\//, '');
-    const segments = norm.split('/');
+    // #6912: git reads `phases//01-x`, `phases/./01-x` and `phases/../phases/01-x` as `phases/01-x`, so the
+    // path is collapsed here, once; the loop bound below still leaves a trailing `phases/` with no phase
+    // directory to resolve.
+    const segments = path.posix.normalize(norm).split('/').filter(Boolean);
     for (let i = 0; i < segments.length - 1; i++) {
       if (segments[i] === 'phases' || segments[i].endsWith('-phases')) {
         const phaseDir = segments[i + 1];
-        if (!phaseDir) continue;
         const token = extractPhaseToken(phaseDir);
         // normalizePhaseName is the canonical arbiter of "is this a real phase
         // token": it strips the project-code prefix and returns a zero-padded
@@ -2910,8 +2913,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   };
   // #3886: `git commit` runs pre-commit hooks (husky/lint-staged routinely
   // idles ~4s on Windows before any task) — 10s is too tight, and a timeout
-  // kill is NOT an ordinary failure. Same band as the push call below.
-  const commitResult = execGit(commitArgs, { cwd, env: commitEnv, timeout: COMMIT_TIMEOUT_MS });
+  // kill is NOT an ordinary failure. Bound comes from `git.commit_timeout_ms`
+  // (default 30 s, #5231).
+  const commitTimeout = commitTimeoutMs(config.commit_timeout_ms);
+  const commitResult = execGit(commitArgs, { cwd, env: commitEnv, timeout: commitTimeout });
   if (commitResult.exitCode !== 0) {
     // #3886: a SIGTERM'd git commit is a timeout, not commit_failed — the
     // partial stderr it flushed (often incidental CRLF warnings) is noise,
@@ -2923,7 +2928,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         hash: null,
         reason: 'commit_timeout',
         timed_out: true,
-        error: commitTimeoutMessage(cwd, commitResult.stderr, commitResult.stdout),
+        error: commitTimeoutMessage(cwd, commitTimeout, commitResult.stderr, commitResult.stdout),
       };
       output(result, raw, 'failed');
       return;
@@ -3036,6 +3041,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
   }
 
   const config = loadConfig(ctx);
+  const commitTimeout = commitTimeoutMs(config.commit_timeout_ms);
   const subRepos = config['sub_repos'] as string[] | undefined;
 
   if (!subRepos || subRepos.length === 0) {
@@ -3109,7 +3115,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     const commitEnvSub: Record<string, string> = {
       GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
     };
-    const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: COMMIT_TIMEOUT_MS, env: commitEnvSub });
+    const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvSub });
     if (commitResult.exitCode !== 0) {
       if (isSpawnTimeout(commitResult)) {
         // #3886 (subrepo counterpart): timeout ≠ error; surface the stale-lock
@@ -3120,7 +3126,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
           files: repoFiles,
           reason: 'commit_timeout',
           timed_out: true,
-          error: commitTimeoutMessage(repoCwd, commitResult.stderr, commitResult.stdout),
+          error: commitTimeoutMessage(repoCwd, commitTimeout, commitResult.stderr, commitResult.stdout),
         };
         continue;
       }
@@ -3193,6 +3199,9 @@ function cmdPrSubrepo(
   if (!fs.existsSync(repoCwd)) {
     error(`Sub-repo not found: ${repoCwd}`);
   }
+  // #5231: resolved before the branch is created and files are staged, so a config read cannot fail mid-mutation.
+  // persist:false: pr-subrepo read no config before this key, and a read must not rewrite a legacy-shaped config.
+  const commitTimeout = commitTimeoutMs(loadConfig(ctx, { persist: false }).commit_timeout_ms);
 
   // 1. Collect changed files via porcelain status — explicit, never git add -A.
   //    ?? (untracked) lines are excluded — only stage tracked modifications.
@@ -3293,16 +3302,13 @@ function cmdPrSubrepo(
   const commitEnvPr: Record<string, string> = {
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
   };
-  const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: COMMIT_TIMEOUT_MS, env: commitEnvPr });
+  const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvPr });
   if (commitResult.exitCode !== 0) {
     rollback();
     if (isSpawnTimeout(commitResult)) {
       // #3886 (PR-subrepo counterpart): name the timeout and the stale lock
       // instead of echoing the killed hook's partial stderr.
-      error(
-        `git commit timed out after ${COMMIT_TIMEOUT_MS / 1000}s in ${repo} (killed mid-hook; ` +
-        `a stale lock may remain at ${resolveIndexLockPath(repoCwd)} — remove it if no git process is running)`,
-      );
+      error(commitTimeoutHead(repoCwd, commitTimeout, repo));
     }
     error(`Failed to commit in ${repo}: ${commitResult.stderr}`);
   }
@@ -4454,15 +4460,6 @@ interface HooksDirResolution {
 }
 
 /**
- * #3886: the timeout band for `git commit` — pre-commit hooks (husky +
- * lint-staged idles ~4s on Windows before any task) routinely exceed the 10s
- * plumbing default; 30s is the same band the push call uses. Shared by all
- * three commit sites AND their timeout messages, so the number and the text
- * cannot drift apart.
- */
-const COMMIT_TIMEOUT_MS = 30_000;
-
-/**
  * #3886: resolve where a killed `git commit` would leave its stale
  * index.lock — via `git rev-parse --git-path index.lock`, never a literal
  * `.git/index.lock` join (#3588 row 8's class: a linked worktree's `.git` is
@@ -4478,13 +4475,17 @@ function resolveIndexLockPath(cwd: string): string {
   return raw ? (path.isAbsolute(raw) ? raw : path.join(cwd, raw)) : path.join(cwd, '.git', 'index.lock');
 }
 
-/** #3886: shared timeout message shape for all three commit sites. */
-function commitTimeoutMessage(cwd: string, stderr: string, stdout: string): string {
+/** #3886: the timeout head shared by all three commit sites; pr-subrepo passes `repo` to keep its `after Ns in <repo> (` wording. */
+function commitTimeoutHead(cwd: string, timeoutMs: number, repo?: string): string {
   return (
-    `git commit timed out after ${COMMIT_TIMEOUT_MS / 1000}s (killed mid-hook; a stale lock may remain at ` +
-    `${resolveIndexLockPath(cwd)} — remove it if no git process is running). ` +
-    `Partial stderr: ${stderr || stdout || '(none)'}`
+    `git commit timed out after ${timeoutMs / 1000}s${repo ? ` in ${repo}` : ''} (killed mid-hook; a stale lock may remain at ` +
+    `${resolveIndexLockPath(cwd)} — remove it if no git process is running)`
   );
+}
+
+/** #3886: the head plus the killed hook's partial output (cmdCommit and commit-to-subrepo). */
+function commitTimeoutMessage(cwd: string, timeoutMs: number, stderr: string, stdout: string): string {
+  return `${commitTimeoutHead(cwd, timeoutMs)}. Partial stderr: ${stderr || stdout || '(none)'}`;
 }
 
 /**
