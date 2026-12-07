@@ -145,7 +145,7 @@ module.exports = {
   "tests/health-diagnostic-rules/config-validation.test.cjs",
   "tests/health-diagnostic-rules/project-skills-budget.test.cjs",
   "tests/health-diagnostic-rules/worktree-health.test.cjs",
-  "tests/health-diagnostic.test.cjs",
+  "tests/health-diagnostic-w034.process.test.cjs",
   "tests/held-query-executor-identity.test.cjs",
   "tests/helpers-cleanup.test.cjs",
   "tests/helpers-process-isolation.test.cjs",
