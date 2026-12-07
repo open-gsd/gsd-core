@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * unscoped-git-commit: every `git commit` with arguments in a shipped prompt carries a `--` pathspec
- * (#5211). A bare commit sweeps in files other sessions staged. Was a test in
+ * unscoped-git-commit: every `git commit` in a shipped prompt carries a `--` pathspec (#5211); only a
+ * bare `git commit` in an inline prose span is a mention, not an invocation. A bare commit sweeps in files other sessions staged. Was a test in
  * tests/commit-files-pathspec.test.cjs that only read markdown; it is a static check (ADR-6315 item 19).
  */
 

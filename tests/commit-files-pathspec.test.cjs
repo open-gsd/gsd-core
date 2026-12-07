@@ -31,7 +31,8 @@ const {
 } = require('./helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
 const { unscopedCommitsInMarkdown, run: runUnscoped } = require('../scripts/static-checks/unscoped-git-commit.cjs');
-const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
+const { TARGETS } = require('../scripts/gen-stop-tracking-recipe.cjs');
+const RECIPE_GENERATOR = path.join(__dirname, '..', 'scripts', 'gen-stop-tracking-recipe.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3568,57 +3569,37 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     }), { seed: 5211, numRuns: 100 });
   });
 
-  // The repo scan is the static check scripts/static-checks/stop-tracking-recipe-parity.cjs; this holds its verdicts.
-  test('the stop-tracking recipe check accepts the recipe, with or without a scan declaration, and refuses an unguarded one', () => {
-    assert.equal(holdsRecipe(`\`\`\`bash\n${RECIPE}\n\`\`\``), true);
-    assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
-    // Written by hand with the line layout of gsd-core/references/planning-config.md: the declaration sits mid-recipe.
-    const shipped = [
-      "if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then",
-      '  git rm -r --cached .planning/ &&',
-      '  git commit -m "chore: stop tracking planning docs"  # gsd-scan-ignore: #5211 guarded',
-      'else',
-      '  echo "unrelated staged paths; unstage them first" >&2',
-      '  false',
-      'fi',
-    ].join('\n');
-    assert.equal(holdsRecipe(shipped), true, 'the multi-line copy with a mid-recipe declaration is accepted');
-    assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
-    assert.equal(holdsRecipe('Run `git rm -r --cached .planning/` to untrack it.'), true, 'a lone mention is no copy');
-    // Written by hand, not derived from RECIPE: the commit runs even when the untrack fails.
-    const unguarded = (join) => `if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then git rm -r --cached .planning/${join}git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; false; fi`;
-    for (const join of ['; ', '\n']) assert.equal(holdsRecipe(unguarded(join)), false, 'a copy without the && guard is refused');
-    assert.equal(holdsRecipe(unguarded(' && ')), true, 'the hand-written copy differs from the recipe only in its join');
-  });
-  test('property: any whitespace spelling of the recipe is accepted and a swapped command order is refused', () => {
-    // Written by hand, not derived from RECIPE: the commit runs before the untrack.
-    const swapped = 'if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- \':!.planning\'; then git commit -m "chore: stop tracking planning docs" && git rm -r --cached .planning/; else echo "unrelated staged paths; unstage them first" >&2; false; fi';
-    fc.assert(fc.property(fc.stringMatching(/^[ \t\n]{1,4}$/), (ws) => {
-      assert.equal(holdsRecipe(RECIPE.replace(/ /g, ws)), true);
-      assert.equal(holdsRecipe(swapped.replace(/ /g, ws)), false);
-    }), { seed: 5211, numRuns: 100 });
-  });
-  test('the stop-tracking recipe scan reaches any doc that shows the recipe command, with no list of copies', (t) => {
-    const root = createTempDir('stop-tracking-scan-');
+  test('the stop-tracking recipe generator restores a drifted copy and --check refuses it', (t) => {
+    const root = createTempDir('stop-tracking-gen-');
     t.after(() => cleanup(root));
-    fs.mkdirSync(path.join(root, 'docs', 'new-lang'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'docs', 'new-lang', 'copy.md'), `\`\`\`bash\n${RECIPE}\n\`\`\`\n`);
-    assert.deepStrictEqual(runStopTracking({ root }), []);
-    const dirs = ['docs/new-lang', 'gsd-core/references', 'pi/package-agents'];
-    for (const dir of dirs) {
-      fs.mkdirSync(path.join(root, dir), { recursive: true });
-      fs.writeFileSync(path.join(root, dir, 'copy.md'), 'git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"\n');
+    for (const { rel } of TARGETS) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.copyFileSync(path.join(__dirname, '..', rel), path.join(root, rel));
     }
-    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), dirs.map((dir) => `${dir}/copy.md`));
+    const gen = (flag) => runNode([RECIPE_GENERATOR, flag, '--root', root], { timeoutMs: PROBE_TIMEOUT_MS }).exitCode;
+    assert.equal(gen('--check'), 0, 'the shipped copies are current');
+    const drifted = path.join(root, TARGETS[0].rel);
+    const shipped = fs.readFileSync(drifted, 'utf8');
+    fs.writeFileSync(drifted, shipped.replace('git rm -r --cached .planning/ &&', 'git rm -r --cached .planning/;'));
+    assert.equal(gen('--check'), 1);
+    assert.equal(gen('--write'), 0);
+    assert.equal(fs.readFileSync(drifted, 'utf8'), shipped);
+    fs.writeFileSync(drifted, 'no markers\n');
+    assert.equal(gen('--check'), 1, 'a copy that lost its markers is refused');
   });
   test('the unscoped-git-commit repo scan reports the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
     t.after(() => cleanup(root));
-    for (const dir of ['commands', 'gsd-core/workflows', 'pi/package-agents']) {
+    // Written by hand, not read from PROMPT_ROOTS: a root dropped from the list must fail here.
+    const roots = ['agents', 'commands', 'gsd-core/references', 'gsd-core/workflows', 'pi/package-agents', 'pi/package-skills', 'skills'];
+    for (const dir of roots) {
       fs.mkdirSync(path.join(root, dir), { recursive: true });
       fs.writeFileSync(path.join(root, dir, 'bad.md'), '```bash\ngit commit -m x\n```\n');
     }
-    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), ['commands/bad.md', 'gsd-core/workflows/bad.md', 'pi/package-agents/bad.md']);
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), roots.map((dir) => `${dir}/bad.md`));
+  });
+  test('a backtick span on a declared fenced line is not scanned again as an inline span', () => {
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\necho "run `git commit -m x`"  # gsd-scan-ignore: #5211 advice\n```\n'), []);
   });
   test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
     const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
@@ -3633,13 +3614,6 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const sub = (n) => `A[${'i'.repeat(n)}]=1 bash -c "git commit -m x"`;
     for (const n of [199, 200]) assert.equal(unscopedGitCommits(sub(n)).length, 1, `${n}-char subscript is a prefix`);
     assert.equal(unscopedGitCommits(sub(201)).length, 0, 'a subscript past the cap is no prefix');
-  });
-  test('a bare copy of the stop-tracking recipe is reported even when the doc also holds a guarded copy', (t) => {
-    const root = createTempDir('stop-tracking-two-');
-    t.after(() => cleanup(root));
-    fs.mkdirSync(path.join(root, 'docs'));
-    fs.writeFileSync(path.join(root, 'docs', 'two.md'), `${RECIPE}\n\ngit rm -r --cached .planning/ && git commit -m x\n`);
-    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/two.md']);
   });
   test('property: a commit in a fence or an inline span is reported only without a pathspec', () => {
     const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,10}$/);
