@@ -590,15 +590,13 @@ describe('plan-phase\'s no-context option names the Dimension 11 consequence (#5
 });
 
 // verify-work's gap-closure loop hands the checker only the fix plans: no CONTEXT.md, and its inline conflict
-// handler has no route to record a user ruling. Dimension 11 would block every research question there with
-// no way to clear it, so the loop scopes the dimension out. The spine states it because a compact-content run
-// never reads the detail file; the detail file states it because that is the prompt a full run sends.
+// handler has no route to record a user ruling. Dimension 11 could block an open question there with
+// no way to clear it, so the loop scopes the dimension out. The spine states the skip for a compact-content
+// run, which does not read the detail file; the detail file, the prompt a full run sends, also gives the reason.
 describe('verify-work\'s gap-closure checker skips Dimension 11, and import\'s does not (#5438)', () => {
-  const skip = /Skip Dimension 11 \(research resolution\)/i;
   test('the spine tells the checker to skip it, so a compact-content run does too', () => {
     const step = span(read('gsd-core/workflows/verify-work.md'), '<step name="verify_gap_plans">', /<\/step>/);
-    assert.match(step, skip);
-    assert.match(step, /no CONTEXT\.md and has no route to record a user ruling/);
+    assert.match(step, /Tell it to skip Dimension 11\./);
     // Not "the plans add no research": Dimension 11 checks the phase RESEARCH.md, not research a plan adds.
     assert.doesNotMatch(step, /add no research/);
   });
