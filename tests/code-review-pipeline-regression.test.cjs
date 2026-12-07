@@ -3734,6 +3734,70 @@ describe('#3861 round 1 — stale fix reports are stated, not silently ignored',
   });
 });
 
+describe('#6994 — a fix-report heading that names several findings is reconciled, not dropped', () => {
+  // The reporter's fixture: one commit fixes two findings, so the fixer writes ONE heading naming
+  // both ids. ID_RE accepted a single id per heading, so the whole heading was dropped without a
+  // verdict-line note and both findings stayed 'open' in a ledger that was then committed.
+  const review = ['---', 'status: issues_found', '---', '',
+    '## Critical Issues', '',
+    '### CR-01: SQL built by string concatenation', '',
+    '### CR-03: missing auth check on delete route', '',
+    '## Warnings', '',
+    '### WR-01: unused variable'].join('\n');
+
+  test('a combined heading under Fixed Issues reconciles EVERY id it names', () => {
+    const fixText = ['# Phase 01: Code Review Fix Report', '',
+      '## Fixed Issues', '',
+      '### CR-01, CR-03: SQL concatenation and missing auth check', '',
+      '### WR-01: unused variable'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const rows = ledgerRows(out.ledger);
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    assert.deepStrictEqual(rows.map((r) => r.id), ['CR-01', 'CR-03', 'WR-01'],
+      'every review finding keeps its row');
+    assert.strictEqual(byId['CR-01'].disposition, 'fixed');
+    assert.strictEqual(byId['CR-03'].disposition, 'fixed');
+    assert.strictEqual(byId['WR-01'].disposition, 'fixed');
+    assert.strictEqual(byId['CR-01'].source, '01-REVIEW-FIX.md', 'provenance names the report');
+    assert.strictEqual(byId['CR-03'].source, '01-REVIEW-FIX.md');
+    // The combined heading titles several findings at once, so the per-id title check cannot
+    // run — the heading applies on the ids alone and no stale-report note fires.
+    assert.doesNotMatch(out.stdout, /titles their findings differently|titles its finding differently/);
+  });
+
+  test('a combined heading under Skipped Issues marks each id skipped', () => {
+    const fixText = ['## Skipped Issues', '',
+      '### CR-01, CR-03: deferred to the next phase together'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const byId = Object.fromEntries(ledgerRows(out.ledger).map((r) => [r.id, r]));
+    assert.strictEqual(byId['CR-01'].disposition, 'skipped');
+    assert.strictEqual(byId['CR-03'].disposition, 'skipped');
+    assert.strictEqual(byId['WR-01'].disposition, 'open');
+  });
+
+  test('a combined heading under an unrecognised section is named per id, not dropped', () => {
+    const fixText = ['## Resolved', '',
+      '### CR-01, CR-03: both acted on in one commit'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    const byId = Object.fromEntries(ledgerRows(out.ledger).map((r) => [r.id, r]));
+    assert.strictEqual(byId['CR-01'].disposition, 'open');
+    assert.strictEqual(byId['CR-03'].disposition, 'open');
+    assert.match(out.stdout,
+      /2 fix-report finding heading\(s\) sit under no recognised section .*not reconciled: CR-01 in 01-REVIEW-FIX\.md, CR-03 in 01-REVIEW-FIX\.md/,
+      'the verdict line names every id the heading carried, so the loss is visible');
+  });
+
+  test('a single-id heading still runs the title check — the combined arm did not widen it', () => {
+    // Negative control for the #6994 arm: only a heading naming SEVERAL ids skips the title
+    // check. A single-id heading that titles its finding differently must still refuse.
+    const fixText = ['## Fixed Issues', '',
+      '### CR-01: a completely different finding'].join('\n');
+    const out = runShippedDisposition({ reviewText: review, fixText });
+    assert.strictEqual(ledgerRows(out.ledger)[0].disposition, 'open');
+    assert.match(out.stdout, /titles its finding differently/);
+  });
+});
+
 describe('#3861 round 1 — finding-id prefix census', () => {
   test('every copy of the prefix set agrees with every other', () => {
     // The set is written out FOUR times in one script — the heading matcher, the ledger

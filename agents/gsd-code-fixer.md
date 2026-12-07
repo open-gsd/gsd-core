@@ -645,6 +645,11 @@ Status values:
 **Commit:** {hash}
 **Applied fix:** {brief description of what was changed}
 
+One heading per finding is the default. When a single commit fixes several findings, you may
+name them all in one heading as a comma-separated id list (`### CR-01, CR-03: {combined title}`) —
+the disposition gate reconciles every id the heading names (#6994). The per-finding detail lines
+below the heading still describe the one commit that fixed them all.
+
 ## Skipped Issues
 
 {If no skipped issues, omit this section}
