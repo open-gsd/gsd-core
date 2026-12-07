@@ -32,10 +32,12 @@ function commit(dir, file, msg) {
   git(dir, 'commit', '-q', '-m', msg);
 }
 
+const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
+
 // The plan files on the default branch, then one commit per subject on `feature`. The caller removes `dir`.
 function tddProject(subjects, { summary = true } = {}) {
   const dir = createTempGitProject('gate-5354-');
-  w(dir, `${PHASE}/01-01-PLAN.md`, '---\nphase: 1\nplan: 1\ntype: tdd\n---\n# Plan\n');
+  w(dir, `${PHASE}/01-01-PLAN.md`, plan('type: tdd'));
   if (summary) w(dir, `${PHASE}/01-01-SUMMARY.md`, '# done\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'docs: plans');
@@ -52,4 +54,4 @@ function subjectsOccurOnHead(...args) {
   return evidence.kind === 'found' ? evidence.value : null;
 }
 
-module.exports = { git, w, commit, tddProject, subjectsOccurOnHead, PHASE };
+module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE };
