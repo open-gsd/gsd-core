@@ -182,7 +182,12 @@ node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
 node gsd-tools.cjs state signal-waiting --type TYPE --question "..." --options "A|B" --phase P
 node gsd-tools.cjs state signal-resume
+
+# Reset STATE.md for a new milestone cycle (new-milestone workflow, step 5)
+node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 ```
+
+`state milestone-switch` resets `milestone`, `milestone_name`, `status` (`planning`), `last_updated`, `last_activity` and the zeroed `progress` block in the frontmatter, and the four template lines (Phase, Plan, Status, Last activity) of `## Current Position`. Frontmatter keys STATE.md does not define, such as a custom `team_owner`, keep their lines unchanged, including full-line and inline comments, when the frontmatter is spliced (the usual case; only the reset keys are regenerated). When the splice cannot match the block key for key (a duplicate key), the frontmatter is rebuilt instead: the custom keys and their full-line comments are kept, inline comments are not, and comments inside a mapping nested more than three levels are not re-emitted. An unparseable frontmatter block is never rebuilt: the command refuses with `FRONTMATTER_UNPARSEABLE` and leaves STATE.md unchanged. A spliced frontmatter keeps the document's own key order and each kept key's raw text, so for a hand-edited STATE.md the frontmatter bytes can differ from a full rebuild; the reset keys and the classified curated keys behave as before. The reset rewrites only the first line outside a fenced block of `Phase`, `Plan`, `Status`, `Last activity` and `Progress` in `## Current Position`, together with the indented lines directly below it that wrap its value; those are not moved. An indented line that itself reads as `label:`, `**label:**` or a table row is not a wrap line: it is moved. Every other line, including a second `Status:` line and every other field the frontmatter sync reads (`Current Plan`, `Total Phases`, `Stopped At`, `Paused At`, ...), is moved, once and in its original order, to the top of `## Accumulated Context` (the section is created when it is missing) and listed in the JSON result under `moved_current_position_lines` as the operator wrote it; the key is absent when nothing moved. A moved line the frontmatter sync would still read as a field is written to the file as a list item (`- Status: ...`), so an old-milestone value cannot return to the frontmatter, and a fenced block left unclosed gets a closing delimiter. Blank lines outside a fenced block are not moved. `milestone complete` handles `## Current Position` the same way (#6174).
 
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
 
@@ -197,6 +202,24 @@ node gsd-tools.cjs state signal-resume
 `state session-resume` reports `{ session_id, role_id, recorded, status, handoff }`. `status` is `{ before, after, cleared }`, plus `reason` when nothing changed: a legacy frontmatter `status: paused` is repaired from the body `Status:` line only when no `Paused At:` line (or frontmatter `paused_at`) claims the pause. `handoff` is `{ removed, failed, refused? }`: `removed` lists the caller's own handoff and its `.continue-here` companion, `failed` any unlink that could not complete (for example `EBUSY` on Windows), and `refused` a `--handoff` name that is not a plain handoff file name. `--handoff NAME` adopts that one file instead, including another session's (a role-less session after `/clear` takes over its old session's file), except a `HANDOFF.claimed.*` file held by a different session, which is a resume in progress and is refused with `refused: "claimed by another session"`; `--keep-handoff` removes nothing. The legacy status repair does not depend on owning a handoff: any caller with a session id may clear a stuck frontmatter `paused`, since the value is project-wide and no shipped workflow clears it.
 
 `state sessions` is read-only and reports `{ session_id, role_id, paused, handoffs, records, skipped }`: each handoff carries `kind`, `role_id`, `session_id`, `is_self` and `continue_here_path`; `skipped` lists files that were not read, each with a `reason` (`symlink`, `not a regular file`, `EFBIG` over 256 KiB, `invalid JSON`, `not a JSON object`, or the errno).
+
+### State Prune
+
+Move phase-tagged entries older than the last K phases out of `.planning/STATE.md` into `.planning/STATE-ARCHIVE.md`
+(Decisions, Recently Completed, resolved Blockers and Performance Metrics rows at or below `current phase - K`):
+
+```bash
+node gsd-tools.cjs state prune [--keep-recent K] [--dry-run]
+```
+
+`K` is a whole number written in ASCII digits, default 3, at most 9007199254740991; leading zeros are allowed (`007`
+is 7). `0` keeps no recent phase: everything tagged up to the current phase is archived. A missing, empty, repeated,
+negative (`-0` too), signed, fractional, exponent, hex, whitespace-padded, non-ASCII-digit or larger value is refused
+with a usage error (reason `usage`) before anything is read or written, and so is the `--keep-recent=K` form, which
+is an unknown flag: pass the value as a separate argument. The exception is `-h` or `--help` in the value's place:
+those are the global help flags, which print usage and exit 0 wherever they appear. The error echoes the refused value
+up to 64 UTF-16 code units, then `…` and its length in code units (the message calls them characters). A cutoff of 0
+or less returns `{ "pruned": false, "reason": ... }`; `--dry-run` reports what would move and writes nothing.
 
 ### State Snapshot
 
@@ -1202,6 +1225,7 @@ Compares the changes since `last_mapped_commit` against the codebase map in `.pl
 | Category | Change | Rule |
 |---|---|---|
 | `new_dir` | added file | its directory is not mapped |
+| `new_file` | added file | it sits at the repository root and no generated document names it |
 | `barrel` | added file | a barrel export at `(packages\|apps)/*/src/index.*` |
 | `migration` | added file | a migration file |
 | `route` | added file | a route module under `routes/` or `api/` |
@@ -1706,6 +1730,8 @@ node gsd-tools.cjs requirements mark-complete <ids>
 | `--release-map <file>` | Opt-in (#5706): archive a per-repository release map. `<file>` is a JSON array of `{ repo, release, reference, environment, status, tag }` entries (fields and limits in [Per-repository release mapping](CONFIGURATION.md#per-repository-release-mapping)). The map is validated before anything is written; any problem fails the command with every error listed and changes nothing. On success the map is written to `.planning/milestones/<version>-RELEASE-MAP.json`, a `**Release mapping:**` table is added to the MILESTONES.md entry, and the JSON result carries `release_map: { path, entries }`. The file must be a regular file of at most 1 MiB. A later run for the same version never overwrites an archived map that differs. Without the flag, output and files are unchanged. |
 | `--force` | Override the unstarted-phase guard (see below). |
 | `--dry-run` | Print the archive plan (roadmap, requirements, phases, and — when `--archive-quick` is also passed — quick-task dirs to move) without mutating anything. With `--release-map`, the map is validated and reported under `would_archive.release_map`. |
+
+**Operator lines in `## Current Position` (#6174).** The close-out resets `## Current Position` to its four template lines. Every line in that section the reset does not rewrite (all but the first `Phase`, `Plan`, `Status`, `Last activity` and `Progress`) is moved, once and in its original order, to the top of `## Accumulated Context` (created when missing), and the JSON result lists them under `moved_current_position_lines` (absent when nothing moved). `state milestone-switch` treats them identically; its entry above says which lines the reset rewrites and how a moved line that still reads as a field is written.
 
 **Unstarted-phase guard.** Before archiving, the command scans the ROADMAP scoped for `<version>` and refuses if any `### Phase N:` heading in that slice has no matching phase directory on disk (`disk_status: no_directory`). Phase 0 (pre-milestone) and Phase 999 (backlog) sentinels are excluded. The guard runs whenever `--force` is absent, independent of `STATE.md`'s `milestone:` field — if that field is present but does not match `<version>`, a WARNING naming both values is emitted to stderr and the scan still runs (#2946). Pass `--force --confirm` to override (`--confirm` is required for any mutating run — #3726; `--force` alone does not imply it).
 

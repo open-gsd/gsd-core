@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { ERROR_REASON, formatDiagnosticToken } = require('../gsd-core/bin/lib/io.cjs');
 const { VALID_PROFILES } = require('../gsd-core/bin/lib/model-profiles.cjs');
-const { runGsdTools, runGsdToolsAsync, createTempDir, createTempProject, cleanup, delay, withIsolatedProcessState, homeSandboxEnv, mockPartialWriteThenThrow, suppressFdAsync } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, runGsdToolsAsync, createTempDir, createTempProject, cleanup, delay, withIsolatedProcessState, homeSandboxEnv, mockPartialWriteThenThrow, suppressFdAsync } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { defaultsStoreHome } = require('./helpers/defaults-store.cjs');
 const configLib = require('../gsd-core/bin/lib/config.cjs');
@@ -2924,6 +2924,75 @@ const WORKFLOW_PATH = path.join(
   'complete-milestone.md',
 );
 
+describe('#5231: git.commit_timeout_ms config key', () => {
+  test('fresh project: config-get returns the 30000 default', (t) => {
+    const tmpDir = createTempProject('gsd-5231-default-');
+    t.after(() => cleanup(tmpDir));
+    const r = runGsdTools(['config-get', 'git.commit_timeout_ms'], tmpDir, homeSandboxEnv(tmpDir));
+    assert.ok(r.success, `config-get failed:\n${r.error}`);
+    assert.strictEqual(r.output.trim(), '30000');
+  });
+
+  test('config-set stores accepted values as numbers and leaves the file untouched on rejected ones', (t) => {
+    const tmpDir = createTempProject('gsd-5231-');
+    t.after(() => cleanup(tmpDir));
+    const env = homeSandboxEnv(tmpDir);
+    const stored = () => {
+      const raw = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+      const parsed = JSON.parse(raw);
+      assert.ok(parsed && typeof parsed.git === 'object' && parsed.git !== null, `no git object in config.json: ${raw}`);
+      return parsed.git.commit_timeout_ms;
+    };
+    // [value, accepted?] — 0/1/2 around the floor, ceiling-1/ceiling/ceiling+1 (3600000), then non-integers and non-numbers.
+    const cases = [['60000', true], ['1', true], ['0', false], ['2', true], ['3599999', true], ['3600000', true],
+      ['3600001', false], ['9007199254740991', false], ['9007199254740992', false], ['-1', false], ['abc', false], ['1500.5', false], ['', false], [' ', false]];
+    let last;
+    for (const [value, ok] of cases) {
+      const r = runGsdTools(['--json-errors', 'config-set', 'git.commit_timeout_ms', value], tmpDir, env);
+      if (ok) {
+        assert.ok(r.success, `'${value}' should be accepted:\n${r.error}`);
+        last = Number(value);
+      } else {
+        assert.ok(!r.success, `'${value}' should be rejected`);
+        const err = JSON.parse(r.error);
+        assert.ok(err && typeof err === 'object', `stderr is not a JSON object: ${r.error}`);
+        assert.strictEqual(err.reason, ERROR_REASON.USAGE);
+      }
+      assert.strictEqual(stored(), last, `after '${value}' the stored value must be the last accepted number`);
+      assert.strictEqual(typeof stored(), 'number');
+    }
+    assert.strictEqual(runGsdTools(['config-get', 'git.commit_timeout_ms'], tmpDir, env).output.trim(), '3600000');
+  });
+
+  test('config-set null deletes the key and config-get returns the default again', (t) => {
+    const tmpDir = createTempProject('gsd-5231-null-');
+    t.after(() => cleanup(tmpDir));
+    const env = homeSandboxEnv(tmpDir);
+    assert.ok(runGsdTools(['config-set', 'git.commit_timeout_ms', '60000'], tmpDir, env).success);
+    const r = runGsdTools(['config-set', 'git.commit_timeout_ms', 'null'], tmpDir, env);
+    assert.ok(r.success, `config-set null failed:\n${r.error}`);
+    const raw = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    assert.ok(parsed && typeof parsed === 'object', `config.json is not an object: ${raw}`);
+    const git = parsed.git ?? {};
+    assert.ok(!('commit_timeout_ms' in git), 'the key must be gone from config.json');
+    assert.strictEqual(runGsdTools(['config-get', 'git.commit_timeout_ms'], tmpDir, env).output.trim(), '30000');
+  });
+
+  test('config-get prints the stored value raw for an invalid hand-edited value (own or root-inherited)', (t) => {
+    const tmpDir = createTempProject('gsd-5231-handedit-');
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ git: { commit_timeout_ms: 0 } }));
+    const own = runGsdToolsCaptured(['config-get', 'git.commit_timeout_ms'], tmpDir, homeSandboxEnv(tmpDir));
+    assert.strictEqual(own.exitCode, 0, own.stderr);
+    assert.strictEqual(own.stdout.trim(), '0');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'workstreams', 'ws'), { recursive: true });
+    const inh = runGsdToolsCaptured(['config-get', 'git.commit_timeout_ms'], tmpDir, { ...homeSandboxEnv(tmpDir), GSD_WORKSTREAM: 'ws' });
+    assert.strictEqual(inh.exitCode, 0, inh.stderr);
+    assert.strictEqual(inh.stdout.trim(), '0');
+  });
+});
+
 describe('#3086: git.create_tag config key', () => {
   test('A. fresh project: config-get git.create_tag returns true (default)', (t) => {
     const tmpDir = createTempProject('gsd-3086-default-');
@@ -3406,7 +3475,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cleanup } = require('./helpers.cjs');
-const { runGsdToolsCaptured } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..');
 
