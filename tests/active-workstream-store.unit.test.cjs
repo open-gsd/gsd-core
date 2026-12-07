@@ -1900,6 +1900,17 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     }
   });
 
+  test('a sweep reaches an expired carry that sorts after S retained ones', (t) => {
+    const { pruneInitWorkstreams } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    const adapter = (name) => createSessionScopedPointerAdapter(resolveProjectContext(base), `${PREFIX}${name}`);
+    const names = [...Array.from({ length: S }, (_, i) => `old${i}`), 'zzz'];
+    t.after(() => names.forEach((n) => adapter(n).clear()));
+    const now = (Math.floor((T + P) / names.length) + 1) * names.length + 1; // a sweep that starts at the second name
+    for (const n of names) adapter(n).write(`alpha ${n === 'zzz' ? T : now}`);
+    pruneInitWorkstreams(ctxAt(base), now);
+    assert.equal(adapter('zzz').read(), null);
+  });
+
   test('surrounding whitespace in the carry file parses to the same name and write time', (t) => {
     const session = path.basename(base);
     const file = carryFile(t, session);

@@ -623,8 +623,10 @@ function pruneInitWorkstreams(ctx: ProjectContext, now: number): void {
   try {
     const { dirPath } = getSessionScopedWorkstreamFile(ctx, INIT_WORKSTREAM_KEY_PREFIX) as SessionScopedWorkstreamFile;
     // a writer's temp (openExclusiveTempSync) is no carry
-    const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.'));
-    for (const f of names.slice(0, INIT_WORKSTREAM_SWEEP_MAX)) {
+    const names = fs.readdirSync(dirPath).filter((f) => f.startsWith(INIT_WORKSTREAM_KEY_PREFIX) && !f.includes('.tmp.')).sort();
+    // each sweep starts elsewhere in the list, so retained files at its head cannot hide an expired one for good
+    const start = names.length > INIT_WORKSTREAM_SWEEP_MAX ? Math.abs(Math.trunc(now)) % names.length : 0;
+    for (const f of [...names.slice(start), ...names.slice(0, start)].slice(0, INIT_WORKSTREAM_SWEEP_MAX)) {
       const file = path.join(dirPath, f);
       if (!readCarry(file)?.some((e) => retained(e.at, now))) {
         // the writer's lock, and a re-read under it: a record that just landed is not swept (a busy lock skips the file)
