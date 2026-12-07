@@ -6406,6 +6406,8 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     assertBlocked(run(bash(`cat ${pq} \${x:-$(mv a b)}`)), 'a mv in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x:-\`mv a b\`}`)), 'a mv in a backtick span in a `${…}` word', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x-<(mv a b)}`)), 'a mv in a process substitution in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x->(mv a b)}`)), 'a mv in an output process substitution in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} >(mv a b)`)), 'a mv in an output process substitution (control)', { tool: 'Bash', path: p });
     assertBlocked(run(bash(`cat ${pq} \${x:-$(echo hi)}`)), 'an echo in a `${…}` word', { tool: 'Bash', path: p });
     assertAllowed(run(bash(`cat ${pq} \${x:-a}`)), 'a plain expansion on a read-only line (control)');
     // The scan by grammar (#5267) holds no exemption, whatever the scans before it judged the line. The guard denied
