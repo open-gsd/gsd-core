@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto';
 import cliExitModule = require('./cli-exit.cjs');
 import { resolveProtectedBranchStatus } from './git-base-branch.cjs';
 import { resolveProjectContext, probeGitTopLevel, type GitProbeRunner } from './project-context.cjs';
-import { execGit as execGitSeam } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { tryWithinRootLexical } from './security.cjs';
 
 const { output, error, ERROR_REASON } = io;
@@ -51,8 +51,7 @@ export const LEDGER_DIR = 'executor-ledger';
 /** A ledger record larger than this is refused unread. */
 export const RECORD_MAX_BYTES = 4096;
 
-type GitResult = { exitCode: number; stdout: string; stderr?: string; timedOut?: boolean; signal?: string | null };
-type ExecGitFn = (args: string[], opts?: { cwd?: string }) => GitResult;
+type ExecGitFn = (args: string[], opts?: { cwd?: string }) => SpawnResultOutput;
 
 export interface ExecutorGuardDeps {
   execGit?: ExecGitFn;
@@ -101,7 +100,7 @@ export interface GuardResult {
   checks: GuardCheck[];
 }
 
-function git(deps: ExecutorGuardDeps | undefined, cwd: string, args: string[]): GitResult {
+function git(deps: ExecutorGuardDeps | undefined, cwd: string, args: string[]): SpawnResultOutput {
   const exec: ExecGitFn = deps?.execGit ?? execGitSeam;
   try {
     const r = exec(args, { cwd });
@@ -109,27 +108,28 @@ function git(deps: ExecutorGuardDeps | undefined, cwd: string, args: string[]): 
       exitCode: r.exitCode,
       stdout: String(r.stdout ?? '').trim(),
       stderr: String(r.stderr ?? ''),
-      timedOut: r.timedOut === true,
       signal: r.signal ?? null,
+      error: r.error ?? null,
+      timedOut: r.timedOut === true,
     };
   } catch (err) {
-    return { exitCode: 1, stdout: '', stderr: (err as Error).message, timedOut: false, signal: null };
+    return { exitCode: 1, stdout: '', stderr: (err as Error).message, signal: null, error: err instanceof Error ? err : null, timedOut: false };
   }
 }
 
 /** A Project Context root probe (ADR-4908 §6) run through `git()`: its result, and the argv it ran. */
-function gitProbe(deps: ExecutorGuardDeps | undefined, cwd: string, probe: typeof probeGitTopLevel): { r: GitResult; args: string[] } {
+function gitProbe(deps: ExecutorGuardDeps | undefined, cwd: string, probe: typeof probeGitTopLevel): { r: SpawnResultOutput; args: string[] } {
   let args: string[] = [];
-  const run = (argv: string[]): GitResult => {
+  const run: GitProbeRunner = (argv, opts) => {
     args = argv;
-    return git(deps, cwd, argv);
+    return git(deps, opts.cwd, argv);
   };
-  const r = probe(cwd, run as unknown as GitProbeRunner) as unknown as GitResult;
+  const r = probe(cwd, run);
   return { r, args };
 }
 
 /** Why a git call gave no answer, when the seam stopped it: its timeout, or a signal. */
-function gitStopped(r: GitResult | null, args: string[]): string | null {
+function gitStopped(r: SpawnResultOutput | null, args: string[]): string | null {
   if (r === null) return null;
   if (r.timedOut) return `'git ${args.join(' ')}' timed out`;
   if (r.signal) return `'git ${args.join(' ')}' was stopped by ${r.signal}`;
@@ -280,7 +280,7 @@ export function evaluateGuard(
   const cwd = opts.invokedFrom;
 
   const stops: Record<StopRead, string | null> = { ...facts.stops, symbolic: null, head: null };
-  const read = (key: 'symbolic' | 'head', args: string[]): GitResult => {
+  const read = (key: 'symbolic' | 'head', args: string[]): SpawnResultOutput => {
     const r = git(deps, cwd, args);
     stops[key] = gitStopped(r, args);
     return r;
@@ -488,9 +488,9 @@ function gitOrFail(
   deps: ExecutorGuardDeps | undefined,
   cwd: string,
   args: string[],
-  ok: (r: GitResult) => boolean,
+  ok: (r: SpawnResultOutput) => boolean,
   message: string,
-): GitResult {
+): SpawnResultOutput {
   const r = git(deps, cwd, args);
   if (ok(r)) return r;
   const why = gitStopped(r, args);
