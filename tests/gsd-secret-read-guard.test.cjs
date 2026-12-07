@@ -7687,6 +7687,12 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
       ['a default on a line that continues the next', heredoc(30, ['cat \\', '${s:-.env}'])],
       ['eval of a default', 'eval ${x:-cat .env}'],
       ['a plain read', 'cat .env'],
+      // A default equal to a heredoc terminator or a compound-command keyword changes how later lines parse, so it is not
+      // chosen together with the others (isolated review).
+      ['a terminator-word default, then a read the early-ended heredoc runs', heredoc(30, ['cat <<A', '${p:-A}', 'cat <<B', 'A', '${s:-cat .env}'])],
+      ['a terminator-word default with EOF-like words', heredoc(30, ['cat <<X', '${p:-X}', 'cat <<Y', 'X', '${s:-cat .env}'])],
+      ['a keyword default, then a read', heredoc(30, ['for i in 1; do', 'echo ${p:-done}', 'done', '${s:-cat .env}'])],
+      ['a keyword default outside a heredoc', `${script(30)}\nfor i in 1; do\necho \${p:-done}\ndone\n\${s:-cat .env}`],
     ];
     for (const [name, cmd] of rows) {
       test(`${name}`, () => {
@@ -7715,9 +7721,11 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
       test(`${shape} holding a default operator past the bound is command-too-complex`, () => {
         assert.deepEqual(scan(wrapIt(text(shape, BOUND + 1, leadOf(shape, 'x:-a')))), TOO_COMPLEX);
       });
-      test(`${shape} at the bound that holds a default operator is read, not refused`, () => {
-        assert.equal(scan(wrapIt(text(shape, BOUND, leadOf(shape, 'x:-a')))), null);
-      });
+      for (const length of [BOUND - 1, BOUND]) {
+        test(`${shape} at ${length} characters that holds a default operator is read, not refused`, () => {
+          assert.equal(scan(wrapIt(text(shape, length, leadOf(shape, 'x:-a')))), null);
+        });
+      }
     }
     test('an operand past the bound with only operator-free expansions is allowed', () => {
       assert.equal(scan(`echo "\${HOME}${'a'.repeat(BOUND)}"`), null);
@@ -7743,5 +7751,27 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
         return true;
       },
     ), { ...PROPERTY_RUNS, numRuns: 25 });
+  });
+
+  // Property: grouping defaults must never hide a read the one-default-at-a-time variants expose, whatever words the
+  // defaults are (heredoc terminators and compound-command keywords included) and wherever the heredocs fall.
+  test('property: a read stays denied behind defaults that are terminator words or keywords', () => {
+    const WORDS = ['A', 'B', 'EOF', 'X', 'done', 'fi', 'esac', 'then', 'x', 'y'];
+    const OPENERS = [['for i in 1; do', 'done'], ['if true; then', 'fi'], ['true', 'true']];
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom(...WORDS), { minLength: 0, maxLength: 12 }),
+      fc.array(fc.constantFrom(...OPENERS), { minLength: 0, maxLength: 4 }),
+      fc.constantFrom('${s:-cat .env}', 'cat ${s:-.env}'),
+      (words, openers, secret) => {
+        const lines = [...Array.from({ length: 14 }, (_, i) => `echo \${p${i}:-z${i}}`)];
+        words.forEach((w, i) => {
+          const [open, close] = openers[i % Math.max(openers.length, 1)] || ['true', 'true'];
+          lines.push(open, `echo \${t${i}:-${w}}`, close);
+        });
+        lines.push(secret);
+        assert.equal(scan(`bash <<'EOF'\n${lines.join('\n')}\nEOF`).code, 'secret-read', lines.join(' | '));
+        return true;
+      },
+    ), { ...PROPERTY_RUNS, numRuns: 40 });
   });
 });
