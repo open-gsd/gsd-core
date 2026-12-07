@@ -216,3 +216,152 @@ for (const runtime of ['kimi', 'kimi-code']) {
     });
   });
 }
+
+// #6522: the native config.toml step is the LAST thing uninstall does, so a refusal there used to land
+// after the profile marker, agents, skills and hooks were already gone. Oracle: the Windsurf (#5978),
+// Copilot (#5946) and Codex (#5716) uninstalls refuse before their first removal.
+for (const runtime of ['kimi', 'kimi-code']) {
+  describe(`${runtime}: an uninstall that cannot finish config.toml removes nothing (#6522)`, () => {
+    let home;
+    let configToml;
+    let dotfile;
+    let saved;
+
+    function run(args, { optIn = false } = {}) {
+      const env = isolatedEnv({ home, override: { GSD_HOME: home } });
+      for (const key of ISOLATED_ENV) delete env[key];
+      if (optIn) env.GSD_ALLOW_SYMLINKED_DEST = '1';
+      const result = runNode([INSTALL, `--${runtime}`, '--global', ...args], { cwd: home, env });
+      return { ...result, output: `${result.stdout}\n${result.stderr}` };
+    }
+
+    /** Every path under `dir` with its kind, sorted: a tree diff that sees a removed file. */
+    function tree(dir) {
+      return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+        .map((entry) => `${path.join(entry.parentPath || entry.path, entry.name)}${entry.isDirectory() ? '/' : ''}`)
+        .sort();
+    }
+
+    /** Whether the process can create a file in `dir` despite its mode bits (root, Windows). */
+    function canWriteIn(dir) {
+      const probe = path.join(dir, '.probe-6522');
+      try {
+        fs.writeFileSync(probe, '');
+        fs.unlinkSync(probe);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    beforeEach(() => {
+      home = createTempDir('gsd-6522-home-');
+      saved = Object.fromEntries([...ISOLATED_ENV, 'HOME', 'USERPROFILE'].map((key) => [key, process.env[key]]));
+      for (const key of ISOLATED_ENV) delete process.env[key];
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+      configToml = path.join(resolveKimiHooksTomlDir({ runtime }), 'config.toml');
+      dotfile = path.join(home, 'dotfiles', 'config.toml');
+      const installed = run([]);
+      assert.strictEqual(installed.exitCode, 0, `seeding install failed:\n${installed.output}`);
+    });
+    afterEach(() => {
+      for (const dir of [path.dirname(dotfile), path.dirname(configToml)]) {
+        try { fs.chmodSync(dir, 0o755); } catch (_) { /* absent */ }
+      }
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      cleanup(home);
+    });
+
+    /** Move the installed config.toml behind a link to a dotfiles copy; false (skipped) without symlinks. */
+    function link(t, extra = '') {
+      fs.mkdirSync(path.dirname(dotfile), { recursive: true });
+      fs.writeFileSync(dotfile, `${extra}${fs.readFileSync(configToml, 'utf8')}`);
+      fs.unlinkSync(configToml);
+      try {
+        fs.symlinkSync(dotfile, configToml, 'file');
+      } catch (error) {
+        if (error && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
+          t.skip('symlink creation is not available on this platform');
+          return false;
+        }
+        throw error;
+      }
+      return true;
+    }
+
+    function assertRefusedWhole(result, before) {
+      assert.ok(result.exitCode !== 0 && result.exitCode !== null, `a refused uninstall must exit non-zero:\n${result.output}`);
+      assert.ok(result.output.includes('Nothing was uninstalled.'), `the refusal must say nothing was removed:\n${result.output}`);
+      assert.ok(!/^\s+at .*:\d+:\d+\)?$/m.test(result.output) && !/^Node\.js v\d+/m.test(result.output), `no stack trace:\n${result.output}`);
+      assert.deepStrictEqual(tree(home), before, 'every installed path must still be there');
+    }
+
+    test('a symlinked config.toml without the opt-in refuses before the first removal', (t) => {
+      if (!link(t, 'default_model = "my-own-model"\n\n')) return;
+      const before = tree(home);
+      const body = fs.readFileSync(dotfile, 'utf8');
+      const result = run(['--uninstall']);
+      assertRefusedWhole(result, before);
+      assert.ok(result.output.includes(OPT_IN), `the refusal must name the opt-in:\n${result.output}`);
+      assert.strictEqual(fs.readFileSync(dotfile, 'utf8'), body, 'the link target must be byte-identical');
+      assert.ok(fs.lstatSync(configToml).isSymbolicLink(), 'the link must be kept');
+    });
+
+    test('a symlinked config.toml whose target directory cannot take the temp file refuses before the first removal', (t) => {
+      if (!link(t, 'default_model = "my-own-model"\n\n')) return;
+      fs.chmodSync(path.dirname(dotfile), 0o555);
+      if (canWriteIn(path.dirname(dotfile))) {
+        t.skip('this process can write into a mode 0555 directory (root or Windows), so the failure cannot be forced');
+        return;
+      }
+      const before = tree(home);
+      const result = run(['--uninstall'], { optIn: true });
+      assertRefusedWhole(result, before);
+      assert.ok(result.output.includes(fs.realpathSync(path.dirname(dotfile))), `the refusal must name the directory:\n${result.output}`);
+    });
+
+    test('a regular config.toml in a directory that cannot take the temp file refuses before the first removal', (t) => {
+      const dir = path.dirname(configToml);
+      fs.writeFileSync(configToml, `default_model = "my-own-model"\n\n${fs.readFileSync(configToml, 'utf8')}`);
+      fs.chmodSync(dir, 0o555);
+      if (canWriteIn(dir)) {
+        t.skip('this process can write into a mode 0555 directory (root or Windows), so the failure cannot be forced');
+        return;
+      }
+      const before = tree(home);
+      const result = run(['--uninstall']);
+      assertRefusedWhole(result, before);
+    });
+
+    test('with the opt-in and a writable target the uninstall still completes and keeps the link', (t) => {
+      if (!link(t, 'default_model = "my-own-model"\n\n')) return;
+      const result = run(['--uninstall'], { optIn: true });
+      assert.strictEqual(result.exitCode, 0, result.output);
+      assert.ok(fs.lstatSync(configToml).isSymbolicLink(), 'the link must be kept');
+      const after = fs.readFileSync(dotfile, 'utf8');
+      assert.ok(after.includes('my-own-model') && !after.includes('[[hooks]]'), 'only the GSD block goes');
+      assert.ok(!result.output.includes('Nothing was uninstalled.'));
+    });
+
+    test('a link to a file with no GSD block is not refused and the uninstall completes', (t) => {
+      if (!link(t)) return;
+      fs.writeFileSync(dotfile, 'default_model = "my-own-model"\n');
+      const result = run(['--uninstall']);
+      assert.strictEqual(result.exitCode, 0, result.output);
+      assert.ok(!result.output.includes('Nothing was uninstalled.'));
+      assert.strictEqual(fs.readFileSync(dotfile, 'utf8'), 'default_model = "my-own-model"\n');
+    });
+
+    test('a regular GSD-only config.toml and an absent one are unchanged: the uninstall completes', () => {
+      const withFile = run(['--uninstall']);
+      assert.strictEqual(withFile.exitCode, 0, withFile.output);
+      assert.strictEqual(fs.existsSync(configToml), false, 'a regular GSD-only config.toml is removed');
+      const again = run(['--uninstall']);
+      assert.ok(!again.output.includes('Nothing was uninstalled.'), again.output);
+    });
+  });
+}
