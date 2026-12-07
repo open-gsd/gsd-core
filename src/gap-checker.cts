@@ -467,7 +467,9 @@ function runGapAnalysis(ctx: ProjectContext, phaseDir: string, options: RunGapAn
 
   // Use extractDecisions so gap-checker can distinguish could-not-parse from none-present.
   const ctxExtraction = extractDecisions(ctxMd);
-  const dItems: DecisionItem[] = ctxExtraction.decisions.map(d => ({ ...d, source: 'CONTEXT.md' }));
+  // #6701: the same `trackable` predicate the decision-coverage gate uses (informational, folded, deferred,
+  // Claude's Discretion are never reported as uncovered).
+  const dItems: DecisionItem[] = ctxExtraction.decisions.filter(d => d.trackable).map(d => ({ ...d, source: 'CONTEXT.md' }));
 
   const items: Item[] = [...reqItems, ...dItems];
 
