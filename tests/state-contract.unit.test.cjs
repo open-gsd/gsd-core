@@ -1237,7 +1237,7 @@ describe('state contract — write mechanics', () => {
 });
 
 // ─── 14b. Exclude and untrack branches with git faked (#5505) ─────────────────
-// The real-git band lives in tests/state-contract.test.cjs, which the Stryker shard excludes. These cases
+// The real-git band lives in tests/tracked-state-json.process.test.cjs, which the Stryker shard excludes. These cases
 // answer every git call from a table instead of spawning, so the shard still kills mutants in the new branches.
 
 describe('state contract — exclude and untrack branches, git faked (#5505)', () => {
@@ -1270,7 +1270,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   const ONE_APPEND = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..5ee0a4a 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2 @@ scratch/\n+/state.json\n';
   const TWO_APPENDS = 'diff --git a/.planning/.gitignore b/.planning/.gitignore\nindex e8ee010..a57e557 100644\n--- a/.planning/.gitignore\n+++ b/.planning/.gitignore\n@@ -1,0 +2,2 @@ scratch/\n+/state.json\n+mine/\n';
 
-  // This file stays spawn-free, so git's own answer on the entry is asserted in tests/state-contract.test.cjs
+  // This file stays spawn-free, so git's own answer on the entry is asserted in tests/tracked-state-json.process.test.cjs
   // (`writesTheRepoExcludeFile`). Here the entry goes where git said, not where a hand-built path would put it.
   test('writesTheExcludeFileGitNamed', (t) => {
     const { tmpDir, exclude } = fakeRepo(t, { excludeName: 'named-by-git' });

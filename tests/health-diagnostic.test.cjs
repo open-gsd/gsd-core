@@ -35,7 +35,8 @@ const { createTempProject, createTempGitProject, createTempDir, cleanup, capture
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
-const { resolveInterpreter, runHook } = require('./helpers/process-seam.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -624,8 +625,6 @@ describe('health repair — GSD_PROJECT scoping (#3749)', () => {
 // ─── W034 remedy (#5505): the pasted command untracks exactly the tracked paths ──
 
 describe('W034 remedy under bash (#5505)', () => {
-  const bash = resolveInterpreter('bash');
-  const hasBash = bash !== null && runHook('-s', [], { interpreter: 'bash', input: 'true', timeoutMs: GIT_TIMEOUT_MS }).exitCode === 0;
 
   // Controls: plain stays bare, a space or quote takes POSIX single quotes. A backtick (ends the markdown code span) and RLO (reorders the shown path) leave as ANSI-C bytes; `\` and `'` are backslashed there.
   test('quoteShellArg: plain stays bare, a space or quote takes single quotes, a backtick and a format character take ANSI-C bytes', () => {
@@ -637,7 +636,7 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.equal(quoteShellArg(`.planning/rlo${String.fromCodePoint(0x202e)}name/state.json`), "$'.planning/rlo\\xe2\\x80\\xaename/state.json'");
   });
 
-  test('W034 remedy untracks exactly the tracked paths under bash', { skip: hasBash ? false : 'bash is not available' }, (t) => {
+  test('W034 remedy untracks exactly the tracked paths under bash', { skip: skipUnless('bash') }, (t) => {
     t.after(isolateGitConfigEnv());
     const cwd = createTempGitProject('gsd-5505-w034-bash-');
     t.after(() => cleanup(cwd));

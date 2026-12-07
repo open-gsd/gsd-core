@@ -443,7 +443,6 @@ const DOCS_GUARD_TESTS = {
   'tests/secure-phase.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/security-dead-exports.regression.test.cjs': ['docs/FEATURES.md'],
   'tests/security.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
-  'tests/state-contract.test.cjs': ['docs/features/machine-readable-state-contract-planningstatejson.md'],
   'tests/tracer-bullet.test.cjs': [
     'docs/COMMANDS.md',
     'docs/reference/plan-md.md',

@@ -40,10 +40,7 @@
  * contract/40-design.md`): a `--watch` mode, a reader API inside gsd-core, a
  * diff/event stream, a config toggle, milestone-scoping of `phases[]`. This
  * module answers "where is this project right now" and nothing else — a
- * request for document *contents* belongs to `planning.inspect`. (Its one side
- * effect beyond the snapshot: `excludeFromGit` (git-info-exclude.cts) keeps
- * state.json out of git via `.git/info/exclude`, REQ-SC-05, and a copy that is already
- * tracked is untracked once, staged, with a committed `.gitignore` rule, #5505.)
+ * request for document *contents* belongs to `planning.inspect`.
  *
  * REQUIRE-CYCLE HAZARD (the single most important implementation
  * constraint). `src/state.cts` imports THIS module, and `src/smart-entry.cts`
@@ -515,10 +512,6 @@ function excludeWhenGitOwns(ctx: ProjectContext, stateDir: string): void {
  * guard is essential — `platformWriteSync` does `mkdirSync(dirname,
  * {recursive:true})`, so without it the publisher would conjure a
  * `.planning/` tree inside a non-GSD directory.
- *
- * Side effect (#5505): after a successful write it may append `/<prefix>state.json` to the
- * enclosing repo's `.git/info/exclude` (best-effort, see `excludeFromGit`), gated on the commit
- * policy and on that repo owning the project, and then untrack a copy git already tracks.
  *
  * `withPlanningLock` is deliberately NOT taken here — see the module-doc
  * "REQUIRE-CYCLE HAZARD" section's sibling note: it is not re-entrant and

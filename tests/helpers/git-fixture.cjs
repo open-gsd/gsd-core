@@ -35,12 +35,6 @@
  * `tests/helpers/process-seam.cjs` itself is NOT modified by this module —
  * its never-throws contract is intact; this is a layer on top, not a change
  * underneath.
- *
- * The #5505 state-contract tests also use `interceptGit` (record or fake the
- * `git` spawns), `fakeGit` and `failedGit` (the fake result of a spawn), `excludeFile`,
- * `readExclude`, `excludeSize` and `writeInfoAttributes` (the repo's `info/` files), `isIgnored`
- * (git's answer on a path) and `isFsLegalName`
- * (a name the platform accepts).
  */
 
 const fs = require('node:fs');

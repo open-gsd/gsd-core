@@ -13,7 +13,7 @@
  * Dependencies (leaf modules only — no core.cjs, no loadConfig):
  *   - node:fs / node:path (stdlib)
  *   - ./phase-id.cjs       (comparePhaseNum, used by readSubdirectories)
- *   - ./planning-workspace.cjs (findContextMdIn, used by getPhaseFileStats)
+ *   - ./planning-workspace.cjs (findContextMdIn, used by getPhaseFileStats; planningDirFrom, used by the state.json paths)
  *   - ./frontmatter-fence.cjs (locateFrontmatterFence, used by extractOneLinerFromBody)
  *
  * #3883 (ADR-3473 §8.3): two of this module's cyclic partners require

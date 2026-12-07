@@ -46,6 +46,7 @@ const { isolatedEnv } = require('../helpers/isolated-env.cjs');
 const { gitOrThrow, isFsLegalName } = require('../helpers/git-fixture.cjs');
 const { runHook, OUTCOME } = require('../helpers/process-seam.cjs');
 const { GIT_TIMEOUT_MS } = require('../helpers/timeouts.cjs');
+const { skipUnless } = require('../helpers/bash-probe.cjs');
 
 const fc = require('fast-check');
 const { PLANNING_PROJECT_MARKERS, STATE_JSON_PATHSPECS, isStateJsonPublishPath } = require('../../gsd-core/bin/lib/core-utils.cjs');
@@ -1072,11 +1073,10 @@ describe('W034 — derived state.json still tracked by git', () => {
 
   // Property: the quoted remedy argument is read back by bash as exactly the tracked name
   // (U+0080-U+009F as the UTF-8 bytes git tracks, C0/DEL, quotes and backslashes included).
-  test('W034 property: quoted remedy round-trips through bash', (t) => {
+  test('W034 property: quoted remedy round-trips through bash', { skip: skipUnless('bash') }, (t) => {
     const home = createTempDir('gsd-5505-w034-prop-');
     t.after(() => cleanup(home));
     const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: GIT_TIMEOUT_MS, env: isolatedEnv({ home }) });
-    if (bash('true').exitCode !== 0) { t.skip('bash unavailable'); return; }
     const alphabet = ['a', 'Z', '0', ' ', "'", '\\', '"', '$', '\n', '\t', '\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\x01', 'é', '-', '/', '`', String.fromCodePoint(0x202e), String.fromCodePoint(0x200d), String.fromCodePoint(0x2028)];
     fc.assert(
       fc.property(fc.array(fc.constantFrom(...alphabet), { minLength: 1, maxLength: 8 }), (chars) => {

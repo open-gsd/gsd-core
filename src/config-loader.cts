@@ -1031,12 +1031,6 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
  * ASK the config something (a predicate, a status readout) pass it so that a read
  * cannot dirty the working tree; the ~30 callers that omit it keep persisting, so
  * a legacy config is still migrated exactly once by ordinary use.
- *
- * `options.quiet: true` suppresses every stderr diagnostic of the read (unusable or
- * shadowed config, unknown keys, profile overrides) and does not consume the
- * once-per-process dedupe slot of a later loud read. A caller that must not be seen by
- * the parent command's output passes `{ persist: false, quiet: true }` (the
- * state-contract publisher, REQ-SC-04).
  */
 function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string, unknown> = {}): ConfigResolution {
   // Opt-OUT, not opt-in: omitting the option must preserve the historical

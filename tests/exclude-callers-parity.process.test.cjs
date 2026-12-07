@@ -15,6 +15,7 @@ const path = require('node:path');
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, readExclude, isIgnored } = require('./helpers/git-fixture.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { claimMilestonePhase } = require('../gsd-core/bin/lib/milestone-lock.cjs');
@@ -29,7 +30,17 @@ let restoreGitConfig;
 beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
 afterEach(() => restoreGitConfig());
 
-describe('excludeFromGit callers agree (#5505, #5551)', () => {
+describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', () => {
+  // The deciding rule is read up to 4096 characters; a longer one must not read as "no rule speaks".
+  for (const [length, state] of [[4095, 'negated'], [4096, 'negated'], [4097, 'unsafe']]) {
+    test(`aNegationOfLength${length}IsNeverReadAsNoRule`, (t) => {
+      const tmpDir = createTempGitProject();
+      t.after(() => cleanup(tmpDir));
+      fs.appendFileSync(excludeFile(tmpDir), `!${'*'.repeat(length - 1 - 'state.json'.length)}state.json\n`);
+      assert.strictEqual(inspectIgnoreRule(planningDirOf(tmpDir), 'state.json').state, state);
+    });
+  }
+
   const spellings = ['!state.json', '!.planning/state.json', '!/.planning/state.json'];
 
   for (const spelling of spellings) {

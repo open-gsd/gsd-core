@@ -3,8 +3,8 @@
  * enclosing repo's `info/exclude` (#5551), and write its committed counterpart, a
  * `/<file>` line in the `.gitignore` beside it (#5505).
  *
- * Used for per-machine files GSD writes under `.planning/` (the milestone claim and
- * the derived `state.json`, #5505). `excludeFromGit` is the per-clone fallback and holds
+ * Used for per-machine files GSD writes under `.planning/` (the milestone claim, the
+ * per-session record and the derived `state.json`, #5505). `excludeFromGit` is the per-clone fallback and holds
  * the one ownership gate for every caller: a repo that merely encloses the project is
  * left alone. It never untracks a tracked copy; the state.json publisher does that in
  * `state-contract.cts`. `ignoreInTree` is the rule a new project commits from the start.
@@ -68,7 +68,8 @@ function ignoreVerdict(dir: string, filename: string): 'ignored' | 'negated' | '
   if (r.timedOut || (r.exitCode !== 0 && r.exitCode !== 1)) return 'unknown';
   // `-v` prints the deciding rule as `<source>:<line>:<pattern>\t<path>` and exits 0 for a `!` rule too.
   const rule = /:\d+:([^\t]{0,4096})\t/.exec(String(r.stdout));
-  if (!rule) return 'open';
+  // exit 0 with no readable rule (over the bound) is a match whose kind is unknown, not an absence
+  if (!rule) return r.exitCode === 0 ? 'unknown' : 'open';
   return rule[1].startsWith('!') ? 'negated' : 'ignored';
 }
 
@@ -88,8 +89,7 @@ export function excludeFromGit(projectRoot: string, dir: string, filename: strin
     const revParse = execGit(['rev-parse', '--git-path', 'info/exclude', '--show-prefix'], { cwd: dir, timeout: GIT_PROBE_TIMEOUT_MS });
     const [excludeRel, prefix = ''] = splitLines(String(revParse.stdout));
     if (revParse.exitCode !== 0 || !excludeRel) return false;
-    // The target is whatever path git itself resolves for info/exclude (a linked worktree, core.hooksPath-style
-    // layouts and GIT_DIR all move it); nothing here builds a `.git/...` path by hand.
+    // git resolves the path (a linked worktree uses the shared file); nothing here builds a `.git/...` path by hand.
     const exclude = path.resolve(dir, excludeRel);
     const entry = `/${escapeGitignore(prefix)}${escapeGitignore(filename)}`;
     // git decides first: our own entry reads as 'ignored', and a later `!` rule (in-tree or global) still wins over a stale entry.

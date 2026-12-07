@@ -6,14 +6,14 @@
  * `isGitIgnored` probe its ignore tier reads.
  */
 
-const { test, describe } = require('node:test');
+const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
-const { createTempGitProject, cleanup } = require('./helpers.cjs');
+const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { interceptGit, excludeFile } = require('./helpers/git-fixture.cjs');
 const { isGitIgnored, resolveCommitDocsTiers, loadConfig, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
@@ -44,6 +44,11 @@ describe('resolveCommitDocsTiers (#5505)', () => {
 });
 
 describe('isGitIgnored (#5505)', () => {
+  // git answers here, so a developer's global ignore must not reach it (#5470).
+  let restoreGitConfig;
+  beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+  afterEach(() => restoreGitConfig());
+
   // #5505: the cwd repo, not an inherited GIT_DIR, decides what is ignored (git hooks export GIT_DIR).
   for (const [name, cwdIgnores, expected] of [['otherRepoIgnoresOnly', false, false], ['cwdRepoIgnoresOnly', true, true]]) {
     test(`isGitIgnoredIgnoresInheritedGitDir:${name}`, (t) => {

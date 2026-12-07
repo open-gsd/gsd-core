@@ -443,4 +443,4 @@ const RULES: Rule[] = [
   },
 ];
 
-export = { RULES, w034Listing, w034UntrackCommand };
+export = { RULES, w034Listing };

@@ -203,8 +203,8 @@ resolves most disagreements.
 commit: `config-new-project` writes `/state.json` into `.planning/.gitignore`,
 which `/gsd-new-project` commits with `config.json`, so a fresh clone or CI
 checkout is clean before any boundary command runs. The first boundary command
-in each clone also adds `/<prefix>state.json` (e.g. `/.planning/state.json`) to
-`.git/info/exclude` as a per-clone fallback, so an untracked copy never shows in
+in each clone also adds `/<prefix>state.json` (e.g. `/.planning/state.json`), when
+no rule already hides the file, to `.git/info/exclude` as a per-clone fallback, so an untracked copy never shows in
 `git status` even when no committed rule exists.
 
 A copy that is already tracked is migrated for you. An ignore rule cannot hide a
