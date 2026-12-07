@@ -21,7 +21,7 @@ When those blocks are refused, an executor splits them up by hand or skips them.
 | Check | Fails when | Replaces |
 |---|---|---|
 | `head-attached` | HEAD is detached or does not resolve | `worktree_branch_check`, step 0 |
-| `not-protected` | with `--expected-base`: the branch is `main`, `master`, `develop`, `trunk` or `release/*`, as in the spawn-time block. Otherwise: the branch is protected or the default branch, or the base branch cannot be verified (`resolveProtectedBranchStatus`, the `git.base-branch --is-protected` rule) | `worktree_branch_check`, step 0 |
+| `not-protected` | with `--expected-base`: the branch is `main`, `master`, `develop`, `trunk` or `release/*`, as in the spawn-time block. Otherwise: the branch is protected, or is the default branch and `git.allow_default_branch_commits` is not enabled, or the base branch cannot be verified (`resolveProtectedBranchStatus`, the `git.base-branch --is-protected` rule) | `worktree_branch_check`, step 0 |
 | `agent-namespace` | the branch is outside `agent-*` / `worktree-agent-*` / `worktree-wf_*`; checked whenever `--expected-base` is given, and otherwise unless `--sequential` in a worktree whose `.git` is a file or whose git dir is not the common dir (a linked worktree, a submodule, a separate git dir; `.git` is followed when it is a link), or whose layout cannot be read | `worktree_branch_check`, step 0 |
 | `base` | HEAD is neither `--expected-base` nor a non-empty `--expected-base-alternate`, or `--expected-base-alternate` is given without `--expected-base` | `worktree_branch_check` |
 | `toplevel` | the worktree root of the current directory is not `--toplevel`, both resolved | step 0a |
@@ -29,7 +29,7 @@ When those blocks are refused, an executor splits them up by hand or skips them.
 
 Given `--path` with none of `--toplevel`, `--expected-base` and `--expected-base-alternate`, the verb runs the `path` check alone, as the step 0b block did: `head-attached`, `not-protected` and `agent-namespace` are run by the spawn-time and pre-commit calls. `--sequential` on such a call changes nothing, so it is refused as a usage error, and `--expected-base-alternate` (empty or not) makes the call a branch-checking one.
 
-The verb reads the worktree of the directory it runs in, its HEAD and branch, and writes nothing. It prints its checks as JSON, prints a `FATAL:` line on stderr for each failed check, and exits 42, the `worktree_branch_check` contract's code; a git call the seam stops (its timeout or a signal) is named in the failed checks. An argument the parser refuses exits with its usage code, so the step texts halt on any non-zero exit, except that a pre-commit call whose only failed check is `toplevel` is re-run from the kept worktree root. Recovery stays with the orchestrator that owns the worktree (#48).
+The verb reads the worktree of the directory it runs in, its HEAD and branch, and writes nothing. It prints its checks as JSON, prints a `FATAL:` line on stderr for each failed check, and exits 42, the `worktree_branch_check` contract's code; a git call the seam stops (its timeout or a signal) is named in the failed checks that read its answer. An argument the parser refuses exits with its usage code, so the step texts halt on any non-zero exit, except that a pre-commit call whose only failed check is `toplevel` is re-run from the kept worktree root. Recovery stays with the orchestrator that owns the worktree (#48).
 
 ### 2. The ledger lives in the worktree's `.gsd/executor-ledger/` directory
 
@@ -39,7 +39,7 @@ The verb reads the worktree of the directory it runs in, its HEAD and branch, an
 { "schema": 1, "phase": "02", "plan": "04", "plan_head_before": "<sha>", "branch": "agent-…", "recorded_at": "<ISO time>" }
 ```
 
-- **Root.** The worktree root is the top level of the checkout the command runs in. It is never the project root: a linked worktree whose `.planning/` is untracked has the main checkout as its project root, and the ledger must not land there.
+- **Root.** The worktree root is the top level of the checkout the command runs in. It is not taken from the project root: a linked worktree whose `.planning/` is untracked has the main checkout as its project root, and the ledger must not land there.
 - **Directory.** `.gsd/` and `.gsd/executor-ledger/` must be real directories at exactly those paths, not links. `executor-ledger/` carries its own `.gitignore` (`*`), so its files stay out of `git status` whatever `.gsd/.gitignore` says, and `.gsd/.gitignore` is never edited. The record itself must be a regular file.
 - **Once.** The record is written whole to a temporary name and hard-linked into place, which fails when it already exists; a later `record` for the same plan keeps the first base. The executor may run `record` before every commit.
 - **Names.** `--phase` and `--plan` must be plain ids (a letter or digit, then letters, digits, `.`, `_`, `-`; at most 64 characters, so the file name stays well inside a 255-byte limit). A record larger than 4096 bytes is refused unread. `+` joins them in the file name and is outside that alphabet, so two pairs never share a record, and the record's own `phase` and `plan` must match.
