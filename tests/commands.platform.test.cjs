@@ -58,6 +58,7 @@ const {
   TEST_ENV_BASE,
 } = require('./helpers.cjs');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
+const { runWithTimedOutCommit } = require('./helpers/commit-timeout-probe.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -931,6 +932,122 @@ describe('#3776: query commit --files reports an empty diff as nothing_to_commit
     assert.strictEqual(output.committed, false);
     assert.strictEqual(output.reason, 'nothing_to_commit',
       'a revert permits partial commits, so the empty-diff guard must still apply');
+  });
+});
+
+// #5231: `git.commit_timeout_ms` must reach the sub-repo commit sites too. Both read it
+// through `loadConfig`, so an active workstream config wins over the root (pinned
+// for cmdCommit in commit-files-pathspec.test.cjs).
+describe('#5231: git.commit_timeout_ms reaches commit-to-subrepo and pr-subrepo', () => {
+  const { createTempGitProject } = require('./helpers.cjs');
+  let rootDir;
+  afterEach(() => { if (rootDir) cleanup(rootDir); rootDir = undefined; });
+
+  function setup(git) {
+    rootDir = createTempGitProject();
+    const cfg = { planning: { sub_repos: ['backend'] } };
+    if (git) cfg.git = git;
+    fs.writeFileSync(path.join(rootDir, '.planning', 'config.json'), JSON.stringify(cfg));
+    const subDir = path.join(rootDir, 'backend');
+    fs.mkdirSync(subDir, { recursive: true });
+    gitOrThrow(['init', '-q', '.'], { cwd: subDir });
+    gitOrThrow(['config', 'user.email', 't@t'], { cwd: subDir });
+    gitOrThrow(['config', 'user.name', 't'], { cwd: subDir });
+    fs.writeFileSync(path.join(subDir, 'seed.js'), '// seed\n');
+    gitOrThrow(['add', 'seed.js'], { cwd: subDir });
+    gitOrThrow(['commit', '-m', 'seed'], { cwd: subDir });
+    fs.writeFileSync(path.join(subDir, 'seed.js'), '// changed\n');
+  }
+
+  function setTimeoutConfig(ms) {
+    fs.writeFileSync(path.join(rootDir, '.planning', 'config.json'),
+      JSON.stringify({ planning: { sub_repos: ['backend'] }, git: { commit_timeout_ms: ms } }));
+  }
+
+  const commitArgs = ['commit-to-subrepo', 'chore: probe', '--files', 'backend/seed.js'];
+  const prArgs = (branch) => ['query', 'pr-subrepo', 'fix: probe', '--repo', 'backend', '--branch', branch];
+
+  // The sub-repo commands print a JSON report on stdout; assert its shape with the raw text before any access.
+  function backendReport(run) {
+    const report = JSON.parse(run.output);
+    assert.ok(report && report.repos && report.repos.backend, `no repos.backend in stdout: ${run.output}`);
+    return report.repos.backend;
+  }
+
+  test('commit-to-subrepo passes the configured timeout to git commit', (t) => {
+    setup({ commit_timeout_ms: 60000 });
+    const r = runWithTimedOutCommit(t, commitArgs, rootDir);
+    assert.strictEqual(r.timeout, 60000, `stderr: ${r.error}`);
+    const backend = backendReport(r);
+    assert.strictEqual(backend.reason, 'commit_timeout');
+    assert.strictEqual(backend.timed_out, true);
+  });
+
+  test('commit-to-subrepo timeout message follows the configured value', (t) => {
+    setup({ commit_timeout_ms: 60000 });
+    const longer = backendReport(runWithTimedOutCommit(t, commitArgs, rootDir)).error;
+    setTimeoutConfig(30000);
+    const shorter = backendReport(runWithTimedOutCommit(t, commitArgs, rootDir)).error;
+    // Only the configured value differs between the runs, so a differing message shows it reaches the text (ADR-456: no expected text from the owner).
+    assert.notStrictEqual(longer, shorter);
+  });
+
+  test('commit-to-subrepo accepts the 3600000 ceiling', (t) => {
+    setup({ commit_timeout_ms: 3600000 });
+    const r = runWithTimedOutCommit(t, commitArgs, rootDir);
+    assert.strictEqual(r.timeout, 3600000, `stderr: ${r.error}`);
+  });
+
+  const FALLBACK_CASES = [['unset', undefined], ['0', { commit_timeout_ms: 0 }], ['"abc"', { commit_timeout_ms: 'abc' }],
+    ['1500.5', { commit_timeout_ms: 1500.5 }], ['ceiling+1', { commit_timeout_ms: 3600001 }],
+    ['the quoted number "60000"', { commit_timeout_ms: '60000' }]];
+  for (const [label, git] of FALLBACK_CASES) {
+    test(`commit-to-subrepo falls back to 30s when git.commit_timeout_ms is ${label}`, (t) => {
+      setup(git);
+      assert.strictEqual(runWithTimedOutCommit(t, commitArgs, rootDir).timeout, 30000);
+    });
+    test(`pr-subrepo falls back to 30s when git.commit_timeout_ms is ${label}`, (t) => {
+      setup(git);
+      assert.strictEqual(runWithTimedOutCommit(t, prArgs('fix-5231-default'), rootDir).timeout, 30000);
+    });
+  }
+
+  test('pr-subrepo accepts the 3600000 ceiling', (t) => {
+    setup({ commit_timeout_ms: 3600000 });
+    const r = runWithTimedOutCommit(t, prArgs('fix-5231-ceiling'), rootDir);
+    assert.strictEqual(r.timeout, 3600000, `stderr: ${r.error}`);
+  });
+
+  test('pr-subrepo passes the configured timeout to git commit', (t) => {
+    setup({ commit_timeout_ms: 60000 });
+    const r = runWithTimedOutCommit(t, prArgs('fix-5231-timeout'), rootDir);
+    assert.strictEqual(r.timeout, 60000, `stderr: ${r.error}`);
+  });
+
+  test('pr-subrepo timeout message follows the configured value', (t) => {
+    setup({ commit_timeout_ms: 60000 });
+    const longer = runWithTimedOutCommit(t, ['--json-errors', ...prArgs('fix-5231-msg-a')], rootDir);
+    setTimeoutConfig(30000);
+    const shorter = runWithTimedOutCommit(t, ['--json-errors', ...prArgs('fix-5231-msg-b')], rootDir);
+    // Only the configured value differs between the runs, so a differing message shows it reaches the text (ADR-456: no expected text from the owner).
+    const message = (run) => {
+      const parsed = JSON.parse(run.error);
+      assert.ok(parsed && typeof parsed.message === 'string', `no string message in stderr: ${run.error}`);
+      return parsed.message;
+    };
+    assert.notStrictEqual(message(longer), message(shorter));
+  });
+
+  test('pr-subrepo leaves a legacy-shaped config byte-identical (persist:false)', (t) => {
+    setup();
+    const cfgPath = path.join(rootDir, '.planning', 'config.json');
+    // Hand-written spacing unlike JSON.stringify: any rewrite of the file changes the bytes.
+    fs.writeFileSync(cfgPath, '{"base_branch": "develop", "planning": {"sub_repos": ["backend"]}}\n');
+    const before = fs.readFileSync(cfgPath);
+    const r = runWithTimedOutCommit(t, prArgs('fix-5231-legacy'), rootDir);
+    // Positive control: the config was read and the commit was reached.
+    assert.strictEqual(r.timeout, 30000, `stderr: ${r.error}`);
+    assert.deepStrictEqual(fs.readFileSync(cfgPath), before);
   });
 });
 
