@@ -31,13 +31,9 @@ const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot
 const { cmdValidateHealth } = require('../gsd-core/bin/lib/verify.cjs');
 const { MANIFEST_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
 const { quoteShellArg } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
-const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole, isolateGitConfigEnv } = require('./helpers.cjs');
-const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { createTempProject, createTempGitProject, createTempDir, cleanup, captureConsole } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const {
@@ -622,9 +618,9 @@ describe('health repair — GSD_PROJECT scoping (#3749)', () => {
   });
 });
 
-// ─── W034 remedy (#5505): the pasted command untracks exactly the tracked paths ──
+// ─── W034 remedy (#5505): shell quoting (the pasted command runs in health-diagnostic-w034.process.test.cjs) ──
 
-describe('W034 remedy under bash (#5505)', () => {
+describe('W034 remedy quoting (#5505)', () => {
 
   // Controls: plain stays bare, a space or quote takes POSIX single quotes. A backtick (ends the markdown code span) and RLO (reorders the shown path) leave as ANSI-C bytes; `\` and `'` are backslashed there.
   test('quoteShellArg: plain stays bare, a space or quote takes single quotes, a backtick and a format character take ANSI-C bytes', () => {
@@ -634,40 +630,6 @@ describe('W034 remedy under bash (#5505)', () => {
     assert.equal(quoteShellArg('.planning/back`tick/state.json'), "$'.planning/back\\x60tick/state.json'");
     assert.equal(quoteShellArg(".planning/a\\b'`/state.json"), "$'.planning/a\\\\b\\'\\x60/state.json'");
     assert.equal(quoteShellArg(`.planning/rlo${String.fromCodePoint(0x202e)}name/state.json`), "$'.planning/rlo\\xe2\\x80\\xaename/state.json'");
-  });
-
-  test('W034 remedy untracks exactly the tracked paths under bash', { skip: skipUnless('bash') }, (t) => {
-    t.after(isolateGitConfigEnv());
-    const cwd = createTempGitProject('gsd-5505-w034-bash-');
-    t.after(() => cleanup(cwd));
-    // '*' is a legal POSIX project name: unquoted-literal, its pathspec would also match the unrelated intel/state.json.
-    // Names Windows rejects ('*', newline) run only where the filesystem accepts them.
-    const rlo = String.fromCodePoint(0x202e);
-    const projects = ['my proj', "it's", 'a\nb', 'plain', '*', 'back`tick', `rlo${rlo}name`].filter(isFsLegalName);
-    const rels = [];
-    for (const name of projects) {
-      for (const file of ['state.json', 'STATE.md']) {
-        const rel = `.planning/${name}/${file}`;
-        fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
-        fs.writeFileSync(path.join(cwd, rel), '{}\n');
-        rels.push(rel);
-      }
-    }
-    fs.mkdirSync(path.join(cwd, '.planning', 'intel'), { recursive: true });
-    fs.writeFileSync(path.join(cwd, '.planning', 'intel', 'state.json'), '{}\n'); // no project marker: not a publish path
-    gitOrThrow(['add', '-f', '-A'], { cwd });
-    gitOrThrow(['commit', '-q', '-m', 'track'], { cwd });
-
-    const w034 = RULES.find((r) => r.code === 'W034');
-    const [diagnostic] = w034.check(buildPlanningSnapshot(resolveProjectContext(cwd)));
-    const command = diagnostic.remedy.args.untrack;
-    const run = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd, env: isolatedEnv({ home: cwd }) });
-    assert.equal(run.exitCode, 0, run.stderr);
-
-    const tracked = gitOrThrow(['ls-files', '-z'], { cwd }).split('\0').filter(Boolean);
-    assert.deepEqual(tracked.filter((f) => f.endsWith('/state.json')), ['.planning/intel/state.json'], `still tracked: ${tracked}`);
-    assert.deepEqual(tracked.filter((f) => f.endsWith('/STATE.md')).sort(), rels.filter((f) => f.endsWith('/STATE.md')).sort());
-    for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
   });
 });
 

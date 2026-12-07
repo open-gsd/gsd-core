@@ -307,7 +307,18 @@ function writeInfoAttributes(cwd, text) {
   fs.writeFileSync(infoFile(cwd, 'attributes'), text);
 }
 
+/** Write each `rels` path under `cwd` with an empty JSON object and commit the tree (#5505: a tracked state.json). */
+function commitJsonFiles(cwd, rels) {
+  for (const rel of rels) {
+    fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, rel), '{}\n');
+  }
+  gitOrThrow(['add', '-A'], { cwd });
+  gitOrThrow(['commit', '-m', 'track state.json'], { cwd });
+}
+
 module.exports = {
+  commitJsonFiles,
   excludeFile,
   excludeSize,
   isIgnored,

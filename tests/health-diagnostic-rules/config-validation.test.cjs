@@ -42,11 +42,7 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 
 const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('../helpers.cjs');
-const { isolatedEnv } = require('../helpers/isolated-env.cjs');
-const { gitOrThrow, isFsLegalName } = require('../helpers/git-fixture.cjs');
-const { runHook, OUTCOME } = require('../helpers/process-seam.cjs');
-const { GIT_TIMEOUT_MS } = require('../helpers/timeouts.cjs');
-const { skipUnless } = require('../helpers/bash-probe.cjs');
+const { commitJsonFiles, gitOrThrow } = require('../helpers/git-fixture.cjs');
 
 const fc = require('fast-check');
 const { PLANNING_PROJECT_MARKERS, STATE_JSON_PATHSPECS, isStateJsonPublishPath } = require('../../gsd-core/bin/lib/core-utils.cjs');
@@ -876,67 +872,10 @@ describe('W034 — derived state.json still tracked by git', () => {
   beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
   afterEach(() => restoreGitConfig());
 
-  function trackStateJson(cwd, rels) {
-    for (const rel of rels) {
-      fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
-      fs.writeFileSync(path.join(cwd, rel), '{}\n');
-    }
-    commitAll(cwd, 'track state.json');
-  }
-
-  // Runs the advised command in the project and lists what git still tracks: the remedy is judged by what it
-  // does, not by its wording. The command is the typed `remedy.args.untrack`, built from `remedy.args.paths`.
-  function runAdvisedThenListTracked(cwd, diagnostic) {
-    const command = diagnostic.remedy.args.untrack;
-    const out = runHook('-s', [], { interpreter: 'bash', input: command, timeoutMs: GIT_TIMEOUT_MS, cwd, env: isolatedEnv({ home: cwd }) });
-    assert.equal(out.exitCode, 0, `the advised command runs: ${out.stderr}`);
-    return gitOrThrow(['ls-files', '-z'], { cwd }).split('\0').filter(Boolean);
-  }
-
-  test('W034 fires naming every tracked publish path, with an idempotent git rm --cached remedy', (t) => {
-    const cwd = createTempGitProject('gsd-5505-w034-fire-');
-    t.after(() => cleanup(cwd));
-    trackStateJson(cwd, ['.planning/state.json', '.planning/workstreams/ws1/state.json']);
-
-    const diagnostics = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
-    assert.equal(diagnostics.length, 1);
-    assert.equal(diagnostics[0].code, 'W034');
-    assert.equal(diagnostics[0].severity, SEVERITY.WARNING);
-    assert.equal(diagnostics[0].remedy.action, REMEDY_ACTION.ADVISE);
-    assert.deepEqual(diagnostics[0].remedy.args.shown, ['.planning/state.json', '.planning/workstreams/ws1/state.json']);
-    assert.equal(diagnostics[0].remedy.args.more, 0);
-    const tracked = runAdvisedThenListTracked(cwd, diagnostics[0]);
-    assert.ok(!tracked.some((rel) => rel.endsWith('state.json')), `the remedy untracked every copy: ${tracked}`);
-    assert.ok(fs.existsSync(path.join(cwd, '.planning', 'state.json')), 'the file stays on disk');
-    runAdvisedThenListTracked(cwd, diagnostics[0]); // idempotent: --ignore-unmatch makes a rerun succeed
-  });
-
-  test('W034 single-quotes a path the shell would split or expand, so the advised command pastes safely', (t) => {
-    const cwd = createTempGitProject('gsd-5505-w034-quote-');
-    t.after(() => cleanup(cwd));
-    trackStateJson(cwd, [".planning/my $proj's/state.json", ".planning/my $proj's/STATE.md"]);
-
-    const [diagnostic] = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
-    assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', ".planning/my $proj's/STATE.md"], 'the path with a quote and a dollar sign was untracked, its sibling kept');
-  });
-
-  test('W034 escapes control characters in a tracked name: the listing is escaped and the advised command untracks it', { skip: !isFsLegalName('\n') && 'Windows rejects a newline in a file name' }, (t) => {
-    const cwd = createTempGitProject('gsd-5505-w034-ctrl-');
-    t.after(() => cleanup(cwd));
-    trackStateJson(cwd, ['.planning/a\nb/state.json', '.planning/a\nb/STATE.md']);
-
-    const [diagnostic] = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
-    assert.equal(diagnostic.code, 'W034');
-    assert.equal(diagnostic.severity, SEVERITY.WARNING);
-    assert.equal(diagnostic.remedy.action, REMEDY_ACTION.ADVISE);
-    assert.deepEqual(diagnostic.remedy.args.shown, ['.planning/a\\nb/state.json'], 'the newline reaches the listing escaped');
-    assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', '.planning/a\nb/STATE.md'], 'the advised command untracks the newline-named path');
-  });
-
   test('W034 is silent when state.json is untracked, or only an unrelated state.json is tracked', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-silent-');
     t.after(() => cleanup(cwd));
-    trackStateJson(cwd, ['.planning/phases/01-x/state.json']);
+    commitJsonFiles(cwd, ['.planning/phases/01-x/state.json']);
     fs.writeFileSync(path.join(cwd, '.planning', 'state.json'), '{}\n'); // untracked publish
 
     assert.deepEqual(ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd))), []);
@@ -945,7 +884,7 @@ describe('W034 — derived state.json still tracked by git', () => {
   test('W034 ignores a state.json in a directory that is not a project (no planning files beside it)', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-reserved-');
     t.after(() => cleanup(cwd));
-    trackStateJson(cwd, ['phases', 'milestones', 'codebase', 'workstreams', 'quick', 'todos', 'debug', 'research', 'intel', 'archive', 'seeds'].map((d) => `.planning/${d}/state.json`));
+    commitJsonFiles(cwd, ['phases', 'milestones', 'codebase', 'workstreams', 'quick', 'todos', 'debug', 'research', 'intel', 'archive', 'seeds'].map((d) => `.planning/${d}/state.json`));
 
     assert.deepEqual(ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd))), []);
   });
@@ -953,7 +892,7 @@ describe('W034 — derived state.json still tracked by git', () => {
   test('W034 names a project-scoped copy, with and without a workstream, once the project holds planning files', (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-project-');
     t.after(() => cleanup(cwd));
-    trackStateJson(cwd, ['.planning/proj/state.json', '.planning/proj/ROADMAP.md', '.planning/proj/workstreams/ws1/state.json']);
+    commitJsonFiles(cwd, ['.planning/proj/state.json', '.planning/proj/ROADMAP.md', '.planning/proj/workstreams/ws1/state.json']);
 
     const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.equal(ruleFor('W034').check(snapshot).length, 1);
@@ -1012,7 +951,7 @@ describe('W034 — derived state.json still tracked by git', () => {
     const cwd = createTempGitProject('gsd-5505-w034-more-');
     t.after(() => cleanup(cwd));
     const rels = Array.from({ length: 6 }, (_, i) => `.planning/workstreams/w${i}/state.json`);
-    trackStateJson(cwd, rels);
+    commitJsonFiles(cwd, rels);
 
     const [diagnostic] = ruleFor('W034').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
     assert.deepEqual(diagnostic.remedy.args.shown, rels.slice(0, 5));
@@ -1069,26 +1008,6 @@ describe('W034 — derived state.json still tracked by git', () => {
     assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/workstreams/state.json'), false);
     assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/phases/state.json'), false);
     assert.equal(isStateJsonPublishPath(resolveProjectContext(cwd), '.planning/workstreams/workstreams/state.json'), true, 'a workstream named workstreams is still a workstream');
-  });
-
-  // Property: the quoted remedy argument is read back by bash as exactly the tracked name
-  // (U+0080-U+009F as the UTF-8 bytes git tracks, C0/DEL, quotes and backslashes included).
-  test('W034 property: quoted remedy round-trips through bash', { skip: skipUnless('bash') }, (t) => {
-    const home = createTempDir('gsd-5505-w034-prop-');
-    t.after(() => cleanup(home));
-    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: GIT_TIMEOUT_MS, env: isolatedEnv({ home }) });
-    const alphabet = ['a', 'Z', '0', ' ', "'", '\\', '"', '$', '\n', '\t', '\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\x01', 'é', '-', '/', '`', String.fromCodePoint(0x202e), String.fromCodePoint(0x200d), String.fromCodePoint(0x2028)];
-    fc.assert(
-      fc.property(fc.array(fc.constantFrom(...alphabet), { minLength: 1, maxLength: 8 }), (chars) => {
-        const name = chars.join('');
-        const [diagnostic] = ruleFor('W034').check({ stateJsonTracked: { value: [name], scope: SCOPE.COMPLETE, reason: 'ok' } });
-        // A shell function stands in for git and prints the path argument bash parsed out of the advised command.
-        // The script goes in on stdin: Windows re-quotes argv for a child process, which mangles a newline next to a backslash.
-        const out = bash(`git() { shift 5; printf %s "$1"; }\n${diagnostic.remedy.args.untrack}`);
-        return out.outcome === OUTCOME.EXITED && out.exitCode === 0 && out.stdout === name;
-      }),
-      { numRuns: 100, seed: 5505 },
-    );
   });
 
   test('W034 listing escapes format characters, cuts a long name and caps the list', () => {
