@@ -2,21 +2,19 @@
 
 // /gsd-code-review dispatches --fix (#3727): the code-review.md initialize step names code-review-flags.cjs to parse the
 // --fix, --all and --auto flags, the host gates a dispatch-fix section on flag:--fix that points at the dispatch-fix.md
-// step file, and that file holds the dispatch_fix step, which delegates to code-review-fix.md (which spawns
-// gsd-code-fixer; the test's `gsd-code-fixer || code-review-fix.md` alternative was implied by that reference).
-// The flag-parsing and workflow-dispatch behaviour of code-review-flags.cjs stays in tests/code-review-flags.test.cjs:
-// its subject is code. An initialize step with no closing tag is a finding (the test sliced to one character short
-// of the end and passed). Was the structural half of that test.
+// step file, whose dispatch_fix step delegates to code-review-fix.md (which spawns gsd-code-fixer; the test's
+// `gsd-code-fixer || code-review-fix.md` alternative was implied by that reference). The flag-parsing and
+// workflow-dispatch behaviour of code-review-flags.cjs stays in tests/code-review-flags.test.cjs: its subject is code.
+// An initialize step with no closing tag is a finding (the test sliced to one character short of the end and passed).
 //
-// #6237: the initialize step's FLAGS_JSON block must not swallow a failure. The parser half is upstream
-// (#6235/#6240 on next): the space-separated forms parse and a bare flag keeps an empty value instead of
-// throwing, so what the catch covers now are the real failures — a corrupt lib, a missing module (the
-// require throws), a Node failure. The block parses the argv through parseCodeReviewFlags under node -e,
-// catches the error (printing it as an ERROR: line), and ends with `|| exit 1`, so a failure stops the
-// workflow instead of silently re-scoping the review to an empty IR behind a `2>/dev/null`. The slice's
-// closing marker is the `|| exit 1` tail, so dropping the halt (or the block) is a finding, and a second
-// slice spanning the whole assignment pins that no `2>/dev/null` swallow is re-added. Executing the
-// shipped block under bash stays in tests/code-review-flags.test.cjs: its subject is running code.
+// #6237: the initialize step's FLAGS_JSON block must not swallow a failure. The parser half is upstream (#6235/#6240 on
+// next): the space-separated forms parse and a bare flag keeps an empty value instead of throwing, so what the catch
+// covers now are the real failures — a corrupt lib, a missing module (the require throws), a Node failure. The block
+// parses the argv through parseCodeReviewFlags under node -e, catches the error (printing it as an ERROR: line), and
+// ends with `|| exit 1`, so a failure stops the workflow instead of silently re-scoping the review to an empty IR
+// behind a `2>/dev/null`. The slice's closing marker is the `|| exit 1` tail, so dropping the halt (or the block) is a
+// finding, and a second slice spanning the whole assignment pins that no `2>/dev/null` swallow is re-added. Executing
+// the shipped block under bash stays in tests/code-review-flags.test.cjs: its subject is running code.
 
 const WORKFLOW = 'gsd-core/workflows/code-review.md';
 const DISPATCH_FIX = 'gsd-core/workflows/code-review/steps/dispatch-fix.md';
