@@ -4161,6 +4161,37 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
     assert.deepStrictEqual(r.checks.files_created.missing, [], 'no noise class may be reported missing');
   });
 
+  test('#7024: home-relative and variable-prefixed paths are never probed', () => {
+    // Backticked so pattern 1 extracts each one. None exists under the project
+    // root, so before the fix every one was probed there and reported missing.
+    const spellings = ['~/.gitconfig', '$HOME/.gitconfig', '${HOME}/.gitconfig', '$XDG_CONFIG_HOME/a/b.conf'];
+    for (const p of spellings) {
+      const dir = repo('# Project Research Summary\n\nSettings live in `' + p + '`.\n');
+      const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', undefined, { checkCommits: false });
+      assert.deepStrictEqual(
+        { passed: r.passed, checked: r.checks.files_created.checked, missing: r.checks.files_created.missing },
+        { passed: true, checked: 0, missing: [] },
+        p + ' must be skipped, not probed under the project root',
+      );
+    }
+  });
+
+  test('#7024: skipped home paths use no probe slot, so a real missing file after them is still reported', () => {
+    const body = [
+      '# Summary',
+      '',
+      'Read `~/a/b.txt` and `$HOME/c/d.txt`.',
+      'Created `src/gone.ts`.',
+      '',
+    ].join('\n');
+    const dir = repo(body);
+    // The CLI default cap (2 probes) is the case where a wasted slot hides a real miss.
+    const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', undefined, { checkCommits: false });
+    assert.strictEqual(r.passed, false);
+    assert.strictEqual(r.checks.files_created.checked, 1);
+    assert.deepStrictEqual(r.checks.files_created.missing, ['src/gone.ts']);
+  });
+
   test('#2685 minor: a dotfile directory is still a valid first segment', () => {
     const dir = repo('# Summary\n\nAdded `.github/workflows/ci.yml`.\n', { '.github/workflows/ci.yml': 'x\n' });
     const r = verifySummaryCore(resolveProjectContext(dir), 'SUMMARY.md', Infinity, { checkCommits: false });
