@@ -567,7 +567,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     squash(dir, base);
     failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER);
     const why = run(dir).payload.rows[0].discarded?.find((d) => d.input === TDD_DISCARDED.SEAL_ENTRY)?.why;
-    assert.ok(why && !why.includes('does not match'), why);
+    assert.equal(why, 'git could not answer');
   });
 
   test('--record keeps seal entries of other plans', () => {
@@ -669,7 +669,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       fault: (t) => failFs(t, 'openSync', (f) => f.endsWith(`${SEAL_FILE}.lock`), 'EACCES', 'denied'),
     },
     { name: '--record reports unreadable when git cannot name the tree to seal', fault: (t) => failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER) },
-    { name: '--record reports unreadable, with the cause, when git cannot name the tip to seal', fault: (t) => { let ordered = false; failGit(t, (args) => { ordered ||= args[0] === 'merge-base'; return ordered && args.includes('HEAD^{commit}'); }, GIT_NO_ANSWER); }, reason: /to seal it: (?!not found).+/ },
+    { name: '--record reports unreadable, with the cause, when git cannot name the tip to seal', fault: (t) => { let ordered = false; failGit(t, (args) => { ordered ||= args[0] === 'merge-base'; return ordered && args.includes('HEAD^{commit}'); }, GIT_NO_ANSWER); }, reason: 'cannot read HEAD, its tree or 01-01 to seal it: git could not answer' },
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
       name: '--record into an unwritable phase directory reports unreadable and keeps the review rows',
@@ -715,7 +715,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       assert.equal(r.payload.passed, false);
       assert.equal(r.payload.unreadable.length, 1);
       assert.equal(r.payload.unreadable[0].source, source(dir));
-      if (reason) assert.match(r.payload.unreadable[0].reason, reason);
+      if (reason) assert.equal(r.payload.unreadable[0].reason, reason);
       if (rows) assert.deepEqual(r.payload.rows.map((row) => row.status), rows);
       if (violations !== undefined) assert.equal(r.payload.violations, violations);
       if (opened) assert.ok(tempOpened, 'the temp file was created before the failure');
