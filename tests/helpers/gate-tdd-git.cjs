@@ -13,6 +13,7 @@ const { isolatedEnv } = require('./isolated-env.cjs');
 const { createTempGitProject } = require('../helpers.cjs');
 
 const PHASE = '.planning/phases/01-x';
+const SUMMARY = `${PHASE}/01-01-SUMMARY.md`;
 
 function git(dir, ...args) {
   return gitOrThrow(
@@ -38,7 +39,7 @@ const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n
 function tddProject(subjects, { summary = true } = {}) {
   const dir = createTempGitProject('gate-5354-');
   w(dir, `${PHASE}/01-01-PLAN.md`, plan('type: tdd'));
-  if (summary) w(dir, `${PHASE}/01-01-SUMMARY.md`, '# done\n');
+  if (summary) w(dir, SUMMARY, '# done\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'docs: plans');
   const base = git(dir, 'rev-parse', 'HEAD');
@@ -54,4 +55,4 @@ function subjectsOccurOnHead(...args) {
   return evidence.kind === 'found' ? evidence.value : null;
 }
 
-module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE };
+module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE, SUMMARY };
