@@ -25,6 +25,7 @@ const {
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const ctxAt = (dir) => resolveProjectContext(dir, { explicit: dir });
+const { platformSkip } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 
 describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () => {
@@ -329,11 +330,11 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     const elsewhere = createTempDir('gsd-aig-stderr-');
     t.after(() => cleanup(elsewhere));
     setup(t, escalating);
-    rootMismatch(t, project, elsewhere);
+    const reason = rootMismatch(t, project, elsewhere);
     const args = ['resolve-execution', 'gsd-executor', '--attempt', '1', '--failure-class', 'quota-exceeded', '--cwd', project];
     const r = runGsdToolsCaptured(args, elsewhere, childEnv(t));
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr.trim().split('\n').length, 1, 'the warning reaches stderr as one line (its words are pinned by the formatter tests above)');
+    assert.equal(r.stderr.trim(), esc.formatNotWritten(reason, 'gpt-5'), 'the warning reaches stderr as one line');
     const quiet = runGsdToolsCaptured(args, project, childEnv(t));
     assert.equal(quiet.stderr, '', 'positive control: the same run from the project writes no such line');
   });
@@ -846,7 +847,7 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     setupCarry(t, ISSUE_CONFIG, 'sess-upper');
     const { planningDir } = require('../gsd-core/bin/lib/planning-workspace.cjs');
     if (fs.statSync(planningDir(ctxAt(project), 'ALPHA'), { throwIfNoEntry: false })?.isDirectory() !== true) {
-      t.skip('case-sensitive filesystem: ALPHA resolves to no workstream directory, the missing-workstream row covers it');
+      t.skip(platformSkip('case-sensitive filesystem: ALPHA resolves to no workstream directory, the missing-workstream row covers it'));
       return;
     }
     const r = runGsdTools(['query', 'init.quick', 't', '--ws=ALPHA'], project, { ...PINNED, GSD_WORKSTREAM: '', CLAUDE_CODE_SESSION_ID: 'sess-upper' });

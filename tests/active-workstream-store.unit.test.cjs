@@ -33,6 +33,7 @@ const {
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const ctxAt = (dir) => resolveProjectContext(dir, { explicit: dir });
+const { platformSkip } = require('./helpers/bash-probe.cjs');
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 //
@@ -1845,6 +1846,34 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
     assert.equal(raw(`${PREFIX}s1`), null, 'positive control: the free lock lets the sweep prune it');
   });
 
+  test('the sweep re-reads under the lock and keeps a carry recorded after its first read', (t) => {
+    const { pruneInitWorkstreams } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const read = projection.readBoundedRegularFile;
+    recordInitWorkstream(ctxAt(base), 's1', 'alpha', T);
+    const file = path.join(carryDir(t, 's1'), `${PREFIX}s1`);
+    let reads = 0;
+    t.mock.method(projection, 'readBoundedRegularFile', (f, ...rest) => {
+      const text = read(f, ...rest);
+      if (f === file && ++reads === 1) fs.writeFileSync(f, `beta ${T + P}`);
+      return text;
+    });
+    pruneInitWorkstreams(ctxAt(base), T + P);
+    assert.equal(raw(`${PREFIX}s1`), `beta ${T + P}`);
+  });
+
+  test('a record waits for a held writer lock and lands once it is released', (t) => {
+    const lockMod = require('../gsd-core/bin/lib/capability-lock.cjs');
+    const held = lockMod.acquireLock(path.join(carryDir(t, 's1'), `.lock-${PREFIX}s1`));
+    assert.ok(held, 'the test holds the writer lock');
+    const backoff = t.mock.method(Atomics, 'wait', () => {
+      lockMod.releaseLock(held);
+      return 'timed-out';
+    });
+    assert.equal(recordInitWorkstream(ctxAt(base), 's1', 'alpha', T), true);
+    assert.ok(backoff.mock.callCount() > 0, 'positive control: the record met the held lock');
+  });
+
   test('a record prunes an empty, garbled or oversized carry, which holds no readable entry', (t) => {
     const file = carryFile(t, path.basename(base));
     for (const text of ['', 'garbage', `alpha ${T}`.padEnd(B + 1, ' ')]) {
@@ -1973,7 +2002,7 @@ describe('recordInitWorkstream / peekInitWorkstream', () => {
   });
 
   test('a read releases its descriptor whether the carry is small or oversized', (t) => {
-    if (!fs.existsSync('/proc/self/fd')) return t.skip('no /proc/self/fd');
+    if (!fs.existsSync('/proc/self/fd')) return t.skip(platformSkip('no /proc/self/fd'));
     const session = path.basename(base);
     const file = carryFile(t, session);
     const open = () => fs.readdirSync('/proc/self/fd').length;

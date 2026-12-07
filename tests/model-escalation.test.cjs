@@ -223,6 +223,21 @@ test('modelFamily agrees with the catalog: each alias maps to its tier id and ea
   assert.ok(ids.length > 0, 'positive control: the catalog names tier ids');
   for (const [alias, id] of ids) assert.equal(modelFamily(id), alias, id);
   for (const alias of CLAUDE_AGENT_ALIASES) assert.equal(modelFamily(alias), alias, alias);
+  const { CLAUDE_POLICY_ID_TO_ALIAS } = require('../gsd-core/bin/lib/model-resolver.cjs');
+  for (const [id, alias] of Object.entries(CLAUDE_POLICY_ID_TO_ALIAS)) assert.equal(modelFamily(id), alias, id);
+});
+
+test('property: both guard warnings hold the printable part of each input', () => {
+  const { formatNotWritten, formatNotRecorded } = require('../gsd-core/bin/lib/model-escalation.cjs');
+  const { printablePath } = require('../gsd-core/bin/lib/config-file-read.cjs');
+  const { sanitizeModelForMessage } = require('../gsd-core/bin/lib/model-catalog.cjs');
+  const text = fc.string({ unit: 'binary', maxLength: 200 });
+  fc.assert(fc.property(text, text, (a, b) => {
+    return formatNotRecorded(a).includes(printablePath(a))
+      && formatNotRecorded(a, b).includes(printablePath(b))
+      && formatNotWritten(a, b).includes(printablePath(a))
+      && formatNotWritten(a, b).includes(sanitizeModelForMessage(b));
+  }));
 });
 
 test('property: both guard warnings print one line whatever the workstream name, reason or model holds', () => {

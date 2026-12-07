@@ -1255,6 +1255,7 @@ export = {
   hasNativeModelAliases,
   resolveTierEntry,
   CLAUDE_AGENT_ALIASES,
+  CLAUDE_POLICY_ID_TO_ALIAS,
   resolveModelPolicy,
   resolveModelInternal,
   resolveModelOverride,

@@ -15,7 +15,7 @@ const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts
 const { runGsdTools, isolateGitConfigEnv, createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   runHook, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -92,7 +92,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     assert.equal(fs.existsSync(fifo), false, 'the sweep removes the FIFO');
   });
 
-  test('a non-regular config.json fails open without an unbounded read (hook child process bounds the device read)', { skip: WIN32 || !fs.existsSync('/dev/zero') }, (t) => {
+  test('a non-regular config.json fails open without an unbounded read (hook child process bounds the device read)', { skip: WIN32 || (!fs.existsSync('/dev/zero') && platformSkip('no /dev/zero')) }, (t) => {
     const project = modelProject(t);
     const config = path.join(project, '.planning', 'config.json');
     fs.unlinkSync(config);
