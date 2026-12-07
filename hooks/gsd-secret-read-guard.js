@@ -7269,7 +7269,7 @@ function pipedStdin(s, ctx) {
 
 // #5779: the words a printf, echo, tee or bare cat in front of xargs feeds it, and the curl it runs. Each xargs
 // call site runs this after the main xargs scan and blocks on either's hit.
-function scanXargsPipeWords(operands, s, bySeg, sepAfter, depth, reading) {
+function scanXargsPipeWords(operands, s, bySeg, sepAfter, depth, _reading) {
   const { subIdx, argFile } = xargsSubCommand(operands);
   if (subIdx === -1) return null; // no sub-command: xargs defaults to echo
   const curl = xargsCurlTarget(operands); // the curl it runs, past the wrappers resolveCommand unwraps (#5779)
