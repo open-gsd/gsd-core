@@ -7693,6 +7693,9 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
       ['a terminator-word default with EOF-like words', heredoc(30, ['cat <<X', '${p:-X}', 'cat <<Y', 'X', '${s:-cat .env}'])],
       ['a keyword default, then a read', heredoc(30, ['for i in 1; do', 'echo ${p:-done}', 'done', '${s:-cat .env}'])],
       ['a keyword default outside a heredoc', `${script(30)}\nfor i in 1; do\necho \${p:-done}\ndone\n\${s:-cat .env}`],
+      ['an opening-word default, then a read on the next line', heredoc(30, ['echo ${p:-case x in}', '${s:-cat .env}'])],
+      ['a lone while default, then a read on the next line', heredoc(30, ['${p:-while true}', '${s:-cat .env}'])],
+      ['a lone if default outside a heredoc, then a read', `${script(30)}\n\${p:-if true}\n\${s:-cat .env}`],
       ['a lone done default closing a loop early', heredoc(30, ['for i in 1; do', '${p:-done}', 'done', '${s:-cat .env}'])],
       ['a lone fi default closing a conditional early', heredoc(30, ['if true; then', '${p:-fi}', 'fi', '${s:-cat .env}'])],
       ['a lone esac default closing a case early', heredoc(30, ['case x in x)', '${p:-esac}', 'esac', '${s:-cat .env}'])],
@@ -7761,7 +7764,7 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
   // Property: grouping defaults must never hide a read the one-default-at-a-time variants expose, whatever words the
   // defaults are (heredoc terminators and compound-command keywords included) and wherever the heredocs fall.
   test('property: a read stays denied behind defaults that are terminator words or keywords', () => {
-    const WORDS = ['A', 'B', 'EOF', 'X', 'done', 'fi', 'esac', 'then', 'x', 'y'];
+    const WORDS = ['A', 'B', 'EOF', 'X', 'done', 'fi', 'esac', 'then', 'x', 'y', 'case x in', 'while true', 'until false', 'for i in 1 2', 'select i in a b', 'if true', 'function f', 'time', '! true'];
     const OPENERS = [['for i in 1; do', 'done'], ['if true; then', 'fi'], ['true', 'true']];
     fc.assert(fc.property(
       fc.array(fc.constantFrom(...WORDS), { minLength: 0, maxLength: 12 }),
