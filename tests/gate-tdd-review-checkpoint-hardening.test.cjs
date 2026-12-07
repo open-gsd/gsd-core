@@ -17,12 +17,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { git, w, commit, plan, tddProject, PHASE, SUMMARY, writeTddPlan } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, commit, plan, tddProject, PHASE, SUMMARY, writeTddPlan, startFeature } = require('./helpers/gate-tdd-git.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
-  evaluateTddReviewCheckpoint, SUMMARY_MAX_BYTES, SUMMARY_REFS_MAX, TDD_DISCARDED, TDD_ROW_REASON, TDD_ROW_STATUS,
+  evaluateTddReviewCheckpoint, SUMMARY_MAX_BYTES, SUMMARY_REFS_MAX, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
 } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
@@ -238,6 +238,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'NOT_EVALUABLE', 'PASS']);
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'SUMMARY_UNREACHABLE']);
     assert.deepEqual(Object.keys(TDD_DISCARDED).sort(), ['SUMMARY']);
+    assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY), [TDD_ROW_REASON.SUMMARY_UNREACHABLE]);
   });
 
   test('a plan squashed away in a planning.sub_repos sub-repo is not evaluable', () => {
@@ -247,8 +248,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     fs.mkdirSync(app);
     git(app, 'init', '-q');
     git(app, 'commit', '-q', '--allow-empty', '-m', 'docs: base');
-    const base = git(app, 'rev-parse', 'HEAD');
-    git(app, 'checkout', '-q', '-b', 'feature');
+    const base = startFeature(app);
     commit(app, 'a.txt', 'chore: red');
     w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
     writeTddPlan(root);
