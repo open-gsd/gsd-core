@@ -415,7 +415,8 @@ surfaces the warnings before advancing.
 Scope and limits, so the output is not read as more than it is:
 
 - Paths are recovered heuristically from the SUMMARY body — backticked paths and
-  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames, and paths
+  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames,
+  home-relative (`~/…`) and variable-prefixed (`$HOME/…`) paths, and paths
   resolving outside the project are skipped rather than reported.
 - The `key-files:` frontmatter block is **not** read. Its YAML flow-sequence form
   (`created: [a.ts, b.ts]`) is not matched by the prose scan, so a summary whose
