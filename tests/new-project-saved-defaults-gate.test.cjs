@@ -10,12 +10,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('fast-check');
 
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'new-project.md');
 const LABELLED = [
@@ -36,13 +36,12 @@ function runGate(defaults) {
       fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
       fs.writeFileSync(path.join(home, '.gsd', 'defaults.json'), defaults);
     }
-    const r = spawnSync('bash', ['-c', `${gateBlock()}\nprintf '\\n@@%s' "$SAVED_PREF_KEYS"`], {
-      encoding: 'utf8',
-      timeout: QUICK_SPAWN_TIMEOUT_MS,
+    const r = runHook('-c', [`${gateBlock()}\nprintf '\\n@@%s' "$SAVED_PREF_KEYS"`], {
+      interpreter: 'bash',
+      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_HOME: home },
-      stdio: ['ignore', 'pipe', 'pipe'],
     });
-    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.exitCode, 0, r.stderr);
     const [out, keys] = r.stdout.split('\n@@');
     return { keys: keys === '' ? [] : keys.split(' '), reason: out.trim(), stderr: r.stderr };
   } finally {
