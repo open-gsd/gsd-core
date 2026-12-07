@@ -251,7 +251,7 @@ describe('research-provider boundary: LOW classification', () => {
     );
   });
 
-  test('webrouter, no verdict → LOW (#7005)', () => {
+  test('webrouter, no verdict → LOW (#7005) (control)', () => {
     assert.equal(
       classifyConfidence({ provider: 'webrouter' }),
       'LOW'

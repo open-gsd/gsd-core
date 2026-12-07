@@ -358,7 +358,7 @@ describe('research-provider: webrouter is opt-in (#7005)', () => {
     assert.equal(web[web.length - 1], 'websearch');
   });
 
-  test('webrouter is not in the docs or scrape waterfalls', () => {
+  test('webrouter is not in the docs or scrape waterfalls (control)', () => {
     assert.ok(!PROVIDER_WATERFALL.docs.includes('webrouter'));
     assert.ok(!PROVIDER_WATERFALL.scrape.includes('webrouter'));
   });
@@ -373,7 +373,7 @@ describe('research-provider: webrouter is opt-in (#7005)', () => {
     assert.equal(providerAvailability({ webrouter_search: true }).webrouter, true);
   });
 
-  test('unset webrouter_search falls through to websearch (nothing sent to WebRouter)', async () => {
+  test('unset webrouter_search falls through to websearch (nothing sent to WebRouter) (control)', async () => {
     assert.equal(await pickWeb(NO_PREMIUM), 'websearch');
     assert.equal(await pickWeb({}), 'websearch');
   });
@@ -382,7 +382,7 @@ describe('research-provider: webrouter is opt-in (#7005)', () => {
     assert.equal(await pickWeb({ ...NO_PREMIUM, webrouter_search: true }), 'webrouter');
   });
 
-  test('every earlier web provider still wins over webrouter', async () => {
+  test('every earlier web provider still wins over webrouter (control)', async () => {
     assert.equal(await pickWeb({ ...NO_PREMIUM, exa_search: true, webrouter_search: true }), 'exa');
     assert.equal(await pickWeb({ ...NO_PREMIUM, tavily_search: true, webrouter_search: true }), 'tavily');
     assert.equal(await pickWeb({ ...NO_PREMIUM, perplexity: true, webrouter_search: true }), 'perplexity');
@@ -390,7 +390,7 @@ describe('research-provider: webrouter is opt-in (#7005)', () => {
     assert.equal(await pickWeb({ ...NO_PREMIUM, serply_search: true, webrouter_search: true }), 'serply');
   });
 
-  test('docs and scrape questions never route to webrouter', async () => {
+  test('docs and scrape questions never route to webrouter (control)', async () => {
     const config = { ...NO_PREMIUM, webrouter_search: true };
     assert.notEqual(await pickWeb(config, 'docs'), 'webrouter');
     assert.notEqual(await pickWeb(config, 'scrape'), 'webrouter');
