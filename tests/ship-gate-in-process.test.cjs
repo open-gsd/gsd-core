@@ -18,7 +18,7 @@ const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS,
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { WOULD_REFUSE_FIELDS, check: checkOpenWorkText } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
+const { WARNING_KEYS, WOULD_REFUSE_FIELDS, check: checkOpenWorkText } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
 
 /** NOT a subprocess spawn timeout. Fixture DATA: a declarative predicate `timeout` (seconds) whose conversion to milliseconds G19b asserts at the shell seam. */
 const PREDICATE_TIMEOUT_FIXTURE_SECONDS = 2;
@@ -242,7 +242,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const { blocked, warnings } = verdictOf(BOTH_DIRS, noShell);
     assert.deepEqual(blocked, []);
     assert.deepEqual(warnings.map((w) => [w.kind, w.cap_id, w.phase]), [['skipped_phase', 'open-work', '01'], ['skipped_phase', 'open-work', '02']]);
-    for (const w of warnings) assert.deepEqual(Object.keys(w).sort(), ['cap_id', 'detail', 'kind', 'phase']);
+    for (const w of warnings) assert.deepEqual(Object.keys(w).sort(), WARNING_KEYS);
   });
 
   test('G16 G16e G16f G16g G16d UNREADABLE window scope: halt blocks once, skip warns once, prose-only warns by kind, no capability is silent', (t) => {
