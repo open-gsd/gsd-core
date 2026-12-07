@@ -3598,7 +3598,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(conditionLineProblems('- Commit them:\n\n  ```bash\n  git add {test_files}\n  ```\n').length, 1, 'an indented fence is read');
   });
 
-  test('the repo scans of the commit checks report the offending file', (t) => {
+  test('the unscoped-git-commit repo scan reports the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'commands'));
