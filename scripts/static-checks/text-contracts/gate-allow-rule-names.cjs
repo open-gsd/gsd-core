@@ -5,12 +5,13 @@
 // tests/token-scanner.process.test.cjs pin what the rule does.
 
 const path = require('node:path');
+const { splitLines } = require('../../../gsd-core/bin/lib/text-lines.cjs');
 
 const SCANNER = 'gsd-core/bin/lib/token-scanner.cjs';
 const DOCS = 'docs/reference/gate-predicates.md';
 
 const { codeSpans: spans } = require('./lib/audit-milestone-open-work-step.cjs');
-const line = (text, start) => text.split('\n').find((l) => l.startsWith(start)) ?? '';
+const line = (text, start) => splitLines(text).find((l) => l.startsWith(start)) ?? '';
 // The names stand before the first full stop of the line.
 const documented = (text, start) => spans(line(text, start).split('. ')[0]);
 const same = (a, b) => JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort());
