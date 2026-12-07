@@ -165,6 +165,13 @@ function verifySummaryCore(
   const isProbableProjectFile = (candidate: string): boolean => {
     // Only repo-relative paths — a bare filename is too ambiguous to locate.
     if (!candidate.includes('/')) return false;
+    // Home-relative (`~/.gitconfig`, `~user/x`) and variable-prefixed (`$HOME/x`,
+    // `${HOME}/x`, `$XDG_CONFIG_HOME/x`) paths name a place outside the project.
+    // Node expands neither `~` nor `$VAR`, so the containment guard below would
+    // resolve them to `<project>/~/...` and probe a file that was never claimed
+    // there (#7024). Skip them like an absolute path outside the project; expanding
+    // them would turn this advisory into a probe outside the project.
+    if (candidate.startsWith('~') || candidate.startsWith('$')) return false;
     // URLs, protocol-relative links, and any other scheme.
     if (candidate.startsWith('http') || candidate.startsWith('//')) return false;
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) return false;
