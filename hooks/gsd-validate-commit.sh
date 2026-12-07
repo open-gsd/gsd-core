@@ -170,15 +170,22 @@ fi
 # A naive `^git\s+commit` regex misses all three; this guard fixes that (#3129).
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 CLASSIFY_ERR=$(mktemp)
-GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" node -e "
+# The command text goes in on STDIN, never as an argument (#6818): under Windows Git
+# Bash (MSYS2) an argument that starts with a path, or with `NAME=/path`, is rewritten
+# to a Windows path (`D:/Program Files/Git/usr/bin/git ...`) when a native executable
+# starts, the tokenizer then splits it at the space, and a full-path or env-prefixed
+# `git commit` is read as "not a commit". stdin is never converted. The script reads
+# it before anything can throw, so the writer never meets a closed pipe.
+printf '%s' "$CMD" | GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" node -e "
   try {
+    const cmd=require('fs').readFileSync(0,'utf8');
     const {isGitSubcommand}=require(process.env.GIT_CMD_LIB);
-    process.exit(isGitSubcommand(process.argv[1],'commit')?0:1);
+    process.exit(isGitSubcommand(cmd,'commit')?0:1);
   } catch(e) {
     process.stderr.write('CLASSIFIER_THREW: '+(e&&e.message?e.message:String(e)));
     process.exit(3);
   }
-" "$CMD" 2>"$CLASSIFY_ERR" || CLASSIFY_STATUS=$?
+" 2>"$CLASSIFY_ERR" || CLASSIFY_STATUS=$?
 # Pre-initialised, NOT left to `${...:-0}` alone: the capture below only
 # assigns on the `||` branch, so on SUCCESS the variable keeps whatever it
 # already held — and an EXPORTED variable of this name is inherited from the
