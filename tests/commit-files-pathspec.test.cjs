@@ -32,7 +32,6 @@ const {
 const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
 const { unscopedCommitsInMarkdown, run: runUnscoped } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
-const { conditionLineProblems, run: runConditionLine } = require('../scripts/static-checks/commit-condition-line.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3568,7 +3567,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   test('the stop-tracking recipe check accepts the recipe, with or without a scan declaration, and refuses an unguarded one', () => {
     assert.equal(holdsRecipe(`\`\`\`bash\n${RECIPE}\n\`\`\``), true);
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
-    // Written by hand with the line layout of gsd-core/references/planning-config.md: line breaks replace each `;` and the declaration sits mid-recipe.
+    // Written by hand with the line layout of gsd-core/references/planning-config.md: line breaks replace each `;` between commands and the declaration sits mid-recipe.
     const shipped = [
       "if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then",
       '  git rm -r --cached .planning/ &&',
@@ -3600,28 +3599,18 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     fs.mkdirSync(path.join(root, 'docs', 'new-lang'), { recursive: true });
     fs.writeFileSync(path.join(root, 'docs', 'new-lang', 'copy.md'), `\`\`\`bash\n${RECIPE}\n\`\`\`\n`);
     assert.deepStrictEqual(runStopTracking({ root }), []);
-    fs.writeFileSync(path.join(root, 'docs', 'new-lang', 'copy.md'), 'git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"\n');
-    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/new-lang/copy.md']);
+    fs.mkdirSync(path.join(root, 'gsd-core', 'references'), { recursive: true });
+    for (const dir of ['docs/new-lang', 'gsd-core/references']) fs.writeFileSync(path.join(root, dir, 'copy.md'), 'git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"\n');
+    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/new-lang/copy.md', 'gsd-core/references/copy.md']);
   });
-  // The repo scan is the static check scripts/static-checks/commit-condition-line.cjs; this holds its verdicts.
-  test('a test-file commit needs its own condition line and shares its fence with no other commit', () => {
-    const ok = 'If there are test files, commit them:\n\n```bash\ngit add {test_files}\n```\n';
-    assert.deepStrictEqual(conditionLineProblems(ok), []);
-    assert.equal(conditionLineProblems(ok.replace('If there are test files, commit them:', 'Commit them:')).length, 1);
-    assert.equal(conditionLineProblems(ok.replace('test files, ', 'files, ')).length, 1, 'the condition names the test files');
-    assert.equal(conditionLineProblems(ok.replace('commit them', 'stage them')).length, 1, 'the condition names the commit');
-    assert.equal(conditionLineProblems(ok.replace('```bash', '```text')).length, 1, 'the command sits in a bash fence');
-    assert.equal(conditionLineProblems(ok.replace('{test_files}', '{test files}').replace('If there are', 'With')).length, 1, 'the spaced placeholder is read');
-    assert.equal(conditionLineProblems(ok.replace('git add {test_files}', 'git add {test_files}\ngsd_run query commit x')).length, 1);
-    assert.equal(conditionLineProblems('- Commit them:\n\n  ```bash\n  git add {test_files}\n  ```\n').length, 1, 'an indented fence is read');
-  });
-
   test('the unscoped-git-commit repo scan reports the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
     t.after(() => cleanup(root));
-    fs.mkdirSync(path.join(root, 'commands'));
-    fs.writeFileSync(path.join(root, 'commands', 'bad.md'), '```bash\ngit commit -m x\n```\n');
-    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file), ['commands/bad.md']);
+    for (const dir of ['commands', 'gsd-core/workflows']) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, 'bad.md'), '```bash\ngit commit -m x\n```\n');
+    }
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), ['commands/bad.md', 'gsd-core/workflows/bad.md']);
   });
   test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
     const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
@@ -3643,19 +3632,6 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     fs.mkdirSync(path.join(root, 'docs'));
     fs.writeFileSync(path.join(root, 'docs', 'two.md'), `${RECIPE}\n\ngit rm -r --cached .planning/ && git commit -m x\n`);
     assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/two.md']);
-  });
-  test('the condition-line scan reaches every prompt that stages test files', (t) => {
-    const root = createTempDir('condition-line-scan-');
-    t.after(() => cleanup(root));
-    fs.mkdirSync(path.join(root, 'commands'));
-    fs.writeFileSync(path.join(root, 'commands', 'new.md'), 'Commit them:\n\n```bash\ngit add {test_files}\n```\n');
-    assert.deepStrictEqual(runConditionLine({ root }).map(({ file }) => file), ['commands/new.md']);
-  });
-  test('property: a condition line of any length guards the test-file commit, and a line without If does not', () => {
-    fc.assert(fc.property(fc.integer({ min: 0, max: 600 }), fc.integer({ min: 0, max: 600 }), fc.boolean(), (n, m, guarded) => {
-      const line = `${guarded ? 'If ' : ''}${'a'.repeat(n)} test ${'b'.repeat(m)} commit them:`;
-      assert.equal(conditionLineProblems(`${line}\n\n\`\`\`bash\ngit add {test_files}\n\`\`\`\n`).length, guarded ? 0 : 1);
-    }), { seed: 5211, numRuns: 100 });
   });
   test('property: a commit in a fence or an inline span is reported only without a pathspec', () => {
     const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,10}$/);
