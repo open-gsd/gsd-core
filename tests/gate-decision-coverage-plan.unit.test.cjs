@@ -254,7 +254,7 @@ const CASES = [
             category: '',
           },
         ],
-        message: '## Decision Coverage Gap\n\n1 CONTEXT.md decision(s) are not covered by any plan:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nResolve by citing `D-NN:` in any of the scanned plan surfaces: front-matter\n`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`\nheading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`\ntag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.\nOR move the decision to `### Claude\'s Discretion` / tag it `[informational]` if it should not be tracked.',
+        message: '## Decision Coverage Gap\n\n1 CONTEXT.md decision(s) are not covered by any plan:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nResolve by citing `D-NN:` in any of the scanned plan surfaces: front-matter\n`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`\nheading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`\ntag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.\nOR move the decision to `### Claude\'s Discretion`, or tag it `- **D-NN [informational]:** text` (the tag goes inside the bold, next to the id) if it should not be tracked.',
       };
     },
   },

@@ -196,9 +196,10 @@ Track coverage as you go.
 - Created via `/gsd:phase --insert`
 - Execute between integers: 1 → 1.1 → 1.2 → 2
 
-**Starting number:**
-- New milestone: Start at 1
-- Continuing milestone: Check existing phases, start at last + 1
+**Starting number:** the numbering mode in your spawn prompt decides. With no numbering mode in the prompt:
+- New project: start at Phase 1.
+- New milestone: continue from the previous milestone's last phase number + 1, unless the prompt selects `--reset-phase-numbers` (then start at Phase 1).
+- Continuing milestone: check existing phases, start at last + 1.
 
 ## Phase ID Convention
 
