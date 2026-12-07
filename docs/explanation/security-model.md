@@ -325,7 +325,8 @@ file), holds no readable entry, or holds a future-dated entry or one
 older than 12 hours, and, where workstreams exist, a dispatch with no
 session id. Each `init` where the guard applies removes this project's
 carry files that hold no readable entry newer than 7 days, an empty,
-unreadable or oversized file included. The legitimate-escalation record
+unreadable or oversized file included. One sweep reads at most 64 carry
+files. The legitimate-escalation record
 `.gsd/model-escalation-<agent>.json` is unauthenticated, so any
 orchestrator that passes a model of the same tier family within its
 10-minute window is allowed; when both the dispatch and the record carry

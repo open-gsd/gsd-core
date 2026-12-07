@@ -98,6 +98,6 @@ Written 2026-12-01. [ADR-1411](1411-resolution-provenance.md) requires that a pr
 
 ## Amendment (2026-12-07): one sweep reads a bounded number of carry files
 
-Written 2026-12-07 and amends the sweep of the 2026-11-30 amendment. It records the bound that Minor 8 of the maintainer review of [PR #6923](https://github.com/open-gsd/gsd-core/pull/6923) led to.
+Written 2026-12-07 and amends the sweep of "Amendment (2026-11-30): carry reads and record corrections". It records the bound that Minor 8 of the maintainer review of [PR #6923](https://github.com/open-gsd/gsd-core/pull/6923) led to.
 
-- One `init` where the guard applies reads at most 64 carry files of the project (`INIT_WORKSTREAM_SWEEP_MAX`). When more files exist, each sweep starts at a different file, so a later sweep reaches the rest.
+- One sweep reads at most 64 carry files of the project (`INIT_WORKSTREAM_SWEEP_MAX`). When more files exist, the time of the sweep sets the file it starts at.
