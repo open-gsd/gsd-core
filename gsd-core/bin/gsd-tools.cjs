@@ -2045,7 +2045,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // through the existing `review-lane plan` interface") rather than the interpreter's
       // simpler default plan callback, which does not resolve per-host effort.
       const planFn = (lane, laneCtx) => {
-        const effort = effortFor(lane.slug);
+        const effort = effortFor(lane);
         return resolveLanePlan({
           lane, configGet: laneCtx.configGet, runDir: laneCtx.runDir, repoRoot: laneCtx.repoRoot,
           effortArgs: effort.argv, effortValue: effort.value,

@@ -892,6 +892,55 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
     }
   });
 
+  // #6989: the dispatch-step route's plan callback passed `lane.slug` to `effortFor`, which
+  // expects the lane descriptor, so a configured `review.effort.<lane>` never reached the spawned
+  // reviewer. Drives the REAL route with a claude-shaped shim on PATH and checks the argv it got.
+  test('review-lane dispatch-step passes the configured review effort to the spawned reviewer (#6989)', { skip: process.platform === 'win32' }, () => {
+    const tmpDir = createTempGitProject();
+    const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6989-shim-'));
+    try {
+      const seenArgv = path.join(shimDir, 'argv.txt');
+      fs.writeFileSync(
+        path.join(shimDir, 'claude'),
+        '#!/usr/bin/env bash\n'
+        + 'cat >/dev/null\n'
+        + `printf '%s\\n' "$@" > "${seenArgv}"\n`
+        + 'echo "a review body long enough to clear the empty-output guard."\n',
+        { mode: 0o755 },
+      );
+      fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, '.planning', 'config.json'),
+        JSON.stringify({ review: { effort: { claude: 'xhigh' } } }, null, 2),
+      );
+      fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, 'src', 'foo.ts'), 'export const foo = 1;\n');
+
+      const result = runNode(
+        [GSD_TOOLS_BIN, 'review-lane', 'dispatch-step',
+          '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
+          '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'claude',
+          '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
+        {
+          cwd: tmpDir,
+          timeoutMs: PROBE_TIMEOUT_MS,
+          input: 'src/foo.ts\n',
+          env: { ...process.env, PATH: `${shimDir}${path.delimiter}${process.env.PATH}` },
+        },
+      );
+      assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
+      assert.ok(fs.existsSync(seenArgv), `the claude shim never ran; stdout was: ${result.stdout}`);
+      const argv = fs.readFileSync(seenArgv, 'utf8').trim().split(/\r?\n/);
+      assert.ok(
+        argv.includes('--effort') && argv.includes('xhigh'),
+        `the configured review.effort.claude ("xhigh") did not reach the dispatched reviewer's argv: ${JSON.stringify(argv)}`,
+      );
+    } finally {
+      cleanup(tmpDir);
+      cleanup(shimDir);
+    }
+  });
+
   test('review-lane explicit-from-argv matches CLI flags against the merged roster (#4209 RQ-02)', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--', '--codex', '--agy'],
