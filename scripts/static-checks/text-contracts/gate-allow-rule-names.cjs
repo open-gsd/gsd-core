@@ -19,8 +19,8 @@ const same = (a, b) => JSON.stringify([...new Set(a)].sort()) === JSON.stringify
 module.exports = {
   id: 'gate-allow-rule-names',
   issue: '#5482',
-  check(ctx, load = () => require(path.join(__dirname, '..', '..', '..', SCANNER))) {
-    const code = load();
+  check(ctx) {
+    const code = require(path.join(__dirname, '..', '..', '..', SCANNER));
     const CHECKS = [
       ['data commands', (t) => same(documented(t, '- Data commands:'), code.DATA_COMMANDS)],
       ['script runners', (t) => same(documented(t, '- Script runners:'), code.SCRIPT_COMMANDS)],

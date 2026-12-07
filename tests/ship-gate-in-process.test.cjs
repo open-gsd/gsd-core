@@ -315,6 +315,9 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     // The load error, the point and the remedy are the resolver's message, forwarded unchanged.
     const { loadFailedGates } = resolveActiveHooksForPoint(stubProjectContext(tmpDir), 'ship:pre', { quiet: true });
     assert.deepEqual(warnings.map((w) => w.detail), loadFailedGates.map((g) => g.message));
+    for (const g of loadFailedGates) {
+      for (const part of ['ship:pre', g.reason, g.removeCommand]) assert.ok(g.message.includes(part), part);
+    }
     const { blockedGates } = loadRegistry({ includeInstalled: true, cwd: tmpDir })._overlay;
     assert.deepEqual(loadFailedGates.map((g) => [g.reason, g.removeCommand]), blockedGates.map((g) => [g.reason, 'gsd capability remove open-work']));
     // A directory name that is not a canonical id reaches neither cap_id nor a runnable command.
@@ -369,6 +372,7 @@ describe('milestone complete writes stderr only when a ship:pre gate warns (#548
     const r = runGsdToolsCaptured('milestone complete v1.0 --name MVP --confirm', project.tmpDir, isolatedEnv({ home: project.home }));
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(r.stderr !== '', warns, r.stderr);
+    assert.equal('gate_warnings' in JSON.parse(r.stdout), warns, r.stdout);
   };
   const closes = (writeCap, warns) => {
     writeGateCap(project.home, writeCap);
@@ -400,7 +404,7 @@ describe('milestone complete writes stderr only when a ship:pre gate warns (#548
     closes({ command: 'exit 3', onError: 'skip' }, true);
   });
 
-  test('an unreadable window scope without a gate-declaring capability does not warn', () => {
+  test('an unreadable window scope without a gate-declaring capability does not warn (control: the base closes silently too)', () => {
     seedUnreadable();
     closesWithWarnings(false);
   });

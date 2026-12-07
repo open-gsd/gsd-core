@@ -1467,6 +1467,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     milestones_updated: milestonesUpdated,
     state_updated: stateUpdated,
     preservation_warnings: preservationWarnings,
+    // CONTEXT.md: a mutation verb returns its advisory warnings; the same typed entries the --check-gates dry-run lists.
+    ...(gateWarnings.length > 0 ? { gate_warnings: gateWarnings } : {}),
     ...(movedPositionLines.length > 0 ? { moved_current_position_lines: movedPositionLines } : {}),
     ...(releaseMapReport ? { release_map: releaseMapReport } : {}),
   };
