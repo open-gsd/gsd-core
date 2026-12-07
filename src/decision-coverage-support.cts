@@ -297,7 +297,7 @@ export function buildPlanMessage(uncovered: UncoveredItem[]): string {
     '`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`',
     'heading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`',
     'tag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.',
-    'OR move the decision to `### Claude\'s Discretion` / tag it `[informational]` if it should not be tracked.',
+    'OR move the decision to `### Claude\'s Discretion`, or tag it `- **D-NN [informational]:** text` (the tag goes inside the bold, next to the id) if it should not be tracked.',
   ].join('\n');
 }
 
