@@ -1074,7 +1074,8 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       publishStateContract(stubProjectContext(tmpDir));
       // With no workstream directory the publisher writes no state.json and so no entry.
       const published = path.join(planningPaths(stubProjectContext(tmpDir)).planning, 'state.json');
-      if (expected && fs.existsSync(published)) assert.ok(isIgnored(tmpDir, toPosixPath(path.relative(tmpDir, published))));
+      assert.strictEqual(fs.existsSync(published), !shape.noWsDir);
+      if (expected && !shape.noWsDir) assert.ok(isIgnored(tmpDir, toPosixPath(path.relative(tmpDir, published))));
       else assert.strictEqual(excludeSize(tmpDir), before);
       if (shape.ignored) assert.strictEqual(wroteRuleFile(tmpDir), expected, 'the migration starts only through an open gate');
     });

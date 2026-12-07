@@ -116,11 +116,17 @@ describe('W034 remedy under a real bash (#5505)', () => {
     assert.deepEqual(tracked.filter((f) => f.endsWith('/STATE.md')).sort(), rels.filter((f) => f.endsWith('/STATE.md')).sort());
     for (const rel of rels) assert.ok(fs.existsSync(path.join(cwd, rel)), `${rel} stays on disk`);
   });
+});
+
+describe('W034 path grammar as real git reads it (#5505)', () => {
+  let restoreGitConfig;
+  beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
+  afterEach(() => restoreGitConfig());
 
   // Property: over every `.planning/<segments>/state.json` shape, git lists a path through the owner's
   // STATE_JSON_PATHSPECS exactly when the owner's matcher accepts it (every possible project directory
   // holds a marker, so only the path shape decides); the pathspecs and the matcher are one grammar.
-  test('W034 property: STATE_JSON_PATHSPECS and the matcher accept the same paths (one scope list)', (t) => {
+  test('W034 property: real git lists through STATE_JSON_PATHSPECS exactly what the matcher accepts', (t) => {
     const names = ['p', 'workstreams', 'w'];
     const shapes = [[]];
     for (let depth = 1; depth <= 3; depth++) {
