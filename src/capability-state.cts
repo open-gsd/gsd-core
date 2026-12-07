@@ -619,7 +619,7 @@ function resolveCapabilityRuntimeState(
   let registry = loaded;
   if (skippedCapability !== undefined) {
     // The generator owns which profiles and surface clusters a capability's skills join.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5482: the generator is plain CJS
     const generator = require('../../../scripts/gen-capability-registry.cjs') as Record<'deriveCapabilityClusters' | 'deriveProfileMembership', (capMap: Map<string, unknown>) => Record<string, unknown>>;
     const only = new Map<string, unknown>([[skippedCapability.id, skippedCapability]]);
     registry = {
