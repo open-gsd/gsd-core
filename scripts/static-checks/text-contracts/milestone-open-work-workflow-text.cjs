@@ -23,10 +23,27 @@ function closePreflight(text) {
   const pre = lines.findIndex((l) => PREFLIGHT.test(l));
   const review = at('PROJECT_MD_REVIEW');
   if (pre < 0) return 'a milestone.complete --dry-run preflight line must exist';
-  if (!(pre < at('<step name="verify_readiness">'))) return 'the preflight must precede the acknowledge and Known Gaps writes';
+  if (!(pre < at('If user chooses [A]'))) return 'the preflight must precede the acknowledge and Known Gaps writes';
   if (!(pre < review)) return 'the preflight must precede the PROJECT.md review';
   if (!(pre < at('complete-milestone/steps/release-map.md'))) return 'the preflight must precede the release-map tags';
   return lines.slice(pre, review).some((l) => l.includes('would_refuse')) || 'the preflight must read would_refuse';
+}
+
+// Every command line that closes or audits a milestone must name the same workstream; prose mentions do not match.
+const WS_TOKEN = '${GSD_WS:+--ws=${GSD_WS##* }}';
+const SCOPED_CALL = /^\s{0,12}(?:[A-Z_]{1,30}=\$\(|if ! )?gsd_run query (?:milestone[. ]complete|audit-open)\b/;
+const SCOPED_CALL_COUNTS = {
+  'gsd-core/workflows/complete-milestone.md': 4,
+  'gsd-core/workflows/complete-milestone/detail/elaboration.md': 9,
+  'gsd-core/workflows/complete-milestone/steps/release-map.md': 1,
+};
+
+function scopedCalls(count) {
+  return (text) => {
+    const calls = splitLines(text).filter((l) => SCOPED_CALL.test(l));
+    const bad = calls.filter((l) => !l.includes(WS_TOKEN) || (l.includes('--confirm') && !l.includes('--json-errors')));
+    return (calls.length === count && bad.length === 0) || `${calls.length} calls, unscoped or unframed: ${bad.join(' / ')}`;
+  };
 }
 
 function refusalReason(text) {
@@ -78,12 +95,11 @@ module.exports = {
     ctx.doc('gsd-core/workflows/complete-milestone.md')
       .satisfies(closePreflight, 'the workflow must preview the close and stop on would_refuse before PROJECT.md, tags or archive')
       .satisfies(refusalReason, 'the close step must branch on milestone_gate_blocked')
-      .satisfies((text) => {
-        const calls = splitLines(text).filter((l) => /gsd_run query milestone[. ]complete .*--(confirm|check-gates)/.test(l));
-        return (calls.length === 3 && calls.every((l) => l.includes('${GSD_WS:+--ws=${GSD_WS##* }}') && (l.includes('--check-gates') || l.includes('--json-errors')))) || `close calls: ${calls.join(' / ')}`;
-      }, 'the preview and both --confirm calls must forward --ws, and the --confirm calls must pass --json-errors')
       .satisfies((text) => splitLines(text).filter((l) => codeSpans(l).includes('would_refuse')).some((l) => codeSpans(l).includes('gate_warnings')) || false,
         'the close preview must name a non-empty gate_warnings next to would_refuse');
+    for (const [doc, count] of Object.entries(SCOPED_CALL_COUNTS)) {
+      ctx.doc(doc).satisfies(scopedCalls(count), 'every close and audit-open call must forward --ws, and each --confirm call must pass --json-errors');
+    }
     const audit = ctx.doc('gsd-core/workflows/audit-milestone.md');
     audit.satisfies(auditStep, 'audit step 5.6 must list the open work and map each gate_warnings key to its open_work key')
       .satisfies(auditReport, 'the open-work entries need a slot in the report line and the success criteria');

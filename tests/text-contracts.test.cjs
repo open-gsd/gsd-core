@@ -568,7 +568,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'agents/gsd-phase-researcher.md', 'gsd-core/templates/research.md', 'commands/gsd/import.md', 'gsd-core/workflows/import.md',
     'gsd-core/references/gates.md', 'gsd-core/workflows/execute-phase.md', 'agents/gsd-plan-checker.md', 'agents/gsd-verifier.md',
     'gsd-core/references/ios-scaffold.md', 'agents/gsd-executor.md', 'gsd-core/references/universal-anti-patterns.md',
-    'gsd-core/workflows/audit-milestone.md', 'gsd-core/workflows/complete-milestone.md', 'gsd-core/workflows/ship.md', 'docs/reference/gate-predicates.md', 'gsd-core/workflows/execute-plan.md', 'gsd-core/workflows/transition.md',
+    'gsd-core/workflows/audit-milestone.md', 'gsd-core/workflows/complete-milestone.md', 'gsd-core/workflows/complete-milestone/detail/elaboration.md', 'gsd-core/workflows/complete-milestone/steps/release-map.md', 'gsd-core/workflows/ship.md', 'docs/reference/gate-predicates.md', 'gsd-core/workflows/execute-plan.md', 'gsd-core/workflows/transition.md',
     'commands/gsd/new-project.md', 'skills/gsd-new-project/SKILL.md', 'pi/package-skills/gsd-new-project/SKILL.md',
     'commands/gsd/new-milestone.md', 'skills/gsd-new-milestone/SKILL.md', 'pi/package-skills/gsd-new-milestone/SKILL.md',
     // Batch 7.
@@ -608,6 +608,11 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/next.md', 'PLAN_STRATEGY="converge"', 'adr-15-progress-converge'],
     ['commands/gsd/progress.md', '--cross-ai', 'adr-15-progress-converge'],
     ['docs/reference/gate-predicates.md', '`cmp`', 'gate-allow-rule-names'],
+    ['gsd-core/workflows/complete-milestone.md', 'PROJECT_MD_REVIEW', 'milestone-open-work-workflow-text'],
+    ['gsd-core/workflows/complete-milestone.md', 'If the command fails with reason', 'milestone-open-work-workflow-text'],
+    ['gsd-core/workflows/complete-milestone/steps/release-map.md', '${GSD_WS:+--ws=${GSD_WS##* }}', 'milestone-open-work-workflow-text'],
+    ['gsd-core/workflows/audit-milestone.md', 'gaps.open_work', 'milestone-open-work-workflow-text'],
+    ['gsd-core/workflows/audit-milestone.md', '{gate_message}', 'milestone-open-work-workflow-text'],
     ['gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'OVERRIDES the `workflow.plan_review_convergence` config gate', 'autonomous-converge'],
   ]) {
     test(`removing ${JSON.stringify(phrase)} from ${rel} fails ${contract}`, (t) => {
