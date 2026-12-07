@@ -22,7 +22,7 @@ const { output, error } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
-import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent } from './shell-command-projection.cjs';
 import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
@@ -361,11 +361,52 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
   return { content: fileContent.trimEnd() + '\n\n' + newContent + '\n', action: 'appended' };
 }
 
-function detectManualEdit(fileContent: string, sectionName: string, expectedContent: string): boolean {
+/**
+ * True when a managed section was edited by hand, so `--auto` keeps it (#7040). The
+ * section is unedited when it matches one of `references` (the body generated now, then
+ * the fallback body written while the source was missing) by either of:
+ *   (a) the comparison `--auto` always made (trim, collapse 3+ newlines); first, so no
+ *       section regenerated before is skipped now;
+ *   (b) the persisted form: the reference replaces the section in the file as read, that
+ *       document is normalized as `platformWriteSync` normalizes it against the file
+ *       (`prior`), and the section read back equals the section on disk, line endings
+ *       aside. Only the reference is normalized, so a blank line added or removed by hand
+ *       still counts. The whole document is normalized, as the post-write re-read that
+ *       `contentChangedAfterNormalize` allows, because a section normalized alone can
+ *       differ from it inside the file. Bad markers keep comparison (a) only.
+ */
+function detectManualEdit(
+  fileContent: string,
+  persistedContent: string,
+  outputPath: string,
+  sectionName: string,
+  references: string[],
+): boolean {
   const currentContent = extractSectionContent(fileContent, sectionName);
   if (currentContent === null) return false;
   const normalize = (s: string) => s.trim().replace(/\n{3,}/g, '\n\n');
-  return normalize(currentContent) !== normalize(expectedContent);
+  if (references.some((reference) => normalize(currentContent) === normalize(reference))) return false;
+
+  const endMarker = `<!-- GSD:${sectionName}-end -->`;
+  const startIdx = persistedContent.indexOf(`<!-- GSD:${sectionName}-start`);
+  const endIdx = persistedContent.indexOf(endMarker);
+  const startTagEnd = startIdx === -1 ? -1 : persistedContent.indexOf('-->', startIdx);
+  if (startIdx === -1 || endIdx === -1 || startTagEnd === -1 || startTagEnd + 3 > endIdx) return true;
+  const before = persistedContent.substring(0, startTagEnd + 3);
+  const after = persistedContent.substring(endIdx);
+
+  const persist = (document: string): string | null => extractSectionContent(
+    normalizeContent(outputPath, document, { prior: persistedContent }).content,
+    sectionName,
+  );
+  // The section on disk as written: the file normalized against itself only has CRLF
+  // turned into LF.
+  const current = persist(persistedContent);
+  if (current === null) return true;
+  // A reference holding the end-marker text cannot be read back from the file; it keeps
+  // comparison (a) only, as before #7040.
+  return !references.some((reference) => !reference.includes(endMarker)
+    && persist(`${before}\n${reference}\n${after}`) === current);
 }
 
 function extractMarkdownSection(content: string | null, sectionName: string): string | null {
@@ -1261,6 +1302,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   } else {
     action = 'updated';
     let fileContent = existingContent;
+    const autoFallbacks = buildClaudeMdFallbacks(resolveRuntime(cwd));
 
     for (const name of MANAGED_SECTIONS) {
       const gen = generated[name];
@@ -1274,7 +1316,13 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
           const expectedBody = (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback)
             ? `${heading}\n\n@${gen.linkPath}`
             : `${heading}\n\n${gen.content}`;
-          if (detectManualEdit(fileContent, name, expectedBody)) {
+          // #7040: a section still holding the fallback text this generator wrote while
+          // the source was missing is not a hand edit either.
+          const fallbackText = autoFallbacks[name];
+          const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
+            ? [expectedBody]
+            : [expectedBody, `${heading}\n\n${fallbackText}`];
+          if (detectManualEdit(fileContent, existingContent, outputPath, name, references)) {
             sectionsSkipped.push(name);
             const genIdx = sectionsGenerated.indexOf(name);
             if (genIdx !== -1) sectionsGenerated.splice(genIdx, 1);
