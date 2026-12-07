@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
 const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
@@ -57,8 +57,6 @@ function planningDirOf(cwd) {
 function statePathOf(cwd) {
   return path.join(planningDirOf(cwd), 'state.json');
 }
-
-// ─── 14. Call-site wiring (integration, real CLI) ──────────────────────────────
 
 describe('state.json never dirties the tree, as real git judges it (#5505)', () => {
   const w034 = (cwd) => {
@@ -738,7 +736,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   });
 });
 
-// ─── 14b. Git-ignore of the derived cache (#5505) ─────────────────────────────
+// ─── Git-ignore of the derived cache (#5505) ─────────────────────────────
 
 describe('state contract — real git ignores state.json via info/exclude (#5505)', () => {
   // this file runs real git and has Windows-only branches: it passes its own child_process so the conformance tier keeps it
@@ -871,6 +869,24 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     assert.deepStrictEqual(fs.readdirSync(exclude), []);
     assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), true);
   });
+
+  for (const [name, flags, status, reply] of [
+    ['duplicate', ['--staged-migration', '--staged-migration'], true, 'no_staged_migration'],
+    ['withAmend', ['--staged-migration', '--amend'], true, 'no_staged_migration'],
+    ['emptyAssignment', ['--staged-migration=', '--json-errors'], false, 'usage'],
+  ]) {
+    test(`stagedMigrationFlagNegativeForm:${name}`, (t) => {
+      const tmpDir = createTempGitProject();
+      t.after(() => cleanup(tmpDir));
+      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), 'edit\n');
+      const head = git(tmpDir, 'rev-parse', 'HEAD');
+      const run = runGsdTools(['commit', 'docs: x', ...flags, '--files', '.planning/STATE.md'], tmpDir);
+      assert.strictEqual(run.success, status);
+      assert.strictEqual(JSON.parse(status ? run.output : run.error).reason, reply);
+      assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head);
+      assert.deepStrictEqual(stagedPaths(tmpDir), []);
+    });
+  }
 
   test('aMigrationRuleFileThatCannotBeWrittenKeepsTheCopyTrackedAndPublishes', (t) => {
     const tmpDir = createTempGitProject();

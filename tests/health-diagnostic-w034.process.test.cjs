@@ -9,7 +9,7 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -143,7 +143,7 @@ describe('W034 remedy under a real bash (#5505)', () => {
         gitOrThrow(['add', '-f', '--', '.planning'], { cwd });
         const listed = gitOrThrow(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd }).split('\0').filter(Boolean).sort();
         gitOrThrow(['rm', '-rq', '--cached', '--', '.planning'], { cwd });
-        // `.planning/workstreams/state.json` is the one path the pathspec lists and the matcher refuses on purpose (GSD's own directory)
+        // The matcher refuses GSD's own directories on purpose. Of those, `names` builds only `workstreams`, so only its path is left out.
         const reserved = '.planning/workstreams/state.json';
         return JSON.stringify(listed.filter((rel) => rel !== reserved)) === JSON.stringify(chosen.filter((rel) => rel !== reserved && isStateJsonPublishPath(resolveProjectContext(cwd), rel)).sort());
       }),
