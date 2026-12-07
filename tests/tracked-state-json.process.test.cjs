@@ -18,7 +18,7 @@ const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
-const { setEnvForTest } = require('./helpers/isolated-env.cjs');
+const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
@@ -322,11 +322,22 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('git diff --cached --quiet --') && l.includes('state.json'));
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('git diff --cached --quiet') && l.includes('begin phase execution'));
     assert.ok(line, 'execute-phase.md holds the migration commit line');
     const script = `gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${line.replace('{state_path}', '.planning/STATE.md')}\n`;
-    const run = runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
-    assert.strictEqual(run.exitCode, 0, run.stderr);
+    const runLine = () => {
+      const run = runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }), timeoutMs: GIT_TIMEOUT_MS });
+      assert.strictEqual(run.exitCode, 0, run.stderr);
+    };
+    runLine();
+    // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
+    const head = git(tmpDir, 'rev-parse', 'HEAD');
+    const stateMd = path.join(tmpDir, '.planning', 'STATE.md');
+    const before = fs.readFileSync(stateMd);
+    fs.appendFileSync(stateMd, '\nmore\n');
+    runLine();
+    assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head);
+    fs.writeFileSync(stateMd, before);
     const wave = path.join(createTempDir('gsd-5505-wave-'), 'wt');
     t.after(() => cleanup(path.dirname(wave)));
     git(tmpDir, 'worktree', 'add', '-q', '-b', 'wave', wave);
@@ -1228,24 +1239,20 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     }
 
     // The carry's migration listing fails: nothing is carried and the discarded input is reported.
-    for (const [label, failing] of [
-      ['migrationListing', (args) => args.includes('--name-status')],
-    ]) {
-      test(`aCarryProbeThatFailsIsNotCarriedIntoAScopedCommit:${label}`, (t) => {
+    test('aCarryProbeThatFailsIsNotCarriedIntoAScopedCommit', (t) => {
         const tmpDir = trackedProject(t);
         fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
         git(tmpDir, 'add', '--', '.planning/STATE.md');
         git(tmpDir, 'commit', '-q', '-m', 'state');
         publishStateContract(stubProjectContext(tmpDir));
         fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
-        interceptGit(t, (args) => (failing(args) ? failedGit('fatal: bad object') : undefined));
+        interceptGit(t, (args) => (args.includes('--name-status') ? failedGit('fatal: bad object') : undefined));
         const c = runGsdToolsCaptured(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
         assert.strictEqual(c.exitCode, 0, c.stderr);
         assert.deepStrictEqual(committedPaths(tmpDir), ['.planning/STATE.md']);
         assert.ok(stagedPaths(tmpDir).includes('.planning/state.json'), 'the removal stays staged');
         assert.notStrictEqual(c.stderr, '', 'the discarded input is reported, not dropped silently');
-      });
-    }
+    });
 
     // A staged deletion of a file with the migration's rule-file bytes pairs with the staged add as a rename: it is still the user's.
     test('aStagedDeletionPairedWithTheMigrationsRuleFileAsARenameIsNotCarried', (t) => {
