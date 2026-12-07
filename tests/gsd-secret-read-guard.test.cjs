@@ -5218,7 +5218,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // header's list with it. Plain strings, not R``: `${` would interpolate.
     const shapes = [
       'echo "$\\\n(cat .env)"',
-      ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
       "if((' $(cat .env >&2) '));then :;fi",
       "{((' $(cat .env >&2) '));}",
       "echo $[ \\[ ' $(cat .env >&2) ' ]",
@@ -5251,6 +5250,12 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     test('denied since #5513: a `<<` with no tag before the `)` of a `$( )`', () => {
       const cmd = '$(E<<\n)\ncat .env';
       assertBlocked(runHook(bash(cmd)), cmd);
+    });
+    // Listed here until #6115: a `${…}` holding a quote now sends the command through the
+    // bash and zsh readings, which read the tag as those shells do.
+    test('denied since #6115: a heredoc tag whose `${…}` holds a quoted `}`', () => {
+      const cmd = ": <<${x#'}'}\n${x#'}'}\ncat .env\n";
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
     });
   });
 
@@ -6110,6 +6115,105 @@ describe('findSecretRead returns one result shape (#5255)', () => {
 });
 
 /**
+ * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash, a backtick, a `$(`,
+ * a `<(`, a `>(` or another `${` goes through the bash, zsh and dash readings, which pair its
+ * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word. In process
+ * (scanBashReadings), so the rows add no hook spawns.
+ * Plain strings, not R``: `${` would interpolate.
+ */
+describe('gsd-secret-read-guard: a command or a quoted `}` inside a `${…}` (#6115)', () => {
+  const SECRET_READ = { code: 'secret-read', text: '.env' };
+  // bash 5.2 runs the read in each of these. dash 0.5.12 runs it in each but the `${ … }` row
+  // holding `((` and the two process-substitution rows. A row marked `true` was denied before #6115 too (control).
+  const denied = [
+    ['a `$( )` in the word', 'echo ${x-$(cat .env)}'],
+    ['a backtick span in the word', 'echo ${x-`cat .env`}'],
+    ['an unquoted operator word', '${x-cat .env}', true],
+    ['a read after a single-quoted `}` in the word', "echo ${x:-'}'}; cat .env #'"],
+    ['a read after a double-quoted `}` in the word', ': ${foo:-"}"}; cat .env'],
+    ['a read after a `${ #…}` holding a quoted `}`', "echo ${ #'}'} & cat .env"],
+    ['a read on the line after a `${ … }` holding `((`', 'echo ${ (( "${ <<E ; }" ) }\ncat .env', true],
+    ['a `<( )` in the word', 'echo ${x-<(cat .env)}'],
+    ['a `>( )` in the word', 'echo ${x->(cat .env)}'],
+    ['a read after the `}` of a nested `${…}`', 'echo ${x-${y} #}; cat .env'],
+    ['a read after a backslash-escaped `}` in the word', 'echo ${x:-\\} #}; cat .env'],
+    ['a `$( )` in the word of a `${…}` after a plain one', 'echo ${HOME}; echo ${x-$(cat .env)}'],
+    ['a `$( )` on the line after the `${` that opens the word', 'echo ${x-\n$(cat .env)}'],
+  ];
+  for (const [label, cmd, control] of denied) {
+    test(`blocks ${label}: ${JSON.stringify(cmd)}${control ? ' (control)' : ''}`, () => {
+      assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+    });
+  }
+
+  // None of these names a protected file, and the guard allowed each of them before #6115 too (control).
+  const allowed = [
+    'echo ${x:-a b}',
+    "echo ${x:-'a b'}",
+    "echo ${x:-'}'}",
+    'echo ${x:-$(echo hi)}',
+    'printf "%s" "${x//\\//}"',
+  ];
+  for (const cmd of allowed) {
+    test(`allows ${JSON.stringify(cmd)} (control)`, () => {
+      assert.equal(checkBashCommand(cmd), null, cmd);
+    });
+  }
+
+  // The guard denied both commands before #6115 too (control).
+  test('a read after a plain expansion, and a plain read, stay denied (control)', () => {
+    for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+  });
+
+  // The guard denied both commands below before #6115, and they stay denied (probeBudgetLent). bash 5.2 runs the read;
+  // dash rejects the line.
+  test('a read, and a debugger launch, after a flagged `${…}` word stay denied (control)', () => {
+    const levels = 100;
+    let nest = `: ${' '.repeat(Math.ceil((1.2 * MAX_COMMAND_LENGTH) / levels))}`;
+    for (let i = 0; i < levels; i++) nest = `(( ${nest} ) ; : )`;
+    const upTo = `x=1; : \${x:-$( ${nest} )}; : $( # (\n (( 1 << 2 ))\n ); `;
+    assert.deepEqual(checkBashCommand(`${upTo}cat .env`), SECRET_READ, 'the read after the word');
+    const launch = checkBashCommand(`${upTo}claude --agent gsd-debugger`);
+    assert.equal(launch && launch.code, 'debugger-cli-spawn', 'the debugger launch after the word');
+  });
+
+  // These are not sent through the readings: each scan is charged the passes the guard charged it
+  // before #6115. A quote before a `${` or after its `}`, and a `(` with no `$`, `<` or `>`
+  // before it, do not call for them. The guard allowed each at the same cost before #6115 (control).
+  test('an expansion that does not call for the readings keeps its scan cost (control)', () => {
+    for (const [cmd, passes] of [
+      ['echo ${HOME:-/tmp} ${#x} ${y%%.*}', 4],
+      ['echo ${HOME} "a"', 2],
+      ['echo "a" ${HOME}', 2],
+      ['echo ${x:-(a)}', 4],
+    ]) {
+      assert.equal(checkBashCommand(cmd), null, cmd);
+      assert.equal(hookApi.workSpent().scan, passes * cmd.length, cmd);
+    }
+  });
+
+  const WORD = fc.string({ unit: fc.constantFrom(...'abxyz09 ./_-'), maxLength: 8 });
+  const OPTIONS = { seed: 6115, numRuns: 100 };
+
+  test('property: a `$( )` or backtick span between generated words in an expansion word is scanned', () => {
+    fc.assert(fc.property(WORD, WORD, fc.constantFrom('$(cat .env)', '`cat .env`'), fc.constantFrom('-', ':-', '+', ':+', '='), (a, b, span, op) => {
+      const cmd = `echo \${x${op}${a}${span}${b}}`;
+      assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
+    }), OPTIONS);
+  });
+
+  test('property: a quoted `}` does not end the expansion, so the read after the real end is scanned', () => {
+    fc.assert(fc.property(WORD, WORD, fc.constantFrom("'", '"'), (a, b, q) => {
+      const word = `${q}${a}}${b}${q}`;
+      const plain = `echo \${x:-${word}}`;
+      assert.equal(checkBashCommand(plain), null, plain);
+      const read = `${plain}; cat .env`;
+      assert.deepEqual(checkBashCommand(read), SECRET_READ, read);
+    }), OPTIONS);
+  });
+});
+
+/**
  * #4432: `hooks.secret_read_exempt` in `.planning/config.json` lets a project
  * exempt a named file from this guard, but only a file committed in HEAD as a
  * regular blob; Read/Grep resolve a relative path against the payload `cwd`,
@@ -6297,6 +6401,29 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     // the plain reading takes `'; mv a b` as an open quote and sees only `cat`.
     assertBlocked(run(bash(`cat ${pq} $'\\''; mv a b`)), "a $'…' span hiding mv", { tool: 'Bash', path: p });
     assertAllowed(run(bash(`cat ${pq} $'x'`)), "a $'…' word on a read-only line");
+    // #6115: a command in a `${…}` word runs before `cat` opens the file.
+    assertBlocked(run(bash(`cat ${pq} \${x:-$(mv a b)}`)), 'a mv in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x:-\`mv a b\`}`)), 'a mv in a backtick span in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x-<(mv a b)}`)), 'a mv in a process substitution in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x->(mv a b)}`)), 'a mv in an output process substitution in a `${…}` word', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} >(mv a b)`)), 'a mv in an output process substitution (control)', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} \${x:-$(echo hi)}`)), 'an echo in a `${…}` word', { tool: 'Bash', path: p });
+    assertAllowed(run(bash(`cat ${pq} \${x:-a}`)), 'a plain expansion on a read-only line (control)');
+    // The scan by grammar (#5267) holds no exemption, whatever the scans before it judged the line. The guard denied
+    // this line before #6115 too (control).
+    const grammarLine = `cat \r# $(mv a b)\ngrep \${x:-'}'}; cat ${pq} #'\ncat <<"\${x:-'"'}"; cat ${pq} #'`;
+    assertBlocked(run(bash(grammarLine)), 'a line the scan by grammar reads (control)', { tool: 'Bash' });
+    // bash runs the `mv` and no `cat`: `\r` is part of a word to it. The plain reading takes `\r` as a blank and judges
+    // `cat <listed>` read-only; the scan by grammar holds no exemption, so the line is denied.
+    assertBlocked(run(bash(`cat\r${pq} \r# $(mv a b)`)), 'a listed path the scan by grammar reads', { tool: 'Bash', path: p });
+    // #5513's heredoc readings judge the line again: one of them takes `}` as the end of the first tag. The guard
+    // denied this line before #6115 too (control).
+    const tagLine = `cat <<} mv a b ; cat <<\${' } ${pq} #'`;
+    assertBlocked(run(bash(tagLine)), 'a line the heredoc readings read another way (control)', { tool: 'Bash', path: p });
+    // #6560: the plain reading takes `#}` as a comment and judges the line read-only; bash reads `${x #}` as one tag
+    // and runs the `mv`, as the brace-tag heredoc reading does.
+    assertBlocked(run(bash(`cat ${pq} <<\${x #}; mv /tmp/a /tmp/b; cat ${pq}`)), 'a mv after a `${x #}` heredoc tag (#6560)', { tool: 'Bash', path: p });
+    assertBlocked(run(bash(`cat ${pq} <<\${x #}; mv /tmp/a ${pq}; cat ${pq}`)), 'a mv onto the listed file after a `${x #}` heredoc tag (#6560)', { tool: 'Bash', path: p });
   });
 
   // #5267: the grammar scan does not grant the exemption. It reads a heredoc
