@@ -3370,14 +3370,12 @@ function holdsParamDefault(text) {
   }
 }
 
-// A default value that cannot change what the text around its own line means: no quote, backslash, `$`, backtick, bracket,
-// redirection or newline, so choosing it leaves every quote, heredoc, substitution and group the script opens as they were.
+// A default of letters, digits, spaces and . , : = + @ % / ~ * ? ! - only: no quote, backslash, `$`, backtick, bracket, brace,
+// parenthesis, `;`, `&`, `|`, `#`, redirection or newline, so choosing it adds operands to its own line and leaves every
+// quote, heredoc, substitution and group the script opens as it was. A default that is a heredoc terminator or a
+// compound-command word still only adds an operand to its own line: the scanner reads syntax, not execution, and the rows
+// under "a read among the defaults is still denied" pin those shapes.
 const INERT_DEFAULT_RE = /^[A-Za-z0-9 _.,:=+@%/~*?!\t-]+$/;
-// A word that ends or opens a compound command, so a default equal to it changes how later lines parse.
-const STRUCTURAL_DEFAULT_WORD_RE = /(^|\s)(done|fi|esac|then|else|elif|do|if|while|until|in|case|for|select|function|time|coproc|!)(\s|$)/;
-// A heredoc terminator is a plain word, so a default equal to one ends a heredoc early: with a heredoc in the text no
-// default is grouped, and each keeps its own variant.
-const groupableDefault = (text, value) => !text.includes('<<') && INERT_DEFAULT_RE.test(value) && !STRUCTURAL_DEFAULT_WORD_RE.test(value);
 
 // The line breaks of `text` in [from, to) that end a line: one a backslash precedes joins the next line to its own.
 function lineBreaksIn(text, from, to) {
@@ -3459,7 +3457,7 @@ function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false, byLine = 
   const rounds = [];
   const roundOnLine = new Map(); // line -> the round its next inert default joins
   for (const index of indexes) {
-    if (!byLine || !groupableDefault(text, parts[index][0])) { lone.push(index); continue; }
+    if (!byLine || !INERT_DEFAULT_RE.test(parts[index][0])) { lone.push(index); continue; }
     const seen = lineOf.get(index);
     const round = roundOnLine.get(seen) || 0;
     roundOnLine.set(seen, round + 1);

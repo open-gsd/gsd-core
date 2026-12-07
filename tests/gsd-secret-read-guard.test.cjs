@@ -7687,12 +7687,17 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
       ['a default on a line that continues the next', heredoc(30, ['cat \\', '${s:-.env}'])],
       ['eval of a default', 'eval ${x:-cat .env}'],
       ['a plain read', 'cat .env'],
-      // A default equal to a heredoc terminator or a compound-command keyword changes how later lines parse, so it is not
-      // chosen together with the others (isolated review).
+      // A default that is a heredoc terminator or a compound-command word, alone in command position, is still read
+      // through every variant (isolated review).
       ['a terminator-word default, then a read the early-ended heredoc runs', heredoc(30, ['cat <<A', '${p:-A}', 'cat <<B', 'A', '${s:-cat .env}'])],
       ['a terminator-word default with EOF-like words', heredoc(30, ['cat <<X', '${p:-X}', 'cat <<Y', 'X', '${s:-cat .env}'])],
       ['a keyword default, then a read', heredoc(30, ['for i in 1; do', 'echo ${p:-done}', 'done', '${s:-cat .env}'])],
       ['a keyword default outside a heredoc', `${script(30)}\nfor i in 1; do\necho \${p:-done}\ndone\n\${s:-cat .env}`],
+      ['a lone done default closing a loop early', heredoc(30, ['for i in 1; do', '${p:-done}', 'done', '${s:-cat .env}'])],
+      ['a lone fi default closing a conditional early', heredoc(30, ['if true; then', '${p:-fi}', 'fi', '${s:-cat .env}'])],
+      ['a lone esac default closing a case early', heredoc(30, ['case x in x)', '${p:-esac}', 'esac', '${s:-cat .env}'])],
+      ['a terminator default behind a continued heredoc operator', heredoc(30, ['cat <\\', '<A', '${p:-A}', 'cat <\\', '<B', 'A', '${s:-cat .env}'])],
+      ['a terminator default behind an empty-quote heredoc operator', `${script(30)}\ncat <''<A\n\${p:-A}\ncat <''<B\nA\n\${s:-cat .env}`],
     ];
     for (const [name, cmd] of rows) {
       test(`${name}`, () => {
@@ -7766,7 +7771,7 @@ describe('gsd-secret-read-guard: scripts with many default expansions, and the l
         const lines = [...Array.from({ length: 14 }, (_, i) => `echo \${p${i}:-z${i}}`)];
         words.forEach((w, i) => {
           const [open, close] = openers[i % Math.max(openers.length, 1)] || ['true', 'true'];
-          lines.push(open, `echo \${t${i}:-${w}}`, close);
+          lines.push(open, `\${t${i}:-${w}}`, close);
         });
         lines.push(secret);
         assert.equal(scan(`bash <<'EOF'\n${lines.join('\n')}\nEOF`).code, 'secret-read', lines.join(' | '));
