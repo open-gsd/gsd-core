@@ -118,7 +118,6 @@ interface MilestoneCompleteOptions {
 
 function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdRequirementsMarkComplete');
-  const cwd = ctx.projectRoot;
   if (!reqIdsRaw || reqIdsRaw.length === 0) {
     error('requirement IDs required. Usage: requirements mark-complete REQ-01,REQ-02 or REQ-01 REQ-02');
   }
@@ -135,7 +134,7 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
     error('no valid requirement IDs found');
   }
 
-  const reqPath = planningPaths(cwd).requirements;
+  const reqPath = planningPaths(ctx).requirements;
   if (!fs.existsSync(reqPath)) {
     output({ updated: false, reason: 'REQUIREMENTS.md not found', ids: reqIds }, raw, 'no requirements file');
     return;
@@ -446,7 +445,6 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
  */
 function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdRequirementsRevertPhase');
-  const cwd = ctx.projectRoot;
   const reqIds = (reqIdsRaw || [])
     .join(' ')
     .replace(/[\[\]]/g, '')
@@ -459,7 +457,7 @@ function cmdRequirementsRevertPhase(ctx: ProjectContext, reqIdsRaw: string[], ra
     return;
   }
 
-  const reqPath = planningPaths(cwd).requirements;
+  const reqPath = planningPaths(ctx).requirements;
   if (!fs.existsSync(reqPath)) {
     output(
       { reverted: [], unchanged: reqIds, total: reqIds.length, reason: 'REQUIREMENTS.md not found' },
@@ -581,17 +579,17 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     );
   }
 
-  const roadmapPath = planningPaths(cwd).roadmap;
-  const reqPath = planningPaths(cwd).requirements;
-  const statePath = planningPaths(cwd).state;
+  const roadmapPath = planningPaths(ctx).roadmap;
+  const reqPath = planningPaths(ctx).requirements;
+  const statePath = planningPaths(ctx).state;
   // #1911: derive the archive base from the workstream-aware planning root so
   // `milestone complete --ws` archives into the workstream, not root. planningPaths(cwd).planning
   // resolves to the workstream base when GSD_WORKSTREAM is set and to root .planning otherwise
   // (flat mode is a no-op).
-  const planningBase = planningPaths(cwd).planning;
+  const planningBase = planningPaths(ctx).planning;
   const milestonesPath = path.join(planningBase, 'MILESTONES.md');
   const archiveDir = path.join(planningBase, 'milestones');
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   const today = realClock.localToday();
   const milestoneName = options.name || version;
 
@@ -685,7 +683,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // #2761/#4304: resolve once for every phase-directory consumer in this
   // command. The matcher opts in only for bracket; the milestone enumerator
   // retains the full resolved value it already accepted.
-  const phaseConvention = resolvePhaseIdConvention(cwd);
+  const phaseConvention = resolvePhaseIdConvention(ctx);
 
   // Guard: prevent marking complete when ROADMAP still lists phases that have
   // no directory on disk (disk_status: no_directory). This catches the case
@@ -756,7 +754,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       // free-form (no versioned milestones anywhere) shape, where both
       // windows converge to the same value regardless of which version drove
       // the lookup.
-      const scopedContent = sliceMilestoneWindow(roadmapContent, version) ?? extractCurrentMilestone(roadmapContent, cwd);
+      const scopedContent = sliceMilestoneWindow(roadmapContent, version) ?? extractCurrentMilestone(roadmapContent, ctx);
       // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned
       // by buildPhaseHeadingScanRegex (phase-id.cts) so this guard also
       // recognizes bracket-convention headings instead of hand-rolling a
@@ -1127,6 +1125,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   // (existsSync also returns false there) reached via a real content
   // comparison instead.
   let stateUpdated = false;
+  // #6174: operator lines moved out of ## Current Position by the closure reset.
+  let movedPositionLines: string[] = [];
   if (fs.existsSync(statePath)) {
     withStateLock(statePath, () => {
       const originalStateContent = platformReadSync(statePath) || '';
@@ -1139,6 +1139,8 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
         },
         { clock: realClock, sourcePath: statePath },
       );
+      const movedFromTransition = result.data?.['moved_current_position_lines'];
+      if (Array.isArray(movedFromTransition)) movedPositionLines = movedFromTransition as string[];
       const divergedFields: string[] = [];
       // #2111 (found by #3471 review): `milestoneCompleteCore` never declares
       // `current_phase`/`current_phase_name` among the fields it touches — but
@@ -1310,6 +1312,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
     milestones_updated: milestonesUpdated,
     state_updated: stateUpdated,
     preservation_warnings: preservationWarnings,
+    ...(movedPositionLines.length > 0 ? { moved_current_position_lines: movedPositionLines } : {}),
     ...(releaseMapReport ? { release_map: releaseMapReport } : {}),
   };
 
@@ -1334,7 +1337,7 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
   // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
   // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
   const cwd = ctx.projectRoot;
-  const phasesDir = planningPaths(cwd).phases;
+  const phasesDir = planningPaths(ctx).phases;
   const confirm = Array.isArray(args) && args.includes('--confirm');
   // --force skips only the uncommitted-changes guard (#1447); the directories,
   // uncommitted edits included, are still archived.
@@ -1459,7 +1462,6 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void
  * pass it explicitly.
  */
 function archivePhaseDirectories(ctx: ProjectContext, phasesDir: string, dirs: ReadonlyArray<{ name: string }>, archiveVersionOverride: string | null = null): { archiveDir: string; archived: number } {
-  const cwd = ctx.projectRoot;
   // Self-protecting (#2288 security defense in depth): the sole current caller
   // (`cmdPhasesClear`) already validates the override, but re-test it here so a
   // future caller cannot reopen the path-traversal sink at line ~742. An override
@@ -1491,7 +1493,7 @@ function archivePhaseDirectories(ctx: ProjectContext, phasesDir: string, dirs: R
   if (!archiveVersion) {
     archiveVersion = `archived-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 8)}`;
   }
-  const archivePhasesDir = path.join(planningPaths(cwd).planning, 'milestones', `${archiveVersion}-phases`);
+  const archivePhasesDir = path.join(planningPaths(ctx).planning, 'milestones', `${archiveVersion}-phases`);
   platformEnsureDir(archivePhasesDir);
   let archived = 0;
   for (const entry of dirs) {
@@ -1698,9 +1700,8 @@ function writeQuickArchiveReadme(archiveQuickDir: string): void {
  * stale-safe proof.
  */
 function listQuickTaskDirsForArchive(ctx: ProjectContext): Array<{ name: string; abs: ContainedPath }> {
-  const cwd = ctx.projectRoot;
-  const planningBase = planningPaths(cwd).planning;
-  const quickDir = planningPaths(cwd).quick;
+  const planningBase = planningPaths(ctx).planning;
+  const quickDir = planningPaths(ctx).quick;
   let sourceEntries: fs.Dirent[];
   try {
     sourceEntries = fs.readdirSync(quickDir, { withFileTypes: true });
@@ -1763,9 +1764,8 @@ function listQuickTaskDirsForArchive(ctx: ProjectContext): Array<{ name: string;
  * TRUE count, never a false `0`/`false`).
  */
 function archiveQuickTaskDirectories(ctx: ProjectContext, version: string): { archiveDir: string; archived: number; entries: string[] } {
-  const cwd = ctx.projectRoot;
-  const planningBase = planningPaths(cwd).planning;
-  const quickDir = planningPaths(cwd).quick;
+  const planningBase = planningPaths(ctx).planning;
+  const quickDir = planningPaths(ctx).quick;
   const archiveQuickDir = path.join(planningBase, 'milestones', `${version}-quick`);
 
   // #2142 MAJOR 5 (review): dirNames is the SAME selection
@@ -1887,8 +1887,8 @@ function cmdQuickArchive(ctx: ProjectContext, version: string, options: QuickArc
     error(`milestone.archive-quick: version "${version}" is invalid — a milestone version label may contain only letters, digits, '.', '-' and '_', and must not contain path separators or "..".`);
   }
 
-  const statePath = planningPaths(cwd).state;
-  const planningBase = planningPaths(cwd).planning;
+  const statePath = planningPaths(ctx).state;
+  const planningBase = planningPaths(ctx).planning;
   const toPosixRel = (p: string): string => path.relative(cwd, p).split(path.sep).join('/');
 
   // --dry-run: preview only, mutates nothing. #2142 MAJOR 5 (review): routed

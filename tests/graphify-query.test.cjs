@@ -35,6 +35,7 @@ const {
   SAMPLE_GRAPH,
 } = require('./helpers/graphify.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Shared fixture: surfaced-config-dir ─────────────────────────────────────
 //
@@ -329,14 +330,14 @@ describe('query', () => {
 
     // QUERY-01: returns disabled response when graphify not enabled
     test('returns disabled response when graphify not enabled', () => {
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       assert.strictEqual(result.disabled, true);
     });
 
     // QUERY-01: returns error when graph.json does not exist
     test('returns error when graph.json does not exist', () => {
       enableGraphify(planningDir);
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       assert.ok(result.error);
       assert.ok(result.error.includes('No graph'));
     });
@@ -345,7 +346,7 @@ describe('query', () => {
     test('returns matching nodes and edges for valid query', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       assert.ok(result.nodes.length > 0, 'should have matching nodes');
       assert.ok(result.edges.length > 0, 'should have matching edges');
       assert.strictEqual(result.term, 'auth');
@@ -355,7 +356,7 @@ describe('query', () => {
     test('includes confidence on edges (QUERY-03)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       const validTiers = ['EXTRACTED', 'INFERRED', 'AMBIGUOUS'];
       for (const edge of result.edges) {
         assert.ok(validTiers.includes(edge.confidence), `edge confidence ${edge.confidence} is valid tier`);
@@ -366,7 +367,7 @@ describe('query', () => {
     test('respects --budget option (QUERY-02)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth', { budget: 50 });
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: 50 });
       // With a very small budget, trimming should occur
       assert.ok(result.trimmed !== null, 'trimmed should indicate budget was applied');
     });
@@ -375,7 +376,7 @@ describe('query', () => {
     test('surfaces budget_met and budget_estimate when a budget was requested (#2738)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth', { budget: 50 });
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: 50 });
       assert.strictEqual(typeof result.budget_met, 'boolean');
       assert.strictEqual(typeof result.budget_estimate, 'number');
     });
@@ -389,7 +390,7 @@ describe('query', () => {
     test('omits budget fields when no budget was requested (#2738)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       assert.ok(!('budget_met' in result), 'budget_met absent without --budget');
       assert.ok(!('budget_estimate' in result), 'budget_estimate absent without --budget');
     });
@@ -403,7 +404,7 @@ describe('query', () => {
     test('budget_estimate equals the tokens actually emitted (#2738)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth', { budget: 100000 });
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: 100000 });
       assert.strictEqual(
         result.budget_estimate,
         emittedTokens(result),
@@ -414,9 +415,9 @@ describe('query', () => {
     test('a met budget is honest about the emitted size (#2738)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const probe = graphifyQuery(tmpDir, 'auth', { budget: 100000 });
+      const probe = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: 100000 });
       // Budget exactly at the untrimmed size: met, and genuinely within it.
-      const result = graphifyQuery(tmpDir, 'auth', { budget: probe.budget_estimate });
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: probe.budget_estimate });
       assert.strictEqual(result.budget_met, true);
       assert.ok(
         emittedTokens(result) <= probe.budget_estimate,
@@ -430,17 +431,17 @@ describe('query', () => {
     test('boundary coverage around budget === estimate (#2738)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const e = graphifyQuery(tmpDir, 'auth', { budget: 100000 }).budget_estimate;
+      const e = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: 100000 }).budget_estimate;
 
-      const atLimit = graphifyQuery(tmpDir, 'auth', { budget: e });
+      const atLimit = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: e });
       assert.strictEqual(atLimit.budget_met, true, 'budget === estimate is met (<=, not <)');
       assert.strictEqual(atLimit.budget_estimate, e, 'no trimming needed at the limit');
 
-      const overLimit = graphifyQuery(tmpDir, 'auth', { budget: e + 1 });
+      const overLimit = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: e + 1 });
       assert.strictEqual(overLimit.budget_met, true, 'limit+1 is met');
       assert.strictEqual(overLimit.budget_estimate, e, 'no trimming needed above the limit');
 
-      const underLimit = graphifyQuery(tmpDir, 'auth', { budget: e - 1 });
+      const underLimit = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: e - 1 });
       // limit-1 forces the loop to act; whatever it returns, the report must be
       // consistent with what it returns.
       assert.strictEqual(
@@ -459,7 +460,7 @@ describe('query', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
       for (const budget of [NaN, Infinity, -Infinity]) {
-        const result = graphifyQuery(tmpDir, 'auth', { budget });
+        const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget });
         assert.ok(!('budget_met' in result), `budget ${budget} takes the no-budget path`);
         assert.ok(!('budget_estimate' in result), `budget ${budget} reports no estimate`);
       }
@@ -469,7 +470,7 @@ describe('query', () => {
     test('returns total_nodes and total_edges counts', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       assert.strictEqual(typeof result.total_nodes, 'number');
       assert.strictEqual(typeof result.total_edges, 'number');
     });
@@ -542,7 +543,7 @@ describe('query', () => {
       fc.assert(
         fc.property(arbGraph, fc.nat({ max: 5000 }), (graph, budget) => {
           writeGraphJson(planningDir, graph);
-          const r = graphifyQuery(tmpDir, 'auth', { budget });
+          const r = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget });
           assert.strictEqual(r.budget_met, r.budget_estimate <= budget);
         }),
       );
@@ -552,7 +553,7 @@ describe('query', () => {
       fc.assert(
         fc.property(arbGraph, fc.nat({ max: 5000 }), (graph, budget) => {
           writeGraphJson(planningDir, graph);
-          const r = graphifyQuery(tmpDir, 'auth', { budget });
+          const r = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget });
           assert.strictEqual(r.budget_estimate, emittedTokens(r));
         }),
       );
@@ -562,7 +563,7 @@ describe('query', () => {
       fc.assert(
         fc.property(arbGraph, fc.nat({ max: 5000 }), (graph, budget) => {
           writeGraphJson(planningDir, graph);
-          const r = graphifyQuery(tmpDir, 'auth', { budget });
+          const r = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget });
           assert.ok(r.nodes.some((n) => n.id === 'n0'), 'seed survives any budget');
         }),
       );
@@ -572,7 +573,7 @@ describe('query', () => {
       fc.assert(
         fc.property(arbGraph, fc.nat({ max: 5000 }), (graph, budget) => {
           writeGraphJson(planningDir, graph);
-          const r = graphifyQuery(tmpDir, 'auth', { budget });
+          const r = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget });
           assert.strictEqual(r.total_nodes, r.nodes.length);
           assert.strictEqual(r.total_edges, r.edges.length);
         }),
@@ -591,8 +592,8 @@ describe('query', () => {
           writeGraphJson(planningDir, graph);
           const lo = Math.min(a, b);
           const hi = Math.max(a, b);
-          const rLo = graphifyQuery(tmpDir, 'auth', { budget: lo });
-          const rHi = graphifyQuery(tmpDir, 'auth', { budget: hi });
+          const rLo = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: lo });
+          const rHi = graphifyQuery(resolveProjectContext(tmpDir), 'auth', { budget: hi });
           assert.ok(
             rLo.total_edges <= rHi.total_edges,
             `edges must be monotone in the budget (${lo}:${rLo.total_edges} > ${hi}:${rHi.total_edges})`,
@@ -633,7 +634,7 @@ describe('query', () => {
 
     // DIFF-01: returns disabled response when not enabled
     test('returns disabled response when not enabled', () => {
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.strictEqual(result.disabled, true);
     });
 
@@ -641,7 +642,7 @@ describe('query', () => {
     test('returns no_baseline when no snapshot exists (D-09)', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.strictEqual(result.no_baseline, true);
       assert.ok(result.message.includes('No previous snapshot'));
     });
@@ -650,7 +651,7 @@ describe('query', () => {
     test('returns error when no current graph but snapshot exists', () => {
       enableGraphify(planningDir);
       writeSnapshotJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.ok(result.error);
       assert.ok(result.error.includes('No current graph'));
     });
@@ -674,7 +675,7 @@ describe('query', () => {
       };
       writeSnapshotJson(planningDir, snapshot);
       writeGraphJson(planningDir, current);
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.strictEqual(result.nodes.added, 1, 'n3 added');
       assert.strictEqual(result.nodes.removed, 1, 'n2 removed');
     });
@@ -702,7 +703,7 @@ describe('query', () => {
       };
       writeSnapshotJson(planningDir, snapshot);
       writeGraphJson(planningDir, current);
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.strictEqual(result.nodes.changed, 1, 'n1 label changed');
       assert.strictEqual(result.edges.changed, 1, 'edge confidence changed');
     });
@@ -730,7 +731,7 @@ describe('query', () => {
       };
       writeSnapshotJson(planningDir, snapshot);
       writeGraphJson(planningDir, current);
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.strictEqual(result.edges.changed, 1, 'edge confidence change must be detected via links key');
       assert.strictEqual(result.edges.added, 0);
       assert.strictEqual(result.edges.removed, 0);
@@ -766,7 +767,7 @@ describe('query', () => {
     // AGENT-03: graphifyQuery returns error object when graph.json absent (not exception)
     test('graphifyQuery returns clean error object when graph.json does not exist', () => {
       enableGraphify(planningDir);
-      const result = graphifyQuery(tmpDir, 'anything');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'anything');
       assert.ok(result.error, 'should have error property');
       assert.ok(result.error.includes('No graph'), 'error should mention no graph');
       assert.strictEqual(typeof result.error, 'string', 'error should be a string, not thrown');
@@ -786,7 +787,7 @@ describe('query', () => {
       enableGraphify(planningDir);
       const terms = ['auth', 'payment', 'nonexistent', ''];
       for (const term of terms) {
-        const result = graphifyQuery(tmpDir, term);
+        const result = graphifyQuery(resolveProjectContext(tmpDir), term);
         assert.ok(result.error || result.nodes !== undefined,
           `term "${term}" should return error or valid result, not throw`);
       }
@@ -796,7 +797,7 @@ describe('query', () => {
     test('graphifyQuery returns non-empty results with expected structure for known graph', () => {
       enableGraphify(planningDir);
       writeGraphJson(planningDir, SAMPLE_GRAPH);
-      const result = graphifyQuery(tmpDir, 'auth');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'auth');
       assert.ok(!result.error, 'should not have error when graph exists');
       assert.ok(Array.isArray(result.nodes), 'nodes should be an array');
       assert.ok(Array.isArray(result.edges), 'edges should be an array');

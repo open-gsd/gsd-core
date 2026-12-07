@@ -13,6 +13,7 @@ const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -38,7 +39,7 @@ function guardScript() {
   const fences = md.split('```');
   for (let i = 1; i < fences.length; i += 2) {
     const body = fences[i].replace(/^bash\r?\n/, '');
-    if (body.includes(GUARD_MARKER)) return body;
+    if (body.includes(GUARD_MARKER)) return gsdRunPrelude() + body;
   }
   throw new Error(
     `no fenced block carrying "${GUARD_MARKER}" in ${WORKFLOW} — the guard must be ` +
