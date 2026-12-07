@@ -2906,14 +2906,16 @@ function tokenize(str, reading) {
       // The as-before reading (readAsBefore) ends at the first `}` the same way, so it takes the same step: otherwise a
       // command holding a reading trigger would be denied under it for the shape the plain reading now allows.
       // A heredoc tag is not expanded, so it is left to the first-brace close it always had. An expansion the bash close
-      // never found (`bashCloseNever`) means no later one will either from a start inside it: the retry is not repeated,
-      // which keeps the cost of unclosed `${"}` shapes linear in the command, as the budgets for them assume.
+      // did not find (`bashCloseNever`: it never closes, or closes past NESTED_CLOSE_WINDOW) ends the retries in this call,
+      // later shapes included: they keep the first-brace close they had before #6899, which keeps the cost of unclosed
+      // `${"}` shapes linear in the command, as the budgets for them assume. The cost is that a shape after an unclosed one
+      // (`${x:-it's}; ${V:+"${V##*/}"}`) is not read as bash does either.
       if ((!reading || asBefore) && !expectTag && !bashCloseNever && !firstBraceReading && nestedCloseSteps > 0 && j !== -1 && /["']|\$\{/.test(str.slice(i + 2, j))) {
         const quoted = [];
         const wasBefore = asBefore;
         asBefore = false;
         let closed;
-        // The plain reading charges the readers nothing, so this look spends a allowance of its own (nestedCloseSteps, per
+        // The plain reading charges the readers nothing, so this look spends an allowance of its own (nestedCloseSteps, per
         // call) and puts the readers' budget back: a command that spends it falls back to the first-brace close it had.
         const savedSteps = readerSteps;
         const savedSpent = readerSpent;

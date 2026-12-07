@@ -7693,6 +7693,17 @@ describe('regressions: #6899 — a quote inside a nested ${…} must not end the
     });
   }
 
+  // The close of a nested expansion is looked for within NESTED_CLOSE_WINDOW (2048) characters of its `${`. Past it the
+  // first-brace close stands, as before #6899 (limit-1, limit, limit+1; the padding sits inside the expansion).
+  const padded = (pad) => `echo \${V:+"\${V##*/}${'a'.repeat(pad)}"}; cat .env`;
+  for (const [label, pad, verdict] of [['limit-1', 2033, 'blocked'], ['limit', 2034, 'blocked'], ['limit+1', 2035, 'allowed']]) {
+    test(`a read after a nested expansion that closes at the window: ${label} is ${verdict}`, () => {
+      const result = runHook(bash(padded(pad)));
+      if (verdict === 'blocked') assertBlocked(result, label, { tool: 'Bash' });
+      else assertAllowed(result, label);
+    });
+  }
+
   test('property: a secret read after the nested expansion is blocked for every secret name', () => {
     fc.assert(
       fc.property(SECRET, (name) => {
