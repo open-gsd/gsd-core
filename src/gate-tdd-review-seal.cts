@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { evidenceFound, evidenceNone, evidenceFromError, evidenceUnreadable, isPlainObject, lstatEvidence, readBoundedTextEvidence, readTextEvidence, type Evidence } from './gate-evidence.cjs';
-import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead } from './gate-evaluation-scope.cjs';
+import { extractTaskCommitRefs, commitIsAncestor, commitIsKnown, peeledObject, isFullSha, subjectsOccurOnHead, GIT_UNANSWERED } from './gate-evaluation-scope.cjs';
 import type { ProjectContext } from './project-context.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 import { normalizeEol } from './text-lines.cjs';
@@ -23,6 +23,11 @@ import capabilityLockMod = require('./capability-lock.cjs');
 const { acquireLock, releaseLock } = capabilityLockMod;
 
 export const SEAL_FILE = 'TDD-REVIEW-SEAL.json';
+/** The seal failure texts a caller or a test compares against. */
+export const SEAL_WHY = Object.freeze({
+  ANCESTRY_UNANSWERED: 'git could not answer whether the commit is an ancestor',
+  LOCK: `cannot lock ${SEAL_FILE}: another run holds it, or the lock file cannot be created`,
+} as const);
 /** `tip` and `tree` are the commit HEAD named and its tree when the seal was recorded; `plan` is the sha256 of the plan file then. */
 export type SealEntry = { red: string; green: string; tip: string; tree: string; plan: string };
 export type SealPlans = Record<string, Partial<SealEntry>>;
@@ -80,7 +85,7 @@ export function writeSeal(phaseDir: string, evidence: Record<string, SealEntry>)
   const file = path.join(phaseDir, SEAL_FILE);
   const lock = acquireLock(`${file}.lock`, { waitForFresh: true });
   // `acquireLock` answers null for a held lock and for a lock file it cannot create alike, so the reason names both.
-  if (!lock) return evidenceUnreadable(`cannot lock ${SEAL_FILE}: another run holds it, or the lock file cannot be created`, SEAL_FILE);
+  if (!lock) return evidenceUnreadable(SEAL_WHY.LOCK, SEAL_FILE);
   try {
     const prior = readSeal(phaseDir);
     if (prior.kind === 'unreadable') return evidenceUnreadable(`${SEAL_FILE} cannot be read: ${prior.reason}`, SEAL_FILE);
@@ -110,7 +115,7 @@ export function commitReachability(ctx: ProjectContext, sha: string, of: string)
   if (ancestor !== null) return evidenceFound<CommitReachability>(ancestor ? 'reachable' : 'unreachable');
   const known = commitIsKnown(ctx, sha);
   if (known.kind === 'found' && !known.value) return evidenceFound<CommitReachability>('missing');
-  return evidenceUnreadable(known.kind === 'unreadable' ? known.reason : 'git could not answer whether the commit is an ancestor', sha);
+  return evidenceUnreadable(known.kind === 'unreadable' ? known.reason : SEAL_WHY.ANCESTRY_UNANSWERED, sha);
 }
 
 /**
@@ -149,7 +154,7 @@ function completeEntry(entry: Partial<SealEntry>): SealEntry | undefined {
 function sealHolds(ctx: ProjectContext, planPath: string, e: SealEntry): Evidence<SealEntry> {
   const refused = (why: string): Evidence<SealEntry> => evidenceUnreadable(why, SEAL_FILE);
   const order = [commitIsAncestor(ctx, e.red, e.green), commitIsAncestor(ctx, e.green, e.tip)];
-  if (order.some((o) => o !== true)) return refused(order.includes(null) ? 'git could not answer' : 'git does not show RED, GREEN and the tip in order');
+  if (order.some((o) => o !== true)) return refused(order.includes(null) ? GIT_UNANSWERED : 'git does not show RED, GREEN and the tip in order');
   const peeled = peeledObject(ctx, e.tip, 'tree');
   if (peeled.kind !== 'found' || peeled.value !== e.tree) return refused(peeled.kind === 'unreadable' ? peeled.reason : 'its tree does not match the tip');
   const digest = planDigest(planPath);
@@ -211,6 +216,7 @@ export function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: stri
     for (const id of refs) {
       const reach = commitReachability(ctx, id, 'HEAD');
       if (reach.kind === 'unreadable') return reach;
+      if (reach.kind === 'found' && reach.value === 'missing') return evidenceUnreadable('git does not know a task commit it lists', candidate);
       if (!commitIsGone(reach, historyComplete)) return evidenceFound(false);
     }
     // Squashed only when some subject is gone from HEAD; a failed lookup (`unreadable`) leans to FAIL, like rewritten.

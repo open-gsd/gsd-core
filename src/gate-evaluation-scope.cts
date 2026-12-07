@@ -147,6 +147,9 @@ export interface EvaluationScope {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
+/** The `unreadable` reason of a git call that gave no answer. */
+export const GIT_UNANSWERED = 'git could not answer';
+
 /** Paths that are never part of a code-review or UI scope (planning artifacts, lockfiles). */
 export const SCOPE_EXCLUSION_PATHSPECS: readonly string[] = Object.freeze([
   ':!.planning/', ':!ROADMAP.md', ':!STATE.md',
@@ -578,7 +581,7 @@ export function peeledObject(ctx: ProjectContext, rev: string, kind: 'commit' | 
         unanswered = true;
       }
     }
-    return unanswered ? evidenceUnreadable('git could not answer') : evidenceNone();
+    return unanswered ? evidenceUnreadable(GIT_UNANSWERED) : evidenceNone();
   } catch (error) {
     if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
     throw error;
@@ -592,7 +595,7 @@ export function peeledObject(ctx: ProjectContext, rev: string, kind: 'commit' | 
  */
 export function subjectsOccurOnHead(ctx: ProjectContext, ids: readonly string[], execGit?: HistoryGitRunner): Evidence<boolean> {
   requireProjectContext(ctx, 'subjectsOccurOnHead');
-  if (ids.length === 0 || !ids.every(isSafeRefArgument)) return evidenceUnreadable('git could not answer');
+  if (ids.length === 0 || !ids.every(isSafeRefArgument)) return evidenceUnreadable(GIT_UNANSWERED);
   const runner: HistoryGitRunner = execGit ?? execGitSeam;
   // The HEAD listing sets its own `maxBuffer` (an overflow fails the git call, so the answer is `unreadable`); the shared `makeGit` and `GitRunner` keep their form.
   try {
@@ -602,7 +605,7 @@ export function subjectsOccurOnHead(ctx: ProjectContext, ids: readonly string[],
     const groups = new Map<number, string[]>();
     for (const id of ids) {
       const holder = gits.length === 1 ? 0 : gits.findIndex((g) => gitOrNo(g, ['rev-parse', '--verify', '--quiet', `${id}^{commit}`]) !== null);
-      if (holder < 0) return evidenceUnreadable('git could not answer');
+      if (holder < 0) return evidenceUnreadable(GIT_UNANSWERED);
       groups.set(holder, [...(groups.get(holder) ?? []), id]);
     }
     // A subject gone in any repo is a squash; one repo that cannot answer leaves the answer open.
@@ -624,7 +627,7 @@ function subjectsOccurIn(git: Git, listingGit: Git, ids: readonly string[]): Evi
   // still listed.
   const times = earliestTimes(git, ids);
   // `named` holds one entry per distinct commit, however many spellings of it `ids` carries.
-  if (times.size < named.length) return evidenceUnreadable('git could not answer');
+  if (times.size < named.length) return evidenceUnreadable(GIT_UNANSWERED);
   const since = Math.min(...times.values());
   // A git before 2.37 has no `--since-as-filter`: it lists the whole history (the byte cap and the timeout limit that read)
   // and the same window is applied here, on the committer time of each record.

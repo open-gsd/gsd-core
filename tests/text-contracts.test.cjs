@@ -543,10 +543,15 @@ const SHIPPED = [
   'verifier-harvest-recorded-verdict', 'workflow-step-tag-balance', 'dependency-advisory-floors', 'extraction-discipline-consistency',
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
-  'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs',
+  'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs', 'tdd-audit-seal-subject',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
+  test('mutation: an audit rule that names another subject fails tdd-audit-seal-subject', (t) => {
+    const root = makeTree(t, { 'gsd-core/workflows/ship.md': 'query commit "docs(${padded_phase}): seal"\n`docs(<any phase>): other`\n' }, {}).root;
+    assert.equal(textContracts.run({ root, only: ['tdd-audit-seal-subject'], minContracts: 1 }).length, 1);
+  });
+
   // The files each contract reads, copied into a temporary root so one phrase can be removed.
   const FILES = [
     'commands/gsd/progress.md', 'gsd-core/workflows/next.md', 'gsd-core/workflows/help/modes/full.md',
