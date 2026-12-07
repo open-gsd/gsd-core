@@ -3570,7 +3570,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
     assert.equal(holdsRecipe('Run `git rm -r --cached .planning/` to untrack it.'), true, 'a lone mention is no copy');
-    for (const dropped of [RECIPE.replace(' && ', '; '), RECIPE.replace(' && ', '\n')]) assert.equal(holdsRecipe(dropped), false, 'a copy without the && guard is refused');
+    // Written by hand, not derived from RECIPE: the commit runs even when the untrack fails.
+    const unguarded = (join) => `if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then git rm -r --cached .planning/${join}git commit -m "chore: stop tracking planning docs"; else echo "unrelated staged paths; unstage them first" >&2; false; fi`;
+    for (const join of ['; ', '\n']) assert.equal(holdsRecipe(unguarded(join)), false, 'a copy without the && guard is refused');
+    assert.equal(holdsRecipe(unguarded(' && ')), true, 'the hand-written copy differs from the recipe only in its join');
   });
   test('property: any whitespace spelling of the recipe is accepted and a swapped command order is refused', () => {
     // Written by hand, not derived from RECIPE: the commit runs before the untrack.
