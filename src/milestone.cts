@@ -2128,7 +2128,6 @@ export = {
   cmdRequirementsRevertPhase,
   cmdMilestoneComplete,
   findBlockingShipGates,
-  renderShipGateWarning,
   SHIP_MD_OWNED_GATE_CAPS,
   SHIP_GATE_RUN_BUDGET_MS,
   SHIP_GATE_REASON,

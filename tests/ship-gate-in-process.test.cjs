@@ -14,7 +14,8 @@ const { REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject,
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
 const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND, renderShipGateWarning } = require('../gsd-core/bin/lib/milestone.cjs');
+const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
+const { resolveActiveHooksForPoint } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -309,8 +310,9 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const { blocked, warnings } = verdictOf(BOTH_DIRS, noShell);
     assert.deepEqual(blocked, []);
     assert.deepEqual(warnings.map((w) => [w.kind, w.cap_id]), Array(2).fill([SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, 'open-work']));
-    const line = renderShipGateWarning(warnings[0]);
-    for (const part of ['open-work', 'ship:pre', UNLOADABLE_ENGINES, 'gsd capability remove open-work']) assert.ok(line.includes(part), line);
+    // The load error, the point and the remedy are the resolver's message, forwarded unchanged.
+    const { loadFailedGates } = resolveActiveHooksForPoint(stubProjectContext(tmpDir), 'ship:pre', { quiet: true });
+    assert.deepEqual(warnings.map((w) => w.detail), loadFailedGates.map((g) => g.message));
   });
 
   test('G16i a skipped copy whose id also loaded is not a skipped gate', (t) => {
@@ -375,6 +377,10 @@ describe('milestone complete writes stderr only when a ship:pre gate warns (#548
 
   test('a skip gate that cannot be evaluated warns on stderr', () => {
     closes({ predicate: { kind: 'command-exit-zero' }, onError: 'skip' }, true);
+  });
+
+  test('a capability that failed to load closes with a stderr warning', () => {
+    closes({ command: 'exit 3', engines: UNLOADABLE_ENGINES }, true);
   });
 
   test('a query-kind blocking gate is prose-only: a stderr warning', () => {
