@@ -17,7 +17,7 @@ const { createTempProject, createTempGitProject, withTempGitProject, createTempD
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { resolveCommitDocsPolicy } = require('../gsd-core/bin/lib/commands.cjs');
@@ -36,12 +36,6 @@ beforeEach(() => { restoreGitConfig = isolateGitConfigEnv(); });
 afterEach(() => restoreGitConfig());
 // The paths the newest commit carries.
 const committedPaths = (tmpDir) => git(tmpDir, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
-// false: the host forbids symlinks (unprivileged Windows raises EPERM), so the caller skips.
-const canSymlink = (target, link, type) => {
-  try { fs.symlinkSync(target, link, type); } catch (err) { if (err.code === 'EPERM') return false; throw err; }
-  return true;
-};
-const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
 // Whether the index holds the path (`ls-files -v` marks a tracked path `H`).
 const isTracked = (cwd, rel = '.planning/state.json') => git(cwd, 'ls-files', '-v', '--', rel).trim() === `H ${rel}`;
 // The user's `commit` of docs that must succeed.
@@ -322,13 +316,16 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('git diff --cached --quiet') && l.includes('begin phase execution'));
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('! git diff --cached') && l.includes('state.json'));
     assert.ok(line, 'execute-phase.md holds the migration commit line');
-    const script = `gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${line.replace('{state_path}', '.planning/STATE.md')}\n`;
-    const runLine = () => {
-      const run = runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }), timeoutMs: GIT_TIMEOUT_MS });
+    const bash = (gsdRun) => {
+      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }), timeoutMs: GIT_TIMEOUT_MS });
       assert.strictEqual(run.exitCode, 0, run.stderr);
+      return run.stdout;
     };
+    const runLine = () => bash(`gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }`);
+    // The commit reads `commit_docs` of the workstream that begin-phase wrote to.
+    assert.match(bash(`gsd_run() { printf '%s ' "$@"; }\nGSD_WS='--ws alpha'`), / --ws=alpha /);
     runLine();
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
@@ -337,6 +334,13 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     fs.appendFileSync(stateMd, '\nmore\n');
     runLine();
     assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head);
+    // Nor with only a file of the user's staged: the line asks for a staged state.json removal.
+    fs.writeFileSync(path.join(tmpDir, 'user.txt'), 'x\n');
+    git(tmpDir, 'add', 'user.txt');
+    runLine();
+    assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), head);
+    assert.deepStrictEqual(stagedPaths(tmpDir), ['user.txt']);
+    git(tmpDir, 'rm', '-q', '-f', 'user.txt');
     fs.writeFileSync(stateMd, before);
     const wave = path.join(createTempDir('gsd-5505-wave-'), 'wt');
     t.after(() => cleanup(path.dirname(wave)));
@@ -346,6 +350,18 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     git(wave, 'commit', '-q', '-m', 'wave');
     git(tmpDir, 'merge', 'wave', '--no-ff', '--no-edit');
     assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
+  });
+
+  // `--files-removed` alone is a commit of the caller's own, so it takes the staged migration too.
+  test('aRemovalOnlyCommitCarriesTheStagedMigration', (t) => {
+    const { tmpDir, rel } = boundary(t, { preTracked: true });
+    const doc = path.join(tmpDir, rel, 'todo.md');
+    fs.writeFileSync(doc, 'x\n');
+    git(tmpDir, 'add', `${rel}/todo.md`);
+    git(tmpDir, 'commit', '-q', '-m', 'todo', '--', `${rel}/todo.md`);
+    cleanup(doc);
+    commitDocs(tmpDir, ['--files-removed', `${rel}/todo.md`]);
+    assert.deepStrictEqual(stagedPaths(tmpDir), []);
   });
 
   // The carry's own `:(glob)` probe must not read a parent's GIT_LITERAL_PATHSPECS as plain names, or the migration stays staged beside the commit.

@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
-const { gitOrThrow, excludeFile, readExclude, isIgnored } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, excludeFile, readExclude, isIgnored, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const { excludeFromGit, ignoreInTree, inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -156,12 +156,7 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     const target = path.join(outside, 'target.txt');
     fs.writeFileSync(target, 'outside-original\n');
     cleanup(exclude);
-    try {
-      fs.symlinkSync(target, exclude);
-    } catch (err) {
-      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
-      throw err;
-    }
+    if (!canSymlink(target, exclude)) return t.skip(SYMLINK_SKIP);
     assert.strictEqual(excludeFromGit(tmpDir, planningDirOf(tmpDir), 'state.json'), false);
     publishStateContract(stubProjectContext(tmpDir), fixedDeps());
     claimMilestonePhase(stubProjectContext(tmpDir), '1');
@@ -181,12 +176,7 @@ describe('excludeFromGit callers agree, as real git judges it (#5505, #5551)', (
     const target = path.join(outside, 'target.txt');
     fs.writeFileSync(target, 'outside-original\n');
     const rule = path.join(planningDirOf(dir), '.gitignore');
-    try {
-      fs.symlinkSync(target, rule);
-    } catch (err) {
-      if (err.code === 'EPERM') return t.skip('creating a symlink needs a privilege on this platform');
-      throw err;
-    }
+    if (!canSymlink(target, rule)) return t.skip(SYMLINK_SKIP);
     assert.strictEqual(ignoreInTree(planningDirOf(dir), 'state.json'), false);
     assert.strictEqual(fs.readFileSync(target, 'utf8'), 'outside-original\n');
     // control: the same call writes the rule once the link is gone

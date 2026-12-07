@@ -2483,8 +2483,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
-  // A probe git cannot answer (non-zero exit, timeout) carries nothing: the half-done migration stays staged and the next
-  // boundary finishes it (`untrackTrackedStateJson`).
+  // A probe git cannot answer (non-zero exit, timeout) carries nothing: the migration stays staged and the next
+  // `commit` carries it.
   const migrationProbe = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
@@ -2492,7 +2492,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       )
     : null;
   if (migrationProbe && migrationProbe.exitCode !== 0) {
-    process.stderr.write(`warning: could not list the staged state.json migration (${(migrationProbe.stderr || 'git timed out').trim()}); it stays staged for the next boundary.\n`);
+    process.stderr.write(`warning: could not list the staged state.json migration (${(migrationProbe.stderr || 'git timed out').trim()}); it stays staged for the next \`commit\`.\n`);
   }
   const migrationStaged = migrationProbe && migrationProbe.exitCode === 0
     ? migrationProbe.stdout.split('\0').filter(Boolean)
@@ -2508,15 +2508,15 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     : [];
   // The carry makes the commit unscoped, so every pre-staged path must be the migration's: `preStaged` lists the whole
   // index (`cwd` is the worktree root), also a path outside a project nested in its repo.
-  // A call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's.
-  const carried = stagedPaths.length > 0 && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
-  stagedPaths.push(...carried.filter((p) => !stagedPaths.includes(p)));
-
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
   const declaredRemovals = stageDeclaredRemovals(cwd, removedDeclared);
   const removedEntries = declaredRemovals.removedEntries;
   stagingFailures.push(...declaredRemovals.failures);
   stagedPaths.push(...declaredRemovals.removedPathspec);
+
+  // A call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's.
+  const carried = stagedPaths.length > 0 && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
+  stagedPaths.push(...carried.filter((p) => !stagedPaths.includes(p)));
   // A REMOVAL'S PATH IS A PATH DOWNSTREAM TOO. Literalising the staging alone
   // does not protect the COMMIT's own pathspec: with a tracked file literally
   // named `.planning/*.md` declared removed beside a MODIFIED `peer.md`, the

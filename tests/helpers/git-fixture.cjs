@@ -317,7 +317,16 @@ function commitJsonFiles(cwd, rels) {
   gitOrThrow(['commit', '-m', 'track state.json'], { cwd });
 }
 
+/** Create a symlink; false when the host forbids it (unprivileged Windows raises EPERM), so the caller skips with `SYMLINK_SKIP`. */
+function canSymlink(target, link, type) {
+  try { fs.symlinkSync(target, link, type); } catch (err) { if (err.code === 'EPERM') return false; throw err; }
+  return true;
+}
+const SYMLINK_SKIP = 'creating a symlink needs a privilege on this platform';
+
 module.exports = {
+  canSymlink,
+  SYMLINK_SKIP,
   commitJsonFiles,
   excludeFile,
   excludeSize,
