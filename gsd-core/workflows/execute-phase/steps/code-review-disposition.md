@@ -839,8 +839,11 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
       }
       if (fence) { out.push({ skip: true, line: l }); continue; }
       const m = l.match(ID_RE);
-      const pm = m ? null : l.match(/^###\s+([A-Za-z0-9_.-]+?-(?:CR|BL|WR|IN)-\d+)\s*:/);
-      out.push(m ? { id: m[1], title: m[2].trim(), line: l } : pm ? { prefixed: pm[1], line: l } : { line: l });
+      // #6994: a heading may name SEVERAL findings ('### CR-01, CR-03: …') — a fixer that lands
+      // one commit for two findings writes exactly that, and dropping it reopened both silently.
+      const ml = m ? null : l.match(/^###\s+((?:CR|BL|WR|IN)-\d+(?:\s*,\s*(?:CR|BL|WR|IN)-\d+)+)\s*:\s*(.*)\$/);
+      const pm = m || ml ? null : l.match(/^###\s+([A-Za-z0-9_.-]+?-(?:CR|BL|WR|IN)-\d+)\s*:/);
+      out.push(m ? { id: m[1], title: m[2].trim(), line: l } : ml ? { ids: ml[1].split(/\s*,\s*/), title: ml[2].trim(), line: l } : pm ? { prefixed: pm[1], line: l } : { line: l });
     }
     return out;
   };
@@ -950,16 +953,22 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
       if (/^##\s+Fixed(\s+Issues)?\s*\$/.test(h.line)) { sect = 'fixed'; continue; }
       if (/^##\s+Skipped(\s+Issues)?\s*\$/.test(h.line)) { sect = 'skipped'; continue; }
       if (/^##\s+/.test(h.line)) { sect = null; continue; }
-      // A finding heading under no recognised section is never lost silently (#6126): it is named on the verdict line.
-      if (h.id && !sect) orphaned.push({ id: h.id, src: path.basename(fixPath) });
-      if (h.id && sect && !applied.has(h.id)) {
+      // A finding heading under no recognised section is never lost silently (#6126): it is named
+      // on the verdict line. #6994: a COMBINED heading ('### CR-01, CR-03: …') names several
+      // findings; every id it names is reconciled. The stale-title check cannot run there — one
+      // title cannot title each finding — so a combined heading applies on the ids alone, the
+      // part the fixer actually asserted.
+      var _ids = h.ids || (h.id ? [h.id] : []);
+      for (var _k = 0; _k < _ids.length; _k++) {
+        var _id = _ids[_k];
+        if (!sect) { orphaned.push({ id: _id, src: path.basename(fixPath) }); continue; }
+        if (applied.has(_id)) continue;
         // THREE ARMS. An id the review does not report has no title to disagree with -- not the
         // stale-report case, but what a finding looks like once acted on; the old form dropped it
         // silently. Reuse stays closed below. The record carries the originating report and title.
         var _acted = { d: sect, src: path.basename(fixPath), t: h.title };
-        if (!title.has(h.id)) applied.set(h.id, _acted);
-        else if (sameTitle(title.get(h.id), h.title)) applied.set(h.id, _acted);
-        else if (staleFix.indexOf(h.id) === -1) staleFix.push(h.id);
+        if (!title.has(_id) || h.ids || sameTitle(title.get(_id), h.title)) applied.set(_id, _acted);
+        else if (staleFix.indexOf(_id) === -1) staleFix.push(_id);
       }
     }
   }
