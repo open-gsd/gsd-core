@@ -226,4 +226,15 @@ The evaluator throws (`unevaluable`) unless every `GSD_GATE_PHASE_*` variable is
 
 ## Amendment (2026-11-18): the milestone engine backstop (#5482)
 
-A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable; when they cannot be read, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn.
+A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable; when they cannot be read, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
+
+### A capability that fails to load refuses the close
+
+[ADR-1244](1244-capability-ecosystem.md) D2 makes a load failure fail open, and the loop still does. The close departs from it, because a milestone close is one-way. The engine refuses with `capability_load_failed` (phase `*`) when a `ship:pre` gate of the failed capability would have blocked:
+
+- the gate is blocking;
+- no loaded capability holds the same id;
+- a project-scope capability has a consent record;
+- capability state resolves the gate as active, as it does for a loaded capability (profile, surface, `activationKey`, `when`, `pointFrom`).
+
+The `gate_message` names the load error and the remedy: fix the error, or run `gsd capability remove <id>`.

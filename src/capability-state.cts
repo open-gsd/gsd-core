@@ -536,6 +536,7 @@ function resolveCapabilityRuntimeState(
   runtimeConfigDir: string | undefined | null,
   configOverride?: Record<string, unknown>,
   runtimeOverride?: string,
+  skippedCapability?: Record<string, unknown> & { id: string },
 ): ResolveCapabilityRuntimeStateResult {
   requireProjectContext(ctx, 'resolveCapabilityRuntimeState');
   const cwd = ctx.projectRoot;
@@ -613,7 +614,22 @@ function resolveCapabilityRuntimeState(
   // #1459 IC-04: thread the consent home (process.env.GSD_HOME) EXPLICITLY so the overlay's global root
   // and the project-scope consent lookup resolve to the SAME user-owned home this consumer sees — a
   // legitimately-consented project cap then reports ACTIVE here (not falsely inactive at the wrong home).
-  const registry = loadRegistry({ includeInstalled: true, cwd, gsdHome: process.env['GSD_HOME'] });
+  const loaded = loadRegistry({ includeInstalled: true, cwd, gsdHome: process.env['GSD_HOME'] });
+  // #5482: resolve a capability that failed to load as the only capability, under the same profile, surface and config.
+  let registry = loaded;
+  if (skippedCapability !== undefined) {
+    // The generator owns which profiles and surface clusters a capability's skills join.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const generator = require('../../../scripts/gen-capability-registry.cjs') as Record<'deriveCapabilityClusters' | 'deriveProfileMembership', (capMap: Map<string, unknown>) => Record<string, unknown>>;
+    const only = new Map<string, unknown>([[skippedCapability.id, skippedCapability]]);
+    registry = {
+      ...loaded,
+      capabilities: Object.fromEntries(only),
+      configSchema: { ...(loaded['configSchema'] as Record<string, unknown>), ...(skippedCapability['config'] as Record<string, unknown> | undefined) },
+      capabilityClusters: { ...(loaded['capabilityClusters'] as Record<string, unknown>), ...generator.deriveCapabilityClusters(only) },
+      profileMembership: { ...(loaded['profileMembership'] as Record<string, unknown>), ...generator.deriveProfileMembership(only) },
+    };
+  }
 
   // ── Resolve installed skills (from install profile) ──────────────────────────
   // Distinguish "no profile marker → default full" (legitimate) from a thrown

@@ -590,9 +590,9 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   /* eslint-enable @typescript-eslint/no-require-imports */
   const blocked: ShipGateBlock[] = [];
   const warnings: ShipGateWarning[] = [];
-  const { activeHooks, loadFailedCapIds } = resolveActiveHooksForPoint(ctx, 'ship:pre', { quiet: true });
+  const { activeHooks, loadFailedGates } = resolveActiveHooksForPoint(ctx, 'ship:pre', { quiet: true });
   // A capability that failed to load has no hook left to gate, and the close is a one-way door: refuse it (the loop itself fails open, ADR-1244 D2).
-  for (const capId of new Set(loadFailedCapIds)) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: 'the capability failed to load, so its ship:pre gate was not run', details: null });
+  for (const [capId, message] of new Map(loadFailedGates.map((g) => [g.capId, g.message]))) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: message, details: null });
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
   // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
   if (scope === SCOPE.UNREADABLE) {
@@ -649,8 +649,12 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
         ctx,
         args: ['--predicate', JSON.stringify(gatePredicate), '--phase-dir', phaseDirPath, '--phase-number', phase],
       }, deps);
+      // A timeout the budget forced says nothing about the gate, so `onError` decides it like any unevaluable run.
+      const budgetCut = (gatePredicate as { timeout?: number }).timeout !== (gatePredicateEvaluator.capCommandTimeout(predicate, Infinity) as { timeout?: number }).timeout;
       if (isGateUsageFailure(result)) {
         failGate(result.failure.message);
+      } else if (budgetCut && (result.payload['details'] as { timedOut?: boolean } | undefined)?.timedOut === true) {
+        failGate(`the ${SHIP_GATE_RUN_BUDGET_MS / 1000} s budget for all gate runs of this close cut this gate run short`);
       } else if (result.block) {
         const message = result.payload['message'];
         blocked.push({

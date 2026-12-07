@@ -142,10 +142,8 @@ export interface BlockedGate {
   reason: string;
   /** #5482: false when the manifest declares `blocking: false`, or for a project capability with no consent record. */
   blocking: boolean;
-  /** #5482: config keys that switch the gate off (the gate's `when`, the capability's `activationKey`). */
-  switches: string[];
-  /** #5482: the manifest `config` block, which holds the switch defaults. */
-  config: Record<string, unknown>;
+  /** #5482: the skipped manifest cut down to this one gate, so the activation owner (capability-state) can judge it. */
+  capability: Record<string, unknown>;
 }
 
 export interface OverlayMeta {
@@ -607,7 +605,7 @@ function withOverlayMeta(reg: Registry, meta: OverlayMeta): Registry {
 }
 
 /**
- * The gates a capability declares: one `{ point, blocking, switches, config }` per well-formed entry of `cap.gates`.
+ * The gates a capability declares: one `{ point, blocking, capability }` per well-formed entry of `cap.gates`.
  * SINGLE source of truth shared by BOTH the per-candidate `skip()` closure AND the OVL-2
  * buildRegistry-failure fallback (#1461) so a dropped gate-declaring overlay fails CLOSED via the
  * SAME extraction the per-candidate path uses — never one path blocking and the other failing open.
@@ -619,16 +617,15 @@ function withOverlayMeta(reg: Registry, meta: OverlayMeta): Registry {
  * returns only entries with an extractable `point`, filtering null/non-object/malformed entries. A
  * `null` gate has no extractable point, so it contributes nothing (no spurious fail-closed block).
  */
-function declaredGatesOf(cap: unknown): Array<Pick<BlockedGate, 'point' | 'blocking' | 'switches' | 'config'>> {
+function declaredGatesOf(cap: unknown): Array<Pick<BlockedGate, 'point' | 'blocking' | 'capability'>> {
   if (!cap || typeof cap !== 'object') return [];
-  const { gates, activationKey, config } = cap as { gates?: unknown; activationKey?: unknown; config?: Record<string, unknown> };
+  const { gates } = cap as { gates?: unknown };
   if (!Array.isArray(gates)) return [];
   return (gates as unknown[]).flatMap((g) => {
     if (!g || typeof g !== 'object') return [];
-    const { point, blocking, when } = g as Record<string, unknown>;
+    const { point, blocking } = g as Record<string, unknown>;
     if (typeof point !== 'string') return [];
-    const switches = [when, activationKey].filter((k): k is string => typeof k === 'string' && k !== '');
-    return [{ point, blocking: blocking !== false, switches, config: { ...config } }];
+    return [{ point, blocking: blocking !== false, capability: { ...(cap as Record<string, unknown>), gates: [g], steps: [], contributions: [] } }];
   });
 }
 

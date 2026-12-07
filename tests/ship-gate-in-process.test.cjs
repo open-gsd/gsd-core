@@ -105,6 +105,11 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const { blocked, warnings } = findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', undefined, stubDeps(() => TIMED_OUT));
     assert.deepEqual(blocked.map((b) => [b.phase, b.reason, b.details.timedOut]), [['01', SHIP_GATE_REASON.PREDICATE_BLOCKED, true]]);
     assert.deepEqual(warnings, []);
+    // The same timeout is unevaluable when the budget, not the predicate, set the limit.
+    let reads = 0;
+    const lateClock = () => (reads++ === 0 ? 0 : SHIP_GATE_RUN_BUDGET_MS - 1000);
+    const cut = findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), ['01-foundation'], SCOPE.COMPLETE, 'v1.0', lateClock, stubDeps(() => TIMED_OUT));
+    assert.deepEqual([cut.blocked, cut.warnings.map((w) => w.kind)], [[], [SHIP_GATE_WARNING_KIND.SKIPPED_PHASE]]);
   });
 
   // The phase token each gated dir carries: a stubbed gate that always blocks reports it as `phase`.
@@ -206,8 +211,10 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   const exitDetails = (exitCode) => ({ kind: 'command-exit-zero', exitCode, signal: null });
   const BOTH_DIRS = ['01-foundation', '02-build'];
   const verdictOf = (dirs, deps, scope = SCOPE.COMPLETE) => findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), dirs, scope, 'v1.0', undefined, deps);
-  const noShell = stubDeps(() => assert.fail('the predicate shell must not run'));
-  // The evaluator turns a throwing stub into the same `unevaluable` verdict, so a test that forbids the shell counts the calls.
+  // The evaluator turns a throwing stub into the same `unevaluable` verdict, so a forbidden shell call is counted, not thrown.
+  const forbidden = [];
+  const noShell = stubDeps((...args) => { forbidden.push(args); return { exitCode: 0, stdout: '', stderr: '' }; });
+  afterEach(() => assert.deepEqual(forbidden.splice(0), [], 'the predicate shell must not run'));
   const countingShell = () => { const calls = []; return { calls, deps: stubDeps((...args) => { calls.push(args); return { exitCode: 0, stdout: '', stderr: '' }; }) }; };
   const SKIPPED_GATE = { predicate: { kind: 'command-exit-zero' }, onError: 'skip' };
 
@@ -243,7 +250,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     writeGateCap(home, SKIPPED_GATE);
     const { blocked, warnings } = verdictOf(BOTH_DIRS, noShell);
     assert.deepEqual(blocked, []);
-    assert.deepEqual(warnings.map((w) => [w.kind, w.cap_id, w.phase]), [['skipped_phase', 'open-work', '01'], ['skipped_phase', 'open-work', '02']]);
+    assert.deepEqual(warnings.map((w) => [w.kind, w.cap_id, w.phase]), ['01', '02'].map((phase) => [SHIP_GATE_WARNING_KIND.SKIPPED_PHASE, 'open-work', phase]));
     for (const w of warnings) assert.deepEqual(Object.keys(w).sort(), WARNING_KEYS);
   });
 
@@ -294,6 +301,33 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     cleanup(path.join(home, '.gsd'));
     writeGateCap(home, { id: 'security', command: 'exit 3' });
     assert.deepEqual(refused(), []);
+  });
+
+  // Parity: the refusal asks the activation owner, so a gate refuses on load failure exactly when its loaded copy would run.
+  test('G16j a load-failed gate refuses exactly when the loaded gate would run', (t) => {
+    withHome(t, home);
+    const gate = (extra) => ({ check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt', ...extra });
+    const KEY = 'open_work_fixture.enabled';
+    const config = { [KEY]: { type: 'boolean', default: false, description: 'fixture switch' } };
+    const reasons = (fields, engines) => {
+      writeGateCap(home, { engines, gates: [gate(fields.gate)], manifest: { config, ...fields.manifest } });
+      return verdictOf(BOTH_DIRS, exitsWithNamedCode).blocked.map((b) => b.reason);
+    };
+    const parity = (fields, runs) => {
+      const loaded = reasons(fields);
+      assert.equal(loaded.includes(SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED), false, `the loaded copy must load: ${JSON.stringify(fields)}`);
+      assert.deepEqual([loaded.length > 0, reasons(fields, UNLOADABLE_ENGINES).length > 0], [runs, runs], JSON.stringify(fields));
+    };
+    const skills = { skills: ['open-work-skill'] };
+    parity({}, true);
+    parity({ gate: { when: KEY } }, false);
+    parity({ manifest: { activationKey: KEY } }, false);
+    parity({ manifest: skills }, true);
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', '.gsd-profile'), 'core\n');
+    parity({ manifest: skills }, false);
+    // A manifest the validator rejects has no loaded copy; the owner reads these as an inactive hook.
+    for (const bad of [{ when: '' }, { when: 5 }, { pointFrom: KEY }]) assert.deepEqual(reasons({ gate: bad }, UNLOADABLE_ENGINES), [], JSON.stringify(bad));
   });
 
   test('the refusal reasons and warning kinds are locked', () => {

@@ -924,6 +924,8 @@ module.exports = {
   loadCentralConfigPatterns,
   loadAndValidate,
   buildRegistry,
+  deriveCapabilityClusters,
+  deriveProfileMembership,
   serializeRegistry,
   computeRequiresClosure,
   topoSortSteps,
