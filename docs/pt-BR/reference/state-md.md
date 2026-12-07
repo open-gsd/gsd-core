@@ -105,17 +105,17 @@ paused_at: null
 
 ### Valores de status
 
-`normalizeStateStatus()` em `gsd-core/bin/lib/state-document.cjs` mapeia o texto bruto do corpo para estes valores canônicos:
+`normalizeStateStatus()` em `gsd-core/bin/lib/state-document.cjs` mapeia o valor bruto completo de `Status` para estes valores canônicos. A correspondência é feita sobre o valor inteiro, ignorando maiúsculas/minúsculas e espaços extras; um texto que apenas contém uma palavra de status não corresponde e é devolvido sem alteração (#4186):
 
-| Valor canônico | Texto correspondente (sem diferenciação de maiúsculas/minúsculas) |
+| Valor canônico | Valor correspondente (campo inteiro, sem diferenciação de maiúsculas/minúsculas) |
 |---|---|
-| `discussing` | contém `discussing` |
-| `planning` | contém `planning` ou `ready to plan` |
-| `executing` | contém `executing`, `in progress` ou `ready to execute` |
-| `verifying` | contém `verif` |
-| `completed` | contém `complete` ou `done` |
-| `paused` | contém `paused` ou `stopped`, ou `paused_at` está presente |
-| `unknown` | nenhuma das anteriores |
+| `discussing` | `discussing` |
+| `planning` | `planning`, `ready to plan`, `planning complete` ou `planning phase N` |
+| `executing` | `executing`, `in progress`, `ready to execute` ou `executing phase N` |
+| `verifying` | `verifying`, `phase complete — ready for verification` ou `verifying phase N` |
+| `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone` ou `complete ✓` |
+| `paused` | `paused`, `stopped` ou `paused_at` está presente |
+| `unknown` | `unknown` ou um valor vazio |
 
 Quando um comando do orquestrador está em andamento, a convenção (issue #2833) é escrever o estágio do ciclo de vida diretamente em `status`:
 
