@@ -38,14 +38,6 @@ const SCOPED_CALL_COUNTS = {
   'gsd-core/workflows/complete-milestone/steps/release-map.md': 1,
 };
 
-function scopedCalls(count) {
-  return (text) => {
-    const calls = splitLines(text).filter((l) => SCOPED_CALL.test(l));
-    const bad = calls.filter((l) => !l.includes(WS_TOKEN) || (l.includes('--confirm') && !l.includes('--json-errors')));
-    return (calls.length === count && bad.length === 0) || `${calls.length} calls, unscoped or unframed: ${bad.join(' / ')}`;
-  };
-}
-
 function refusalReason(text) {
   const line = splitLines(text).find((l) => l.includes('If the command fails with reason'));
   if (!line) return 'the close step must branch on the refusal reason';
@@ -98,7 +90,11 @@ module.exports = {
       .satisfies((text) => splitLines(text).filter((l) => codeSpans(l).includes('would_refuse')).some((l) => codeSpans(l).includes('gate_warnings')) || false,
         'the close preview must name a non-empty gate_warnings next to would_refuse');
     for (const [doc, count] of Object.entries(SCOPED_CALL_COUNTS)) {
-      ctx.doc(doc).satisfies(scopedCalls(count), 'every close and audit-open call must forward --ws, and each --confirm call must pass --json-errors');
+      ctx.doc(doc).satisfies((text) => {
+        const calls = splitLines(text).filter((l) => SCOPED_CALL.test(l));
+        const bad = calls.filter((l) => !l.includes(WS_TOKEN) || (l.includes('--confirm') && !l.includes('--json-errors')));
+        return (calls.length === count && bad.length === 0) || `${calls.length} calls, unscoped or unframed: ${bad.join(' / ')}`;
+      }, 'every close and audit-open call must forward --ws, and each --confirm call must pass --json-errors');
     }
     const audit = ctx.doc('gsd-core/workflows/audit-milestone.md');
     audit.satisfies(auditStep, 'audit step 5.6 must list the open work and map each gate_warnings key to its open_work key')
