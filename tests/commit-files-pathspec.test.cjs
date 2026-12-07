@@ -3565,7 +3565,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   // The repo scan is the static check scripts/static-checks/stop-tracking-recipe-parity.cjs; this holds its verdicts.
-  test('the stop-tracking recipe check accepts the recipe, with or without a scan declaration, and refuses a reordered one', () => {
+  test('the stop-tracking recipe check accepts the recipe, with or without a scan declaration, and refuses an unguarded one', () => {
     assert.equal(holdsRecipe(`\`\`\`bash\n${RECIPE}\n\`\`\``), true);
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
@@ -3597,6 +3597,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const ok = 'If there are test files, commit them:\n\n```bash\ngit add {test_files}\n```\n';
     assert.deepStrictEqual(conditionLineProblems(ok), []);
     assert.equal(conditionLineProblems(ok.replace('If there are test files, commit them:', 'Commit them:')).length, 1);
+    assert.equal(conditionLineProblems(ok.replace('test files, ', 'files, ')).length, 1, 'the condition names the test files');
+    assert.equal(conditionLineProblems(ok.replace('commit them', 'stage them')).length, 1, 'the condition names the commit');
+    assert.equal(conditionLineProblems(ok.replace('```bash', '```text')).length, 1, 'the command sits in a bash fence');
+    assert.equal(conditionLineProblems(ok.replace('{test_files}', '{test files}').replace('If there are', 'With')).length, 1, 'the spaced placeholder is read');
     assert.equal(conditionLineProblems(ok.replace('git add {test_files}', 'git add {test_files}\ngsd_run query commit x')).length, 1);
     assert.equal(conditionLineProblems('- Commit them:\n\n  ```bash\n  git add {test_files}\n  ```\n').length, 1, 'an indented fence is read');
   });
