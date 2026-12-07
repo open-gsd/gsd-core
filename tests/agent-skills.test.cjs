@@ -2213,7 +2213,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
         const stripLines = [];
         for (const file of corpus) {
           for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-            if (/^[A-Z_]+=\$\(echo "\$GSD_ARGS" \| sed -E 's\/--ws\[\[:space:\]\]/.test(line)) stripLines.push(line);
+            if (/^[A-Z_]+=\$\(echo "\$GSD_ARGS" \| (?:tr -d '\\r' \| )?sed -E 's\/--ws\[\[:space:\]\]/.test(line)) stripLines.push(line);
           }
         }
         assert.ok(stripLines.length > 0, 'the corpus has arg-stripping lines');
@@ -2230,7 +2230,9 @@ describe('regressions: workflows forward the started workstream to agent-skills 
           ]) {
             const r = runShellScript(sh, `${CANONICAL_PARSE}\n${line}\nprintf '%s|%s' "$GSD_WS" "$${name}"`, { env: { ...process.env, GSD_ARGS: input } });
             assertSeamExit(assert, r, 0, r.stderr);
-            assert.strictEqual(r.stdout, `${selected}|${left}`, `${line} on ${input}`);
+            // The strip leaves the spaces the removed pair stood in (#6684 no longer pipes through xargs): compare the text, not its padding.
+            const [got, ...rest] = r.stdout.split('|');
+            assert.strictEqual(`${got}|${rest.join('|').replace(/\s+/g, ' ').trim()}`, `${selected}|${left}`, `${line} on ${input}`);
           }
         }
       });

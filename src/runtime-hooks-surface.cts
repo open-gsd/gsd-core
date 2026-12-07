@@ -2522,6 +2522,25 @@ function planWindsurfHooksJson(
 }
 
 /**
+ * #6524: `atomicWriteFileSync` stages its temp file beside the file it writes, so that file's directory
+ * must accept a new entry. Checked here, where both the install and the uninstall preflight already
+ * resolve the destination, so a read-only directory (a Nix home-manager link into /nix/store) is refused
+ * before the first change instead of failing with EACCES after the removals. Returns `writePath`.
+ */
+function assertWindsurfHooksJsonDirWritable(writePath: string): string {
+  const dir = path.dirname(writePath);
+  try {
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+  } catch (cause) {
+    throw new Error(
+      `Windsurf hooks.json at "${writePath}" cannot be rewritten: GSD cannot create its temporary file in "${dir}" ` +
+        `(${(cause as NodeJS.ErrnoException).code}). Make that directory writable, then re-run.`,
+    );
+  }
+  return writePath;
+}
+
+/**
  * #5978: the path a Windsurf hooks.json write must target. `atomicWriteFileSync` ends in a
  * rename(2) that REPLACES a symlink at the destination and the empty-file removal below
  * `unlinkSync`s it, so a dotfiles-managed `hooks.json -> ~/dotfiles/windsurf-hooks.json` was
@@ -2540,7 +2559,7 @@ function resolveWindsurfHooksJsonDestination(hooksJsonPath: string): string {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return hooksJsonPath;
     throw err;
   }
-  if (!stat.isSymbolicLink()) return hooksJsonPath;
+  if (!stat.isSymbolicLink()) return assertWindsurfHooksJsonDirWritable(hooksJsonPath);
   if (!_installEngineSymlinkGuard().isSymlinkedDestOptIn()) {
     throw new Error(
       `Windsurf hooks.json at "${hooksJsonPath}" is a symlink, refusing to change it. ` +
@@ -2552,7 +2571,7 @@ function resolveWindsurfHooksJsonDestination(hooksJsonPath: string): string {
       `Windsurf hooks.json at "${hooksJsonPath}" is a dangling symlink, refusing to replace it or write through it.`,
     );
   }
-  return fs.realpathSync(hooksJsonPath);
+  return assertWindsurfHooksJsonDirWritable(fs.realpathSync(hooksJsonPath));
 }
 
 /**
@@ -2589,6 +2608,38 @@ interface WriteWindsurfHooksJsonOpts {
 }
 
 /**
+ * #5978 / #6524: decide, before anything is written, whether hooks.json would change, and refuse a
+ * symlinked one that would (without GSD_ALLOW_SYMLINKED_DEST) or one whose directory cannot take the
+ * temp file. install() calls this at its start so a refusal leaves the install untouched; the writer
+ * calls it again so a direct call is guarded too. Throws; returns nothing.
+ */
+function windsurfHooksJsonInstallPreflight(targetDir: string, src: string, opts?: WriteWindsurfHooksJsonOpts): void {
+  opts = opts || {};
+  const wouldInstall = new Set(
+    GSD_WINDSURF_HOOK_SCRIPTS.filter((script) => fs.existsSync(path.join(src, 'hooks', script))),
+  );
+  const preCommands: Record<string, string | null> = {};
+  for (const ev of WINDSURF_HOOK_EVENTS) {
+    const script = WINDSURF_EVENT_SCRIPT_MAP[ev];
+    preCommands[ev] = (script && wouldInstall.has(script))
+      ? buildHookCommand(targetDir, script, {
+          runtime: 'windsurf',
+          platform: opts.platform || process.platform,
+          configPath: path.join(targetDir, 'hooks.json'),
+          configuredEntrypoints: [],
+        })
+      : null;
+  }
+  const preEntries: WindsurfManagedEntries = {};
+  for (const ev of WINDSURF_HOOK_EVENTS) {
+    const cmd = preCommands[ev];
+    if (cmd) preEntries[ev] = buildWindsurfHookEntry(cmd);
+  }
+  const preHooksJson = path.join(targetDir, 'hooks.json');
+  if (planWindsurfHooksJson(preHooksJson, preEntries).shouldWrite) resolveWindsurfHooksJsonDestination(preHooksJson);
+}
+
+/**
  * Write GSD-managed Cascade lifecycle hooks into `<targetDir>/hooks.json`.
  * Both managed hook scripts (gsd-windsurf-pre-write.js,
  * gsd-windsurf-pre-command.js) are copied from the GSD hooks/ source to
@@ -2608,33 +2659,8 @@ function writeWindsurfHooksJson(targetDir: string, src: string, opts?: WriteWind
   opts = opts || {};
   const hooksDir = path.join(targetDir, 'hooks');
 
-  // #5978 preflight: decide, before anything is written, whether hooks.json would change, and
-  // refuse a symlinked one that would (without GSD_ALLOW_SYMLINKED_DEST) while the install is
-  // still untouched, instead of throwing at the end with the hook scripts already staged.
-  {
-    const wouldInstall = new Set(
-      GSD_WINDSURF_HOOK_SCRIPTS.filter((script) => fs.existsSync(path.join(src, 'hooks', script))),
-    );
-    const preCommands: Record<string, string | null> = {};
-    for (const ev of WINDSURF_HOOK_EVENTS) {
-      const script = WINDSURF_EVENT_SCRIPT_MAP[ev];
-      preCommands[ev] = (script && wouldInstall.has(script))
-        ? buildHookCommand(targetDir, script, {
-            runtime: 'windsurf',
-            platform: opts.platform || process.platform,
-            configPath: path.join(targetDir, 'hooks.json'),
-            configuredEntrypoints: [],
-          })
-        : null;
-    }
-    const preEntries: WindsurfManagedEntries = {};
-    for (const ev of WINDSURF_HOOK_EVENTS) {
-      const cmd = preCommands[ev];
-      if (cmd) preEntries[ev] = buildWindsurfHookEntry(cmd);
-    }
-    const preHooksJson = path.join(targetDir, 'hooks.json');
-    if (planWindsurfHooksJson(preHooksJson, preEntries).shouldWrite) resolveWindsurfHooksJsonDestination(preHooksJson);
-  }
+  // #5978 / #6524 preflight: refuse before anything is written (see windsurfHooksJsonInstallPreflight).
+  windsurfHooksJsonInstallPreflight(targetDir, src, opts);
 
   fs.mkdirSync(hooksDir, { recursive: true });
 
@@ -3809,6 +3835,7 @@ export = {
   writeWindsurfHooksJson,
   removeWindsurfHooksJson,
   windsurfHooksJsonRemovalRefusal,
+  windsurfHooksJsonInstallPreflight,
   WINDSURF_HOOK_EVENTS,
   WINDSURF_EVENT_SCRIPT_MAP,
   GSD_WINDSURF_PRE_WRITE_HOOK_SCRIPT,
