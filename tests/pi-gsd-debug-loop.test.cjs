@@ -205,6 +205,8 @@ describe('#5638: the generated gsd-debug skill', () => {
     // The guard before the commit must pin submodule handling, or diff.ignoreSubmodules=all hides a gitlink bump.
     assert.ok(skill.includes('git -c diff.relative=false diff HEAD --quiet --ignore-submodules=dirty -- '));
     assert.equal(skill.includes('git commit -m'), false);
+    // allow-test-rule: source-text-is-the-product (#5211)
+    assert.ok(skill.includes('name every removed path and both paths of a rename'));
     assert.ok(skill.includes('{debug_dir}/resolved/<slug>.md'));
     assert.ok(skill.includes('{debug_dir}/<slug>.md'));
   });

@@ -221,6 +221,15 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       assert.notEqual(git('rev-parse', 'HEAD'), head);
     });
   }
+  test('the executor WIP example (scratch repo): run from a subdirectory it leaves nothing uncommitted', (t) => {
+    // allow-test-rule: source-text-is-the-product (#5211)
+    const line = splitLines(fs.readFileSync(path.join(root, 'agents/gsd-executor.md'), 'utf8')).find((l) => l.includes('chore(wip): scratch'));
+    const cmd = line.slice(line.indexOf('git add -A'), line.indexOf('`', line.indexOf('git add -A')));
+    const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-5211-wip-');
+    fs.writeFileSync(path.join(dir, 'root-file'), 'r');
+    assert.equal(runFence(dir, `mkdir sub && cd sub && echo s > sub-file\n${cmd}`).exitCode, 0);
+    assert.equal(git('status', '--porcelain').trim(), '');
+  });
   test('stop-tracking recipe (scratch repo): a failed git rm commits nothing', (t) => {
     const fence = bashFenceAfter('gsd-core/references/planning-config.md', '**Existing tracked files:**').join('\n');
     // The tracked case is the positive control: the same wrapper must log the commit when `git rm` succeeds.
