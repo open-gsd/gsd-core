@@ -604,6 +604,8 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
   const lines = fmBlock.split('\n');
 
   let currentKey = '';
+  // The key line's text after the colon with only space and tab stripped (YAML's separation white
+  // space; `trim` would also strip a no-break space or BOM, which YAML reads as content).
   let descriptionKeyLineValue = '';
   for (const line of lines) {
     // Top-level key: value
@@ -614,7 +616,7 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
       if (currentKey === 'name') result.name = value;
       if (currentKey === 'description') {
         result.description = value;
-        descriptionKeyLineValue = value;
+        descriptionKeyLineValue = value === '' ? '' : line.slice(currentKey.length + 1).replace(/^[ \t]+/, '');
       }
       continue;
     }

@@ -610,6 +610,7 @@ for (const [label, descriptionYaml, expectedCell] of [
   ['an empty description (YAML null, no description)', 'description:\n', ''],
   ['an indented comment line after a plain description (as before)', 'description: First line.\n  # a YAML comment\n', 'First line. # a YAML comment'],
   ['a no-break space after a leading `-` of a plain description (as before)', 'description: -\u00A0Run #1 tests\n', '-\u00A0Run #1 tests'],
+  ['a no-break space before a quote-led plain description (as before)', 'description: \u00A0"q" #1 x\n', '"q" #1 x'],
   ['a ` #` on a wrapped line of a plain description (as before)', 'description: Long wrapped\n  text about issue #42 here\n', 'Long wrapped text about issue #42 here'],
   ['a `#` inside a plain description word', 'description: Build C# projects\n', 'Build C# projects'],
   ['frontmatter that does not parse as YAML, plain description (line-reader fallback)', 'description: fine\nbad: [unclosed\n', 'fine'],
@@ -676,6 +677,20 @@ test('#7039 property: a skills-table cell has no line terminator, no control cha
       // character of the text, in order.
       const visible = (value) => [...value].filter((ch) => !/\s/.test(ch) && !isControl(ch.codePointAt(0))).join('');
       assert.equal(visible(cell.replace(/\\([\\|])/g, '$1')), visible(text));
+    }),
+  );
+});
+
+// #7039 property: a one-line text with no line terminator, control character, backslash or pipe
+// is its own cell, trimmed: runs of spaces and tabs inside it are kept.
+test('#7039 property: a skills-table cell keeps the inner whitespace of a one-line text', () => {
+  const unit = fc.oneof(
+    { weight: 2, arbitrary: fc.constantFrom(' ', '  ', '\t', 'a', '#', 'é') },
+    { weight: 1, arbitrary: fc.string({ unit: 'grapheme-ascii', minLength: 1, maxLength: 1 }).filter((ch) => ch !== '\\' && ch !== '|') },
+  );
+  fc.assert(
+    fc.property(fc.string({ unit, maxLength: 60, size: 'max' }), (text) => {
+      assert.equal(skillsTableCell(text), text.trim());
     }),
   );
 });
