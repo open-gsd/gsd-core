@@ -105,17 +105,17 @@ paused_at: null
 
 ### 상태 값
 
-`gsd-core/bin/lib/state-document.cjs`의 `normalizeStateStatus()`는 본문의 원시 텍스트를 다음 표준 값으로 매핑합니다:
+`gsd-core/bin/lib/state-document.cjs`의 `normalizeStateStatus()`는 `Status`의 원시 값 전체를 다음 표준 값으로 매핑합니다. 매칭은 값 전체에 대해 대소문자와 여분의 공백을 무시하고 수행되며, 상태 단어를 포함하기만 한 텍스트는 매칭되지 않고 그대로 반환됩니다 (#4186):
 
-| 표준 값 | 매칭되는 텍스트 (대소문자 무관) |
+| 표준 값 | 매칭되는 값 (값 전체, 대소문자 무관) |
 |---|---|
-| `discussing` | `discussing`을 포함 |
-| `planning` | `planning` 또는 `ready to plan`을 포함 |
-| `executing` | `executing`, `in progress`, 또는 `ready to execute`를 포함 |
-| `verifying` | `verif`를 포함 |
-| `completed` | `complete` 또는 `done`을 포함 |
-| `paused` | `paused` 또는 `stopped`를 포함하거나, `paused_at`이 있는 경우 |
-| `unknown` | 위 중 해당 없음 |
+| `discussing` | `discussing` |
+| `planning` | `planning`, `ready to plan`, `planning complete`, 또는 `planning phase N` |
+| `executing` | `executing`, `in progress`, `ready to execute`, 또는 `executing phase N` |
+| `verifying` | `verifying`, `phase complete — ready for verification`, 또는 `verifying phase N` |
+| `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`, 또는 `complete ✓` |
+| `paused` | `paused`, `stopped`, 또는 `paused_at`이 있는 경우 |
+| `unknown` | `unknown` 또는 빈 값 |
 
 오케스트레이터 명령이 실행 중일 때의 규칙 (issue #2833)은 생명주기 단계를 `status`에 직접 기록하는 것입니다:
 

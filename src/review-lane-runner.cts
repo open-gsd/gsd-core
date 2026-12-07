@@ -79,6 +79,10 @@ export interface LaneRunResult {
   stubbed: boolean;
   /** The model this lane actually ran under, and how that was determined (#2295). */
   model: ResolvedModel;
+  /** Where the lane's review (or diagnostic stub) was written. Present on every lane that ran (#6488). */
+  reviewPath?: string;
+  /** Where the lane's error output was written. Present on every lane that ran (#6488). */
+  errPath?: string;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1344,7 +1348,7 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
           mode: antigravityFailureMode(repoRoot, mark, deps),
         })}\n`,
       );
-      return { slug: plan.slug, ok: true, stubbed: true, model };
+      return { slug: plan.slug, ok: true, stubbed: true, model, reviewPath: plan.reviewPath, errPath: plan.errPath };
     }
   }
 
@@ -1356,7 +1360,7 @@ function runSpawnLane(plan: SpawnPlan, deps: RunnerDeps, repoRoot: string): Lane
   if (plan.evidenceClass !== 'diff-only') review = stampUngroundedReview(review);
 
   const { stubbed } = writeReviewOrStub(plan, review, deps, extra, out);
-  return { slug: plan.slug, ok: true, stubbed, model };
+  return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath };
 }
 
 async function runHttpLane(plan: HttpPlan, deps: RunnerDeps): Promise<LaneRunResult> {
@@ -1366,5 +1370,5 @@ async function runHttpLane(plan: HttpPlan, deps: RunnerDeps): Promise<LaneRunRes
   const stamped = plan.evidenceClass !== 'diff-only' ? stampUngroundedReview(review) : review;
   deps.writeFile(plan.errPath, '');
   const { stubbed } = writeReviewOrStub(plan, stamped, deps, rawBody);
-  return { slug: plan.slug, ok: true, stubbed, model };
+  return { slug: plan.slug, ok: true, stubbed, model, reviewPath: plan.reviewPath, errPath: plan.errPath };
 }

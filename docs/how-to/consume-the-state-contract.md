@@ -127,7 +127,7 @@ cell and the contract has three values:
 
 | Status cell starts with | `status` |
 |---|---|
-| `Complete` | `"complete"` |
+| `Complete` (also spelled `Completed`) | `"complete"` |
 | `In Progress`, `Planned` | `"in_progress"` |
 | `Not started`, `Deferred` | `"pending"` |
 | anything else, or an empty cell | `"pending"` |

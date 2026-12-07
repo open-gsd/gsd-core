@@ -117,6 +117,78 @@ describe('parseCodeReviewFlags', () => {
   });
 });
 
+// #6235 / #6240: the command and the skill document `--files <list>` and
+// `--depth <level>` with a space; the parser read only the `=` spellings and
+// dropped the bare flag and its value silently, so a narrowed review ran at the
+// fallback scope.
+describe('parseCodeReviewFlags: the documented space-separated forms (#6235, #6240)', () => {
+  const fc = require('fast-check');
+
+  test('#6235: --files accepts a space before its value', () => {
+    assert.strictEqual(parseCodeReviewFlags(['184', '--files', 'a.py,b.py']).files, 'a.py,b.py');
+  });
+
+  test('#6240: --depth accepts a space before its value', () => {
+    assert.strictEqual(parseCodeReviewFlags(['184', '--depth', 'deep']).depth, 'deep');
+  });
+
+  test('#6235: the space and = spellings yield one IR', () => {
+    assert.deepStrictEqual(
+      parseCodeReviewFlags(['3', '--fix', '--depth', 'quick', '--files', 'a.ts,b.ts']),
+      parseCodeReviewFlags(['3', '--fix', '--depth=quick', '--files=a.ts,b.ts']),
+    );
+  });
+
+  test('#6235: a valueless --files at the end yields an empty scope', () => {
+    assert.deepStrictEqual(parseCodeReviewFlags(['3', '--files']), DEFAULTS);
+  });
+
+  test('#6235: a flag-shaped next token is not consumed as the value', () => {
+    const flags = parseCodeReviewFlags(['3', '--files', '--fix']);
+    assert.strictEqual(flags.files, '');
+    assert.strictEqual(flags.fix, true);
+    const depth = parseCodeReviewFlags(['3', '--depth', '--all']);
+    assert.strictEqual(depth.depth, '');
+    assert.strictEqual(depth.all, true);
+    assert.strictEqual(depth.fix, true);
+  });
+
+  test('#6235: the last --files wins across spellings', () => {
+    assert.strictEqual(parseCodeReviewFlags(['--files=a', '--files', 'b']).files, 'b');
+    assert.strictEqual(parseCodeReviewFlags(['--files', 'a', '--files=b']).files, 'b');
+  });
+
+  test('#6235: --fix --all --auto handling is unchanged around a space-form value', () => {
+    assert.deepStrictEqual(
+      parseCodeReviewFlags(['2', '--fix', '--files', 'a.py', '--all']),
+      { fix: true, all: true, auto: false, depth: '', files: 'a.py' },
+    );
+  });
+
+  test('#6235: a value token is consumed once and never read as a flag', () => {
+    assert.deepStrictEqual(
+      parseCodeReviewFlags(['--files', 'x', 'y']),
+      { fix: false, all: false, auto: false, depth: '', files: 'x' },
+    );
+  });
+
+  test('#6235: property: the space form equals the = form for any value not led by --', () => {
+    fc.assert(
+      fc.property(
+        fc.string().filter((value) => value.length > 0 && !value.startsWith('--') && !value.includes('\0')),
+        fc.constantFrom('--files', '--depth'),
+        (value, flag) => {
+          assert.deepStrictEqual(
+            parseCodeReviewFlags(['7', flag, value]),
+            parseCodeReviewFlags(['7', `${flag}=${value}`]),
+          );
+        },
+      ),
+      { numRuns: 25 },
+    );
+  });
+});
+
 describe('resolveCodeReviewWorkflow', () => {
   test('fix:true → code-review-fix.md', () => {
     assert.strictEqual(

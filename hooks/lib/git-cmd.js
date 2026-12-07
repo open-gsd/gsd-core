@@ -74,10 +74,11 @@ const BOOLEAN_FLAGS = new Set([
  * header comment for why the built artifact, not a sibling require, is used.
  *
  * @param {string} cmd
+ * @param {{ splitOperators?: boolean }} [opts] #6242: split unquoted `;` `&&` `||` `|` `&` and newlines into their own tokens
  * @returns {string[]}
  */
-function tokenize(cmd) {
-  return tokenizeShellLike(cmd);
+function tokenize(cmd, opts) {
+  return tokenizeShellLike(cmd, opts);
 }
 
 /**
