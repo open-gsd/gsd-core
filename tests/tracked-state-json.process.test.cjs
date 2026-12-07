@@ -16,7 +16,7 @@ const fc = require('fast-check');
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -316,16 +316,25 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('! git diff --cached') && l.includes('state.json'));
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('s=$(git diff --cached') && l.includes('state'));
     assert.ok(line, 'execute-phase.md holds the migration commit line');
     const bash = (gsdRun) => {
-      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH }), timeoutMs: GIT_TIMEOUT_MS });
+      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: { ...isolatedEnv({ home: tmpDir, path: process.env.PATH }), GIT_LITERAL_PATHSPECS: '1' }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
       assert.strictEqual(run.exitCode, 0, run.stderr);
       return run.stdout;
     };
     const runLine = () => bash(`gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }`);
     // The commit reads `commit_docs` of the workstream that begin-phase wrote to.
-    assert.match(bash(`gsd_run() { printf '%s ' "$@"; }\nGSD_WS='--ws alpha'`), / --ws=alpha /);
+    const argv = bash(`gsd_run() { printf '%s\\n' "$@"; }\nGSD_WS='--ws alpha'`).split(/\r?\n/);
+    assert.ok(argv.includes('--ws=alpha'));
+    // Beside a staged file of the user's the commit would carry no removal, so the line makes none.
+    const userFile = path.join(tmpDir, 'user.txt');
+    fs.writeFileSync(userFile, 'x\n');
+    git(tmpDir, 'add', 'user.txt');
+    const unmigrated = git(tmpDir, 'rev-parse', 'HEAD');
+    runLine();
+    assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), unmigrated);
+    git(tmpDir, 'rm', '-q', '-f', 'user.txt');
     runLine();
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
@@ -1256,18 +1265,18 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
 
     // The carry's migration listing fails: nothing is carried and the discarded input is reported.
     test('aCarryProbeThatFailsIsNotCarriedIntoAScopedCommit', (t) => {
-        const tmpDir = trackedProject(t);
-        fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
-        git(tmpDir, 'add', '--', '.planning/STATE.md');
-        git(tmpDir, 'commit', '-q', '-m', 'state');
-        publishStateContract(stubProjectContext(tmpDir));
-        fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
-        interceptGit(t, (args) => (args.includes('--name-status') ? failedGit('fatal: bad object') : undefined));
-        const c = runGsdToolsCaptured(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
-        assert.strictEqual(c.exitCode, 0, c.stderr);
-        assert.deepStrictEqual(committedPaths(tmpDir), ['.planning/STATE.md']);
-        assert.ok(stagedPaths(tmpDir).includes('.planning/state.json'), 'the removal stays staged');
-        assert.notStrictEqual(c.stderr, '', 'the discarded input is reported, not dropped silently');
+      const tmpDir = trackedProject(t);
+      fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '# Project State\n');
+      git(tmpDir, 'add', '--', '.planning/STATE.md');
+      git(tmpDir, 'commit', '-q', '-m', 'state');
+      publishStateContract(stubProjectContext(tmpDir));
+      fs.appendFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), '\nedited\n');
+      interceptGit(t, (args) => (args.includes('--name-status') ? failedGit('fatal: bad object') : undefined));
+      const c = runGsdToolsCaptured(['commit', 'docs: final', '--files', '.planning/STATE.md'], tmpDir);
+      assert.strictEqual(c.exitCode, 0, c.stderr);
+      assert.deepStrictEqual(committedPaths(tmpDir), ['.planning/STATE.md']);
+      assert.ok(stagedPaths(tmpDir).includes('.planning/state.json'), 'the removal stays staged');
+      assert.notStrictEqual(c.stderr, '', 'the discarded input is reported, not dropped silently');
     });
 
     // A staged deletion of a file with the migration's rule-file bytes pairs with the staged add as a rename: it is still the user's.
