@@ -729,6 +729,13 @@ describe('state.json never dirties the tree (#5505)', () => {
       commitDocs(sub, ['--files', '.planning/STATE.md']);
       assert.deepStrictEqual(committedPaths(tmpDir), ['sub/.planning/STATE.md']);
       assert.ok(stagedPaths(tmpDir).includes('outside.txt'), 'the user\'s staged file is still staged');
+      // Control: with nothing of the user's staged, the same scoped commit carries the migration, and the
+      // named, ignored state.json is skipped. Both resolve against the project, not the worktree root.
+      git(tmpDir, 'rm', '--cached', '-q', 'outside.txt');
+      fs.appendFileSync(path.join(sub, '.planning', 'STATE.md'), '\nmore\n');
+      commitDocs(sub, ['--files', '.planning/STATE.md', '.planning/state.json']);
+      assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['sub/.planning/.gitignore', 'sub/.planning/STATE.md', 'sub/.planning/state.json']);
+      assert.deepStrictEqual(stagedPaths(tmpDir), []);
     });
   }
 
@@ -1622,10 +1629,9 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       });
     }
 
-    // The two probes of the carry (the migration listing and the whole-index count) fail alike: nothing is carried and the discarded input is reported.
+    // The carry's migration listing fails: nothing is carried and the discarded input is reported.
     for (const [label, failing] of [
       ['migrationListing', (args) => args.includes('--name-status')],
-      ['stagedCount', (args) => args.includes('--name-only') && args.includes('diff.relative=false')],
     ]) {
       test(`aCarryProbeThatFailsIsNotCarriedIntoAScopedCommit:${label}`, (t) => {
         const tmpDir = trackedProject(t);
@@ -1660,7 +1666,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       assert.ok(stillStaged.includes('D\t.planning/workstreams/w1/.gitignore'), 'the user\'s staged deletion is still staged');
     });
 
-    // The carry compares index listings (the pre-staged list, the migration's, the two counts): all four read the unpaired index, or a
+    // The carry compares index listings (the pre-staged list and the migration's): both read the unpaired index, or a
     // staged add and delete of the same bytes would show as one rename and the listings would disagree.
     test('everyIndexListingOfTheCommitCarryReadsTheUnpairedIndex', (t) => {
       const tmpDir = trackedProject(t);
@@ -1673,7 +1679,7 @@ describe('state contract — state.json is git-ignored via info/exclude (#5505)'
       interceptGit(t, (args) => { if (args.includes('--cached') && args.includes('diff')) listings.push(args); });
       commitStateMd(tmpDir);
       const carry = listings.filter((args) => args.includes('--name-only') || args.includes('--name-status'));
-      assert.ok(carry.length >= 4, 'the pre-staged list, the migration list and both counts ran');
+      assert.ok(carry.length >= 2, 'the pre-staged list and the migration list ran');
       assert.deepStrictEqual(carry.filter((args) => !args.includes('--no-renames')), []);
     });
 

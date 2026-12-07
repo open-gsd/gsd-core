@@ -2448,7 +2448,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       explicitFiles &&
       // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope the env selects.
       // Both sides are canonical (git resolves the path the same way): an absolute spelling through a symlink or a Windows 8.3 name stays inside the project.
-      isStateJsonPublishPath(ctx, path.relative(canonicalPath(cwd), canonicalPath(fullPath, false))) &&
+      isStateJsonPublishPath(ctx, path.relative(canonicalPath(ctx.projectRoot), canonicalPath(fullPath, false))) &&
       execGit(['check-ignore', '-q', '--', file], { cwd, timeout: GIT_PROBE_TIMEOUT_MS }).exitCode === 0
     ) {
       // #5505: the derived state.json, untracked and ignored, cannot stage; like a missing
@@ -2488,7 +2488,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const migrationProbe = explicitFiles && preStaged.size > 0
     ? execGit(
         ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
-        { cwd, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
+        { cwd: ctx.projectRoot, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
       )
     : null;
   if (migrationProbe && migrationProbe.exitCode !== 0) {
@@ -2502,22 +2502,14 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         .filter((p) => isStateJsonRuleFile(ctx, p) || isStateJsonPublishPath(ctx, p))
         // a rule file counts as the migration's only when its staged change is exactly the added `/state.json` line:
         // any other staged line in it is the user's own edit and stays out of this commit (`ruleFileChange`, the reader the migration's gate uses too)
-        .filter((p) => !isStateJsonRuleFile(ctx, p) || ruleFileChange(cwd, p, 'state.json', true) === 'ours')
+        .filter((p) => !isStateJsonRuleFile(ctx, p) || ruleFileChange(ctx.projectRoot, p, 'state.json', true) === 'ours')
+        // listed from the project; the index and the commit below run in the worktree root
+        .map((p) => toPosixPath(path.join(path.relative(canonicalPath(cwd), canonicalPath(ctx.projectRoot)), p)))
     : [];
-  // `preStaged` is `--relative`: it never lists a path staged outside `cwd` (a project nested in its repo), and the carry makes the commit
-  // unscoped, so it also needs the index to hold no path outside `cwd` (the whole index lists those, the `--relative` one does not).
-  // `-c diff.relative=false` keeps the whole-index count whole under a user's `diff.relative=true` (and git before 2.28 lacks `--no-relative`);
-  // a failed probe counts as "paths outside" (NaN never equals).
-  const stagedCount = (relative: '--relative' | ''): number => {
-    const r = execGit(['-c', 'diff.relative=false', 'diff', '--cached', '--name-only', '-z', '--no-renames', ...(relative ? [relative] : [])], { cwd, timeout: GIT_PROBE_TIMEOUT_MS });
-    if (r.exitCode === 0) return r.stdout.split('\0').filter(Boolean).length;
-    process.stderr.write(`warning: could not count the staged paths (${(r.stderr || 'git timed out').trim()}); the staged state.json migration stays staged for the next boundary.\n`);
-    return Number.NaN;
-  };
-  const wholeIndexCount = migrationStaged.length === 0 ? 0 : stagedCount('');
-  const nothingOutsideCwd = migrationStaged.length === 0 || (!Number.isNaN(wholeIndexCount) && wholeIndexCount === stagedCount('--relative'));
-  // a call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's
-  const carried = stagedPaths.length > 0 && nothingOutsideCwd && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
+  // The carry makes the commit unscoped, so every pre-staged path must be the migration's: `preStaged` lists the whole
+  // index (`cwd` is the worktree root), also a path outside a project nested in its repo.
+  // A call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's.
+  const carried = stagedPaths.length > 0 && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
   stagedPaths.push(...carried.filter((p) => !stagedPaths.includes(p)));
 
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
