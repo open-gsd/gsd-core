@@ -675,7 +675,8 @@ describe('#5354 tdd review checkpoint seal', () => {
       setup?.(dir);
       const realOpen = fs.openSync;
       let tempOpened = false;
-      t.mock.method(fs, 'openSync', (f, ...rest) => { if (String(f).includes('.tmp.')) tempOpened = true; return realOpen(f, ...rest); });
+      // Only a row that asserts `opened` tracks the open: its fault is elsewhere, so each test mocks a method once.
+      if (opened) t.mock.method(fs, 'openSync', (f, ...rest) => { if (String(f).includes('.tmp.')) tempOpened = true; return realOpen(f, ...rest); });
       fault(t, dir);
       const r = run(dir, ...args);
       assert.equal(r.outcome, 'unreadable');
