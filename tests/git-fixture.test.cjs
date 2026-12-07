@@ -29,7 +29,7 @@ after(() => mock.restoreAll());
 
 const {
   gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS,
-  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, excludeSize, isIgnored, readExclude, writeInfoAttributes, commitJsonFiles,
+  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, excludeSize, isIgnored, readExclude, writeInfoAttributes, commitJsonFiles, canSymlink,
 } = require('./helpers/git-fixture.cjs');
 const childProcess = require('node:child_process');
 
@@ -442,6 +442,16 @@ describe('interceptGit', () => {
     const real = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
     assert.equal(real.status, 0);
     assert.equal(String(real.stdout), String(expected.stdout), "git's own answer, not a fake");
+  });
+});
+
+describe('canSymlink', () => {
+  test('returns false on EPERM and throws any other error', (t) => {
+    let code = 'EPERM';
+    t.mock.method(fs, 'symlinkSync', () => { throw Object.assign(new Error(code), { code }); });
+    assert.equal(canSymlink('target', 'link'), false);
+    code = 'EEXIST';
+    assert.throws(() => canSymlink('target', 'link'), { code: 'EEXIST' });
   });
 });
 
