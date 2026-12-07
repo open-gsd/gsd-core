@@ -502,7 +502,8 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
     test(`${name}: deriving the baseline aggregate skips entries without numeric counts`, () => {
       const items = JSON.parse(
         '{"a":{"offTokens":10,"onTokens":5},"b":null,"c":"x","d":{"offTokens":"1","onTokens":1},' +
-        '"e":[1,2],"__proto__":{"offTokens":7,"onTokens":3}}',
+        '"e":[1,2],"f":{"offTokens":1e999,"onTokens":1},"g":{"offTokens":1,"onTokens":1e999},' +
+        '"__proto__":{"offTokens":7,"onTokens":3}}',
       );
       assert.deepStrictEqual(mod.deriveBaselineAggregate(items), { offTokens: 17, onTokens: 8, reductionPct: 52.94 });
     });
