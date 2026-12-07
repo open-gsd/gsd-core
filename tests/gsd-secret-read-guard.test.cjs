@@ -6411,6 +6411,9 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     // The scan by grammar (#5267) holds no exemption, whatever the scans before it judged the line.
     const grammarLine = `cat \r# $(mv a b)\ngrep \${x:-'}'}; cat ${pq} #'\ncat <<"\${x:-'"'}"; cat ${pq} #'`;
     assertBlocked(run(bash(grammarLine)), 'a line the scan by grammar reads', { tool: 'Bash', path: p });
+    // bash runs the `mv` and no `cat`: `\r` is part of a word to it. The plain reading takes `\r` as a blank and judges
+    // `cat <listed>` read-only; the scan by grammar holds no exemption, so the line is denied.
+    assertBlocked(run(bash(`cat\r${pq} \r# $(mv a b)`)), 'a listed path the scan by grammar reads', { tool: 'Bash', path: p });
     // #5513's heredoc readings judge the line again: one of them takes `}` as the end of the first tag. `next`
     // denies this line too (control).
     const tagLine = `cat <<} mv a b ; cat <<\${' } ${pq} #'`;
