@@ -10,7 +10,7 @@ const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 
 const planningWorkspaceDirect = require('../gsd-core/bin/lib/planning-workspace.cjs');
-const { resolveCommitDocsTiers, loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { resolveCommitDocsTiers, loadConfig, commitDocsOptedOut } = require('../gsd-core/bin/lib/config-loader.cjs');
 
 const {
   createPlanningWorkspace,
@@ -993,7 +993,6 @@ describe('planning-workspace: the phase SPEC predicate (#5629)', () => {
 // #5505: commitDocsOptedOut is the ONE flat-then-nested `commit_docs` lookup for a named scope. It must read a value
 // as off exactly when the commit policy's own resolver (resolveCommitDocsTiers) does, for every value shape and scope.
 describe('#5505: commitDocsOptedOut agrees with the commit policy resolver', () => {
-  const { commitDocsOptedOut } = planningWorkspaceDirect;
   const VALUES = [false, 0, null, '', true, 1, 'no', 'false'];
   const SCOPES = [
     { ws: null, project: null, dir: [] },

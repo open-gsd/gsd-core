@@ -133,7 +133,7 @@ export interface StateContractV1 {
 
 interface Owners {
   planningPaths: typeof import('./planning-workspace.cjs')['planningPaths'];
-  commitDocsOptedOut: typeof import('./planning-workspace.cjs')['commitDocsOptedOut'];
+  commitDocsOptedOut: typeof import('./config-loader.cjs')['commitDocsOptedOut'];
   platformReadSync: typeof import('./shell-command-projection.cjs')['platformReadSync'];
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
   excludeFromGit: typeof import('./git-info-exclude.cjs')['excludeFromGit'];
@@ -188,7 +188,7 @@ function owners(): Owners {
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
     planningPaths: planningWorkspaceMod.planningPaths,
-    commitDocsOptedOut: planningWorkspaceMod.commitDocsOptedOut,
+    commitDocsOptedOut: configLoaderMod.commitDocsOptedOut,
     platformReadSync: shellCommandProjectionMod.platformReadSync,
     platformWriteSync: shellCommandProjectionMod.platformWriteSync,
     excludeFromGit: gitInfoExcludeMod.excludeFromGit,
@@ -482,7 +482,7 @@ function ruleFileVsIndex(cwd: string, dir: string, git: (args: string[]) => Retu
 
 /**
  * True when the commit policy turns `commit_docs` off for the scope whose copy sits in `dir`: the scope (workstream,
- * project) comes from the path, the lookup is planning-workspace's `commitDocsOptedOut`.
+ * project) comes from the path, the lookup is config-loader's `commitDocsOptedOut`.
  */
 function scopeOptsOutOfCommitDocs(ctx: ProjectContext, dir: string): boolean {
   const parts = path.relative(path.resolve(ctx.projectRoot, '.planning'), dir).split(path.sep).filter(Boolean);

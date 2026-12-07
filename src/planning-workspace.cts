@@ -199,9 +199,9 @@ function projectConfigPathFrom(cwd: string, ws?: string | null, project?: string
   return path.join(planningDirFrom(cwd, ws, project), 'config.json');
 }
 
-function projectConfigPath(ctx: ProjectContext, ws?: string | null): string {
+function projectConfigPath(ctx: ProjectContext, ws?: string | null, project?: string | null): string {
   requireProjectContext(ctx, 'projectConfigPath');
-  return projectConfigPathFrom(ctx.projectRoot, ws);
+  return projectConfigPathFrom(ctx.projectRoot, ws, project);
 }
 
 /** The flat root `config.json` a workstream inherits from (the loader's second project layer). */
@@ -271,9 +271,9 @@ function ownConfigValue(configPath: string, keyPath: readonly string[]): ScopedC
  * GSD_PROJECT/GSD_WORKSTREAM value containing path separators or `..`, and
  * that shape resolves to "not present".
  */
-function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...string[]], workstream?: string | null, project?: string | null): ScopedConfigValue {
   try {
-    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream), keyPath);
+    const scoped = ownConfigValue(projectConfigPathFrom(cwd, workstream, project), keyPath);
     if (scoped.present) return scoped;
     if ((workstream === undefined ? resolveEnvWorkstream() : workstream) !== null) {
       return ownConfigValue(rootConfigPathFrom(cwd), keyPath);
@@ -284,56 +284,9 @@ function readScopedConfigValueFrom(cwd: string, keyPath: readonly [string, ...st
   return CONFIG_VALUE_ABSENT;
 }
 
-function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null): ScopedConfigValue {
+function readScopedConfigValue(ctx: ProjectContext, keyPath: readonly [string, ...string[]], workstream?: string | null, project?: string | null): ScopedConfigValue {
   requireProjectContext(ctx, 'readScopedConfigValue');
-  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream);
-}
-
-/**
- * #5505: the ONE flat-then-nested `commit_docs` lookup for a named scope: true when that scope's effective config sets
- * the key (`commit_docs`, else `planning.commit_docs`) to a falsy value. Falsy is the same off test as
- * `resolveCommitDocsTiers` (src/config-loader.cts, which this module cannot import: it imports us); a parity test
- * pins the two against `loadConfig`. An absent key never opts out.
- *
- * "Effective config" is loadConfig's file ladder, not readScopedConfigValue's per-key one: under a workstream the
- * workstream file is merged over `.planning/config.json`; with no workstream file the project's config stands alone
- * (the root's is dropped); with neither file nothing is set. The merge is `_deepMergeConfig`'s: a later own
- * `commit_docs` wins, and a later `planning` that is not a plain object (null, string, array) discards the earlier
- * `planning.commit_docs`.
- */
-function commitDocsOptedOut(ctx: ProjectContext, workstream: string | null, project: string | null): boolean { // allow-adhoc-config-merge: #5505 reads a scope named by a path, in loadConfig's file order
-  requireProjectContext(ctx, 'commitDocsOptedOut');
-  const cwd = ctx.projectRoot;
-  let chain: Array<Record<string, unknown> | null>;
-  try {
-    const own = (ws: string | null): Record<string, unknown> | null => readConfigObject(projectConfigPathFrom(cwd, ws, project));
-    if (workstream === null) {
-      chain = [own(null)];
-    } else {
-      const root = readConfigObject(rootConfigPathFrom(cwd));
-      const scoped = own(workstream);
-      chain = scoped ? [root, scoped] : root ? [own(null)] : [];
-    }
-  } catch {
-    return false; // planningDir rejects a traversal-shaped name: no config, no opt-out
-  }
-  const has = (o: Record<string, unknown>, key: string): boolean => Object.prototype.hasOwnProperty.call(o, key);
-  let flat: ScopedConfigValue = CONFIG_VALUE_ABSENT;
-  let nested: ScopedConfigValue = CONFIG_VALUE_ABSENT;
-  let blocked = false;
-  for (const config of chain) {
-    if (!config) continue;
-    if (has(config, 'commit_docs')) flat = { present: true, value: config['commit_docs'] };
-    if (!has(config, 'planning')) continue;
-    const planning = config['planning'];
-    blocked = planning === null || typeof planning !== 'object' || Array.isArray(planning);
-    if (blocked) nested = CONFIG_VALUE_ABSENT;
-    else if (has(planning as Record<string, unknown>, 'commit_docs')) nested = { present: true, value: (planning as Record<string, unknown>)['commit_docs'] };
-  }
-  const found = flat.present ? flat : nested;
-  // A non-object `planning` is the loader's inheritance barrier (BLOCKED_SECTION_PROJECTIONS): it drops the
-  // commit_docs projection, and every reader takes the absent value as off.
-  return found.present ? !found.value : blocked;
+  return readScopedConfigValueFrom(ctx.projectRoot, keyPath, workstream, project);
 }
 
 /**
@@ -868,7 +821,6 @@ function findPhaseSpecIn(files: readonly string[]): string | null {
 
 export = {
   worktreesOptedOut,
-  commitDocsOptedOut,
   readScopedConfigValue,
   createPlanningWorkspace,
   createSharedPointerAdapter,

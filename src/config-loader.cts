@@ -663,11 +663,12 @@ function globalDefaultsPath(home: string = resolveGsdHome()): string {
  * workstream. A usable workstream config is merged over a usable root; a missing or broken
  * workstream with a usable root falls back to the project-scoped config rather than the flat root,
  * as `loadConfig` does. An unusable file never throws: it is named in `configError`, and an absent
- * one is silent.
+ * one is silent. `project` names the project scope as `projectConfigPath` does (#5505).
  */
 function readConfigFilesQuiet(
   ctx: ProjectContext,
   ws?: string | null,
+  project?: string | null,
 ): { config: Record<string, unknown> | null; configError?: { path: string; message: string } } {
   requireProjectContext(ctx, 'readConfigFilesQuiet');
   let configError: { path: string; message: string } | undefined;
@@ -688,10 +689,33 @@ function readConfigFilesQuiet(
   };
   const activeWs = ws === undefined ? planningWorkspace.resolveEnvWorkstream() : ws?.trim() || null;
   const root = activeWs ? readConfig(planningWorkspace.rootConfigPath(ctx)) : null;
-  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs));
+  const scoped = readConfig(planningWorkspace.projectConfigPath(ctx, activeWs, project));
   const config = scoped ? (root ? _deepMergeConfig(root, scoped) as Record<string, unknown> : scoped)
-    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null)) : null;
+    : root ? readConfig(planningWorkspace.projectConfigPath(ctx, null, project)) : null;
   return configError ? { config, configError } : { config };
+}
+
+/**
+ * #5505: true when the named scope's effective config sets `commit_docs` (else `planning.commit_docs`) to a falsy
+ * value, the same off test as `resolveCommitDocsTiers`; a parity test pins the two against `loadConfig`. An absent
+ * key never opts out. The scope is named by a path, so both names are explicit (null: none).
+ */
+function commitDocsOptedOut(ctx: ProjectContext, workstream: string | null, project: string | null): boolean {
+  requireProjectContext(ctx, 'commitDocsOptedOut');
+  let config: Record<string, unknown> | null;
+  try {
+    config = readConfigFilesQuiet(ctx, workstream, project).config;
+  } catch {
+    return false; // planningDir rejects a traversal-shaped name: no config, no opt-out
+  }
+  if (!config) return false;
+  if (Object.prototype.hasOwnProperty.call(config, 'commit_docs')) return !config['commit_docs'];
+  if (!Object.prototype.hasOwnProperty.call(config, 'planning')) return false;
+  const planning = config['planning'];
+  // A non-object `planning` is the loader's inheritance barrier (BLOCKED_SECTION_PROJECTIONS): it drops the
+  // commit_docs projection, and every reader takes the absent value as off.
+  if (planning === null || typeof planning !== 'object' || Array.isArray(planning)) return true;
+  return Object.prototype.hasOwnProperty.call(planning, 'commit_docs') && !(planning as Record<string, unknown>)['commit_docs'];
 }
 
 /**
@@ -1584,6 +1608,7 @@ export = {
   _deepMergeConfig,
   globalDefaultsPath,
   readConfigFilesQuiet,
+  commitDocsOptedOut,
   // #6032: defined beside `planningDir` (their owner); re-exported so the loader names every layer file.
   projectConfigPath: planningWorkspace.projectConfigPath,
   rootConfigPath: planningWorkspace.rootConfigPath,
