@@ -1,7 +1,7 @@
 'use strict';
 
 // Step 5.6 (Open Work, #5482) of the audit-milestone workflow, read structurally from the workflow text: the one owner
-// of its parse, shared by the text contract milestone-open-work-workflow-text and the tests that compare it with the CLI.
+// of its parse, shared by the text contracts milestone-open-work-workflow-text and gate-allow-rule-names.
 const path = require('node:path');
 const yaml = require('js-yaml');
 const LIB = path.join(__dirname, '..', '..', '..', '..', 'gsd-core', 'bin', 'lib');

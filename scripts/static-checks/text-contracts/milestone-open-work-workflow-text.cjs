@@ -8,7 +8,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const { collectSection, extractFencedBlock } = require('../../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../../gsd-core/bin/lib/text-lines.cjs');
-const { SHIP_MD_OWNED_GATE_CAPS } = require('../../../gsd-core/bin/lib/milestone.cjs');
+const { SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_WARNING_KIND } = require('../../../gsd-core/bin/lib/milestone.cjs');
 const { codeSpans, openWorkStep, openWorkYamlFields, successCriteria } = require('./lib/audit-milestone-open-work-step.cjs');
 
 const WOULD_REFUSE_FIELDS = ['cap_id', 'phase', 'reason', 'details', 'gate_message'];
@@ -23,6 +23,7 @@ function closePreflight(text) {
   const pre = lines.findIndex((l) => PREFLIGHT.test(l));
   const review = at('PROJECT_MD_REVIEW');
   if (pre < 0) return 'a milestone.complete --dry-run preflight line must exist';
+  if (!(pre < at('<step name="verify_readiness">'))) return 'the preflight must precede the acknowledge and Known Gaps writes';
   if (!(pre < review)) return 'the preflight must precede the PROJECT.md review';
   if (!(pre < at('complete-milestone/steps/release-map.md'))) return 'the preflight must precede the release-map tags';
   return lines.slice(pre, review).some((l) => l.includes('would_refuse')) || 'the preflight must read would_refuse';
@@ -39,12 +40,12 @@ function auditStep(md) {
   if (!step) return 'an audit step 5.6 must list open work';
   const spans = codeSpans(step);
   const fields = openWorkYamlFields(md);
-  const missing = ['would_refuse', 'gaps_found', 'gaps.open_work', 'gate_warnings', ...WARNING_KEYS, ...fields].filter((token) => !spans.includes(token));
+  const missing = ['would_refuse', 'gaps_found', 'gaps.open_work', 'gate_warnings', ...Object.values(SHIP_GATE_WARNING_KIND), ...WARNING_KEYS, ...fields].filter((token) => !spans.includes(token));
   if (missing.length > 0) return `step 5.6 does not name ${missing.join(', ')}`;
   if (!isDeepStrictEqual(fields, WOULD_REFUSE_FIELDS)) return `the open_work item of the step-6 YAML has ${fields.join(', ')}`;
   // The block recomputes GSD_WS (shell state does not persist), so the preview gates the audited workstream.
   const run = String(extractFencedBlock(step, 'bash')).split('\n');
-  if (!run[0].startsWith('GSD_WS=') || run[1] !== 'gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}') return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
+  if (!run[0].endsWith("<<'GSD_ARGS_END' || true") || run[1] !== '$ARGUMENTS' || !run[4]?.startsWith('GSD_WS=') || run[5] !== 'gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}') return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
   const start = spans.indexOf('reason');
   if (!isDeepStrictEqual(spans.slice(start, start + MAPPING_SPANS.length), MAPPING_SPANS)) return `the mapping of a gate_warnings entry to open_work is not ${MAPPING_SPANS.join(', ')}`;
   return true;

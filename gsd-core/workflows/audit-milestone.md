@@ -195,6 +195,10 @@ Discovery only — never auto-calls `/gsd:validate-phase`.
 List the open work milestone close would refuse on (blocking `ship:pre` gates, per capability and phase). `--check-gates` changes no planning files but runs each gate command (plain `--dry-run` runs none and reports no gate result):
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
