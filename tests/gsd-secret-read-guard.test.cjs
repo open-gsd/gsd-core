@@ -7444,3 +7444,375 @@ describe('gsd-secret-read-guard: a heredoc or here-string that cat prints into a
     );
   });
 });
+
+describe('regressions: #6584 — a line that starts with a heredoc delimiter inside a substitution ends the body and runs the rest', () => {
+  // bash 5.2 and 5.3 end the body of a heredoc opened inside `$( )` / `<( )` at a line that
+  // STARTS with the delimiter and run what follows it on that line, so the `cat <name>` below
+  // is a command bash executes. The guard ended a body only at a line equal to the delimiter
+  // and read that line as body text. The first eight shapes come from the issue's measured table;
+  // the controls are the issue's top-level and delimiter-then-paren rows plus benign bodies.
+  const shapes = (name) => [
+    ['double-quoted substitution', `echo "$(cat <<E\nE cat ${name})"; : "\nE\n)"`],
+    ['quoted tag', `echo "$(cat <<'E'\nE cat ${name})"; : "\nE\n)"`],
+    ['dash with a tabbed line', `echo "$(cat <<-E\n\tE cat ${name})"; : "\nE\n)"`],
+    ['no double quotes', `echo $(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['after a body line', `echo "$(cat <<E\nbody\nE cat ${name})"; : "\nE\n)"`],
+    ['process substitution', `cat <(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['if branch', `echo "$(if :; then cat <<E\nE cat ${name})"; : "\nE\nfi)"`],
+    ['empty delimiter', `echo "$(cat <<""\ncat ${name})"; : "\n\n)"`],
+    // Beyond the issue's table: an array literal opens the same span, and two pending heredocs
+    // end at a prefix line in either order.
+    ['array literal', `echo "$(a=(cat <<E\nE cat ${name}))"`],
+    ['two heredocs, first ended by a prefix line', `echo "$(cat <<A <<B\nA cat ${name}\nB\n)"`],
+    ['two heredocs, second ended by a prefix line', `echo "$(cat <<A <<B\nA\nB cat ${name})"`],
+    // More distinct delimiters than the gate scans for: it hands the command to the budgeted pass instead.
+    ['twenty distinct delimiters before the prefix line', `echo "$(cat ${Array.from({ length: 20 }, (_, i) => `<<T${i}`).join(' ')}\nT0 cat ${name})"`],
+  ];
+
+  for (const [label, cmd] of shapes('.env')) {
+    test(`blocks the read on a delimiter-prefixed line: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every shape blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of shapes(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    // The same text with no substitution around it is not read by bash.
+    ['top-level heredoc whose body line starts with the tag', 'cat <<E\nE cat .env\nE'],
+    // A commit-message heredoc and a body line that only starts with the tag.
+    ['commit message heredoc', 'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"'],
+    ['prefix line holding no read inside a substitution', 'echo "$(cat <<E\nE is for everything\nE\n)"'],
+    ['two heredocs with benign prefix lines', 'echo "$(cat <<A <<B\nA x\nbody\nB\n)"'],
+    // The whole-line rule holds wherever no substitution surrounds the heredoc.
+    ['bash -c script with a prefix line', `bash -c 'cat <<E\nE cat .env\nE'`],
+    // `<<-` strips tabs only; spaces keep the line from starting with the tag.
+    ['dash heredoc with a space-led line', 'echo "$(cat <<-E\n  E cat .env\nE\n)"'],
+    ['CRLF line after the tag', 'echo "$(cat <<E\r\nE cat .env)"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('blocks a commit-message body line that starts with the tag and names a secret (bash 5.3 would end the body there)', () => {
+    assertBlocked(runHook(bash(`git commit -m "$(cat <<'EOF'\nEOFX see .env docs\nEOF\n)"`)), 'tag-prefixed commit line', { tool: 'Bash' });
+  });
+
+  test('keeps blocking the delimiter-then-paren shape', () => {
+    assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
+  });
+});
+
+describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so it is scanned like sh -c', () => {
+  const forms = (name) => [
+    ['-c after the file', `flock /tmp/x -c "cat ${name}"`],
+    ['--command after the file', `flock /tmp/x --command "cat ${name}"`],
+    ['--comman prefix', `flock /tmp/x --comman "cat ${name}"`],
+    ['--comma prefix', `flock /tmp/x --comma "cat ${name}"`],
+    ['--comm prefix', `flock /tmp/x --comm "cat ${name}"`],
+    ['--com prefix', `flock /tmp/x --com "cat ${name}"`],
+    ['--command= attached value', `flock /tmp/x --command="cat ${name}"`],
+    ['-c attached value', `flock /tmp/x -c"cat ${name}"`],
+    ['option before the file', `flock -n /tmp/x -c "cat ${name}"`],
+    ['option with a value before the file', `flock -w 5 /tmp/x -c "cat ${name}"`],
+    ['option between file and -c', `flock /tmp/x -n -c "cat ${name}"`],
+    ['clustered options ending in c', `flock /tmp/x -nc "cat ${name}"`],
+    ['-c before the file', `flock -c "cat ${name}" /tmp/x`],
+    ['absolute path to flock', `/usr/bin/flock /tmp/x -c "cat ${name}"`],
+    ['nested flock string', `flock /tmp/x -c "flock /tmp/y -c 'cat ${name}'"`],
+    ['cluster ending in a value option -E', `flock -nE 3 /tmp/x -c "cat ${name}"`],
+    ['cluster ending in a value option -w', `flock -nw 5 /tmp/x -c "cat ${name}"`],
+    ['-- before the file', `flock -- /tmp/x -c "cat ${name}"`],
+    ['option then -- before the file with --command', `flock -n -- /tmp/x --command "cat ${name}"`],
+  ];
+
+  for (const [label, cmd] of forms('.env')) {
+    test(`blocks the string run by flock: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every form blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of forms(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    ['a benign -c string', 'flock /tmp/x -c "echo hi"'],
+    ['a benign --command string', 'flock /tmp/x --command "ls -a"'],
+    ['-c with no script (limit-1)', 'flock /tmp/x -c'],
+    ['a -c that belongs to the command, whose own operand names a secret', 'flock /tmp/x echo -c .env'],
+    ['a benign string naming an example file', 'flock /tmp/x -c "echo .env.example"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('keeps blocking the command-word form', () => {
+    assertBlocked(runHook(bash('flock /tmp/x cat .env')), 'command word', { tool: 'Bash' });
+  });
+});
+
+describe('regressions: #6419 — GNU parallel and sem run the command the guard must read', () => {
+  // `parallel` runs its command string through a shell, runs a shell sub-command, reads arguments from stdin the way
+  // xargs does, and `sem` is `parallel --semaphore`. The guard had no launcher handling for either.
+  const blocked = [
+    ['a command string', "parallel 'cat .env' ::: x"],
+    ['a shell sub-command', "parallel sh -c 'cat .env' ::: x"],
+    ['a piped name', 'echo .env | parallel cat'],
+    ['a piped name and a replace string', 'echo .env | parallel cat {}'],
+    ['a piped name after options', 'echo .env | parallel -j2 -k cat'],
+    ['--pipe with a command string', "parallel --pipe 'cat .env' < /dev/null"],
+    ['sem with a command string', "sem 'cat .env'"],
+    ['sem with a shell', "sem sh -c 'cat .env'"],
+    ['a short option with an attached value', "parallel -j4 'cat .env' ::: x"],
+    ['a long option with a separate value', "parallel --jobs 2 'cat .env' ::: x"],
+    ['a short option with a separate value', "parallel -j 2 'cat .env' ::: x"],
+    ['commands read from stdin', "echo 'cat .env' | parallel"],
+    ['a command and words before the separator', 'parallel cat .env ::: x'],
+    ['a visible operand after the separator (unchanged)', 'parallel cat ::: .env'],
+    ['a launched parallel', "find . -exec parallel 'cat .env' ::: x \\;"],
+    ['an xargs-launched parallel', "echo x | xargs parallel 'cat .env' :::"],
+    ['arguments that are the commands', "parallel ::: 'cat .env'"],
+    ['arguments that are the commands after an option', "parallel -j2 ::: 'cat .env'"],
+    ['a here-string of commands', "parallel <<< 'cat .env'"],
+    ['a heredoc of commands', "parallel <<'E'\ncat .env\nE"],
+    ['a here-string of names', 'parallel cat <<< .env'],
+    ['an unlisted-looking valued option before the command', 'echo .env | parallel --tagstring echo cat'],
+    ['a short valued option before the command', 'echo .env | parallel -s 5 echo cat'],
+    ['an abbreviated long option', 'echo .env | parallel --job 2 cat'],
+    ['a template name through {.}', 'echo .env.example | parallel cat {.}'],
+    ['a template name through {.} in the arguments', 'parallel cat {.} ::: .env.example'],
+    ['a template name through {/.}', 'parallel cat {/.} ::: .env.example'],
+    ['--replace with no value', "parallel --replace 'cat .env' ::: x"],
+    ['the option terminator', "parallel -- 'cat .env' ::: x"],
+    ['a wrapper in front', "time parallel 'cat .env' ::: x"],
+    ['sudo in front', "sudo parallel 'cat .env' ::: x"],
+    ['the :::+ separator', "parallel 'cat .env' :::+ x"],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+    });
+  }
+
+  const allowed = [
+    ['an echo over arguments', 'parallel echo ::: a b'],
+    ['a command string that reads an ordinary file', "parallel 'cat README.md' ::: x"],
+    ['a replace string over visible arguments', 'parallel cat {} ::: a.txt b.txt'],
+    ['options and visible arguments', 'parallel -j4 gzip ::: a.log b.log'],
+    ['a piped ordinary name', 'echo README.md | parallel cat'],
+    ['a piped template name', 'echo .env.example | parallel cat'],
+    ['sem over an ordinary command', 'sem echo hi'],
+    ['--pipe, where stdin is data', 'echo .env | parallel --pipe cat'],
+    ['{.} over ordinary arguments', 'parallel cat {.} ::: a.txt'],
+    ['arguments that are ordinary commands', 'parallel ::: ls pwd'],
+    ['the file-list form (a documented gap)', 'parallel cat :::: list'],
+    ['--semaphore with an ordinary command', 'parallel --semaphore echo hi'],
+    ['stdin lines that are ordinary commands', "echo 'echo hi' | parallel"],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: any protected name piped into parallel cat is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo ${name} | parallel cat`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
+describe('regressions: #6899 — a quote inside a nested ${…} must not end the expansion at the inner brace', () => {
+  // `${V:+"${V##…}"}` is balanced. The plain reading closed the expansion at the INNER `}`, the next `"` opened
+  // a quote that swallowed the rest of the line into one word, and that word failed closed (a false deny) while
+  // anything after it was hidden from the scan (a missed read).
+  const allows = [
+    ['the minimal nested expansion with an inner double quote', 'cat ${GSD_WS:+"${GSD_WS##* }"}'],
+    ['the shipped verify-phase-goal line', 'PHASE_GOAL=$(gsd_run query roadmap.get-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal)'],
+    ['an inner single quote', "cat ${GSD_WS:+'${GSD_WS##* }'}"],
+    ['an inner quote in an echo argument', 'echo ${X:+"${X##*/}"} done'],
+    ['a nested expansion with no inner quote', 'cat ${GSD_WS:+${GSD_WS##* }}'],
+    // A reading trigger makes the guard scan the command under every shell reading and the as-before reading too:
+    // each must reach the same verdict as the plain reading.
+    ['the minimal shape beside a $\'…\' trigger', "cat $'a' ${GSD_WS:+\"${GSD_WS##* }\"}"],
+    ['the minimal shape beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  const blocked = [
+    ['a read after the nested expansion', 'echo ${X:+"${X##*/}"}; cat .env'],
+    ['a read after the shipped line shape', 'echo ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal; cat .env'],
+    ['a read after the nested expansion beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}; cat .env'],
+    ['a secret as the default', 'cat ${GSD_WS:-.env}'],
+    ['a secret as a nested default', 'cat ${GSD_WS:+"${GSD_WS:-.env}"}'],
+    ['a secret as a quoted default', 'cat ${GSD_WS:-".env"}'],
+    ['an expansion that never closes', 'cat ${GSD_WS:+"${GSD_WS##* }'],
+    ['a read inside a substitution beside the nested expansion', 'echo "$(cat ${X:+"${X##*/}"} .env)"'],
+    // The later close must not hide a read that ending the word at the first `}` exposes (isolated review).
+    ['a read the first-brace close exposes (valid name)', '"${x%\'$(${y:-"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (shorter)', '"${x%\'$(${"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (invalid name, next line)', '"${$(${"}"}}"\ncat .env'],
+    ['a quoted brace in a default, then a read', "echo ${x:-'}'}; cat .env"],
+    ['a double-quoted brace in a default, then a read', 'echo ${x:-"}"}; cat .env'],
+    ['a substitution in a quoted default', 'echo ${x:-"$(cat .env)"}'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  // The close of a nested expansion is looked for within NESTED_CLOSE_WINDOW (2048) characters of its `${`. Past it the
+  // first-brace close stands, as before #6899 (limit-1, limit, limit+1; the padding sits inside the expansion).
+  const padded = (pad) => `echo \${V:+"\${V##*/}${'a'.repeat(pad)}"}; cat .env`;
+  for (const [label, pad, verdict] of [['limit-1', 2033, 'blocked'], ['limit', 2034, 'blocked'], ['limit+1', 2035, 'allowed']]) {
+    test(`a read after a nested expansion that closes at the window: ${label} is ${verdict}`, () => {
+      const result = runHook(bash(padded(pad)));
+      if (verdict === 'blocked') assertBlocked(result, label, { tool: 'Bash' });
+      else assertAllowed(result, label);
+    });
+  }
+
+  test('property: a secret read after the nested expansion is blocked for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo \${X:+"\${X##*/}"}; cat ${name}`)), name, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  // Several nested expansions in one command: each can close later than the first brace, so the guard reads the text
+  // after the first brace once more per shape. The verdict must not depend on how many there are: a read after any
+  // count is blocked (never hidden by the count), and a small count with no read stays allowed.
+  const SHAPE = '${V:+"${V##*/}"}';
+  const repeated = (n) => Array(n).fill(SHAPE).join(' ');
+  for (const n of [1, 2, 9, 10, 11]) {
+    test(`allows ${n} nested expansions with no read after them`, () => {
+      assertAllowed(runHook(bash(`echo ${repeated(n)}; echo done`)), `${n} shapes`);
+    });
+  }
+  for (const n of [1, 2, 9, 10, 11, 40, 80]) {
+    test(`blocks a read after ${n} nested expansions`, () => {
+      assertBlocked(runHook(bash(`echo ${repeated(n)}; cat .env`)), `${n} shapes`, { tool: 'Bash' });
+    });
+  }
+
+  test('property: nested expansions over varied operators and trims stay allowed with no read, blocked with one', () => {
+    const op = fc.constantFrom(':+', '+', ':-', '-');
+    const trim = fc.constantFrom('##*/', '%%/*', '#*/', '%/*');
+    fc.assert(
+      fc.property(op, trim, fc.integer({ min: 1, max: 5 }), (o, t, n) => {
+        const shape = `\${V${o}"\${V${t}}"}`;
+        const body = Array(n).fill(shape).join(' ');
+        assertAllowed(runHook(bash(`echo ${body}; echo done`)), `${o} ${t} x${n}`);
+        assertBlocked(runHook(bash(`echo ${body}; cat .env`)), `${o} ${t} x${n}`, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
+describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protected file is a read', () => {
+  // bash sources $BASH_ENV before a non-interactive script; sh -i and bash in POSIX mode source $ENV. Either way the
+  // shell reads the file, so the assignment names it. The guard dropped every prefix assignment before judging.
+  const blocked = [
+    ['a BASH_ENV prefix', "BASH_ENV=./.env bash -c ':'"],
+    ['a BASH_ENV prefix with a bare name', "BASH_ENV=.env bash -c 'true'"],
+    ['an env assignment', 'env BASH_ENV=./.env bash script.sh'],
+    ['an ENV prefix on an interactive sh', "ENV=./.env sh -i -c ':'"],
+    ['a sudo assignment', 'sudo BASH_ENV=./.env bash -c :'],
+    ['a double-quoted value', 'BASH_ENV="./.env" bash -c :'],
+    ['a single-quoted value', "BASH_ENV='./.env' bash -c :"],
+    ['an absolute path', 'BASH_ENV=/work/proj/.env bash -c :'],
+    ['a home path', 'BASH_ENV=~/.env bash -c :'],
+    ['env -i', 'env -i BASH_ENV=.env bash -c :'],
+    ['an env split string', "env -S 'BASH_ENV=.env bash -c :'"],
+    ['a second prefix', 'A=1 BASH_ENV=.env bash -c :'],
+    ['a default value', 'BASH_ENV=${X:-.env} bash -c :'],
+    ['a suffixed secret name', 'BASH_ENV=.env.local bash -c :'],
+    ['a nested shell body', "bash -c 'BASH_ENV=.env bash -c :'"],
+    ['a find -exec command', 'find . -exec env BASH_ENV=.env bash -c : \\;'],
+    ['an xargs command', 'echo x | xargs env BASH_ENV=.env bash -c :'],
+    ['an export', 'export BASH_ENV=./.env; bash -c :'],
+    ['an export with a bare name', 'export BASH_ENV=.env; bash -c :'],
+    ['an assignment then an export', 'BASH_ENV=.env; export BASH_ENV; bash -c :'],
+    ['declare -x', 'declare -x BASH_ENV=.env; bash -c :'],
+    ['typeset -x ENV', 'typeset -x ENV=.env'],
+    ['local', 'local BASH_ENV=.env'],
+    ['readonly', 'readonly BASH_ENV=.env'],
+    ['a prefix after then', 'if true; then BASH_ENV=.env bash -c :; fi'],
+    ['a prefix after do', 'while true; do BASH_ENV=.env bash -c :; done'],
+    ['a prefix after !', '! BASH_ENV=.env bash -c :'],
+    ['a prefix in a brace group', '{ BASH_ENV=.env bash -c :; }'],
+    ['a prefix in a subshell', '( BASH_ENV=.env bash -c : )'],
+    ['a second assignment after sudo', 'sudo FOO=1 BASH_ENV=.env bash -c :'],
+    ['a command that starts no shell (the file is named, which is enough)', 'BASH_ENV=.env make'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+      // the denial names the file the assignment holds
+      assert.match(JSON.parse(runHook(bash(cmd)).stdout).path, /\.env/);
+    });
+  }
+
+  const allowed = [
+    ['a template name', 'BASH_ENV=.env.example bash -c :'],
+    ['an ordinary file', 'BASH_ENV=./notes.sh bash -c :'],
+    ['another variable naming the file', 'FOO=.env bash -c :'],
+    ['a lowercase name, which the shell does not read', 'bash_env=.env bash -c :'],
+    ['the text as an echo operand', 'echo BASH_ENV=.env'],
+    ['a shell with no assignment', 'bash -c :'],
+    ['ENV naming a template', 'ENV=.env.example sh -i'],
+    ['an ordinary file after then', 'if true; then BASH_ENV=notes bash -c :; fi'],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: BASH_ENV or ENV naming any protected file is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, fc.constantFrom('BASH_ENV', 'ENV'), (name, variable) => {
+        assertBlocked(runHook(bash(`${variable}=${name} bash -c :`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
