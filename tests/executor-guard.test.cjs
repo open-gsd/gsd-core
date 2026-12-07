@@ -771,7 +771,7 @@ describe('#6216: layouts, path resolution and ledger confinement', () => {
     const commit = 'a'.repeat(40);
     const layout = (args) => {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return { exitCode: 0, stdout: '/w\n' };
-      if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: '/w/.git\n/w/.git\n' };
+      if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: '/w/.git\n/w/.git\n/w\n' };
       if (args[0] === 'rev-parse') return { exitCode: 0, stdout: `${commit}\n` };
       return null;
     };
@@ -868,7 +868,7 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
   test('a git dir that is not the common dir requires the agent namespace, with no .git file', () => {
     const execGit = (args) => {
       if (args[1] === '--show-toplevel') return { exitCode: 0, stdout: '/nonexistent-6216/w\n' };
-      if (args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: '/g/worktrees/w\n/g\n' };
+      if (args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: '/g/worktrees/w\n/g\n/nonexistent-6216/w\n' };
       if (args[0] === 'symbolic-ref') return { exitCode: 0, stdout: 'refs/heads/feature/x\n' };
       if (args[0] === 'rev-parse') return { exitCode: 0, stdout: `${'c'.repeat(40)}\n` };
       return { exitCode: 1, stdout: '' };
@@ -879,6 +879,22 @@ describe('#6216: separators, layouts, ledger ignore file, fail-closed exit', () 
       realpath: (p) => p,
     });
     assert.deepEqual(result.checks.filter((c) => !c.ok).map((c) => c.name), ['agent-namespace']);
+  });
+
+  test('the layout answer is trimmed after the trailing top level is taken off it', () => {
+    const execGit = (args) => {
+      if (args[1] === '--show-toplevel') return { exitCode: 0, stdout: '/nonexistent-6216/w' };
+      if (args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: '/g\n/g \n/nonexistent-6216/w' };
+      if (args[0] === 'symbolic-ref') return { exitCode: 0, stdout: 'refs/heads/feature/x\n' };
+      if (args[0] === 'rev-parse') return { exitCode: 0, stdout: `${'c'.repeat(40)}\n` };
+      return { exitCode: 1, stdout: '' };
+    };
+    const result = evaluateGuard({ projectRoot: '/w' }, { invokedFrom: '/w' }, {
+      execGit,
+      protectedStatus: () => ({ isProtected: false, verified: true }),
+      realpath: (p) => p,
+    });
+    assert.deepEqual(result.checks.map((c) => c.name), ['head-attached', 'not-protected']);
   });
 
   test('--expected-base-alternate without --expected-base is refused, empty or not', (t) => {
@@ -924,7 +940,7 @@ describe('#6216: seams and properties', () => {
     return (args, opts) => {
       seen.push(opts);
       if (args[1] === '--show-toplevel') return { exitCode: 0, stdout: `${root}\n` };
-      if (args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: `${root}/.git\n${root}/.git\n` };
+      if (args[1] === '--absolute-git-dir') return { exitCode: 0, stdout: `${root}/.git\n${root}/.git\n${root}\n` };
       if (args[0] === 'symbolic-ref') return { exitCode: 0, stdout: 'refs/heads/feature/x\n' };
       return { exitCode: 0, stdout: `${'d'.repeat(40)}\n` };
     };
@@ -990,7 +1006,7 @@ describe('#6216: seams and properties', () => {
     );
     const byName = Object.fromEntries(layout.checks.map((c) => [c.name, c]));
     assert.deepEqual(layout.checks.filter((c) => !c.ok).map((c) => c.name), ['agent-namespace', 'toplevel', 'path']);
-    assert.match(byName['agent-namespace'].detail, /'git rev-parse --absolute-git-dir --git-common-dir' timed out/);
+    assert.match(byName['agent-namespace'].detail, /'git rev-parse --absolute-git-dir --git-common-dir --show-toplevel' timed out/);
     for (const name of ['toplevel', 'path']) assert.doesNotMatch(byName[name].detail, /timed out/, name);
 
     // The HEAD read stops: head-attached and base (which compares HEAD) name it; the path check does not.

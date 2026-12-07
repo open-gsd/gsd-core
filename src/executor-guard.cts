@@ -17,7 +17,7 @@ import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6216 CJS interop import, as in adr-parser.cts
 import cliExitModule = require('./cli-exit.cjs');
 import { resolveProtectedBranchStatus } from './git-base-branch.cjs';
-import { resolveProjectContext } from './project-context.cjs';
+import { resolveProjectContext, probeGitTopLevel, type GitProbeRunner } from './project-context.cjs';
 import { execGit as execGitSeam } from './shell-command-projection.cjs';
 import { tryWithinRootLexical } from './security.cjs';
 
@@ -115,6 +115,17 @@ function git(deps: ExecutorGuardDeps | undefined, cwd: string, args: string[]): 
   } catch (err) {
     return { exitCode: 1, stdout: '', stderr: (err as Error).message, timedOut: false, signal: null };
   }
+}
+
+/** A Project Context root probe (ADR-4908 §6) run through `git()`: its result, and the argv it ran. */
+function gitProbe(deps: ExecutorGuardDeps | undefined, cwd: string, probe: typeof probeGitTopLevel): { r: GitResult; args: string[] } {
+  let args: string[] = [];
+  const run = (argv: string[]): GitResult => {
+    args = argv;
+    return git(deps, cwd, argv);
+  };
+  const r = probe(cwd, run as unknown as GitProbeRunner) as unknown as GitResult;
+  return { r, args };
 }
 
 /** Why a git call gave no answer, when the seam stopped it: its timeout, or a signal. */
@@ -220,8 +231,7 @@ interface WorktreeFacts {
 
 function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): WorktreeFacts {
   const stops: WorktreeFacts['stops'] = { toplevel: null, layout: null };
-  const topArgs = ['rev-parse', '--show-toplevel'];
-  const top = git(deps, from, topArgs);
+  const { r: top, args: topArgs } = gitProbe(deps, from, probeGitTopLevel);
   stops.toplevel = gitStopped(top, topArgs);
   if (top.exitCode !== 0 || top.stdout === '') return { root: null, stops, layoutKnown: false, isolatedLayout: false };
   // Native form: git prints `C:/…` on Windows.
@@ -231,10 +241,12 @@ function readWorktree(deps: ExecutorGuardDeps | undefined, from: string): Worktr
     // Followed, as the shell's `[ -f .git ]` follows a link.
     dotGitFile = fs.statSync(path.join(root, '.git')).isFile();
   } catch { /* no .git file at the top level */ }
-  const dirsArgs = ['rev-parse', '--absolute-git-dir', '--git-common-dir'];
-  const dirs = git(deps, from, dirsArgs);
+  // The git dir (absolute) and the common dir; the probe's last answer is the top level read above.
+  const queries = ['--absolute-git-dir', '--git-common-dir'];
+  const { r: dirs, args: dirsArgs } = gitProbe(deps, from, (dir, run) => probeGitTopLevel(dir, run, { queries }));
   stops.layout = gitStopped(dirs, dirsArgs);
-  const lines = dirs.stdout.split(/\r?\n/).filter((l) => l !== '');
+  const answers = dirs.stdout.endsWith(`\n${top.stdout}`) ? dirs.stdout.slice(0, -top.stdout.length).trim() : '';
+  const lines = answers.split(/\r?\n/).filter((l) => l !== '');
   if (dirs.exitCode !== 0 || lines.length !== 2) return { root, stops, layoutKnown: false, isolatedLayout: dotGitFile };
   const gitDir = realpathOr(deps, path.resolve(from, lines[0]));
   const commonDir = realpathOr(deps, path.resolve(from, lines[1]));
