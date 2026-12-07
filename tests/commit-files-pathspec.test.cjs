@@ -31,7 +31,6 @@ const {
 } = require('./helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
 const { unscopedCommitsInMarkdown, run: runUnscoped } = require('../scripts/static-checks/unscoped-git-commit.cjs');
-const { sync: syncRecipe } = require('../scripts/gen-stop-tracking-recipe.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3569,6 +3568,8 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   });
 
   test('the stop-tracking recipe generator regenerates every marked copy and refuses an unmarked one', (t) => {
+    // Required here: the file must still load on a tree without the generator.
+    const { sync: syncRecipe } = require('../scripts/gen-stop-tracking-recipe.cjs');
     const root = createTempDir('stop-tracking-gen-');
     t.after(() => cleanup(root));
     const doc = (rel, text) => {
