@@ -25,7 +25,8 @@ const {
   scan,
 } = require('../scripts/lint-phase-arg-assignment.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { QUICK_SPAWN_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
 
 /** Write a synthetic workflows dir from `{ 'name.md': contents }`; returns its path. */
 function fixture(files) {
@@ -216,7 +217,6 @@ describe('#4777 the shipped tree', () => {
 // Each case executes the line a workflow actually ships, not the canonical constant, so a workflow that drifts
 // from the canonical form fails here and in the lint.
 describe('#6684 a phase argument followed by more text still resolves', { skip: NO_BASH }, () => {
-  const { spawnSync } = require('node:child_process');
   const fc = require('fast-check');
 
   const PHASE_WORKFLOWS = [
@@ -236,13 +236,12 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
   /** Run `line` after `pre` (the typed-text line the workflows share) and print `$name`, or nothing when `name` is null. */
   function derive(line, name, typed, pre = TEXT_FORM) {
     const print = name ? `\nprintf '%s' "$${name}"` : '';
-    const r = spawnSync('bash', ['-c', `${pre}\n${line}${print}`], {
-      encoding: 'utf8',
-      timeout: QUICK_SPAWN_TIMEOUT_MS,
+    const r = runHook('-c', [`${pre}\n${line}${print}`], {
+      interpreter: 'bash',
+      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_ARGS: typed },
-      stdio: ['ignore', 'pipe', 'pipe'],
     });
-    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.exitCode, 0, r.stderr);
     return { value: r.stdout, stdout: r.stdout, stderr: r.stderr };
   }
 
@@ -300,7 +299,7 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
   test('each workflow prints the ignored-text notice for extra text and stays silent for a lone argument', () => {
     for (const [rel, notice] of [...PHASE_WORKFLOWS.map((r) => [r, 'phase']), [MILESTONE_WORKFLOW, 'milestone']]) {
       const text = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8');
-      const noticeLine = text.split(/\r?\n/).find((l) => l.startsWith('if [ "$(echo "$GSD_ARGS"') && l.includes('ignored.'));
+      const noticeLine = text.split(/\r?\n/).find((l) => l.startsWith('if [ "$(echo "$') && l.includes('ignored.'));
       assert.ok(noticeLine, `${rel}: no notice line`);
       assert.equal(normalizeForParity(noticeLine), normalizeForParity(NOTICE_FORMS[notice]), rel);
       const lone = notice === 'phase' ? '6' : 'v1.1 Notifications';
