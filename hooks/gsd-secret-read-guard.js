@@ -3935,13 +3935,48 @@ function wrapperReadValues(words, start, end, spec) {
   return values;
 }
 
+// flock's `-c STRING`, in every getopt spelling (#6565): `-c`, a cluster ending in it (`-nc`), `--command` or any
+// prefix of it from `--com`, the value attached (`--command=STR`, `-cSTR`) or the next word. Options may sit before
+// or after the one FILE operand; the first word after FILE that is not an option is flock's command, so a `-c`
+// beyond it belongs to that command and is not read.
+const FLOCK_COMMAND_RE = /^--com(?:m(?:a(?:n(?:d)?)?)?)?(?:=([\s\S]*))?$/;
+const FLOCK_CLUSTER_RE = /^-[sxenuoF]*c([\s\S]*)$/;
+// A value option, alone or ending a cluster (`-nw 5`): its value is the next word, not the FILE.
+const FLOCK_VALUE_OPTION_RE = /^(?:-[sxenuoF]*[wE]|--(?:timeout|wait|conflict-exit-code))$/;
+function flockShellScript(pending) {
+  let sawFile = false;
+  let ended = false;
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const word = pending[i];
+    const text = word.text;
+    if (!ended && text === '--') { ended = true; continue; }
+    // After `--` flock still takes an exact `-c` / `--command` right behind FILE as its shell form.
+    if (ended && sawFile && (text === '-c' || text === '--command')) return pending[i - 1] || null;
+    if (!ended && text.length > 1 && text.startsWith('-')) {
+      const long = FLOCK_COMMAND_RE.exec(text);
+      const short = long ? null : FLOCK_CLUSTER_RE.exec(text);
+      if (long || short) {
+        const attached = long ? long[1] : (short[1] || undefined);
+        if (attached !== undefined) return { ...word, text: attached };
+        return pending[i - 1] || null;
+      }
+      if (FLOCK_VALUE_OPTION_RE.test(text)) i--;
+      continue;
+    }
+    if (sawFile) return null;
+    sawFile = true;
+  }
+  return null;
+}
+
 // Command base + operands after leading `VAR=val` assignments and prefix
 // wrappers with their own options (`sudo -u root`, `env -i VAR=x`,
 // `timeout -s KILL 5`, `nice -n 5`, `env -S 'cmd …'`, …), or null when nothing
 // but prefixes remain. Linear in the words read: a split string is pushed onto
 // the pending stack rather than spliced into a copy of the list. `word` is the
 // command word as written: after a split string it can be one of that string's
-// words, which `words` does not hold. `assigns` are the prefix's `VAR=val`
+// words, which `words` does not hold. `flock FILE -c STRING` resolves as `sh -c STRING` (#6565).
+// `assigns` are the prefix's `VAR=val`
 // words, which the command and everything it runs inherit; `reads` are files a
 // wrapper reads itself. A wrapper reads them whatever it runs (`sshpass -f
 // .env`, `sshpass -f .env env`), so prefixes with reads and no command give an
@@ -3950,6 +3985,7 @@ function wrapperReadValues(words, start, end, spec) {
 // The empty `assigns`, `reads` and `wrappers` most commands get, shared: one per command would cost five arrays a
 // segment on every pass.
 const NO_WORDS = Object.freeze([]);
+const prefixAssigns = (prefix) => (prefix.length === 0 ? NO_WORDS : prefix.map((w) => w.text).filter((t) => ASSIGNMENT_RE.test(t)));
 function resolveCommand(words, timeAssigns = true) {
   const pending = words.slice().reverse();
   const prefix = [];
@@ -3962,6 +3998,11 @@ function resolveCommand(words, timeAssigns = true) {
     if (!spec) break;
     if (wrappers === NO_WORDS) wrappers = [];
     wrappers.push(pending.pop());
+    if (name === 'flock') {
+      // `flock FILE -c STRING` runs STRING with `sh -c` (#6565): resolve it as that shell.
+      const script = flockShellScript(pending);
+      if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh', reads, assigns: prefixAssigns(prefix), wrappers };
+    }
     const taken = skipWrapperArgs(pending, spec);
     // Loops, not push(...): a spread of a command-sized array overflows the stack.
     for (const w of taken) prefix.push(w);
@@ -3976,7 +4017,7 @@ function resolveCommand(words, timeAssigns = true) {
   const head = pending.pop();
   return {
     base: head ? lastSegment(head.text).toLowerCase() : '', operands: pending.reverse(), word: head ? head.text : '', reads,
-    assigns: prefix.length === 0 ? NO_WORDS : prefix.map((w) => w.text).filter((t) => ASSIGNMENT_RE.test(t)), wrappers,
+    assigns: prefixAssigns(prefix), wrappers,
   };
 }
 
