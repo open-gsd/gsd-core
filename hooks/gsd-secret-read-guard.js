@@ -3685,22 +3685,62 @@ function skipWrapperArgs(pending, spec, assigned) {
   if (spec.operands && pending.length && top() === '--') pending.pop();
 }
 
+// flock's `-c STRING`, in every getopt spelling (#6565): `-c`, a cluster ending in it (`-nc`), `--command` or any
+// prefix of it from `--com`, the value attached (`--command=STR`, `-cSTR`) or the next word. Options may sit before
+// or after the one FILE operand; the first word after FILE that is not an option is flock's command, so a `-c`
+// beyond it belongs to that command and is not read.
+const FLOCK_COMMAND_RE = /^--com(?:m(?:a(?:n(?:d)?)?)?)?(?:=([\s\S]*))?$/;
+const FLOCK_CLUSTER_RE = /^-[sxenuoF]*c([\s\S]*)$/;
+// A value option, alone or ending a cluster (`-nw 5`): its value is the next word, not the FILE.
+const FLOCK_VALUE_OPTION_RE = /^(?:-[sxenuoF]*[wE]|--(?:timeout|wait|conflict-exit-code))$/;
+function flockShellScript(pending) {
+  let sawFile = false;
+  let ended = false;
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const word = pending[i];
+    const text = word.text;
+    if (!ended && text === '--') { ended = true; continue; }
+    // After `--` flock still takes an exact `-c` / `--command` right behind FILE as its shell form.
+    if (ended && sawFile && (text === '-c' || text === '--command')) return pending[i - 1] || null;
+    if (!ended && text.length > 1 && text.startsWith('-')) {
+      const long = FLOCK_COMMAND_RE.exec(text);
+      const short = long ? null : FLOCK_CLUSTER_RE.exec(text);
+      if (long || short) {
+        const attached = long ? long[1] : (short[1] || undefined);
+        if (attached !== undefined) return { ...word, text: attached };
+        return pending[i - 1] || null;
+      }
+      if (FLOCK_VALUE_OPTION_RE.test(text)) i--;
+      continue;
+    }
+    if (sawFile) return null;
+    sawFile = true;
+  }
+  return null;
+}
+
 // Command base + operands after leading `VAR=val` assignments and prefix
 // wrappers with their own options (`sudo -u root`, `env -i VAR=x`,
 // `timeout -s KILL 5`, `nice -n 5`, `env -S 'cmd …'`, …), or null when nothing
 // but prefixes remain. Linear in the words read: a split string is pushed onto
 // the pending stack rather than spliced into a copy of the list. `word` is the
 // command word as written: after a split string it can be one of that string's
-// words, which `words` does not hold.
+// words, which `words` does not hold. `flock FILE -c STRING` resolves as `sh -c STRING` (#6565).
 function resolveCommand(words) {
   const pending = words.slice().reverse();
   // The `VAR=value` words read past on the way to the command, for startupFileAssignment (#6445).
   const assigned = [];
   while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) assigned.push(pending.pop().text);
   while (pending.length) {
-    const spec = WRAPPERS.get(lastSegment(pending[pending.length - 1].text).toLowerCase());
+    const name = lastSegment(pending[pending.length - 1].text).toLowerCase();
+    const spec = WRAPPERS.get(name);
     if (!spec) break;
     pending.pop();
+    if (name === 'flock') {
+      // `flock FILE -c STRING` runs STRING with `sh -c` (#6565): resolve it as that shell.
+      const script = flockShellScript(pending);
+      if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh', assigned };
+    }
     skipWrapperArgs(pending, spec, assigned);
   }
   if (!pending.length) return null;
