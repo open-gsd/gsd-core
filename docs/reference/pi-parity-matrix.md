@@ -47,6 +47,7 @@ Every hook script has a recorded Pi disposition, and so does every event and scr
 | `gsd-context-monitor.js` | PostToolUse, SubagentStop, Stop | unsupported | reads the context metrics the Claude statusline writes; Pi has no statusline to produce them |
 | `gsd-config-reload.js` | FileChanged | unsupported | Pi 1.3.0 has no file-change event for extensions |
 | `gsd-pause-hook.js` | Stop | unsupported | autopause is a Claude-only capability that rides on the Claude Code Stop event and the statusline bridge file |
+| `gsd-resume-hook.js` | SessionStart | unsupported | autopause is a Claude-only capability that rides on the Claude Code SessionStart(clear) event and the host sessions file |
 | `gsd-check-update-worker.js`, `gsd-node-runner.sh` | none | internal | helpers of other hooks, not events |
 | `gsd-cursor-*.js`, `gsd-windsurf-*.js` | none | not-applicable | hooks for Cursor and Windsurf only |
 

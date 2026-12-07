@@ -105,17 +105,17 @@ paused_at: null
 
 ### 状态值
 
-`gsd-core/bin/lib/state-document.cjs` 中的 `normalizeStateStatus()` 将原始正文文本映射到以下规范值：
+`gsd-core/bin/lib/state-document.cjs` 中的 `normalizeStateStatus()` 将 `Status` 的完整原始值映射到以下规范值。匹配针对整个值进行，忽略大小写和多余空格；仅仅包含状态词的文本不会匹配，而是原样返回（#4186）：
 
-| 规范值 | 匹配文本（不区分大小写） |
+| 规范值 | 匹配值（完整值，不区分大小写） |
 |---|---|
-| `discussing` | 包含 `discussing` |
-| `planning` | 包含 `planning` 或 `ready to plan` |
-| `executing` | 包含 `executing`、`in progress` 或 `ready to execute` |
-| `verifying` | 包含 `verif` |
-| `completed` | 包含 `complete` 或 `done` |
-| `paused` | 包含 `paused` 或 `stopped`，或 `paused_at` 有值 |
-| `unknown` | 以上均不符合 |
+| `discussing` | `discussing` |
+| `planning` | `planning`, `ready to plan`, `planning complete`、或 `planning phase N` |
+| `executing` | `executing`, `in progress`, `ready to execute`、或 `executing phase N` |
+| `verifying` | `verifying`, `phase complete — ready for verification`、或 `verifying phase N` |
+| `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`、或 `complete ✓` |
+| `paused` | `paused`、`stopped` 或 `paused_at` 有值 |
+| `unknown` | `unknown` 或空值 |
 
 当编排器命令正在运行时，惯例（issue #2833）是直接将生命周期阶段写入 `status`：
 

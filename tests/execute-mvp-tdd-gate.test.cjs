@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+const { SAMPLES_BY_GLOB } = require('./helpers/tdd-test-paths.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
 
@@ -211,7 +212,7 @@ describe('#5766: the RED-commit pathspec and the router agree on letter case', (
 
   test('the gate pathspecs fold case with git\'s own magic on every entry', () => {
     for (const spec of workflowPathspecs()) {
-      assert.match(spec, /^:\(icase\)/, `${spec} must be case-insensitive`);
+      assert.match(spec, /^:\((glob,)?icase\)/, `${spec} must be case-insensitive`);
     }
   });
 });
@@ -248,8 +249,13 @@ describe('#5106: test-file conventions are one definition', () => {
     const workflowSpecs = [...line.matchAll(/--pathspec "([^"]{1,80})"/g)].map(m => m[1]);
     assert.deepEqual([...workflowSpecs].sort(), [...TEST_FILE_GIT_PATHSPECS].sort(),
       'the workflow pathspec list and TEST_FILE_GIT_PATHSPECS must be the same set');
-    assert.deepEqual(workflowSpecs.map(s => s.replace(/^:\(icase\)/, '')).sort(), [...TEST_FILE_PATHSPECS].sort(),
-      'behind the :(icase) magic the workflow list is exactly TEST_FILE_PATHSPECS');
+    const bare = workflowSpecs.map(s => s.replace(/^:\(icase\)/, ''));
+    assert.deepEqual(bare.filter(s => TEST_FILE_PATHSPECS.includes(s)).sort(), [...TEST_FILE_PATHSPECS].sort(),
+      'behind the :(icase) magic the workflow list holds every TEST_FILE_PATHSPECS entry');
+    // #5181: git anchors a spec that does not start with `*` at the root, so each has a nested twin.
+    assert.deepEqual(bare.filter(s => !TEST_FILE_PATHSPECS.includes(s)).sort(),
+      [':(glob,icase)**/test_*.py', '*/__tests__/*', '*/tests/*'].sort(), 'the only other entries are the nested twins');
+    assert.deepEqual(Object.keys(SAMPLES_BY_GLOB).sort(), [...TEST_FILE_PATHSPECS].sort(), 'one sample entry per TEST_FILE_PATHSPECS entry');
     // And every entry means the same thing to the router: a path built from the spec is a test file.
     for (const spec of TEST_FILE_PATHSPECS) {
       const sample = spec.endsWith('/') ? `${spec}x.js` : spec.replace(/\*/g, 'sample');

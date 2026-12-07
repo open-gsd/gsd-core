@@ -256,6 +256,12 @@ const TABLE = [
     allow: () => ({ payload: {} }), // autopause off (default) -> allow(undefined)
   },
   {
+    file: 'gsd-resume-hook.js',
+    stdinTimeoutMs: 8000,
+    declaredOnCrash: 'allow',
+    allow: () => ({ payload: {} }), // autopause off (default) -> allow(undefined)
+  },
+  {
     file: 'gsd-read-injection-scanner.js',
     stdinTimeoutMs: 5000,
     declaredOnCrash: 'allow',

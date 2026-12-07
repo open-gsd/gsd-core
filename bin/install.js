@@ -9156,6 +9156,21 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
   }
 
+  // #6522: Kimi's native config.toml is stripped last, so a symlink the strip refuses, or a directory it
+  // cannot write its temp file into, used to surface as an uncaught throw after the profile marker,
+  // agents, skills and hooks were already removed. Refuse here, before anything is removed.
+  if (resolveInstallPlan(runtime).hooksSurface === 'kimi-hooks-toml') {
+    const kimiRefusal = hooksSurface.kimiHooksTomlRemovalRefusal(
+      path.join(resolveKimiHooksTomlDir({ runtime }), 'config.toml'),
+    );
+    if (kimiRefusal) {
+      console.error(`  ${yellow}⚠${reset} ${kimiRefusal}`);
+      console.error('  Nothing was uninstalled.\n');
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   let removedCount = 0;
 
   // #5716: the config.toml strip further down refuses a symlinked config.toml it would
@@ -14570,6 +14585,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     : isGlobal
       ? buildHookCommand(targetDir, 'gsd-pause-hook.js', hookOpts)
       : localCmd('gsd-pause-hook.js');
+  // #7028: the autopause SessionStart(clear) resume hook, gated like the Stop hook above.
+  const resumeHookCommand = !_capabilitySupportsRuntime('autopause', runtime)
+    ? undefined
+    : isGlobal
+      ? buildHookCommand(targetDir, 'gsd-resume-hook.js', hookOpts)
+      : localCmd('gsd-resume-hook.js');
 
   // #3002 CR: when resolveNodeRunner() returns null, every dependent JS-hook
   // command is null too. Emit one warning here so the operator sees the cause
@@ -14605,6 +14626,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     readInjectionScannerCommand,
     configReloadCommand,
     pauseHookCommand,
+    resumeHookCommand,
     hookOpts,
     localCmd,
     localShellCmd,

@@ -73,7 +73,8 @@ describe('workflow-guard hook registration (#1767)', () => {
   // Behavioral (#5207): hook registration is a table consumed by one loop in
   // applySettingsJsonHooks; drive the real function against a temp target.
   const WORKFLOW_GUARD = 'gsd-workflow-guard.js';
-  const WORKFLOW_GUARD_MATCHER = 'Bash|Edit|Write|MultiEdit';
+  // #6982: the matcher also names the lean-ctx tools that run a shell command.
+  const WORKFLOW_GUARD_MATCHER = 'Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call|Edit|Write|MultiEdit';
   const { applySettingsJsonHooks } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
   function registerWorkflowGuard(t, seed) {

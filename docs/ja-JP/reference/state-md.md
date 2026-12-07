@@ -105,17 +105,17 @@ paused_at: null
 
 ### ステータス値
 
-`gsd-core/bin/lib/state-document.cjs` の `normalizeStateStatus()` が本文の生テキストを以下の正規値にマッピングします：
+`gsd-core/bin/lib/state-document.cjs` の `normalizeStateStatus()` が `Status` の生の値全体を以下の正規値にマッピングします。照合は値全体に対して大文字小文字と余分な空白を無視して行われ、ステータス語を含むだけのテキストは照合されず、そのまま返されます（#4186）：
 
-| 正規値 | マッチするテキスト（大文字小文字不問） |
+| 正規値 | マッチする値（値全体、大文字小文字不問） |
 |---|---|
-| `discussing` | `discussing` を含む |
-| `planning` | `planning` または `ready to plan` を含む |
-| `executing` | `executing`、`in progress`、または `ready to execute` を含む |
-| `verifying` | `verif` を含む |
-| `completed` | `complete` または `done` を含む |
-| `paused` | `paused` または `stopped` を含む、または `paused_at` が存在する |
-| `unknown` | 上記のいずれにも該当しない |
+| `discussing` | `discussing` |
+| `planning` | `planning`, `ready to plan`, `planning complete`、または `planning phase N` |
+| `executing` | `executing`, `in progress`, `ready to execute`、または `executing phase N` |
+| `verifying` | `verifying`, `phase complete — ready for verification`、または `verifying phase N` |
+| `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`、または `complete ✓` |
+| `paused` | `paused`、`stopped`、または `paused_at` が存在する |
+| `unknown` | `unknown` または空の値 |
 
 オーケストレーターコマンドが実行中の場合、慣例（issue #2833）として `status` にライフサイクルステージを直接書き込みます：
 

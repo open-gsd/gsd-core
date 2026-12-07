@@ -191,16 +191,18 @@ ${runtimeTable}
 ### Reviewer capabilities (role: reviewer) — ${reviewerCount}
 
 Reviewer capabilities declare a cross-AI **reviewer lane** — one external CLI or
-model endpoint \`/gsd-review\` hands a plan to (ADR-2782 D3). They are not install
+model endpoint that GSD hands review material to (ADR-2782 D3). \`/gsd-review\`
+selects only the first-party lanes; an installed lane runs through
+\`/gsd-code-review <phase> --<flag>\`. They are not install
 targets: they emit no skills, agents, hooks or surface files, so their
 extension-point and hook-kind cells are \`—\`. A host that is *also* a reviewer
 (Claude, Codex, Cursor, OpenCode, Qwen, Antigravity) keeps one manifest and
 appears under **runtime** above, carrying its lane alongside its runtime body;
 only lanes that GSD never installs into appear here.
 
-Because a lane receives the plan text, requirements, research findings and
-\`CONTEXT.md\` decisions, it is a disclosed executable surface and is consent-gated
-at install like any other — see
+Because a lane can receive the plan text, requirements, research findings and
+\`CONTEXT.md\` decisions (the classes its install disclosure names), it is a
+disclosed executable surface and is consent-gated at install like any other — see
 [the trust model](../explanation/capability-trust-model.md).
 
 ${reviewerTable}

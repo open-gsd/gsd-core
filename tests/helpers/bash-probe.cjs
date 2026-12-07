@@ -28,12 +28,22 @@ function have(cmd) {
   return !r.error && r.status === 0;
 }
 
+const FAIL_INSTEAD_HINT = '; set GSD_REQUIRE_BASH_TOOLS=1 to fail instead of skipping';
+
 /** Register the skip as a named skipped test, so it shows in the run summary and the reporter events. */
-function announceSkip(reason) {
+function announceSkip(reason, hint = FAIL_INSTEAD_HINT) {
   const { test } = require('node:test');
-  test(`bash-block behavior tests skipped on this host: ${reason}`, {
-    skip: `${reason}; set GSD_REQUIRE_BASH_TOOLS=1 to fail instead of skipping`,
-  }, () => {});
+  const title = `bash-block behavior tests skipped on this host: ${reason}`;
+  test(title, { skip: `${reason}${hint}` }, () => {});
+}
+
+/**
+ * A skip for a host fact no switch can change (the fence is POSIX bash, so win32 never runs it):
+ * announced like a missing tool, without the GSD_REQUIRE_BASH_TOOLS hint, which would not help.
+ */
+function platformSkip(reason, announce = announceSkip) {
+  announce(reason, '');
+  return reason;
 }
 
 /**
@@ -57,4 +67,4 @@ function createSkipUnless({ have: haveTool = have, env = process.env, announce =
  */
 const skipUnless = createSkipUnless();
 
-module.exports = { have, skipUnless, createSkipUnless, REQUIRE_ENV_KEYS };
+module.exports = { have, skipUnless, createSkipUnless, platformSkip, REQUIRE_ENV_KEYS };

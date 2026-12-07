@@ -843,11 +843,13 @@ describe('D: always-on hook contract drift guard', () => {
     const groups = map['PreToolUse'];
     assert.ok(groups, 'PreToolUse must be present in hooks.json');
     // #4221: secret-file read guard — its own matcher group because it is the
-    // only guard that fires on Read/Grep/Bash (the reading tools).
-    const hooks = groups['Read|Grep|Bash'];
+    // only guard that fires on Read/Grep/Bash (the reading tools). #6982: the
+    // matcher also names the lean-ctx tools that run a shell command.
+    const matcher = 'Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call';
+    const hooks = groups[matcher];
     assert.ok(
       Array.isArray(hooks) && hooks.length === 1,
-      `PreToolUse Read|Grep|Bash must have exactly 1 hook; got: ${JSON.stringify(hooks)}`
+      `PreToolUse ${matcher} must have exactly 1 hook; got: ${JSON.stringify(hooks)}`
     );
     assert.equal(hooks[0].script, 'gsd-secret-read-guard.js', 'hook must be gsd-secret-read-guard.js');
     assert.equal(hooks[0].timeout, blockingGuardBudget('gsd-secret-read-guard.js'), 'gsd-secret-read-guard.js must carry the blocking-guard budget');

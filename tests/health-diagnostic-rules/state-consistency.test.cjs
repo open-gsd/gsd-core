@@ -525,6 +525,17 @@ describe('W011 — STATE current-phase status disagrees with ROADMAP [x] checkbo
     assert.deepEqual(ruleFor('W011').check(snapshot), []);
   });
 
+  test('#6176: does not fire when the persisted frontmatter status is the archived `Awaiting next milestone`', (t) => {
+    const cwd = createTempDir('gsd-6176-w011-');
+    t.after(() => cleanup(cwd));
+    writeRoadmap(cwd, ['## v1.0 Current 🚧', '', '- [x] Phase 2: Auth', ''].join('\n'));
+    writeState(cwd, ['---', 'current_phase: 2', 'status: Awaiting next milestone', '---', ''].join('\n'));
+
+    const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
+    assert.equal(snapshot.stateStatus.value, 'Awaiting next milestone');
+    assert.deepEqual(ruleFor('W011').check(snapshot), []);
+  });
+
   test('#3280 AC2 (locked): fires when the current phase is recorded in a pipe table under ## Current Position', (t) => {
     const cwd = createTempDir('gsd-3280-w011-pipe-1-');
     t.after(() => cleanup(cwd));
