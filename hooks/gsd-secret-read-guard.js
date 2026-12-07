@@ -5533,6 +5533,10 @@ function heredocPrefixLineMayExist(command) {
 
 function findSecretReadUnderOtherReadings(command, ctx = newScanContext()) {
   const scanUnder = (bodiesSkipped, tagsAsWords, braceTags, joinsLines = false, prefixEnds = false) => {
+    // #6560: an exempt path's read-only verdict is cached from the first reading that meets it; a heredoc
+    // reading can see a command the earlier one did not (bash's `${x #}` tag word vs dash's comment), so each
+    // reading judges the line under its own tokenization, as findSecretReadUnderEachShellReading does.
+    exemption.bashReadOnly = null;
     heredocBodiesSkippedInSpans = bodiesSkipped;
     heredocTagsAsWords = tagsAsWords;
     heredocBraceTags = braceTags;
@@ -5892,6 +5896,10 @@ let asBefore = false;
 // anyway, so it is not read again; nor is one no reading reached, which that
 // scan reads exactly as the plain one does.
 function readAsBefore(command, ctx) {
+  // #6560: this reading flips a tokenizer flag too, so it judges the exempt line's read-only verdict itself
+  // and leaves the earlier readings' cached one as it found it (as findSecretReadUnderShellReadings does).
+  const readOnlyBefore = exemption.bashReadOnly;
+  exemption.bashReadOnly = null;
   asBefore = true;
   scanUnfinished = false;
   let hit = null;
@@ -5902,6 +5910,7 @@ function readAsBefore(command, ctx) {
     scanUnfinished = true;
   } finally {
     asBefore = false;
+    exemption.bashReadOnly = readOnlyBefore;
   }
   return hit;
 }

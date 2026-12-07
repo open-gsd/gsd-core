@@ -125,6 +125,7 @@ module.exports = {
   "tests/gsd-path-export-hook.test.cjs",
   "tests/gsd-pause-hook.test.cjs",
   "tests/gsd-resume-hook.test.cjs",
+  "tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs",
   "tests/gsd-secret-read-guard-git-config.test.cjs",
   "tests/gsd-secret-read-guard.test.cjs",
   "tests/gsd-statusline.test.cjs",
