@@ -3581,6 +3581,11 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     doc('docs/mention.md', 'Run `git rm -r --cached .planning/` to untrack it.\n');
     assert.deepStrictEqual(syncRecipe(root, true), ['docs/new-lang/copy.md', 'gsd-core/references/copy.md']);
     assert.deepStrictEqual(syncRecipe(root, false), []);
+    fc.assert(fc.property(fc.stringMatching(/^[a-z \n`]{0,40}$/), (body) => {
+      doc('docs/new-lang/copy.md', marked.replace('drifted', body));
+      syncRecipe(root, true);
+      assert.deepStrictEqual(syncRecipe(root, false), [], 'one write converges whatever the region held');
+    }), { seed: 5211, numRuns: 25 });
     // Only the shipped prompt carries the declaration, so only it passes the unscoped-commit scan.
     assert.deepStrictEqual(runUnscoped({ root }), []);
     const bare = 'git rm -r --cached .planning/; git commit -m "chore: stop tracking planning docs"\n';
