@@ -383,7 +383,7 @@ git log "${RANGE_BASE}..HEAD" --no-merges --reverse \
   --format='%H%x1f%s%x1f%(trailers:key=gate-status,valueonly,separator=%x2c)%x1e'
 ```
 
-Records are separated by `\x1e`; the fields inside each are `\x1f`-separated — `<sha>`, `<subject>`, `<gate-status value>`. Drop each record whose subject is `docs(<padded phase>): seal TDD review evidence` (the `seal_tdd_review` commit): it takes no row and no count.
+Records are separated by `\x1e`; the fields inside each are `\x1f`-separated — `<sha>`, `<subject>`, `<gate-status value>`. Drop each record whose subject is `docs(<any phase>): seal TDD review evidence` (the `seal_tdd_review` commit): it takes no row and no count.
 
 Pair commits by their conventional-commit type (the `type:` prefix of the subject):
 

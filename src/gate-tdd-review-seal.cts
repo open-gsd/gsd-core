@@ -148,8 +148,8 @@ function completeEntry(entry: Partial<SealEntry>): SealEntry | undefined {
 /** RED precedes GREEN on the sealed tip, and the tip's tree and the plan file match what `--record` saw. */
 function sealHolds(ctx: ProjectContext, planPath: string, e: SealEntry): Evidence<SealEntry> {
   const refused = (why: string): Evidence<SealEntry> => evidenceUnreadable(why, SEAL_FILE);
-  const ordered = commitIsAncestor(ctx, e.red, e.green) === true && commitIsAncestor(ctx, e.green, e.tip) === true;
-  if (!ordered) return refused('git does not show RED, GREEN and the tip in order');
+  const order = [commitIsAncestor(ctx, e.red, e.green), commitIsAncestor(ctx, e.green, e.tip)];
+  if (order.some((o) => o !== true)) return refused(order.includes(null) ? 'git could not answer' : 'git does not show RED, GREEN and the tip in order');
   const peeled = peeledObject(ctx, e.tip, 'tree');
   if (peeled.kind !== 'found' || peeled.value !== e.tree) return refused(peeled.kind === 'unreadable' ? peeled.reason : 'its tree does not match the tip');
   const digest = planDigest(planPath);
@@ -178,7 +178,8 @@ export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial
   const refused = (why: string): Evidence<SealEntry> => evidenceUnreadable(why, SEAL_FILE);
   const complete = completeEntry(entry);
   if (!complete) return refused('it does not hold two distinct 40-hex red and green, a tip, a tree and a plan digest');
-  if (!commitIsGone(commitReachability(ctx, complete.red, 'HEAD'), historyComplete)) return refused('git does not show its RED as squashed away');
+  const reach = commitReachability(ctx, complete.red, 'HEAD');
+  if (!commitIsGone(reach, historyComplete)) return refused(reach.kind === 'unreadable' ? reach.reason : 'git does not show its RED as squashed away');
   return sealHolds(ctx, planPath, complete);
 }
 
@@ -208,7 +209,9 @@ export function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: stri
     if (refs.length > SUMMARY_REFS_MAX) return evidenceUnreadable(`it lists more than ${SUMMARY_REFS_MAX} task commits`, candidate);
     // Stop at the first ref that is not gone (reachable, unknown, or git could not answer): the plan is then an ordinary failure.
     for (const id of refs) {
-      if (!commitIsGone(commitReachability(ctx, id, 'HEAD'), historyComplete)) return evidenceFound(false);
+      const reach = commitReachability(ctx, id, 'HEAD');
+      if (reach.kind === 'unreadable') return reach;
+      if (!commitIsGone(reach, historyComplete)) return evidenceFound(false);
     }
     // Squashed only when some subject is gone from HEAD; a failed lookup (`unreadable`) leans to FAIL, like rewritten.
     const occurs = subjectsOccurOnHead(ctx, refs);

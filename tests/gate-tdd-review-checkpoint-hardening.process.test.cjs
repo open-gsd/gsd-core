@@ -14,9 +14,9 @@ const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { git, w, PHASE, SEAL, sha, sealOf } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, tddProject, PHASE, SEAL, sha, sealOf } = require('./helpers/gate-tdd-git.cjs');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { normalizeEol, splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -25,21 +25,10 @@ const posixOnly = { skip: posixBashSkip() };
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
 
-// One TDD plan on main, then one commit per subject on `feature`; a `summary: false` fixture has no SUMMARY.
-function fixture(subjects, { summary = true } = {}) {
-  const dir = createTempGitProject('gate-5354-');
-  dirs.push(dir);
-  w(dir, `${PHASE}/01-01-PLAN.md`, '---\nphase: 1\nplan: 1\ntype: tdd\n---\n# Plan\n');
-  if (summary) w(dir, `${PHASE}/01-01-SUMMARY.md`, '# done\n');
-  git(dir, 'add', '-A');
-  git(dir, 'commit', '-m', 'docs: plans');
-  git(dir, 'checkout', '-b', 'feature');
-  subjects.forEach((s, i) => {
-    w(dir, `f${i}.txt`, s);
-    git(dir, 'add', '-A');
-    git(dir, 'commit', '-q', '-m', s);
-  });
-  return { dir };
+function fixture(subjects, options) {
+  const project = tddProject(subjects, options);
+  dirs.push(project.dir);
+  return project;
 }
 
 describe('#5354 tdd review checkpoint, spawned processes', () => {
@@ -52,9 +41,17 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     const made = runHook('-c', ['mkfifo "$1"', '_', path.join(dir, SEAL)], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env });
     assert.equal(made.exitCode, 0, made.stderr);
     const r = runHook(GSD_TOOLS, ['check', 'tdd.review-checkpoint', '1'], { interpreter: process.execPath, cwd: dir, timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env });
+    assert.equal(r.timedOut, false, r.stderr);
     const payload = JSON.parse(r.stdout);
     assert.equal(payload.passed, false);
     assert.equal(payload.unreadable.length, 1);
+  });
+
+  test('the TDD Audit drops the subject that the seal step commits, for every phase', () => {
+    // allow-test-rule: runtime-contract-is-the-product ship.md audit rule and seal step are the product (#5354)
+    const ship = normalizeEol(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8'));
+    const [, subject] = ship.match(/query commit "docs\(\$\{padded_phase\}\)(: [^"]+)"/);
+    assert.equal(ship.includes(`\`docs(<any phase>)${subject}\``), true);
   });
 
   // Execute ship.md's seal step against a stubbed `gsd_run`, so the branches (not their text) are what is tested.
