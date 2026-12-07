@@ -30,8 +30,8 @@ const {
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
-const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
-const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
+const { badPlaceholderLines, run: runPlaceholder } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
+const { unscopedCommitsInMarkdown, run: runUnscoped } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
 const { conditionLineProblems, run: runConditionLine } = require('../scripts/static-checks/commit-condition-line.cjs');
 
@@ -3614,7 +3614,19 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     for (const cmd of ['git commit -m "fix\n\nRoot cause: {x}" -- <path>', '  git commit -m "fix\n  " -- {file}', 'git commit -m x \\\n  -- <path>']) {
       assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
     }
-    assert.deepStrictEqual(badPlaceholderLines('ok\ngit commit -m x -- <path>').map((b) => b.line), [2]);
+    // An input redirection and a closing `)` of a subshell are not part of a placeholder.
+    for (const cmd of ['git commit -m x -- a.md </dev/null', 'git commit -m x -- a.md </dev/null >log', "(cd d && git commit -m x -- ':(literal){path}')"]) {
+      assert.deepStrictEqual(badPlaceholderLines(cmd), [], cmd);
+    }
+    // The report names the bad command, not an earlier line that holds the same word.
+    assert.deepStrictEqual(badPlaceholderLines("git commit -m a -- ':(literal)<path>'\ngit commit -m b -- <path>"), ['git commit -m b -- <path>']);
+  });
+  test('the repo scans of the commit checks report the offending file', (t) => {
+    const root = createTempDir('commit-check-run-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'commands'));
+    fs.writeFileSync(path.join(root, 'commands', 'bad.md'), '```bash\ngit commit -m x\ngit commit -m y -- {file}\n```\n');
+    for (const run of [runPlaceholder, runUnscoped]) assert.deepStrictEqual(run({ root }).map(({ file }) => file), ['commands/bad.md']);
   });
   test('the placeholder verdict depends on the quoting, never on the length of the placeholder or the quoted span', () => {
     for (const n of [80, 81, 500]) {

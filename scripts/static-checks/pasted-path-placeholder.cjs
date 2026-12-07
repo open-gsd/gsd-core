@@ -11,39 +11,34 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { unscopedGitCommits } = require('../../tests/helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 const { shellSegments } = require('./unscoped-git-commit.cjs');
 
-// A `{` that does not open a `${...}` expansion, a quoted `<name>`, or an input redirection `<word` (the tokenizer reads `<path>` as one) is a placeholder.
-const isPlaceholder = (t) => (t.redir ? t.value.startsWith('<') && !t.value.startsWith('<<')
+// A `{` that does not open a `${...}` expansion, a quoted `<name>`, or an unquoted `<name>` (the tokenizer reads it as a `<name` redirection and a bare `>`) is a placeholder.
+const isPlaceholder = (t, n, all) => (t.redir ? t.value.startsWith('<') && !t.value.startsWith('<<') && all.slice(n + 1).some((a) => a.redir && a.value === '>')
   : [...t.value].some((c, i) => c === '{' && t.value[i - 1] !== '$') || (t.value.includes('<') && t.value.indexOf('>', t.value.indexOf('<')) !== -1));
 
-/** @returns {{line: number, text: string}[]} the 1-based lines of the shell text `code` that hold a wrongly quoted pasted-path placeholder */
+/** @returns {string[]} each commit of the shell text `code` that holds a wrongly quoted pasted-path placeholder */
 function badPlaceholderLines(code) {
   const bad = [];
   // The commit walk, payloads included, has one owner (shipped-command-scan.cjs).
-  unscopedGitCommits(code, false, (text, args) => {
+  unscopedGitCommits(code, false, (text, args, git) => {
     const dashDash = args.findIndex((t) => !t.redir && t.value === '--' && /^0+$/.test(t.qmask));
-    const word = dashDash === -1 ? undefined : args.slice(dashDash + 1).find((t) =>
-      isPlaceholder(t) && !(text.slice(t.start, t.end).startsWith("':(literal)") && /^1+$/.test(t.qmask)));
-    if (!word) return;
-    const src = text.slice(word.start, word.end);
-    const lines = splitLines(code);
-    const at = lines.findIndex((l) => l.includes(src));
-    bad.push({ line: at + 1, text: (lines[at] ?? src).trim() });
+    const wrong = dashDash !== -1 && args.slice(dashDash + 1).some((t, n, all) =>
+      isPlaceholder(t, n, all) && !(text.slice(t.start, t.end).startsWith("':(literal)") && /^1+$/.test(t.qmask)));
+    if (wrong) bad.push(text.slice(git.start, args[args.length - 1].end));
   });
   return bad;
 }
 
 function run({ root }) {
   return listScanFiles(root, PROMPT_ROOTS).sort().flatMap((f) =>
-    shellSegments(fs.readFileSync(path.join(root, f), 'utf8')).flatMap(([code, inline, before]) =>
-      badPlaceholderLines(code).map((l) => ({
+    shellSegments(fs.readFileSync(path.join(root, f), 'utf8')).flatMap(([code]) =>
+      badPlaceholderLines(code).map((cmd) => ({
         file: f,
-        line: inline ? 0 : before + l.line,
-        message: `pasted-path placeholder after a commit -- must be a single-quoted :(literal) word: ${l.text}`,
+        line: 0,
+        message: `pasted-path placeholder after a commit -- must be a single-quoted :(literal) word: ${cmd}`,
       }))));
 }
 

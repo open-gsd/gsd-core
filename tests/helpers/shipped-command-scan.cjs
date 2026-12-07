@@ -408,7 +408,7 @@ const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/
 const isExcludeMagic = (a) => /^:(?:\([^)]{0,64}\bexclude\b[^)]{0,64}\)|\/{0,64}[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
 // An `echo`/`printf` word that holds `git ... commit` (recovery advice), or an `eval` word, is scanned as a script; other quoted prose is not.
-// `visit(text, args)` sees the argument tokens of every commit the walk reads, payloads included; `text` is what their offsets index.
+// `visit(text, args, git)` sees the argument tokens of every commit the walk reads, payloads included; `text` is what the offsets index.
 const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
   const out = [];
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
@@ -444,9 +444,12 @@ const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
       prev = toks[j];
       skipTo = j;
     }
-    visit(text, toks.slice(c + 1, skipTo + 1));
     // A commit inside `$(...)`, `(...)` or backticks leaves the closer glued to the last word.
     if (argv.length) argv[argv.length - 1] = stripCloser(argv[argv.length - 1]);
+    const args = toks.slice(c + 1, skipTo + 1);
+    const last = args[args.length - 1];
+    if (last && !last.redir && stripCloser(last.value) !== last.value) args[args.length - 1] = { ...last, value: last.value.slice(0, -1), qmask: last.qmask.slice(0, -1), end: last.end - 1 };
+    visit(text, args, toks[i]);
     const dd = argv.indexOf('--');
     const spec = dd === -1 ? [] : argv.slice(dd + 1).filter((a) => !isExcludeMagic(a));
     // The source text after `--`; a glued closer of the enclosing substitution is retried without its last character.

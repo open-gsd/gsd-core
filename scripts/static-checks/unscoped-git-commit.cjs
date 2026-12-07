@@ -13,12 +13,12 @@ const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { unscopedGitCommits } = require('../../tests/helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 
-/** @returns {[string, boolean, number][]} each fenced block and inline code span of `md`: code, inline, lines before it (0 for a span) */
+/** @returns {[string, boolean][]} each fenced block and inline code span of `md`: code, inline */
 function shellSegments(md) {
   const lines = splitLines(md);
   const segments = scanFencedBlocks(lines).map((b) =>
-    [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false, b.openLineIdx + 1]);
-  for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true, 0]);
+    [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false]);
+  for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true]);
   return segments;
 }
 
