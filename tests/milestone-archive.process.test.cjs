@@ -20,7 +20,7 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
-describe('milestone complete reports each ship:pre gate warning as a gate_warnings entry and writes stderr only then (#5482)', () => {
+describe('milestone complete writes stderr only when a ship:pre gate warns (#5482)', () => {
   let project;
   const phaseDir = (name) => path.join(project.tmpDir, '.planning', 'phases', name);
   const completeRaw = () => runNode(

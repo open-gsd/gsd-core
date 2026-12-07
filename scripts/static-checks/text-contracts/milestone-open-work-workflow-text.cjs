@@ -2,8 +2,8 @@
 
 // The workflow side of the #5482 close backstop: `milestone complete --confirm` refuses on a blocking ship:pre gate, so
 // ship.md names the two gates the engine skips, complete-milestone.md previews the close and branches on the refusal reason,
-// and audit-milestone step 5.6 lists the open work in the report. The CLI side (the keys and the reason
-// a real run returns) is pinned in tests/milestone-archive.process.test.cjs.
+// and audit-milestone step 5.6 lists the open work in the report. On the CLI side, the keys are pinned in
+// tests/cli-surface-host-router-locks.test.cjs and the reason a real run returns in tests/milestone-archive.process.test.cjs.
 
 const { isDeepStrictEqual } = require('node:util');
 const { collectSection, extractFencedBlock } = require('../../../gsd-core/bin/lib/markdown-sectionizer.cjs');

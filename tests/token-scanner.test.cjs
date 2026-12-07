@@ -280,7 +280,7 @@ describe('firstUnprovenMarker', () => {
       }
     }
   });
-  test('the refusal names the first placeholder of the text', () => {
+  test('the refusal names the first placeholder it cannot prove safe', () => {
     const names = ['A', 'B'];
     assert.equal(firstUnprovenMarker('echo "${A}" $(echo "${B}")', names), 'A');
     assert.equal(firstUnprovenMarker('echo "${B}" "${A}" \'${A}\'', names), 'A');
