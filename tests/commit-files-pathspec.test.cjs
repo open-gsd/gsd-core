@@ -3569,7 +3569,8 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
 
   test('the stop-tracking recipe generator regenerates every marked copy and refuses an unmarked one', (t) => {
     // Required here: the file must still load on a tree without the generator.
-    const { sync: syncRecipe, main: recipeMain } = require('../scripts/gen-stop-tracking-recipe.cjs');
+    const { sync: syncRecipe, main: recipeMain, REASON } = require('../scripts/gen-stop-tracking-recipe.cjs');
+    const { SPLICE_REASON } = require('../scripts/gen-health-docs.cjs');
     const root = createTempDir('stop-tracking-gen-');
     t.after(() => cleanup(root));
     const doc = (rel, text) => {
@@ -3582,12 +3583,13 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     doc('docs/mention.md', 'Run `git rm -r --cached .planning/` to untrack it.\n');
     const stale = ['docs/new-lang/copy.md', 'gsd-core/references/copy.md'];
     assert.deepStrictEqual(syncRecipe(root, false), stale);
-    assert.throws(() => recipeMain(['--check'], root), /stale: docs\/new-lang\/copy\.md/);
+    assert.throws(() => recipeMain(['--check'], root), { reason: REASON.STALE, stale });
     assert.equal(fs.readFileSync(path.join(root, stale[0]), 'utf8'), marked, 'a check writes nothing');
-    assert.throws(() => recipeMain([], root), /usage/);
-    assert.deepStrictEqual(syncRecipe(root, true), stale);
+    for (const argv of [[], ['--check', '--write']]) assert.throws(() => recipeMain(argv, root), { reason: REASON.USAGE });
+    assert.equal(recipeMain(['--write'], root), 0);
     assert.equal(recipeMain(['--check'], root), 0);
     assert.deepStrictEqual(syncRecipe(root, false), []);
+    assert.equal(unscopedCommitsInMarkdown(fs.readFileSync(path.join(root, stale[0]), 'utf8')).length, 1, 'a doc outside the prompt roots carries no declaration');
     fc.assert(fc.property(fc.stringMatching(/^[a-z \n`]{0,40}$/), (body) => {
       doc('docs/new-lang/copy.md', marked.replace('drifted', body));
       syncRecipe(root, true);
@@ -3597,11 +3599,16 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.deepStrictEqual(runUnscoped({ root }), []);
     const bare = 'git rm -r --cached .planning/; git commit -m "chore: stop tracking planning docs"\n';
     doc('docs/new-lang/copy.md', `${marked}${bare}`);
-    assert.throws(() => syncRecipe(root, false), /outside the markers/);
+    assert.throws(() => syncRecipe(root, false), { reason: REASON.OUTSIDE_MARKERS });
+    doc('docs/new-lang/copy.md', `${marked}${marked}`);
+    assert.throws(() => syncRecipe(root, false), { reason: SPLICE_REASON.DUPLICATED });
     doc('docs/new-lang/copy.md', marked);
     doc('gsd-core/references/copy.md', bare);
-    assert.throws(() => syncRecipe(root, true), /is missing the/);
+    assert.throws(() => syncRecipe(root, true), { reason: SPLICE_REASON.MISSING });
     assert.equal(fs.readFileSync(path.join(root, 'docs/new-lang/copy.md'), 'utf8'), marked, 'a refused doc leaves no partial output');
+    doc('gsd-core/references/copy.md', marked);
+    t.mock.method(fs, 'writeFileSync', () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); });
+    assert.throws(() => syncRecipe(root, true), { code: 'ENOSPC' });
   });
   test('the unscoped-git-commit repo scan reports the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
