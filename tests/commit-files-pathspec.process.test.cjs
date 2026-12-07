@@ -17,7 +17,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { shellDashCPayloads, GIT_VALUE_FLAGS } = require('./helpers/shipped-command-scan.cjs');
 const { GIT_GLOBAL_VALUE_OPTIONS } = require('../hooks/gsd-secret-read-guard.js');
 
@@ -57,7 +57,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     // A home inside .git keeps the developer's global git config (gpgsign, hooksPath, identity) out of the fence.
     const home = path.join(dir, '.git', 'fence-home');
     fs.mkdirSync(home, { recursive: true });
-    return runHook(file, [], { interpreter: 'bash', cwd, env: isolatedEnv({ home }), timeoutMs: GIT_TIMEOUT_MS });
+    return runHook(file, [], { interpreter: 'bash', cwd, env: isolatedEnv({ home }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
   }
 
   // Body of the first bash fence at or after `marker` in `rel`; `bounded` stops the search at the step's `</step>`.
@@ -219,6 +219,14 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       const outside = line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)../a b'`);
       assert.equal(runFence(dir, `mkdir sub && cd sub\n${outside}`).exitCode, 0);
       assert.notEqual(git('rev-parse', 'HEAD'), head);
+      // A staged submodule bump is a change even under diff.ignoreSubmodules=all.
+      git('clone', '-q', '.', 'sm');
+      git('add', 'sm'); git('commit', '-q', '-m', 'seed sm');
+      gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'bump'], { cwd: path.join(dir, 'sm'), timeoutMs: GIT_TIMEOUT_MS });
+      git('add', 'sm'); git('config', 'diff.ignoreSubmodules', 'all');
+      const before = git('rev-parse', 'HEAD');
+      assert.equal(runFence(dir, line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)sm'`)).exitCode, 0);
+      assert.notEqual(git('rev-parse', 'HEAD'), before);
     });
   }
   test('the executor WIP example (scratch repo): run from a subdirectory it leaves nothing uncommitted', (t) => {

@@ -29,7 +29,7 @@ const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
-const { PROMPT_ROOTS } = require('./helpers/planning-add-guard.cjs');
+const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
 const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
@@ -3087,23 +3087,12 @@ describe('workflow call sites declare --files (#2269)', () => {
     const offenders = [];
     const scanned = [];
     const untracked = [];
-    for (const root of scanRoots) {
-      const rootDir = path.join(__dirname, '..', root);
-      const mdFiles = fs
-        .readdirSync(rootDir, { recursive: true })
-        .filter((f) => f.endsWith('.md'));
-      for (const file of mdFiles) {
-        // readdirSync returns platform-separated relative paths; normalize
-        // unconditionally (repo convention) so the diagnostic strings — and
-        // the startsWith() reach assertions below — read identically on
-        // Windows. Join with the RAW entry; report with the normalized one.
-        const normalized = String(file).split(path.sep).join('/');
-        const text = fs.readFileSync(path.join(rootDir, file), 'utf-8');
-        const result = scanDocument(`${root}/${normalized}`, text);
-        scanned.push(...result.scanned);
-        offenders.push(...result.offenders);
-        untracked.push(...result.untracked);
-      }
+    const checkout = path.join(__dirname, '..');
+    for (const label of listScanFiles(checkout, scanRoots)) {
+      const result = scanDocument(label, fs.readFileSync(path.join(checkout, label), 'utf-8'));
+      scanned.push(...result.scanned);
+      offenders.push(...result.offenders);
+      untracked.push(...result.untracked);
     }
     // ASSERTED FIRST, deliberately. An untracked declaration is also an
     // offender (it does not exempt), so leaving it to the assertion below
@@ -3581,6 +3570,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(holdsRecipe(`\`\`\`bash\n${RECIPE}\n\`\`\``), true);
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
     assert.equal(holdsRecipe('git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"'), false);
+    assert.equal(holdsRecipe('Run `git rm -r --cached .planning/` to untrack it.'), true, 'a lone mention is no copy');
   });
   test('property: any whitespace spelling of the recipe is accepted and a swapped command order is refused', () => {
     // Written by hand, not derived from RECIPE: the commit runs before the untrack.
@@ -3605,6 +3595,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.deepStrictEqual(conditionLineProblems(ok), []);
     assert.equal(conditionLineProblems(ok.replace('If there are test files, commit them:', 'Commit them:')).length, 1);
     assert.equal(conditionLineProblems(ok.replace('git add {test_files}', 'git add {test_files}\ngsd_run query commit x')).length, 1);
+    assert.equal(conditionLineProblems('- Commit them:\n\n  ```bash\n  git add {test_files}\n  ```\n').length, 1, 'an indented fence is read');
   });
 
   // The repo scan is the static check scripts/static-checks/pasted-path-placeholder.cjs; this holds its verdicts.
@@ -3614,8 +3605,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(badPlaceholderLines('git commit -m x -- <path>').length, 1);
     assert.equal(badPlaceholderLines('git commit -m x -- {file}').length, 1);
     assert.equal(badPlaceholderLines('git commit -m x -- ":(literal){path}"').length, 1);
-    assert.equal(badPlaceholderLines('" -- <path>').length, 1);
-    assert.equal(badPlaceholderLines('" -- x', 'docs/git-integration.md').length, 1);
+    // The closing line of a multi-line message, indented or not, and a continued command.
+    for (const cmd of ['git commit -m "fix\n\nRoot cause: {x}" -- <path>', '  git commit -m "fix\n  " -- {file}', 'git commit -m x \\\n  -- <path>']) {
+      assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
+    }
     assert.deepStrictEqual(badPlaceholderLines('ok\ngit commit -m x -- <path>').map((b) => b.line), [2]);
   });
   test('the placeholder verdict depends on the quoting, never on the length of the placeholder or the quoted span', () => {

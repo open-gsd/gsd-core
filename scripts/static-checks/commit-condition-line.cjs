@@ -17,12 +17,14 @@ const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-ad
 function conditionLineProblems(md) {
   const lines = splitLines(md);
   const blocks = scanFencedBlocks(lines);
-  return lines.flatMap((line, add) => {
+  // A fence inside a list item is indented, and so is its condition line.
+  const trimmed = lines.map((l) => l.trimStart());
+  return trimmed.flatMap((line, add) => {
     if (!/^git add \{test[ _]files\}/.test(line)) return [];
     const blk = blocks.find((b) => b.openLineIdx === add - 1);
     const problems = [];
     // `If ... test ... commit`, found by position so no quantifier or length cap runs over the line.
-    const cond = lines[add - 3] ?? '';
+    const cond = trimmed[add - 3] ?? '';
     const test = cond.indexOf('test');
     if (!(blk?.infoString === 'bash' && cond.startsWith('If ') && test !== -1 && cond.indexOf('commit', test) !== -1)) problems.push('a condition line must precede the test-file commit');
     if (blk && lines.slice(add, blk.closeLineIdx).some((l) => l.includes('gsd_run query commit'))) problems.push('the test-file fence must hold no other commit');

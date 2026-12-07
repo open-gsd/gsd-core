@@ -13,13 +13,18 @@ const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { unscopedGitCommits } = require('../../tests/helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 
-/** @returns {string[]} the first line of each unscoped commit in the fenced blocks and inline code spans of `md` */
-function unscopedCommitsInMarkdown(md) {
+/** @returns {[string, boolean, number][]} each fenced block and inline code span of `md`: code, inline, lines before it (0 for a span) */
+function shellSegments(md) {
   const lines = splitLines(md);
   const segments = scanFencedBlocks(lines).map((b) =>
-    [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false]);
-  for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true]);
-  return segments.flatMap(([seg, inline]) => unscopedGitCommits(seg, inline).map((cmd) => splitLines(cmd)[0]));
+    [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false, b.openLineIdx + 1]);
+  for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true, 0]);
+  return segments;
+}
+
+/** @returns {string[]} the first line of each unscoped commit in the fenced blocks and inline code spans of `md` */
+function unscopedCommitsInMarkdown(md) {
+  return shellSegments(md).flatMap(([seg, inline]) => unscopedGitCommits(seg, inline).map((cmd) => splitLines(cmd)[0]));
 }
 
 function run({ root }) {
@@ -31,4 +36,4 @@ function run({ root }) {
     })));
 }
 
-module.exports = { name: 'unscoped-git-commit', run, unscopedCommitsInMarkdown };
+module.exports = { name: 'unscoped-git-commit', run, unscopedCommitsInMarkdown, shellSegments };

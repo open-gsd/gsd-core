@@ -484,6 +484,8 @@ module.exports = {
   isUntrackedDeclaration,
   isGit,
   gitSubcommandIdx,
+  newlineBetween,
+  commentWalk,
   unscopedGitCommits,
   GIT_PREFIX_SPELLINGS,
   GIT_PREFIX_ORACLE,
