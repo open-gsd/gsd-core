@@ -184,3 +184,73 @@ describe('#2646 formatAuditReport: deferred items render in the report', () => {
     assert.match(result.output, /All artifact types clear/);
   });
 });
+
+describe('#7046 auditOpenArtifacts: deferred-items leading status keyword & H1-only lists', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  test('resolved <date> — <sha> is not counted; acknowledged <detail> counts as acknowledged; non-leading keywords stay open', () => {
+    writeDeferred(tmpDir, '12-api', [
+      '## Deferred Items',
+      '',
+      '- Fixed entry with detail.',
+      '  status: resolved 2026-11-27 — abc1234 (delegates to baz)',
+      '- Acknowledged entry with detail.',
+      '  status: acknowledged 2026-12-01 — tracked in #99',
+      '- Negated entry stays open.',
+      '  status: not resolved',
+      '- Unresolved entry stays open.',
+      '  status: unresolved',
+      '- Explicit open entry.',
+      '  status: open',
+    ]);
+
+    const out = auditJson(tmpDir);
+
+    assert.strictEqual(out.counts.deferred_items, 3, JSON.stringify(out.items.deferred_items));
+    assert.strictEqual(out.acknowledged.deferred_items, 1);
+    const texts = out.items.deferred_items.map((i) => i.text);
+    assert.ok(!texts.some((t) => t.includes('Fixed entry')), JSON.stringify(texts));
+    assert.ok(!texts.some((t) => t.includes('Acknowledged entry')), JSON.stringify(texts));
+    assert.ok(texts.some((t) => t.includes('Negated entry')), JSON.stringify(texts));
+    assert.ok(texts.some((t) => t.includes('Unresolved entry')), JSON.stringify(texts));
+    assert.ok(texts.some((t) => t.includes('Explicit open entry')), JSON.stringify(texts));
+  });
+
+  test('H1-only deferred-items file with resolved then open bullets reports only the open entry', () => {
+    writeDeferred(tmpDir, '12-api', [
+      '# Phase 12 deferred items',
+      '',
+      '- `fooBar` returns wrong reason.',
+      '  - status: resolved 2026-11-27 — abc1234 (fooBar now delegates to baz)',
+      '- `bazQux` drops timeout.',
+      '  - status: open',
+    ]);
+
+    const out = auditJson(tmpDir);
+
+    assert.strictEqual(out.counts.deferred_items, 1, JSON.stringify(out.items.deferred_items));
+    assert.match(out.items.deferred_items[0].text, /bazQux/);
+    assert.doesNotMatch(out.items.deferred_items[0].text, /fooBar/);
+
+    writeDeferred(tmpDir, '13-ui', [
+      '# Phase 13 deferred items',
+      '',
+      '- `alreadyFixed` item.',
+      '  - status: resolved',
+      '- `stillOpen` item.',
+      '  - status: open',
+    ]);
+
+    const out2 = auditJson(tmpDir);
+    assert.strictEqual(out2.counts.deferred_items, 2, JSON.stringify(out2.items.deferred_items));
+    assert.ok(out2.items.deferred_items.some((i) => i.phase === '13' && /stillOpen/.test(i.text) && !/alreadyFixed/.test(i.text)));
+  });
+});
