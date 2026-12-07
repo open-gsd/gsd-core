@@ -95,3 +95,9 @@ Written 2026-12-01. [ADR-1411](1411-resolution-provenance.md) requires that a pr
 - An escalation record that is present but unusable (a link, a non-regular, unreadable, oversized or unparseable file, or another shape) is still ignored. It now writes one stderr warning that names the file. A record with a `session` that is not a string is now ignored.
 - A carry that cannot be read in full still reads as before: with no readable line it reads as lapsed, and its readable lines count otherwise. It now writes one stderr warning that names the file, also when the sweep removes it or a record rewrites it.
 - An absent record or carry, and an expired one, write nothing.
+
+## Amendment (2026-12-07): one sweep reads a bounded number of carry files
+
+Written 2026-12-07 and amends the sweep of the 2026-11-30 amendment. It records the bound that Minor 8 of the maintainer review of [PR #6923](https://github.com/open-gsd/gsd-core/pull/6923) led to.
+
+- One `init` where the guard applies reads at most 64 carry files of the project (`INIT_WORKSTREAM_SWEEP_MAX`). When more files exist, each sweep starts at a different file, so a later sweep reaches the rest.

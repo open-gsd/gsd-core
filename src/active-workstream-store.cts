@@ -658,7 +658,9 @@ function recordInitWorkstream(ctx: ProjectContext, session: string | undefined, 
   const { value } = validateActiveWorkstreamName(name);
   const recordable = (n: string | null): n is string => n !== null && validateWorkstreamName(n) && n.length <= INIT_WORKSTREAM_NAME_MAX_BYTES;
   if (!scoped || !adapter || !recordable(value)) return false;
-  // Two `init --ws` of one session (parallel calls) would each read the old carry and the second write would drop the first's entry. The lock file's name does not start with the key prefix, so the sweep never reads it as a carry.
+  // Two `init --ws` of one session (parallel calls) would each read the old carry, and the
+  // second write would drop the first's entry. The lock file's name does not start with the
+  // key prefix, so the sweep never reads it as a carry.
   const lock = lockMod.acquireLock(path.join(scoped.dirPath, `.lock-${key}`), { waitForFresh: true });
   if (!lock) return false;
   try {
