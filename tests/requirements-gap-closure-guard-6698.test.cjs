@@ -17,6 +17,7 @@ const { runHook } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
+const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
@@ -172,8 +173,10 @@ describe('#6698 every requirement-completion writer goes through requirements.re
 
   test('every bash block that calls mark-complete first calls ready-ids in the same block', () => {
     for (const [name, text] of Object.entries(SURFACES)) {
-      for (const m of text.matchAll(/^[ \t]*```(?:bash|sh)\n([\s\S]*?)^[ \t]*```/gm)) {
-        const block = m[1];
+      const lines = text.split(/\r?\n/);
+      for (const rec of scanFencedBlocks(lines)) {
+        if (!/^(?:bash|sh)$/.test(rec.infoString) || rec.closeLineIdx < 0) continue;
+        const block = lines.slice(rec.openLineIdx + 1, rec.closeLineIdx).join('\n');
         const mark = block.search(/requirements[. ]mark-complete/);
         if (mark < 0) continue;
         const ready = block.search(/requirements[. ]ready-ids|_ready_ids\b/);
