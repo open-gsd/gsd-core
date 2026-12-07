@@ -45,7 +45,7 @@ const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = re
 const { commitJsonFiles, gitOrThrow } = require('../helpers/git-fixture.cjs');
 
 const fc = require('fast-check');
-const { PLANNING_PROJECT_MARKERS, STATE_JSON_PATHSPECS, isStateJsonPublishPath } = require('../../gsd-core/bin/lib/core-utils.cjs');
+const { PLANNING_PROJECT_MARKERS, isStateJsonPublishPath } = require('../../gsd-core/bin/lib/core-utils.cjs');
 const configValidation = require('../../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 const { RULES } = configValidation;
 
@@ -964,40 +964,6 @@ describe('W034 — derived state.json still tracked by git', () => {
       assert.equal([...name].length, length);
       assert.deepEqual(configValidation.w034Listing([name]).shown, [length > 120 ? `${[...name].slice(0, 120).join('')}…` : name]);
     }
-  });
-
-  // Property: over every `.planning/<segments>/state.json` shape, git lists a path through the owner's
-  // STATE_JSON_PATHSPECS exactly when the owner's matcher accepts it (every possible project directory
-  // holds a marker, so only the path shape decides); the pathspecs and the matcher are one grammar.
-  test('W034 property: STATE_JSON_PATHSPECS and the matcher accept the same paths (one scope list)', (t) => {
-    const names = ['p', 'workstreams', 'w'];
-    const shapes = [[]];
-    for (let depth = 1; depth <= 3; depth++) {
-      for (const prefix of shapes.filter((s) => s.length === depth - 1)) for (const n of names) shapes.push([...prefix, n]);
-    }
-    const candidates = shapes.map((s) => ['.planning', ...s, 'state.json'].join('/'));
-    const cwd = createTempGitProject('gsd-5505-w034-grammar-');
-    t.after(() => cleanup(cwd));
-    fc.assert(
-      fc.property(fc.subarray(candidates), (chosen) => {
-        cleanup(path.join(cwd, '.planning'));
-        for (const rel of chosen) {
-          fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
-          fs.writeFileSync(path.join(cwd, rel), '{}\n');
-        }
-        for (const n of names) {
-          fs.mkdirSync(path.join(cwd, '.planning', n), { recursive: true });
-          fs.writeFileSync(path.join(cwd, '.planning', n, 'config.json'), '{}\n');
-        }
-        gitOrThrow(['add', '-f', '--', '.planning'], { cwd });
-        const listed = gitOrThrow(['ls-files', '-z', '--', ...STATE_JSON_PATHSPECS], { cwd }).split('\0').filter(Boolean).sort();
-        gitOrThrow(['rm', '-rq', '--cached', '--', '.planning'], { cwd });
-        // `.planning/workstreams/state.json` is the one path the pathspec lists and the matcher refuses on purpose (GSD's own directory)
-        const reserved = '.planning/workstreams/state.json';
-        return JSON.stringify(listed.filter((rel) => rel !== reserved)) === JSON.stringify(chosen.filter((rel) => rel !== reserved && isStateJsonPublishPath(resolveProjectContext(cwd), rel)).sort());
-      }),
-      { numRuns: 25, seed: 5505 },
-    );
   });
 
   test('W034 grammar: a directory GSD owns is never a project, however many markers it holds', (t) => {

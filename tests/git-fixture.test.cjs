@@ -29,7 +29,7 @@ after(() => mock.restoreAll());
 
 const {
   gitOrThrow, throwIfFailed, toLegacyResult, DEFAULT_GIT_TIMEOUT_MS,
-  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, excludeSize, isIgnored, readExclude, writeInfoAttributes,
+  fakeGit, failedGit, interceptGit, isFsLegalName, excludeFile, excludeSize, isIgnored, readExclude, writeInfoAttributes, commitJsonFiles,
 } = require('./helpers/git-fixture.cjs');
 const childProcess = require('node:child_process');
 
@@ -442,6 +442,16 @@ describe('interceptGit', () => {
     const real = childProcess.spawnSync('git', ['--version'], SPAWN_OPTS);
     assert.equal(real.status, 0);
     assert.equal(String(real.stdout), String(expected.stdout), "git's own answer, not a fake");
+  });
+});
+
+describe('commitJsonFiles', () => {
+  test('writes each path, nested ones included, and git tracks it', (t) => {
+    const dir = createTempGitProject();
+    t.after(() => cleanup(dir));
+    commitJsonFiles(dir, ['a/b/state.json', 'state.json']);
+    assert.equal(gitOrThrow(['ls-files', '--', 'a', 'state.json'], { cwd: dir }), 'a/b/state.json\nstate.json\n');
+    assert.equal(gitOrThrow(['status', '--porcelain'], { cwd: dir }), '');
   });
 });
 

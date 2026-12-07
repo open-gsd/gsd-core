@@ -15,9 +15,8 @@ const path = require('node:path');
 const { createTempGitProject, cleanup, isolateGitConfigEnv } = require('./helpers.cjs');
 const { gitOrThrow, excludeFile, readExclude, isIgnored } = require('./helpers/git-fixture.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
-const { excludeFromGit, ignoreInTree } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+const { excludeFromGit, ignoreInTree, inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { claimMilestonePhase } = require('../gsd-core/bin/lib/milestone-lock.cjs');
 const { writeRecord } = require('../gsd-core/bin/lib/session-store.cjs');
 
