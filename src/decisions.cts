@@ -30,6 +30,7 @@ import {
   collectSection,
 } from './markdown-sectionizer.cjs';
 import { indentWidth } from './token-scanner.cjs';
+import { escapeRegex } from './pattern.cjs';
 
 export interface Decision {
   id: string;
@@ -719,7 +720,7 @@ export function parseDecisions(content: unknown): Decision[] {
  * decision of its own. `D-080`, `D-08ab` and every other continuation never match.
  */
 export function citesDecisionId(haystack: string, id: string, declaredIds: readonly string[] = []): boolean {
-  const re = new RegExp(`\\b${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([a-z]?)\\b`, 'g');
+  const re = new RegExp(`\\b${escapeRegex(id)}([a-z]?)\\b`, 'g');
   for (const m of haystack.matchAll(re)) {
     if (m[1] === '' || !declaredIds.includes(`${id}${m[1]}`)) return true;
   }
