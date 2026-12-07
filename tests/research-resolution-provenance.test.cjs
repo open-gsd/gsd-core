@@ -369,7 +369,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     const step15 = spine.indexOf('plan-phase/steps/auto-advance-check.md');
     assert.ok(loop !== -1 && step15 !== -1 && step15 > loop, 'auto-advance-check runs after the revision loop');
     for (const doc of ['docs/features/research-gate.md', 'docs/FEATURES.md']) {
-      assert.match(read(doc), /Where no one can be asked \(`--auto`, or plan-phase running as a background or nested agent, as `\/gsd-autonomous` runs it, or its convergence run, when it does not flatten\) no answer is recorded: plan-phase escalates at once and stops there rather than proceeding, and `\/gsd-autonomous` and `\/gsd-manager` do not execute the plans; they stay on disk, where `\/gsd-progress --next` or `\/gsd-execute-phase` can still run them\. `--chain` and `workflow\.auto_advance` reach plan-phase as `--auto` through discuss-phase's chain; a plan-phase run inline without `--auto` asks/, doc);
+      assert.match(read(doc), /Where no one can be asked \(`--auto`, or plan-phase running as a background or nested agent, as `\/gsd-autonomous` runs it, or its convergence run, when it does not flatten\) no answer is recorded: plan-phase escalates at once and stops there rather than proceeding, and `\/gsd-autonomous` and `\/gsd-manager` do not execute the plans; they stay on disk, where `\/gsd-progress --next` or `\/gsd-execute-phase` can still run them\. `--chain` and `workflow\.auto_advance` reach plan-phase as `--auto` through discuss-phase's chain; a plan-phase run inline without `--auto` asks the user\./, doc);
       assert.match(read(doc), /the user leaves to run `\/gsd-discuss-phase <N>` or `\/gsd-plan-phase <N> --research`\./, doc);
     }
   });
