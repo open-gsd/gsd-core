@@ -1176,7 +1176,7 @@ except when `TDD_MODE=true` AND `GATE_RESULT.block == true` — no MVP condition
 step escalates the end-of-phase review to blocking: refuse to mark the phase complete and present
 `Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD.` Never run
 `close_parent_artifacts`, `verify_phase_goal`'s verifier or `phase.complete` past that block.
-See `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`. `NotEvaluable`: `block` is false.
+See `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`. `NotEvaluable` never sets `block`.
 
 Route on `$STATUS`: if `passed`, proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` to the user and, when `$NEXT_COMMAND` is non-empty, show it as the next command to run. The query covers every case — including no report (`missing`) and no phase directory (`phase_dir_not_found`) — and a status outside the closed set is a hard error the shared step already halted on, so no per-status arm needs to be listed here.
 
