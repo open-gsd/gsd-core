@@ -73,7 +73,10 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+case " $GSD_ARGS " in *[[:space:]]--ws=[[:space:]]*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+case " $GSD_ARGS " in *[[:space:]]--ws[[:space:]]*) [ -n "$GSD_WS" ] || { echo "ERROR: --ws needs a workstream name" >&2; exit 1; };; esac
 GSD_SIB=; case " $GSD_ARGS " in *[[:space:]]--sibling[[:space:]]*) GSD_SIB=--sibling; GSD_ARGS=$(printf '%s\n' "$GSD_ARGS" | sed -E -e ':a' -e 's/(^|[[:space:]])--sibling([[:space:]]|$)/ /' -e 'ta');; esac
 # #5961: one split of the typed arguments (after-phase, then description); leading flags and a quoted after-phase are dropped.
 GSD_REST=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws[[:space:]]+["'\'']?[A-Za-z0-9][A-Za-z0-9._-]*["'\'']?([[:space:]]|$)/ /g' | tr -s '[:space:]' ' ')
@@ -82,7 +85,7 @@ while [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done
 GSD_AFTER=$(printf '%s' "${1-}" | tr -d "\"'"); [ $# -gt 0 ] && shift
 GSD_DESC="$*"
 [ -n "$GSD_AFTER" ] && [ -n "$GSD_DESC" ] || { echo "ERROR: Both phase number and description required" >&2; exit 1; }
-RESULT=$(gsd_run query phase.insert "$GSD_AFTER" ${GSD_SIB:+--sibling} "$GSD_DESC") || { printf '%s\n' "$RESULT" >&2; exit 1; }
+RESULT=$(gsd_run query phase.insert ${GSD_WS:+--ws=${GSD_WS##* }} "$GSD_AFTER" ${GSD_SIB:+--sibling} "$GSD_DESC") || { printf '%s\n' "$RESULT" >&2; exit 1; }
 printf '%s\n' "$RESULT"
 ```
 

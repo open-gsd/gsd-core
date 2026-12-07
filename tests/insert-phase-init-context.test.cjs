@@ -93,16 +93,18 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
   test('--ws=name and a tab after --ws read as --ws name, and the name stays out of the description', () => {
     for (const ws of ['--ws=foo', '--ws\tfoo', '--ws foo']) {
       assert.deepEqual(phaseOpArgv(`--insert ${ws} 72 Fix it`), ['--ws=foo', '72'], ws);
-      assert.deepEqual(insertArgv(`--insert 15.2 Fix it ${ws}`), ['15.2', 'Fix it'], ws);
+      assert.deepEqual(insertArgv(`--insert 15.2 Fix it ${ws}`), ['--ws=foo', '15.2', 'Fix it'], ws);
     }
   });
 
-  test('a --ws whose value does not parse is refused before init.phase-op runs', () => {
+  test('a --ws whose value does not parse is refused before init.phase-op or phase.insert runs', () => {
     for (const args of ['--insert 72 Fix it --ws -x', '--insert 72 Fix it --ws $(touch MARKER)', '--insert 72 Fix it --ws', '--insert 72 --ws= Fix it']) {
-      const { res, argv, pwned } = runInit(args);
-      assert.equal(res.exitCode, 1, args);
-      assert.equal(argv, undefined, args);
-      assert.equal(pwned, false, args);
+      for (const run of [runInit, runInsert]) {
+        const { res, argv, pwned } = run(args);
+        assert.equal(res.exitCode, 1, args);
+        assert.equal(argv, undefined, args);
+        assert.equal(pwned, false, args);
+      }
     }
   });
 
@@ -126,7 +128,7 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
 
   test('phase.insert receives the same after-phase and the description, from the same split', () => {
     assert.deepEqual(insertArgv('--insert 72 Fix critical auth bug'), ['72', 'Fix critical auth bug']);
-    assert.deepEqual(insertArgv('--insert --ws foo 15.2 Tighten the gate'), ['15.2', 'Tighten the gate']);
+    assert.deepEqual(insertArgv('--insert --ws foo 15.2 Tighten the gate'), ['--ws=foo', '15.2', 'Tighten the gate']);
     assert.deepEqual(insertArgv('--insert "72" Fix it'), ['72', 'Fix it']);
   });
 
@@ -138,7 +140,7 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
       (after, words, ws) => {
         const args = `--insert ${ws ? '--ws team1 ' : ''}${after} ${words.join(' ')}`;
         assert.deepEqual(phaseOpArgv(args), ws ? ['--ws=team1', after] : [after]);
-        assert.deepEqual(insertArgv(args), [after, words.join(' ')]);
+        assert.deepEqual(insertArgv(args), [...(ws ? ['--ws=team1'] : []), after, words.join(' ')]);
       },
     ), { numRuns: 25 });
   });
@@ -146,9 +148,10 @@ describe('#5961: insert-phase init_context passes the typed after-phase to init.
 
 describe('#5583: insert-phase forwards --sibling and refuses empty input', () => {
   test('--sibling reaches phase.insert in any position and is not part of the description', () => {
-    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert --ws foo 15.2 --sibling Fix it', '--insert 15.2 --sibling --sibling Fix it']) {
+    for (const args of ['--insert 15.2 --sibling Fix it', '--insert 15.2 Fix it --sibling', '--sibling --insert 15.2 Fix it', '--insert 15.2 --sibling --sibling Fix it']) {
       assert.deepEqual(runInsert(args).argv, ['15.2', '--sibling', 'Fix it'], args);
     }
+    assert.deepEqual(runInsert('--insert --ws foo 15.2 --sibling Fix it').argv, ['--ws=foo', '15.2', '--sibling', 'Fix it']);
     assert.deepEqual(runInsert('--insert 15.2 Fix it').argv, ['15.2', 'Fix it']);
   });
 

@@ -27,6 +27,14 @@ test('a surface without the rule, and a missing surface, are flagged', (t) => {
   assert.deepEqual(lint().run({ root: dir }).map((f) => f.file), lint().SURFACES.filter((rel) => rel !== good));
 });
 
+test('a surface with only the bracket clause is flagged', (t) => {
+  const dir = createTempDir('nest-rule-');
+  t.after(() => cleanup(dir));
+  fs.writeFileSync(path.join(dir, 'only-bracket.md'), 'bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`)\n');
+  fs.writeFileSync(path.join(dir, 'no-join.md'), 'it nests by default; bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`)\n');
+  assert.deepEqual(lint().scan(dir, ['only-bracket.md', 'no-join.md']), ['only-bracket.md', 'no-join.md']);
+});
+
 test('each 200-character gap allows 199 and 200 and refuses 201', () => {
   const { NEST_RULE } = lint();
   const text = (a, b) => `bracket${'x'.repeat(a)}decimal phase${'x'.repeat(b)}--sibling`;
