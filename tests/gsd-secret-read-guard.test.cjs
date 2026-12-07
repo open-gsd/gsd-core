@@ -7702,4 +7702,35 @@ describe('regressions: #6899 — a quote inside a nested ${…} must not end the
       PROPERTY_RUNS,
     );
   });
+
+  // Several nested expansions in one command: each can close later than the first brace, so the guard reads the text
+  // after the first brace once more per shape. The verdict must not depend on how many there are: a read after any
+  // count is blocked (never hidden by the count), and a small count with no read stays allowed.
+  const SHAPE = '${V:+"${V##*/}"}';
+  const repeated = (n) => Array(n).fill(SHAPE).join(' ');
+  for (const n of [1, 2, 9, 10, 11]) {
+    test(`allows ${n} nested expansions with no read after them`, () => {
+      assertAllowed(runHook(bash(`echo ${repeated(n)}; echo done`)), `${n} shapes`);
+    });
+  }
+  for (const n of [1, 2, 9, 10, 11, 40, 80]) {
+    test(`blocks a read after ${n} nested expansions`, () => {
+      assertBlocked(runHook(bash(`echo ${repeated(n)}; cat .env`)), `${n} shapes`, { tool: 'Bash' });
+    });
+  }
+
+  test('property: nested expansions over varied operators and trims stay allowed with no read, blocked with one', () => {
+    const op = fc.constantFrom(':+', '+', ':-', '-');
+    const trim = fc.constantFrom('##*/', '%%/*', '#*/', '%/*');
+    fc.assert(
+      fc.property(op, trim, fc.integer({ min: 1, max: 5 }), (o, t, n) => {
+        const shape = `\${V${o}"\${V${t}}"}`;
+        const body = Array(n).fill(shape).join(' ');
+        assertAllowed(runHook(bash(`echo ${body}; echo done`)), `${o} ${t} x${n}`);
+        assertBlocked(runHook(bash(`echo ${body}; cat .env`)), `${o} ${t} x${n}`, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
 });
