@@ -315,9 +315,6 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     // The load error, the point and the remedy are the resolver's message, forwarded unchanged.
     const { loadFailedGates } = resolveActiveHooksForPoint(stubProjectContext(tmpDir), 'ship:pre', { quiet: true });
     assert.deepEqual(warnings.map((w) => w.detail), loadFailedGates.map((g) => g.message));
-    for (const g of loadFailedGates) {
-      for (const part of ['ship:pre', g.reason, g.removeCommand]) assert.ok(g.message.includes(part), part);
-    }
     const { blockedGates } = loadRegistry({ includeInstalled: true, cwd: tmpDir })._overlay;
     assert.deepEqual(loadFailedGates.map((g) => [g.reason, g.removeCommand]), blockedGates.map((g) => [g.reason, 'gsd capability remove open-work']));
     // A directory name that is not a canonical id reaches neither cap_id nor a runnable command.

@@ -612,6 +612,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/complete-milestone.md', 'If the command fails with reason', 'milestone-open-work-workflow-text'],
     ['gsd-core/workflows/complete-milestone/steps/release-map.md', '${GSD_WS:+--ws=${GSD_WS##* }}', 'milestone-open-work-workflow-text'],
     ['gsd-core/workflows/audit-milestone.md', 'gaps.open_work', 'milestone-open-work-workflow-text'],
+    ['gsd-core/workflows/complete-milestone/steps/release-map.md', 'GSD_WS=$(', 'milestone-open-work-workflow-text'],
     ['gsd-core/workflows/audit-milestone.md', '{gate_message}', 'milestone-open-work-workflow-text'],
     ['gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'OVERRIDES the `workflow.plan_review_convergence` config gate', 'autonomous-converge'],
   ]) {

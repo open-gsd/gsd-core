@@ -6,7 +6,7 @@
 // tests/cli-surface-host-router-locks.test.cjs and the reason a real run returns in tests/milestone-archive.process.test.cjs.
 
 const { isDeepStrictEqual } = require('node:util');
-const { collectSection, extractFencedBlock } = require('../../../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { collectSection, extractFencedBlock, matchFenceDelimiter } = require('../../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../../gsd-core/bin/lib/text-lines.cjs');
 const { SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_WARNING_KIND } = require('../../../gsd-core/bin/lib/milestone.cjs');
 const { codeSpans, openWorkStep, openWorkYamlFields, successCriteria } = require('./lib/audit-milestone-open-work-step.cjs');
@@ -91,8 +91,16 @@ module.exports = {
         'the close preview must name a non-empty gate_warnings next to would_refuse');
     for (const [doc, count] of Object.entries(SCOPED_CALL_COUNTS)) {
       ctx.doc(doc).satisfies((text) => {
-        const calls = splitLines(text).filter((l) => SCOPED_CALL.test(l));
-        const bad = calls.filter((l) => !l.includes(WS_TOKEN) || (l.includes('--confirm') && !l.includes('--json-errors')));
+        let parsed = false; // shell state does not persist: each fence with a call parses GSD_WS itself
+        const calls = [];
+        const bad = [];
+        for (const l of splitLines(text)) {
+          if (matchFenceDelimiter(l)) parsed = false;
+          else if (l.trimStart().startsWith('GSD_WS=')) parsed = true;
+          if (!SCOPED_CALL.test(l)) continue;
+          calls.push(l);
+          if (!parsed || !l.includes(WS_TOKEN) || (l.includes('--confirm') && !l.includes('--json-errors'))) bad.push(l);
+        }
         return (calls.length === count && bad.length === 0) || `${calls.length} calls, unscoped or unframed: ${bad.join(' / ')}`;
       }, 'every close and audit-open call must forward --ws, and each --confirm call must pass --json-errors');
     }
