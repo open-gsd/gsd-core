@@ -75,10 +75,10 @@ export const TDD_ROW_REASON = Object.freeze({
 type NotEvaluableReason = typeof TDD_ROW_REASON.SEALED_SHALLOW_HISTORY | typeof TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE;
 
 /** The `Plan {id} not evaluable: {why}` text of each `NotEvaluable` reason; one entry per reason keeps the report and its test on one typed surface. */
-export const TDD_NOT_EVALUABLE_WHY: Record<NotEvaluableReason, string> = {
+export const TDD_NOT_EVALUABLE_WHY: Readonly<Record<NotEvaluableReason, string>> = Object.freeze({
   [TDD_ROW_REASON.SEALED_SHALLOW_HISTORY]: 'its sealed commits cannot be verified because the history is incomplete (shallow clone or git unavailable); fetch full history. Not counted as a violation.',
   [TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE]: `its SUMMARY task commits are unreachable and no ${SEAL_FILE} entry exists (squashed?); not counted as a violation.`,
-};
+});
 
 /**
  * True when the plan's frontmatter declares `type: tdd` (CRLF included, #2449). The block is the
@@ -298,6 +298,11 @@ function planRow(
   };
 }
 
+/** The `unreadable` reason of a `--record` that could not read what it seals. */
+export function sealReadFailure(planId: string, why: string): string {
+  return `cannot read HEAD, its tree or ${planId} to seal it: ${why}`;
+}
+
 export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateTddReviewCheckpoint');
   const ctx = input.ctx;
@@ -434,7 +439,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const plan = planDigest(planPath);
     if (tip.kind !== 'found' || tree.kind !== 'found' || plan.kind !== 'found') {
       const why = [tip, tree, plan].flatMap((e) => (e.kind === 'unreadable' ? [e.reason] : []))[0] ?? 'not found';
-      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it: ${why}` }]);
+      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: sealReadFailure(row.planId, why) }]);
     }
     evidence[row.planId] = { ...sealEvidence, tip: tip.value, tree: tree.value, plan: plan.value };
   }

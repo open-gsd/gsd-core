@@ -1986,10 +1986,10 @@ A squash merge keeps a sealed plan passing when all of these hold:
 
 A plan row is `NotEvaluable`, not a violation, in two cases:
 
-- A sealed plan in a shallow clone.
-- An unsealed plan whose SUMMARY task commits are all unreachable in a full clone.
+- A sealed plan in a shallow clone, with no live plan commit.
+- An unsealed plan in a full clone, with no live plan commit, whose SUMMARY task commits are all unreachable and have at least one subject that is gone from HEAD.
 
-A hash git does not know, in the seal or in a SUMMARY, gives no credit. A row that did not use a seal entry, a SUMMARY or a commit pair names it in `discarded`. `--record` reports `unreadable` when it cannot lock or write the seal, and it refuses a phase directory that leaves the project. The unreadable-plan message and its `unreadable` list print a control byte in a path or reason escaped.
+A hash git does not know, in the seal or in a SUMMARY, gives no credit. A row that is not `Pass` names a seal entry or SUMMARY it did not use in `discarded`. A `Pass` row names there only a commit pair that `--record` could not seal. `--record` reports `unreadable` when it cannot lock or write the seal, and it refuses a phase directory that leaves the project. The unreadable-plan message and its `unreadable` list print a control byte in a path or reason escaped.
 
 ### Workstreams
 

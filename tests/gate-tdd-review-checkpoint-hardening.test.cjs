@@ -36,8 +36,9 @@ const PROPERTY_SEED = 5354;
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const evidence = require('../gsd-core/bin/lib/gate-evidence.cjs');
 const { acquireLock, releaseLock } = require('../gsd-core/bin/lib/capability-lock.cjs');
-const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
-const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
+const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE, SEAL_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
+const { GIT_UNANSWERED } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY, sealReadFailure } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
   const dir = createTempGitProject('gate-tdd-hardening-');
@@ -402,8 +403,8 @@ describe('#5354 tdd review checkpoint seal', () => {
   });
 
   for (const [name, unanswered, why] of [
-    ['its RED lookup', () => true, 'git could not answer whether the commit is an ancestor'],
-    ['its commit order', (args, red, green) => args.includes(red) && args.includes(green), 'git could not answer'],
+    ['its RED lookup', () => true, SEAL_WHY.ANCESTRY_UNANSWERED],
+    ['its commit order', (args, red, green) => args.includes(red) && args.includes(green), GIT_UNANSWERED],
   ]) {
     test(`a seal whose ${name.slice(4)} git cannot answer says so`, (t) => {
       const { dir, base } = fixture(RG);
@@ -430,6 +431,23 @@ describe('#5354 tdd review checkpoint seal', () => {
     w(dir, SEAL, JSON.stringify({ plans: { '01-01': first } }));
     run(dir, '--record');
     assert.equal(entry().tip, git(dir, 'rev-parse', 'HEAD'));
+  });
+
+  test('(control) --record replaces an entry that holds for another GREEN', () => {
+    const { dir } = fixture(RG);
+    const red = git(dir, 'rev-parse', 'HEAD~1');
+    const green = git(dir, 'rev-parse', 'HEAD');
+    commit(dir, 'later.txt', 'chore: later');
+    writeSealOf(dir, red, git(dir, 'rev-parse', 'HEAD'));
+    run(dir, '--record');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01'].green, green);
+  });
+
+  test('(control) --record names the pair of the only dependent when git cannot order it', (t) => {
+    const { dir } = fixture(['test(01-01): red', 'feat(01-02): first']);
+    w(dir, `${PHASE}/01-02-PLAN.md`, '---\nphase: 1\nplan: 2\ntype: execute\ndepends_on: [01-01]\n---\n');
+    failGit(t, (args) => args[0] === 'merge-base', { ...GIT_NO_ANSWER, exitCode: 124, timedOut: true });
+    assert.deepEqual(run(dir, '--record').payload.rows[0].discarded?.map((d) => d.input), [TDD_DISCARDED.SEAL_PAIR]);
   });
 
   test('--record seals a dependent pair git can order when an earlier dependent has none', (t) => {
@@ -596,7 +614,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     squash(dir, base);
     failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER);
     const why = run(dir).payload.rows[0].discarded?.find((d) => d.input === TDD_DISCARDED.SEAL_ENTRY)?.why;
-    assert.equal(why, 'git could not answer');
+    assert.equal(why, GIT_UNANSWERED);
   });
 
   test('--record keeps seal entries of other plans', () => {
@@ -696,10 +714,10 @@ describe('#5354 tdd review checkpoint seal', () => {
     {
       name: '--record names a lock file it cannot create, not only another run',
       fault: (t) => failFs(t, 'openSync', (f) => f.endsWith(`${SEAL_FILE}.lock`), 'EACCES', 'denied'),
-      reason: `cannot lock ${SEAL_FILE}: another run holds it, or the lock file cannot be created`,
+      reason: SEAL_WHY.LOCK,
     },
     { name: '--record reports unreadable when git cannot name the tree to seal', fault: (t) => failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER) },
-    { name: '--record reports unreadable, with the cause, when git cannot name the tip to seal', fault: (t) => { let ordered = false; failGit(t, (args) => { ordered ||= args[0] === 'merge-base'; return ordered && args.includes('HEAD^{commit}'); }, GIT_NO_ANSWER); }, reason: 'cannot read HEAD, its tree or 01-01 to seal it: git could not answer' },
+    { name: '--record reports unreadable, with the cause, when git cannot name the tip to seal', fault: (t) => { let ordered = false; failGit(t, (args) => { ordered ||= args[0] === 'merge-base'; return ordered && args.includes('HEAD^{commit}'); }, GIT_NO_ANSWER); }, reason: sealReadFailure('01-01', GIT_UNANSWERED) },
     {
       name: '--record reports unreadable, with the cause, when the plan cannot be read to seal it',
       fault: (t) => {
@@ -708,7 +726,7 @@ describe('#5354 tdd review checkpoint seal', () => {
         const real = evidence.readTextEvidence;
         t.mock.method(evidence, 'readTextEvidence', (f) => (ordered && f.endsWith('-PLAN.md') ? evidence.evidenceUnreadable('denied') : real(f)));
       },
-      reason: 'cannot read HEAD, its tree or 01-01 to seal it: denied',
+      reason: sealReadFailure('01-01', 'denied'),
     },
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
@@ -881,7 +899,7 @@ describe('#5354 tdd review checkpoint seal', () => {
 
   test('a hostile seal derived from a documented-shape seal never crashes the gate and never earns a credit', () => {
     const { dir, base } = fixture(RG);
-    // The valid seal is written from git's own answer, in the documented shape (plans.<id>.{red,green} full SHAs),
+    // The valid seal is written from git's own answer, in the documented shape (plans.<id>.{red,green,tip,tree,plan}),
     // not read back from the gate's `--record`: the gate's writer is not the source of its own negative fixtures.
     const [redSha, greenSha] = git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n');
     const valid = { plans: { '01-01': sealEntryAt(dir, redSha, greenSha, greenSha) } };

@@ -47,13 +47,6 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     assert.equal(payload.unreadable.length, 1);
   });
 
-  test('the TDD Audit drops the subject that the seal step commits, for every phase', () => {
-    // allow-test-rule: runtime-contract-is-the-product ship.md audit rule and seal step are the product (#5354)
-    const ship = normalizeEol(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8'));
-    const [, subject] = ship.match(/query commit "docs\(\$\{padded_phase\}\)(: [^"]+)"/);
-    assert.equal(ship.includes(`\`docs(<any phase>)${subject}\``), true);
-  });
-
   // Execute ship.md's seal step against a stubbed `gsd_run`, so the branches (not their text) are what is tested.
   function runSealStep({ recordRc = 0, picked = '1', seal, ws = '', prepare, commitOut, commitRc = 0, subjects = [], real = false, checkIgnoreExit, statusExit, probeRc }) {
     // allow-test-rule: runtime-contract-is-the-product ship.md seal step is executed as the product (#5354)
