@@ -293,7 +293,8 @@ describe('gate-evidence — lstatEvidence and readBoundedTextEvidence (#5354)', 
 
   test('readBoundedTextEvidence: a close() failure is unreadable, not thrown', (t) => {
     fs.writeFileSync(path.join(dir, 'f.txt'), 'x');
-    t.mock.method(fs, 'closeSync', () => { throw Object.assign(new Error('close failed'), { code: 'EIO' }); });
+    const realClose = fs.closeSync;
+    t.mock.method(fs, 'closeSync', (fd) => { realClose(fd); throw Object.assign(new Error('close failed'), { code: 'EIO' }); });
     assert.equal(readBoundedTextEvidence(path.join(dir, 'f.txt'), CAP).kind, 'unreadable');
   });
 });
