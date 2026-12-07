@@ -122,7 +122,7 @@ export function evaluateDecisionCoveragePlan(input: { ctx: ProjectContext; args:
   if (extracted.kind === 'none') {
     return contextMissingSkip();
   }
-  const { trackable: decisions, outcome, unreadableIds } = extracted.value;
+  const { trackable: decisions, declaredIds, outcome, unreadableIds } = extracted.value;
 
   // #1365 fail-loud gate: any could-not-parse outcome must NOT silently pass —
   // even when some decisions were extracted (e.g. D-01 valid but D-02 malformed).
@@ -185,7 +185,7 @@ export function evaluateDecisionCoveragePlan(input: { ctx: ProjectContext; args:
   const uncovered: UncoveredItem[] = [];
   let covered = 0;
   for (const decision of decisions) {
-    if (sections.some((section) => decisionMentioned(section, decision))) covered++;
+    if (sections.some((section) => decisionMentioned(section, decision, declaredIds))) covered++;
     else uncovered.push({ id: decision.id, text: decision.text, category: decision.category });
   }
 
