@@ -140,6 +140,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     assert.equal(result.subject, 'docs: seal');
     assert.equal(result.calls.some((argv) => argv[0] === 'query' && argv[1] === 'commit'), false, JSON.stringify(result.calls));
   });
+
   test('ship.md seal step stays quiet for a phase without tdd plans', posixOnly, () => {
     expectQuiet(runSealStep({ picked: '0' }));
   });

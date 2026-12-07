@@ -36,7 +36,7 @@ const PROPERTY_SEED = 5354;
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const evidence = require('../gsd-core/bin/lib/gate-evidence.cjs');
 const { acquireLock, releaseLock } = require('../gsd-core/bin/lib/capability-lock.cjs');
-const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE, SEAL_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
+const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE, SEAL_WHY, writeSeal } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 const { GIT_UNANSWERED } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY, sealReadFailure } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
@@ -248,6 +248,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'no record and no reachable commits but a SUMMARY is not evaluable, not a failure', opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { ...SQUASHED, outcome: 'advisory' } },
     // A hash git does not know cannot be told from a forged one, so it is no squash evidence: the plan fails.
     { name: '(control) fabricated SUMMARY ids (no such object) fail: a hash git never saw is no squash evidence', subjects: ['chore: x'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL' } },
+    { name: 'a SUMMARY naming a hash git does not know is named on the row', subjects: ['chore: x'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', discarded: [TDD_DISCARDED.SUMMARY] } },
     // The SUMMARY id grammar (extractTaskCommitRefs): 7 to 40 lowercase hex in backticks, CRLF lines allowed.
     { name: 'a 7-char SUMMARY id of a squashed-away commit is not evaluable', opts: { refs: true }, setup: (d, b) => squashWithSummary(abbreviated(d, b))(d, b), expect: SQUASHED },
     { name: '(control) a SUMMARY that lists a squashed-away commit and an unknown id fails', subjects: ['chore: red', 'chore: green'], setup: (d, b) => { const squashed = git(d, 'rev-parse', 'HEAD'); squashWithSummary([squashed, 'd'.repeat(40)])(d, b, 'chore: green'); }, expect: { status: 'FAIL', violations: 1 } },
@@ -392,7 +393,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? result : real(args, opts)));
   }
 
-  test('(control) a timed-out ancestry lookup for a SUMMARY commit is a failure, not "squashed" (#5354)', (t) => {
+  test('a timed-out ancestry lookup for a SUMMARY commit is a failure, not "squashed" (#5354)', (t) => {
     const { dir, base } = fixture(RG, { refs: true });
     squash(dir, base);
     failGit(t, (args) => args[0] === 'merge-base', { ...GIT_NO_ANSWER, exitCode: 1, signal: 'SIGTERM', timedOut: true });
@@ -417,7 +418,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     });
   }
 
-  test('(control) --record writes a new entry when the plan changed or the sealed tip left HEAD', () => {
+  test('--record writes a new entry when the plan changed or the sealed tip left HEAD', () => {
     const { dir } = fixture(RG);
     commit(dir, 'tip.txt', 'chore: first tip');
     run(dir, '--record');
@@ -433,7 +434,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(entry().tip, git(dir, 'rev-parse', 'HEAD'));
   });
 
-  test('(control) --record replaces an entry that holds for another GREEN', () => {
+  test('--record replaces an entry that holds for another GREEN', () => {
     const { dir } = fixture(RG);
     const red = git(dir, 'rev-parse', 'HEAD~1');
     const green = git(dir, 'rev-parse', 'HEAD');
@@ -443,7 +444,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01'].green, green);
   });
 
-  test('(control) --record names the pair of the only dependent when git cannot order it', (t) => {
+  test('--record names the pair of the only dependent when git cannot order it', (t) => {
     const { dir } = fixture(['test(01-01): red', 'feat(01-02): first']);
     w(dir, `${PHASE}/01-02-PLAN.md`, '---\nphase: 1\nplan: 2\ntype: execute\ndepends_on: [01-01]\n---\n');
     failGit(t, (args) => args[0] === 'merge-base', { ...GIT_NO_ANSWER, exitCode: 124, timedOut: true });
@@ -479,7 +480,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(r.payload.violations, 1);
   });
 
-  test('--record seals a plan file over the text cap that seals and credits the squash', () => {
+  test('--record seals a plan file over the text cap, and the seal credits the squashed plan', () => {
     const { dir, base } = fixture(RG);
     w(dir, `${PHASE}/01-01-PLAN.md`, padTo(plan('type: tdd'), REPO_TEXT_MAX_BYTES + 1));
     git(dir, 'add', '-A');
@@ -524,6 +525,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   test('the row reasons are a locked set, and every NotEvaluable reason has report text', () => {
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'SEALED_SHALLOW_HISTORY', 'UNSEALED_SUMMARY_UNREACHABLE']);
     assert.deepEqual(Object.keys(TDD_DISCARDED).sort(), ['SEAL_ENTRY', 'SEAL_PAIR', 'SUMMARY']);
+    assert.deepEqual(Object.keys(SEAL_WHY).sort(), ['ANCESTRY_UNANSWERED', 'LOCK']);
     const notEvaluable = Object.values(TDD_ROW_REASON).filter((r) => r !== TDD_ROW_REASON.GREEN_BEFORE_RED).sort();
     assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY).sort(), notEvaluable);
     for (const text of Object.values(TDD_NOT_EVALUABLE_WHY)) assert.ok(typeof text === 'string' && text.length > 0);
@@ -552,6 +554,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     ['conflicting flags', ['1', '--record', '--record=1'], { code: 'usage' }],
     ['malformed assignment', ['1', '--record=1'], { code: 'usage' }],
     ['double-equals assignment', ['1', '--record==1'], { code: 'usage' }],
+    ['empty assignment', ['1', '--record='], { code: 'usage' }],
     ['(control) empty phase, refused on origin/next too', [''], { code: 'sdk_missing_arg' }],
     ['whitespace phase', ['  '], { outcome: 'skip' }],
     ['shell metacharacters', ['1;$(touch pwned)'], { outcome: 'pass' }],
@@ -956,6 +959,20 @@ describe('#5354 tdd review checkpoint seal', () => {
     const out = runGsdTools(['check', 'tdd-review-checkpoint', '1', '--pick', 'tddPlans'], skip.dir);
     assert.ok(out.success, out.error || out.output);
     assert.equal(out.output.trim(), '0');
+  });
+
+  test('the CLI exits non-zero on an unknown flag, without a stack trace', () => {
+    const { dir } = fixture(RG);
+    const r = runGsdTools(['check', 'tdd-review-checkpoint', '1', '--bogus'], dir);
+    assert.equal(r.success, false);
+    assert.doesNotMatch(r.error, /^\s+at /m);
+  });
+
+  test('writeSeal leaves a seal it cannot parse byte for byte', () => {
+    const { dir } = fixture(RG);
+    w(dir, SEAL, '{not json');
+    assert.equal(writeSeal(path.join(dir, PHASE), {}).kind, 'unreadable');
+    assert.equal(fs.readFileSync(path.join(dir, SEAL), 'utf8'), '{not json');
   });
 
   test('the CLI router passes --record through and writes the seal', () => {

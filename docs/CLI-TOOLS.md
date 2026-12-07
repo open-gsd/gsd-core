@@ -1981,6 +1981,7 @@ A squash merge keeps a sealed plan passing when all of these hold:
 - The seal is committed.
 - Git still knows the sealed commits. A full clone that never fetched them gives no credit, so fetch the plan branch.
 - The tip tree and the plan file match the record. CRLF and LF line endings count as the same plan.
+- The clone has full history. A shallow clone gives `NotEvaluable`.
 
 `ship` seals only with `workflow.tdd_mode` on. It commits the seal only when `commit_docs` resolves true for the phase and the seal is not gitignored. When that commit fails, `ship` stops before the push.
 
