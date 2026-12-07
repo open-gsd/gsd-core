@@ -4,8 +4,8 @@
  *
  * The seal is `TDD-REVIEW-SEAL.json` in the phase directory: per plan, the RED and GREEN hashes, the tip and its
  * tree, and the plan file's digest, recorded before a squash merge (`sealCredit` checks each against git and the plan).
- * The seal is a record the branch author commits, not a proof: it binds to real commits, never to a key. Repo content is hostile: every read is bounded (a symlink, a non-regular file or
- * one over `REPO_TEXT_MAX_BYTES` is `unreadable`) and the write goes through a temp file and a rename.
+ * The seal is a record the branch author commits, not a proof: it binds to real commits, never to a key. Repo content is hostile: the seal and SUMMARY reads are bounded (a symlink, a non-regular file or
+ * one over `REPO_TEXT_MAX_BYTES` is `unreadable`), the plan digest read is not, and the write goes through a temp file and a rename.
  */
 
 import { createHash } from 'node:crypto';
@@ -134,28 +134,52 @@ export function planDigest(planPath: string): Evidence<string> {
   return text.kind === 'found' ? evidenceFound(createHash('sha256').update(normalizeEol(text.value)).digest('hex')) : text;
 }
 
+/** Two distinct 40-hex names: the one shape rule for a seal's RED and GREEN. */
+export function isSealPair(e: { red?: unknown; green?: unknown }): boolean {
+  return isFullSha(e.red) && isFullSha(e.green) && e.red !== e.green;
+}
+
+function completeEntry(entry: Partial<SealEntry>): SealEntry | undefined {
+  const { red, green, tip, tree, plan } = entry;
+  if (!isSealPair(entry) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string') return undefined;
+  return { red: red as string, green: green as string, tip, tree, plan };
+}
+
+/** RED precedes GREEN on the sealed tip, and the tip's tree and the plan file match what `--record` saw. */
+function sealHolds(ctx: ProjectContext, planPath: string, e: SealEntry): Evidence<SealEntry> {
+  const refused = (why: string): Evidence<SealEntry> => evidenceUnreadable(why, SEAL_FILE);
+  const ordered = commitIsAncestor(ctx, e.red, e.green) === true && commitIsAncestor(ctx, e.green, e.tip) === true;
+  if (!ordered) return refused('git does not show RED, GREEN and the tip in order');
+  const peeled = peeledObject(ctx, e.tip, 'tree');
+  if (peeled.kind !== 'found' || peeled.value !== e.tree) return refused(peeled.kind === 'unreadable' ? peeled.reason : 'its tree does not match the tip');
+  const digest = planDigest(planPath);
+  if (digest.kind !== 'found' || digest.value !== e.plan) return refused(digest.kind === 'unreadable' ? digest.reason : 'the plan file does not match its digest');
+  return evidenceFound(e);
+}
+
+/**
+ * The entry a repeated `--record` leaves as it is: the same live RED and GREEN, a tip still on HEAD, and `sealHolds`.
+ * Without it each run would seal the HEAD its own seal commit moved.
+ */
+export function keptSeal(ctx: ProjectContext, planPath: string, entry: Partial<SealEntry> | undefined, pair: { red: string; green: string }): SealEntry | undefined {
+  const prior = entry && completeEntry(entry);
+  if (!prior || prior.red !== pair.red || prior.green !== pair.green || commitIsAncestor(ctx, prior.tip, 'HEAD') !== true) return undefined;
+  return sealHolds(ctx, planPath, prior).kind === 'found' ? prior : undefined;
+}
+
 /**
  * #5354: the seal entry when it credits a squashed plan; `none` for no entry; else `unreadable` with the reason it was
- * not applied. The entry earns credit only when every hash is a commit (or tree) git knows, RED precedes GREEN, GREEN
- * lies on the sealed tip, the tip's tree and the plan file match what `--record` saw, and RED is off HEAD (a commit that
- * is on HEAD was not squashed). A hash git does not know is no credit: only a shallow clone may lack them, and the
- * caller reports that as `NotEvaluable`.
+ * not applied. The entry earns credit only when every hash is a commit (or tree) git knows, `sealHolds`, and RED is off
+ * HEAD (a commit that is on HEAD was not squashed). A hash git does not know is no credit: only a shallow clone may
+ * lack them, and the caller reports that as `NotEvaluable`.
  */
 export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial<SealEntry> | undefined, historyComplete: () => boolean): Evidence<SealEntry> {
   if (entry === undefined) return evidenceNone();
   const refused = (why: string): Evidence<SealEntry> => evidenceUnreadable(why, SEAL_FILE);
-  const { red, green, tip, tree, plan } = entry;
-  if (!isFullSha(red) || !isFullSha(green) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string' || red === green) {
-    return refused('it does not hold two distinct 40-hex red and green, a tip, a tree and a plan digest');
-  }
-  if (!commitIsGone(commitReachability(ctx, red, 'HEAD'), historyComplete)) return refused('git does not show its RED as squashed away');
-  const ordered = commitIsAncestor(ctx, red, green) === true && commitIsAncestor(ctx, green, tip) === true;
-  if (!ordered) return refused('git does not show RED, GREEN and the tip in order');
-  const peeled = peeledObject(ctx, tip, 'tree');
-  if (peeled.kind !== 'found' || peeled.value !== tree) return refused('its tree does not match the tip');
-  const digest = planDigest(planPath);
-  if (digest.kind !== 'found' || digest.value !== plan) return refused('the plan file does not match its digest');
-  return evidenceFound({ red, green, tip, tree, plan });
+  const complete = completeEntry(entry);
+  if (!complete) return refused('it does not hold two distinct 40-hex red and green, a tip, a tree and a plan digest');
+  if (!commitIsGone(commitReachability(ctx, complete.red, 'HEAD'), historyComplete)) return refused('git does not show its RED as squashed away');
+  return sealHolds(ctx, planPath, complete);
 }
 
 /**

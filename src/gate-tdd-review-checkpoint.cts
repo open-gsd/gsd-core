@@ -33,7 +33,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir, resolveContainedPath } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceNone } from './gate-evidence.cjs';
 import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, isFullSha, peeledObject } from './gate-evaluation-scope.cjs';
-import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, summaryCommitsAllUnreachable, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
+import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, isSealPair, keptSeal, summaryCommitsAllUnreachable, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module (#5354)
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -262,7 +262,7 @@ function planRow(
   if (!anyGreenCommit) missing.push('GREEN');
   // #5354: credit incomplete and no live plan commit: a plan squashed away. With nothing sealed, its SUMMARY's task commits
   // are all gone. With a complete-looking seal that did not apply, a shallow clone cannot tell (it lacks the sealed commits).
-  const sealedPair = entry !== undefined && isFullSha(entry.red) && isFullSha(entry.green) && entry.red !== entry.green;
+  const sealedPair = entry !== undefined && isSealPair(entry);
   const squashedAway = missing.length > 0 && commits.length === 0;
   const summary = squashedAway && entry === undefined ? summaryCommitsAllUnreachable(ctx, phaseDir, planPath, historyComplete) : undefined;
   const notEvaluableReason: NotEvaluableReason | undefined = !squashedAway ? undefined
@@ -278,7 +278,7 @@ function planRow(
   // reachable, and sealing it would make the next run read the plan as not squashed and drop the seal's GREEN.
   // It seals a RED and GREEN pair that git confirmed in order, so the seal never holds a pair `sealCredit` would refuse.
   const pair = ownOk ? own.pair : (dependentGreens.find((d) => d.ok)?.pair ?? false);
-  const sealEvidence = sealed ?? (pair && isFullSha(pair.red) && isFullSha(pair.green) ? pair : undefined);
+  const sealEvidence = sealed ?? (pair && isFullSha(pair.red) && isFullSha(pair.green) ? ((record && keptSeal(ctx, planPath, entry, pair)) || pair) : undefined);
 
   const discarded: NonNullable<TddPlanRowBase['discarded']> = [];
   if (verdict.status !== TDD_ROW_STATUS.PASS) {
@@ -432,7 +432,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     const tree = tip.kind === 'found' ? peeledObject(ctx, tip.value, 'tree') : tip;
     const plan = planDigest(planPath);
     if (tip.kind !== 'found' || tree.kind !== 'found' || plan.kind !== 'found') {
-      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it` }]);
+      const why = [tip, tree, plan].flatMap((e) => (e.kind === 'unreadable' ? [e.reason] : []))[0] ?? 'not found';
+      return unreadableReview(phase, tddPlanFiles.length, [{ source: SEAL_FILE, reason: `cannot read HEAD, its tree or ${row.planId} to seal it: ${why}` }]);
     }
     evidence[row.planId] = { ...sealEvidence, tip: tip.value, tree: tree.value, plan: plan.value };
   }
@@ -476,7 +477,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
 
   if (violations > 0) {
     table += '\n\n⚠ Gate violations are advisory — review before advancing.';
-    for (const r of rows.filter((row): row is Extract<TddPlanRow, { status: 'FAIL' }> => row.status === 'FAIL' && !row.deviationAccepted)) {
+    for (const r of rows.filter((row): row is Extract<TddPlanRow, { status: typeof TDD_ROW_STATUS.FAIL }> => row.status === TDD_ROW_STATUS.FAIL && !row.deviationAccepted)) {
       table += r.reason === TDD_ROW_REASON.GREEN_BEFORE_RED
         ? `\n  Plan ${r.planId} GREEN precedes RED: no ${GREEN_KINDS.map((k) => `${k}(...)`).join(' or ')} commit descends from a test(...) commit.`
         : `\n  Plan ${r.planId} missing: ${r.missing.join(', ')} gate commit(s).`;
