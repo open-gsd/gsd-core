@@ -162,7 +162,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     const { dir, base } = tddProject(subjects, options);
     dirs.push(dir);
     if (refs) {
-      w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n')));
+      w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(tasks(dir, base)));
       git(dir, 'add', '-A');
       git(dir, 'commit', '-m', 'docs: summary');
     }
@@ -187,6 +187,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: '7-char SUMMARY ids in a CRLF file are read', setup: (d, b) => squashWithSummary(d, b, summaryOf(tasks(d, b).map((h) => h.slice(0, 7))).replace(/\n/g, '\r\n')), expect: NOT_EVALUABLE },
     { name: 'an absent primary SUMMARY falls through to a later candidate name', setup: (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); }, expect: NOT_EVALUABLE },
     { name: 'a squash whose title repeats one task subject is still not evaluable', subjects: ['chore: red', 'chore: green'], setup: (d, b) => squash(d, b, 'chore: green'), expect: NOT_EVALUABLE },
+    { name: '(control) an existing primary SUMMARY decides over a later candidate name', setup: (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); w(d, `${PHASE}/01-01-SUMMARY.md`, '# done\n'); }, expect: { ...FAIL, discarded: [] } },
     // A hash git does not know cannot be told from a forged one, so it is no squash evidence.
     { name: 'a SUMMARY id git does not know fails the plan and is named on the row', subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)])), expect: NAMED },
     { name: 'a squashed-away commit beside an unknown id fails', setup: (d, b) => squashWithSummary(d, b, summaryOf([git(d, 'rev-parse', 'HEAD'), 'd'.repeat(40)])), expect: NAMED },
