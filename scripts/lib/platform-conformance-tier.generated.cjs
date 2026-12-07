@@ -112,7 +112,6 @@ module.exports = {
   "tests/gate-evaluation-scope.test.cjs",
   "tests/gate-predicate.unit.test.cjs",
   "tests/gate-tdd-red-evidence-containment.test.cjs",
-  "tests/gate-tdd-review-checkpoint-hardening.process.test.cjs",
   "tests/gate-tdd-review-checkpoint-hardening.test.cjs",
   "tests/gate-tdd-review-checkpoint.unit.test.cjs",
   "tests/gate-tdd-review-order-5275.test.cjs",

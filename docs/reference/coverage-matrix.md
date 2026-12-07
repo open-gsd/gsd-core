@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 99 | 99 | 99 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
 | [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
@@ -110,7 +110,6 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `agent-skills` | [CLI-TOOLS.md#agent-skills](../CLI-TOOLS.md#agent-skills) | Reference | 2/2 | — |
 | `assumption-delta.scan` | [CLI-TOOLS.md#assumption-delta](../CLI-TOOLS.md#assumption-delta) | Reference | 2/2 | — |
 | `check-commit` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
-| `check.tdd-review-checkpoint` | [CLI-TOOLS.md#tdd-review-checkpoint](../CLI-TOOLS.md#tdd-review-checkpoint) | Reference | 1/1 | — |
 | `classify-confidence` | [CLI-TOOLS.md#classify-confidence](../CLI-TOOLS.md#classify-confidence) | Reference | 4/4 | — |
 | `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 4/4 | — |
 | `commit-docs-guard.disable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |

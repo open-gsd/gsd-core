@@ -1,8 +1,7 @@
 'use strict';
 
 /**
- * Shared git and file helpers of the tdd review checkpoint test files
- * (gate-tdd-review-checkpoint-hardening.test.cjs and its .process.test.cjs sibling).
+ * Git and file helpers of gate-tdd-review-checkpoint-hardening.test.cjs.
  */
 
 const fs = require('node:fs');
@@ -10,12 +9,8 @@ const path = require('node:path');
 const { gitOrThrow } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { createTempGitProject } = require('../helpers.cjs');
-const { SEAL_FILE } = require('../../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 
 const PHASE = '.planning/phases/01-x';
-const SEAL = path.join(PHASE, SEAL_FILE);
-const sha = (c) => c.repeat(40);
-const sealOf = (red, green) => JSON.stringify({ plans: { '01-01': { red, green } } });
 
 function git(dir, ...args) {
   return gitOrThrow(
@@ -49,4 +44,4 @@ function tddProject(subjects, { summary = true, plan = true } = {}) {
   return { dir, base };
 }
 
-module.exports = { git, w, commit, tddProject, PHASE, SEAL, sha, sealOf };
+module.exports = { git, w, commit, tddProject, PHASE };
