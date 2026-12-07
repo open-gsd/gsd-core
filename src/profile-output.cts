@@ -578,21 +578,21 @@ function skillsTableCell(text: string): string {
 
 /**
  * True when `value` can start a YAML plain scalar: its first character is no YAML indicator
- * (`-?:,[]{}#&*!|>'"%@` and backtick), or is `-`, `?` or `:` followed by a non-space character
- * (YAML 1.2 `ns-plain-first`).
+ * (`-?:,[]{}#&*!|>'"%@` and backtick), or is `-`, `?` or `:` followed by a character other than
+ * space or tab, YAML's only separation white space (YAML 1.2 `ns-plain-first`).
  */
 function startsPlainScalar(value: string): boolean {
   if (value === '') return false;
-  if (/^[-?:]\S/.test(value)) return true;
+  if (/^[-?:][^ \t]/.test(value)) return true;
   return !/^[-?:,[\]{}#&*!|>'"%@`]/.test(value);
 }
 
 /**
  * Extract name and description from the frontmatter of a SKILL.md file with a line reader that
- * joins indented continuation lines. A plain description written on its key line alone keeps the
- * line reader's text, as before #7039; any other description (a block scalar, a quoted value, a
- * value on the following lines, a comment) is the YAML-parsed value, as the skills manifest
- * (`init.cts`) and the project-skills health rule read it (#7039).
+ * joins indented continuation lines. A plain description (its value starts on the key line as a
+ * YAML plain scalar) keeps the line reader's text, as before #7039; any other description (a block
+ * scalar, a quoted value, a value on the following lines, a comment) is the YAML-parsed value, as
+ * the skills manifest (`init.cts`) and the project-skills health rule read it (#7039).
  */
 function extractSkillFrontmatter(content: string): { name: string; description: string } {
   const result = { name: '', description: '' };
@@ -604,10 +604,7 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
   const lines = fmBlock.split('\n');
 
   let currentKey = '';
-  // Whether an indented, non-blank line follows the description's key line before the next line
-  // at column 0; blank lines in between do not end the description, as in YAML.
-  let inDescription = false;
-  let descriptionHasMoreLines = false;
+  let descriptionKeyLineValue = '';
   for (const line of lines) {
     // Top-level key: value
     const kvMatch = line.match(/^(\w[\w-]*):\s*(.*)/);
@@ -615,16 +612,11 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
       currentKey = kvMatch[1];
       const value = kvMatch[2].trim();
       if (currentKey === 'name') result.name = value;
-      inDescription = currentKey === 'description';
-      if (inDescription) {
+      if (currentKey === 'description') {
         result.description = value;
-        descriptionHasMoreLines = false;
+        descriptionKeyLineValue = value;
       }
       continue;
-    }
-    if (line.trim() !== '') {
-      if (!/^\s/.test(line)) inDescription = false;
-      else if (inDescription) descriptionHasMoreLines = true;
     }
     // Continuation line (indented) for multi-line values
     if (currentKey === 'description' && /^\s+/.test(line)) {
@@ -634,9 +626,10 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
     }
   }
 
-  // A plain one-line description is shown as written, so a ` #` in it stays text (the Agent
-  // Brief of #7039: "a plain one-line description is unchanged"); YAML would read it as a comment.
-  if (!descriptionHasMoreLines && startsPlainScalar(result.description)) return result;
+  // A plain description is shown as before, so a ` #` in it stays text (the Agent Brief of #7039:
+  // "a plain one-line description is unchanged"), on its key line or on a wrapped line; YAML would
+  // read it as a comment.
+  if (startsPlainScalar(descriptionKeyLineValue)) return result;
 
   // Otherwise the YAML value: a string as it parses (no block-scalar indicator or quotes reach the
   // table), and a key YAML reads as null (`description:` or `description: # note`) is no

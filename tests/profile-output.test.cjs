@@ -577,8 +577,8 @@ for (const [label, skillMd] of [
   });
 }
 
-// #7039: a plain description written on its key line alone is shown as written, as before (a
-// ` #` in it stays text). Any other description is the YAML-parsed value, read as the skills
+// #7039: a plain description (its value starts on the key line, unquoted) is shown as before,
+// wrapped lines included (a ` #` in it stays text). Any other description is the YAML-parsed value, read as the skills
 // manifest and the project-skills health rule read it: no block-scalar indicator (`>`, `|`, `>-`,
 // `|-`, `|+`), no quotes, YAML comments dropped, the text after a blank line kept, and a key YAML
 // reads as null is no description. Every line break folds into one space so the skill stays one
@@ -606,10 +606,11 @@ for (const [label, descriptionYaml, expectedCell] of [
   ['an escape control character inside a double-quoted description', 'description: "a\\eb\\vc\\0d\\x7Fe\\x80f\\x9Bg"\n', 'a b c d e f g'],
   ['a ` #` inside a plain one-line description (shown as written)', 'description: Workaround for issue #123 in the parser\n', 'Workaround for issue #123 in the parser'],
   ['a ` #` inside a plain one-line description followed by a column-0 comment line', 'description: Run #1 tests\n# a comment\n', 'Run #1 tests'],
-  ['a plain description continued after a blank line', 'description: First line.\n\n  Second line.\n', 'First line. Second line.'],
   ['a comment-only description (YAML null, no description)', 'description: # note\n', ''],
   ['an empty description (YAML null, no description)', 'description:\n', ''],
-  ['a comment line after a plain description', 'description: First line.\n  # a YAML comment\n', 'First line.'],
+  ['an indented comment line after a plain description (as before)', 'description: First line.\n  # a YAML comment\n', 'First line. # a YAML comment'],
+  ['a no-break space after a leading `-` of a plain description (as before)', 'description: -\u00A0Run #1 tests\n', '-\u00A0Run #1 tests'],
+  ['a ` #` on a wrapped line of a plain description (as before)', 'description: Long wrapped\n  text about issue #42 here\n', 'Long wrapped text about issue #42 here'],
   ['a `#` inside a plain description word', 'description: Build C# projects\n', 'Build C# projects'],
   ['frontmatter that does not parse as YAML, plain description (line-reader fallback)', 'description: fine\nbad: [unclosed\n', 'fine'],
   ['a flow-sequence description (line-reader fallback, non-string)', 'description: [a, b]\n', '[a, b]'],
@@ -651,7 +652,8 @@ test('#7039: project skill with a CRLF folded description: the skills table cell
 
 // #7039 property: whatever the description text, its skills-table cell is one table cell on one
 // row: no line terminator (LF, CR, NEL, LS, PS), no C0/C1 control but tab, no DEL, every `|`
-// escaped (an odd run of backslashes before it), and no surrounding whitespace.
+// escaped, no surrounding whitespace, and every other character of the text kept in order.
+const isControl = (code) => (code <= 0x1f && code !== 0x09) || (code >= 0x7f && code <= 0x9f);
 test('#7039 property: a skills-table cell has no line terminator, no control character and no unescaped pipe', () => {
   // The characters the cell rewrites, weighted over any code point so runs such as `\\|` occur.
   const unit = fc.oneof(
@@ -666,13 +668,14 @@ test('#7039 property: a skills-table cell has no line terminator, no control cha
       const cell = skillsTableCell(text);
       for (const ch of cell) {
         const code = ch.codePointAt(0);
-        const control = (code <= 0x1f && code !== 0x09) || (code >= 0x7f && code <= 0x9f);
-        assert.ok(!control && code !== 0x2028 && code !== 0x2029, `U+${code.toString(16)} in ${JSON.stringify(cell)}`);
+        assert.ok(!isControl(code) && code !== 0x2028 && code !== 0x2029, `U+${code.toString(16)} in ${JSON.stringify(cell)}`);
       }
-      for (const match of cell.matchAll(/(\\*)\|/g)) {
-        assert.equal(match[1].length % 2, 1, `unescaped pipe in ${JSON.stringify(cell)}`);
-      }
+      assert.ok(!cell.replace(/\\[\\|]/g, '').includes('|'), `unescaped pipe in ${JSON.stringify(cell)}`);
       assert.equal(cell, cell.trim());
+      // Nothing but whitespace and control characters is lost: unescaped, the cell keeps every other
+      // character of the text, in order.
+      const visible = (value) => [...value].filter((ch) => !/\s/.test(ch) && !isControl(ch.codePointAt(0))).join('');
+      assert.equal(visible(cell.replace(/\\([\\|])/g, '$1')), visible(text));
     }),
   );
 });
