@@ -5,8 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { cleanup, toPosixPath } = require('./helpers.cjs');
-const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const planningWorkspaceDirect = require('../gsd-core/bin/lib/planning-workspace.cjs');
 
