@@ -247,7 +247,7 @@
 //   "…"`, `script -c`) or on the stdin of one that is not a shell (`at`,
 //   `batch`, `make -f -`), an alias the line defines and a later line uses
 //   (`alias g=…`, `shopt -s expand_aliases`, `g status`), the program
-//   `scp -S` / `sftp -S` / `sftp -D` runs, GNU `parallel`, and words xargs reads
+//   `scp -S` / `sftp -S` / `sftp -D` runs, and words xargs reads
 //   from `-a <file>` or a file redirected to its stdin (`< list`). Two more come from the scan
 //   underneath: a command directly behind `if`, `then`, `else`, `elif`,
 //   `while`, `until`, `do`, `!` or `coproc` is not resolved as the command
@@ -6765,8 +6765,8 @@ function scanSource(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, 
   return null;
 }
 
-// Commands with a rule of their own for what they launch, which scanLauncherOperands leaves to that rule; and the
-// reserved words and `coproc` of #6138 and GNU `parallel` (#6419), documented gaps of their own that it leaves as
+// Commands with a rule of their own for what they launch (GNU `parallel` too, #6419), which scanLauncherOperands
+// leaves to that rule; and the reserved words and `coproc` of #6138, documented gaps of their own that it leaves as
 // they were.
 const LAUNCHING_BASES = new Set(['git', 'git.exe', ...SSH_CLIENTS, ...SHELL_INTERPRETERS, 'eval', 'source', '.', 'xargs',
   'find', 'find.exe', 'watch', 'if', 'then', 'else', 'elif', 'while', 'until', 'do', '!', 'coproc', 'parallel']);
