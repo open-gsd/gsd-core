@@ -133,6 +133,7 @@ module.exports = {
   "tests/gsd-pause-hook.test.cjs",
   "tests/gsd-quick-batch-modes.process.test.cjs",
   "tests/gsd-resume-hook.test.cjs",
+  "tests/gsd-secret-read-guard-exempt-readings-6560.test.cjs",
   "tests/gsd-secret-read-guard-regex-escape.test.cjs",
   "tests/gsd-statusline.test.cjs",
   "tests/gsd-tool-dir.platform.test.cjs",
