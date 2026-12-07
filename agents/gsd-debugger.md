@@ -973,7 +973,7 @@ git commit -m "fix: {brief description}
 
 Root cause: {root_cause}" -- ':(literal){path staged above}' ...
 ```
-A `'` in a path becomes `'\''`.
+A `'` in a path becomes `'\''`. Name every removed path and both paths of a rename.
 
 Then commit planning docs via CLI (respects `commit_docs` config automatically):
 ```bash

@@ -156,7 +156,7 @@ fi
 git add {changed_files}
 git commit -m "fix({scope}): resolve {ID} — {description}" -- ':(literal){changed_file}' ...
 ```
-A `'` in a path becomes `'\''`.
+A `'` in a path becomes `'\''`. Name every removed path and both paths of a rename.
 The commit message **must** include the finding ID (e.g., F-01) for traceability.
 
 **d. If tests fail** — revert changes, mark finding as `fix-failed`, and **stop the pipeline**:
