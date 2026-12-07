@@ -47,15 +47,15 @@ function regenerate(text, rel) {
 
 /** @returns {string[]} the stale docs under `root`; `write` regenerates them */
 function sync(root, write) {
-  return listScanFiles(root, [...PROMPT_ROOTS, 'docs']).sort().filter((rel) => {
-    const file = path.join(root, rel);
-    const current = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
-    if (!current.includes(START) && !current.includes(MESSAGE)) return false;
+  // Every doc is regenerated before the first write: a refused doc leaves no partial output.
+  const stale = listScanFiles(root, [...PROMPT_ROOTS, 'docs']).sort().flatMap((rel) => {
+    const current = fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
+    if (!current.includes(START) && !current.includes(MESSAGE)) return [];
     const expected = regenerate(current, rel);
-    if (expected === current) return false;
-    if (write) fs.writeFileSync(file, expected);
-    return true;
+    return expected === current ? [] : [[rel, expected]];
   });
+  if (write) for (const [rel, expected] of stale) fs.writeFileSync(path.join(root, rel), expected);
+  return stale.map(([rel]) => rel);
 }
 
 function main(argv = process.argv.slice(2), root = path.resolve(__dirname, '..')) {

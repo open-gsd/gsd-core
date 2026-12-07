@@ -3598,8 +3598,10 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const bare = 'git rm -r --cached .planning/; git commit -m "chore: stop tracking planning docs"\n';
     doc('docs/new-lang/copy.md', `${marked}${bare}`);
     assert.throws(() => syncRecipe(root, false), /outside the markers/);
-    doc('docs/new-lang/copy.md', bare);
-    assert.throws(() => syncRecipe(root, false), /is missing the/);
+    doc('docs/new-lang/copy.md', marked);
+    doc('gsd-core/references/copy.md', bare);
+    assert.throws(() => syncRecipe(root, true), /is missing the/);
+    assert.equal(fs.readFileSync(path.join(root, 'docs/new-lang/copy.md'), 'utf8'), marked, 'a refused doc leaves no partial output');
   });
   test('the unscoped-git-commit repo scan reports the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
