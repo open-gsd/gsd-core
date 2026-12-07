@@ -7444,6 +7444,115 @@ describe('gsd-secret-read-guard: a heredoc or here-string that cat prints into a
     );
   });
 });
+// #6202 (Minor 5): DASH_C_RE has three readers — the secret-read scan
+// (scanShellInterpreter), the debugger-spawn check (findDebuggerCliSpawnUnder)
+// and the xargs sub-shell scan (scanXargsShellScripts) — and every one routes
+// through modeCScript, so for any option cluster, flag list and `--`
+// placement they locate the same script operand. The property leg checks the
+// helper's own rule on generated operand lists; the parity leg drives all
+// three reader surfaces of the loaded hook over the same generated words:
+// reader 1 as `<shell> WORDS 'cat .env'` (blocked exactly when the script it
+// locates is the secret-reading one), reader 2 as the same WORDS around a
+// debugger launch (its own scan, not the Bash leg), reader 3 as
+// `echo 'cat .env' | xargs -I{} <shell> WORDS '{}'` (the replace string is
+// the script operand: each piped word runs as the script once it is located).
+describe('gsd-secret-read-guard: the three mode-c readers agree on the script operand (#6202)', () => {
+  const SHELLS = ['bash', 'sh', 'dash', 'zsh', 'ksh', 'ash', 'fish', 'csh', 'tcsh'];
+  const C_CLUSTERS = ['-c', '-lc', '-ec', '-cx', '-xc', '-euc', '-cs'];
+  // A no-value option word, a long option, the separator, or a
+  // SHELL_VALUE_FLAGS flag with the word its value occupies.
+  const OPTION_ATOMS = [
+    ['-x'], ['-e'], ['-v'], ['-eu'], ['+e'], ['+x'], ['--norc'], ['--'],
+    ['-o', 'pipefail'], ['-O', 'extglob'], ['+o', 'posix'], ['--rcfile', 'x'], ['--init-file', 'x'],
+  ];
+  // Options may also stand before the `-c` cluster; findIndex still locates it.
+  const LEADING_ATOMS = [[], ['-e'], ['-x'], ['-o', 'pipefail'], ['+e']];
+
+  test('property: modeCScript returns the operand the words leave as the script, and null without one', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...SHELLS),
+        fc.constantFrom(...LEADING_ATOMS),
+        fc.constantFrom(...C_CLUSTERS),
+        fc.array(fc.constantFrom(...OPTION_ATOMS), { maxLength: 4 }),
+        fc.boolean(),
+        (shell, leading, cluster, atoms, withScript) => {
+          const words = [...leading, cluster, ...atoms.flat()];
+          // The shell's rule the helper models: `--` hands the script role to
+          // the word after it (an option-shaped word included — past `--` it
+          // is an operand); without one, every generated word before the
+          // script is an option or a value, so the script is the last word.
+          const sep = words.indexOf('--');
+          const afterSep = sep === -1 ? undefined : words[sep + 1];
+          const expected = afterSep !== undefined ? afterSep : (withScript ? 'cat .env' : null);
+          const operands = (withScript ? [...words, 'cat .env'] : words).map((text) => ({ text }));
+          const cIdx = words.indexOf(cluster);
+          const script = hookApi.modeCScript(operands, cIdx);
+          const described = `${shell} ${words.join(' ')}${withScript ? " 'cat .env'" : ''}`;
+          if (expected === null) assert.equal(script, null, described);
+          else {
+            assert.ok(script, `${described} located no script`);
+            assert.equal(script.text, expected, described);
+          }
+          return true;
+        },
+      ),
+      { seed: 6202, numRuns: 80 },
+    );
+  });
+
+  test('parity: the secret scan, the debugger scan and the xargs sub-shell scan locate the same script', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...SHELLS),
+        fc.constantFrom(...LEADING_ATOMS),
+        fc.constantFrom(...C_CLUSTERS),
+        fc.array(fc.constantFrom(...OPTION_ATOMS), { maxLength: 4 }),
+        (shell, leading, cluster, atoms) => {
+          const words = [...leading, cluster, ...atoms.flat()];
+          // The script operand each command appends is the one modeCScript
+          // locates, unless `--` handed the role to an earlier word (the word
+          // after it — an option-shaped word included, or the appended word
+          // itself when `--` is last).
+          const sep = words.indexOf('--');
+          const locatedAppended = (word) => (sep === -1 || sep === words.length - 1 ? word : words[sep + 1]);
+          const LAUNCH = 'claude --agent gsd-debugger -p x';
+          const w = words.join(' ');
+          // Reader 1: the secret-read scan blocks exactly when the operand it
+          // locates is the secret-reading script.
+          const readBlocked = checkBashCommand(`${shell} ${w} 'cat .env'`) !== null;
+          assert.equal(readBlocked, locatedAppended('cat .env') === 'cat .env',
+            `secret scan vs modeCScript: ${shell} ${w}`);
+          assert.equal(checkBashCommand(`${shell} ${w} 'echo hi'`), null,
+            `benign script must stay allowed: ${shell} ${w}`);
+          // Reader 2: the debugger-spawn scan finds the launch exactly when
+          // the operand it locates is the launch script.
+          const spawn = hookApi.scanDebuggerSpawn(`${shell} ${w} '${LAUNCH}'`);
+          assert.equal(spawn !== null, locatedAppended(LAUNCH) === LAUNCH,
+            `debugger scan vs modeCScript: ${shell} ${w}`);
+          assert.equal(hookApi.scanDebuggerSpawn(`${shell} ${w} 'claude --version'`), null,
+            `benign launch text must stay allowed: ${shell} ${w}`);
+          // Reader 3: the xargs sub-shell scan runs each piped word as the
+          // script exactly when the operand it locates is the replace string.
+          // Word sets carrying a `--` are excluded here: xargs's own option
+          // parsing (#6282) consumes that `--` before the sub-shell sees the
+          // words, which shifts the script role this parity model reads off
+          // the raw words — the `--`-behind-xargs shape is pinned by the
+          // explicit xargs rows in the blocks above.
+          if (!words.includes('--')) {
+            const xargsBlocked = checkBashCommand(`echo 'cat .env' | xargs -I{} ${shell} ${w} '{}'`) !== null;
+            assert.equal(xargsBlocked, locatedAppended('{}') === '{}',
+              `xargs scan vs modeCScript: ${shell} ${w}`);
+            assert.equal(checkBashCommand(`echo 'echo hi' | xargs -I{} ${shell} ${w} '{}'`), null,
+              `benign piped word must stay allowed: ${shell} ${w}`);
+          }
+          return true;
+        },
+      ),
+      { seed: 6203, numRuns: 80 },
+    );
+  });
+});
 
 describe('regressions: #6584 — a line that starts with a heredoc delimiter inside a substitution ends the body and runs the rest', () => {
   // bash 5.2 and 5.3 end the body of a heredoc opened inside `$( )` / `<( )` at a line that
