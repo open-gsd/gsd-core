@@ -500,8 +500,8 @@ interface ResolvedActiveHooks {
   point: string;
   activeHooks: ActiveHook[];
   warnings: string[];
-  /** #5482: gates at `point` dropped because their capability failed to load; `refusable` ones would have blocked (ADR-2008 amendment). */
-  loadFailedGates: Array<{ capId: string; message: string; check: unknown; refusable: boolean }>;
+  /** #5482: gates at `point` dropped because their capability failed to load. A gate of a copy whose id also loaded is not listed. */
+  loadFailedGates: Array<{ capId: string; message: string }>;
 }
 
 /**
@@ -579,7 +579,6 @@ function resolveActiveHooksForPoint(
   // `gsd capability remove <id>` remediation so the operator can clear the broken
   // capability. blockedGates is still recorded by the loader; only the consequence
   // changes from block to warn. step/contribution overlays were already skip-open.
-  // One caller departs: milestone close refuses on `loadFailedGates` (ADR-2008 amendment, #5482).
   //
   // The gate injection was dropped rather than made non-blocking because no host
   // workflow generically surfaces an arbitrary gate's message at ship:pre /
@@ -587,12 +586,8 @@ function resolveActiveHooksForPoint(
   // generic gate consumers expect an object-shaped `check`, not a prose string —
   // so an injected advisory gate would be silently dropped or mis-dispatched. A
   // stderr warning is the channel that is actually surfaced. (See #2009 review.)
-  const overlayMeta = (registry as { _overlay?: { blockedGates?: import('./capability-loader.cjs').BlockedGate[] } })['_overlay'];
+  const overlayMeta = (registry as { _overlay?: { blockedGates?: Array<{ point: string; capId: string; reason: string }> } })['_overlay'];
   const loadedCaps = (registry['capabilities'] ?? {}) as Record<string, unknown>;
-  // #5482: capability-state owns "would this gate have run"; an id it will not resolve counts as active.
-  const wouldHaveRun = (gate: import('./capability-loader.cjs').BlockedGate) => (resolveCapabilityRuntimeState(
-    ctx, runtimeConfigDir, config, runtimeOverride, { ...gate.capability, id: gate.capId },
-  ) as { capabilities: Array<{ hooks: Array<{ active: boolean }> }> }).capabilities[0]?.hooks[0]?.active !== false;
   const loadFailWarnings: string[] = [];
   const loadFailedGates: ResolvedActiveHooks['loadFailedGates'] = [];
   if (overlayMeta && Array.isArray(overlayMeta.blockedGates)) {
@@ -611,15 +606,12 @@ function resolveActiveHooksForPoint(
         : 'Remove the offending capability directory under .gsd/capabilities/, or fix the load error.';
       const failure = `capability ${capLabel} failed to load (${sanitizeLoadFailReason(blocked.reason)})`;
       loadFailWarnings.push(`${failure}; its gate at ${point} is SKIPPED and NOT enforced (failing open). ${remediation}`);
-      // #5482: only a gate that would have blocked can refuse: not advisory, no loaded capability of the same id, active.
-      const refusable = blocked.blocking && !Object.hasOwn(loadedCaps, blocked.capId) && wouldHaveRun(blocked);
-      const check = (blocked.capability['gates'] as Array<{ check?: unknown }>)[0]?.check;
-      loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}`, check, refusable });
+      if (!Object.hasOwn(loadedCaps, blocked.capId)) loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}` });
     }
   }
   // Emit loudly to stderr in every output mode (including --active-cap) unless `quiet`, so a
   // skipped gate is never silently invisible to the operator/agent.
-  // `quiet`: a caller that reports the load failures it acts on (milestone complete refuses the close) keeps stderr free for its one JSON line.
+  // `quiet`: milestone complete reports `loadFailedGates` itself, so a refusal for another gate stays one JSON line on stderr.
   if (options['quiet'] !== true) {
     for (const w of loadFailWarnings) {
       process.stderr.write(`gsd: warning — ${w}\n`);

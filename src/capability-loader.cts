@@ -140,10 +140,6 @@ export interface BlockedGate {
   capId: string;
   /** Why the capability was skipped. */
   reason: string;
-  /** #5482: false when the manifest declares `blocking: false`, or for a project capability with no consent record. */
-  blocking: boolean;
-  /** #5482: the skipped manifest cut down to this one gate, so the activation owner (capability-state) can judge it. */
-  capability: Record<string, unknown>;
 }
 
 export interface OverlayMeta {
@@ -605,7 +601,7 @@ function withOverlayMeta(reg: Registry, meta: OverlayMeta): Registry {
 }
 
 /**
- * The gates a capability declares: one `{ point, blocking, capability }` per well-formed entry of `cap.gates`.
+ * Loop extension points a capability declares a gate at (the `point` strings off `cap.gates`).
  * SINGLE source of truth shared by BOTH the per-candidate `skip()` closure AND the OVL-2
  * buildRegistry-failure fallback (#1461) so a dropped gate-declaring overlay fails CLOSED via the
  * SAME extraction the per-candidate path uses — never one path blocking and the other failing open.
@@ -614,19 +610,20 @@ function withOverlayMeta(reg: Registry, meta: OverlayMeta): Registry {
  * runs on a candidate BEFORE per-candidate validation has confirmed the shape. A null `cap`, a
  * non-object `cap`, a non-array `cap.gates` (e.g. `gates: {}` / `gates: null`), or a malformed gate
  * ENTRY (`gates: [null]` / `gates: ["x"]` / a gate with a non-string `point`) must NEVER throw: it
- * returns only entries with an extractable `point`, filtering null/non-object/malformed entries. A
+ * returns only the extractable `point` strings, filtering null/non-object/malformed entries. A
  * `null` gate has no extractable point, so it contributes nothing (no spurious fail-closed block).
  */
-function declaredGatesOf(cap: unknown): Array<Pick<BlockedGate, 'point' | 'blocking' | 'capability'>> {
+function gatePointsOf(cap: unknown): string[] {
   if (!cap || typeof cap !== 'object') return [];
-  const { gates } = cap as { gates?: unknown };
+  const gates = (cap as { gates?: unknown }).gates;
   if (!Array.isArray(gates)) return [];
-  return (gates as unknown[]).flatMap((g) => {
-    if (!g || typeof g !== 'object') return [];
-    const { point, blocking } = g as Record<string, unknown>;
-    if (typeof point !== 'string') return [];
-    return [{ point, blocking: blocking !== false, capability: { ...(cap as Record<string, unknown>), gates: [g], steps: [], contributions: [] } }];
-  });
+  return (gates as unknown[])
+    .map((g) =>
+      g && typeof g === 'object' && typeof (g as Record<string, unknown>).point === 'string'
+        ? ((g as Record<string, unknown>).point as string)
+        : null,
+    )
+    .filter((p): p is string => typeof p === 'string');
 }
 
 /**
@@ -755,26 +752,13 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
 
       // Points at which this capability declares a gate — used to fail CLOSED if
       // the capability is skipped (a skipped deploy gate must block, not pass).
-      const declaredGates = declaredGatesOf(cap);
-      const declaresGate = declaredGates.length > 0;
-      const hasConsent = (): boolean => {
-        try {
-          return consentMod.hasProjectConsent({
-            gsdHome,
-            projectRoot: projectRootFor(cwd),
-            id,
-            contentHash: consentMod.bundleContentHash(capDir),
-          });
-        } catch {
-          return false; // fail closed — a consent-store/hash-recompute failure never activates a cap.
-        }
-      };
+      const gatePoints: string[] = gatePointsOf(cap);
+      const declaresGate = gatePoints.length > 0;
       const skip = (reason: string): void => {
         warnings.push({ id, scope: root.scope, reason });
         if (declaresGate) {
           incompatibleGateCapIds.push(id);
-          const installed = root.scope !== 'project' || hasConsent();
-          for (const gate of declaredGates) blockedGates.push({ ...gate, blocking: installed && gate.blocking, capId: id, reason });
+          for (const point of gatePoints) blockedGates.push({ point, capId: id, reason });
         }
       };
 
@@ -874,7 +858,18 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
       //    the NEXT load), and the residual race requires an attacker already able to write the project
       //    tree at execution time.
       if (root.scope === 'project') {
-        if (!hasConsent()) {
+        let consented = false;
+        try {
+          consented = consentMod.hasProjectConsent({
+            gsdHome,
+            projectRoot: projectRootFor(cwd),
+            id,
+            contentHash: consentMod.bundleContentHash(capDir),
+          });
+        } catch {
+          consented = false; // fail closed — a consent-store/hash-recompute failure never activates a cap.
+        }
+        if (!consented) {
           // DISCOVERED-BUT-INACTIVE: no user consent record on this machine. NOT a gate block (an
           // unconsented project gate is not a real installed gate — same fail-open posture as
           // `_pending`); it simply does not contribute any surface. #1459 IC-02: tag the skip with the
@@ -1027,14 +1022,14 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
     // #1461 OVL-2 (HIGH): on compose failure the fallback DROPS every accepted overlay, so any
     // accepted overlay that DECLARED a gate would have its gate silently vanish with no trace.
     // Record each dropped gate-declaring overlay's gate as blocked using the SAME extraction the
-    // per-candidate `skip()` closure uses (declaredGatesOf), so loop-resolver surfaces the loud
+    // per-candidate `skip()` closure uses (gatePointsOf), so loop-resolver surfaces the loud
     // fail-OPEN advisory (#2009) at each declared point exactly as it would for a per-candidate
     // skip — the gate does not silently disappear.
     for (const cap of overlayCaps) {
-      const declaredGates = declaredGatesOf(cap);
-      if (declaredGates.length === 0) continue;
+      const gatePoints = gatePointsOf(cap);
+      if (gatePoints.length === 0) continue;
       meta.incompatibleGateCapIds.push(cap.id);
-      for (const gate of declaredGates) meta.blockedGates.push({ ...gate, capId: cap.id, reason });
+      for (const point of gatePoints) meta.blockedGates.push({ point, capId: cap.id, reason });
     }
     return withOverlayMeta(base, meta);
   }

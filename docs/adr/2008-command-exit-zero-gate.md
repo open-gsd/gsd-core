@@ -6,7 +6,7 @@
 | **Date** | 2026-07-04 |
 | **Issue** | [#2008 — No generic evaluator for third-party capability gates](https://github.com/open-gsd/gsd-core/issues/2008) |
 | **Supersedes** | — |
-| **Amends** | ADR-0894 (capability declaration format — `check.predicate` evaluation path); [ADR-1244](1244-capability-ecosystem.md) D2 (milestone close, #5482) |
+| **Amends** | ADR-0894 (capability declaration format — `check.predicate` evaluation path) |
 
 ## Context
 
@@ -228,13 +228,6 @@ The evaluator throws (`unevaluable`) unless every `GSD_GATE_PHASE_*` variable is
 
 A fifth dispatch site joins the three generic workflow sites listed under Evaluation path and the generic `ship:pre` site (#3559): the engine backstop in `milestone complete` (`milestone.cts:findBlockingShipGates`). It re-runs blocking `ship:pre` predicate gates per milestone phase when the phases are readable; when they cannot be read, only an `onError: halt` gate refuses (one block, phase `*`) and the others warn. A gate run that the 300 s budget cuts short is unevaluable, so its `onError` decides.
 
-### A capability that fails to load refuses the close
+### A capability that fails to load does not refuse the close
 
-[ADR-1244](1244-capability-ecosystem.md) D2 makes a load failure fail open, and the loop still does. The close departs from it, because a milestone close is one-way. The engine refuses with `capability_load_failed` (phase `*`) when a `ship:pre` gate of the failed capability would have blocked:
-
-- the gate is blocking and declares a `check.predicate` (any other skipped gate only warns `capability_load_failed`);
-- no loaded capability holds the same id;
-- a project-scope capability has a consent record;
-- capability state resolves the gate as active, as it does for a loaded capability (profile, surface, `activationKey`, `when`, `pointFrom`).
-
-The `gate_message` names the load error and the remedy: fix the error, or run `gsd capability remove <id>`.
+The close keeps the fail-open rule of [ADR-1244](1244-capability-ecosystem.md) D2 and issue 2009. A skipped gate is not enforced. The engine warns `capability_load_failed` once for each skipped `ship:pre` gate. The warning names the capability, the load error, the point and the remedy `gsd capability remove <id>`. A gate of a copy whose id also loaded is not skipped and gets no warning.

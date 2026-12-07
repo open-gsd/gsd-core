@@ -549,7 +549,7 @@ function applyQuickTasksReset(content: string): { content: string; warning: { fi
 }
 
 // reason: why the close refuses. Tests and callers branch on it, never on gate_message (raw gate output).
-const SHIP_GATE_REASON = Object.freeze({ UNEVALUABLE: 'unevaluable', WINDOW_UNREADABLE: 'window_unreadable', PREDICATE_BLOCKED: 'predicate_blocked', CAPABILITY_LOAD_FAILED: 'capability_load_failed' } as const);
+const SHIP_GATE_REASON = Object.freeze({ UNEVALUABLE: 'unevaluable', WINDOW_UNREADABLE: 'window_unreadable', PREDICATE_BLOCKED: 'predicate_blocked' } as const);
 const SHIP_GATE_WARNING_KIND = Object.freeze({ NOT_CHECK_PREDICATE: 'not_check_predicate', SKIPPED_PHASE: 'skipped_phase', SCOPE_UNREADABLE: 'scope_unreadable', NO_PHASE_DIRS: 'no_phase_dirs', CAPABILITY_LOAD_FAILED: 'capability_load_failed' } as const);
 type ShipGateBlock = { cap_id: string; phase: string; reason: (typeof SHIP_GATE_REASON)[keyof typeof SHIP_GATE_REASON]; gate_message: string; details: Record<string, unknown> | null };
 type ShipGateWarning =
@@ -593,18 +593,14 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   const blocked: ShipGateBlock[] = [];
   const warnings: ShipGateWarning[] = [];
   const { activeHooks, loadFailedGates } = resolveActiveHooksForPoint(ctx, 'ship:pre', { quiet: true });
-  // A capability that failed to load has no hook left to gate, and the close is a one-way door: refuse it (the loop itself fails open, ADR-1244 D2).
-  // As for a loaded gate, only a check.predicate can block the close; any other check warns.
-  const hasPredicate = (check: unknown) => (check as { predicate?: unknown } | undefined)?.predicate !== undefined;
-  const refused = new Map(loadFailedGates.filter((g) => g.refusable && hasPredicate(g.check)).map((g) => [g.capId, g.message]));
-  for (const [capId, message] of refused) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: message, details: null });
-  // Every other skipped capability is named once, with its load error and remedy: nothing enforces its gate.
-  for (const [capId, message] of new Map(loadFailedGates.filter((g) => !refused.has(g.capId)).map((g) => [g.capId, g.message]))) warnings.push({ kind: SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, cap_id: capId, detail: message });
+  // A capability that failed to load fails open here as in the loop (ADR-1244 D2): warn for each skipped gate.
+  for (const g of loadFailedGates) warnings.push({ kind: SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, cap_id: g.capId, detail: g.message });
+  const predicateOf = (check: unknown) => (check as { predicate?: unknown } | undefined)?.predicate;
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
   // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
   if (scope === SCOPE.UNREADABLE) {
     for (const hook of gates) {
-      if (!hasPredicate(hook.check)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
+      if (predicateOf(hook.check) === undefined) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
       else if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase: '*', reason: SHIP_GATE_REASON.WINDOW_UNREADABLE, gate_message: `milestone window scope is "${SCOPE.UNREADABLE}": the phase set cannot be resolved, so this gate was not run`, details: null });
       else if (!warnings.some((w) => w.kind === SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE });
     }
@@ -627,7 +623,7 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   if (gates.length > 0 && phaseDirs.length === 0) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS });
   const deadline = now() + SHIP_GATE_RUN_BUDGET_MS;
   for (const hook of gates) {
-    const predicate = (hook.check as { predicate?: unknown } | undefined)?.predicate;
+    const predicate = predicateOf(hook.check);
     if (predicate === undefined) {
       // check.query is enforced by ship.md alone (a blocking agentVerdict gate cannot exist: the registry validator rejects it).
       warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
@@ -2132,6 +2128,7 @@ export = {
   cmdRequirementsRevertPhase,
   cmdMilestoneComplete,
   findBlockingShipGates,
+  renderShipGateWarning,
   SHIP_MD_OWNED_GATE_CAPS,
   SHIP_GATE_RUN_BUDGET_MS,
   SHIP_GATE_REASON,

@@ -9,14 +9,13 @@ const { describe, test, before, beforeEach, afterEach, after } = require('node:t
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { cleanup } = require('./helpers.cjs');
-const { REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject } = require('./helpers/ship-gate-fixture.cjs');
+const { cleanup, runGsdTools, runGsdToolsCaptured } = require('./helpers.cjs');
+const { REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream } = require('./helpers/ship-gate-fixture.cjs');
 const { evaluateCheckPredicate, buildPredicateDeps } = require('../gsd-core/bin/lib/gate-predicate.cjs');
-const { homePair, setEnvForTest } = require('./helpers/isolated-env.cjs');
+const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
+const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND, renderShipGateWarning } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
-const { recordProjectConsent, bundleContentHash } = require('../gsd-core/bin/lib/capability-consent.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { WARNING_KEYS, WOULD_REFUSE_FIELDS, check: checkOpenWorkText } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
@@ -195,6 +194,37 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(gatedTokens(t, ['01-a', '02-24-7-autonomy']), ['01', '02']);
   });
 
+  // The token a gate gets per dir against the phase_number `init.phase-op` hands ship.md for its roadmap id.
+  const initPhaseNumber = (id) => {
+    const r = runGsdTools(`query init.phase-op ${id}`, tmpDir, isolatedEnv({ home }));
+    assert.equal(r.success, true, r.error);
+    const init = JSON.parse(r.output);
+    assert.equal(init.phase_found, true, r.output);
+    return init.phase_number;
+  };
+
+  test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', (t) => {
+    const scenarios = [
+      { ids: ['1', '1.1'], dirs: ['01-foundation', '01.1-hotfix'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n' },
+      { ids: ['1'], dirs: ['CK-01-foundation'], phases: '### Phase 1: Foundation\n**Goal:** a\n' },
+      { ids: ['1', '2'], dirs: ['01-foundation', '02-24-7-autonomy'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 2: Build\n**Goal:** b\n' },
+    ];
+    for (const { ids, dirs, phases } of scenarios) {
+      for (const d of fs.readdirSync(phasesDir())) cleanup(phaseDir(d));
+      for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
+      writeRoadmap(phases);
+      assert.deepEqual(gatedTokens(t, dirs).sort(), ids.map(initPhaseNumber).sort(), dirs.join(','));
+    }
+  });
+
+  test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', (t) => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
+    cleanup(phaseDir('01-foundation'));
+    cleanup(phaseDir('02-build'));
+    fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
+    assert.deepEqual(gatedTokens(t, ['GSD.02-01-setup']), [initPhaseNumber('01')]);
+  });
   test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks', () => {
     const seen = [];
     const deps = stubDeps((opts) => { seen.push(opts.timeoutMs); return TIMED_OUT; });
@@ -272,83 +302,26 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(unreadable(), { blocked: [], warnings: [{ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE }] });
   });
 
-  test('G16c a capability that failed to load blocks with a typed reason, so no blocks is not read as clean', (t) => {
+  test('G16c a capability that failed to load never refuses the close: each skipped gate warns with the load error and remedy', (t) => {
     withHome(t, home);
     const predicateGate = { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' };
-    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [predicateGate, predicateGate] });
+    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [predicateGate, { check: { query: 'open-work.pending' }, blocking: false, onError: 'skip' }] });
     const { blocked, warnings } = verdictOf(BOTH_DIRS, noShell);
-    assert.deepEqual(warnings, []);
-    assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED }]);
-    // A skipped gate that cannot refuse is still reported, with the load error and its remedy.
-    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [{ check: { query: 'open-work.pending' }, blocking: true, onError: 'halt' }] });
-    const skipped = verdictOf(BOTH_DIRS, noShell);
-    assert.deepEqual(skipped.blocked, []);
-    assert.deepEqual(skipped.warnings.map((w) => [w.kind, w.cap_id]), [[SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, 'open-work']]);
-    assert.equal(skipped.warnings[0].detail, blocked[0].gate_message);
+    assert.deepEqual(blocked, []);
+    assert.deepEqual(warnings.map((w) => [w.kind, w.cap_id]), Array(2).fill([SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, 'open-work']));
+    const line = renderShipGateWarning(warnings[0]);
+    for (const part of ['open-work', 'ship:pre', UNLOADABLE_ENGINES, 'gsd capability remove open-work']) assert.ok(line.includes(part), line);
   });
 
-  test('G16i a failed capability refuses only for a blocking gate that is not switched off and has no loaded copy', (t) => {
+  test('G16i a skipped copy whose id also loaded is not a skipped gate', (t) => {
     withHome(t, home);
-    const gate = (extra) => ({ check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt', ...extra });
-    const refused = () => verdictOf([], noShell).blocked.map((b) => b.cap_id);
-    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate({ blocking: false })] });
-    assert.deepEqual(refused(), []);
-    const switched = (fields, def) => writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate(fields.gate)], manifest: { ...fields.manifest, config: { 'workflow.open_work': { type: 'boolean', default: def } } } });
-    switched({ gate: { when: 'workflow.open_work' } }, false);
-    assert.deepEqual(refused(), []);
-    switched({ manifest: { activationKey: 'workflow.open_work' } }, false);
-    assert.deepEqual(refused(), []);
-    // A project-scope capability without a consent record is not an installed gate.
+    writeGateCap(home, { command: 'exit 0' });
     writeGateCap(tmpDir, { engines: UNLOADABLE_ENGINES, command: 'exit 3' });
-    switched({ gate: { when: 'workflow.open_work' } }, false);
-    assert.deepEqual(refused(), []);
-    switched({ gate: { when: 'workflow.open_work' } }, true);
-    assert.deepEqual(refused(), ['open-work']);
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { open_work: false } }));
-    assert.deepEqual(refused(), []);
-    cleanup(path.join(home, '.gsd'));
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{}');
-    writeGateCap(tmpDir, { engines: UNLOADABLE_ENGINES, command: 'exit 3' });
-    assert.deepEqual(refused(), []);
-    recordProjectConsent({ gsdHome: home, projectRoot: tmpDir, id: 'open-work', integrity: '', disclosureSignature: '', contentHash: bundleContentHash(path.join(tmpDir, '.gsd', 'capabilities', 'open-work')) });
-    assert.deepEqual(refused(), ['open-work']);
-    cleanup(path.join(tmpDir, '.gsd'));
-    writeGateCap(home, { id: 'security', command: 'exit 3' });
-    assert.deepEqual(refused(), []);
-  });
-
-  // Parity: the refusal asks the activation owner, so a gate refuses on load failure exactly when its loaded copy would run.
-  test('G16j a load-failed gate refuses exactly when the loaded gate would run', (t) => {
-    withHome(t, home);
-    const gate = (extra) => ({ check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt', ...extra });
-    const KEY = 'open_work_fixture.enabled';
-    const config = { [KEY]: { type: 'boolean', default: false, description: 'fixture switch' } };
-    const reasons = (fields, engines) => {
-      writeGateCap(home, { engines, gates: [gate(fields.gate)], manifest: { config, ...fields.manifest } });
-      return verdictOf(BOTH_DIRS, exitsWithNamedCode).blocked.map((b) => b.reason);
-    };
-    const parity = (fields, runs) => {
-      const loaded = reasons(fields);
-      assert.equal(loaded.includes(SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED), false, `the loaded copy must load: ${JSON.stringify(fields)}`);
-      assert.deepEqual([loaded.length > 0, reasons(fields, UNLOADABLE_ENGINES).length > 0], [runs, runs], JSON.stringify(fields));
-    };
-    const skills = { skills: ['open-work-skill'] };
-    parity({}, true);
-    parity({ gate: { when: KEY } }, false);
-    parity({ manifest: { activationKey: KEY } }, false);
-    parity({ manifest: skills }, true);
-    parity({ gate: { check: { query: 'open-work.pending' } } }, false);
-    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.claude', '.gsd-profile'), 'standard\n');
-    parity({ manifest: skills }, true);
-    fs.writeFileSync(path.join(home, '.claude', '.gsd-profile'), 'core\n');
-    parity({ manifest: skills }, false);
-    // A manifest the validator rejects has no loaded copy; the owner reads these as an inactive hook.
-    for (const bad of [{ when: '' }, { when: 5 }, { pointFrom: KEY }]) assert.deepEqual(reasons({ gate: bad }, UNLOADABLE_ENGINES), [], JSON.stringify(bad));
+    assert.deepEqual(verdictOf(BOTH_DIRS, exitsWithNamedCode), { blocked: [], warnings: [] });
   });
 
   test('the refusal reasons and warning kinds are locked', () => {
-    assert.deepEqual(Object.keys(SHIP_GATE_REASON).sort(), ['CAPABILITY_LOAD_FAILED', 'PREDICATE_BLOCKED', 'UNEVALUABLE', 'WINDOW_UNREADABLE']);
+    assert.deepEqual(Object.keys(SHIP_GATE_REASON).sort(), ['PREDICATE_BLOCKED', 'UNEVALUABLE', 'WINDOW_UNREADABLE']);
     assert.deepEqual(Object.keys(SHIP_GATE_WARNING_KIND).sort(), ['CAPABILITY_LOAD_FAILED', 'NOT_CHECK_PREDICATE', 'NO_PHASE_DIRS', 'SCOPE_UNREADABLE', 'SKIPPED_PHASE']);
   });
 
@@ -376,4 +349,52 @@ describe('ship:pre gate engine in-process (#5482)', () => {
       assert.deepEqual(shell.calls, []);
     });
   }
+});
+
+describe('milestone complete writes stderr only when a ship:pre gate warns (#5482)', () => {
+  let project;
+  const phaseDir = (name) => path.join(project.tmpDir, '.planning', 'phases', name);
+  // The real close writes each gate warning to stderr; it is asserted only as empty or not (ADR-456: stderr text is not asserted).
+  const closesWithWarnings = (warns) => {
+    const r = runGsdToolsCaptured('milestone complete v1.0 --name MVP --confirm', project.tmpDir, isolatedEnv({ home: project.home }));
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stderr !== '', warns, r.stderr);
+  };
+  const closes = (writeCap, warns) => {
+    writeGateCap(project.home, writeCap);
+    closesWithWarnings(warns);
+  };
+
+  // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).
+  const seedUnreadable = () => seedUnreadableAlphaWorkstream(project.tmpDir, ['01-a', '02-b']);
+
+  before(() => { project = buildGateProject(); });
+  beforeEach(() => restoreGateProject(project));
+  afterEach(() => releaseGateProject(project));
+  after(() => disposeGateProject(project));
+
+  test('a skip gate that cannot be evaluated warns on stderr', () => {
+    closes({ predicate: { kind: 'command-exit-zero' }, onError: 'skip' }, true);
+  });
+
+  test('a query-kind blocking gate is prose-only: a stderr warning', () => {
+    closes({ gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] }, true);
+  });
+
+  test('an unreadable window scope with a skip gate warns on stderr', () => {
+    seedUnreadable();
+    closes({ command: 'exit 3', onError: 'skip' }, true);
+  });
+
+  test('an unreadable window scope without a gate-declaring capability does not warn', () => {
+    seedUnreadable();
+    closesWithWarnings(false);
+  });
+
+  test('no phase directories: no gate runs and the close warns on stderr', () => {
+    fs.writeFileSync(path.join(project.tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap v1.0 MVP\n');
+    cleanup(phaseDir('01-foundation'));
+    cleanup(phaseDir('02-build'));
+    closes({ command: 'exit 3' }, true);
+  });
 });

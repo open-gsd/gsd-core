@@ -4750,10 +4750,10 @@ See [ADR-4795](adr/4795-advisor-prefilter-in-review-pipeline.md), [Enable the ad
 
 **Command:** `gsd-tools milestone complete <version> --confirm`, `--dry-run --check-gates`; `/gsd-complete-milestone`, `/gsd-audit-milestone`
 
-**Purpose:** A milestone close cannot be undone, so it re-checks every blocking `ship:pre` predicate gate before it writes anything.
+**Purpose:** A milestone close cannot be undone, so it re-checks blocking `ship:pre` predicate gates before it writes anything (`/gsd-ship` alone enforces `security`, `broken-windows` and `check.query` gates).
 
 **Requirements:**
-- REQ-SHIPGATE-01: `--confirm` runs each active capability's blocking `ship:pre` gate once per milestone phase and refuses with `milestone_gate_blocked` while one blocks; `--force` does not bypass it.
+- REQ-SHIPGATE-01: `--confirm` runs each active capability's blocking `ship:pre` `check.predicate` gate, except `security` and `broken-windows`, once per milestone phase and refuses with `milestone_gate_blocked` while one blocks; `--force` does not bypass it.
 - REQ-SHIPGATE-02: Plain `--dry-run` runs no gate command and reports no gate result; `--dry-run --check-gates` runs the gates and reports `would_refuse` and `gate_warnings`.
 - REQ-SHIPGATE-03: `/gsd-complete-milestone` (preflight) and `/gsd-audit-milestone` (step 5.6) pass `--check-gates`.
 

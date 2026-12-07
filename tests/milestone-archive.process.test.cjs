@@ -4,7 +4,7 @@
  * #5482: `milestone complete --confirm` re-checks every blocking `ship:pre` predicate gate against each milestone
  * phase directory and refuses; the fixture capability is an ACTIVE overlay cap under a clean HOME/XDG. Every case
  * spawns the CLI, so they live apart from the in-process suites tests/milestone-archive.test.cjs and tests/ship-gate-in-process.test.cjs.
- * Process-boundary asserts only (ADR-6315:261): exit code, the --json-errors framing, files on disk and stderr as empty or not.
+ * Process-boundary asserts only (ADR-6315:261): exit code, the --json-errors framing, files on disk.
  * The engine verdicts (which phases block, with which reason; which warnings) are asserted in tests/ship-gate-in-process.test.cjs.
  */
 
@@ -12,65 +12,11 @@ const { describe, test, before, beforeEach, afterEach, after } = require('node:t
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempDir, cleanup, runGsdTools, runGsdToolsProcess, TOOLS_PATH } = require('./helpers.cjs');
-const { GATE_ROADMAP, REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
+const { createTempDir, cleanup, runGsdToolsProcess } = require('./helpers.cjs');
+const { GATE_ROADMAP, REPARSING_CONSUMERS, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
-const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-
-describe('milestone complete writes stderr only when a ship:pre gate warns (#5482)', () => {
-  let project;
-  const phaseDir = (name) => path.join(project.tmpDir, '.planning', 'phases', name);
-  const completeRaw = () => runNode(
-    [TOOLS_PATH, 'milestone', 'complete', 'v1.0', '--name', 'MVP', '--confirm'],
-    { cwd: project.tmpDir, env: isolatedEnv({ home: project.home }), timeoutMs: PROBE_TIMEOUT_MS },
-  );
-  // The real close writes each gate warning to stderr; it is asserted only as empty or not (ADR-456: stderr text is not asserted). The warning entries are asserted in tests/ship-gate-in-process.test.cjs.
-  const closesWithWarnings = (warns) => {
-    const r = completeRaw();
-    assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr !== '', warns, r.stderr);
-  };
-  const closes = (writeCap, warns) => {
-    writeGateCap(project.home, writeCap);
-    closesWithWarnings(warns);
-  };
-
-  // A workstream with phase dirs but no ROADMAP of its own: the window scope is unreadable (#3597).
-  const seedUnreadable = () => seedUnreadableAlphaWorkstream(project.tmpDir, ['01-a', '02-b']);
-
-  before(() => { project = buildGateProject(); });
-  beforeEach(() => restoreGateProject(project));
-  afterEach(() => releaseGateProject(project));
-  after(() => disposeGateProject(project));
-
-  test('a skip gate that cannot be evaluated warns on stderr', () => {
-    closes({ predicate: { kind: 'command-exit-zero' }, onError: 'skip' }, true);
-  });
-
-  test('a query-kind blocking gate is prose-only: a stderr warning', () => {
-    closes({ gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }] }, true);
-  });
-
-  test('an unreadable window scope with a skip gate warns on stderr', () => {
-    seedUnreadable();
-    closes({ command: 'exit 3', onError: 'skip' }, true);
-  });
-
-  test('an unreadable window scope without a gate-declaring capability does not warn', () => {
-    seedUnreadable();
-    closesWithWarnings(false);
-  });
-
-  test('no phase directories: no gate runs and the close warns on stderr', () => {
-    fs.writeFileSync(path.join(project.tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap v1.0 MVP\n');
-    cleanup(phaseDir('01-foundation'));
-    cleanup(phaseDir('02-build'));
-    closes({ command: 'exit 3' }, true);
-  });
-});
 
 const SHELL_ROOT_NAME = 'r$(touch pwned)';
 const HOSTILE_ROOT_NAMES = [SHELL_ROOT_NAME, 'r with space', 'ré café', "o'brien", 'r#1', 'r (x)'];
@@ -237,48 +183,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     const blocking = { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' };
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }, blocking] });
     refusal(complete());
-  });
-
-  test('G19f a refused close for a capability that failed to load prints exactly one --json-errors line', () => {
-    writeGateCap(home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
-    refusal(complete());
-  });
-
-  // The token a gate gets as GSD_GATE_PHASE_NUMBER per dir against the phase_number `init.phase-op` hands ship.md for its roadmap id.
-  const gateTokens = (dirs) => {
-    writeGateCap(home, { command: 'printf %s "${GSD_GATE_PHASE_NUMBER}" > "${GSD_GATE_PHASE_DIR}/token"; exit 3' });
-    refusal(complete());
-    return dirs.map((d) => fs.readFileSync(path.join(phaseDir(d), 'token'), 'utf-8'));
-  };
-  const initPhaseNumber = (id) => {
-    const r = runGsdTools(`query init.phase-op ${id}`, tmpDir, env());
-    assert.equal(r.success, true, r.error);
-    const init = parseJson(r.output, r.output);
-    assert.equal(init.phase_found, true, r.output);
-    return init.phase_number;
-  };
-
-  test('G21b each gated dir carries the phase_number init.phase-op reports for its roadmap phase', () => {
-    const scenarios = [
-      { ids: ['1', '1.1'], dirs: ['01-foundation', '01.1-hotfix'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 1.1: Hotfix\n**Goal:** b\n' },
-      { ids: ['1'], dirs: ['CK-01-foundation'], phases: '### Phase 1: Foundation\n**Goal:** a\n' },
-      { ids: ['1', '2'], dirs: ['01-foundation', '02-24-7-autonomy'], phases: '### Phase 1: Foundation\n**Goal:** a\n\n### Phase 2: Build\n**Goal:** b\n' },
-    ];
-    for (const { ids, dirs, phases } of scenarios) {
-      for (const d of fs.readdirSync(path.dirname(phaseDir('x')))) cleanup(phaseDir(d));
-      for (const d of dirs) fs.mkdirSync(phaseDir(d), { recursive: true });
-      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), `# Roadmap v1.0 MVP\n\n${phases}`);
-      assert.deepEqual(gateTokens(dirs).sort(), ids.map(initPhaseNumber).sort(), dirs.join(','));
-    }
-  });
-
-  test('G21c a bracket-convention dir resolves to the roadmap id, the token init.phase-op hands ship.md', () => {
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
-    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## [GSD.02] v1.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n');
-    cleanup(phaseDir('01-foundation'));
-    cleanup(phaseDir('02-build'));
-    fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
-    assert.deepEqual(gateTokens(['GSD.02-01-setup']), [initPhaseNumber('01')]);
   });
 
   test('G22 a double-quoted placeholder in a plain gate command reaches the shell as data: the hostile phase dir name runs no command', () => {

@@ -276,8 +276,7 @@ The overlay model rests on a few rules applied consistently:
   per [#2009](https://github.com/open-gsd/gsd-core/issues/2009), **fails open** for gates
   too (a missing control, no gate injected) — but loudly, via a warning (stderr + the
   envelope's `warnings` array) that names the load failure and its
-  `gsd capability remove <id>` remediation. One exception:
-  [milestone close refuses](../adr/2008-command-exit-zero-gate.md#a-capability-that-fails-to-load-refuses-the-close).
+  `gsd capability remove <id>` remediation.
 - A whole-set compose failure **falls back to first-party**, clearing command roots and
   still surfacing dropped gates as loud warnings.
 - One canonical builder materialises both first-party and overlay views, so an accepted
