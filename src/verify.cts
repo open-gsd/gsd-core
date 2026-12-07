@@ -27,7 +27,7 @@ import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { tryWithinRoot } from './security.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { detectSchemaFiles } from './schema-detect.cjs';
-import { extractTaggedBlocks, stripFencedCode } from './markdown-sectionizer.cjs';
+import { extractTaggedBlocks, stripFencedCode, stripInlineCode } from './markdown-sectionizer.cjs';
 import { scanBaselineNotation, parseCriteriaAllowMarkers } from './criterion-baseline.cjs';
 import { replayBaselineCriteria, REPLAY_LIMITS, type ReplayReport } from './criterion-replay.cjs';
 import { compileUserPattern, MAX_USER_PATTERN_LEN } from './pattern.cjs';
@@ -1351,8 +1351,9 @@ const TASK_CHILD_TAG_SET = new Set<string>([
 const TASK_CHILD_TAG_RE = /<(\/?)([a-z][a-z0-9_-]*)(?:\s[^>]{0,1000})?>/g;
 
 function findUnbalancedTaskChildTags(body: string): string[] {
-  const noFences = stripFencedCode(body).text;
-  const stripped = noFences.replace(/`[^`\n]*`/g, '');
+  const fenced = stripFencedCode(body);
+  const noFences = fenced.unterminatedFence ? body : fenced.text;
+  const stripped = stripInlineCode(noFences);
   const depth = new Map<string, number>();
   const unbalanced = new Set<string>();
 
@@ -1371,9 +1372,6 @@ function findUnbalancedTaskChildTags(body: string): string[] {
       }
     } else {
       depth.set(tag, (depth.get(tag) ?? 0) + 1);
-    }
-    if (match.index === TASK_CHILD_TAG_RE.lastIndex) {
-      TASK_CHILD_TAG_RE.lastIndex++;
     }
   }
   for (const [tag, count] of depth.entries()) {
@@ -2833,4 +2831,6 @@ export = {
   cmdValidateAgents,
   cmdStampCodebaseMap,
   STATE_HEAD_ADVISORY_COMMITS,
+  TASK_CHILD_TAG_SET,
+  findUnbalancedTaskChildTags,
 };

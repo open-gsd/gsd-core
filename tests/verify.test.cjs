@@ -467,7 +467,7 @@ describe('#6961: verify plan-structure rejects unbalanced task child tags', () =
     );
   });
 
-  test('ignores tag names inside fenced code blocks and inline code', () => {
+  test('ignores tag names inside fenced code blocks and inline code (control)', () => {
     const content = frontmatter + [
       '<tasks>',
       '<task type="auto">',
@@ -498,6 +498,153 @@ describe('#6961: verify plan-structure rejects unbalanced task child tags', () =
     const output = JSON.parse(result.output);
     assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
     assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  test('ignores tag names inside double-backtick inline code spans (control)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Double-backtick inline code</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>Keep ``<done>`` literal in prose.</action>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  test('does not misreport balanced tags after an unterminated fence (control)', () => {
+    const content = frontmatter + [
+      '<tasks>',
+      '<task type="auto">',
+      '  <name>Task 1: Unterminated fence</name>',
+      '  <files>some/file.ts</files>',
+      '  <action>',
+      '```txt',
+      'example without closing fence',
+      '  </action>',
+      '  <verify><automated>npm test</automated></verify>',
+      '  <done>Done</done>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  test('keeps balanced checkpoint:human-verify and checkpoint:decision tasks valid (control)', () => {
+    const content = frontmatter.replace('autonomous: true', 'autonomous: false') + [
+      '<tasks>',
+      '<task type="checkpoint:human-verify">',
+      '  <name>Task 1: Verify UI</name>',
+      '  <what-built>New layout</what-built>',
+      '  <how-to-verify>Open page</how-to-verify>',
+      '  <resume-signal>approved</resume-signal>',
+      '</task>',
+      '<task type="checkpoint:decision">',
+      '  <name>Task 2: Pick strategy</name>',
+      '  <decision>Choose cache backend</decision>',
+      '  <options><option id="a">Redis</option></options>',
+      '  <instructions>Pick one</instructions>',
+      '  <verification>Check config</verification>',
+      '  <resume-signal>a</resume-signal>',
+      '</task>',
+      '</tasks>',
+    ].join('\n');
+
+    const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+    fs.writeFileSync(planPath, content);
+
+    const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const output = JSON.parse(result.output);
+    assert.strictEqual(output.valid, true, `should be valid, errors: ${JSON.stringify(output.errors)}`);
+    assert.deepStrictEqual(output.errors, [], 'should have no errors');
+  });
+
+  const { TASK_CHILD_TAG_SET, findUnbalancedTaskChildTags } = require('../gsd-core/bin/lib/verify.cjs');
+
+  for (const tag of TASK_CHILD_TAG_SET) {
+    test(`rejects unclosed <${tag}> and stray </${tag}> via verify plan-structure`, () => {
+      for (const kind of ['unclosed', 'stray']) {
+        const brokenLine = kind === 'unclosed' ? `  <${tag}>broken` : `  </${tag}>`;
+        const content = frontmatter + [
+          '<tasks>',
+          '<task type="auto">',
+          `  <name>Task 1: ${kind} ${tag}</name>`,
+          '  <files>some/file.ts</files>',
+          '  <action>Implement</action>',
+          brokenLine,
+          '  <verify><automated>npm test</automated></verify>',
+          '  <done>Done</done>',
+          '</task>',
+          '</tasks>',
+        ].join('\n');
+
+        const planPath = path.join(tmpDir, '.planning', 'phases', '01-test', '01-01-PLAN.md');
+        fs.writeFileSync(planPath, content);
+
+        const result = runGsdTools('verify plan-structure .planning/phases/01-test/01-01-PLAN.md', tmpDir);
+        assertVerdictDelivered(result);
+
+        const output = JSON.parse(result.output);
+        assert.strictEqual(output.valid, false, `${kind} ${tag} must be invalid`);
+        assert.ok(
+          output.errors.some(e => e.includes(`unbalanced <${tag}> tag`)),
+          `Expected unbalanced <${tag}> tag error for ${kind}, got: ${JSON.stringify(output.errors)}`
+        );
+      }
+    });
+  }
+
+  test('property: findUnbalancedTaskChildTags accepts balanced sequences and flags any removed opener/closer', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const tags = [...TASK_CHILD_TAG_SET];
+    const safeProse = fc.string({ maxLength: 20 }).filter(s => !s.includes('<') && !s.includes('>') && !s.includes('`'));
+    const tagArb = fc.constantFrom(...tags);
+
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(tagArb, safeProse), { minLength: 1, maxLength: 6 }),
+        fc.nat(),
+        fc.boolean(),
+        (pairs, dropSeed, dropCloser) => {
+          const balanced = pairs.map(([t, p]) => `<${t}>${p}</${t}>`).join('\n');
+          assert.deepStrictEqual(findUnbalancedTaskChildTags(balanced), []);
+
+          const idx = dropSeed % pairs.length;
+          const [droppedTag, droppedProse] = pairs[idx];
+          const unbalanced = pairs
+            .map(([t, p], i) => {
+              if (i !== idx) return `<${t}>${p}</${t}>`;
+              return dropCloser ? `<${t}>${droppedProse}` : `${droppedProse}</${t}>`;
+            })
+            .join('\n');
+          const found = findUnbalancedTaskChildTags(unbalanced);
+          assert.ok(found.includes(droppedTag), `expected ${droppedTag} in ${JSON.stringify(found)}`);
+        }
+      )
+    );
   });
 });
 
