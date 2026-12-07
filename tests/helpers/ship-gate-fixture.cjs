@@ -23,7 +23,7 @@ const REPARSING_CONSUMERS = [
   ['find -exec sh -c', 'find . -prune -exec sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER" \\;'],
 ];
 
-function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates, engines = '>=0.0.0', id = 'open-work' }) {
+function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates, engines = '>=0.0.0', id = 'open-work', manifest = {} }) {
   const capDir = path.join(home, '.gsd', 'capabilities', id);
   fs.mkdirSync(capDir, { recursive: true });
   fs.writeFileSync(path.join(capDir, 'capability.json'), JSON.stringify({
@@ -33,6 +33,7 @@ function writeGateCap(home, { command, predicate, blocking = true, onError = 'ha
     skills: [], agents: [], hooks: [], config: {}, steps: [], contributions: [],
     gates: (gates ?? [{ check: { predicate: predicate ?? { kind: 'command-exit-zero', command } }, blocking, onError }])
       .map((g) => ({ point: 'ship:pre', ...g })),
+    ...manifest,
   }));
 }
 

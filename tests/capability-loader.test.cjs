@@ -1314,7 +1314,7 @@ describe('loadRegistry — #1461 finding 1: a throwing per-candidate validator s
     assert.ok(reg.capabilities['good-after-null-step'], 'a valid overlay still loads after the malformed ones are skipped');
   });
 
-  test('a gate entry with a VALID point but otherwise malformed still FAILS CLOSED (gatePointsOf is total)', (t) => {
+  test('a gate entry with a VALID point but otherwise malformed still FAILS CLOSED (declaredGatesOf is total)', (t) => {
     // The gate object HAS a string `point` (so the point is extractable) but is otherwise malformed
     // (no valid `check`, no `blocking`) → validateCapability returns errors (not a throw) → the cap is
     // skipped via the structured `skip()` path. Because it declares a gate at an extractable point, that
@@ -1338,7 +1338,7 @@ describe('loadRegistry — #1461 finding 1: a throwing per-candidate validator s
   });
 
   test('a `null` gate (no extractable point) is a no-crash SKIP with no spurious blocked gate', (t) => {
-    // gatePointsOf must be TOTAL over `gates: [null]`: a null entry has no extractable `point`, so it
+    // declaredGatesOf must be TOTAL over `gates: [null]`: a null entry has no extractable `point`, so it
     // contributes NO blocked gate (declaresGate is false) — but it must not crash either.
     const home = makeOverlayHome([
       featureCap('null-gate-no-block', { skills: ['null-gate-no-block-skill'], gates: [null] }),

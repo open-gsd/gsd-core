@@ -278,7 +278,16 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     const refused = () => verdictOf([], noShell).blocked.map((b) => b.cap_id);
     writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate({ blocking: false })] });
     assert.deepEqual(refused(), []);
-    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate({ when: 'workflow.open_work' })] });
+    const switched = (fields, def) => writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate(fields.gate)], manifest: { ...fields.manifest, config: { 'workflow.open_work': { type: 'boolean', default: def } } } });
+    switched({ gate: { when: 'workflow.open_work' } }, false);
+    assert.deepEqual(refused(), []);
+    switched({ manifest: { activationKey: 'workflow.open_work' } }, false);
+    assert.deepEqual(refused(), []);
+    // A project-scope capability without a consent record is not an installed gate.
+    writeGateCap(tmpDir, { engines: UNLOADABLE_ENGINES, command: 'exit 3' });
+    switched({ gate: { when: 'workflow.open_work' } }, false);
+    assert.deepEqual(refused(), []);
+    switched({ gate: { when: 'workflow.open_work' } }, true);
     assert.deepEqual(refused(), ['open-work']);
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { open_work: false } }));
     assert.deepEqual(refused(), []);

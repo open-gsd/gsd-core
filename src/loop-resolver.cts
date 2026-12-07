@@ -588,15 +588,16 @@ function resolveActiveHooksForPoint(
   // stderr warning is the channel that is actually surfaced. (See #2009 review.)
   const overlayMeta = (registry as { _overlay?: { blockedGates?: import('./capability-loader.cjs').BlockedGate[] } })['_overlay'];
   const loadedCaps = (registry['capabilities'] ?? {}) as Record<string, unknown>;
-  // #5482: a gate the user switched off. Only a value the config sets counts: the skipped capability's own schema default is not loaded.
-  const isSwitchedOff = (key: string): boolean => resolveConfigKey(key, { config, cwd, registry, quiet: true }).found && !_resolveActivationValue(key, config, cwd, registry);
+  // #5482: a switch reads like a loaded gate's `when`; the skipped capability's own defaults join the schema for it.
+  const isSwitchedOff = (gate: import('./capability-loader.cjs').BlockedGate) => gate.switches.some((key) =>
+    !_resolveActivationValue(key, config, cwd, { configSchema: { ...(registry['configSchema'] as Record<string, unknown>), ...gate.config } }));
   const loadFailWarnings: string[] = [];
   const loadFailedCapIds: string[] = [];
   if (overlayMeta && Array.isArray(overlayMeta.blockedGates)) {
     for (const blocked of overlayMeta.blockedGates) {
       if (blocked.point !== point) continue;
       // #5482: only a gate that would have blocked counts: not advisory, not switched off, no loaded capability of the same id.
-      if (blocked.blocking && !blocked.switches.some(isSwitchedOff) && !Object.hasOwn(loadedCaps, blocked.capId)) loadFailedCapIds.push(String(blocked.capId));
+      if (blocked.blocking && !isSwitchedOff(blocked) && !Object.hasOwn(loadedCaps, blocked.capId)) loadFailedCapIds.push(String(blocked.capId));
       // Security (#2009 review): capId/reason come from a third-party manifest or
       // directory name. Validate capId before embedding it in the runnable
       // remediation command; withhold it (no runnable command) if it is not a
@@ -616,7 +617,7 @@ function resolveActiveHooksForPoint(
   }
   // Emit loudly to stderr in every output mode (including --active-cap) unless `quiet`, so a
   // skipped gate is never silently invisible to the operator/agent.
-  // `quiet`: a caller that reports each load failure itself (milestone complete refuses the close) keeps stderr free for its one JSON line.
+  // `quiet`: a caller that reports the load failures it acts on (milestone complete refuses the close) keeps stderr free for its one JSON line.
   if (options['quiet'] !== true) {
     for (const w of loadFailWarnings) {
       process.stderr.write(`gsd: warning — ${w}\n`);
