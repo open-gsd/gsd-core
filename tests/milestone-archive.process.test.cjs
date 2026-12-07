@@ -12,7 +12,7 @@ const { describe, test, before, beforeEach, afterEach, after } = require('node:t
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempDir, cleanup, runGsdToolsProcess, TOOLS_PATH } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdTools, runGsdToolsProcess, TOOLS_PATH } = require('./helpers.cjs');
 const { GATE_ROADMAP, REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
@@ -157,11 +157,6 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     assert.deepEqual(snapshot(), before, 'a dry-run must leave the project tree byte-identical');
   });
 
-  test('G5 --dry-run with passing gate exits 0', () => {
-    writeGateCap(home, { command: 'exit 0' });
-    assert.equal(dryRunCheckGates().success, true);
-  });
-
   test('G5b plain --dry-run runs no gate command; --check-gates runs it', () => {
     writeGateCap(home, { command: MARK + 'exit 0' });
     const r = runGsdToolsProcess('milestone complete v1.0 --name MVP --dry-run', tmpDir, env());
@@ -193,7 +188,8 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     refusal(complete('--check-gates'));
     const alone = runGsdToolsProcess('--json-errors milestone complete v1.0 --name MVP --check-gates', tmpDir, env());
     assert.equal(alone.success, false, `expected refusal, got: ${alone.output}`);
-    assert.notEqual(parseJson(alone.error.trim(), alone.error).reason, ERROR_REASON.MILESTONE_GATE_BLOCKED, alone.error);
+    // The missing --confirm refusal carries no reason of its own.
+    assert.equal(parseJson(alone.error.trim(), alone.error).reason, ERROR_REASON.UNKNOWN, alone.error);
     assert.equal(archived(), false);
   });
 
@@ -253,7 +249,7 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     return dirs.map((d) => fs.readFileSync(path.join(phaseDir(d), 'token'), 'utf-8'));
   };
   const initPhaseNumber = (id) => {
-    const r = runGsdToolsProcess(`query init.phase-op ${id}`, tmpDir, env());
+    const r = runGsdTools(`query init.phase-op ${id}`, tmpDir, env());
     assert.equal(r.success, true, r.error);
     const init = parseJson(r.output, r.output);
     assert.equal(init.phase_found, true, r.output);
