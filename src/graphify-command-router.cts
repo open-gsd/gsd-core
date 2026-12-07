@@ -39,28 +39,29 @@ const { routeHubCommandFamily } = cjsCommandRouterAdapter;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
+/** The resolved ProjectContext (ADR-4908), typed from the module that consumes it: lint forbids importing project-context in a router. */
+type GraphifyCtx = Parameters<typeof graphify.graphifyDiff>[0];
+
 interface GraphifyModule {
-  graphifyQuery(cwd: string, term: string, opts: { budget: number | null }): unknown;
-  graphifyStatus(ctx: unknown): unknown;
-  graphifyDiff(cwd: string): unknown;
-  graphifyBuild(cwd: string): unknown;
-  writeSnapshot(cwd: string): unknown;
+  graphifyQuery(ctx: GraphifyCtx, term: string, opts: { budget: number | null }): unknown;
+  graphifyStatus(ctx: GraphifyCtx): unknown;
+  graphifyDiff(ctx: GraphifyCtx): unknown;
+  graphifyBuild(ctx: GraphifyCtx): unknown;
+  writeSnapshot(ctx: GraphifyCtx): unknown;
 }
 
 interface RouteGraphifyCommandOptions {
   args: string[];
-  cwd: string;
   raw: boolean;
   error: (message: string, reason?: string) => void;
-  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
-  ctx?: unknown;
+  ctx: GraphifyCtx;
   /** Test seam: inject a mock graphify module. Defaults to the real module. */
   _graphify?: GraphifyModule;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeGraphifyCommand({ args, cwd, raw, error, ctx, _graphify }: RouteGraphifyCommandOptions): void {
+function routeGraphifyCommand({ args, raw, error, ctx, _graphify }: RouteGraphifyCommandOptions): void {
   const g: GraphifyModule = _graphify ?? graphify;
 
   // Phase 2 (#1646): routes through the Command Routing Hub per ADR-959 §III(B)
@@ -95,22 +96,22 @@ function routeGraphifyCommand({ args, cwd, raw, error, ctx, _graphify }: RouteGr
           }
           budget = parseInt(rawBudget, 10);
         }
-        output(g.graphifyQuery(cwd, term, { budget }), raw);
+        output(g.graphifyQuery(ctx, term, { budget }), raw);
       },
       status: () => output(g.graphifyStatus(ctx), raw),
-      diff: () => output(g.graphifyDiff(cwd), raw),
+      diff: () => output(g.graphifyDiff(ctx), raw),
       build: () => {
         if (args[2] === 'snapshot') {
-          output(g.writeSnapshot(cwd), raw);
+          output(g.writeSnapshot(ctx), raw);
         } else {
-          output(g.graphifyBuild(cwd), raw);
+          output(g.graphifyBuild(ctx), raw);
         }
       },
     },
     unknownMessage: (subcommand: string, available: string[]) =>
       `Unknown graphify subcommand. Available: ${available.join(', ')}`,
     error,
-    cwd,
+    cwd: ctx.projectRoot,
     raw,
   });
 }

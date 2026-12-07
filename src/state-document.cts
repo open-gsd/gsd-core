@@ -1130,6 +1130,11 @@ export const STATUS_EXACT_TOKENS: Readonly<Record<string, string>> = Object.free
   // legacy STATE.md still normalizes, exactly the way KNOWN_TEMPLATE_DEFAULTS
   // keeps the other legacy Status strings.
   'milestone complete': 'completed',
+  // #6176: the terminal ARCHIVED state (ADR-2207 lifecycle). `milestoneCompleteCore`
+  // writes it to `## Current Position`'s `Status:` after `<version> milestone
+  // complete`; without an entry it passed through verbatim, so smart-entry
+  // read it as `unknown` and the statusline showed its first word.
+  'awaiting next milestone': 'completed',
   unknown: 'unknown',
 } as const);
 
@@ -1161,6 +1166,11 @@ export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> 
   [/^complete\s*[✓✔✅☑]?$/, 'completed'],
 ] as const);
 
+/** The vocabulary's lookup key: lowercased, trimmed, whitespace runs collapsed. */
+export function statusKey(status: string): string {
+  return status.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 /**
  * Normalize a raw `Status` body-field value to the canonical status token.
  *
@@ -1183,7 +1193,7 @@ export const STATUS_ANCHORED_PATTERNS: ReadonlyArray<readonly [RegExp, string]> 
 export function normalizeStateStatus(status: string | null | undefined, pausedAt: unknown): string {
   if (pausedAt) return 'paused';
   if (!status) return 'unknown';
-  const key = status.trim().toLowerCase().replace(/\s+/g, ' ');
+  const key = statusKey(status);
   const exact = STATUS_EXACT_TOKENS[key];
   if (exact) return exact;
   for (const [pattern, token] of STATUS_ANCHORED_PATTERNS) {

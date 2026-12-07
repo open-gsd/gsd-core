@@ -35,6 +35,10 @@ const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cj
 
 const { SETTINGS_JSON_HOOK_ROWS, SETTINGS_JSON_EXTENDED_ROWS } = surface;
 
+// #7027: the autopause Stop hook is registered only for runtimes its capability supports (runtimeCompat.supported).
+const AUTOPAUSE_SUPPORTED = require('../gsd-core/bin/lib/capability-registry.cjs').capabilities.autopause.runtimeCompat.supported;
+const admitsRow = (rt, r) => !['gsd-pause-hook.js', 'gsd-resume-hook.js'].includes(r.file) || AUTOPAUSE_SUPPORTED.includes(rt.id);
+
 const SCOPES = ['global', 'local'];
 const MANAGED_HOOK = /gsd-[A-Za-z0-9_-]+\.(?:js|cjs|mjs|sh|py)\b/;
 const PAYLOAD = JSON.stringify({ tool_name: 'Write', tool_input: { file_path: 'probe.txt' }, probe: 'gsd-5215' });
@@ -98,8 +102,8 @@ function expectedPairs(rt) {
   // #4840: a host with no context metrics writer declares context-warnings unsupported and gets no tool-event monitor.
   const noMonitor = (hostBehaviorsFor(rt.id).unsupportedFeatures || []).includes('context-warnings');
   const rows = [
-    ...SETTINGS_JSON_HOOK_ROWS.filter((r) => !(noMonitor && r.file === 'gsd-context-monitor.js')),
-    ...SETTINGS_JSON_EXTENDED_ROWS.filter((r) => rt.extendedHookEvents.includes(r.event)),
+    ...SETTINGS_JSON_HOOK_ROWS.filter((r) => !(noMonitor && r.file === 'gsd-context-monitor.js') && admitsRow(rt, r)),
+    ...SETTINGS_JSON_EXTENDED_ROWS.filter((r) => rt.extendedHookEvents.includes(r.event) && admitsRow(rt, r)),
   ];
   return rows.map((r) => `${r.event}:${r.file}`).sort();
 }
@@ -114,7 +118,7 @@ function censusMismatch(rt, hooksDir, registered) {
   const expected = expectedPairs(rt);
   const got = pairsOf(registered);
   const shipped = new Set(fs.readdirSync(hooksDir));
-  const files = [...SETTINGS_JSON_HOOK_ROWS, ...SETTINGS_JSON_EXTENDED_ROWS.filter((r) => rt.extendedHookEvents.includes(r.event))].map((r) => r.file);
+  const files = [...SETTINGS_JSON_HOOK_ROWS.filter((r) => admitsRow(rt, r)), ...SETTINGS_JSON_EXTENDED_ROWS.filter((r) => rt.extendedHookEvents.includes(r.event) && admitsRow(rt, r))].map((r) => r.file);
   return {
     unregistered: expected.filter((p) => !got.includes(p)),
     unprobed: got.filter((p) => !expected.includes(p)),

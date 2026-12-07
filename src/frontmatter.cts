@@ -34,6 +34,7 @@ import { escapeRegex } from './pattern.cjs';
 import unusableInputMod = require('./unusable-input.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { load as yamlLoad, dump as yamlDump, FAILSAFE_SCHEMA, YAMLException } from './vendor/js-yaml.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1060,6 +1061,32 @@ function nestedScalar(value: unknown): string {
   return sv.includes(':') || sv.includes('#') || scalarNeedsDoubleQuoting(sv) || generalScalarNeedsNumericQuoting(sv) ? `"${escapeDoubleQuotedScalar(sv)}"` : sv;
 }
 
+/**
+ * #6174: a mapping at depth four or deeper, written the way the depth-three
+ * branch of `reconstructFrontmatter` writes its values (block sequences,
+ * `nestedScalar` scalars), one indentation step per level. Comments are not
+ * re-emitted below depth three.
+ */
+function emitDeepMapping(obj: Record<string, unknown>, indent: number, lines: string[]): void {
+  const pad = ' '.repeat(indent);
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === null || value === undefined) continue;
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        lines.push(`${pad}${key}: []`);
+      } else {
+        lines.push(`${pad}${key}:`);
+        for (const item of value) lines.push(`${pad}  - ${blockSequenceItem(item)}`);
+      }
+    } else if (typeof value === 'object') {
+      lines.push(`${pad}${key}:`);
+      emitDeepMapping(value as Record<string, unknown>, indent + 2, lines);
+    } else {
+      lines.push(`${pad}${key}: ${nestedScalar(value)}`);
+    }
+  }
+}
+
 function reconstructFrontmatter(obj: Frontmatter): string {
   const lines: string[] = [];
   // #3257: read the full-line-comment channel (set by parseGuardedYamlRegion when comments
@@ -1123,6 +1150,11 @@ function reconstructFrontmatter(obj: Frontmatter): string {
                   lines.push(`      - ${blockSequenceItem(item)}`);
                 }
               }
+            } else if (typeof subsubval === 'object') {
+              // #6174: a mapping nested deeper than three levels was written as
+              // `String(object)` ("[object Object]"); write it out in full.
+              lines.push(`    ${subsubkey}:${deepInline}`);
+              emitDeepMapping(subsubval as Record<string, unknown>, 6, lines);
             } else {
               lines.push(`    ${subsubkey}: ${nestedScalar(subsubval)}${deepInline}`);
             }
@@ -1458,7 +1490,9 @@ function stripFrontmatter(content: string, opts: { once?: boolean } = {}): strin
   return result;
 }
 
-function cmdFrontmatterGet(cwd: string, filePath: string, field: string | undefined, raw: boolean): void {
+function cmdFrontmatterGet(ctx: ProjectContext, filePath: string, field: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterGet');
+  const cwd = ctx.projectRoot;
   if (!filePath) { error('file path required'); }
   // Path traversal guard: reject null bytes
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
@@ -1556,7 +1590,9 @@ function dottedFieldOverMapError(
   return null;
 }
 
-function cmdFrontmatterSet(cwd: string, filePath: string, field: string | undefined, value: string | undefined, raw: boolean): void {
+function cmdFrontmatterSet(ctx: ProjectContext, filePath: string, field: string | undefined, value: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterSet');
+  const cwd = ctx.projectRoot;
   if (!filePath || !field || value === undefined) { error('file, field, and value required'); }
   // Path traversal guard: reject null bytes
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
@@ -1671,7 +1707,9 @@ function objectListFieldWouldLoseData(content: string, field: string, newValue: 
     `field, silently dropped). Edit the file directly instead of using frontmatter set/merge.`;
 }
 
-function cmdFrontmatterMerge(cwd: string, filePath: string, data: string | undefined, raw: boolean): void {
+function cmdFrontmatterMerge(ctx: ProjectContext, filePath: string, data: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterMerge');
+  const cwd = ctx.projectRoot;
   if (!filePath || !data) { error('file and data required'); }
   const fullPath = path.isAbsolute(filePath) ? filePath : path.join(cwd, filePath);
   if (!fs.existsSync(fullPath)) { output({ error: 'File not found', path: filePath }, raw, undefined); return; }
@@ -1715,7 +1753,9 @@ function cmdFrontmatterMerge(cwd: string, filePath: string, data: string | undef
   output({ merged: true, fields: Object.keys(mergeData) }, raw, 'true');
 }
 
-function cmdFrontmatterValidate(cwd: string, filePath: string, schemaName: string | undefined, raw: boolean): void {
+function cmdFrontmatterValidate(ctx: ProjectContext, filePath: string, schemaName: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdFrontmatterValidate');
+  const cwd = ctx.projectRoot;
   if (!filePath || !schemaName) { error('file and schema required'); }
   if (filePath.includes('\0')) { error('file path contains null bytes'); }
   // Guard against prototype-chain keys (__proto__, constructor, toString, hasOwnProperty,

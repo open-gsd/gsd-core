@@ -11,11 +11,12 @@ import path from 'node:path';
 import { normalizeEol } from './text-lines.cjs';
 import { execGit, GIT_LOCATION_ENV_VARS, platformWriteSync, platformReadSync, platformEnsureDir, isSpawnTimeout, retryRenameSync } from './shell-command-projection.cjs';
 import { escapeRegex } from './pattern.cjs';
+import { commitTimeoutMs } from './git-commit-timeout.cjs';
 import { stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { recordManifestFileHashes, tryFileHash, type RewrittenFile } from './install-manifest-record.cjs';
 import { locateFrontmatterFence, type LocateFrontmatterFenceOptions } from './frontmatter-fence.cjs';
 import { requireSafePath, sanitizeForDisplay, tryWithinRoot, assertWithinRoot, isContainedIn, PathAcceptance } from './security.cjs';
-import { requirePlanningArtifactPath, requireProjectContext, resolveProjectContext, type ProjectContext, contextForRoot } from './project-context.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, ERROR_REASON } = ioMod;
@@ -247,11 +248,13 @@ function cmdCurrentTimestamp(format: string | undefined, raw: boolean): void {
   output({ timestamp: result }, raw, result);
 }
 
-function cmdListTodos(cwd: string, area: string | undefined, raw: boolean): void {
+function cmdListTodos(ctx: ProjectContext, area: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdListTodos');
+  const cwd = ctx.projectRoot;
   // #4256: todos are root-scoped shared state — resolve via todosDir(cwd),
   // never planningDir(cwd) (workstream-scoped), or the listing goes empty
   // under a workstream.
-  const pendingDir = path.join(todosDir(cwd), 'pending');
+  const pendingDir = path.join(todosDir(ctx), 'pending');
 
   let count = 0;
   const todos: Array<{ file: string; created: string; title: string; area: string; path: string; severity?: string }> = [];
@@ -341,8 +344,10 @@ function deriveSeedIdentity(stem: string, rawFmId: unknown): { seed_id: string; 
   return { seed_id: seedId, slug };
 }
 
-function cmdListSeeds(cwd: string, statusFilter: string | undefined, raw: boolean): void {
-  const planDir = planningDir(cwd);
+function cmdListSeeds(ctx: ProjectContext, statusFilter: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdListSeeds');
+  const cwd = ctx.projectRoot;
+  const planDir = planningDir(ctx);
   const seedsDir = path.join(planDir, 'seeds');
   const wantStatus = statusFilter ? statusFilter.trim().toLowerCase() : null;
 
@@ -434,7 +439,9 @@ function cmdListSeeds(cwd: string, statusFilter: string | undefined, raw: boolea
   output({ count: seeds.length, seeds, summary }, raw, seeds.length.toString());
 }
 
-function cmdVerifyPathExists(cwd: string, targetPath: string | undefined, raw: boolean): void {
+function cmdVerifyPathExists(ctx: ProjectContext, targetPath: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdVerifyPathExists');
+  const cwd = ctx.projectRoot;
   if (!targetPath) {
     error('path required for verification');
   }
@@ -457,8 +464,9 @@ function cmdVerifyPathExists(cwd: string, targetPath: string | undefined, raw: b
   }
 }
 
-function cmdHistoryDigest(cwd: string, raw: boolean): void {
-  const phasesDir = planningPaths(cwd).phases;
+function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdHistoryDigest');
+  const phasesDir = planningPaths(ctx).phases;
   const digest: {
     phases: Record<string, { name: string; provides: Set<string> | string[]; affects: Set<string> | string[]; patterns: Set<string> | string[] }>;
     decisions: Array<{ phase: string; decision: string }>;
@@ -469,7 +477,7 @@ function cmdHistoryDigest(cwd: string, raw: boolean): void {
   const allPhaseDirs: Array<{ name: string; fullPath: string; milestone: string | null }> = [];
 
   // Add archived phases first (oldest milestones first)
-  const archived = getArchivedPhaseDirs(contextForRoot(cwd)) as ArchivedPhaseDir[];
+  const archived = getArchivedPhaseDirs(ctx) as ArchivedPhaseDir[];
   for (const a of archived) {
     allPhaseDirs.push({ name: a.name, fullPath: a.fullPath, milestone: a.milestone });
   }
@@ -573,13 +581,13 @@ function cmdHistoryDigest(cwd: string, raw: boolean): void {
   }
 }
 
-function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolean, fallbackAgent?: string): void {
+function cmdResolveModel(ctx: ProjectContext, agentType: string | undefined, raw: boolean, fallbackAgent?: string): void {
+  requireProjectContext(ctx, 'cmdResolveModel');
   if (!agentType) {
     error('agent-type required');
   }
-  const rootCtx = contextForRoot(cwd);
 
-  const config = loadConfig(rootCtx);
+  const config = loadConfig(ctx);
   const profile = (config['model_profile'] as string) || 'balanced';
 
   // #6213: a hinted executor with no model_overrides entry and no catalog tier would otherwise
@@ -600,9 +608,9 @@ function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolea
     appliedFallback = fallbackAgent;
   }
 
-  const model = resolveModelInternal(rootCtx, resolveAs);
+  const model = resolveModelInternal(ctx, resolveAs);
   // The effort belongs to the hinted agent, not to the fallback role whose model it borrows.
-  const effort = resolveEffortInternal(rootCtx, agentType);
+  const effort = resolveEffortInternal(ctx, agentType);
 
   // Own-property guard: agentType is an unvalidated CLI positional, so a
   // prototype-chain value ("toString", "constructor") would otherwise return
@@ -613,19 +621,20 @@ function cmdResolveModel(cwd: string, agentType: string | undefined, raw: boolea
   // every `--pick model` / `--pick profile` / `--raw` consumer is unaffected. It
   // exists because the model id is deliberately blank under resolve_model_ids:"omit",
   // which leaves a tier-sensitive guard with nothing to read.
-  const tier = resolveTierInternal(rootCtx, resolveAs);
+  const tier = resolveTierInternal(ctx, resolveAs);
   const result = agentModels
     ? { model, profile, effort, tier }
     : { model, profile, effort, tier, unknown_agent: true };
   output(appliedFallback ? { ...result, fallback_agent: appliedFallback } : result, raw, model);
 }
 
-function cmdResolveGranularity(cwd: string, phaseType: string | undefined, raw: boolean, override?: string): void {
+function cmdResolveGranularity(ctx: ProjectContext, phaseType: string | undefined, raw: boolean, override?: string): void {
+  requireProjectContext(ctx, 'cmdResolveGranularity');
   if (!phaseType) {
     error('phase-type required');
   }
   assertValidGranularityOverride(override, error);
-  const granularity = resolveGranularityInternal(contextForRoot(cwd), phaseType, override);
+  const granularity = resolveGranularityInternal(ctx, phaseType, override);
   const result = (VALID_PHASE_TYPES).has(phaseType)
     ? { granularity, phase_type: phaseType }
     : { granularity, phase_type: phaseType, unknown_phase_type: true };
@@ -642,22 +651,22 @@ function cmdResolveGranularity(cwd: string, phaseType: string | undefined, raw: 
  * Flags: --effort <level>, --fast-mode <true|false>, --attempt <n>,
  *        --failure-class <class> (#2296), --host <runtime-id> (#2481)
  */
-function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: boolean, opts?: { effortOverride?: string; fastModeOverride?: boolean; attempt?: number; failureClass?: string; host?: string }): void {
+function cmdResolveExecution(ctx: ProjectContext, agentType: string | undefined, raw: boolean, opts?: { effortOverride?: string; fastModeOverride?: boolean; attempt?: number; failureClass?: string; host?: string }): void {
+  requireProjectContext(ctx, 'cmdResolveExecution');
   if (!agentType) {
     error('agent-type required');
   }
-  const rootCtx = contextForRoot(cwd);
 
   opts = opts || {};
-  const config = loadConfig(rootCtx);
+  const config = loadConfig(ctx);
   const profile = (config['model_profile'] as string) || 'balanced';
   // #2068: resolve the model per-attempt so dynamic_routing ESCALATES the MODEL
   // (heavy tier) alongside effort. The FIRST-spawn tier now comes from
   // resolveModelInternal's own dynamic_routing step (#4505), so the absent-attempt
   // branch below reaches it too — this gate is only about escalation.
   let model = (opts.attempt !== undefined && opts.attempt !== null)
-    ? resolveModelForTier(rootCtx, agentType, opts.attempt)
-    : resolveModelInternal(rootCtx, agentType);
+    ? resolveModelForTier(ctx, agentType, opts.attempt)
+    : resolveModelInternal(ctx, agentType);
 
   // #2296: when the caller reports WHY the previous attempt failed, consult the
   // provider-escalation ladder. Only a quota/rate-limit class warrants it — a
@@ -667,7 +676,7 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   let escalation: Record<string, unknown> | undefined;
   if (opts.failureClass !== undefined) {
     const applicable = opts.failureClass === AGENT_FAILURE_CLASSES.QUOTA_EXCEEDED;
-    const resolved = resolveProviderEscalation(rootCtx, agentType, opts.attempt, applicable);
+    const resolved = resolveProviderEscalation(ctx, agentType, opts.attempt, applicable);
     if (resolved.escalated) model = resolved.to;
     escalation = { class: opts.failureClass, ...resolved };
   }
@@ -679,10 +688,10 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   if (typeof opts.fastModeOverride === 'boolean') fastModeOpts['override'] = opts.fastModeOverride;
 
   const effort = (opts.attempt !== undefined && opts.attempt !== null)
-    ? resolveEffortForTier(rootCtx, agentType, opts.attempt)
-    : resolveEffortInternal(rootCtx, agentType, effortOpts);
+    ? resolveEffortForTier(ctx, agentType, opts.attempt)
+    : resolveEffortInternal(ctx, agentType, effortOpts);
 
-  const fastMode = resolveFastModeInternal(rootCtx, agentType, fastModeOpts);
+  const fastMode = resolveFastModeInternal(ctx, agentType, fastModeOpts);
 
   const runtime = (config['runtime'] as string) || 'claude';
   // #3007: pass the resolved model so the per-model advertised-effort ceiling
@@ -757,7 +766,7 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
   // is emitted; the catalog knows the syntax. Absent --host the contract is
   // byte-identical to before, so every existing caller is unaffected.
   if (typeof opts.host === 'string' && opts.host.length > 0) {
-    const surface = effortSurfaceForHost(cwd, opts.host);
+    const surface = effortSurfaceForHost(ctx, opts.host);
     const argvRendered = renderEffortArgv(opts.host, effort, surface);
     result['host'] = opts.host;
     result['effort_surface'] = surface;
@@ -785,8 +794,8 @@ function cmdResolveExecution(cwd: string, agentType: string | undefined, raw: bo
  * whose negotiated surface does not accept one. One negotiation, both channels — a second copy in
  * the lane path is exactly how the two would drift.
  */
-function effortSurfaceForHost(cwd: string, host: string): string {
-  void cwd;
+function effortSurfaceForHost(ctx: ProjectContext, host: string): string {
+  requireProjectContext(ctx, 'effortSurfaceForHost');
   try {
     // Mirrors the lazy-require pattern from runtime-slash.cts §runtimeSlash —
     // capability-registry.cjs is generated and carries no type declarations.
@@ -926,11 +935,13 @@ function removeEffortFrontmatter(content: string): string {
  * The runtime resolver (loadConfig) does not merge ~/.gsd/defaults.json when a project
  * .planning/config.json exists, so it would silently ignore home-level effort changes.
  */
-function cmdEffortSync(cwd: string, raw: boolean, opts?: { dryRun?: boolean; configDir?: string; runtime?: string }): void {
+function cmdEffortSync(ctx: ProjectContext, raw: boolean, opts?: { dryRun?: boolean; configDir?: string; runtime?: string }): void {
+  requireProjectContext(ctx, 'cmdEffortSync');
+  const cwd = ctx.projectRoot;
   opts = opts || {};
   const dryRun = opts.dryRun !== false;
 
-  const config = loadConfig(contextForRoot(cwd));
+  const config = loadConfig(ctx);
   const runtime = opts.runtime || (config['runtime'] as string) || 'claude';
 
   // ADR-2313 D7 (#3243) — Codex gets its own `.toml` sync path (strip a stale
@@ -947,7 +958,7 @@ function cmdEffortSync(cwd: string, raw: boolean, opts?: { dryRun?: boolean; con
   // its own sync path — mirroring the codex branch above — rather than
   // falling into the generic "does not use effort: frontmatter" skip.
   if (runtime === 'opencode') {
-    cmdEffortSyncOpencode(cwd, raw, dryRun, opts.configDir);
+    cmdEffortSyncOpencode(ctx, raw, dryRun, opts.configDir);
     return;
   }
 
@@ -1370,7 +1381,8 @@ function cmdEffortSyncCodex(raw: boolean, dryRun: boolean, configDir?: string): 
  * additive over the claude branch, matching the CODEX branch's
  * `{synced, skipped, changes, dry_run, agents_dir, write_failures}`.
  */
-function cmdEffortSyncOpencode(cwd: string, raw: boolean, dryRun: boolean, configDir?: string): void {
+function cmdEffortSyncOpencode(ctx: ProjectContext, raw: boolean, dryRun: boolean, configDir?: string): void {
+  const cwd = ctx.projectRoot;
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/unbound-method
   const { getGlobalConfigDir } = require('./runtime-homes.cjs') as { getGlobalConfigDir(runtime: string, explicitDir?: string | null): string };
   const agentsDir = path.join(configDir || getGlobalConfigDir('opencode'), 'agents');
@@ -1556,7 +1568,7 @@ function cmdEffortSyncOpencode(cwd: string, raw: boolean, dryRun: boolean, confi
 }
 
 /**
- * Detect the phase number for a commit from its `--files` path list.
+ * Detect the phase number for a commit from a declared path list (the caller chooses which lists).
  *
  * #2539: the extraction is anchored to the directory segment immediately under
  * `.planning/phases/` or `.planning/milestones/<version>-phases/`, then run
@@ -1580,11 +1592,13 @@ function detectPhaseNumberFromFiles(files: string[] | undefined): string | null 
   // name. extractPhaseToken owns the project-code-aware token read.
   for (const file of files) {
     const norm = String(file).replace(/\\/g, '/').replace(/^\.\//, '');
-    const segments = norm.split('/');
+    // #6912: git reads `phases//01-x`, `phases/./01-x` and `phases/../phases/01-x` as `phases/01-x`, so the
+    // path is collapsed here, once; the loop bound below still leaves a trailing `phases/` with no phase
+    // directory to resolve.
+    const segments = path.posix.normalize(norm).split('/').filter(Boolean);
     for (let i = 0; i < segments.length - 1; i++) {
       if (segments[i] === 'phases' || segments[i].endsWith('-phases')) {
         const phaseDir = segments[i + 1];
-        if (!phaseDir) continue;
         const token = extractPhaseToken(phaseDir);
         // normalizePhaseName is the canonical arbiter of "is this a real phase
         // token": it strips the project-code prefix and returns a zero-padded
@@ -2036,6 +2050,11 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
   return { removedEntries, removedPathspec, failures };
 }
 
+// The one owner of which paths a commit declares: --files plus --files-removed.
+function declaredPaths(files: string[] | undefined, filesRemoved: string[] | undefined): string[] {
+  return [...(files ?? []), ...(filesRemoved ?? [])];
+}
+
 /**
  * #6043 (ADR-4908 §3): a committing verb commits in the checkout the process
  * runs in. Returns the typed refusal when it cannot: not a git repository, or
@@ -2049,10 +2068,11 @@ function stageDeclaredRemovals(cwd: string, removedDeclared: string[]): {
  */
 function commitRefusal(
   ctx: ProjectContext,
-  cwd: string,
   files: string[] | undefined,
   filesRemoved: string[] | undefined,
 ): { reason: 'not_git_repo' | 'outside_worktree'; message: string; skipped?: false } | null {
+  requireProjectContext(ctx, 'commitRefusal');
+  const cwd = ctx.projectRoot;
   if (ctx.provenance.reason === 'not_git_repo') {
     return { reason: 'not_git_repo', message: `commit refused: ${cwd} is not inside a git repository` };
   }
@@ -2088,7 +2108,7 @@ function commitRefusal(
   const inside = (target: string, root: string): boolean => isContainedIn(norm(target), norm(root), { sep: '/' });
   const worktreeRoot = realOrSelf(path.resolve(ctx.worktreeRoot));
   const realCwd = realOrSelf(path.resolve(cwd));
-  const declared = [...(files ?? []), ...(filesRemoved ?? [])];
+  const declared = declaredPaths(files, filesRemoved);
   const targets = declared.length > 0 ? declared : ['.planning/'];
   // Lexical against the canonical cwd: a `.planning` symlink component is not followed.
   const resolveTarget = (t: string): string =>
@@ -2148,7 +2168,6 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config
   // resolve against projectRoot.
   const cwd = ctx.worktreeRoot;
-  const planningCwd = ctx.projectRoot;
   if (!message && !amend) {
     error('commit message required');
   }
@@ -2170,7 +2189,9 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // `skipped: true` is explicit so agent prompts can match on a first-class
   // success signal rather than inferring "skip" from "committed is missing"
   // and improvising raw git fallbacks (#3678).
-  const commitDocsPolicy = commitDocsPolicyFor(ctx, config, files);
+  // A removal-only commit (--files-removed) still names its phase dir: resolve the tier from
+  // both lists.
+  const commitDocsPolicy = commitDocsPolicyFor(ctx, config, declaredPaths(files, filesRemoved));
   if (!commitDocsPolicy.resolved) {
     const result = {
       committed: false,
@@ -2184,7 +2205,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
 
   // #6043: refuse before branching or staging, and only AFTER the commit_docs
   // skip above, so a benign skip is never turned into an error.
-  const refusal = commitRefusal(ctx, planningCwd, files, filesRemoved);
+  const refusal = commitRefusal(ctx, files, filesRemoved);
   if (refusal) {
     error(refusal.message, refusal.reason === 'not_git_repo' ? ERROR_REASON.COMMIT_NOT_GIT_REPO : ERROR_REASON.COMMIT_OUTSIDE_WORKTREE, {
       committed: false,
@@ -2317,10 +2338,11 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
             // follow-up candidate).
             /* eslint-disable @typescript-eslint/no-require-imports */
             const gitBaseBranch = require('./git-base-branch.cjs') as {
-              resolveBaseBranch: (cwd: string) => string;
+              resolveBaseBranch: (ctx: ProjectContext) => string;
             };
             /* eslint-enable @typescript-eslint/no-require-imports */
-            const resolvedBase = gitBaseBranch.resolveBaseBranch(cwd);
+            // git and the base-branch config read run in the worktree root here, as before this took a context.
+            const resolvedBase = gitBaseBranch.resolveBaseBranch(resolveProjectContext(cwd, { explicit: cwd }));
             if (resolvedBase && resolvedBase !== currentBranch.stdout.trim()) {
               createBlockReason =
                 `the current branch "${currentBranch.stdout.trim()}" is not the ` +
@@ -2421,7 +2443,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       // the same way — an unwritable index must not be swallowed here either.
       // `--ignore-unmatch` already makes "no such path" a success, so a non-zero
       // exit is a real I/O failure, not a missing file.
-      const rmResult = execGit(['rm', '--cached', '--ignore-unmatch', file], { cwd });
+      const rmResult = execGit(['rm', '--cached', '--ignore-unmatch', '--', file], { cwd });
       if (rmResult.exitCode !== 0) {
         stagingFailures.push({
           file,
@@ -2430,7 +2452,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         });
       }
     } else {
-      const addResult = execGit(['add', file], { cwd });
+      const addResult = execGit(['add', '--', file], { cwd }); // #6256: `--` so a dash-leading path is never an option
       // Only record paths that actually staged — a failed `git add` (permissions,
       // out-of-repo edge) must not enter the commit pathspec (#2523). Mirrors
       // cmdCommitToSubrepo's exitCode-gated push.
@@ -2891,8 +2913,10 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   };
   // #3886: `git commit` runs pre-commit hooks (husky/lint-staged routinely
   // idles ~4s on Windows before any task) — 10s is too tight, and a timeout
-  // kill is NOT an ordinary failure. Same band as the push call below.
-  const commitResult = execGit(commitArgs, { cwd, env: commitEnv, timeout: COMMIT_TIMEOUT_MS });
+  // kill is NOT an ordinary failure. Bound comes from `git.commit_timeout_ms`
+  // (default 30 s, #5231).
+  const commitTimeout = commitTimeoutMs(config.commit_timeout_ms);
+  const commitResult = execGit(commitArgs, { cwd, env: commitEnv, timeout: commitTimeout });
   if (commitResult.exitCode !== 0) {
     // #3886: a SIGTERM'd git commit is a timeout, not commit_failed — the
     // partial stderr it flushed (often incidental CRLF warnings) is noise,
@@ -2904,7 +2928,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
         hash: null,
         reason: 'commit_timeout',
         timed_out: true,
-        error: commitTimeoutMessage(cwd, commitResult.stderr, commitResult.stdout),
+        error: commitTimeoutMessage(cwd, commitTimeout, commitResult.stderr, commitResult.stdout),
       };
       output(result, raw, 'failed');
       return;
@@ -3017,6 +3041,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
   }
 
   const config = loadConfig(ctx);
+  const commitTimeout = commitTimeoutMs(config.commit_timeout_ms);
   const subRepos = config['sub_repos'] as string[] | undefined;
 
   if (!subRepos || subRepos.length === 0) {
@@ -3052,7 +3077,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     const subStagingFailures: Array<{ file: string; error: string; timed_out: boolean }> = [];
     for (const file of repoFiles) {
       const relativePath = file.slice(repo.length + 1);
-      const addResult = execGit(['add', relativePath], { cwd: repoCwd });
+      const addResult = execGit(['add', '--', relativePath], { cwd: repoCwd }); // #6256
       if (addResult.exitCode === 0) {
         stagedRelPaths.push(relativePath);
       } else {
@@ -3090,7 +3115,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
     const commitEnvSub: Record<string, string> = {
       GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
     };
-    const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: COMMIT_TIMEOUT_MS, env: commitEnvSub });
+    const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvSub });
     if (commitResult.exitCode !== 0) {
       if (isSpawnTimeout(commitResult)) {
         // #3886 (subrepo counterpart): timeout ≠ error; surface the stale-lock
@@ -3101,7 +3126,7 @@ function cmdCommitToSubrepo(ctx: ProjectContext, message: string | undefined, fi
           files: repoFiles,
           reason: 'commit_timeout',
           timed_out: true,
-          error: commitTimeoutMessage(repoCwd, commitResult.stderr, commitResult.stdout),
+          error: commitTimeoutMessage(repoCwd, commitTimeout, commitResult.stderr, commitResult.stdout),
         };
         continue;
       }
@@ -3174,6 +3199,9 @@ function cmdPrSubrepo(
   if (!fs.existsSync(repoCwd)) {
     error(`Sub-repo not found: ${repoCwd}`);
   }
+  // #5231: resolved before the branch is created and files are staged, so a config read cannot fail mid-mutation.
+  // persist:false: pr-subrepo read no config before this key, and a read must not rewrite a legacy-shaped config.
+  const commitTimeout = commitTimeoutMs(loadConfig(ctx, { persist: false }).commit_timeout_ms);
 
   // 1. Collect changed files via porcelain status — explicit, never git add -A.
   //    ?? (untracked) lines are excluded — only stage tracked modifications.
@@ -3274,16 +3302,13 @@ function cmdPrSubrepo(
   const commitEnvPr: Record<string, string> = {
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.ignoreSubmodules', GIT_CONFIG_VALUE_0: 'dirty',
   };
-  const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: COMMIT_TIMEOUT_MS, env: commitEnvPr });
+  const commitResult = execGit(commitArgs, { cwd: repoCwd, timeout: commitTimeout, env: commitEnvPr });
   if (commitResult.exitCode !== 0) {
     rollback();
     if (isSpawnTimeout(commitResult)) {
       // #3886 (PR-subrepo counterpart): name the timeout and the stale lock
       // instead of echoing the killed hook's partial stderr.
-      error(
-        `git commit timed out after ${COMMIT_TIMEOUT_MS / 1000}s in ${repo} (killed mid-hook; ` +
-        `a stale lock may remain at ${resolveIndexLockPath(repoCwd)} — remove it if no git process is running)`,
-      );
+      error(commitTimeoutHead(repoCwd, commitTimeout, repo));
     }
     error(`Failed to commit in ${repo}: ${commitResult.stderr}`);
   }
@@ -3324,7 +3349,9 @@ function cmdPrSubrepo(
   output(result, raw, `${repo}@${commitHash ?? 'unknown'}`);
 }
 
-function cmdSummaryExtract(cwd: string, summaryPath: string | undefined, fields: string[] | undefined, raw: boolean): void {
+function cmdSummaryExtract(ctx: ProjectContext, summaryPath: string | undefined, fields: string[] | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdSummaryExtract');
+  const cwd = ctx.projectRoot;
   if (!summaryPath) {
     error('summary-path required for summary-extract');
   }
@@ -3550,17 +3577,17 @@ async function cmdWebsearch(query: string | undefined, options: WebsearchOptions
   }
 }
 
-function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean): void {
-  const rootCtx = contextForRoot(cwd);
-  const phasesDir = planningPaths(cwd).phases;
-  const milestone = getMilestoneInfo(rootCtx).value;
-  const phaseIdConvention = resolvePhaseIdConvention(cwd);
+function cmdProgressRender(ctx: ProjectContext, format: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdProgressRender');
+  const phasesDir = planningPaths(ctx).phases;
+  const milestone = getMilestoneInfo(ctx).value;
+  const phaseIdConvention = resolvePhaseIdConvention(ctx);
   const milestoneDisplay = phaseIdConvention === 'bracket'
-    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(rootCtx).project_code)
+    ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(ctx).project_code)
     : null;
   const milestoneVersion = milestoneDisplay ?? milestone?.version ?? null;
 
-  const directoryContext = phaseDirectoryOptions(rootCtx);
+  const directoryContext = phaseDirectoryOptions(ctx);
   const phases: PhaseProgress[] = [];
   let totalPlans = 0;
   let totalSummaries = 0;
@@ -3575,7 +3602,7 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
     // directly with neither, which is why `query progress` listed 999.*
     // backlog directories as current-milestone phases (#3167).
     const { value: dirs, scope } = listMilestonePhaseDirs(phasesDir, {
-      ctx: rootCtx,
+      ctx: ctx,
       phaseIdConvention,
     });
     phaseScope = scope;
@@ -3680,12 +3707,13 @@ function cmdProgressRender(cwd: string, format: string | undefined, raw: boolean
  * Returns todos with relevance scores based on keyword, area, and file overlap.
  * Used by discuss-phase to surface relevant todos before scope-setting.
  */
-function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean): void {
-  const rootCtx = contextForRoot(cwd);
+function cmdTodoMatchPhase(ctx: ProjectContext, phase: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTodoMatchPhase');
+  const cwd = ctx.projectRoot;
   if (!phase) { error('phase required for todo match-phase'); }
 
   // #4256: root-scoped todos read — see cmdListTodos.
-  const pendingDir = path.join(todosDir(cwd), 'pending');
+  const pendingDir = path.join(todosDir(ctx), 'pending');
   const todos: Array<{
     file: string;
     title: string;
@@ -3721,7 +3749,7 @@ function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean)
   }
 
   // Load phase goal/name from ROADMAP
-  const phaseInfo = getRoadmapPhaseInternal(rootCtx, phase) as Record<string, unknown> | null;
+  const phaseInfo = getRoadmapPhaseInternal(ctx, phase) as Record<string, unknown> | null;
   const phaseName = phaseInfo ? ((phaseInfo['phase_name'] as string) || '') : '';
   const phaseGoal = phaseInfo ? ((phaseInfo['goal'] as string) || '') : '';
   const phaseSection = phaseInfo ? ((phaseInfo['section'] as string) || '') : '';
@@ -3736,7 +3764,7 @@ function cmdTodoMatchPhase(cwd: string, phase: string | undefined, raw: boolean)
   );
 
   // Find phase directory to get expected file paths
-  const phaseInfoDisk = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null;
+  const phaseInfoDisk = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx)) as Record<string, unknown> | null;
   const phasePlans: string[] = [];
   if (phaseInfoDisk && phaseInfoDisk['found']) {
     try {
@@ -3852,7 +3880,9 @@ interface TodoCompleteOptions {
   dryRun?: boolean;
 }
 
-function cmdTodoComplete(cwd: string, filename: string | undefined, options: TodoCompleteOptions, raw: boolean): void {
+function cmdTodoComplete(ctx: ProjectContext, filename: string | undefined, options: TodoCompleteOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdTodoComplete');
+  const cwd = ctx.projectRoot;
   if (!filename) {
     error('filename required for todo complete');
   }
@@ -3860,7 +3890,7 @@ function cmdTodoComplete(cwd: string, filename: string | undefined, options: Tod
   // #4256: root-scoped todos read/write — see cmdListTodos. The pending and
   // completed halves of the move must resolve from the SAME root or the
   // completion would strand files where no reader looks.
-  const todosRoot = todosDir(cwd);
+  const todosRoot = todosDir(ctx);
   const pendingDir = path.join(todosRoot, 'pending');
   const completedDir = path.join(todosRoot, 'completed');
 
@@ -3950,7 +3980,9 @@ function cmdTodoComplete(cwd: string, filename: string | undefined, options: Tod
   output({ completed: true, file: filename, date: today }, raw, 'completed');
 }
 
-function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: boolean): void {
+function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdScaffold');
+  const cwd = ctx.projectRoot;
   const { phase, name } = options;
   const padded = phase ? normalizePhaseName(phase) : '00';
   const today = realClock.localToday();
@@ -3958,8 +3990,7 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
   // Find phase directory
   let phaseInfo: Record<string, unknown> | null = null;
   if (phase && type !== 'phase-dir') {
-    const rootCtx = contextForRoot(cwd);
-    phaseInfo = findPhaseInternal(rootCtx, phase, undefined, phaseDirectoryOptions(rootCtx)) as Record<string, unknown> | null;
+    phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx)) as Record<string, unknown> | null;
   }
   const phaseDir = phaseInfo ? path.join(cwd, phaseInfo['directory'] as string) : null;
 
@@ -3992,12 +4023,11 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
       }
       const slug = generateSlugInternal(name);
       // #3287: apply project_code prefix to stay consistent with phase.add/phase.insert
-      const rootCtx = contextForRoot(cwd);
-      const scaffoldConfig = phaseDirectoryOptions(rootCtx, undefined, '');
-      const roadmapPath = path.join(planningDir(cwd), 'ROADMAP.md');
+      const scaffoldConfig = phaseDirectoryOptions(ctx, undefined, '');
+      const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)
         ? fs.readFileSync(roadmapPath, 'utf8') : '';
-      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(rootCtx, [{
+      const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
         id: phase, slug: slug || '',
         directoryId: scaffoldConfig.phaseNaming === 'custom' && isCustomPhaseId(phase) ? phase : padded,
       }], {...scaffoldConfig, roadmap}, false);
@@ -4023,14 +4053,13 @@ function cmdScaffold(cwd: string, type: string, options: ScaffoldOptions, raw: b
 function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStats');
   // ADR-4908 §3: `.planning` reads resolve against projectRoot; the commit-history git calls run in worktreeRoot.
-  const cwd = ctx.projectRoot;
   const gitCwd = ctx.worktreeRoot;
-  const phasesDir = planningPaths(cwd).phases;
-  const roadmapPath = planningPaths(cwd).roadmap;
-  const reqPath = planningPaths(cwd).requirements;
-  const statePath = planningPaths(cwd).state;
+  const phasesDir = planningPaths(ctx).phases;
+  const roadmapPath = planningPaths(ctx).roadmap;
+  const reqPath = planningPaths(ctx).requirements;
+  const statePath = planningPaths(ctx).state;
   const milestone = getMilestoneInfo(ctx).value;
-  const phaseIdConvention = resolvePhaseIdConvention(cwd);
+  const phaseIdConvention = resolvePhaseIdConvention(ctx);
   const milestoneDisplay = phaseIdConvention === 'bracket'
     ? renderBracketMilestoneDisplay(milestone?.version, loadConfig(ctx).project_code)
     : null;
@@ -4055,7 +4084,7 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   try {
     const roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw === null) throw new Error('roadmap missing');
-    const roadmapContent = extractCurrentMilestone(roadmapRaw, cwd);
+    const roadmapContent = extractCurrentMilestone(roadmapRaw, ctx);
     // Matches both plain numeric (Phase 1:) and milestone-prefixed (Phase 2-01:) headings.
     // Also tolerates optional [bracket-token] scope prefix on phase headings.
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag (literal mirror of OPTIONAL_PHASE_TAG_SOURCE).
@@ -4431,15 +4460,6 @@ interface HooksDirResolution {
 }
 
 /**
- * #3886: the timeout band for `git commit` — pre-commit hooks (husky +
- * lint-staged idles ~4s on Windows before any task) routinely exceed the 10s
- * plumbing default; 30s is the same band the push call uses. Shared by all
- * three commit sites AND their timeout messages, so the number and the text
- * cannot drift apart.
- */
-const COMMIT_TIMEOUT_MS = 30_000;
-
-/**
  * #3886: resolve where a killed `git commit` would leave its stale
  * index.lock — via `git rev-parse --git-path index.lock`, never a literal
  * `.git/index.lock` join (#3588 row 8's class: a linked worktree's `.git` is
@@ -4455,13 +4475,17 @@ function resolveIndexLockPath(cwd: string): string {
   return raw ? (path.isAbsolute(raw) ? raw : path.join(cwd, raw)) : path.join(cwd, '.git', 'index.lock');
 }
 
-/** #3886: shared timeout message shape for all three commit sites. */
-function commitTimeoutMessage(cwd: string, stderr: string, stdout: string): string {
+/** #3886: the timeout head shared by all three commit sites; pr-subrepo passes `repo` to keep its `after Ns in <repo> (` wording. */
+function commitTimeoutHead(cwd: string, timeoutMs: number, repo?: string): string {
   return (
-    `git commit timed out after ${COMMIT_TIMEOUT_MS / 1000}s (killed mid-hook; a stale lock may remain at ` +
-    `${resolveIndexLockPath(cwd)} — remove it if no git process is running). ` +
-    `Partial stderr: ${stderr || stdout || '(none)'}`
+    `git commit timed out after ${timeoutMs / 1000}s${repo ? ` in ${repo}` : ''} (killed mid-hook; a stale lock may remain at ` +
+    `${resolveIndexLockPath(cwd)} — remove it if no git process is running)`
   );
+}
+
+/** #3886: the head plus the killed hook's partial output (cmdCommit and commit-to-subrepo). */
+function commitTimeoutMessage(cwd: string, timeoutMs: number, stderr: string, stdout: string): string {
+  return `${commitTimeoutHead(cwd, timeoutMs)}. Partial stderr: ${stderr || stdout || '(none)'}`;
 }
 
 /**

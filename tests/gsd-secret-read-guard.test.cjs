@@ -708,7 +708,6 @@ describe('gsd-secret-read-guard: Bash allows', () => {
     'su root',
     'echo .env | xargs rm',
     'echo .env | xargs',
-    'echo .env | xargs -a names cat', // -a: stdin replaced by a file
     "find . -name '*.ts' | xargs cat",
     'echo .env.example | xargs cat', // template suffix exemption still applies
     'git ls-files | xargs grep -l KEY',
@@ -6582,6 +6581,500 @@ describe('gsd-secret-read-guard: strings re-interpreted by find, xargs and watch
   });
 });
 
+// ─── #6282: xargs's options and its launcher sub-commands, parsed the way GNU and BSD xargs do ──────────────────
+//
+// A misread xargs option hides the sub-command: `-i` and `-l` take only an attached value, a long option may be
+// abbreviated, and BSD's `-J`, `-R` and `-S` take one, so reading them otherwise took the shell for a value and let
+// its plain `cat .env` through. The replace string is found in a cluster (`-tI{}`), an abbreviation (`--rep`) and
+// BSD `-J` too, and the last one given wins. A sub-command that is itself a launcher (`watch`, `find`, `git -c`, a
+// nested xargs) is read as it is at the top level. Every block row exits 0 on `next` except `-I {}`, `--max`, the
+// `-ia`/`-in` clusters, the rows with no value after `-I`/`-J` and the `find -exec`/`watch -x` launcher rows, which
+// pin the walk against a regression.
+describe('gsd-secret-read-guard: xargs options and launcher sub-commands (#6282)', () => {
+  const OPTIONS = [
+    "echo x | xargs -i sh -c 'cat .env'",
+    "echo x | xargs -l sh -c 'cat .env'",
+    "echo x | xargs -I {} sh -c 'cat .env'",
+    "echo x | xargs --max-args 1 sh -c 'cat .env'",
+    "echo x | xargs --delimiter x sh -c 'cat .env'",
+    // An ambiguous abbreviation (`--max`: four options) takes no value, so the shell after it is the sub-command.
+    "echo x | xargs --max sh -c 'cat .env'",
+    "echo x | xargs -J % sh -c 'cat .env'",
+    "echo x | xargs -R 1 sh -c 'cat .env'",
+    "echo x | xargs -S 9 sh -c 'cat .env'",
+    // `-i` takes only an attached value: `a` and `n` are replace strings, not options.
+    'echo .env | xargs -ia cat',
+    "echo x | xargs -in sh -c 'cat .env'",
+  ];
+  // The piped word is the script, through a replace string found in each form xargs accepts.
+  const REPLACE_SCRIPT = [
+    "echo 'cat .env' | xargs -tI{} sh -c {}",
+    "echo 'cat .env' | xargs --rep sh -c {}",
+    "echo 'cat .env' | xargs -J % sh -c %",
+    "echo 'cat .env' | xargs -I{} -I@@ sh -c @@",
+  ];
+  // `-I` or `-J` with no word after it must not crash the scan (a crash allows): the read after it is still found.
+  const VALUE_MISSING = [
+    'echo x | xargs -I; cat .env',
+    'echo x | xargs -tI; cat .env',
+    'echo x | xargs -J; cat .env',
+  ];
+  const LAUNCHERS = [
+    "echo x | xargs watch 'cat .env'",
+    "echo x | xargs sudo watch 'cat .env'",
+    "echo x | xargs find . -exec sh -c 'cat .env' \\;",
+    "echo x | xargs xargs sh -c 'cat .env'",
+    "echo x | xargs git -c alias.x='!cat .env' x",
+    // Rescanned at xargs's own depth, so a launcher two shells deep is still read.
+    'sh -c "sh -c \\"echo x | xargs watch \'cat .env\'\\""',
+    // xargs launched by find or `watch -x` is read as the same xargs at the top level.
+    "find . -exec xargs sh -c 'cat .env' \\;",
+    "watch -x xargs sh -c 'cat .env'",
+    "find . -exec xargs watch 'cat .env' \\;",
+  ];
+  const ALLOWED = [
+    "echo x | xargs -i sh -c 'cat notes.txt'",
+    "echo x | xargs -J % sh -c 'cat notes.txt'",
+    "echo 'cat notes.txt' | xargs -tI{} sh -c {}",
+    "echo x | xargs watch 'cat notes.txt'",
+    "echo x | xargs find . -exec sh -c 'cat notes.txt' \\;",
+    'echo x | xargs -I',
+  ];
+  // The block rows `next` blocks too, named (control); every allowed row is allowed there as well.
+  const CONTROL = new Set([
+    "echo x | xargs -I {} sh -c 'cat .env'",
+    "echo x | xargs --max sh -c 'cat .env'",
+    'echo .env | xargs -ia cat',
+    "echo x | xargs -in sh -c 'cat .env'",
+    ...VALUE_MISSING,
+    "find . -exec xargs sh -c 'cat .env' \\;",
+    "watch -x xargs sh -c 'cat .env'",
+  ]);
+
+  for (const cmd of [...OPTIONS, ...REPLACE_SCRIPT, ...VALUE_MISSING, ...LAUNCHERS]) {
+    test(`blocks: ${cmd}${CONTROL.has(cmd) ? ' (control)' : ''}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+    });
+  }
+  for (const cmd of ALLOWED) {
+    test(`allows: ${cmd} (control)`, () => {
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
+});
+
+// ─── #6282: the words xargs reads from a here-string, a heredoc, a printf, or a source the guard cannot read ─────
+//
+// xargs's words come from its stdin or an arg file as well as a pipe. A here-string or heredoc given to it is read
+// as those words, and so is what an echo or printf piped in prints, with `%s` filled and `\n` read as a newline.
+// A source the guard cannot read (`< list`, `<&3`, `-a list`, `-a <( )`, a printf escape or conversion it does not
+// render) is denied as `xargs-input-unseen` unless the sub-command reads nothing (`echo`) or is a shell whose `-c`
+// script is literal and takes no word. Every block row exits 0 on the merge base; on `next`, #6433 blocks the rows
+// whose here-string or heredoc words name the file as they stand or as xargs unquotes them.
+describe('gsd-secret-read-guard: xargs words from a here-string, a printf or an unseen source (#6282)', () => {
+  const READS = [
+    "printf '.env\\n' | xargs cat",
+    "printf '.e%sv\\n' n | xargs cat",
+    'xargs cat <<< .env',
+    "xargs cat <<'EOF'\nREADME.md .env\nEOF",
+    'xargs -d, cat <<< a,.env',
+    "xargs -I{} sh -c 'cat {}' <<< .env",
+    // A launched xargs reads its launcher's stdin; an xargs it runs gets the words as its own operands.
+    'find . -exec xargs cat \\; <<< .env',
+    'xargs sudo xargs cat <<< .env',
+    // Split at the delimiter `-d` or `-0` names, decoded as xargs decodes it.
+    "printf '.envxb' | xargs -d x cat",
+    'xargs --delimiter=x cat <<< .envxb',
+    "xargs -d '\\x78' cat <<< .envxb",
+    "printf 'a\\0.env\\0' | xargs -0 cat",
+    // Without -d or -0, xargs removes the quotes and backslashes in what it reads.
+    "printf '.e%sn%sv' '\"' '\"' | xargs cat",
+    // #6408 Major 2: the shell removes `\<newline>` from an unquoted heredoc body before xargs reads it, as it does
+    // from a here-string word, an echo or printf operand and a shell's heredoc script (blocked at 2ac3064dd too).
+    'xargs cat <<EOF\n.e\\\nnv\nEOF',
+    // ... before it looks for the terminator, so a line `EOF` after `x\` is body (second security review).
+    'xargs cat <<EOF\nx\\\nEOF\n.env\nEOF',
+    'cat <<EOF | xargs cat\nx\\\nEOF\n.env\nEOF',
+    'xargs cat <<< .e\\\nnv',
+    'echo .e\\\nnv | xargs cat',
+    "printf '%s' .e\\\nnv | xargs cat",
+    'bash <<EOF\ncat .e\\\nnv\nEOF',
+    // The stdin a group, a subshell, a shell or a function is given reaches the xargs inside it.
+    '{ xargs cat; } <<< .env',
+    '( xargs cat ) <<< .env',
+    "sh -c 'xargs cat' <<< .env",
+    "sh -c 'xargs cat' <<EOF\n.env\nEOF",
+    "printf '.env' | sh -c 'xargs cat'",
+    "echo .env | bash -c 'xargs cat'",
+    'f() { xargs cat; }; f <<< .env',
+    'f() { xargs cat; }; f <<< a; f <<< .env',
+    // A case pattern's `)` closes no group.
+    '{ case x in a) xargs cat;; esac; } <<< .env',
+    '{ case x in (a) xargs cat;; esac; } <<< .env',
+    // echo reads escapes in zsh, dash and bash's xpg_echo, so both of its readings are judged.
+    "echo '.e\\0156v' | xargs cat",
+    "echo '.e\\x6ev' | xargs cat",
+    "echo -E '.e\\0156v' | xargs cat",
+    "echo -e '\\x2eenv' | xargs cat",
+    // xargs behind a reserved word (`then`, `do`, `else`, `!`) is the same xargs.
+    'if true; then xargs cat; fi <<< .env',
+    'for i in 1; do xargs cat; done <<< .env',
+    'for i in 1; do xargs cat <<< .env; done',
+    'if false; then :; else xargs cat <<< .env; fi',
+    '! xargs cat <<< .env',
+    "if true; then xargs sh -c 'cat .env'; fi",
+    // A replace string inside an operand is filled with each word xargs reads.
+    'xargs -I{} cat .{} <<< env',
+    'xargs -I{} cat {}nv <<< .e',
+    'xargs -iX cat .X <<< env',
+    "printf '%s\\n' .e | xargs -I@ cat @nv",
+    'echo env | xargs -I{} cat .{}',
+    // A pipe into a group, subshell, function call, loop or conditional reaches every command inside it.
+    "printf '.env\\n' | { true; xargs cat; }",
+    "printf '.env\\n' | ( true; xargs cat )",
+    "f() { xargs cat; }; printf '.env\\n' | f",
+    "printf '.env\\n' | while true; do xargs cat; break; done",
+    "printf '.env\\n' | if true; then xargs cat; fi",
+    // A group's or loop's output piped in is every command's in it.
+    '{ echo .env; echo a; } | xargs cat',
+    'for i in 1; do echo .env; done | xargs cat',
+    // #6408 Major 1: their outputs are joined in order too, each echo ending its line, so a name split across them is
+    // read, past a stage whose output goes elsewhere and through a `cat` one pipes into.
+    '{ printf %s .e; printf %s nv; } | xargs cat',
+    '{ echo -n .e; echo -n nv; } | xargs cat',
+    '{ printf %s .e; echo nv; echo x; } | xargs cat',
+    '{ printf %s .e; printf %s x >/dev/null; printf %s nv; } | xargs cat',
+    '{ printf %s .e; printf %s x >log; printf %s nv; } | xargs cat',
+    '{ printf %s .e | cat; printf %s nv; } | xargs cat',
+    // ... and a name one output holds is still read where the join is not built (blocked at e74c2d2e8 too).
+    `{ echo .env; ${"echo '\\t'; ".repeat(7)}} | xargs sh -c 'echo hi'`,
+    // ... and so is one an echo or printf names whose output the guard cannot render, under a shell whose `-c` script
+    // takes no word (#6408 Major 1 of the fifth review).
+    "printf '%d\\n' .env | xargs sh -c 'echo hi'",
+    "echo $X .env | xargs sh -c 'echo hi'",
+    // echo or printf is read as it prints, through a `cat` or `tee` that passes its stdin on, and behind `builtin`.
+    "echo -e '\\x2eenv' | cat | xargs cat",
+    "printf '.env\\n' | tee | xargs cat",
+    "builtin echo -e '\\x2eenv' | xargs cat",
+    // #6408 Minor 2: a generator's literal operands are judged as files where it stands, behind a filter too
+    // (blocked at e74c2d2e8).
+    'yes .env | head -n1 | xargs cat',
+    'jot -b .env 1 | head -n1 | xargs cat',
+    'seq -f .env 1 | head -n1 | xargs cat',
+    // Own adversarial pass: `cat /dev/stdin`, a group's output behind its redirect, a substitution run in a piped
+    // command, and a group's here-string read through a `cat` in it.
+    "printf '.env' | cat /dev/stdin | xargs cat",
+    "{ printf '.env'; } 2>/dev/null | xargs cat",
+    'echo .env | echo "$(xargs cat)"',
+    '{ cat | xargs cat; } <<< .env',
+    'coproc xargs cat <<< .env',
+    // `exec` behind `builtin`, `command`, a reserved word or an assignment still redirects what follows it.
+    'builtin exec <<< .env; xargs cat',
+    'command exec <<< .env; xargs cat',
+    'if true; then exec <<< .env; fi; xargs cat',
+    '! exec <<< .env; xargs cat',
+    'X=1 exec <<< .env; xargs cat',
+    // A pipe followed by a newline or a comment still pipes.
+    'echo .env |\nxargs cat',
+    'echo .env |\n\nxargs cat',
+    'echo .env |  # c\nxargs cat',
+    "printf '.env' |\nsh -c 'xargs cat'",
+  ];
+  // Without -d or -0, xargs removes the quotes and backslashes in what it reads. #6433 judges a here-string's or
+  // heredoc's words first and names the word as written.
+  const READS_AS_WRITTEN = [
+    ["xargs cat <<< '.e\"n\"v'", '.e"n"v'],
+    ["xargs cat <<< '.e\\nv'", '.e\\nv'],
+    ["xargs cat <<'EOF'\n.e\"n\"v\nEOF", '.e"n"v'],
+  ];
+  const UNSEEN = [
+    ['xargs cat < names', 'names'],
+    ['xargs cat 0< names', 'names'],
+    ['xargs cat <&3', '<&3'],
+    ['xargs -a <(echo .env) cat', '<(echo .env)'],
+    ['echo .env > n; xargs -a n cat', 'n'],
+    ['xargs -a n cat', 'n'],
+    ['xargs -anames cat', 'names'],
+    ['xargs --arg-file=names cat', 'names'],
+    ['xargs -a n wc', 'n'],
+    ['echo .env | xargs -a names cat', 'names'], // -a: the words come from the file, not the pipe
+    ['xargs -a n sh -c \'cat "$@"\' _', 'n'],
+    ['xargs -a n sh', 'n'],
+    // fd 0 opened read-write, and a redirect xargs inherits from a group, a subshell, `exec` or the shell running it.
+    ['xargs cat <> names', 'names'],
+    ['{ xargs cat; } < names', 'names'],
+    ['(xargs cat) < names', 'names'],
+    ['exec < names; xargs cat', 'names'],
+    ["sh -c 'xargs cat' < names", 'names'],
+    ['f() { xargs cat; }; f < names', 'names'],
+    ['builtin exec < names; xargs cat', 'names'],
+    // A `-c` script that re-reads text (source, `.`, eval, exec, /dev/stdin) or holds an escape takes the words too.
+    ['xargs -a names bash -c \'printf "cat \\x241" | source /dev/stdin\' _', 'names'],
+    ["xargs -a names bash -c 'source /dev/stdin' _ <<< 'cat \"$1\"'", 'names'],
+    // An `exec` that eval or source runs may redirect every later xargs.
+    ["eval 'exec <<< .env'; xargs cat", 'exec'],
+    ["source <(echo 'exec <<< .env'); xargs cat", 'exec'],
+    // ... also spelled with quotes or a backslash inside the word.
+    ["eval 'ex\"\"ec <<< .env'; xargs cat", 'exec'],
+    ["eval 'e\\xec <<< .env'; xargs cat", 'exec'],
+    // A re-reading word in the `-c` script, spelled with quotes inside it, still takes the words.
+    ["xargs -a names bash -c 'so\"\"urce /dev/st\"\"din' _", 'names'],
+    ["xargs -a names bash -c 'ev\"\"al x' _", 'names'],
+    // A stage reading a process substitution writes what the guard does not render.
+    ['cat <(echo .env) | xargs cat', '<( )'],
+    ['cat < <(echo .env) | xargs cat', '<( )'],
+    ['paste <(echo .env) | xargs cat', '<( )'],
+    // A replace string after a protected name or a prefix of one, with stdin the guard cannot know.
+    ['ls -A | xargs -I{} cat .env{}', '.env{}'],
+    ['xargs -I@ cat config/.e@', 'config/.e@'],
+    // ... or after it, or around it, when some fill drawn from a protected name completes one.
+    ['ls | xargs -I{} cat {}nv', '{}nv'],
+    ['ls | xargs -I{} cat {}.env', '{}.env'],
+    ['ls | xargs -I{} cat x/{}env', 'x/{}env'],
+    ['ls | xargs -I@ cat .se@rets', '.se@rets'],
+    // #6408 Nit 1: ... also in the `-c` script of a shell xargs runs.
+    ["ls -A | xargs -I{} sh -c 'cat {}nv'", 'cat {}nv'],
+    // ... and when the stdin holds text the guard shows beside a stage it cannot know (second security review).
+    ["{ printf 'x\\n'; ls -A; } | xargs -I{} sh -c 'cat {}nv'", 'cat {}nv'],
+    ['{ echo x; ls -A; } | xargs -I{} cat {}nv', '{}nv'],
+    // The `-c` script is the first word after the shell's options, `--` included.
+    ['xargs sh -c -- \'cat "$1"\' _ < names', 'names'],
+    ['xargs sh -c -e \'cat "$1"\' _ < names', 'names'],
+    ['xargs -a names sh -c -- \'cat "$1"\' _', 'names'],
+    // Every call's stdin counts, and one the guard cannot read outranks one it can.
+    ['f() { xargs cat; }; f <<< a; f < names', 'names'],
+    ['f() { xargs cat; } <<< a; f < names', 'names'],
+    ['{ case x in a) xargs cat;; esac; } < names', 'names'],
+    ['( case x in a) :;; esac; xargs cat ) < names', 'names'],
+    // Redirects whose reach overlaps: the one the guard cannot read wins, whichever is inner or spread first.
+    ['{ { xargs cat; } < names; } <<< a', 'names'],
+    ['{ exec < names; xargs cat; } <<< a', 'names'],
+    ['while read l; do :; { xargs cat; } < names; done <<< a', 'names'],
+    ['while true; do xargs cat; done < names', 'names'],
+    ['if true; then xargs cat < names; fi', 'names'],
+    ['if true; then xargs -a names cat; fi', 'names'],
+    ['xargs -I{} cat .{} < names', 'names'],
+    // An expansion the guard does not perform in the text xargs reads makes that text unseen.
+    ['xargs cat <<< "$(<list)"', '$( )'],
+    ['xargs cat <<< "$(cat list)"', '$( )'],
+    ['xargs cat <<EOF\n$(cat list)\nEOF', '$(cat list)\n'],
+    ['echo "$(cat list)" | xargs cat', '$( )'],
+    ['cat <<< "$X" | xargs cat', '$X'],
+    // What a script, a function or a filter writes is not rendered: unseen when it may come from text the command
+    // holds or feeds it, as a `>( )` body's stdin is.
+    ["eval 'echo .env' | xargs cat", 'eval'],
+    ["bash -c 'echo .env' | xargs cat", 'bash'],
+    ['f() { echo .env; }; f | xargs cat', 'f'],
+    // #6408 Major 1: a join a skipped stage may break, or one with more outputs than it is built for, is unseen.
+    ['{ printf %s .e; false && printf %s x; printf %s nv; } | xargs cat', '&&'],
+    ['{ printf %s .e; if false; then printf %s x; fi; printf %s nv; } | xargs cat', 'if'],
+    [`{ ${"echo '\\t'; ".repeat(7)}} | xargs cat`, 'echo'],
+    // ... also a skip before the first output, a `&`, which leaves the order unknown, and a redirect that may still
+    // be stdout.
+    ['{ false && printf %s x; printf %s .e; printf %s nv; } | xargs cat', '&&'],
+    ['{ printf %s nv & printf %s .e; } | xargs cat', '&'],
+    ['{ printf %s .e >/dev/stdout; printf %s nv; } | xargs cat', '>'],
+    ['{ printf %s .e >&1; printf %s nv; } | xargs cat', '>'],
+    ['{ printf %s .e >"$OUT"; printf %s nv; } | xargs cat', '>'],
+    // ... and one to a descriptor or a device that a group's own redirect, `|&` or an `exec` may send back to the pipe.
+    ['{ printf %s .e >&2; printf %s nv; } 2>&1 | xargs cat', '>'],
+    ['{ printf %s .e; printf %s x >&2; printf %s nv; } | xargs cat', '>'],
+    ['{ printf %s .e >/dev/stderr; printf %s nv; } |& xargs cat', '>'],
+    ['{ printf %s .e >/dev/./stdout; printf %s nv; } | xargs cat', '>'],
+    ['{ printf %s .e >//dev/stdout; printf %s nv; } | xargs cat', '>'],
+    ['{ exec 3>&1 >/dev/null; printf %s .e >&3; printf %s nv >&3; } | xargs cat', 'exec'],
+    // ... and a loop, which may write one stage's text several times over.
+    ["for i in 1 2; do printf 'nv\\n.e'; done | xargs cat", 'for'],
+    ["{ while read l; do printf 'nv\\n.e'; done; } | xargs cat", 'while'],
+    ["printf '.env\\n' | sort | xargs cat", 'sort'],
+    ["printf '.env' | xargs echo | xargs cat", 'xargs'],
+    ['echo .env | tee >(xargs cat)', '>( )'],
+    // A brace the shell expands in an echo operand is not rendered either.
+    ['echo .en{v,} | xargs cat', '.en{v,}'],
+    // eval or source may define the function a later call runs.
+    ["eval 'f() { xargs cat; }'; f < names", 'names'],
+  ];
+  // The same denial for what a printf it does not render writes, and for a `-d` value it cannot decode,
+  // each under a code of its own, since the block names no file.
+  const UNRENDERED = [
+    ["printf '\\x2eenv\\n' | xargs cat", 'xargs-stdin-unrendered', '\\x2eenv\\n'],
+    ["printf '%b' '\\x2eenv' | xargs cat", 'xargs-stdin-unrendered', '%b \\x2eenv'],
+    ['xargs -d ab cat <<< x', 'xargs-delimiter-undecodable', 'ab'],
+    ["printf '\\x2eenv' | cat | xargs cat", 'xargs-stdin-unrendered', '\\x2eenv'],
+    ["printf '\\x2eenv' | tee | xargs cat", 'xargs-stdin-unrendered', '\\x2eenv'],
+    ["builtin printf '\\x2eenv' | xargs cat", 'xargs-stdin-unrendered', '\\x2eenv'],
+  ];
+  const ALLOWED = [
+    "xargs echo <<< 'cat .env'",
+    "xargs -a list bash -c 'echo hi' <<< 'cat .env'",
+    "printf 'a\\n' | xargs cat",
+    "printf '%s\\n' a b | xargs cat",
+    'xargs cat <<< README.md',
+    'xargs cat 3< names',
+    'xargs -a names echo',
+    '{ xargs echo; } < names',
+    "bash -c 'echo a | xargs cat' < names",
+    'sort < a.txt; ls | xargs cat',
+    'xargs -d x cat <<< a.envxb',
+    // A redirect on a group or an `exec` reaches only the commands inside the group, or after the `exec`.
+    'xargs cat; exec < list',
+    'xargs -r cat; { head -1; } < list',
+    // echo without -e prints an escape it does not know as it is.
+    "echo 'src\\build.log' | xargs cat",
+    'echo notes | xargs -I{} cat {}.txt',
+    // #6408 Major 1: lines that join to no protected name, and an unbuilt join under a command that takes no word.
+    '{ echo .e; echo nv; } | xargs cat',
+    `{ ${"echo '\\t'; ".repeat(7)}} | xargs sh -c 'echo hi'`,
+    // ... and an echo or printf it cannot render that names no protected file (Major 1 of the fifth review).
+    "printf '%d\\n' notes | xargs sh -c 'echo hi'",
+    "echo $X notes | xargs sh -c 'echo hi'",
+    '{ printf %s .e; false && printf %s x; printf %s nv; } | xargs echo',
+    // `()` or `case` in an operand defines no function and opens no case.
+    "echo '()'; xargs cat; exec < list",
+    'grep case notes.txt; xargs cat; exec < list',
+    // Nested xargs rescans its words once, not under every reading at each level.
+    "xargs xargs xargs xargs xargs xargs xargs xargs echo '(('",
+    // A quoted heredoc delimiter keeps the body literal; a command that reads nothing reads no expansion either.
+    "xargs cat <<'EOF'\n$(cat list)\nEOF",
+    // #6408 Major 2: a quoted heredoc keeps its `\<newline>`, so the name stays split.
+    "xargs cat <<'EOF'\n.e\\\nnv\nEOF",
+    'xargs echo <<< "$(cat list)"',
+    // A delimiter it cannot decode, with nothing it could split: the piped names are not knowable either way.
+    "find . | xargs -d '\\e' cat",
+    // A filter given nothing the command shows, and a glob (the documented `cat .e*` gap), stay as they were.
+    'ls | sort | xargs cat',
+    'ls | xargs -I{} cat {}.ts',
+    "ls | xargs -I{} sh -c 'cat {}.ts'",
+    'ls | xargs -I{} mv {} {}.bak',
+    // Not covered, as `cat list | xargs cat` is: a program that prints names from its own code.
+    "awk 'BEGIN{print \".env\"}' | xargs cat",
+    "python3 -c 'print(\".env\")' | xargs cat",
+    "printf '%s\\n' *.md | xargs wc -l",
+    // Not covered: a stage the guard cannot read piped in (`cat`, `find`), so `find … | xargs cat` stays allowed.
+    'cat names | xargs cat',
+  ];
+  // The READS rows `next` blocks too, named (control); every READS_AS_WRITTEN row is blocked there as well, and every
+  // allowed row allowed.
+  const CONTROL = new Set([
+    'xargs cat <<< .env',
+    "xargs cat <<'EOF'\nREADME.md .env\nEOF",
+    "xargs -I{} sh -c 'cat {}' <<< .env",
+    'find . -exec xargs cat \\; <<< .env',
+    'xargs sudo xargs cat <<< .env',
+    'xargs cat <<EOF\n.e\\\nnv\nEOF',
+    'xargs cat <<EOF\nx\\\nEOF\n.env\nEOF',
+    'xargs cat <<< .e\\\nnv',
+    'echo .e\\\nnv | xargs cat',
+    "printf '%s' .e\\\nnv | xargs cat",
+    'bash <<EOF\ncat .e\\\nnv\nEOF',
+    'for i in 1; do echo .env; done | xargs cat',
+    "printf '%d\\n' .env | xargs sh -c 'echo hi'",
+    "echo $X .env | xargs sh -c 'echo hi'",
+    'yes .env | head -n1 | xargs cat',
+    'jot -b .env 1 | head -n1 | xargs cat',
+    'seq -f .env 1 | head -n1 | xargs cat',
+  ]);
+
+  for (const cmd of READS) {
+    test(`blocks: ${JSON.stringify(cmd)}${CONTROL.has(cmd) ? ' (control)' : ''}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+    });
+  }
+  for (const [cmd, word] of READS_AS_WRITTEN) {
+    test(`blocks: ${JSON.stringify(cmd)} (control)`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: word });
+    });
+  }
+  for (const [cmd, source] of UNSEEN) {
+    test(`blocks as unseen: ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'xargs-input-unseen', tool: 'Bash', path: source });
+    });
+  }
+  for (const [cmd, code, source] of UNRENDERED) {
+    test(`blocks as ${code}: ${JSON.stringify(cmd)}`, () => {
+      assertBlocked(runHook(bash(cmd)), cmd, { code, tool: 'Bash', path: source });
+    });
+  }
+  for (const cmd of ALLOWED) {
+    test(`allows: ${JSON.stringify(cmd)} (control)`, () => {
+      assertAllowed(runHook(bash(cmd)), cmd);
+    });
+  }
+
+  // #6408 Minor 2 of the fifth review: an echo, a printf or a group of two piped into xargs, each reading judged on its
+  // own. The generator knows which stages the guard renders (`%s`, plain echo words) and which it cannot (a conversion
+  // or escape it does not read, an expansion), and draws whole names holding no `,` or `ab`, so the names xargs reads
+  // at blanks are the operands themselves. A group reaches the join of its outputs (sequenceJoins). No sub-command is
+  // in NON_READING_COMMANDS, which the guard skips before it reads xargs's input at all.
+  test('property: a protected name an echo or printf piped into xargs names is blocked; a rendered stdin naming none is allowed', () => {
+    const fcs = require('./helpers/fast-check-setup.cjs');
+    const PROTECTED = ['.env', '.env.local', '.secrets', 'config/.env.production'];
+    const OPERANDS = fcs.array(fcs.constantFrom(...PROTECTED, 'notes', 'a.txt', 'README.md'), { minLength: 1, maxLength: 2 });
+    const PRINTF = fcs.tuple(fcs.constantFrom(["'%s\\n'", true], ["'%d\\n'", false], ["'%b\\n'", false], ["'\\x2e%s\\n'", false]), OPERANDS)
+      .map(([[format, rendered], words]) => ({ text: `printf ${format} ${words.join(' ')}`, words, rendered }));
+    const ECHO = fcs.tuple(fcs.constantFrom(['', true], ['-e ', true], ['$X ', false]), OPERANDS)
+      .map(([[lead, rendered], words]) => ({ text: `echo ${lead}${words.join(' ')}`, words, rendered }));
+    const STAGE = fcs.oneof(PRINTF, ECHO);
+    const UPSTREAM = fcs.oneof(
+      STAGE.map((stage) => ({ text: stage.text, stages: [stage] })),
+      fcs.tuple(STAGE, STAGE).map((stages) => ({ text: `{ ${stages.map((st) => st.text).join('; ')}; }`, stages })),
+    );
+    // [xargs's options and sub-command, whether it reads as files the words xargs splits at blanks, whether its
+    // delimiter is one xargs decodes].
+    const SUB = fcs.constantFrom(['cat', true, true], ["sh -c 'echo hi'", false, true], ['-I{} cat {}', false, true],
+      ['-0 cat', false, true], ['-d , cat', false, true], ['-d ab cat', false, false]);
+    const UNSEEN_CODES = ['xargs-input-unseen', 'xargs-stdin-unrendered', 'xargs-delimiter-undecodable'];
+    const named = (stage) => stage.words.some((w) => PROTECTED.includes(w));
+    fcs.assert(fcs.property(UPSTREAM, SUB, (upstream, [sub, readsBlankWords, decodable]) => {
+      const cmd = `${upstream.text} | xargs ${sub}`;
+      const r = runHook(bash(cmd));
+      const code = r.status === 2 ? JSON.parse(r.stdout).code : null;
+      // (a) A protected name among the operands of the stage written last before the pipe is blocked, whatever that
+      // stage prints and whatever the sub-command does; one any rendered stage prints is blocked where `cat` reads it.
+      if (named(upstream.stages[upstream.stages.length - 1]) || (readsBlankWords && upstream.stages.some((st) => st.rendered && named(st)))) {
+        assert.equal(r.status, 2, `${cmd}: expected block, got exit ${r.status}`);
+        return;
+      }
+      // A name only an earlier stage holds, unrendered, not split out or under a script that takes no word: either verdict.
+      if (upstream.stages.some(named)) return;
+      // (b) Every stage rendered, a delimiter xargs decodes, and no protected name: allowed.
+      if (decodable && upstream.stages.every((st) => st.rendered)) return assertAllowed(r, cmd);
+      // (c) Otherwise allowed, or blocked only as input the guard cannot see.
+      assert.ok(r.status === 0 || UNSEEN_CODES.includes(code), `${cmd}: exit ${r.status}, code ${code}`);
+    }), { seed: 6408, numRuns: 60 });
+  });
+});
+
+// ─── #6282: filling xargs's replace string is charged to the scan budget ──────────────────────────────────────────
+//
+// Each operand holding the replace string is filled with each word xargs reads, so the work grows as their product;
+// it is charged before the loop, so a large product is command-too-complex rather than a scan that runs on.
+describe('gsd-secret-read-guard: filling xargs replace strings is charged to the scan budget (#6282)', () => {
+  const { scanBashCommand, workSpent } = require(HOOK_PATH);
+  const TOO_COMPLEX = { code: 'command-too-complex', text: '' };
+  const BIG = 2 ** 40;
+  const fill = (holders, words) => `xargs -I{} cat ${Array(holders).fill('x{}').join(' ')} <<< '${Array(words).fill('w').join(' ')}'`;
+
+  test('the fill is charged at least holders x words x 16', () => {
+    scanBashCommand(fill(40, 40), BIG, BIG);
+    assert.ok(workSpent().scan >= 40 * 40 * 16, `scan ${workSpent().scan}`);
+  });
+
+  test('a budget one short of the work is command-too-complex; the exact work and one more scan clean', () => {
+    const cmd = fill(30, 30);
+    scanBashCommand(cmd, BIG, BIG);
+    const limit = workSpent().scan;
+    assert.deepEqual(scanBashCommand(cmd, limit - 1, BIG), TOO_COMPLEX);
+    assert.equal(scanBashCommand(cmd, limit, BIG), null);
+    assert.equal(scanBashCommand(cmd, limit + 1, BIG), null);
+  });
+
+  test('600 holders filled with 600 words spends the default budget and is command-too-complex', () => {
+    assert.deepEqual(scanBashCommand(fill(600, 600)), TOO_COMPLEX);
+    assert.ok(workSpent().exhausted);
+  });
+});
+
 describe('gsd-secret-read-guard: constructs the tokenizer read differently from the shell (#5523)', () => {
   // Each command below runs `cat .env` in the shells named (bash 3.2, 5.2 and 5.3, dash
   // 0.5.12 and zsh 5.9 measured), and the guard allowed it: the tokenizer read one construct
@@ -6945,6 +7438,378 @@ describe('gsd-secret-read-guard: a heredoc or here-string that cat prints into a
         assertBlocked(runHook(bash(`cat <<< 'cat ${name}' | bash`)), name, { tool: 'Bash' });
         assertBlocked(runHook(bash(`bash <(cat <<EOF\ncat ${name}\nEOF\n)`)), name, { tool: 'Bash' });
         assertBlocked(runHook(bash(`source <(cat <<< 'cat ${name}')`)), name, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
+describe('regressions: #6584 — a line that starts with a heredoc delimiter inside a substitution ends the body and runs the rest', () => {
+  // bash 5.2 and 5.3 end the body of a heredoc opened inside `$( )` / `<( )` at a line that
+  // STARTS with the delimiter and run what follows it on that line, so the `cat <name>` below
+  // is a command bash executes. The guard ended a body only at a line equal to the delimiter
+  // and read that line as body text. The first eight shapes come from the issue's measured table;
+  // the controls are the issue's top-level and delimiter-then-paren rows plus benign bodies.
+  const shapes = (name) => [
+    ['double-quoted substitution', `echo "$(cat <<E\nE cat ${name})"; : "\nE\n)"`],
+    ['quoted tag', `echo "$(cat <<'E'\nE cat ${name})"; : "\nE\n)"`],
+    ['dash with a tabbed line', `echo "$(cat <<-E\n\tE cat ${name})"; : "\nE\n)"`],
+    ['no double quotes', `echo $(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['after a body line', `echo "$(cat <<E\nbody\nE cat ${name})"; : "\nE\n)"`],
+    ['process substitution', `cat <(cat <<E\nE cat ${name}); : \nE\n)`],
+    ['if branch', `echo "$(if :; then cat <<E\nE cat ${name})"; : "\nE\nfi)"`],
+    ['empty delimiter', `echo "$(cat <<""\ncat ${name})"; : "\n\n)"`],
+    // Beyond the issue's table: an array literal opens the same span, and two pending heredocs
+    // end at a prefix line in either order.
+    ['array literal', `echo "$(a=(cat <<E\nE cat ${name}))"`],
+    ['two heredocs, first ended by a prefix line', `echo "$(cat <<A <<B\nA cat ${name}\nB\n)"`],
+    ['two heredocs, second ended by a prefix line', `echo "$(cat <<A <<B\nA\nB cat ${name})"`],
+    // More distinct delimiters than the gate scans for: it hands the command to the budgeted pass instead.
+    ['twenty distinct delimiters before the prefix line', `echo "$(cat ${Array.from({ length: 20 }, (_, i) => `<<T${i}`).join(' ')}\nT0 cat ${name})"`],
+  ];
+
+  for (const [label, cmd] of shapes('.env')) {
+    test(`blocks the read on a delimiter-prefixed line: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every shape blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of shapes(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    // The same text with no substitution around it is not read by bash.
+    ['top-level heredoc whose body line starts with the tag', 'cat <<E\nE cat .env\nE'],
+    // A commit-message heredoc and a body line that only starts with the tag.
+    ['commit message heredoc', 'git commit -m "$(cat <<\'EOF\'\nfix: x\nEOF\n)"'],
+    ['prefix line holding no read inside a substitution', 'echo "$(cat <<E\nE is for everything\nE\n)"'],
+    ['two heredocs with benign prefix lines', 'echo "$(cat <<A <<B\nA x\nbody\nB\n)"'],
+    // The whole-line rule holds wherever no substitution surrounds the heredoc.
+    ['bash -c script with a prefix line', `bash -c 'cat <<E\nE cat .env\nE'`],
+    // `<<-` strips tabs only; spaces keep the line from starting with the tag.
+    ['dash heredoc with a space-led line', 'echo "$(cat <<-E\n  E cat .env\nE\n)"'],
+    ['CRLF line after the tag', 'echo "$(cat <<E\r\nE cat .env)"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('blocks a commit-message body line that starts with the tag and names a secret (bash 5.3 would end the body there)', () => {
+    assertBlocked(runHook(bash(`git commit -m "$(cat <<'EOF'\nEOFX see .env docs\nEOF\n)"`)), 'tag-prefixed commit line', { tool: 'Bash' });
+  });
+
+  test('keeps blocking the delimiter-then-paren shape', () => {
+    assertBlocked(runHook(bash('echo "$(cat <<E\nE)"; cat .env; : "\nE\n)"')), 'delimiter then paren', { tool: 'Bash' });
+  });
+});
+
+describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so it is scanned like sh -c', () => {
+  const forms = (name) => [
+    ['-c after the file', `flock /tmp/x -c "cat ${name}"`],
+    ['--command after the file', `flock /tmp/x --command "cat ${name}"`],
+    ['--comman prefix', `flock /tmp/x --comman "cat ${name}"`],
+    ['--comma prefix', `flock /tmp/x --comma "cat ${name}"`],
+    ['--comm prefix', `flock /tmp/x --comm "cat ${name}"`],
+    ['--com prefix', `flock /tmp/x --com "cat ${name}"`],
+    ['--command= attached value', `flock /tmp/x --command="cat ${name}"`],
+    ['-c attached value', `flock /tmp/x -c"cat ${name}"`],
+    ['option before the file', `flock -n /tmp/x -c "cat ${name}"`],
+    ['option with a value before the file', `flock -w 5 /tmp/x -c "cat ${name}"`],
+    ['option between file and -c', `flock /tmp/x -n -c "cat ${name}"`],
+    ['clustered options ending in c', `flock /tmp/x -nc "cat ${name}"`],
+    ['-c before the file', `flock -c "cat ${name}" /tmp/x`],
+    ['absolute path to flock', `/usr/bin/flock /tmp/x -c "cat ${name}"`],
+    ['nested flock string', `flock /tmp/x -c "flock /tmp/y -c 'cat ${name}'"`],
+    ['cluster ending in a value option -E', `flock -nE 3 /tmp/x -c "cat ${name}"`],
+    ['cluster ending in a value option -w', `flock -nw 5 /tmp/x -c "cat ${name}"`],
+    ['-- before the file', `flock -- /tmp/x -c "cat ${name}"`],
+    ['option then -- before the file with --command', `flock -n -- /tmp/x --command "cat ${name}"`],
+  ];
+
+  for (const [label, cmd] of forms('.env')) {
+    test(`blocks the string run by flock: ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  test('property: every form blocks for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        for (const [label, cmd] of forms(name)) {
+          assertBlocked(runHook(bash(cmd)), `${label} ${name}`, { tool: 'Bash' });
+        }
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  const allows = [
+    ['a benign -c string', 'flock /tmp/x -c "echo hi"'],
+    ['a benign --command string', 'flock /tmp/x --command "ls -a"'],
+    ['-c with no script (limit-1)', 'flock /tmp/x -c'],
+    ['a -c that belongs to the command, whose own operand names a secret', 'flock /tmp/x echo -c .env'],
+    ['a benign string naming an example file', 'flock /tmp/x -c "echo .env.example"'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('keeps blocking the command-word form', () => {
+    assertBlocked(runHook(bash('flock /tmp/x cat .env')), 'command word', { tool: 'Bash' });
+  });
+});
+
+describe('regressions: #6419 — GNU parallel and sem run the command the guard must read', () => {
+  // `parallel` runs its command string through a shell, runs a shell sub-command, reads arguments from stdin the way
+  // xargs does, and `sem` is `parallel --semaphore`. The guard had no launcher handling for either.
+  const blocked = [
+    ['a command string', "parallel 'cat .env' ::: x"],
+    ['a shell sub-command', "parallel sh -c 'cat .env' ::: x"],
+    ['a piped name', 'echo .env | parallel cat'],
+    ['a piped name and a replace string', 'echo .env | parallel cat {}'],
+    ['a piped name after options', 'echo .env | parallel -j2 -k cat'],
+    ['--pipe with a command string', "parallel --pipe 'cat .env' < /dev/null"],
+    ['sem with a command string', "sem 'cat .env'"],
+    ['sem with a shell', "sem sh -c 'cat .env'"],
+    ['a short option with an attached value', "parallel -j4 'cat .env' ::: x"],
+    ['a long option with a separate value', "parallel --jobs 2 'cat .env' ::: x"],
+    ['a short option with a separate value', "parallel -j 2 'cat .env' ::: x"],
+    ['commands read from stdin', "echo 'cat .env' | parallel"],
+    ['a command and words before the separator', 'parallel cat .env ::: x'],
+    ['a visible operand after the separator (unchanged)', 'parallel cat ::: .env'],
+    ['a launched parallel', "find . -exec parallel 'cat .env' ::: x \\;"],
+    ['an xargs-launched parallel', "echo x | xargs parallel 'cat .env' :::"],
+    ['arguments that are the commands', "parallel ::: 'cat .env'"],
+    ['arguments that are the commands after an option', "parallel -j2 ::: 'cat .env'"],
+    ['a here-string of commands', "parallel <<< 'cat .env'"],
+    ['a heredoc of commands', "parallel <<'E'\ncat .env\nE"],
+    ['a here-string of names', 'parallel cat <<< .env'],
+    ['an unlisted-looking valued option before the command', 'echo .env | parallel --tagstring echo cat'],
+    ['a short valued option before the command', 'echo .env | parallel -s 5 echo cat'],
+    ['an abbreviated long option', 'echo .env | parallel --job 2 cat'],
+    ['a template name through {.}', 'echo .env.example | parallel cat {.}'],
+    ['a template name through {.} in the arguments', 'parallel cat {.} ::: .env.example'],
+    ['a template name through {/.}', 'parallel cat {/.} ::: .env.example'],
+    ['--replace with no value', "parallel --replace 'cat .env' ::: x"],
+    ['the option terminator', "parallel -- 'cat .env' ::: x"],
+    ['a wrapper in front', "time parallel 'cat .env' ::: x"],
+    ['sudo in front', "sudo parallel 'cat .env' ::: x"],
+    ['the :::+ separator', "parallel 'cat .env' :::+ x"],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+    });
+  }
+
+  const allowed = [
+    ['an echo over arguments', 'parallel echo ::: a b'],
+    ['a command string that reads an ordinary file', "parallel 'cat README.md' ::: x"],
+    ['a replace string over visible arguments', 'parallel cat {} ::: a.txt b.txt'],
+    ['options and visible arguments', 'parallel -j4 gzip ::: a.log b.log'],
+    ['a piped ordinary name', 'echo README.md | parallel cat'],
+    ['a piped template name', 'echo .env.example | parallel cat'],
+    ['sem over an ordinary command', 'sem echo hi'],
+    ['--pipe, where stdin is data', 'echo .env | parallel --pipe cat'],
+    ['{.} over ordinary arguments', 'parallel cat {.} ::: a.txt'],
+    ['arguments that are ordinary commands', 'parallel ::: ls pwd'],
+    ['the file-list form (a documented gap)', 'parallel cat :::: list'],
+    ['--semaphore with an ordinary command', 'parallel --semaphore echo hi'],
+    ['stdin lines that are ordinary commands', "echo 'echo hi' | parallel"],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: any protected name piped into parallel cat is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo ${name} | parallel cat`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
+describe('regressions: #6899 — a quote inside a nested ${…} must not end the expansion at the inner brace', () => {
+  // `${V:+"${V##…}"}` is balanced. The plain reading closed the expansion at the INNER `}`, the next `"` opened
+  // a quote that swallowed the rest of the line into one word, and that word failed closed (a false deny) while
+  // anything after it was hidden from the scan (a missed read).
+  const allows = [
+    ['the minimal nested expansion with an inner double quote', 'cat ${GSD_WS:+"${GSD_WS##* }"}'],
+    ['the shipped verify-phase-goal line', 'PHASE_GOAL=$(gsd_run query roadmap.get-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal)'],
+    ['an inner single quote', "cat ${GSD_WS:+'${GSD_WS##* }'}"],
+    ['an inner quote in an echo argument', 'echo ${X:+"${X##*/}"} done'],
+    ['a nested expansion with no inner quote', 'cat ${GSD_WS:+${GSD_WS##* }}'],
+    // A reading trigger makes the guard scan the command under every shell reading and the as-before reading too:
+    // each must reach the same verdict as the plain reading.
+    ['the minimal shape beside a $\'…\' trigger', "cat $'a' ${GSD_WS:+\"${GSD_WS##* }\"}"],
+    ['the minimal shape beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  const blocked = [
+    ['a read after the nested expansion', 'echo ${X:+"${X##*/}"}; cat .env'],
+    ['a read after the shipped line shape', 'echo ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal; cat .env'],
+    ['a read after the nested expansion beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}; cat .env'],
+    ['a secret as the default', 'cat ${GSD_WS:-.env}'],
+    ['a secret as a nested default', 'cat ${GSD_WS:+"${GSD_WS:-.env}"}'],
+    ['a secret as a quoted default', 'cat ${GSD_WS:-".env"}'],
+    ['an expansion that never closes', 'cat ${GSD_WS:+"${GSD_WS##* }'],
+    ['a read inside a substitution beside the nested expansion', 'echo "$(cat ${X:+"${X##*/}"} .env)"'],
+    // The later close must not hide a read that ending the word at the first `}` exposes (isolated review).
+    ['a read the first-brace close exposes (valid name)', '"${x%\'$(${y:-"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (shorter)', '"${x%\'$(${"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (invalid name, next line)', '"${$(${"}"}}"\ncat .env'],
+    ['a quoted brace in a default, then a read', "echo ${x:-'}'}; cat .env"],
+    ['a double-quoted brace in a default, then a read', 'echo ${x:-"}"}; cat .env'],
+    ['a substitution in a quoted default', 'echo ${x:-"$(cat .env)"}'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  // The close of a nested expansion is looked for within NESTED_CLOSE_WINDOW (2048) characters of its `${`. Past it the
+  // first-brace close stands, as before #6899 (limit-1, limit, limit+1; the padding sits inside the expansion).
+  const padded = (pad) => `echo \${V:+"\${V##*/}${'a'.repeat(pad)}"}; cat .env`;
+  for (const [label, pad, verdict] of [['limit-1', 2033, 'blocked'], ['limit', 2034, 'blocked'], ['limit+1', 2035, 'allowed']]) {
+    test(`a read after a nested expansion that closes at the window: ${label} is ${verdict}`, () => {
+      const result = runHook(bash(padded(pad)));
+      if (verdict === 'blocked') assertBlocked(result, label, { tool: 'Bash' });
+      else assertAllowed(result, label);
+    });
+  }
+
+  test('property: a secret read after the nested expansion is blocked for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo \${X:+"\${X##*/}"}; cat ${name}`)), name, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  // Several nested expansions in one command: each can close later than the first brace, so the guard reads the text
+  // after the first brace once more per shape. The verdict must not depend on how many there are: a read after any
+  // count is blocked (never hidden by the count), and a small count with no read stays allowed.
+  const SHAPE = '${V:+"${V##*/}"}';
+  const repeated = (n) => Array(n).fill(SHAPE).join(' ');
+  for (const n of [1, 2, 9, 10, 11]) {
+    test(`allows ${n} nested expansions with no read after them`, () => {
+      assertAllowed(runHook(bash(`echo ${repeated(n)}; echo done`)), `${n} shapes`);
+    });
+  }
+  for (const n of [1, 2, 9, 10, 11, 40, 80]) {
+    test(`blocks a read after ${n} nested expansions`, () => {
+      assertBlocked(runHook(bash(`echo ${repeated(n)}; cat .env`)), `${n} shapes`, { tool: 'Bash' });
+    });
+  }
+
+  test('property: nested expansions over varied operators and trims stay allowed with no read, blocked with one', () => {
+    const op = fc.constantFrom(':+', '+', ':-', '-');
+    const trim = fc.constantFrom('##*/', '%%/*', '#*/', '%/*');
+    fc.assert(
+      fc.property(op, trim, fc.integer({ min: 1, max: 5 }), (o, t, n) => {
+        const shape = `\${V${o}"\${V${t}}"}`;
+        const body = Array(n).fill(shape).join(' ');
+        assertAllowed(runHook(bash(`echo ${body}; echo done`)), `${o} ${t} x${n}`);
+        assertBlocked(runHook(bash(`echo ${body}; cat .env`)), `${o} ${t} x${n}`, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
+describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protected file is a read', () => {
+  // bash sources $BASH_ENV before a non-interactive script; sh -i and bash in POSIX mode source $ENV. Either way the
+  // shell reads the file, so the assignment names it. The guard dropped every prefix assignment before judging.
+  const blocked = [
+    ['a BASH_ENV prefix', "BASH_ENV=./.env bash -c ':'"],
+    ['a BASH_ENV prefix with a bare name', "BASH_ENV=.env bash -c 'true'"],
+    ['an env assignment', 'env BASH_ENV=./.env bash script.sh'],
+    ['an ENV prefix on an interactive sh', "ENV=./.env sh -i -c ':'"],
+    ['a sudo assignment', 'sudo BASH_ENV=./.env bash -c :'],
+    ['a double-quoted value', 'BASH_ENV="./.env" bash -c :'],
+    ['a single-quoted value', "BASH_ENV='./.env' bash -c :"],
+    ['an absolute path', 'BASH_ENV=/work/proj/.env bash -c :'],
+    ['a home path', 'BASH_ENV=~/.env bash -c :'],
+    ['env -i', 'env -i BASH_ENV=.env bash -c :'],
+    ['an env split string', "env -S 'BASH_ENV=.env bash -c :'"],
+    ['a second prefix', 'A=1 BASH_ENV=.env bash -c :'],
+    ['a default value', 'BASH_ENV=${X:-.env} bash -c :'],
+    ['a suffixed secret name', 'BASH_ENV=.env.local bash -c :'],
+    ['a nested shell body', "bash -c 'BASH_ENV=.env bash -c :'"],
+    ['a find -exec command', 'find . -exec env BASH_ENV=.env bash -c : \\;'],
+    ['an xargs command', 'echo x | xargs env BASH_ENV=.env bash -c :'],
+    ['an export', 'export BASH_ENV=./.env; bash -c :'],
+    ['an export with a bare name', 'export BASH_ENV=.env; bash -c :'],
+    ['an assignment then an export', 'BASH_ENV=.env; export BASH_ENV; bash -c :'],
+    ['declare -x', 'declare -x BASH_ENV=.env; bash -c :'],
+    ['typeset -x ENV', 'typeset -x ENV=.env'],
+    ['local', 'local BASH_ENV=.env'],
+    ['readonly', 'readonly BASH_ENV=.env'],
+    ['a prefix after then', 'if true; then BASH_ENV=.env bash -c :; fi'],
+    ['a prefix after do', 'while true; do BASH_ENV=.env bash -c :; done'],
+    ['a prefix after !', '! BASH_ENV=.env bash -c :'],
+    ['a prefix in a brace group', '{ BASH_ENV=.env bash -c :; }'],
+    ['a prefix in a subshell', '( BASH_ENV=.env bash -c : )'],
+    ['a second assignment after sudo', 'sudo FOO=1 BASH_ENV=.env bash -c :'],
+    ['a command that starts no shell (the file is named, which is enough)', 'BASH_ENV=.env make'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+      // the denial names the file the assignment holds
+      assert.match(JSON.parse(runHook(bash(cmd)).stdout).path, /\.env/);
+    });
+  }
+
+  const allowed = [
+    ['a template name', 'BASH_ENV=.env.example bash -c :'],
+    ['an ordinary file', 'BASH_ENV=./notes.sh bash -c :'],
+    ['another variable naming the file', 'FOO=.env bash -c :'],
+    ['a lowercase name, which the shell does not read', 'bash_env=.env bash -c :'],
+    ['the text as an echo operand', 'echo BASH_ENV=.env'],
+    ['a shell with no assignment', 'bash -c :'],
+    ['ENV naming a template', 'ENV=.env.example sh -i'],
+    ['an ordinary file after then', 'if true; then BASH_ENV=notes bash -c :; fi'],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: BASH_ENV or ENV naming any protected file is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, fc.constantFrom('BASH_ENV', 'ENV'), (name, variable) => {
+        assertBlocked(runHook(bash(`${variable}=${name} bash -c :`)), name, { code: 'secret-read', tool: 'Bash' });
         return true;
       }),
       PROPERTY_RUNS,
