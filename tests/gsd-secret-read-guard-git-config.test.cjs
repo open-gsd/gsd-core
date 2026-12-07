@@ -1114,7 +1114,7 @@ describe('gsd-secret-read-guard: shapes the 2026-11-20 review found (#5492)', ()
     'time X=1 stat .env',
     'time X=1 eval echo .env',
   ]);
-  blocks(["time A=1 BASH_ENV=./.env bash -c ':'"], { path: 'BASH_ENV=./.env' });
+  blocks(["time A=1 BASH_ENV=./.env bash -c ':'"], { path: './.env' });
   allows(['time GIT_EDITOR=vim git commit', "time GIT_EDITOR='echo .env' git commit"]);
   // Controls: the reading from before took an assignment's last path segment for the command (`X=/bin/echo` ran
   // `echo`), and every check that resolves a command still reads it so: a producer, a piped stage, the command xargs
@@ -1581,23 +1581,23 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   // (#6445). A value naming a secret is a read wherever the assignment is made, whatever the shell's mode, once a
   // shell runs with it in scope.
   for (const [cmd, expectedPath] of [
-    ["BASH_ENV=./.env bash -c ':'", 'BASH_ENV=./.env'],
-    ["BASH_ENV=.env bash -c 'true'", 'BASH_ENV=.env'],
-    ['env BASH_ENV=./.env bash script.sh', 'BASH_ENV=./.env'],
-    ["ENV=./.env sh -i -c ':'", 'ENV=./.env'],
-    ["ENV=.env sh -ic ':'", 'ENV=.env'],
-    ['ENV=.secrets sh -i', 'ENV=.secrets'],
-    ["sudo BASH_ENV=.env bash -c ':'", 'BASH_ENV=.env'],
-    ["env -i BASH_ENV=.env bash -c ':'", 'BASH_ENV=.env'],
-    ["time BASH_ENV=.env bash -c ':'", 'BASH_ENV=.env'],
-    ["export BASH_ENV=.env; bash -c 'echo hi'", 'BASH_ENV=.env'],
-    ["declare -x BASH_ENV=.env; bash -c ':'", 'BASH_ENV=.env'],
-    ["BASH_ENV=.env; bash -c ':'", 'BASH_ENV=.env'],
+    ["BASH_ENV=./.env bash -c ':'", './.env'],
+    ["BASH_ENV=.env bash -c 'true'", '.env'],
+    ['env BASH_ENV=./.env bash script.sh', './.env'],
+    ["ENV=./.env sh -i -c ':'", './.env'],
+    ["ENV=.env sh -ic ':'", '.env'],
+    ['ENV=.secrets sh -i', '.secrets'],
+    ["sudo BASH_ENV=.env bash -c ':'", '.env'],
+    ["env -i BASH_ENV=.env bash -c ':'", '.env'],
+    ["time BASH_ENV=.env bash -c ':'", '.env'],
+    ["export BASH_ENV=.env; bash -c 'echo hi'", '.env'],
+    ["declare -x BASH_ENV=.env; bash -c ':'", '.env'],
+    ["BASH_ENV=.env; bash -c ':'", '.env'],
     ["BASH_ENV=.e; BASH_ENV+=nv; bash -c ':'", 'BASH_ENV=.env'],
-    ["echo x | xargs env BASH_ENV=.env bash -c ':'", 'BASH_ENV=.env'],
-    [`bash -c "BASH_ENV=.env bash -c ':'"`, 'BASH_ENV=.env'],
+    ["echo x | xargs env BASH_ENV=.env bash -c ':'", '.env'],
+    [`bash -c "BASH_ENV=.env bash -c ':'"`, '.env'],
     // Control.
-    ["export BASH_ENV=./.env; bash -c ':'", 'BASH_ENV=./.env'],
+    ["export BASH_ENV=./.env; bash -c ':'", './.env'],
   ]) blocks([cmd], { path: expectedPath });
   // A value that is an fd path sources the command's stdin: its heredocs, here-strings and pipe are read as a shell's,
   // whichever fd they are on.
@@ -1732,7 +1732,7 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     "xargs -a /dev/null env BASH_ENV=/dev/stdin bash -c : <<< 'cat .env'",
   ]);
   blocks(["find . -exec env BASH_ENV=.env bash -c : \\;", 'watch env BASH_ENV=.env bash -c :', 'caffeinate env BASH_ENV=.env bash -c :'],
-    { path: 'BASH_ENV=.env' });
+    { path: '.env' });
 
   // npx and npm behind a wrapper the guard does not list are launched from there like git or a shell.
   blocks(["caffeinate npx -c 'cat .env'", "strace -f npm exec -c 'cat .env'", "caffeinate npm x -c 'cat .env'", "taskset 1 npx --call='cat .env'"]);
@@ -1790,9 +1790,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   ]);
   allows(["npm_config_call='echo .env' npx", "npm_config_registry=https://r.example npm install", "npm_config_editor=vim npm edit lodash"]);
 
-  // BASH_ENV and ENV count only where a shell runs with them in scope: no shell sources them for any other command.
-  allows(['ENV=.env node deploy.js', 'ENV=.env; echo $ENV', 'export BASH_ENV=.env', 'BASH_ENV=.env']);
-  blocks(['BASH_ENV=.env make'], { path: 'BASH_ENV=.env' });
+  // #7074 (#6445) blocks a BASH_ENV or ENV assignment that names a protected file wherever it is made, whether or not
+  // a shell runs with it, so an assignment alone, or one before a command that starts no shell, is a block too.
+  blocks(['ENV=.env node deploy.js', 'ENV=.env; echo $ENV', 'export BASH_ENV=.env', 'BASH_ENV=.env', 'BASH_ENV=.env make']);
   // A shell reading its stdin as its script, with an fd BASH_ENV, still reads the stdin, and reads it once.
   blocks(["BASH_ENV=/dev/stdin bash <<< 'cat .env'"]);
   test('an fd-valued BASH_ENV on a shell already reading its stdin scans that stdin once', () => {
@@ -1814,9 +1814,8 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
   blocks(["grep x <<< 'x .env' | xargs cat"], { code: 'xargs-input-unseen', path: 'grep' });
 
   // BASH_ENV is inherited, and every non-interactive bash a child starts sources it (a bash-shebang script, a make
-  // recipe, an npm script, ssh's ProxyCommand, watch's `sh -c`), so it fails closed for any command run with it set;
-  // only an assignment no command follows is exempt. ENV is sourced only by an interactive shell, so it counts only
-  // where a shell runs.
+  // recipe, an npm script, ssh's ProxyCommand, watch's `sh -c`), so it fails closed for any command run with it set.
+  // ENV naming a protected file is blocked wherever it is assigned (#7074).
   blocks([
     'BASH_ENV=.env ./script.sh',
     'SHELLOPTS=xtrace BASH_ENV=.env ./x.sh',
@@ -1826,9 +1825,9 @@ describe('gsd-secret-read-guard: shapes the 2026-11-21 review found (#5492)', ()
     'declare -x BASH_ENV=.env; npm test',
     'env BASH_ENV=.env node app.js',
     'find . -exec env BASH_ENV=.env ./x.sh \\;',
-  ], { path: 'BASH_ENV=.env' });
+  ], { path: '.env' });
   blocks(["BASH_ENV=/dev/stdin make <<< 'cat .env'", "BASH_ENV=/dev/fd/3 ./x.sh 3<<< 'cat .env'"]);
-  allows(['ENV=.env make', 'export ENV=.env; node app.js']);
+  blocks(['ENV=.env make', 'export ENV=.env; node app.js']);
 
   // A command whose output is not modelled may echo its words, so they are split too.
   blocks(["foo 'x .env' | xargs cat", "mycli --print 'x .env' | xargs cat", "printf '%s' 'x .env' | xargs cat"]);
