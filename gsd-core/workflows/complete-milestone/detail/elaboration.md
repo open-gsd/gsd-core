@@ -200,7 +200,7 @@ AskUserQuestion with options: Squash merge (Recommended), Merge with history, De
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
 # The squash commits record the whole index, so a foreign staged file would ride along (the milestone's own REQUIREMENTS.md deletion is staged by design).
-REPO_TOP=$(git rev-parse --show-toplevel) || exit 1
+REPO_TOP=$(gsd_run query project-context --raw) || exit 1
 STAGED_LIST=$(mktemp) || exit 1
 trap 'rm -f "$STAGED_LIST"' EXIT
 # -z prints raw paths (git quotes a backslash, quote or tab otherwise); each NUL-delimited status/path pair is matched whole by bash, as in git_commit_milestone. --ignore-submodules=none: a user or .gitmodules setting of `all` would hide a staged submodule bump.
@@ -245,7 +245,7 @@ git checkout "$CURRENT_BRANCH"
 ```bash
 CURRENT_BRANCH=$(git branch --show-current)
 # The merge commits record the whole index, so a foreign staged file would ride along (the milestone's own REQUIREMENTS.md deletion is staged by design).
-REPO_TOP=$(git rev-parse --show-toplevel) || exit 1
+REPO_TOP=$(gsd_run query project-context --raw) || exit 1
 STAGED_LIST=$(mktemp) || exit 1
 trap 'rm -f "$STAGED_LIST"' EXIT
 # -z prints raw paths (git quotes a backslash, quote or tab otherwise); each NUL-delimited status/path pair is matched whole by bash, as in git_commit_milestone. --ignore-submodules=none: a user or .gitmodules setting of `all` would hide a staged submodule bump.

@@ -556,7 +556,7 @@ Commit the REQUIREMENTS.md deletion (archive files and ROADMAP.md were already c
 # --no-renames: a staged add with identical content turns the deletion into a rename entry that --diff-filter=D hides.
 # -z prints raw paths (git quotes non-ASCII, backslash and quote characters otherwise); `:(literal)` stops glob characters in the path expanding.
 # The list stays NUL-delimited and each path is matched whole by bash (`read -d ''`, `[[ =~ ]]`), so a newline in a path cannot fake a second path or a `.planning/` parent. Not `grep -z`: BSD grep on macOS anchors `^` and `$` at embedded newlines.
-TOP=$(git rev-parse --show-toplevel) || exit 1
+TOP=$(gsd_run query project-context --raw) || exit 1
 LIST=$(mktemp) || exit 1
 trap 'rm -f "$LIST"' EXIT
 git -C "$TOP" diff --cached --name-only -z --no-renames --diff-filter=D > "$LIST" || { echo "git diff failed: cannot list the staged deletions" >&2; exit 1; }

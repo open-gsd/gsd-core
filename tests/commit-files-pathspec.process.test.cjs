@@ -75,13 +75,15 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     assert.ok(blk, `${rel}: bash fence after ${marker}`);
     return scope.slice(blk.openLineIdx + 1, blk.closeLineIdx);
   };
+  // The complete-milestone fences ask the Project Context seam for the repo top; run the shipped CLI behind gsd_run.
+  const GSD_RUN = `gsd_run() { node '${path.join(root, 'gsd-core', 'bin', 'gsd-tools.cjs').replace(/\\/g, '/')}' "$@"; }\n`;
   // The elaboration.md merge guard: the bash fence after `marker`, cut before its `git checkout`.
   const guard = (marker) => {
     const l = bashFenceAfter('gsd-core/workflows/complete-milestone/detail/elaboration.md', marker);
     const cut = l.findIndex((x) => x.startsWith('git checkout'));
     // allow-test-rule: source-text-is-the-product (#5211)
     assert.notEqual(cut, -1, `elaboration.md: git checkout follows the guard after ${marker}`);
-    return l.slice(0, cut).join('\n');
+    return GSD_RUN + l.slice(0, cut).join('\n');
   };
 
   test('fast.md commit fence (scratch repo): commit_docs=true commits .planning, commit_docs=false excludes it', (t) => {
@@ -288,7 +290,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
   });
   describe('complete-milestone git_commit_milestone fence (scratch repo)', () => {
     // Read lazily so a missing step fails one test, not the whole file at collection.
-    const fenceOf = () => bashFenceAfter('gsd-core/workflows/complete-milestone.md', '<step name="git_commit_milestone">', true).join('\n');
+    const fenceOf = () => GSD_RUN + bashFenceAfter('gsd-core/workflows/complete-milestone.md', '<step name="git_commit_milestone">', true).join('\n');
 
     // Seeds `rm` + a stray, stages the deletions and the stray's edit, then runs the fence from `sub`.
     function run(rm, sub = '.', stageMore = () => {}) {
