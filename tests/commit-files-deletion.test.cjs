@@ -310,6 +310,86 @@ describe('commit --files-removed: caller-declared deletions record a move (#4208
     assert.deepStrictEqual(nameStatus(), ['D\t.planning/todos/pending/mine.md']);
   });
 
+  const tmpGit = (args) => gitOrThrow(args, { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+  const commitJson = (args) => JSON.parse(runGsdTools(args, tmpDir).output);
+  const disablePhase1Docs = () => fs.writeFileSync(
+    path.join(tmpDir, '.planning', 'config.json'),
+    JSON.stringify({ phase_commit_docs: { 1: false } }),
+  );
+
+  // Seeds a committed phase backup, sets `phase_commit_docs: { 1: false }` and deletes the backup.
+  function seedPhaseBackup() {
+    const rel = '.planning/phases/01-x/01-REVIEW-FIX.iter1.md';
+    fs.mkdirSync(path.join(tmpDir, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, rel), 'backup\n');
+    tmpGit(['add', rel]);
+    tmpGit(['commit', '-m', 'seed a phase backup']);
+    const head = tmpGit(['rev-parse', 'HEAD']).trim();
+    disablePhase1Docs();
+    fs.unlinkSync(path.join(tmpDir, rel));
+    return { rel, head };
+  }
+
+  // #5506: a removal-only call under a phase dir resolves the tier-1 phase_commit_docs override.
+  test('a removal-only commit under a phase dir honors phase_commit_docs false', () => {
+    const { rel, head } = seedPhaseBackup();
+    const parsed = commitJson(['commit', 'docs(01): remove spent backup', '--files-removed', rel]);
+    assert.strictEqual(parsed.skipped, true, JSON.stringify(parsed));
+    assert.strictEqual(tmpGit(['rev-parse', 'HEAD']).trim(), head);
+  });
+
+  // Mixed call: `--files` names no phase, the removed path does;
+  // the phase resolves from both lists.
+  test('a mixed commit whose only phase path is removed honors phase_commit_docs false', () => {
+    const { rel, head } = seedPhaseBackup();
+    const parsed = commitJson([
+      'commit', 'docs(01): roadmap and backup',
+      '--files', '.planning/ROADMAP.md', '--files-removed', rel,
+    ]);
+    assert.strictEqual(parsed.skipped, true, JSON.stringify(parsed));
+    assert.strictEqual(tmpGit(['rev-parse', 'HEAD']).trim(), head);
+  });
+
+  // `--files` comes first: its phase 02 (no override) decides,
+  // so a removal under phase 01 (override false) still commits.
+  test('the phase of --files wins over the phase of --files-removed', () => {
+    const { rel } = seedPhaseBackup();
+    const added = '.planning/phases/02-y/02-PLAN.md';
+    fs.mkdirSync(path.join(tmpDir, path.dirname(added)), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, added), 'plan\n');
+    const parsed = commitJson(
+      ['commit', 'docs(02): plan and drop backup', '--files', added, '--files-removed', rel],
+    );
+    assert.strictEqual(parsed.committed, true, JSON.stringify(parsed));
+    assert.deepStrictEqual(nameStatus(), ['A\t' + added, 'D\t' + rel]);
+  });
+
+  // Near case: a `01-` path outside `.planning/phases/` resolves no phase (#2539 anchor),
+  // so the override does not apply.
+  test('a removal-only 01- path outside a phase dir ignores phase_commit_docs false', () => {
+    const rel = '.planning/todos/pending/01-mine.md';
+    fs.writeFileSync(path.join(tmpDir, rel), 'todo\n');
+    tmpGit(['add', rel]);
+    tmpGit(['commit', '-m', 'seed a 01- todo']);
+    disablePhase1Docs();
+    fs.unlinkSync(path.join(tmpDir, rel));
+    const parsed = commitJson(['commit', 'docs: drop a todo', '--files-removed', rel]);
+    assert.strictEqual(parsed.committed, true, JSON.stringify(parsed));
+    assert.deepStrictEqual(nameStatus(), ['D\t' + rel]);
+  });
+
+  // The shipped cleanup call (gsd-core/workflows/cleanup.md) passes the bare
+  // `.planning/phases/` entry:
+  // no phase segment follows, so no override applies and the removal still commits.
+  test('a removal-only commit of the bare phases/ entry ignores phase_commit_docs false', () => {
+    const { rel } = seedPhaseBackup();
+    const parsed = commitJson(
+      ['commit', 'docs: archive phases', '--files-removed', '.planning/phases/'],
+    );
+    assert.strictEqual(parsed.committed, true, JSON.stringify(parsed));
+    assert.deepStrictEqual(nameStatus(), ['D\t' + rel]);
+  });
+
   test('a deletion staged by this call is rolled back when a later entry fails', () => {
     // Ordering: the good removal is processed first, then the contradicted one.
     fs.copyFileSync(path.join(tmpDir, COMPLETED, 'mine.md'), path.join(tmpDir, PENDING, 'stays-put.md'));
