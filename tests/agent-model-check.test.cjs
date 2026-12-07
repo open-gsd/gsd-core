@@ -705,6 +705,20 @@ describe('agent-model-check.js: #5328 — Agent() model vs resolved model', () =
     assert.equal(process.env.GSD_WORKSTREAM, undefined, 'the hook restores the environment');
   });
 
+  test('a workstream-level resolve_model_ids "omit" shapes the baseline as init resolves it', (t) => {
+    isolateSessionEnv(t);
+    setup(t, { dynamic_routing: { enabled: true, tier_models: { light: 'haiku', standard: 'haiku', heavy: 'haiku' } } });
+    const ws = path.join(project, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'config.json'), JSON.stringify({ resolve_model_ids: 'omit' }));
+    fs.writeFileSync(path.join(project, '.planning', 'active-workstream'), 'alpha');
+    const r = runGsdTools(['resolve-model', 'gsd-planner'], project, { GSD_WORKSTREAM: 'alpha' });
+    assert.ok(r.success, r.error);
+    const { model } = parsedObject(r.output);
+    assert.notEqual(model, 'haiku', 'positive control: the omit gate changes what init resolves');
+    assert.equal(evaluate({ ...dispatch('gsd-planner', model || 'opus'), session_id: 'sess-o' }).action, 'allow');
+  });
+
   // The init --ws carry lives under os.tmpdir(), keyed by project and session: clear every one a test makes.
   const carryStore = () => require('../gsd-core/bin/lib/active-workstream-store.cjs');
   function clearCarries(t, ...sessions) {
