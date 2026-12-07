@@ -354,8 +354,9 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(read('gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md'), /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto"\)/);
     assert.match(read('gsd-core/workflows/transition.md'), /\/gsd:plan-phase \[X\+1\] --auto/);
     const auto = read('gsd-core/workflows/autonomous.md');
-    const calls = auto.split('\n').filter((l) => /gsd-plan-phase\\?", args=\\?"\$\{PHASE_NUM\}/.test(l));
-    assert.ok(calls.length >= 3, 'autonomous invokes plan-phase');
+    const withGapStep = `${auto}\n${read('gsd-core/workflows/autonomous/steps/gap-closure.md')}`;
+    const calls = withGapStep.split('\n').filter((l) => /gsd-plan-phase\\?", args=\\?"\$\{PHASE_NUM\}/.test(l));
+    assert.ok(calls.length >= 4, 'autonomous and its gap-closure step invoke plan-phase');
     for (const l of calls) assert.doesNotMatch(l, /--auto|--chain/, l);
     assert.match(auto.replace(/\s+/g, ' '), /run_in_background=true, prompt="Background: no AskUserQuestion\. Run plan-phase for phase \$\{PHASE_NUM\}/);
     // The converge strategy's background dispatch runs plan-review-convergence, and plan-phase inside it, in a

@@ -9,7 +9,7 @@
 // files are all read (a missing one is a finding, where the test skipped it). Was tests/workflow-jq-dependency.test.cjs.
 
 const WF = 'gsd-core/workflows';
-const AUDITED = ['review.md', 'plan-phase.md', 'ship.md', 'debug.md', 'autonomous.md', 'ai-integration-phase.md', 'eval-review.md', 'update.md'];
+const AUDITED = ['review.md', 'plan-phase.md', 'ship.md', 'debug.md', 'autonomous.md', 'autonomous/steps/gap-closure.md', 'ai-integration-phase.md', 'eval-review.md', 'update.md'];
 
 const LANES_MARKER = 'jq-dependent reviewer lanes';
 const FAMILIES = ['config-get', 'resolve-model', 'verification.status', 'resolve-execution'];

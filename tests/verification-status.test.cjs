@@ -5893,7 +5893,7 @@ describe('#5118 G: workflows surface verification-status errors instead of readi
         });
       }
     }
-    assert.ok(seen >= 3, `non-vacuous: expected the two autonomous reads and the wave read, saw ${seen}`);
+    assert.ok(seen >= 3, `non-vacuous: expected the autonomous read, the gap-closure step read and the wave read, saw ${seen}`);
   });
 
   // Review H: the CLI error already names the report (sanitized); a workflow
