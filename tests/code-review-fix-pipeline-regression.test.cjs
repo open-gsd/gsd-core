@@ -992,7 +992,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
   // the two removals that only an --fix / --fix --auto run makes (other runs keep their old
   // cleanup)
   const CALL_FLAG = '[ "$FIX_FLAG" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
-  const CALL_AUTO = '[ "${FIX_AUTO:-}" != "true" ] || gsd_run lane-evidence-clear "$REVIEW_PATH" || true';
+  const IF_AUTO = 'if [ "${FIX_AUTO:-}" = "true" ]; then';
   const FIX_ENV = '; FIX_FLAG=true; FIX_AUTO=true';
   // dispatch_reviewer_lanes run for real; only `review-lane dispatch-step` (it would spawn a CLI)
   // is stubbed to return `results`. It is the one fence that holds EXTERNAL_EVIDENCE_BLOCK and
@@ -1019,7 +1019,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     'check_review_status': () => lines(stepRegion(FIX, 'check_review_status'), CALL, CALL),
     'spawn_fixer': () => lines(stepRegion(FIX, 'spawn_fixer'), CALL, CALL),
     // the reviewer-failure exit reuses the REVIEW_PATH spawn_reviewer's step already derived
-    'spawn_reviewer': () => lines(stepRegion(REVIEW, 'spawn_reviewer'), CALL_AUTO, CALL_AUTO),
+    'spawn_reviewer': () => lines(stepRegion(REVIEW, 'spawn_reviewer'), IF_AUTO, 'fi'),
   };
 
   for (const [name, snippet] of Object.entries(REMOVALS)) {
@@ -1220,6 +1220,16 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
       bash(`${envOf(sb)}${FIX_ENV}; REVIEW_PATH="${sentinel}"\n${REMOVALS.spawn_reviewer()}`);
       assert.deepStrictEqual([fs.existsSync(state), fs.existsSync(lanes)], [false, false]);
     });
+  });
+
+  test('the reviewer-failure fence removes a --fix --auto lane dir that no state names', { skip: SKIP_BASH_BLOCK }, (t) => {
+    const keeps = ['true', 'false'].map((fixAuto) => sandbox(t, (sb) => {
+      const lanes = sb.lane('abc123');
+      bash(`${envOf(sb)}; FIX_AUTO=${fixAuto}; ${REVIEW_PATH_EXPR}; LANE_RUN_DIR="${lanes}"\n${REMOVALS.spawn_reviewer()}`);
+      return fs.existsSync(lanes);
+    }));
+    // A run without --fix --auto keeps its cleanup unchanged (#5019 out of scope).
+    assert.deepStrictEqual(keeps, [false, true]);
   });
 
   test('a stdin read failure in persist still lets commit_review remove the lane dir, from a fresh shell', { skip: SKIP_BASH_BLOCK }, (t) => {
