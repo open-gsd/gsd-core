@@ -220,7 +220,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
   test('a workstream scope reaches every lookup and the write', () => {
     const { res, calls } = runBegin({ ws: '--ws alpha' });
     assertSeamExit(assert, res, 0, 'the block must run to completion');
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 4);
     for (const c of calls) assert.ok(c.includes('--ws=alpha'), `missing --ws=alpha in: ${c}`);
   });
 

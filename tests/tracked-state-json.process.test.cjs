@@ -316,7 +316,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('s=$(git diff --cached') && l.includes('state'));
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
     assert.ok(line, 'execute-phase.md holds the migration commit line');
     const bash = (gsdRun) => {
       const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: { ...isolatedEnv({ home: tmpDir, path: process.env.PATH }), GIT_LITERAL_PATHSPECS: '1' }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
@@ -335,6 +335,20 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     runLine();
     assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), unmigrated);
     git(tmpDir, 'rm', '-q', '-f', 'user.txt');
+    // Nor beside the user's own staged line in the rule file the migration wrote.
+    const ruleFile = path.join(tmpDir, '.planning', '.gitignore');
+    const rule = fs.readFileSync(ruleFile);
+    fs.appendFileSync(ruleFile, 'mine\n');
+    git(tmpDir, 'add', '.planning/.gitignore');
+    runLine();
+    assert.strictEqual(git(tmpDir, 'rev-parse', 'HEAD'), unmigrated);
+    fs.writeFileSync(ruleFile, rule);
+    git(tmpDir, 'add', '.planning/.gitignore');
+    // A project no git repo owns has no staged migration: a skip, not the not-a-repo refusal.
+    const plain = createTempProject();
+    t.after(() => cleanup(plain));
+    const skip = runGsdTools(['commit', 'docs: untrack state.json', '--staged-migration', '--files', '.planning/STATE.md'], plain);
+    assert.strictEqual(JSON.parse(skip.output).reason, 'no_staged_migration');
     runLine();
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');

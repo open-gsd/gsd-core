@@ -2156,7 +2156,43 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   );
 }
 
-function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[]): void {
+/** Every path the index of the worktree rooted at `cwd` changes against HEAD. */
+function listIndexChanges(cwd: string): Set<string> {
+  return new Set(
+    execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd })
+      .stdout.split('\0').filter(Boolean),
+  );
+}
+
+/**
+ * The staged paths that are the #5505 state.json migration's, named from the worktree root.
+ * The git call runs only when something is staged. Names come from git's own output and may hold
+ * glob characters, so they are literal pathspecs downstream. A probe git cannot answer (non-zero
+ * exit, timeout) lists nothing: the migration stays staged and the next `commit` carries it.
+ */
+function listStagedMigration(ctx: ProjectContext, preStaged: Set<string>): string[] {
+  if (preStaged.size === 0) return [];
+  const probe = execGit(
+    ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
+    { cwd: ctx.projectRoot, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
+  );
+  if (probe.exitCode !== 0) {
+    process.stderr.write(`warning: could not list the staged state.json migration (${(probe.stderr || 'git timed out').trim()}); it stays staged for the next \`commit\`.\n`);
+    return [];
+  }
+  return probe.stdout.split('\0').filter(Boolean)
+    // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
+    .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(ctx, x) ? [x] : []))
+    // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir: keep the rule file of a publish path only
+    .filter((p) => isStateJsonRuleFile(ctx, p) || isStateJsonPublishPath(ctx, p))
+    // a rule file counts as the migration's only when its staged change is exactly the added `/state.json` line:
+    // any other staged line in it is the user's own edit and stays out of this commit (`ruleFileChange`, the reader the migration's gate uses too)
+    .filter((p) => !isStateJsonRuleFile(ctx, p) || ruleFileChange(ctx.projectRoot, p, 'state.json', true) === 'ours')
+    // listed from the project; the index and the commit run in the worktree root
+    .map((p) => toPosixPath(path.join(path.relative(canonicalPath(ctx.worktreeRoot), canonicalPath(ctx.projectRoot)), p)));
+}
+
+function cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean, filesRemoved?: string[], stagedMigrationOnly?: boolean): void {
   requireProjectContext(ctx, 'cmdCommit');
   // ADR-4908 §3: git and the commit run in worktreeRoot; `.planning` content and config
   // resolve against projectRoot.
@@ -2194,6 +2230,17 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
     };
     output(result, raw, 'skipped');
     return;
+  }
+
+  // #5505 `--staged-migration`: commit only when the index holds a state.json removal and nothing but
+  // the migration's paths. Anything else is a skip, before any branch switch or staging.
+  if (stagedMigrationOnly) {
+    const staged = listIndexChanges(cwd);
+    const migration = listStagedMigration(ctx, staged);
+    if (!migration.some((p) => p.endsWith('state.json')) || ![...staged].every((p) => migration.includes(p))) {
+      output({ committed: false, skipped: true, hash: null, reason: 'no_staged_migration' }, raw, 'skipped');
+      return;
+    }
   }
 
   // #6043: refuse before branching or staging, and only AFTER the commit_docs
@@ -2414,10 +2461,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // fixture: a caller-staged deletion vanished from `diff --cached` after an
   // unrelated declaration failed. Pre-existing -- it governs the `--files` side
   // too -- and a no-op when the project IS the repo root.
-  const preStaged = new Set(
-    execGit(['diff', '--cached', '--name-only', '-z', '--no-renames', '--relative'], { cwd })
-      .stdout.split('\0').filter(Boolean),
-  );
+  const preStaged = listIndexChanges(cwd);
   for (const file of filesToStage) {
     const fullPath = path.resolve(cwd, file);
     if (!fs.existsSync(fullPath)) {
@@ -2483,29 +2527,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
-  // A probe git cannot answer (non-zero exit, timeout) carries nothing: the migration stays staged and the next
-  // `commit` carries it.
-  const migrationProbe = explicitFiles && preStaged.size > 0
-    ? execGit(
-        ['diff', '--cached', '--name-status', '-z', '--no-renames', '--diff-filter=ADM', '--relative', '--', ...STATE_JSON_PATHSPECS, ...STATE_JSON_IGNORE_PATHSPECS],
-        { cwd: ctx.projectRoot, timeout: GIT_PROBE_TIMEOUT_MS, env: STATE_JSON_GIT_ENV },
-      )
-    : null;
-  if (migrationProbe && migrationProbe.exitCode !== 0) {
-    process.stderr.write(`warning: could not list the staged state.json migration (${(migrationProbe.stderr || 'git timed out').trim()}); it stays staged for the next \`commit\`.\n`);
-  }
-  const migrationStaged = migrationProbe && migrationProbe.exitCode === 0
-    ? migrationProbe.stdout.split('\0').filter(Boolean)
-        // status, path pairs: the migration only removes a state.json, so a staged edit of one (a copy a `!` rule keeps tracked) is the user's
-        .flatMap((x, i, all) => (i % 2 === 1 && (all[i - 1] === 'D') === !isStateJsonRuleFile(ctx, x) ? [x] : []))
-        // the ignore-rule pathspecs also match `.planning/<dir>/.gitignore` of a non-project dir: keep the rule file of a publish path only
-        .filter((p) => isStateJsonRuleFile(ctx, p) || isStateJsonPublishPath(ctx, p))
-        // a rule file counts as the migration's only when its staged change is exactly the added `/state.json` line:
-        // any other staged line in it is the user's own edit and stays out of this commit (`ruleFileChange`, the reader the migration's gate uses too)
-        .filter((p) => !isStateJsonRuleFile(ctx, p) || ruleFileChange(ctx.projectRoot, p, 'state.json', true) === 'ours')
-        // listed from the project; the index and the commit below run in the worktree root
-        .map((p) => toPosixPath(path.join(path.relative(canonicalPath(cwd), canonicalPath(ctx.projectRoot)), p)))
-    : [];
+  const migrationStaged = explicitFiles ? listStagedMigration(ctx, preStaged) : [];
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
   const declaredRemovals = stageDeclaredRemovals(cwd, removedDeclared);
   const removedEntries = declaredRemovals.removedEntries;
