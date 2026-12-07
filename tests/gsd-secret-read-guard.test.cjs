@@ -6116,21 +6116,6 @@ describe('findSecretRead returns one result shape (#5255)', () => {
 });
 
 /**
- * #4432: `hooks.secret_read_exempt` in `.planning/config.json` lets a project
- * exempt a named file from this guard, but only a file committed in HEAD as a
- * regular blob; Read/Grep resolve a relative path against the payload `cwd`,
- * Bash honors absolute paths only.
- *
- * Matrix rows covered (50-test-matrix.md, suite H):
- *   1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 23 32 33 34 35 38
- * Rows 17-22, 24-31, 36, 37, 41, 43 are suite L (tests/secret-read-exemptions.test.cjs);
- * rows 39-40 are suite C (tests/config.test.cjs).
- *
- * Fixture: a real git repo whose HEAD commits `.env.production` (the template,
- * content `KEY=CHANGE_ME`) and `.secrets`; `.env` and `apps/api/.env.production`
- * are left untracked.
- */
-/**
  * #6115: a `${…}` whose text before its first `}` holds a quote, a backslash, a backtick, a `$(`,
  * a `<(`, a `>(` or another `${` goes through the bash, zsh and dash readings, which pair its
  * braces and scan the `$( )`, backtick, `<( )` and `>( )` commands in its word. In process
@@ -6228,6 +6213,21 @@ describe('gsd-secret-read-guard: a command or a quoted `}` inside a `${…}` (#6
   });
 });
 
+/**
+ * #4432: `hooks.secret_read_exempt` in `.planning/config.json` lets a project
+ * exempt a named file from this guard, but only a file committed in HEAD as a
+ * regular blob; Read/Grep resolve a relative path against the payload `cwd`,
+ * Bash honors absolute paths only.
+ *
+ * Matrix rows covered (50-test-matrix.md, suite H):
+ *   1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 23 32 33 34 35 38
+ * Rows 17-22, 24-31, 36, 37, 41, 43 are suite L (tests/secret-read-exemptions.test.cjs);
+ * rows 39-40 are suite C (tests/config.test.cjs).
+ *
+ * Fixture: a real git repo whose HEAD commits `.env.production` (the template,
+ * content `KEY=CHANGE_ME`) and `.secrets`; `.env` and `apps/api/.env.production`
+ * are left untracked.
+ */
 describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
   const fs = require('node:fs');
   const { gitOrThrow } = require('./helpers/git-fixture.cjs');
