@@ -4232,6 +4232,105 @@ describe('verifySummaryCore — reusable structured contract (#2572)', () => {
       { numRuns: 200 },
     );
   });
+
+  // ── #6233: a backtick span naming several paths is probed one path at a time ──
+
+  const probe = (body, files = {}) => verifySummaryCore(
+    resolveProjectContext(repo(body, files)), 'SUMMARY.md', Infinity, { checkCommits: false },
+  );
+
+  test('#6233: a span naming several paths is probed per path, not as one joined string', () => {
+    const r = probe(
+      'Built `src/a.py src/b.py` and `src/gone.py`.\n',
+      { 'src/a.py': 'x\n', 'src/b.py': 'x\n' },
+    );
+    assert.strictEqual(r.checks.files_created.checked, 3);
+    assert.strictEqual(r.checks.files_created.found, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, ['src/gone.py']);
+  });
+
+  test('#6233: a single-path span is unchanged', () => {
+    const r = probe('Built `src/only.py`.\n', { 'src/only.py': 'x\n' });
+    assert.deepStrictEqual(
+      { checked: r.checks.files_created.checked, found: r.checks.files_created.found, missing: r.checks.files_created.missing },
+      { checked: 1, found: 1, missing: [] },
+    );
+  });
+
+  test('#6233: comma-separated paths in one span are probed without the trailing comma', () => {
+    const r = probe('Built `src/a.py, src/b.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: tab and repeated spaces separate paths', () => {
+    const r = probe('Built `src/a.py \t  src/b.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: noise tokens in a multi-path span stay filtered', () => {
+    const r = probe(
+      'Touched `src/a.py https://example.com/y.html src/*.ts ../../etc/passwd.x docs.example.com/g.html`.\n',
+      { 'src/a.py': 'x\n' },
+    );
+    assert.strictEqual(r.checks.files_created.checked, 1);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: tokens without a file extension are not probed', () => {
+    const r = probe('Ran `cd src/foo && node scripts/x.cjs`.\n', { 'scripts/x.cjs': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 1);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: a future-mention line excludes every token of a multi-path span', () => {
+    const r = probe('The next phase will add `src/p.py src/q.py`.\n');
+    assert.strictEqual(r.checks.files_created.checked, 0);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: a path repeated across spans is probed once', () => {
+    const r = probe('Built `src/a.py src/b.py` then `src/a.py`.\n', { 'src/a.py': 'x\n', 'src/b.py': 'x\n' });
+    assert.strictEqual(r.checks.files_created.checked, 2);
+    assert.strictEqual(r.checks.files_created.found, 2);
+    assert.deepStrictEqual(r.checks.files_created.missing, []);
+  });
+
+  test('#6233: a single path containing a space is still probed whole (present and missing)', () => {
+    const present = probe('Wrote `docs/My Notes.md`.\n', { 'docs/My Notes.md': 'x\n' });
+    assert.strictEqual(present.checks.files_created.checked, 1);
+    assert.deepStrictEqual(present.checks.files_created.missing, []);
+    const gone = probe('Wrote `docs/My Notes.md`.\n');
+    assert.deepStrictEqual(gone.checks.files_created.missing, ['docs/My Notes.md']);
+  });
+
+  test('#6233: the check budget caps a multi-path span at limit-1, limit and limit+1', () => {
+    const body = 'Built `src/a.py src/b.py src/c.py`.\n';
+    const files = { 'src/a.py': 'x\n', 'src/b.py': 'x\n', 'src/c.py': 'x\n' };
+    const at = (n) => verifySummaryCore(
+      resolveProjectContext(repo(body, files)), 'SUMMARY.md', n, { checkCommits: false },
+    ).checks.files_created.checked;
+    assert.deepStrictEqual([at(2), at(3), at(4)], [2, 3, 3]);
+  });
+
+  test('#6233 property: N distinct existing paths joined by any whitespace are all probed and none is missing', () => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.stringMatching(/^[a-z]{1,6}$/), { minLength: 1, maxLength: 6 }),
+        fc.array(fc.constantFrom(' ', '  ', '\t', ' \t '), { minLength: 6, maxLength: 6 }),
+        (names, seps) => {
+          const paths = names.map((n) => `src/${n}.py`);
+          const span = paths.map((p, i) => (i === 0 ? p : seps[i] + p)).join('');
+          const r = probe(`Built \`${span}\`.\n`, Object.fromEntries(paths.map((p) => [p, 'x\n'])));
+          return r.checks.files_created.checked === paths.length
+            && r.checks.files_created.missing.length === 0;
+        },
+      ),
+      { numRuns: 15 },
+    );
+  });
 });
 
 
@@ -6511,3 +6610,127 @@ describe('verify commits — exit status follows the verdict (#5170)', () => {
   });
 });
 
+// #6230: verify-work commit-claim extraction. The shell lines under test are
+// extracted verbatim from the workflow fence and run against fixture SUMMARYs.
+const { runHook: runClaimScript } = require('./helpers/process-seam.cjs');
+const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
+const { createTempDir: createClaimTempDir } = require('./helpers.cjs');
+const VERIFY_WORK_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work.md');
+
+function verifyWorkClaimLine() {
+  const fence = extractBashBlockContaining(
+    fs.readFileSync(VERIFY_WORK_WORKFLOW, 'utf-8').replace(/\r\n/g, '\n'),
+    'CLAIMED=$(',
+  );
+  const lines = fence.split('\n').filter((l) => /^(FRONTMATTER=|BASE=|CLAIMED=|AFTER=|field\(\))/.test(l));
+  assert.ok(lines.some((l) => l.startsWith('CLAIMED=')), 'the commit-claim fence must define CLAIMED=');
+  return lines.join('\n');
+}
+
+function readVerifyWorkFields(summaryText) {
+  const dir = createClaimTempDir('gsd-claim-');
+  try {
+    const file = path.join(dir, '01-01-SUMMARY.md');
+    fs.writeFileSync(file, summaryText);
+    const script = path.join(dir, 'claim.sh');
+    fs.writeFileSync(script, `SUMMARY_FILE="$1"\n${verifyWorkClaimLine()}\nprintf '%s|%s|%s' "$CLAIMED" "$BASE" "$AFTER"\n`);
+    const result = runClaimScript(script, [file], { interpreter: 'sh' });
+    assert.equal(result.exitCode, 0, result.summary + ' ' + result.stderr);
+    const [claimed, base, after] = result.stdout.split('|');
+    return { claimed, base, after };
+  } finally {
+    cleanup(dir);
+  }
+}
+
+function readVerifyWorkClaim(summaryText) {
+  return readVerifyWorkFields(summaryText).claimed;
+}
+
+describe('verify-work commit-claim extraction (#6230)', () => {
+  test('reads the claim from the indented template field', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n  tasks: 2\n  commits: 3\n---\n'), '3');
+  });
+
+  test('still reads a top-level claim', () => {
+    assert.equal(readVerifyWorkClaim('---\ncommits: 4\n---\n'), '4');
+  });
+
+  test('a SUMMARY with no commits field stays absent (legacy path)', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tokens: 10\n---\n'), 'absent');
+  });
+
+  test('indented and top-level copies yield one number: the first', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\ncommits: 7\n---\n'), '3');
+  });
+
+  test('a mid-line mention in prose is not a claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n# Summary\n- total commits: 9\n'), 'absent');
+  });
+
+  test('an indented example in the body never overrides the frontmatter claim', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  commits: 3\n---\n# Summary\n```yaml\nactuals:\n  commits: 99\n```\n'), '3');
+  });
+
+  test('an indented commits line in the body is not a claim when the frontmatter has none', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n  tasks: 1\n---\n```yaml\n  commits: 99\n```\n'), 'absent');
+  });
+
+  test('plan_head_before and plan_head_after are read whether top-level or nested', () => {
+    const sha1 = 'a'.repeat(40);
+    const sha2 = 'b'.repeat(40);
+    assert.deepEqual(
+      readVerifyWorkFields(`---\nplan_head_before: ${sha1}\nactuals:\n  commits: 2\n  plan_head_after: ${sha2}\n---\n`),
+      { claimed: '2', base: sha1, after: sha2 },
+    );
+  });
+
+  test('a SUMMARY with no frontmatter delimiters reads as legacy (all absent)', () => {
+    assert.deepEqual(
+      readVerifyWorkFields('# Summary\ncommits: 5\n'),
+      { claimed: 'absent', base: '', after: '' },
+    );
+  });
+
+  test('CRLF line endings still read', () => {
+    assert.equal(readVerifyWorkClaim('---\r\nactuals:\r\n  commits: 3\r\n---\r\n'), '3');
+  });
+
+  test('tab indentation still reads', () => {
+    assert.equal(readVerifyWorkClaim('---\nactuals:\n\tcommits: 3\n---\n'), '3');
+  });
+
+  test('plan_head shas read at 7 and 40 hex characters and not at 6', () => {
+    const fm = (sha) => `---\nplan_head_before: ${sha}\n---\n`;
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(6))).base, '');
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(7))).base, 'a'.repeat(7));
+    assert.equal(readVerifyWorkFields(fm('a'.repeat(40))).base, 'a'.repeat(40));
+  });
+
+  // The four shipped SUMMARY templates are the shape this check exists to read (#6230):
+  // substitute the placeholder the executor fills and the claim must come back.
+  for (const templateName of ['summary.md', 'summary.compact.md', 'summary-standard.md', 'summary-minimal.md']) {
+    test(`the claim is read from the shipped ${templateName} frontmatter once its placeholder is filled`, () => {
+      const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+      const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', templateName), 'utf-8'));
+      const open = lines.findIndex((l, i) => l === '---' && (i === 0 || lines[i - 1] === '```markdown'));
+      assert.notEqual(open, -1, `${templateName} must carry a SUMMARY frontmatter block`);
+      const close = lines.indexOf('---', open + 1);
+      assert.notEqual(close, -1, `${templateName} frontmatter must close`);
+      const frontmatter = lines.slice(open, close + 1).join('\n').replace('[commits made]', '3');
+      assert.equal(readVerifyWorkClaim(`${frontmatter}\n`), '3');
+    });
+  }
+
+  test('property: no body text after the closing delimiter ever supplies the claim', () => {
+    const fc = require('fast-check');
+    const bodyLine = fc.constantFrom('  commits: 99', 'commits: 98', '\tcommits: 1', '- commits: 7', 'prose', '', '  plan_head_before: ' + 'c'.repeat(40));
+    fc.assert(
+      fc.property(fc.array(bodyLine, { maxLength: 6 }), (body) => {
+        const fields = readVerifyWorkFields(`---\nactuals:\n  tasks: 1\n---\n${body.join('\n')}\n`);
+        return fields.claimed === 'absent' && fields.base === '';
+      }),
+      { numRuns: 12 },
+    );
+  });
+});

@@ -12,6 +12,8 @@ GSD stores project settings in `.planning/config.json`. Created during `/gsd-new
 
 ### Full Schema
 
+The block below is a reference sample with default values. It is not the file `/gsd-new-project` writes: for example it shows `git.commit_timeout_ms`, which that command leaves out, so the default `30000` applies until you set the key.
+
 ```json
 {
   "mode": "interactive",
@@ -104,6 +106,7 @@ GSD stores project settings in `.planning/config.json`. Created during `/gsd-new
   "git": {
     "branching_strategy": "none",
     "create_tag": true,
+    "commit_timeout_ms": 30000,
     "repo_tagging": "single",
     "phase_branch_template": "gsd/phase-{phase}-{slug}",
     "milestone_branch_template": "gsd/{milestone}-{slug}",
@@ -251,17 +254,21 @@ API key fields accept a string value (the key itself). They can also be set to t
 
 ### Code-review CLI routing
 
-`review.models.<cli>` maps a reviewer flavor to a bare model id, which is injected into the CLI's own model flag (`--model`, `-m`, …) when the reviewer is invoked.
+`review.models.<key>` sets the model a reviewer lane uses: a CLI lane passes it to the CLI's own model flag (`--model`, `-m`), and a local-server lane sends it as the request's `model`. Every shipped key defaults to `""` (unset).
 
 The key suffix is **not** always the lane slug. Each lane declares the config key it reads, and one shipped lane already differs: the Antigravity lane's slug is `antigravity` but its key is `review.models.agy`, after the CLI's own name. Consult the table below rather than deriving the key from the flag.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `review.models.claude` | string | (session model) | Model id for Claude-flavored review. Defaults to the session model when unset |
-| `review.models.codex` | string | `null` | Model id for Codex review (injected into --model), e.g. `"gpt-5"` |
-| `review.models.opencode` | string | `null` | Model id for OpenCode review (injected into --model), e.g. `"claude-sonnet-4"` |
-| `review.models.cursor` | string | `null` | Model id for Cursor review (injected into --model), e.g. `"cursor-grok-4.5-high"` |
-| `review.models.kimi-code` | string | `null` | Model id for Kimi Code review (injected into -m) |
+| `review.models.claude` | string | `""` | Model id for Claude review (`--model`). Unset → the CLI's own default |
+| `review.models.codex` | string | `""` | Model id for Codex review (`--model`), e.g. `"gpt-5"`. Unset → the CLI's own default |
+| `review.models.opencode` | string | `""` | Model id for OpenCode review (`--model`), e.g. `"claude-sonnet-4"`. Unset → the CLI's own default |
+| `review.models.cursor` | string | `""` | Model id for Cursor review (`--model`), e.g. `"cursor-grok-4.5-high"`. Unset → the CLI's own default |
+| `review.models.kimi-code` | string | `""` | Model id for Kimi Code review (`-m`). Unset → the CLI's own default |
+| `review.models.agy` | string | `""` | Model id for the Antigravity lane (`--antigravity` / `--agy`; `--model`). The key suffix is the CLI's name, not the lane slug. Unset → the CLI's own default |
+| `review.models.ollama` | string | `""` | Model sent to the Ollama server. Unset → the server's first listed model (`data[0].id`) when usable, else the lane's fallback `llama3` |
+| `review.models.lm_studio` | string | `""` | Model sent to LM Studio. Unset → the server's first listed model (`data[0].id`) when usable, else the lane's fallback `local-model` |
+| `review.models.llama_cpp` | string | `""` | Model sent to llama.cpp. Unset → the server's first listed model (`data[0].id`) when usable, else the lane's fallback `local-model` |
 
 ### Resolved model recording (#2295)
 
@@ -287,11 +294,7 @@ config schema — `review.models.ollama` belongs to the `ollama` capability, `re
 to the same, and so on. Key names and existing `.planning/config.json` files are unchanged; only
 which schema validates them moved.
 
-One consequence follows: `<cli>` must now name a **declared reviewer lane**. Previously any slug
-matching `[a-zA-Z0-9_-]+` was accepted, so a typo or a key left over from a removed reviewer
-validated silently and was never read. Such a key is now rejected by `config-set`. The declared
-lanes are `claude`, `codex`, `opencode`, `cursor`, `agy` (the Antigravity lane — its key suffix is
-the CLI's own name, not the lane slug), `ollama`, `lm_studio` and `llama_cpp`.
+One consequence follows: `config-set` accepts a `review.models.<key>` only when a loaded capability declares that exact key. Previously any slug matching `[a-zA-Z0-9_-]+` was accepted, so a typo or a key left over from a removed reviewer validated silently and was never read; such a key is now rejected. The shipped model keys are `claude`, `codex`, `opencode`, `cursor`, `kimi-code`, `agy` (the Antigravity lane — its key suffix is the CLI's own name, not the lane slug), `ollama`, `lm_studio` and `llama_cpp`; an installed capability can declare its own. `qwen` and `coderabbit` declare none, so `review.models.qwen` is rejected.
 
 The same applies to `review.max_prompt_tokens_per_reviewer.<slug>` and
 `review.context_window_tokens.<slug>`. `review.max_prompt_tokens`
@@ -312,7 +315,7 @@ value), so raising `review.timeouts.antigravity` raises both bounds together —
 a reviewer lane being killed mid-run on a large plan set: `gsd config-set review.timeouts.antigravity 900`.
 Two lanes — `qwen` and `coderabbit` — take neither a model flag nor a host and do not federate a
 timeout key either, matching the same narrow key-ownership invariant their `review.models.*`/host
-keys already follow (each owns only its own prompt-budget key). `cursor` gained a model flag
+keys already follow (`coderabbit` owns only its prompt-budget key; `qwen` owns its prompt-budget and context-window keys). `cursor` gained a model flag
 (`review.models.cursor`, #3653) but still owns no federated timeout key of its own.
 
 ### Reviewer lane reasoning effort (`review.effort.*`, #4255)
@@ -634,7 +637,7 @@ The `<phase-id>` segment accepts the same phase-number shapes GSD uses elsewhere
 lookup), so `phase_commit_docs.3` and `phase_commit_docs.03` refer to the same entry.
 
 **Resolution order** (highest wins) when `gsd-tools commit` / `query commit` resolves the phase from
-the committed `--files` paths:
+the committed `--files` and `--files-removed` paths:
 
 1. `phase_commit_docs.<phase-id>` for the phase being committed
 2. explicit `commit_docs` / `planning.commit_docs` in config.json
@@ -652,7 +655,8 @@ When tier 1 suppresses a commit, the skip envelope's `reason` is
 so a caller is never told "commit_docs is false" when the project setting is actually `true`.
 
 A commit spanning multiple phases resolves the override against the first phase in the `--files`
-list, so scope `--files` to one phase when using the override.
+and `--files-removed` paths (`--files` first), so scope both lists to one phase when using the
+override.
 
 See [Keep planning docs out of a shared repo](how-to/keep-planning-docs-private.md#per-phase-override)
 for a worked example.
@@ -697,6 +701,33 @@ gsd-tools commit-docs-guard disable  # remove it
 ```
 
 The three refusals (an existing hook you did not get from GSD, `core.hooksPath` set, not a git repository), the marker line and the linked-worktree case are in [Keep planning docs out of a shared repo](how-to/keep-planning-docs-private.md#pre-commit-guard-hook-optional).
+
+---
+
+## Autopause Settings (`autopause.*`)
+
+Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader, the capability manifest, the Stop hook (`hooks/gsd-pause-hook.js`, which reads `threshold_used_pct`, `request_interval_minutes`, `guard_command` and `clear_command`) and the `SessionStart(clear)` resume hook (`hooks/gsd-resume-hook.js`, which reads `pending_ttl_minutes`, `claim_command` and `context_command`); the commands that arm a pause arrive in a later change. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `autopause.enabled` | boolean | `false` | Master toggle. Anything other than a JSON boolean is refused and counts as `false`. |
+| `autopause.threshold_used_pct` | number | `75` | Context used, as an integer from 1 to 100, at which a pause is requested. When unset it is 100 minus `hooks.context_critical_threshold` when that is an integer from 0 to 99. |
+| `autopause.request_interval_minutes` | number | `30` | Integer from 1 to 1440: minutes before the same session is asked to pause again. |
+| `autopause.pending_ttl_minutes` | number | `30` | Integer from 1 to 1440: minutes a pending resume record stays claimable. |
+| `autopause.guard_command` | string | `""` | Command that can say "not now" with a non-zero exit. |
+| `autopause.clear_command` | string | `""` | The project's way of typing `/clear` into its own session. GSD ships none. |
+| `autopause.claim_command` | string | `""` | Command run after a handoff is claimed. |
+| `autopause.context_command` | string | `""` | Command whose output (at most 4 KB) is appended to the injected resume context. |
+
+The four `*_command` keys run a shell command on a session event, so they are honored only from `~/.gsd/defaults.json` and from the environment variables `GSD_AUTOPAUSE_GUARD_COMMAND`, `GSD_AUTOPAUSE_CLEAR_COMMAND`, `GSD_AUTOPAUSE_CLAIM_COMMAND` and `GSD_AUTOPAUSE_CONTEXT_COMMAND` (the environment wins). A value in a project's `.planning/config.json` is ignored, so a cloned repository cannot run a command on your session. A command is at most 4096 characters and contains no NUL byte; a blank value means unset.
+
+### What the resume hook does
+
+After `/clear`, the resume hook acts only when the Stop hook left a fresh `.planning/autopause/pending.<host_pid>.json` for the same Claude Code process (same pid, start time within 5 seconds, record younger than `pending_ttl_minutes`, written by a different session than the one starting). Nothing else is read: a record for another process is left untouched. With `autopause.enabled` off the hook prints nothing and writes nothing.
+
+When it acts, it claims the role's handoff slot (`HANDOFF.latest.<role>.json`) exactly as `/gsd-resume-work` does, runs `claim_command`, runs `state session-resume`, removes the `.continue-here.latest.<role>.md` file, commits the removal through `query commit` when both files are tracked and clean (the `commit_docs` setting decides whether that commit happens), runs `context_command`, and records `.planning/autopause/resumed.<host_pid>.json`. It then injects, as session context: a header naming the role and both session ids, the handoff markdown (the whole file up to 32 KB; above that, its first 8 KB and the file is left on disk), an excerpt of `STATE.md` (4 KB) and the `context_command` output (4 KB). Claude Code delivers at most 10,000 characters of injected context inline and saves a longer text to a file, so the handoff comes first. A failed step is reported as a line in that text and never blocks the session. When nothing is addressed to the process it prints one line naming any unclaimed handoffs, or nothing.
+
+The commands receive the session facts as data in `GSD_RESUME_CLAUDE_PID`, `GSD_RESUME_OLD_SESSION_ID`, `GSD_RESUME_SESSION_ID`, `GSD_RESUME_SESSION_NAME`, `GSD_RESUME_ROLE_ID`, `GSD_RESUME_HANDOFF_JSON` (the claimed file name), `GSD_RESUME_CONTINUE_HERE` and `GSD_RESUME_CWD`; they are never interpolated into the command. Windows has no process-table reader, so the resume hook there only lists unclaimed handoffs.
 
 ---
 
@@ -1033,6 +1064,7 @@ All four fields are **optional and additive** — STATE.md files without them ke
 | `git.protected_branches` | array of non-empty strings | (none) | Optional additional shared branches that should trigger protected-branch warnings alongside the resolved base branch |
 | `git.allow_default_branch_commits` | boolean | `false` | Escape hatch (#3819): when `true`, the executor's pre-commit guard no longer refuses to commit on the resolved default branch. Explicitly configured `git.protected_branches` names are still enforced. |
 | `git.create_tag` | boolean | `true` | Create a git tag (`v[X.Y]`) on milestone completion. Set to `false` for projects with their own release flow |
+| `git.commit_timeout_ms` | integer (ms), 1–3600000 | `30000` | Timeout for each SDK `git commit` that runs hooks (commit, commit-to-subrepo, pr-subrepo). Raise it when a pre-commit hook legitimately takes longer than 30 s (see [how-to](how-to/raise-the-commit-timeout-for-slow-hooks.md)); on timeout the commit is killed. `config-set` rejects values outside the range; a hand-edited value that is non-numeric (a quoted number such as `"60000"` counts), fractional, `0`, negative, or above `3600000` (one hour) falls back to `30000` and writes one warning to stderr per value; `config-get` still prints the stored value as written. A workstream's own config wins over the root config, and an invalid workstream value shadows a valid root value: root `60000` with workstream `0` gives `30000`. `config-set git.commit_timeout_ms null` deletes the key from the config file `config-set` targets (the active workstream's file when a workstream is active); the root value then applies, else `30000` |
 | `git.repo_tagging` | enum | `single` | Milestone tagging mode (#5706): `single` or `per_repo`. `single` is the existing behavior. `per_repo` opts a multi-repo project into recording one release per configured repository (see [Per-repository release mapping](#per-repository-release-mapping)). Independent of `git.create_tag`; `git.create_tag: false` with `per_repo` records the map and creates no tags. An invalid value in a hand-edited `config.json` reads as `single` |
 | `git.phase_branch_template` | string | `gsd/phase-{phase}-{slug}` | Branch name template for phase strategy |
 | `git.milestone_branch_template` | string | `gsd/{milestone}-{slug}` | Branch name template for milestone strategy |
@@ -1208,15 +1240,15 @@ Configure per-CLI model selection for `/gsd-review`. When set, overrides the CLI
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `review.models.claude` | string | (CLI default) | Model used when `--claude` reviewer is invoked |
-| `review.models.codex` | string | (CLI default) | Model used when `--codex` reviewer is invoked |
-| `review.models.opencode` | string | (CLI default) | Model used when `--opencode` reviewer is invoked |
-| `review.models.cursor` | string | (CLI default) | Model used when the `--cursor` reviewer is invoked (injected into `--model`) |
-| `review.models.agy` | string | (CLI default) | Model used when the `--antigravity` / `--agy` reviewer is invoked. The key suffix is the CLI's own name (`agy`), not the lane slug — the lane declares which key it reads, so the two need not match |
-| `review.models.kimi-code` | string | (CLI default) | Model used when the `--kimi-code` reviewer is invoked (injected into `-m`) |
-| `review.models.ollama` | string | (server default) | Model name passed to Ollama when `--ollama` reviewer is invoked. If unset, the first available model reported by the server is used (e.g. `llama3`). Set to a specific tag: `gsd config-set review.models.ollama codellama` |
-| `review.models.lm_studio` | string | (server default) | Model name passed to LM Studio when `--lm-studio` reviewer is invoked. If unset, the first available model reported by the server is used. |
-| `review.models.llama_cpp` | string | (server default) | Model name passed to llama.cpp when `--llama-cpp` reviewer is invoked. If unset, the first model reported by `/v1/models` is used. |
+| `review.models.claude` | string | `""` | Model used when `--claude` reviewer is invoked. Unset → the CLI's own default |
+| `review.models.codex` | string | `""` | Model used when `--codex` reviewer is invoked. Unset → the CLI's own default |
+| `review.models.opencode` | string | `""` | Model used when `--opencode` reviewer is invoked. Unset → the CLI's own default |
+| `review.models.cursor` | string | `""` | Model used when the `--cursor` reviewer is invoked (injected into `--model`). Unset → the CLI's own default |
+| `review.models.agy` | string | `""` | Model used when the `--antigravity` / `--agy` reviewer is invoked. The key suffix is the CLI's own name (`agy`), not the lane slug — the lane declares which key it reads, so the two need not match. Unset → the CLI's own default |
+| `review.models.kimi-code` | string | `""` | Model used when the `--kimi-code` reviewer is invoked (injected into `-m`). Unset → the CLI's own default |
+| `review.models.ollama` | string | `""` | Model name passed to Ollama when `--ollama` reviewer is invoked. Unset → the server's first listed model (`data[0].id`) when usable, else the lane's fallback `llama3`. Set to a specific tag: `gsd config-set review.models.ollama codellama` |
+| `review.models.lm_studio` | string | `""` | Model name passed to LM Studio when `--lm-studio` reviewer is invoked. Unset → the server's first listed model (`data[0].id`) when usable, else the lane's fallback `local-model` |
+| `review.models.llama_cpp` | string | `""` | Model name passed to llama.cpp when `--llama-cpp` reviewer is invoked. Unset → the server's first listed model (`data[0].id`) when usable, else the lane's fallback `local-model` |
 | `review.default_reviewers` | string[] \| null | (all detected reviewers) | Default reviewer subset for no-flag `/gsd-review`. Example: `["codex","claude"]`. May include configured `review.reviewer_instances` names. Explicit flags and `--all` override this setting. |
 | `review.max_prompt_tokens` | number\|null | null | Prompt cap, in estimated tokens, for every reviewer lane whose own `review.max_prompt_tokens_per_reviewer.<slug>` is unset. A lane whose prompt is over its cap is refused, not trimmed. `0` turns the cap off for every lane that inherits it, including the default derived from the lane's context window. null = no global cap, so each lane falls back to its context-window default. |
 | `review.max_prompt_tokens_per_reviewer` | object | {} | Per-lane prompt caps. Keys are reviewer slugs; every declared reviewer lane accepts one (`claude`, `codex`, `coderabbit`, `opencode`, `qwen`, `cursor`, `antigravity`, `kimi-code`, `ollama`, `lm_studio`, `llama_cpp`). `-1` (the default) means unset: the lane inherits `review.max_prompt_tokens`. `0` turns the cap off for that lane. Any other number is that lane's own cap. |
@@ -1247,14 +1279,14 @@ Prompt size is an estimate with 35% headroom (see [Why the lane budget is an est
 {
   "review": {
     "models": {
-      "gemini": "gemini-2.5-pro",
-      "qwen": "qwen-max"
+      "codex": "gpt-5",
+      "ollama": "codellama"
     }
   }
 }
 ```
 
-Falls back to each CLI's configured default when a key is absent. Added in v1.35.0 (#1849).
+An unset key leaves the choice to the lane, as the table above describes. Added in v1.35.0 (#1849).
 
 ---
 
