@@ -21,10 +21,12 @@ const {
   homeSandboxEnv,
 } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   PROFILING_QUESTIONS,
   CLAUDE_INSTRUCTIONS,
+  skillsTableCell,
 } = require('../gsd-core/bin/lib/profile-output.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -575,11 +577,12 @@ for (const [label, skillMd] of [
   });
 }
 
-// #7039: the Project Skills table cell holds the YAML-parsed description, read as the skills
+// #7039: a plain description written on its key line alone is shown as written, as before (a
+// ` #` in it stays text). Any other description is the YAML-parsed value, read as the skills
 // manifest and the project-skills health rule read it: no block-scalar indicator (`>`, `|`, `>-`,
-// `|-`, `|+`), no quotes, YAML comments dropped, the text after a blank line kept, and every line
-// break folded into one space so the skill stays one table row. A block YAML refuses and a
-// non-string description keep the line reader's value, as before.
+// `|-`, `|+`), no quotes, YAML comments dropped, the text after a blank line kept, and a key YAML
+// reads as null is no description. Every line break folds into one space so the skill stays one
+// table row. A block YAML refuses and a non-string description keep the line reader's value.
 const SKILL_PATH_CELL = '`.claude/skills/my-skill/SKILL.md`';
 for (const [label, descriptionYaml, expectedCell] of [
   ['a folded (`>`) description', 'description: >\n  Explain the demo skill\n  on two lines.\n', 'Explain the demo skill on two lines.'],
@@ -601,7 +604,11 @@ for (const [label, descriptionYaml, expectedCell] of [
   ['a line-separator escape inside a double-quoted description', 'description: "Line one.\\LLine two."\n', 'Line one. Line two.'],
   ['a paragraph-separator escape inside a double-quoted description', 'description: "Line one.\\P\\NLine two."\n', 'Line one. Line two.'],
   ['an escape control character inside a double-quoted description', 'description: "a\\eb\\vc\\0d\\x7Fe\\x80f\\x9Bg"\n', 'a b c d e f g'],
-  ['a ` #` comment after a plain one-line description', 'description: Workaround for issue #123 in the parser\n', 'Workaround for issue'],
+  ['a ` #` inside a plain one-line description (shown as written)', 'description: Workaround for issue #123 in the parser\n', 'Workaround for issue #123 in the parser'],
+  ['a ` #` inside a plain one-line description followed by a column-0 comment line', 'description: Run #1 tests\n# a comment\n', 'Run #1 tests'],
+  ['a plain description continued after a blank line', 'description: First line.\n\n  Second line.\n', 'First line. Second line.'],
+  ['a comment-only description (YAML null, no description)', 'description: # note\n', ''],
+  ['an empty description (YAML null, no description)', 'description:\n', ''],
   ['a comment line after a plain description', 'description: First line.\n  # a YAML comment\n', 'First line.'],
   ['a `#` inside a plain description word', 'description: Build C# projects\n', 'Build C# projects'],
   ['frontmatter that does not parse as YAML, plain description (line-reader fallback)', 'description: fine\nbad: [unclosed\n', 'fine'],
@@ -640,6 +647,34 @@ test('#7039: project skill with a CRLF folded description: the skills table cell
   const content = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf-8');
   const rows = splitLines(content).filter((line) => line.startsWith('| my-skill |'));
   assert.deepStrictEqual(rows, [`| my-skill | Windows line endings. Second paragraph. | ${SKILL_PATH_CELL} |`]);
+});
+
+// #7039 property: whatever the description text, its skills-table cell is one table cell on one
+// row: no line terminator (LF, CR, NEL, LS, PS), no C0/C1 control but tab, no DEL, every `|`
+// escaped (an odd run of backslashes before it), and no surrounding whitespace.
+test('#7039 property: a skills-table cell has no line terminator, no control character and no unescaped pipe', () => {
+  // The characters the cell rewrites, weighted over any code point so runs such as `\\|` occur.
+  const unit = fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.constantFrom('\\', '|', '\n', '\r', '\u0085', '\u2028', '\u2029', '\t', ' ', '\u0000', '\u001b', '\u007f', '\u009b', 'a', '#'),
+    },
+    { weight: 1, arbitrary: fc.string({ unit: 'binary', minLength: 1, maxLength: 1 }) },
+  );
+  fc.assert(
+    fc.property(fc.string({ unit, maxLength: 60, size: 'max' }), (text) => {
+      const cell = skillsTableCell(text);
+      for (const ch of cell) {
+        const code = ch.codePointAt(0);
+        const control = (code <= 0x1f && code !== 0x09) || (code >= 0x7f && code <= 0x9f);
+        assert.ok(!control && code !== 0x2028 && code !== 0x2029, `U+${code.toString(16)} in ${JSON.stringify(cell)}`);
+      }
+      for (const match of cell.matchAll(/(\\*)\|/g)) {
+        assert.equal(match[1].length % 2, 1, `unescaped pipe in ${JSON.stringify(cell)}`);
+      }
+      assert.equal(cell, cell.trim());
+    }),
+  );
 });
 
 // #7039: a skill without usable frontmatter keeps today's row — its directory name and an empty

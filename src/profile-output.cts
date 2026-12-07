@@ -28,7 +28,7 @@ import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import frontmatterModule from './frontmatter.cjs';
-const { extractFrontmatter } = frontmatterModule;
+const { rawFrontmatterField } = frontmatterModule;
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -549,20 +549,7 @@ function generateSkillsSection(ctx: ProjectContext): SectionResult {
 
   const lines = ['| Skill | Description | Path |', '|-------|-------------|------|'];
   for (const skill of discovered) {
-    // Sanitize table cell content (escape backslashes first, then pipes). Split on every line
-    // terminator (LF, CR, NEL, LS, PS; `splitLines` takes only `\r?\n`), trim the pieces, drop
-    // empty ones and join with one space, so the skill stays one row; any remaining C0/C1 control
-    // but tab, and DEL, becomes a space. Single-character matches keep this linear (ADR-3212 §5)
-    // (#7039).
-    const desc = skill.description
-      .replace(/\\/g, '\\\\')
-      .replace(/\|/g, '\\|')
-      .split(/[\r\n\u0085\u2028\u2029]/)
-      .map((piece) => piece.trim())
-      .filter((piece) => piece !== '')
-      .join(' ')
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u0084\u0086-\u009F]/g, ' ')
-      .trim();
+    const desc = skillsTableCell(skill.description);
     const safeName = skill.name.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
     lines.push(`| ${safeName} | ${desc} | \`${skill.path}/SKILL.md\` |`);
   }
@@ -571,9 +558,41 @@ function generateSkillsSection(ctx: ProjectContext): SectionResult {
 }
 
 /**
- * Extract name and description from the frontmatter of a SKILL.md file. The description is the
- * `extractFrontmatter` value when it parses to a string; otherwise, and for the name, a line
- * reader that joins indented continuation lines is used.
+ * The text of a skills-table cell: backslashes, then pipes, escaped; split on every line
+ * terminator (LF, CR, NEL, LS, PS; `splitLines` takes only `\r?\n`), the pieces trimmed, empty
+ * ones dropped and joined with one space, so the skill stays one row; any remaining C0/C1 control
+ * but tab, and DEL, becomes a space. Single-character matches keep this linear (ADR-3212 §5)
+ * (#7039).
+ */
+function skillsTableCell(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .split(/[\r\n\u0085\u2028\u2029]/)
+    .map((piece) => piece.trim())
+    .filter((piece) => piece !== '')
+    .join(' ')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u0084\u0086-\u009F]/g, ' ')
+    .trim();
+}
+
+/**
+ * True when `value` can start a YAML plain scalar: its first character is no YAML indicator
+ * (`-?:,[]{}#&*!|>'"%@` and backtick), or is `-`, `?` or `:` followed by a non-space character
+ * (YAML 1.2 `ns-plain-first`).
+ */
+function startsPlainScalar(value: string): boolean {
+  if (value === '') return false;
+  if (/^[-?:]\S/.test(value)) return true;
+  return !/^[-?:,[\]{}#&*!|>'"%@`]/.test(value);
+}
+
+/**
+ * Extract name and description from the frontmatter of a SKILL.md file with a line reader that
+ * joins indented continuation lines. A plain description written on its key line alone keeps the
+ * line reader's text, as before #7039; any other description (a block scalar, a quoted value, a
+ * value on the following lines, a comment) is the YAML-parsed value, as the skills manifest
+ * (`init.cts`) and the project-skills health rule read it (#7039).
  */
 function extractSkillFrontmatter(content: string): { name: string; description: string } {
   const result = { name: '', description: '' };
@@ -585,6 +604,10 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
   const lines = fmBlock.split('\n');
 
   let currentKey = '';
+  // Whether an indented, non-blank line follows the description's key line before the next line
+  // at column 0; blank lines in between do not end the description, as in YAML.
+  let inDescription = false;
+  let descriptionHasMoreLines = false;
   for (const line of lines) {
     // Top-level key: value
     const kvMatch = line.match(/^(\w[\w-]*):\s*(.*)/);
@@ -592,8 +615,16 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
       currentKey = kvMatch[1];
       const value = kvMatch[2].trim();
       if (currentKey === 'name') result.name = value;
-      if (currentKey === 'description') result.description = value;
+      inDescription = currentKey === 'description';
+      if (inDescription) {
+        result.description = value;
+        descriptionHasMoreLines = false;
+      }
       continue;
+    }
+    if (line.trim() !== '') {
+      if (!/^\s/.test(line)) inDescription = false;
+      else if (inDescription) descriptionHasMoreLines = true;
     }
     // Continuation line (indented) for multi-line values
     if (currentKey === 'description' && /^\s+/.test(line)) {
@@ -603,12 +634,16 @@ function extractSkillFrontmatter(content: string): { name: string; description: 
     }
   }
 
-  // The description is the YAML-parsed value, as the skills manifest (`init.cts`) and the
-  // project-skills health rule read it, so no block-scalar indicator or quotes reach the table
-  // (#7039). A block that YAML refuses (it reads as `{}`) or a non-string keeps the line reader's
-  // value.
-  const parsedDescription: unknown = extractFrontmatter(content).description;
-  if (typeof parsedDescription === 'string') result.description = parsedDescription;
+  // A plain one-line description is shown as written, so a ` #` in it stays text (the Agent
+  // Brief of #7039: "a plain one-line description is unchanged"); YAML would read it as a comment.
+  if (!descriptionHasMoreLines && startsPlainScalar(result.description)) return result;
+
+  // Otherwise the YAML value: a string as it parses (no block-scalar indicator or quotes reach the
+  // table), and a key YAML reads as null (`description:` or `description: # note`) is no
+  // description. A block YAML refuses, or a value of another type, keeps the line reader's text.
+  const parsed = rawFrontmatterField(content, 'description');
+  if (parsed && typeof parsed.value === 'string') result.description = parsed.value;
+  else if (parsed && parsed.value === null) result.description = '';
 
   return result;
 }
@@ -1361,4 +1396,5 @@ export = {
   cmdGenerateClaudeMd,
   PROFILING_QUESTIONS,
   CLAUDE_INSTRUCTIONS,
+  skillsTableCell,
 };
