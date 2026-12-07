@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { subjectsOccurOnHead: subjectsOccurEvidence } = require('../../gsd-core/bin/lib/gate-evaluation-scope.cjs');
-const { gitOrThrow } = require('./git-fixture.cjs');
+const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { createTempGitProject } = require('../helpers.cjs');
 
@@ -18,7 +18,7 @@ const SUMMARY = `${PHASE}/01-01-SUMMARY.md`;
 function git(dir, ...args) {
   return gitOrThrow(
     ['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
-    { cwd: dir, env: isolatedEnv({ home: dir }) },
+    { cwd: dir, env: isolatedEnv({ home: dir }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS },
   ).trim();
 }
 
@@ -35,10 +35,12 @@ function commit(dir, file, msg, content = msg) {
 
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
 
+const TDD_PLAN_FILE = [`${PHASE}/01-01-PLAN.md`, plan('type: tdd')];
+
 // The plan files on the default branch, then one commit per subject on `feature`. The caller removes `dir`.
 function tddProject(subjects, { summary = true } = {}) {
   const dir = createTempGitProject('gate-5354-');
-  w(dir, `${PHASE}/01-01-PLAN.md`, plan('type: tdd'));
+  w(dir, ...TDD_PLAN_FILE);
   if (summary) w(dir, SUMMARY, '# done\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'docs: plans');
@@ -55,4 +57,4 @@ function subjectsOccurOnHead(...args) {
   return evidence.kind === 'found' ? evidence.value : null;
 }
 
-module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE, SUMMARY };
+module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE, SUMMARY, TDD_PLAN_FILE };
