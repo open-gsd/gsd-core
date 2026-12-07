@@ -195,7 +195,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: '(control) unscoped commits cherry-picked onto a moved base are a rewrite, not a squash', subjects: ['chore: a', 'chore: b'], setup: (d, b) => { moveBase(d, b, 'rebased'); git(d, 'cherry-pick', `${b}..feature`); }, expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
     // The object store still holds the commits, so only the shallow marker keeps them from reading as squashed.
     { name: 'an incomplete history never reads a commit as squashed, and the row says so', setup: (d, b) => { squash(d, b); w(d, '.git/shallow', `${git(d, 'rev-parse', 'HEAD')}\n`); }, expect: NAMED },
-    { name: 'a SUMMARY that names no task commit fails with nothing discarded', subjects: ['chore: a'], opts: { refs: false }, setup: (d, b) => squash(d, b), expect: { ...FAIL, discarded: [] } },
+    { name: '(control) a SUMMARY that names no task commit fails with nothing discarded', subjects: ['chore: a'], opts: { refs: false }, setup: (d, b) => squash(d, b), expect: { ...FAIL, discarded: [] } },
     { name: 'a symlinked SUMMARY earns nothing and is named on the row', skip: process.platform === 'win32', setup: (d, b) => { squash(d, b); const real = path.join(d, 'real-summary.md'); fs.renameSync(summaryFile(d), real); fs.symlinkSync(real, summaryFile(d)); }, expect: NAMED },
     { name: '(control) no commits and no SUMMARY fails', subjects: [], opts: { refs: false, summary: false }, expect: FAIL },
     ...[[-1, NOT_EVALUABLE], [0, NOT_EVALUABLE], [1, NAMED]].map(([delta, expect]) => ({
