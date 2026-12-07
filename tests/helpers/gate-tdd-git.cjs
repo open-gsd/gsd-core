@@ -37,13 +37,6 @@ const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n
 
 const writeTddPlan = (dir) => w(dir, `${PHASE}/01-01-PLAN.md`, plan('type: tdd'));
 
-// The branch the squash tests merge. Returns the commit it starts from.
-function startFeature(dir) {
-  const base = git(dir, 'rev-parse', 'HEAD');
-  git(dir, 'checkout', '-q', '-b', 'feature');
-  return base;
-}
-
 // The plan files on the default branch, then one commit per subject on `feature`. The caller removes `dir`.
 function tddProject(subjects, { summary = true } = {}) {
   const dir = createTempGitProject('gate-5354-');
@@ -51,7 +44,8 @@ function tddProject(subjects, { summary = true } = {}) {
   if (summary) w(dir, SUMMARY, '# done\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'docs: plans');
-  const base = startFeature(dir);
+  const base = git(dir, 'rev-parse', 'HEAD');
+  git(dir, 'checkout', '-b', 'feature');
   subjects.forEach((s, i) => commit(dir, `f${i}.txt`, s));
   return { dir, base };
 }
@@ -63,4 +57,4 @@ function subjectsOccurOnHead(...args) {
   return evidence.kind === 'found' ? evidence.value : null;
 }
 
-module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE, SUMMARY, writeTddPlan, startFeature };
+module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE, SUMMARY, writeTddPlan };
