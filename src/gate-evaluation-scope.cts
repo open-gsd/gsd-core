@@ -479,7 +479,7 @@ export function isSafeDateArgument(candidate: string): boolean {
 }
 
 /** True for a full 40-character lowercase hex object name. */
-export function isFullSha(v: unknown): v is string {
+function isFullSha(v: unknown): v is string {
   return typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 }
 

@@ -9,8 +9,7 @@
  *   H2  the plan id (a plan FILE NAME) reaches `git log --grep` as a LITERAL: a metacharacter in it
  *       can no longer satisfy RED/GREEN with an unrelated commit, while an ordinary id like
  *       `03.1-02` still matches its own commits.
- *   #5354 the `NotEvaluable` row for a plan whose SUMMARY task commits were squashed away. `isFullSha` is tested in
- *       gate-evaluation-scope.test.cjs, `readBoundedTextEvidence` in gate-evidence.test.cjs.
+ *   #5354 the `NotEvaluable` row for a plan whose SUMMARY task commits were squashed away. `readBoundedTextEvidence` is tested in gate-evidence.test.cjs.
  */
 
 const { test, describe, afterEach } = require('node:test');
