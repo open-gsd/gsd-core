@@ -206,7 +206,12 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
  */
 function commitIsGone(ctx: ProjectContext, sha: string, historyComplete: () => Evidence<boolean>): Evidence<boolean> {
   const ancestor = commitIsAncestor(ctx, sha, 'HEAD');
-  if (ancestor !== null) return ancestor ? evidenceFound(false) : historyComplete();
+  if (ancestor === true) return evidenceFound(false);
+  if (ancestor === false) {
+    const complete = historyComplete();
+    if (complete.kind === 'found' && !complete.value) return evidenceUnreadable('the history is incomplete (shallow clone), so nothing in it reads as squashed');
+    return complete;
+  }
   const known = commitIsKnown(ctx, sha);
   if (known.kind === 'unreadable') return known;
   return evidenceUnreadable(known.kind === 'found' && known.value ? 'git could not answer for a task commit it lists' : 'git does not know a task commit it lists');

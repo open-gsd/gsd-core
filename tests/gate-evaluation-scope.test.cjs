@@ -16,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { cleanup, createTempDir } = require('./helpers.cjs');
+const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const {
@@ -274,41 +274,41 @@ function divergedRepo() {
   return { repo, task };
 }
 
+/** A repo whose git config shows signatures and verifies them with a fake gpg that prints `gpg:` lines. */
+function signingRepo() {
+  const repo = makeRepo();
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-fake-gpg-'));
+  dirs.push(bin);
+  const gpg = path.join(bin, 'fakegpg');
+  fs.writeFileSync(gpg, '#!/bin/sh\necho "gpg: Signature made Mon Nov 20 2023" >&2\necho "gpg: Good signature from \\"Test\\"" >&2\necho "[GNUPG:] GOODSIG 1234 Test"\nexit 0\n', { mode: 0o755 });
+  repo.git('config', 'gpg.program', gpg);
+  repo.git('config', 'log.showSignature', 'true');
+  repo.bin = bin;
+  return repo;
+}
+
+/** Commit `rel` with a `gpgsig` header (written as a raw commit object) dated `at`; returns the full sha. */
+function signedCommit(repo, rel, message, at = 1_700_000_000) {
+  write(repo.dir, rel, `${rel}\n`);
+  repo.git('add', rel);
+  const tree = repo.git('write-tree');
+  const parent = repo.git('rev-parse', 'HEAD');
+  const body = `tree ${tree}\nparent ${parent}\nauthor Test <test@test.io> ${at} +0000\ncommitter Test <test@test.io> ${at} +0000\n`
+    + `gpgsig -----BEGIN PGP SIGNATURE-----\n \n fakesignature\n -----END PGP SIGNATURE-----\n\n${message}\n`;
+  const file = path.join(repo.bin, `commit-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  fs.writeFileSync(file, body);
+  const sha = repo.git('hash-object', '-t', 'commit', '-w', file);
+  repo.git('update-ref', 'HEAD', sha);
+  repo.git('reset', '--hard', 'HEAD');
+  return sha;
+}
+
 // ─── #6272: a signed commit must be read whatever the user's `log.showSignature` ──
 // With `log.showSignature=true` git prints the signature check (`gpg:` lines) before a signed commit's record, so a
 // log parser that expects a sha first dropped the commit. A fake `gpg.program` stands in for a real key: git runs it
 // for any commit carrying a `gpgsig` header and prints what it writes, exactly as it would for a real signature.
 describe('resolveEvaluationScope — signed commits with log.showSignature=true (#6272)', () => {
   const skipWindows = process.platform === 'win32' && 'the fake gpg.program is a POSIX shell script';
-
-  /** A repo whose git config shows signatures and verifies them with a fake gpg that prints `gpg:` lines. */
-  function signingRepo() {
-    const repo = makeRepo();
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-fake-gpg-'));
-    dirs.push(bin);
-    const gpg = path.join(bin, 'fakegpg');
-    fs.writeFileSync(gpg, '#!/bin/sh\necho "gpg: Signature made Mon Nov 20 2023" >&2\necho "gpg: Good signature from \\"Test\\"" >&2\necho "[GNUPG:] GOODSIG 1234 Test"\nexit 0\n', { mode: 0o755 });
-    repo.git('config', 'gpg.program', gpg);
-    repo.git('config', 'log.showSignature', 'true');
-    repo.bin = bin;
-    return repo;
-  }
-
-  /** Commit `rel` with a `gpgsig` header (written as a raw commit object); returns the full sha. */
-  function signedCommit(repo, rel, message) {
-    write(repo.dir, rel, `${rel}\n`);
-    repo.git('add', rel);
-    const tree = repo.git('write-tree');
-    const parent = repo.git('rev-parse', 'HEAD');
-    const body = `tree ${tree}\nparent ${parent}\nauthor Test <test@test.io> 1700000000 +0000\ncommitter Test <test@test.io> 1700000000 +0000\n`
-      + `gpgsig -----BEGIN PGP SIGNATURE-----\n \n fakesignature\n -----END PGP SIGNATURE-----\n\n${message}\n`;
-    const file = path.join(repo.bin, `commit-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-    fs.writeFileSync(file, body);
-    const sha = repo.git('hash-object', '-t', 'commit', '-w', file);
-    repo.git('update-ref', 'HEAD', sha);
-    repo.git('reset', '--hard', 'HEAD');
-    return sha;
-  }
 
   test('[control] the fixture really makes git print the signature check before a record', { skip: skipWindows }, () => {
     const repo = signingRepo();
@@ -1842,30 +1842,16 @@ describe('subjectsOccurOnHead (#5354)', () => {
 
   test('[hostile] log.showSignature never puts gpg lines into the records of a signed commit', (t) => {
     if (process.platform === 'win32') { t.skip('POSIX shell script fixture'); return; }
-    const scratch = createTempDir('gsd-scope-gpg-');
-    dirs.push(scratch);
-    const program = path.join(scratch, 'fake-gpg.sh');
-    fs.writeFileSync(program, '#!/bin/sh\necho "gpg: fake verdict" >&2\nexit 1\n', { mode: 0o755 });
-    const repo = makeRepo();
+    const repo = signingRepo();
     const base = repo.git('rev-parse', 'HEAD');
-    // A commit object carrying a gpgsig header: `git log` with showSignature prints the gpg output before its record.
-    const signedAt = (subject) => {
-      const raw = `tree ${repo.git('rev-parse', `${base}^{tree}`)}\nparent ${base}\nauthor T <t@t.io> ${T} +0000\ncommitter T <t@t.io> ${T} +0000\n`
-        + `gpgsig -----BEGIN PGP SIGNATURE-----\n \n fake\n -----END PGP SIGNATURE-----\n\n${subject}\n`;
-      const file = path.join(scratch, 'signed-commit.txt');
-      fs.writeFileSync(file, raw);
-      return repo.git('hash-object', '-t', 'commit', '-w', file);
-    };
-    repo.git('config', 'log.showSignature', 'true');
-    repo.git('config', 'gpg.program', program);
-    const signed = signedAt('feat(03-01): a');
+    const signed = signedCommit(repo, 'a.txt', 'feat(03-01): a', T);
     repo.git('reset', '--hard', base);
     commit(repo, 'a.txt', 'feat(03): squashed phase');
     assert.equal(subjectsOccurOnHead(resolveProjectContext(repo.dir), [signed]), false, 'a signed original is read, so its dropped subject is a squash');
     repo.git('reset', '--hard', base);
     const original = commitDated(repo, 'a.txt', 'feat(03-01): a', { author: T });
     repo.git('reset', '--hard', base);
-    repo.git('reset', '--hard', signedAt('feat(03-01): a'));
+    signedCommit(repo, 'a.txt', 'feat(03-01): a', T);
     assert.equal(subjectsOccurOnHead(resolveProjectContext(repo.dir), [original]), true, 'a signed twin is read, so the rewrite is found');
   });
 

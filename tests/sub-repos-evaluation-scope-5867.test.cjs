@@ -585,6 +585,14 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     }
   });
 
+  test('[boundary] commitHistoryComplete is false when only the second sub-repo is shallow', () => {
+    const ws = makeWorkspace(['api', 'web']);
+    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
+    const head = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
+    fs.writeFileSync(path.join(ws.repos.web.dir, '.git', 'shallow'), `${head}\n`);
+    assert.deepEqual(commitHistoryComplete(resolveProjectContext(ws.root)), { kind: 'found', value: false });
+  });
+
   test('[negative] commitHistoryComplete is true for complete sub-repos and unreadable for an unreadable sub_repos entry', () => {
     const ws = makeWorkspace(['api']);
     commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
