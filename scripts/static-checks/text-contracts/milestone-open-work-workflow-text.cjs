@@ -42,7 +42,9 @@ function auditStep(md) {
   const missing = ['would_refuse', 'gaps_found', 'gaps.open_work', 'gate_warnings', ...WARNING_KEYS, ...fields].filter((token) => !spans.includes(token));
   if (missing.length > 0) return `step 5.6 does not name ${missing.join(', ')}`;
   if (!isDeepStrictEqual(fields, WOULD_REFUSE_FIELDS)) return `the open_work item of the step-6 YAML has ${fields.join(', ')}`;
-  if (extractFencedBlock(step, 'bash') !== 'gsd_run query milestone complete {version} --dry-run --check-gates') return 'step 5.6 must run the close dry-run with --check-gates';
+  // The block recomputes GSD_WS (shell state does not persist), so the preview gates the audited workstream.
+  const run = String(extractFencedBlock(step, 'bash')).split('\n');
+  if (!run[0].startsWith('GSD_WS=') || run[1] !== 'gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}') return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
   const start = spans.indexOf('reason');
   if (!isDeepStrictEqual(spans.slice(start, start + MAPPING_SPANS.length), MAPPING_SPANS)) return `the mapping of a gate_warnings entry to open_work is not ${MAPPING_SPANS.join(', ')}`;
   return true;
