@@ -32,7 +32,7 @@ import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir, resolveContainedPath } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceNone } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, isFullSha, peeledObject } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, commitIsAncestor, commitHistoryComplete, peeledObject } from './gate-evaluation-scope.cjs';
 import { SEAL_FILE, readSeal, writeSeal, planDigest, sealCredit, isSealPair, keptSeal, summaryCommitsAllUnreachable, type SealEntry, type SealPlans } from './gate-tdd-review-seal.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module (#5354)
 import frontmatterMod = require('./frontmatter.cjs');
@@ -65,13 +65,13 @@ type TddRowVerdict =
   | { status: typeof TDD_ROW_STATUS.FAIL; missing: string[]; reason?: typeof TDD_ROW_REASON.GREEN_BEFORE_RED };
 type TddPlanRow = TddPlanRowBase & TddRowVerdict;
 
-export const TDD_ROW_REASON = {
+export const TDD_ROW_REASON = Object.freeze({
   GREEN_BEFORE_RED: 'green_before_red',
   /** NotEvaluable: a sealed plan, but a shallow clone lacks the sealed commits (#5354). */
   SEALED_SHALLOW_HISTORY: 'sealed_shallow_history',
   /** NotEvaluable: no seal entry, and every SUMMARY task commit is unreachable (#5354). */
   UNSEALED_SUMMARY_UNREACHABLE: 'unsealed_summary_unreachable',
-} as const;
+} as const);
 type NotEvaluableReason = typeof TDD_ROW_REASON.SEALED_SHALLOW_HISTORY | typeof TDD_ROW_REASON.UNSEALED_SUMMARY_UNREACHABLE;
 
 /** The `Plan {id} not evaluable: {why}` text of each `NotEvaluable` reason; one entry per reason keeps the report and its test on one typed surface. */
@@ -277,8 +277,9 @@ function planRow(
   // A credit the seal supplied is written back as the seal has it: a live `test(<plan>):` commit left by the squash is
   // reachable, and sealing it would make the next run read the plan as not squashed and drop the seal's GREEN.
   // It seals a RED and GREEN pair that git confirmed in order, so the seal never holds a pair `sealCredit` would refuse.
-  const pair = ownOk ? own.pair : (dependentGreens.find((d) => d.ok)?.pair ?? false);
-  const sealEvidence = sealed ?? (pair && isFullSha(pair.red) && isFullSha(pair.green) ? ((record && keptSeal(ctx, planPath, entry, pair)) || pair) : undefined);
+  const credited = dependentGreens.find((d) => d.ok && d.pair) ?? dependentGreens.find((d) => d.ok);
+  const pair = ownOk ? own.pair : credited ? credited.pair : false;
+  const sealEvidence = sealed ?? (pair && isSealPair(pair) ? ((record && keptSeal(ctx, planPath, entry, pair)) || pair) : undefined);
 
   const discarded: NonNullable<TddPlanRowBase['discarded']> = [];
   if (verdict.status !== TDD_ROW_STATUS.PASS) {

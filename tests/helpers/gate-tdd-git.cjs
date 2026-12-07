@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { gitOrThrow } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
+const { createTempGitProject } = require('../helpers.cjs');
 const { SEAL_FILE } = require('../../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
 
 const PHASE = '.planning/phases/01-x';
@@ -28,4 +29,24 @@ function w(dir, rel, content) {
   fs.writeFileSync(path.join(dir, rel), content);
 }
 
-module.exports = { git, w, PHASE, SEAL, sha, sealOf };
+function commit(dir, file, msg) {
+  w(dir, file, msg);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', msg);
+}
+
+// The plan files on the default branch, then one commit per subject on `feature`. The caller removes `dir`.
+function tddProject(subjects, { summary = true, plan = true } = {}) {
+  const dir = createTempGitProject('gate-5354-');
+  if (!plan) w(dir, `${PHASE}/.keep`, '');
+  if (plan) w(dir, `${PHASE}/01-01-PLAN.md`, '---\nphase: 1\nplan: 1\ntype: tdd\n---\n# Plan\n');
+  if (summary) w(dir, `${PHASE}/01-01-SUMMARY.md`, '# done\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-m', 'docs: plans');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  git(dir, 'checkout', '-b', 'feature');
+  subjects.forEach((s, i) => commit(dir, `f${i}.txt`, s));
+  return { dir, base };
+}
+
+module.exports = { git, w, commit, tddProject, PHASE, SEAL, sha, sealOf };

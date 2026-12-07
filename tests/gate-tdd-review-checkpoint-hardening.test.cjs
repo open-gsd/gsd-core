@@ -24,7 +24,7 @@ const { createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { createTempGitProject, createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { git, w, PHASE, SEAL, sha, sealOf } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, commit, tddProject, PHASE, SEAL, sha, sealOf } = require('./helpers/gate-tdd-git.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
@@ -81,12 +81,6 @@ const summaryOf = (hashes) => `# done\n\n## Task Commits\n\n${hashes.map((h, i) 
 
 function cloneDepthOne(src, dest, branch) {
   gitOrThrow(['clone', '-q', '--depth', '1', ...(branch ? ['--branch', branch] : []), pathToFileURL(src).href, dest], { cwd: path.dirname(dest), env: isolatedEnv({ home: src }) });
-}
-
-function commit(dir, file, msg) {
-  w(dir, file, msg);
-  git(dir, 'add', '-A');
-  git(dir, 'commit', '-q', '-m', msg);
 }
 
 /** Squash `feature` onto `base` as one commit on a new `merged` branch. */
@@ -188,17 +182,9 @@ describe('H2 the plan id is matched literally in the git --grep pattern', () => 
 const RG = ['test(01-01): red', 'feat(01-01): green'];
 
 describe('#5354 tdd review checkpoint seal', () => {
-  function fixture(subjects, { summary = true, refs = false, plan: hasPlan = true } = {}) {
-    const dir = createTempGitProject('gate-5354-');
+  function fixture(subjects, { refs = false, ...options } = {}) {
+    const { dir, base } = tddProject(subjects, options);
     dirs.push(dir);
-    if (!hasPlan) w(dir, `${PHASE}/.keep`, '');
-    if (hasPlan) w(dir, `${PHASE}/01-01-PLAN.md`, plan('type: tdd'));
-    if (summary) w(dir, `${PHASE}/01-01-SUMMARY.md`, '# done\n');
-    git(dir, 'add', '-A');
-    git(dir, 'commit', '-m', 'docs: plans');
-    const base = git(dir, 'rev-parse', 'HEAD');
-    git(dir, 'checkout', '-b', 'feature');
-    subjects.forEach((s, i) => commit(dir, `f${i}.txt`, s));
     if (refs) {
       const shas = git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n');
       w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(shas));
@@ -412,6 +398,48 @@ describe('#5354 tdd review checkpoint seal', () => {
     const r = run(dir);
     assert.equal(r.payload.rows[0].status, 'FAIL');
     assert.equal(r.payload.violations, 1);
+    assert.deepEqual(r.payload.rows[0].discarded?.map((d) => d.input), [TDD_DISCARDED.SUMMARY]);
+  });
+
+  for (const [name, unanswered, why] of [
+    ['its RED lookup', () => true, 'git could not answer whether the commit is an ancestor'],
+    ['its commit order', (args, red, green) => args.includes(red) && args.includes(green), 'git could not answer'],
+  ]) {
+    test(`a seal whose ${name.slice(4)} git cannot answer says so`, (t) => {
+      const { dir, base } = fixture(RG);
+      run(dir, '--record');
+      const { red, green } = JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01'];
+      sealCommit(dir);
+      squash(dir, base);
+      failGit(t, (args) => args[0] === 'merge-base' && unanswered(args, red, green), { ...GIT_NO_ANSWER, exitCode: 124, timedOut: true });
+      assert.equal(run(dir).payload.rows[0].discarded?.find((d) => d.input === TDD_DISCARDED.SEAL_ENTRY)?.why, why);
+    });
+  }
+
+  test('(control) --record writes a new entry when the plan changed or the sealed tip left HEAD', () => {
+    const { dir } = fixture(RG);
+    commit(dir, 'tip.txt', 'chore: first tip');
+    run(dir, '--record');
+    const entry = () => JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01'];
+    const first = entry();
+    fs.appendFileSync(path.join(dir, PHASE, '01-01-PLAN.md'), 'more\n');
+    run(dir, '--record');
+    assert.notEqual(entry().plan, first.plan);
+    git(dir, 'reset', '-q', '--hard', 'HEAD~1');
+    commit(dir, 'other.txt', 'chore: second tip');
+    w(dir, SEAL, JSON.stringify({ plans: { '01-01': first } }));
+    run(dir, '--record');
+    assert.equal(entry().tip, git(dir, 'rev-parse', 'HEAD'));
+  });
+
+  test('--record seals a dependent pair git can order when an earlier dependent has none', (t) => {
+    const { dir } = fixture(['test(01-01): red', 'feat(01-02): first', 'feat(01-03): second']);
+    for (const n of ['02', '03']) w(dir, `${PHASE}/01-${n}-PLAN.md`, `---\nphase: 1\nplan: ${Number(n)}\ntype: execute\ndepends_on: [01-01]\n---\n`);
+    const first = git(dir, 'rev-parse', 'HEAD~1');
+    const second = git(dir, 'rev-parse', 'HEAD');
+    failGit(t, (args) => args[0] === 'merge-base' && args.includes(first), { ...GIT_NO_ANSWER, exitCode: 124, timedOut: true });
+    run(dir, '--record');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01'].green, second);
   });
 
   test('(control) a subject listing git cannot deliver is a failure, not "squashed" (#5354)', (t) => {
@@ -477,6 +505,7 @@ describe('#5354 tdd review checkpoint seal', () => {
 
   test('the row reasons are a locked set, and every NotEvaluable reason has report text', () => {
     assert.deepEqual(Object.keys(TDD_ROW_REASON).sort(), ['GREEN_BEFORE_RED', 'SEALED_SHALLOW_HISTORY', 'UNSEALED_SUMMARY_UNREACHABLE']);
+    assert.deepEqual(Object.keys(TDD_DISCARDED).sort(), ['SEAL_ENTRY', 'SEAL_PAIR', 'SUMMARY']);
     const notEvaluable = Object.values(TDD_ROW_REASON).filter((r) => r !== TDD_ROW_REASON.GREEN_BEFORE_RED).sort();
     assert.deepEqual(Object.keys(TDD_NOT_EVALUABLE_WHY).sort(), notEvaluable);
     for (const text of Object.values(TDD_NOT_EVALUABLE_WHY)) assert.ok(typeof text === 'string' && text.length > 0);
@@ -667,9 +696,20 @@ describe('#5354 tdd review checkpoint seal', () => {
     {
       name: '--record names a lock file it cannot create, not only another run',
       fault: (t) => failFs(t, 'openSync', (f) => f.endsWith(`${SEAL_FILE}.lock`), 'EACCES', 'denied'),
+      reason: `cannot lock ${SEAL_FILE}: another run holds it, or the lock file cannot be created`,
     },
     { name: '--record reports unreadable when git cannot name the tree to seal', fault: (t) => failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER) },
     { name: '--record reports unreadable, with the cause, when git cannot name the tip to seal', fault: (t) => { let ordered = false; failGit(t, (args) => { ordered ||= args[0] === 'merge-base'; return ordered && args.includes('HEAD^{commit}'); }, GIT_NO_ANSWER); }, reason: 'cannot read HEAD, its tree or 01-01 to seal it: git could not answer' },
+    {
+      name: '--record reports unreadable, with the cause, when the plan cannot be read to seal it',
+      fault: (t) => {
+        let ordered = false;
+        failGit(t, (args) => { ordered ||= args[0] === 'merge-base'; return false; });
+        const real = evidence.readTextEvidence;
+        t.mock.method(evidence, 'readTextEvidence', (f) => (ordered && f.endsWith('-PLAN.md') ? evidence.evidenceUnreadable('denied') : real(f)));
+      },
+      reason: 'cannot read HEAD, its tree or 01-01 to seal it: denied',
+    },
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
       name: '--record into an unwritable phase directory reports unreadable and keeps the review rows',
