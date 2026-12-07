@@ -696,9 +696,8 @@ function readConfigFilesQuiet(
 }
 
 /**
- * #5505: true when the named scope's config, over the global defaults, sets `commit_docs` (else
- * `planning.commit_docs`) to a falsy value, the same off test as `resolveCommitDocsTiers`; a parity test pins the
- * two against `loadConfig`. An absent key never opts out. The scope is named by a path, so both names are explicit (null: none).
+ * #5505: true when the named scope's config over the global defaults reads `commit_docs` as off, as `resolveCommitDocsTiers`
+ * does (parity-tested against `loadConfig`). An absent key never opts out. The scope is a path: both names are explicit.
  */
 function commitDocsOptedOut(ctx: ProjectContext, workstream: string | null, project: string | null): boolean {
   requireProjectContext(ctx, 'commitDocsOptedOut');
