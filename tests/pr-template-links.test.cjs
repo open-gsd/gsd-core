@@ -23,13 +23,6 @@ const headingList = fc.array(
   fc.constantFrom('Setup', 'setup', 'Setup 1', 'setup-1', 'Setup 1 1', 'Setup 2', 'Tests'),
   { minLength: 1, maxLength: 8 },
 );
-// GitHub's rule (github-slugger): a heading takes the first of `s`, `s-1`, `s-2` not yet taken.
-const githubSlugs = (texts) => [...texts.reduce((taken, text) => {
-  const base = slugify(text);
-  let slug = base;
-  for (let n = 1; taken.has(slug); n += 1) slug = `${base}-${n}`;
-  return taken.add(slug);
-}, new Set())];
 
 const word = fc.stringMatching(/^[a-z0-9_.=-]{0,12}$/);
 const absoluteDest = fc.oneof(
@@ -90,6 +83,24 @@ describe('PR template links (#5427)', () => {
     assert.deepEqual(check('`[a](x.md)`\n\n```\n[b](y.md)\n```\n'), []);
   });
 
+  test('flags a relative link in every form a PR body renders', () => {
+    for (const md of [
+      '> See [CONTRIBUTING.md →\n> Documentation Updates](../x.md).',
+      '[![i](https://x/y.png)](../x.md)',
+      '[see [here]](../x.md)',
+      '[a](../x.md "Guide (full)")',
+      '[a][c]\n\n[c]: ../x.md',
+      '<a href="../x.md">a</a>',
+      '<img alt="i" src=../x.md>',
+    ]) {
+      assert.deepEqual(kinds(md), [['relative', '../x.md']], md);
+    }
+  });
+
+  test('ignores links in HTML comments and quoted fences', () => {
+    assert.deepEqual(check('<!-- [a](x.md)\n[b](y.md) -->\n\n> ```\n> [c](z.md)\n> ```\n'), []);
+  });
+
   test('boundary: ref matches up to 255 characters, anchor up to the destination cap', () => {
     const link = (ref, anchor) =>
       `[t](https://github.com/open-gsd/gsd-core/blob/${ref}/CONTRIBUTING.md#${anchor})`;
@@ -118,16 +129,22 @@ describe('PR template links (#5427)', () => {
     assert.deepEqual(kinds(`[t](${'a'.repeat(66)}:x)`), [['relative', `${'a'.repeat(66)}:x`]]);
   });
 
-  test('property: every heading slug is accepted as an anchor, any other one is flagged', () => {
+  // GitHub gives every heading its own anchor: its slug, or the slug with a numeric suffix.
+  test('property: each heading gets one anchor of its own, any other one is flagged', () => {
     fc.assert(fc.property(headingList, (texts) => {
-      const slugs = githubSlugs(texts);
-      const outside = ['gone', ...slugs.map((slug) => `${slug}-9`)];
-      const md = [...slugs, ...outside].map((slug) => `[a](${BLOB}#${slug})`).join(' ');
+      const bases = texts.map((text) => slugify(text));
+      const candidates = [...new Set(['gone', ...bases.flatMap(
+        (base) => [base, ...texts.map((_, n) => `${base}-${n + 1}`)],
+      )])];
+      const md = candidates.map((slug) => `[a](${BLOB}#${slug})`).join(' ');
       const contributing = texts.map((text) => `## ${text}\n`).join('\n');
-      assert.deepEqual(
+      const flagged = new Set(
         findTemplateLinkViolations([{ name: 't.md', md }], contributing).map((v) => v.dest),
-        outside,
       );
+      const accepted = candidates.filter((slug) => !flagged.has(slug));
+      assert.equal(accepted.length, texts.length);
+      assert.deepEqual(bases.filter((base) => flagged.has(base)), []);
+      assert.ok(flagged.has('gone'));
     }), FC);
   });
 

@@ -12,7 +12,7 @@ const path = require('node:path');
 
 const { runMain } = require('./lib/cli-exit.cjs');
 const { slugify } = require('./gen-features.cjs');
-const { extractLinks } = require('./gen-adr-index.cjs');
+const { maskCode } = require('./gen-adr-index.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { repoSlug } = require('../gsd-core/bin/lib/package-identity.cjs');
 const { tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -25,10 +25,19 @@ const CONTRIBUTING_ANCHOR = new RegExp(
   `^${REPO_URL}/blob/[^/#]{1,255}/CONTRIBUTING\\.md#(.{1,2048})$`,
 );
 
-// Inline links come from the one owner (`extractLinks`); it masks code.
-const destinationsOf = (md) => [...new Set(
-  extractLinks(md).map(({ target }) => target.trim().match(/^<?([^\s>]{0,2048})/)[1]),
-)];
+// Every Markdown link and image closes with `](dest`, also when its text wraps or nests brackets.
+// The other two are reference definitions and HTML `<a>`/`<img>`.
+const DESTINATIONS = [
+  /\]\([ \t]{0,64}\n?[ \t]{0,64}<?([^\s>)]{0,2048})/g,
+  /^ {0,3}\[(?!\^)[^\]\n]{1,999}\]:[ \t]{0,64}\n?[ \t]{0,64}<?([^\s>]{1,2048})/gm,
+  /<(?:a|img)\b[^<>]{0,2048}?\s(?:href|src)\s{0,64}=\s{0,64}["']?([^"'\s>]{0,2048})/gi,
+];
+
+// Quote markers go first, so a quoted fence is masked as code. A comment renders no link.
+function destinationsOf(md) {
+  const text = maskCode(md.replace(/^(?: {0,3}> ?){1,16}/gm, '')).replace(/<!--[\s\S]*?-->/g, '');
+  return [...new Set(DESTINATIONS.flatMap((re) => [...text.matchAll(re)].map((m) => m[1])))];
+}
 
 const isRelative = (dest) =>
   !/^[a-z][a-z0-9+.-]{0,64}:/i.test(dest) && !dest.startsWith('?template=');
