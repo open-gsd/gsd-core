@@ -115,11 +115,13 @@ export function statEvidence(targetPath: string): Evidence<fs.Stats> {
 }
 
 /**
- * Read repo-controlled text through the one shared bounded reader (`readSmallRegularFile`): a non-regular
- * file or one over `maxBytes` is `unreadable`; absent is `none`.
+ * Read repo-controlled text through the one shared bounded reader (`readSmallRegularFile`): a symlink, a
+ * non-regular file or one over `maxBytes` is `unreadable`; absent is `none`.
  */
 export function readBoundedTextEvidence(filePath: string, maxBytes: number): Evidence<string> {
   try {
+    // Repo content: a committed link must not make the gate read a file outside the project.
+    if (fs.lstatSync(filePath).isSymbolicLink()) return evidenceUnreadable('is a symbolic link', filePath);
     const text = readSmallRegularFile(filePath, maxBytes);
     return text === null ? evidenceNone<string>() : evidenceFound(text);
   } catch (err) {

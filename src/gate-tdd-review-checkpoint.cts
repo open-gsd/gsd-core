@@ -185,9 +185,7 @@ interface UnreadableSource {
  * unchanged (`block: false`); the outcome is `unreadable` (exit UNAVAILABLE) and `passed` is false
  * because nothing was certified.
  */
-function unreadableReview(phase: string, tddPlans: number, rawUnreadable: UnreadableSource[]): GateResult {
-  // A plan name is repo-controlled: print it escaped, in the typed list and in the message alike.
-  const unreadable = rawUnreadable.map((u) => ({ source: printablePath(u.source), reason: printablePath(u.reason) }));
+function unreadableReview(phase: string, tddPlans: number, unreadable: UnreadableSource[]): GateResult {
   const names = unreadable.map((u) => `${u.source} (${u.reason})`).join(', ');
   return gateUnreadable(false, {
     block: false,
@@ -206,9 +204,9 @@ function unreadableReview(phase: string, tddPlans: number, rawUnreadable: Unread
  * complete. A hash git does not know cannot be told from a forged one, so it is no squash evidence (`unreadable`),
  * as is a git call with no answer. A shallow clone cuts reachable commits off too, so there nothing is gone.
  */
-function commitIsGone(ctx: ProjectContext, sha: string, historyComplete: () => boolean): Evidence<boolean> {
+function commitIsGone(ctx: ProjectContext, sha: string, historyComplete: () => Evidence<boolean>): Evidence<boolean> {
   const ancestor = commitIsAncestor(ctx, sha, 'HEAD');
-  if (ancestor !== null) return evidenceFound(!ancestor && historyComplete());
+  if (ancestor !== null) return ancestor ? evidenceFound(false) : historyComplete();
   const known = commitIsKnown(ctx, sha);
   if (known.kind === 'unreadable') return known;
   return evidenceUnreadable(known.kind === 'found' && known.value ? 'git could not answer for a task commit it lists' : 'git does not know a task commit it lists');
@@ -219,7 +217,7 @@ function commitIsGone(ctx: ProjectContext, sha: string, historyComplete: () => b
  * (subjects that survive mean a rebase or amend rewrote the plan). The first existing candidate name
  * (`summaryCandidates`) decides. `unreadable` names why the SUMMARY earned nothing.
  */
-function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: string, planPath: string, historyComplete: () => boolean): Evidence<boolean> {
+function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: string, planPath: string, historyComplete: () => Evidence<boolean>): Evidence<boolean> {
   for (const candidate of summaryCandidates(toPosixPath(path.relative(phaseDir, planPath)))) {
     const unused = (why: string): Evidence<boolean> => evidenceUnreadable(`${candidate}: ${why}`);
     const summary = readBoundedTextEvidence(path.join(phaseDir, candidate), SUMMARY_MAX_BYTES);
@@ -347,8 +345,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   // For each TDD plan, extract the plan ID (e.g. "01-02-PLAN.md" → "01-02") and check git log
   const rows: TddPlanRow[] = [];
   // One shallow-clone probe per run: history completeness is the same for every plan.
-  let complete: boolean | undefined;
-  const historyComplete = (): boolean => complete ??= commitHistoryComplete(ctx);
+  let complete: Evidence<boolean> | undefined;
+  const historyComplete = (): Evidence<boolean> => complete ??= commitHistoryComplete(ctx);
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
     const commits = planCommits(ctx, planId);
