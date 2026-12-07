@@ -140,6 +140,10 @@ export interface BlockedGate {
   capId: string;
   /** Why the capability was skipped. */
   reason: string;
+  /** #5482: false only when the manifest declares `blocking: false`. */
+  blocking: boolean;
+  /** #5482: config keys that switch the gate off (the gate's `when`, the capability's `activationKey`). */
+  switches: string[];
 }
 
 export interface OverlayMeta {
@@ -613,17 +617,17 @@ function withOverlayMeta(reg: Registry, meta: OverlayMeta): Registry {
  * returns only the extractable `point` strings, filtering null/non-object/malformed entries. A
  * `null` gate has no extractable point, so it contributes nothing (no spurious fail-closed block).
  */
-function gatePointsOf(cap: unknown): string[] {
+function declaredGatesOf(cap: unknown): Array<Pick<BlockedGate, 'point' | 'blocking' | 'switches'>> {
   if (!cap || typeof cap !== 'object') return [];
-  const gates = (cap as { gates?: unknown }).gates;
+  const { gates, activationKey } = cap as { gates?: unknown; activationKey?: unknown };
   if (!Array.isArray(gates)) return [];
-  return (gates as unknown[])
-    .map((g) =>
-      g && typeof g === 'object' && typeof (g as Record<string, unknown>).point === 'string'
-        ? ((g as Record<string, unknown>).point as string)
-        : null,
-    )
-    .filter((p): p is string => typeof p === 'string');
+  return (gates as unknown[]).flatMap((g) => {
+    if (!g || typeof g !== 'object') return [];
+    const { point, blocking, when } = g as Record<string, unknown>;
+    if (typeof point !== 'string') return [];
+    const switches = [when, activationKey].filter((k): k is string => typeof k === 'string' && k !== '');
+    return [{ point, blocking: blocking !== false, switches }];
+  });
 }
 
 /**
@@ -752,13 +756,13 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
 
       // Points at which this capability declares a gate — used to fail CLOSED if
       // the capability is skipped (a skipped deploy gate must block, not pass).
-      const gatePoints: string[] = gatePointsOf(cap);
-      const declaresGate = gatePoints.length > 0;
+      const declaredGates = declaredGatesOf(cap);
+      const declaresGate = declaredGates.length > 0;
       const skip = (reason: string): void => {
         warnings.push({ id, scope: root.scope, reason });
         if (declaresGate) {
           incompatibleGateCapIds.push(id);
-          for (const point of gatePoints) blockedGates.push({ point, capId: id, reason });
+          for (const gate of declaredGates) blockedGates.push({ ...gate, capId: id, reason });
         }
       };
 
@@ -1022,14 +1026,14 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
     // #1461 OVL-2 (HIGH): on compose failure the fallback DROPS every accepted overlay, so any
     // accepted overlay that DECLARED a gate would have its gate silently vanish with no trace.
     // Record each dropped gate-declaring overlay's gate as blocked using the SAME extraction the
-    // per-candidate `skip()` closure uses (gatePointsOf), so loop-resolver surfaces the loud
+    // per-candidate `skip()` closure uses (declaredGatesOf), so loop-resolver surfaces the loud
     // fail-OPEN advisory (#2009) at each declared point exactly as it would for a per-candidate
     // skip — the gate does not silently disappear.
     for (const cap of overlayCaps) {
-      const gatePoints = gatePointsOf(cap);
-      if (gatePoints.length === 0) continue;
+      const declaredGates = declaredGatesOf(cap);
+      if (declaredGates.length === 0) continue;
       meta.incompatibleGateCapIds.push(cap.id);
-      for (const point of gatePoints) meta.blockedGates.push({ point, capId: cap.id, reason });
+      for (const gate of declaredGates) meta.blockedGates.push({ ...gate, capId: cap.id, reason });
     }
     return withOverlayMeta(base, meta);
   }

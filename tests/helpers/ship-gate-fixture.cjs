@@ -23,11 +23,11 @@ const REPARSING_CONSUMERS = [
   ['find -exec sh -c', 'find . -prune -exec sh -c "test -e ${GSD_GATE_PHASE_DIR}/BLOCKER" \\;'],
 ];
 
-function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates, engines = '>=0.0.0' }) {
-  const capDir = path.join(home, '.gsd', 'capabilities', 'open-work');
+function writeGateCap(home, { command, predicate, blocking = true, onError = 'halt', gates, engines = '>=0.0.0', id = 'open-work' }) {
+  const capDir = path.join(home, '.gsd', 'capabilities', id);
   fs.mkdirSync(capDir, { recursive: true });
   fs.writeFileSync(path.join(capDir, 'capability.json'), JSON.stringify({
-    id: 'open-work', role: 'feature', version: '1.0.0', title: 'Open Work',
+    id, role: 'feature', version: '1.0.0', title: 'Open Work',
     description: '#5482 engine backstop fixture', tier: 'standard', requires: [],
     engines: { gsd: engines }, runtimeCompat: { supported: ['*'], unsupported: [] },
     skills: [], agents: [], hooks: [], config: {}, steps: [], contributions: [],

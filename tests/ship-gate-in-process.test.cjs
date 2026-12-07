@@ -207,6 +207,8 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   const BOTH_DIRS = ['01-foundation', '02-build'];
   const verdictOf = (dirs, deps, scope = SCOPE.COMPLETE) => findBlockingShipGates(stubProjectContext(tmpDir), phasesDir(), dirs, scope, 'v1.0', undefined, deps);
   const noShell = stubDeps(() => assert.fail('the predicate shell must not run'));
+  // The evaluator turns a throwing stub into the same `unevaluable` verdict, so a test that forbids the shell counts the calls.
+  const countingShell = () => { const calls = []; return { calls, deps: stubDeps((...args) => { calls.push(args); return { exitCode: 0, stdout: '', stderr: '' }; }) }; };
   const SKIPPED_GATE = { predicate: { kind: 'command-exit-zero' }, onError: 'skip' };
 
   test('G1 G4 G13 G19 a failing gate blocks every milestone phase with its typed reason and exit code', (t) => {
@@ -270,6 +272,26 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED }]);
   });
 
+  test('G16i a failed capability refuses only for a blocking gate that is not switched off and has no loaded copy', (t) => {
+    withHome(t, home);
+    const gate = (extra) => ({ check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt', ...extra });
+    const refused = () => verdictOf([], noShell).blocked.map((b) => b.cap_id);
+    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate({ blocking: false })] });
+    assert.deepEqual(refused(), []);
+    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [gate({ when: 'workflow.open_work' })] });
+    assert.deepEqual(refused(), ['open-work']);
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { open_work: false } }));
+    assert.deepEqual(refused(), []);
+    fs.rmSync(path.join(home, '.gsd'), { recursive: true });
+    writeGateCap(home, { id: 'security', command: 'exit 3' });
+    assert.deepEqual(refused(), []);
+  });
+
+  test('the refusal reasons and warning kinds are locked', () => {
+    assert.deepEqual(Object.keys(SHIP_GATE_REASON).sort(), ['CAPABILITY_LOAD_FAILED', 'PREDICATE_BLOCKED', 'UNEVALUABLE', 'WINDOW_UNREADABLE']);
+    assert.deepEqual(Object.keys(SHIP_GATE_WARNING_KIND).sort(), ['NOT_CHECK_PREDICATE', 'NO_PHASE_DIRS', 'SCOPE_UNREADABLE', 'SKIPPED_PHASE']);
+  });
+
   test('G18 no phase directories: no gate runs and the verdict warns once', (t) => {
     withHome(t, home);
     writeGateCap(home, { command: 'exit 3' });
@@ -279,7 +301,9 @@ describe('ship:pre gate engine in-process (#5482)', () => {
   test('G18b a phase dir named like a flag is unevaluable, not a gate run with an empty GSD_GATE_PHASE_NUMBER', (t) => {
     withHome(t, home);
     writeGateCap(home, { command: 'test "${GSD_GATE_PHASE_NUMBER}" != 05' });
-    assert.deepEqual(verdictOf(['--x'], noShell).blocked.map((b) => [b.phase, b.reason]), [['--x', SHIP_GATE_REASON.UNEVALUABLE]]);
+    const shell = countingShell();
+    assert.deepEqual(verdictOf(['--x'], shell.deps).blocked.map((b) => [b.phase, b.reason]), [['--x', SHIP_GATE_REASON.UNEVALUABLE]]);
+    assert.deepEqual(shell.calls, []);
   });
 
   // One row per consumer that parses its argument as shell again: the gate is unevaluable before any shell runs.
@@ -287,7 +311,9 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     test(`G22d ${consumer} re-parses the placeholder: the gate is unevaluable for every phase`, (t) => {
       withHome(t, home);
       writeGateCap(home, { command });
-      assert.deepEqual(verdictOf(BOTH_DIRS, noShell).blocked.map((b) => [b.phase, b.reason]), [['01', SHIP_GATE_REASON.UNEVALUABLE], ['02', SHIP_GATE_REASON.UNEVALUABLE]]);
+      const shell = countingShell();
+      assert.deepEqual(verdictOf(BOTH_DIRS, shell.deps).blocked.map((b) => [b.phase, b.reason]), [['01', SHIP_GATE_REASON.UNEVALUABLE], ['02', SHIP_GATE_REASON.UNEVALUABLE]]);
+      assert.deepEqual(shell.calls, []);
     });
   }
 });

@@ -500,7 +500,7 @@ interface ResolvedActiveHooks {
   point: string;
   activeHooks: ActiveHook[];
   warnings: string[];
-  /** #5482: caps whose gate at `point` was dropped because they failed to load (fail-open, ADR-1244 D2). */
+  /** #5482: caps whose blocking, switched-on gate at `point` was dropped because they failed to load (fail-open, ADR-1244 D2). */
   loadFailedCapIds: string[];
 }
 
@@ -586,13 +586,17 @@ function resolveActiveHooksForPoint(
   // generic gate consumers expect an object-shaped `check`, not a prose string —
   // so an injected advisory gate would be silently dropped or mis-dispatched. A
   // stderr warning is the channel that is actually surfaced. (See #2009 review.)
-  const overlayMeta = (registry as { _overlay?: { blockedGates?: Array<{ point: string; capId: string; reason: string }> } })['_overlay'];
+  const overlayMeta = (registry as { _overlay?: { blockedGates?: import('./capability-loader.cjs').BlockedGate[] } })['_overlay'];
+  const loadedCaps = (registry['capabilities'] ?? {}) as Record<string, unknown>;
+  // #5482: a gate the user switched off. Only a value the config sets counts: the skipped capability's own schema default is not loaded.
+  const isSwitchedOff = (key: string): boolean => resolveConfigKey(key, { config, cwd, registry, quiet: true }).found && !_resolveActivationValue(key, config, cwd, registry);
   const loadFailWarnings: string[] = [];
   const loadFailedCapIds: string[] = [];
   if (overlayMeta && Array.isArray(overlayMeta.blockedGates)) {
     for (const blocked of overlayMeta.blockedGates) {
       if (blocked.point !== point) continue;
-      loadFailedCapIds.push(String(blocked.capId));
+      // #5482: only a gate that would have blocked counts: not advisory, not switched off, no loaded capability of the same id.
+      if (blocked.blocking && !blocked.switches.some(isSwitchedOff) && !Object.hasOwn(loadedCaps, blocked.capId)) loadFailedCapIds.push(String(blocked.capId));
       // Security (#2009 review): capId/reason come from a third-party manifest or
       // directory name. Validate capId before embedding it in the runnable
       // remediation command; withhold it (no runnable command) if it is not a
