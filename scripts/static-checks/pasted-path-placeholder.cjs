@@ -12,15 +12,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { tokenize } = require('../../tests/helpers/shipped-command-scan.cjs');
-const { PROMPT_ROOTS, listScanFiles } = require('../lib/scan-files.cjs');
+const { tokenize, isGit, gitSubcommandIdx } = require('../../tests/helpers/shipped-command-scan.cjs');
+const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 
 const isBareExpansion = (t) => /^\$\{[^}]{0,64}\}$/.test(t.value);
-// An unquoted `{` that does not open a `${...}` expansion, or an input redirection `<word` (the tokenizer reads `<path>` as one), is a pasted-path placeholder left over.
+// A `{` that does not open a `${...}` expansion, a quoted `<name>`, or an input redirection `<word` (the tokenizer reads `<path>` as one) is a placeholder.
 const isPlaceholder = (t) => (t.redir ? t.value.startsWith('<') && !t.value.startsWith('<<')
-  : [...t.value].some((c, i) => c === '{' && t.qmask[i] === '0' && t.value[i - 1] !== '$'));
-// A double-quoted `":(literal)...{p}"` word: the quoting is wrong even though the placeholder sits inside it.
-const isDoubleQuotedLiteral = (raw) => raw.startsWith('":(literal)') && (raw.endsWith('}"') || raw.endsWith('>"'));
+  : [...t.value].some((c, i) => c === '{' && t.value[i - 1] !== '$') || (t.value.startsWith('<') && t.value.endsWith('>')));
 const isBare = (t) => !t.redir && [...t.value].some((c, i) => t.qmask[i] === '0') && !isBareExpansion(t);
 
 /** @returns {{line: number, text: string}[]} the 1-based lines of `text` whose pasted-path placeholder is quoted wrongly */
@@ -29,8 +27,13 @@ function badPlaceholderLines(text, file = '') {
   splitLines(text).forEach((l, i) => {
     // A multi-line message ends on a line that holds only the closing quote and the pathspec.
     const tail = l.startsWith('" -- ');
-    if (!tail && !l.includes('git commit')) return;
-    const src = tail ? l.slice(1) : l.slice(l.indexOf('git commit'));
+    let src = l.slice(1);
+    if (!tail) {
+      const words = tokenize(l.replace(/`/g, ' '));
+      const at = words.findIndex((t, w) => isGit(t) && words[gitSubcommandIdx(words, w)]?.value === 'commit');
+      if (at === -1) return;
+      src = l.slice(words[at].start);
+    }
     const toks = tokenize(src);
     const dd = toks.findIndex((t) => !t.op && !t.redir && t.value === '--' && /^0+$/.test(t.qmask));
     if (dd === -1) return;
@@ -39,7 +42,7 @@ function badPlaceholderLines(text, file = '') {
     const words = tokenize(after);
     const end = words.findIndex((t) => t.op);
     const pathWords = end === -1 ? words : words.slice(0, end);
-    if (pathWords.some((t) => isPlaceholder(t) || isDoubleQuotedLiteral(after.slice(t.start, t.end)))
+    if (pathWords.some((t) => isPlaceholder(t) && !after.slice(t.start, t.end).startsWith("':(literal)"))
       || (tail && file.endsWith('git-integration.md') && pathWords.some(isBare))) bad.push({ line: i + 1, text: l.trim() });
   });
   return bad;

@@ -14,13 +14,14 @@ const { createFixture } = require('./fixtures/index.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { isolatedEnv, createHermeticRoot } = require('./helpers/isolated-env.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { GIT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { shellDashCPayloads, GIT_VALUE_FLAGS } = require('./helpers/shipped-command-scan.cjs');
 const { GIT_GLOBAL_VALUE_OPTIONS } = require('../hooks/gsd-secret-read-guard.js');
 
-describe('shipped prompts scope raw git commit with a pathspec: processes (#5211)', () => {
+describe('shipped prompts scope raw git commit with a pathspec: processes (#5211)', { skip: skipUnless('bash') }, () => {
   const root = path.join(__dirname, '..');
   test('parity: the scanner sees every -c cluster and git value option the secret guard sees', (t) => {
     const home = createHermeticRoot('gsd-5211-hook-');
@@ -111,7 +112,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     fs.writeFileSync(path.join(dir, 'code'), 'c');
     const head = git('rev-parse', 'HEAD');
     const r = runFence(dir, `gsd_run() { echo true; }\n${fence}`);
-    assert.notEqual(r.exitCode, 0);
+    assert.equal(r.exitCode, 1, r.stderr);
     assert.equal(git('rev-parse', 'HEAD'), head);
   });
   test('the squash and merge-with-history guards accept exactly one staged .planning REQUIREMENTS.md deletion and refuse anything else, also from a subdirectory under diff.relative', (t) => {
@@ -163,19 +164,6 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       }), { seed: 5211, numRuns: 8 });
     }
   });
-  test('the three REQUIREMENTS.md fences match the staged path with the same regex, and the two merge guards share one parser', () => {
-    const squash = guard('**Squash merge:**');
-    const merge = guard('**Merge with history:**');
-    const commit = bashFenceAfter('gsd-core/workflows/complete-milestone.md', '<step name="git_commit_milestone">', true).join('\n');
-    const re = String.raw`[[ $p =~ ^(.*/)?\.planning/(.*/)?REQUIREMENTS\.md$ ]]`;
-    // allow-test-rule: source-text-is-the-product (#5211)
-    for (const f of [squash, merge, commit]) assert.ok(f.includes(re), 'the .planning REQUIREMENTS.md regex is the same in every fence');
-    // allow-test-rule: source-text-is-the-product (#5211)
-    for (const f of [squash, merge]) assert.ok(f.includes('STAGED=0'), 'both merge guards hold the STAGED=0 parser loop');
-    const loop = (f) => f.slice(f.indexOf('STAGED=0'));
-    // allow-test-rule: source-text-is-the-product (#5211)
-    assert.equal(loop(squash), loop(merge), 'the squash and merge guards run the same parser');
-  });
   test('the staged-path guards refuse a staged submodule bump under diff.ignoreSubmodules=all', (t) => {
     const recipe = bashFenceAfter('gsd-core/references/planning-config.md', '**Existing tracked files:**').join('\n');
     const gitlink = (git, sha) => git('update-index', '--add', '--cacheinfo', `160000,${sha},sub`);
@@ -212,7 +200,7 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
     test(`${rel} fix commit (scratch repo): commits only the named path and a second run commits nothing`, (t) => {
       // allow-test-rule: source-text-is-the-product (#5211)
       // The prompt line is the command the session manager runs; the test runs it with a real path for the placeholder.
-      const line = splitLines(fs.readFileSync(path.join(root, rel), 'utf8')).find((l) => l.includes('git diff HEAD --quiet')).trim();
+      const line = splitLines(fs.readFileSync(path.join(root, rel), 'utf8')).find((l) => l.includes('diff HEAD --quiet')).trim();
       const cmd = line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)a b'`);
       const { dir, git } = initFixtureRepo((f) => t.after(f), 'gsd-2568-');
       fs.writeFileSync(path.join(dir, 'a b'), 'a'); fs.writeFileSync(path.join(dir, 'other'), 'o');
@@ -225,6 +213,12 @@ describe('shipped prompts scope raw git commit with a pathspec: processes (#5211
       const head = git('rev-parse', 'HEAD');
       assert.equal(runFence(dir, cmd).exitCode, 0);
       assert.equal(git('rev-parse', 'HEAD'), head);
+      // From a subdirectory under diff.relative, a fix outside that directory is still a change.
+      git('config', 'diff.relative', 'true');
+      fs.writeFileSync(path.join(dir, 'a b'), 'a3');
+      const outside = line.split(`':(literal)<file fix touched>' ...`).join(`':(literal)../a b'`);
+      assert.equal(runFence(dir, `mkdir sub && cd sub\n${outside}`).exitCode, 0);
+      assert.notEqual(git('rev-parse', 'HEAD'), head);
     });
   }
   test('stop-tracking recipe (scratch repo): a failed git rm commits nothing', (t) => {

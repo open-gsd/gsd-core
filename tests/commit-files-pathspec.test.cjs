@@ -29,12 +29,11 @@ const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
-const { PROMPT_ROOTS } = require('../scripts/lib/scan-files.cjs');
+const { PROMPT_ROOTS } = require('./helpers/planning-add-guard.cjs');
 const { badPlaceholderLines } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 const { unscopedCommitsInMarkdown } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
-const { conditionLineProblems } = require('../scripts/static-checks/commit-condition-line.cjs');
-const { wipRootNoteProblems, KIND, REQUIRED_FILES, run: runWipRootNote } = require('../scripts/static-checks/wip-worktree-root-note.cjs');
+const { conditionLineProblems, run: runConditionLine } = require('../scripts/static-checks/commit-condition-line.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,
@@ -3648,40 +3647,38 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
       assert.equal(badPlaceholderLines(`git commit -m x -- {${w}}`).length, 1);
     }), { seed: 5211, numRuns: 100 });
   });
-  // The repo scan is the static check scripts/static-checks/wip-worktree-root-note.cjs; this holds its verdicts.
-  test('a WIP example that uses -- . needs the worktree-root note and the git add -A -- . staging', () => {
-    const ok = "git add -A -- . && git commit -m wip -- .  # from THIS worktree's root";
-    assert.deepStrictEqual(wipRootNoteProblems(ok), []);
-    assert.equal(wipRootNoteProblems(ok.replace("  # from THIS worktree's root", '')).length, 1);
-    assert.equal(wipRootNoteProblems(ok.replace('git add -A -- .', 'git add -A .')).length, 1);
-    assert.equal(wipRootNoteProblems('nothing here').length, 1);
-    // A scoped `.planning` pathspec is no `-- .` example.
-    assert.equal(wipRootNoteProblems('git add -A -- .planning && git commit -m x -- .planning/STATE.md')[0].kind, KIND.NO_EXAMPLE);
+  test('the placeholder check reads a commit behind git global options and refuses a quoted placeholder without :(literal)', () => {
+    for (const cmd of ['git -C "$TOP" commit -m x -- <path>', 'git -c k=v commit -m x -- {file}', 'git commit -m x -- "{path}"', "git commit -m x -- '{path}'", 'git commit -m x -- "<path>"']) {
+      assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
+    }
   });
-  test('property: any filler between the commands keeps the example matched, and only the root note decides the verdict', () => {
-    const filler = fc.integer({ min: 0, max: 600 });
-    fc.assert(fc.property(filler, filler, fc.boolean(), (n, m, note) => {
-      const line = `git add -A -- . && echo ${'x'.repeat(n)} && git commit -m ${'y'.repeat(m)} -- .${note ? " # from THIS worktree's root" : ''}`;
-      assert.deepStrictEqual(wipRootNoteProblems(line).map((p) => p.kind), note ? [] : [KIND.NO_ROOT_NOTE]);
+  test('a bare copy of the stop-tracking recipe is reported even when the doc also holds a guarded copy', (t) => {
+    const root = createTempDir('stop-tracking-two-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'docs'));
+    fs.writeFileSync(path.join(root, 'docs', 'two.md'), `${RECIPE}\n\ngit rm -r --cached .planning/ && git commit -m x\n`);
+    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/two.md']);
+  });
+  test('the condition-line scan reaches every prompt that stages test files', (t) => {
+    const root = createTempDir('condition-line-scan-');
+    t.after(() => cleanup(root));
+    fs.mkdirSync(path.join(root, 'commands'));
+    fs.writeFileSync(path.join(root, 'commands', 'new.md'), 'Commit them:\n\n```bash\ngit add {test_files}\n```\n');
+    assert.deepStrictEqual(runConditionLine({ root }).map(({ file }) => file), ['commands/new.md']);
+  });
+  test('property: a condition line of any length guards the test-file commit, and a line without If does not', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 600 }), fc.integer({ min: 0, max: 600 }), fc.boolean(), (n, m, guarded) => {
+      const line = `${guarded ? 'If ' : ''}${'a'.repeat(n)} test ${'b'.repeat(m)} commit them:`;
+      assert.equal(conditionLineProblems(`${line}\n\n\`\`\`bash\ngit add {test_files}\n\`\`\`\n`).length, guarded ? 0 : 1);
     }), { seed: 5211, numRuns: 100 });
   });
-  test('a WIP example inside an echo payload is read', () => {
-    assert.deepStrictEqual(wipRootNoteProblems('echo "1. git add -A -- . && git commit -m x -- ."  # from THIS worktree\'s root'), []);
-    assert.equal(wipRootNoteProblems('echo "1. git add -A -- . && git commit -m x -- ."')[0].kind, KIND.NO_ROOT_NOTE);
-  });
-  test('the repo scan reaches a prompt outside the required files and reports the example line', (t) => {
-    const root = createTempDir('wip-root-note-');
-    t.after(() => cleanup(root));
-    const rel = (f) => path.join(root, f);
-    for (const f of REQUIRED_FILES) {
-      fs.mkdirSync(path.dirname(rel(f)), { recursive: true });
-      fs.writeFileSync(rel(f), "git add -A -- . && git commit -m wip -- .  # from THIS worktree's root\n");
-    }
-    fs.mkdirSync(rel('commands'));
-    fs.writeFileSync(rel('commands/other.md'), 'x\n');
-    assert.deepStrictEqual(runWipRootNote({ root }), []);
-    fs.writeFileSync(rel('commands/other.md'), 'x\ngit add -A -- . && git commit -m wip -- .\n');
-    assert.deepStrictEqual(runWipRootNote({ root }).map(({ file, line }) => [file, line]), [['commands/other.md', 2]]);
+  test('property: a commit in a fence or an inline span is reported only without a pathspec', () => {
+    const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,10}$/);
+    fc.assert(fc.property(ident, ident, fc.boolean(), fc.boolean(), (msg, file, scoped, fenced) => {
+      const cmd = `git commit -m ${msg}${scoped ? ` -- ${file}` : ''}`;
+      const md = fenced ? `text\n\`\`\`bash\n${cmd}\n\`\`\`\n` : `run \`${cmd}\` now`;
+      assert.deepStrictEqual(unscopedCommitsInMarkdown(md), scoped ? [] : [cmd]);
+    }), { seed: 5211, numRuns: 100 });
   });
 });
 

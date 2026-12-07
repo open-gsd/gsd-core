@@ -11,7 +11,7 @@ const path = require('node:path');
 const { scanFencedBlocks, stripFencedCode, scanInlineCodeSpans } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { unscopedGitCommits } = require('../../tests/helpers/shipped-command-scan.cjs');
-const { PROMPT_ROOTS, listScanFiles } = require('../lib/scan-files.cjs');
+const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-add-guard.cjs');
 
 /** @returns {string[]} the first line of each unscoped commit in the fenced blocks and inline code spans of `md` */
 function unscopedCommitsInMarkdown(md) {
