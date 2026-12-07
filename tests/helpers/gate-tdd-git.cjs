@@ -17,7 +17,7 @@ const SUMMARY = `${PHASE}/01-01-SUMMARY.md`;
 
 function git(dir, ...args) {
   return gitOrThrow(
-    ['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+    ['-c', 'user.name=gate-test', '-c', 'user.email=gate-test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args],
     { cwd: dir, env: isolatedEnv({ home: dir }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS },
   ).trim();
 }
