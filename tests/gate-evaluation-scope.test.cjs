@@ -32,7 +32,7 @@ const {
   SCOPE_EXCLUSION_PATHSPECS,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { subjectsOccurOnHead } = require('./helpers/gate-tdd-git.cjs');
+const { w: write, subjectsOccurOnHead } = require('./helpers/gate-tdd-git.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const IDENTITY = {
@@ -43,12 +43,6 @@ const PHASE_DIR = '.planning/phases/03-scope';
 
 const dirs = [];
 afterEach(() => { while (dirs.length > 0) cleanup(dirs.pop()); });
-
-function write(dir, rel, content) {
-  const target = path.join(dir, rel);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, content, 'utf8');
-}
 
 function makeRepo({ deferScaffold = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-scope-'));
