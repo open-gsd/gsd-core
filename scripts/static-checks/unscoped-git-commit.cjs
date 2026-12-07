@@ -15,10 +15,11 @@ const { PROMPT_ROOTS, listScanFiles } = require('../../tests/helpers/planning-ad
 
 /** @returns {[string, boolean][]} each fenced block and inline code span of `md`: code, inline */
 function shellSegments(md) {
-  const lines = splitLines(md);
+  // A fence nested in a list item is indented past the sectionizer's three-space limit.
+  const lines = splitLines(md).map((l) => l.trimStart());
   const segments = scanFencedBlocks(lines).map((b) =>
     [lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx).join('\n'), false]);
-  for (const s of scanInlineCodeSpans(stripFencedCode(md).text)) segments.push([s.content, true]);
+  for (const s of scanInlineCodeSpans(stripFencedCode(lines.join('\n')).text)) segments.push([s.content, true]);
   return segments;
 }
 

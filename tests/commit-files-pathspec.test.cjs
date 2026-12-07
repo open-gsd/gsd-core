@@ -3534,6 +3534,11 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.deepStrictEqual(unscopedCommitsInMarkdown('run `git commit -m x` now'), ['git commit -m x']);
     assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m x -- a.md\n```\n'), []);
     assert.deepStrictEqual(unscopedCommitsInMarkdown('prose that names git commit only'), []);
+    // A fence nested in a list item is indented past the three spaces CommonMark allows at top level.
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('     ```bash\n     git commit -m x\n     ```\n'), ['git commit -m x']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit\n```\n'), ['git commit']);
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('run `git commit` now'), [], 'a bare span names the command');
+    assert.deepStrictEqual(unscopedCommitsInMarkdown('```bash\ngit commit -m "a\nb"\n```\n'), ['git commit -m "a']);
   });
 
   const word = fc.stringMatching(/^[a-z0-9][a-z0-9._/]{0,7}$/);
@@ -3567,7 +3572,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
   test('the stop-tracking recipe check accepts the recipe, with or without a scan declaration, and refuses an unguarded one', () => {
     assert.equal(holdsRecipe(`\`\`\`bash\n${RECIPE}\n\`\`\``), true);
     assert.equal(holdsRecipe(`${RECIPE}  # gsd-scan-ignore: #5211 guarded`), true);
-    // Written by hand with the line layout of gsd-core/references/planning-config.md: line breaks replace each `;` between commands and the declaration sits mid-recipe.
+    // Written by hand with the line layout of gsd-core/references/planning-config.md: the declaration sits mid-recipe.
     const shipped = [
       "if git -c diff.relative=false diff --cached --quiet --ignore-submodules=none -- ':!.planning'; then",
       '  git rm -r --cached .planning/ &&',
@@ -3599,18 +3604,21 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     fs.mkdirSync(path.join(root, 'docs', 'new-lang'), { recursive: true });
     fs.writeFileSync(path.join(root, 'docs', 'new-lang', 'copy.md'), `\`\`\`bash\n${RECIPE}\n\`\`\`\n`);
     assert.deepStrictEqual(runStopTracking({ root }), []);
-    fs.mkdirSync(path.join(root, 'gsd-core', 'references'), { recursive: true });
-    for (const dir of ['docs/new-lang', 'gsd-core/references']) fs.writeFileSync(path.join(root, dir, 'copy.md'), 'git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"\n');
-    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), ['docs/new-lang/copy.md', 'gsd-core/references/copy.md']);
+    const dirs = ['docs/new-lang', 'gsd-core/references', 'pi/package-agents'];
+    for (const dir of dirs) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, 'copy.md'), 'git rm -r --cached .planning/ && git commit -m "chore: stop tracking planning docs"\n');
+    }
+    assert.deepStrictEqual(runStopTracking({ root }).map(({ file }) => file), dirs.map((dir) => `${dir}/copy.md`));
   });
   test('the unscoped-git-commit repo scan reports the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
     t.after(() => cleanup(root));
-    for (const dir of ['commands', 'gsd-core/workflows']) {
+    for (const dir of ['commands', 'gsd-core/workflows', 'pi/package-agents']) {
       fs.mkdirSync(path.join(root, dir), { recursive: true });
       fs.writeFileSync(path.join(root, dir, 'bad.md'), '```bash\ngit commit -m x\n```\n');
     }
-    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), ['commands/bad.md', 'gsd-core/workflows/bad.md']);
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file).sort(), ['commands/bad.md', 'gsd-core/workflows/bad.md', 'pi/package-agents/bad.md']);
   });
   test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
     const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
