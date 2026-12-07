@@ -1,8 +1,8 @@
 // #6388: the STATE.md section reads that plan execution runs instead of loading the whole file,
 // run in real bash exactly as shipped in gsd-core/references/executor-state-sections.md, the block
 // both agents/gsd-executor.md (load_project_state) and gsd-core/workflows/execute-plan.md
-// (init_context) run. The text checks that no shell run can show
-// stay in tests/executor-state-sections-contract.test.cjs.
+// (init_context) run. The text checks that no shell run can show are the
+// executor-state-sections text contract (scripts/static-checks/text-contracts/).
 // Integration suite: the Linux lane; the generator's suffix rule keeps *.integration.test.cjs out of the Windows and macOS tiers.
 'use strict';
 
