@@ -1382,10 +1382,11 @@ describe('evaluateEvaluationScope — the check verb', () => {
 
 // ─── Seams driven through an injected git runner ──────────────────────────────
 
+const { createSkipUnless } = require('./helpers/bash-probe.cjs');
 const { execGit: realExecGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 // A test that stubs `git --version` at 2.37 still sends `--since-as-filter` to the real git, which must accept it.
 const hostGitVersion = realExecGit(['--version'], { cwd: __dirname, env: isolatedEnv({ home: __dirname }) }).stdout;
-const SKIP_HOST_GIT_BEFORE_2_37 = sinceAsFilterSupported(hostGitVersion) ? false : 'the host git before 2.37 rejects --since-as-filter';
+const SKIP_HOST_GIT_BEFORE_2_37 = createSkipUnless({ have: () => sinceAsFilterSupported(hostGitVersion) })('git 2.37 or later');
 const TIMED_OUT = { exitCode: 1, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
 
 /** A git runner that records every argv and delegates to the real git unless `force` answers. */
@@ -2093,6 +2094,7 @@ describe('extractTaskCommitRefs — TDD task shapes (#6215)', () => {
 
   test('[regression] a qualifier between the task number and the colon is read', () => {
     assert.deepEqual(extractTaskCommitRefs(section('1. **Task 1 (tracer): b** - `aaaaaaa`')), ['aaaaaaa']);
+    assert.deepEqual(extractTaskCommitRefs(section(`1. **Task 1: b** - \`${'a'.repeat(41)}\``)), []);
     assert.deepEqual(extractTaskCommitRefs(section('- **Task 2 RED:** `bbbbbbb`')), ['bbbbbbb']);
     assert.deepEqual(extractTaskCommitRefs(section('1. **Task 3 GREEN: c** - `ccccccc`')), ['ccccccc']);
   });
