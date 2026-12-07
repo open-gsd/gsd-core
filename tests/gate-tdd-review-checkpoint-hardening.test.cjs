@@ -10,7 +10,7 @@
  *       can no longer satisfy RED/GREEN with an unrelated commit, while an ordinary id like
  *       `03.1-02` still matches its own commits.
  *   #5354 the seal (`TDD-REVIEW-SEAL.json`, `--record`), the `NotEvaluable` row for a squashed-away plan,
- *       the SUMMARY task-commit heuristic, hostile seals derived from a valid one, write-path faults and the `ship.md` seal step.
+ *       the SUMMARY task-commit heuristic, hostile seals derived from a valid one, write-path faults. The `ship.md` seal step is tested in gate-tdd-review-checkpoint-hardening.process.test.cjs.
  *       The owners it uses are tested in their own files: `commitReachability` / `commitIsGone` in gate-tdd-review-seal.test.cjs, `isFullSha` in
  *       gate-evaluation-scope.test.cjs, `readSmallRegularFile` strict in capability-ledger.test.cjs and
  *       `isPlainObject` in gate-evidence.test.cjs.
@@ -37,7 +37,7 @@ const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.c
 const evidence = require('../gsd-core/bin/lib/gate-evidence.cjs');
 const { acquireLock, releaseLock } = require('../gsd-core/bin/lib/capability-lock.cjs');
 const { SUMMARY_REFS_MAX, REPO_TEXT_MAX_BYTES, SEAL_FILE } = require('../gsd-core/bin/lib/gate-tdd-review-seal.cjs');
-const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
+const { evaluateTddReviewCheckpoint, TDD_ROW_REASON, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
   const dir = createTempGitProject('gate-tdd-hardening-');
@@ -185,6 +185,8 @@ describe('H2 the plan id is matched literally in the git --grep pattern', () => 
   });
 });
 
+const RG = ['test(01-01): red', 'feat(01-01): green'];
+
 describe('#5354 tdd review checkpoint seal', () => {
   function fixture(subjects, { summary = true, refs = false, plan: hasPlan = true } = {}) {
     const dir = createTempGitProject('gate-5354-');
@@ -228,7 +230,6 @@ describe('#5354 tdd review checkpoint seal', () => {
   }
   const ghostSummary = (dir) => w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)]));
   const padTo = (text, size) => text + ' '.repeat(size - Buffer.byteLength(text));
-  const RG = ['test(01-01): red', 'feat(01-01): green'];
   const PLAN_02 = '---\nphase: 1\nplan: 2\ntype: tdd\n---\n# Plan\n';
   const summaryFile = (dir) => path.join(dir, PHASE, '01-01-SUMMARY.md');
   // The SUMMARY names `hashes`, then the branch is squashed: no listed commit is reachable.
@@ -253,19 +254,21 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'a sealed plan squashed with a test(01-01): squash title still passes', setup: (d, b) => sealThenSquash(d, b, 'test(01-01): phase one'), expect: PASS },
     { name: 'a sealed plan squashed with a later test(01-01): commit still passes', setup: (d, b) => { sealThenSquash(d, b, 'feat(01-01): phase one'); commit(d, 'after.txt', 'test(01-01): add case'); }, expect: PASS },
     // The squash is told by the seal's RED no longer being reachable: a reachable one, or none sealed, credits nothing.
-    { name: 'a seal whose RED is still reachable credits nothing: live commits that lack GREEN fail', subjects: ['test(01-01): red'], opts: { summary: false }, setup: (d) => writeSealOf(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD')), expect: { status: 'FAIL', missing: ['GREEN'] } },
-    { name: 'a plan without a live RED whose seal names reachable commits credits nothing', subjects: ['chore: x'], opts: { summary: false }, setup: (d) => writeSealOf(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD')), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
-    { name: 'a scoped squash title without a seal fails (live plan commit, nothing sealed)', opts: { refs: true }, setup: (d, b) => squash(d, b, 'feat(01-01): squashed'), expect: { status: 'FAIL', missing: ['RED'] } },
+    { name: '(control) a seal whose RED is still reachable credits nothing: live commits that lack GREEN fail', subjects: ['test(01-01): red'], opts: { summary: false }, setup: (d) => writeSealOf(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD')), expect: { status: 'FAIL', missing: ['GREEN'] } },
+    { name: '(control) a plan without a live RED whose seal names reachable commits credits nothing', subjects: ['chore: x'], opts: { summary: false }, setup: (d) => writeSealOf(d, git(d, 'rev-parse', 'HEAD~1'), git(d, 'rev-parse', 'HEAD')), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    { name: '(control) a scoped squash title without a seal fails (live plan commit, nothing sealed)', opts: { refs: true }, setup: (d, b) => squash(d, b, 'feat(01-01): squashed'), expect: { status: 'FAIL', missing: ['RED'] } },
     // No seal, task commits gone: not evaluable, never a failure.
     { name: 'no record and no reachable commits but a SUMMARY is not evaluable, not a failure', opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { ...SQUASHED, outcome: 'advisory' } },
     // A hash git does not know cannot be told from a forged one, so it is no squash evidence: the plan fails.
-    { name: 'fabricated SUMMARY ids (no such object) fail: a hash git never saw is no squash evidence', subjects: ['chore: x'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL' } },
+    { name: '(control) fabricated SUMMARY ids (no such object) fail: a hash git never saw is no squash evidence', subjects: ['chore: x'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL' } },
     // The SUMMARY id grammar (extractTaskCommitRefs): 7 to 40 lowercase hex in backticks, CRLF lines allowed.
     { name: 'a 7-char SUMMARY id of a squashed-away commit is not evaluable', opts: { refs: true }, setup: (d, b) => squashWithSummary(abbreviated(d, b))(d, b), expect: SQUASHED },
-    { name: 'a SUMMARY that lists a squashed-away commit and an unknown id fails', subjects: ['chore: red', 'chore: green'], setup: (d, b) => { const squashed = git(d, 'rev-parse', 'HEAD'); squashWithSummary([squashed, 'd'.repeat(40)])(d, b, 'chore: green'); }, expect: { status: 'FAIL', violations: 1 } },
-    { name: 'a 7-char SUMMARY id git does not know fails', subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['abcdef0'])), expect: { status: 'FAIL' } },
-    ...[['6', 'abcdef'], ['41', 'a'.repeat(41)]].map(([len, id]) => ({ name: `a ${len}-hex SUMMARY id lists no hash, so the plan fails`, subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf([id])), expect: { status: 'FAIL' } })),
-    { name: 'an uppercase SUMMARY id lists no hash, so the plan fails', subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['D'.repeat(40)])), expect: { status: 'FAIL' } },
+    { name: '(control) a SUMMARY that lists a squashed-away commit and an unknown id fails', subjects: ['chore: red', 'chore: green'], setup: (d, b) => { const squashed = git(d, 'rev-parse', 'HEAD'); squashWithSummary([squashed, 'd'.repeat(40)])(d, b, 'chore: green'); }, expect: { status: 'FAIL', violations: 1 } },
+    { name: '(control) a 7-char SUMMARY id git does not know fails', subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['abcdef0'])), expect: { status: 'FAIL' } },
+    ...[['6-hex', (h) => h.slice(0, 6)], ['uppercase', (h) => h.toUpperCase()]].map(([label, shape]) => ({
+      name: `(control) a ${label} SUMMARY id of a squashed-away commit lists no hash, so the plan fails`, subjects: ['chore: x'],
+      setup: (d, b) => squashWithSummary([shape(git(d, 'rev-parse', 'HEAD'))])(d, b), expect: { status: 'FAIL' },
+    })),
     { name: 'a SUMMARY with CRLF line endings is read like one with LF', opts: { refs: true }, setup: (d, b) => { squashWithSummary(abbreviated(d, b), (t) => t.replace(/\n/g, '\r\n'))(d, b); }, expect: SQUASHED },
     { name: 'a squash whose title repeats one task subject is still not evaluable', subjects: ['chore: red', 'chore: green'], opts: { refs: true }, setup: (d, b) => squash(d, b, 'chore: green'), expect: { status: 'NotEvaluable', violations: 0 } },
     {
@@ -284,22 +287,22 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: 'an absent primary SUMMARY falls through to a later candidate name that holds the task commits', opts: { refs: true }, setup: (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); }, expect: { status: 'NotEvaluable' } },
     { name: 'a seal holding only a sibling plan entry does not rule out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, JSON.stringify({ plans: { '01-99': { red: sha('a'), green: sha('b') } } })); }, expect: { status: 'NotEvaluable' } },
     // A seal entry that credits nothing, or a live commit, makes the plan an ordinary failure.
-    { name: 'a seal entry that credits nothing (red equal to green) still rules out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf(sha('a'), sha('a'))); }, expect: { status: 'FAIL' } },
-    { name: 'a seal with two distinct non-hex values credits nothing, and its entry rules out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf('zz', 'yy')); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'], violations: 1 } },
-    { name: 'a seal with only red does not make the plan not evaluable', opts: { refs: true }, setup: (d, b) => { w(d, SEAL, JSON.stringify({ plans: { '01-01': { red: sha('a') } } })); git(d, 'add', '-A'); git(d, 'commit', '-m', 'seal'); squash(d, b); }, expect: { status: 'FAIL' } },
+    { name: '(control) a seal entry that credits nothing (red equal to green) still rules out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf(sha('a'), sha('a'))); }, expect: { status: 'FAIL' } },
+    { name: '(control) a seal with two distinct non-hex values credits nothing, and its entry rules out not evaluable', opts: { refs: true }, setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf('zz', 'yy')); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'], violations: 1 } },
+    { name: '(control) a seal with only red does not make the plan not evaluable', opts: { refs: true }, setup: (d, b) => { w(d, SEAL, JSON.stringify({ plans: { '01-01': { red: sha('a') } } })); git(d, 'add', '-A'); git(d, 'commit', '-m', 'seal'); squash(d, b); }, expect: { status: 'FAIL' } },
     { name: '(control) a plan with reachable commits lacking test()/feat() still fails', subjects: ['docs(01-01): notes'], opts: { summary: false }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'], violations: 1, block: true } },
     { name: '(control) no commits, no SUMMARY, no seal still fails', subjects: [], opts: { summary: false }, expect: { status: 'FAIL', violations: 1 } },
-    { name: 'a plan with only a docs commit and a SUMMARY naming a nonexistent id fails (live plan commit)', subjects: ['docs(01-01): notes'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
-    { name: 'a live RED and a SUMMARY naming a nonexistent id fails missing GREEN (live evidence is never overridden)', subjects: ['test(01-01): red'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', missing: ['GREEN'] } },
-    { name: 'an un-squashed plan whose SUMMARY hashes are reachable and has no test() fails', subjects: ['docs(01-01): notes'], opts: { refs: true }, expect: { status: 'FAIL', block: true } },
+    { name: '(control) a plan with only a docs commit and a SUMMARY naming a nonexistent id fails (live plan commit)', subjects: ['docs(01-01): notes'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    { name: '(control) a live RED and a SUMMARY naming a nonexistent id fails missing GREEN (live evidence is never overridden)', subjects: ['test(01-01): red'], setup: (d) => ghostSummary(d), expect: { status: 'FAIL', missing: ['GREEN'] } },
+    { name: '(control) an un-squashed plan whose SUMMARY hashes are reachable and has no test() fails', subjects: ['docs(01-01): notes'], opts: { refs: true }, expect: { status: 'FAIL', block: true } },
     {
-      name: 'unscoped commits cherry-picked onto a moved base are a rewrite, not a squash: FAIL',
+      name: '(control) unscoped commits cherry-picked onto a moved base are a rewrite, not a squash: FAIL',
       subjects: ['chore: a', 'chore: b'], opts: { refs: true },
       setup: (d, b) => { git(d, 'checkout', '-b', 'rebased', b); commit(d, 'moved.txt', 'chore: moved base'); git(d, 'cherry-pick', `${b}..feature`); },
       expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
     },
     {
-      name: 'a rebased plan whose SUMMARY hashes are unreachable but whose commits are still reachable fails, not evaluable',
+      name: '(control) a rebased plan whose SUMMARY hashes are unreachable but whose commits are still reachable fails, not evaluable',
       subjects: ['docs(01-01): notes'], opts: { refs: true },
       setup: (d, b) => {
         git(d, 'checkout', '-b', 'rebased', b);
@@ -318,22 +321,22 @@ describe('#5354 tdd review checkpoint seal', () => {
       ['symlinked', true, (d) => { const real = path.join(d, 'real-summary.md'); fs.renameSync(summaryFile(d), real); fs.symlinkSync(real, summaryFile(d)); }],
       ['oversized', false, (d) => fs.writeFileSync(summaryFile(d), padTo(fs.readFileSync(summaryFile(d), 'utf8'), REPO_TEXT_MAX_BYTES + 1))],
     ].map(([label, posix, damage]) => ({
-      name: `a ${label} primary SUMMARY fails even when a later candidate name holds task commits`, posix, opts: { refs: true },
+      name: `(control) a ${label} primary SUMMARY fails even when a later candidate name holds task commits`, posix, opts: { refs: true },
       setup: (d, b) => { squash(d, b); fs.copyFileSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); damage(d); },
       expect: { status: 'FAIL' },
     })),
-    { name: 'a seal entry with red equal to green and no commits or SUMMARY is ignored', subjects: [], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(sha('a'), sha('a'))), expect: { status: 'FAIL' } },
+    { name: '(control) a seal entry with red equal to green and no commits or SUMMARY is ignored', subjects: [], opts: { summary: false }, setup: (d) => w(d, SEAL, sealOf(sha('a'), sha('a'))), expect: { status: 'FAIL' } },
     // A shallow clone cannot tell a squash from an un-squashed skipper; outside a repository nothing can be told.
     {
-      name: 'a sealed pair with red equal to green in a shallow clone is a failure, not "sealed_shallow_history"',
+      name: '(control) a sealed pair with red equal to green in a shallow clone is a failure, not "sealed_shallow_history"',
       setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf(sha('a'), sha('a'))); git(d, 'add', '-A'); git(d, 'commit', '-m', 'docs: seal'); return shallowClone(d, '-equal', 'merged'); },
       expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
     },
-    { name: 'a shallow clone does not read an absent seal RED as squashed: a live RED without GREEN still fails', subjects: ['test(01-01): red'], setup: (d) => { const clone = shallowClone(d); writeSealOf(clone, sha('a'), sha('b')); return clone; }, expect: { status: 'FAIL', missing: ['GREEN'] } },
+    { name: '(control) a shallow clone does not read an absent seal RED as squashed: a live RED without GREEN still fails', subjects: ['test(01-01): red'], setup: (d) => { const clone = shallowClone(d); writeSealOf(clone, sha('a'), sha('b')); return clone; }, expect: { status: 'FAIL', missing: ['GREEN'] } },
     { name: 'a sealed squashed plan in a shallow clone is not evaluable, not a failure', setup: (d, b) => { sealThenSquash(d, b); return shallowClone(d, '-sealed', 'merged'); }, expect: { status: 'NotEvaluable', reason: TDD_ROW_REASON.SEALED_SHALLOW_HISTORY, block: false } },
-    { name: 'a shallow clone cannot tell squashed from un-squashed: an un-squashed skipper still FAILs', subjects: ['docs(01-01): notes'], opts: { refs: true }, setup: (d) => shallowClone(d), expect: { status: 'FAIL', block: true } },
+    { name: '(control) a shallow clone cannot tell squashed from un-squashed: an un-squashed skipper still FAILs', subjects: ['docs(01-01): notes'], opts: { refs: true }, setup: (d) => shallowClone(d), expect: { status: 'FAIL', block: true } },
     {
-      name: 'outside a git repository an un-squashed skipper still FAILs',
+      name: '(control) outside a git repository an un-squashed skipper still FAILs',
       subjects: ['docs(01-01): notes'], opts: { refs: true },
       setup: (d) => { const bare = path.join(path.dirname(d), `${path.basename(d)}-nogit`); fs.cpSync(path.join(d, '.planning'), path.join(bare, '.planning'), { recursive: true }); dirs.push(bare); return bare; },
       expect: { status: 'FAIL' },
@@ -341,7 +344,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     // Limits: the SUMMARY text, the seal text, the SUMMARY hash count (each distinct hash costs git spawns) and the sealed hash shape.
     ...[['limit-1', REPO_TEXT_MAX_BYTES - 1, 'NotEvaluable'], ['limit', REPO_TEXT_MAX_BYTES, 'NotEvaluable'], ['limit+1', REPO_TEXT_MAX_BYTES + 1, 'FAIL']].map(([label, size, status]) => ({
       // The Task Commits section comes first so an unread SUMMARY (FAIL) is told from a read one (NotEvaluable).
-      name: `a SUMMARY at ${label} bytes is ${status === 'FAIL' ? 'not read (no task commits)' : 'still read'}`,
+      name: `${status === 'FAIL' ? '(control) ' : ''}a SUMMARY at ${label} bytes is ${status === 'FAIL' ? 'not read (no task commits)' : 'still read'}`,
       opts: { refs: true },
       setup: (d, b) => { squash(d, b); fs.writeFileSync(summaryFile(d), padTo(fs.readFileSync(summaryFile(d), 'utf8'), size)); },
       expect: { status },
@@ -354,23 +357,21 @@ describe('#5354 tdd review checkpoint seal', () => {
     })),
     // The cap alone bounds the id lists of the three `git log` calls of the subject check, so the limit must pass through them and limit+1 must fail, with ids git knows (unknown ids fail without the cap).
     ...[['limit-1', SUMMARY_REFS_MAX - 1, 'NotEvaluable'], ['limit', SUMMARY_REFS_MAX, 'NotEvaluable'], ['limit+1', SUMMARY_REFS_MAX + 1, 'FAIL']].map(([label, count, status]) => ({
-      name: `SUMMARY with ${label} (${count}) real task commits that a squash dropped -> ${status}`,
+      name: `${status === 'FAIL' ? '(control) ' : ''}SUMMARY with ${label} (${count}) real task commits that a squash dropped -> ${status}`,
       subjects: Array.from({ length: count }, (_, i) => `chore: task ${i + 1}`), opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { status },
     })),
     { name: 'a duplicated SUMMARY hash counts once against the cap', setup: (d, b) => squashWithSummary(Array.from({ length: SUMMARY_REFS_MAX + 1 }, () => git(d, 'rev-parse', 'HEAD')))(d, b), expect: { status: 'NotEvaluable' } },
-    // A seal binds to real commits: a hash git never saw (a hand-written seal) credits nothing, whatever its shape, and neither does a recorded seal that no longer fits the repo.
-    ...[['39 hex', 'a'.repeat(39)], ['40 hex git does not know', 'a'.repeat(40)], ['41 hex', 'a'.repeat(41)], ['uppercase', 'A'.repeat(40)]].map(([label, hash]) => ({
-      name: `hand-written seal, red hash ${label} -> FAIL`, subjects: [], opts: { summary: false },
-      setup: (d) => w(d, SEAL, JSON.stringify({ plans: { '01-01': { red: hash, green: sha('b'), tip: sha('c'), tree: sha('d'), plan: sha('e') } } })),
-      expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
-    })),
+    // A seal binds to real commits: an entry that names them in another shape credits nothing, and neither does a recorded seal that no longer fits the repo.
     ...[
+      ['RED is cut to 39 hex', (seal) => ({ ...seal, red: seal.red.slice(0, 39) })],
+      ['RED is written in uppercase', (seal) => ({ ...seal, red: seal.red.toUpperCase() })],
+      ['RED is a hash git does not know', (seal) => ({ ...seal, red: sha('a') })],
       ['the tree of the tip differs', (seal, d) => ({ ...seal, tree: git(d, 'rev-parse', 'HEAD~1^{tree}') })],
       ['the plan file differs from its digest', (seal) => ({ ...seal, plan: sha('e') })],
       ['RED does not precede GREEN', (seal) => ({ ...seal, red: seal.green, green: seal.red })],
       ['the tip is not a commit git knows', (seal) => ({ ...seal, tip: sha('c') })],
     ].map(([label, tamper]) => ({
-      name: `a recorded seal fails once ${label}`,
+      name: `(control) a recorded seal fails once ${label}`,
       setup: (d, b) => {
         writeGitSeal(d, tamper);
         sealCommit(d);
@@ -378,8 +379,12 @@ describe('#5354 tdd review checkpoint seal', () => {
       },
       expect: { status: 'FAIL', missing: ['RED', 'GREEN'] },
     })),
-    { name: 'a recorded seal fails once the plan file is edited after --record', setup: (d, b) => { writeGitSeal(d); sealCommit(d); squash(d, b); w(d, `${PHASE}/01-01-PLAN.md`, plan('type: tdd\n# edited')); git(d, 'add', '-A'); git(d, 'commit', '-m', 'docs: edit plan'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
-    { name: 'a recorded seal in a full clone that never fetched its commits fails: an unknown hash is no credit', setup: (d, b) => { writeGitSeal(d); sealCommit(d); squash(d, b); return fullClone(d, 'merged'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    // ADR-3473: the row names each piece of evidence it did not use.
+    { name: 'a refused seal entry is named on the row', setup: (d, b) => { squash(d, b); w(d, SEAL, sealOf(sha('a'), sha('a'))); }, expect: { status: 'FAIL', discarded: [TDD_DISCARDED.SEAL_ENTRY] } },
+    { name: 'a SUMMARY over the commit cap is named on the row', subjects: Array.from({ length: SUMMARY_REFS_MAX + 1 }, (_, i) => `chore: task ${i + 1}`), opts: { refs: true }, setup: (d, b) => squash(d, b), expect: { status: 'FAIL', discarded: [TDD_DISCARDED.SUMMARY] } },
+    { name: 'an unreadable SUMMARY is named on the row', opts: { refs: true }, setup: (d, b) => { squash(d, b); fs.writeFileSync(summaryFile(d), padTo(fs.readFileSync(summaryFile(d), 'utf8'), REPO_TEXT_MAX_BYTES + 1)); }, expect: { status: 'FAIL', discarded: [TDD_DISCARDED.SUMMARY] } },
+    { name: '(control) a recorded seal fails once the plan file is edited after --record', setup: (d, b) => { writeGitSeal(d); sealCommit(d); squash(d, b); w(d, `${PHASE}/01-01-PLAN.md`, plan('type: tdd\n# edited')); git(d, 'add', '-A'); git(d, 'commit', '-m', 'docs: edit plan'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
+    { name: '(control) a recorded seal in a full clone that never fetched its commits fails: an unknown hash is no credit', setup: (d, b) => { writeGitSeal(d); sealCommit(d); squash(d, b); return fullClone(d, 'merged'); }, expect: { status: 'FAIL', missing: ['RED', 'GREEN'] } },
   ];
   for (const { name, posix, subjects = RG, opts, setup, expect } of SCENARIOS) {
     test(name, posix ? posixOnly : {}, () => {
@@ -388,6 +393,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       assert.equal(r.payload.rows[0]?.status, expect.status);
       for (const key of ['missing', 'reason']) if (key in expect) assert.deepEqual(r.payload.rows[0][key], expect[key]);
       if ('violations' in expect) assert.equal(r.payload.violations, expect.violations);
+      if (expect.discarded) assert.deepEqual(r.payload.rows[0].discarded?.map((d) => d.input), expect.discarded);
       for (const key of ['block', 'outcome']) if (key in expect) assert.equal(r[key], expect[key]);
     });
   }
@@ -399,17 +405,17 @@ describe('#5354 tdd review checkpoint seal', () => {
     t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? result : real(args, opts)));
   }
 
-  test('a timed-out object lookup for a SUMMARY commit is a failure, not "squashed" (#5354)', (t) => {
-    const { dir } = fixture([], { summary: false });
-    w(dir, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['a'.repeat(40)]));
-    failGit(t, (args) => args.includes('--verify'), { ...GIT_NO_ANSWER, exitCode: 1, signal: 'SIGTERM', timedOut: true });
+  test('(control) a timed-out ancestry lookup for a SUMMARY commit is a failure, not "squashed" (#5354)', (t) => {
+    const { dir, base } = fixture(RG, { refs: true });
+    squash(dir, base);
+    failGit(t, (args) => args[0] === 'merge-base', { ...GIT_NO_ANSWER, exitCode: 1, signal: 'SIGTERM', timedOut: true });
     const r = run(dir);
     assert.equal(r.payload.rows[0].status, 'FAIL');
     assert.equal(r.payload.violations, 1);
   });
 
-  test('a subject listing git cannot deliver is a failure, not "squashed" (#5354)', (t) => {
-    const { dir, base } = fixture(['test(01-01): red', 'feat(01-01): green'], { refs: true });
+  test('(control) a subject listing git cannot deliver is a failure, not "squashed" (#5354)', (t) => {
+    const { dir, base } = fixture(RG, { refs: true });
     squash(dir, base);
     failGit(t, (args) => args[0] === 'log' && args.includes('--no-walk=unsorted') && args.some((a) => a.includes('%s')), GIT_NO_ANSWER);
     const r = run(dir);
@@ -417,7 +423,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     assert.equal(r.payload.violations, 1);
   });
 
-  test('a HEAD listing that overflows its byte cap is a failure, not "squashed" (#5354)', (t) => {
+  test('(control) a HEAD listing that overflows its byte cap is a failure, not "squashed" (#5354)', (t) => {
     const { dir, base } = fixture(RG, { refs: true });
     squash(dir, base);
     // Git reports a byte-cap overflow as a failed call; only the listing of HEAD's commits not in the ids hits it.
@@ -638,6 +644,12 @@ describe('#5354 tdd review checkpoint seal', () => {
   // The write-time examination of the seal is `lstatEvidence`, the evidence seam only `writeSeal` calls: the reads go through other seams.
   const examineSeal = (t, answer) => t.mock.method(evidence, 'lstatEvidence', answer);
   const FAULTS = [
+    {
+      name: '--record names a lock file it cannot create, not only another run',
+      fault: (t) => failFs(t, 'openSync', (f) => f.endsWith(`${SEAL_FILE}.lock`), 'EACCES', 'denied'),
+      reason: /cannot be created/,
+    },
+    { name: '--record reports unreadable when git cannot name the tree to seal', fault: (t) => failGit(t, (args) => args.some((a) => a.endsWith('^{tree}')), GIT_NO_ANSWER), reason: /cannot read HEAD/ },
     { name: 'a collision on the temp file leaves the prior seal and no temp file', prior: PRIOR, fault: (t) => failFs(t, 'openSync', (f) => f.includes('.tmp.'), 'EEXIST', 'temp file exists') },
     {
       name: '--record into an unwritable phase directory reports unreadable and keeps the review rows',
@@ -668,7 +680,7 @@ describe('#5354 tdd review checkpoint seal', () => {
     { name: '--record refuses a seal path that cannot be examined at write time', fault: (t) => examineSeal(t, () => evidence.evidenceUnreadable('denied', SEAL_FILE)) },
     { name: 'a close() failure on the seal is reported unreadable, not thrown', args: [], prior: sealOf(sha('a'), sha('b')), fault: (t) => { const real = fs.closeSync; t.mock.method(fs, 'closeSync', (fd, ...rest) => { real(fd, ...rest); throw Object.assign(new Error('close failed'), { code: 'EIO' }); }); }, source: (dir) => path.join(dir, SEAL) },
   ];
-  for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, source = () => SEAL_FILE } of FAULTS) {
+  for (const { name, args = ['--record'], prior, setup, fault, rows, violations, opened, reason, source = () => SEAL_FILE } of FAULTS) {
     test(name, (t) => {
       const { dir } = fixture(RG);
       if (prior !== undefined) w(dir, SEAL, prior);
@@ -683,6 +695,7 @@ describe('#5354 tdd review checkpoint seal', () => {
       assert.equal(r.payload.passed, false);
       assert.equal(r.payload.unreadable.length, 1);
       assert.equal(r.payload.unreadable[0].source, source(dir));
+      if (reason) assert.match(r.payload.unreadable[0].reason, reason);
       if (rows) assert.deepEqual(r.payload.rows.map((row) => row.status), rows);
       if (violations !== undefined) assert.equal(r.payload.violations, violations);
       if (opened) assert.ok(tempOpened, 'the temp file was created before the failure');
@@ -725,7 +738,6 @@ describe('#5354 tdd review checkpoint seal', () => {
   // answer in the documented shape (never from the gate's --record output), every key path of it is walked, and the checklist is applied to each path: a scalar where an object is
   // expected and an object where a string is expected, an array, null, a missing and an emptied member, a duplicated key, a NUL
   // or replacement character in a value or a key, a path-traversal-like key, and a truncated text. The walker derives every mutation path; only the valid seal is typed, in the documented shape.
-  const SEALED_SQUASH = ['test(01-01): red', 'feat(01-01): green'];
   function pathsOf(node, prefix = []) {
     const children = node !== null && typeof node === 'object' ? Object.keys(node).flatMap((k) => pathsOf(node[k], [...prefix, k])) : [];
     return [prefix, ...children];
@@ -808,7 +820,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   }
 
   test('a hostile seal derived from a documented-shape seal never crashes the gate and never earns a credit', () => {
-    const { dir, base } = fixture(SEALED_SQUASH);
+    const { dir, base } = fixture(RG);
     // The valid seal is written from git's own answer, in the documented shape (plans.<id>.{red,green} full SHAs),
     // not read back from the gate's `--record`: the gate's writer is not the source of its own negative fixtures.
     const [redSha, greenSha] = git(dir, 'rev-list', '--reverse', `${base}..HEAD`).split('\n');
@@ -842,7 +854,7 @@ describe('#5354 tdd review checkpoint seal', () => {
   });
 
   test('property: --record keeps every other plan\'s entry byte for byte', () => {
-    const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
+    const { dir } = fixture(RG);
     const entry = fc.record({ red: fc.string(), green: fc.string() });
     fc.assert(fc.property(fc.dictionary(fc.stringMatching(/^[a-z0-9.-]{1,8}$/), entry), (others) => {
       delete others['01-01'];
@@ -853,6 +865,14 @@ describe('#5354 tdd review checkpoint seal', () => {
     }), { seed: PROPERTY_SEED, numRuns: 50 });
   });
 
+  test('--record names a pair git cannot order as not sealed', (t) => {
+    const { dir } = fixture(RG);
+    failGit(t, (args) => args[0] === 'merge-base', { ...GIT_NO_ANSWER, exitCode: 124, timedOut: true });
+    const r = run(dir, '--record');
+    assert.equal(r.payload.rows[0].status, 'Pass');
+    assert.deepEqual(r.payload.rows[0].discarded?.map((d) => d.input), [TDD_DISCARDED.SEAL_PAIR]);
+  });
+
   test('the no-TDD skip is keyed on the picked tddPlans field', () => {
     const skip = fixture([], { summary: false, plan: false });
     const out = runGsdTools(['check', 'tdd-review-checkpoint', '1', '--pick', 'tddPlans'], skip.dir);
@@ -861,21 +881,21 @@ describe('#5354 tdd review checkpoint seal', () => {
   });
 
   test('the CLI router passes --record through and writes the seal', () => {
-    const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
+    const { dir } = fixture(RG);
     const r = runGsdTools(['check', 'tdd-review-checkpoint', '1', '--record'], dir);
     assert.ok(r.success, r.error || r.output);
     assert.ok(JSON.parse(fs.readFileSync(path.join(dir, SEAL), 'utf8')).plans['01-01']);
   });
 
   test('an unknown check subcommand next to tdd-review-checkpoint fails and seals nothing', () => {
-    const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
+    const { dir } = fixture(RG);
     const r = runGsdTools(['check', 'tdd-review-checkpoints', '1', '--record'], dir);
     assert.equal(r.success, false);
     assert.equal(fs.existsSync(path.join(dir, SEAL)), false);
   });
 
   test('`check tdd.review-checkpoint 1 --record --pick tddPlans` seals and prints the picked count', () => {
-    const { dir } = fixture(['test(01-01): red', 'feat(01-01): green']);
+    const { dir } = fixture(RG);
     const r = runGsdTools(['check', 'tdd.review-checkpoint', '1', '--record', '--pick', 'tddPlans'], dir);
     assert.ok(r.success, r.error || r.output);
     assert.equal(r.output.trim(), '1');
@@ -897,7 +917,7 @@ describe('#5354 tdd review checkpoint in a planning.sub_repos workspace', () => 
     git(app, 'commit', '-q', '--allow-empty', '-m', 'docs: base');
     const base = git(app, 'rev-parse', 'HEAD');
     git(app, 'checkout', '-q', '-b', 'feature');
-    for (const subject of ['test(01-01): red', 'feat(01-01): green']) {
+    for (const subject of RG) {
       commit(app, `${subject.slice(0, 4)}.txt`, subject);
     }
     return { app, base };

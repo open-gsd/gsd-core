@@ -79,7 +79,8 @@ export function readSeal(phaseDir: string): Evidence<SealPlans> {
 export function writeSeal(phaseDir: string, evidence: Record<string, SealEntry>): Evidence<void> {
   const file = path.join(phaseDir, SEAL_FILE);
   const lock = acquireLock(`${file}.lock`, { waitForFresh: true });
-  if (!lock) return evidenceUnreadable(`${SEAL_FILE} is locked by another run`, SEAL_FILE);
+  // `acquireLock` answers null for a held lock and for a lock file it cannot create alike, so the reason names both.
+  if (!lock) return evidenceUnreadable(`cannot lock ${SEAL_FILE}: another run holds it, or the lock file cannot be created`, SEAL_FILE);
   try {
     const prior = readSeal(phaseDir);
     if (prior.kind === 'unreadable') return evidenceUnreadable(`${SEAL_FILE} cannot be read: ${prior.reason}`, SEAL_FILE);
@@ -101,51 +102,60 @@ export type CommitReachability = 'reachable' | 'unreachable' | 'missing';
 
 /**
  * Where commit `sha` stands against `of`: `reachable` or `unreachable` as the scope owner's `commitIsAncestor`
- * answers it, and `missing` when that answer is `null` and git does not know the object. `null` means git could
+ * answers it, and `missing` when that answer is `null` and git does not know the object. `unreadable` means git could
  * not answer (a timeout, no git, an unsafe argument): not a "no".
  */
-export function commitReachability(ctx: ProjectContext, sha: string, of: string): CommitReachability | null {
+export function commitReachability(ctx: ProjectContext, sha: string, of: string): Evidence<CommitReachability> {
   const ancestor = commitIsAncestor(ctx, sha, of);
-  if (ancestor !== null) return ancestor ? 'reachable' : 'unreachable';
+  if (ancestor !== null) return evidenceFound<CommitReachability>(ancestor ? 'reachable' : 'unreachable');
   const known = commitIsKnown(ctx, sha);
-  return known.kind === 'found' && !known.value ? 'missing' : null;
+  if (known.kind === 'found' && !known.value) return evidenceFound<CommitReachability>('missing');
+  return evidenceUnreadable(known.kind === 'unreadable' ? known.reason : 'git could not answer whether the commit is an ancestor', sha);
 }
 
 /**
  * Whether a commit is gone (squashed away): git knows it and says it is not an ancestor of HEAD, in a complete
  * history. A shallow clone cuts reachable commits off too, so there it is never gone. A `missing` object is not gone
  * either: a hash git has never seen cannot be told from a forged one (a clone that never fetched the branch reads
- * `NotEvaluable` through the shallow rule or fails). `null` (git could not answer) and `reachable` are not gone.
+ * `NotEvaluable` through the shallow rule or fails). `unreadable` (git could not answer) and `reachable` are not gone.
  * The one place that reads a `commitReachability` answer as "squashed", for the seal and for the SUMMARY task commits.
  */
-export function commitIsGone(reach: CommitReachability | null, historyComplete: () => boolean): boolean {
-  return reach === 'unreachable' && historyComplete();
+export function commitIsGone(reach: Evidence<CommitReachability>, historyComplete: () => boolean): boolean {
+  return reach.kind === 'found' && reach.value === 'unreachable' && historyComplete();
 }
 
 /**
- * The sha256 of the plan file the seal binds to; `null` when the plan cannot be read. The gate reads plans
+ * The sha256 of the plan file the seal binds to, or why the plan cannot be read. The gate reads plans
  * unbounded (a plan is not `REPO_TEXT_MAX_BYTES`-capped), so the digest does too. CRLF counts as LF: a Windows
  * checkout with `core.autocrlf` rewrites a squashed-in plan, and the seal was recorded from the LF form.
  */
-export function planDigest(planPath: string): string | null {
+export function planDigest(planPath: string): Evidence<string> {
   const text = readTextEvidence(planPath);
-  return text.kind === 'found' ? createHash('sha256').update(normalizeEol(text.value)).digest('hex') : null;
+  return text.kind === 'found' ? evidenceFound(createHash('sha256').update(normalizeEol(text.value)).digest('hex')) : text;
 }
 
 /**
- * #5354: the seal entry when it credits a squashed plan, else `undefined`. A hand-written entry earns nothing: every
- * hash must be a commit (or tree) git knows, RED must precede GREEN, GREEN must lie on the sealed tip, the tip's tree
- * and the plan file must match what `--record` saw, and RED must be off HEAD (a commit that is on HEAD was not squashed).
- * A hash git does not know is no credit: only a shallow clone may lack them, and the caller reports that as `NotEvaluable`.
+ * #5354: the seal entry when it credits a squashed plan; `none` for no entry; else `unreadable` with the reason it was
+ * not applied. The entry earns credit only when every hash is a commit (or tree) git knows, RED precedes GREEN, GREEN
+ * lies on the sealed tip, the tip's tree and the plan file match what `--record` saw, and RED is off HEAD (a commit that
+ * is on HEAD was not squashed). A hash git does not know is no credit: only a shallow clone may lack them, and the
+ * caller reports that as `NotEvaluable`.
  */
-export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial<SealEntry> | undefined, historyComplete: () => boolean): SealEntry | undefined {
-  if (entry === undefined) return undefined;
+export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial<SealEntry> | undefined, historyComplete: () => boolean): Evidence<SealEntry> {
+  if (entry === undefined) return evidenceNone();
+  const refused = (why: string): Evidence<SealEntry> => evidenceUnreadable(why, SEAL_FILE);
   const { red, green, tip, tree, plan } = entry;
-  if (!isFullSha(red) || !isFullSha(green) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string' || red === green) return undefined;
-  if (!commitIsGone(commitReachability(ctx, red, 'HEAD'), historyComplete)) return undefined;
+  if (!isFullSha(red) || !isFullSha(green) || !isFullSha(tip) || !isFullSha(tree) || typeof plan !== 'string' || red === green) {
+    return refused('it does not hold two distinct 40-hex red and green, a tip, a tree and a plan digest');
+  }
+  if (!commitIsGone(commitReachability(ctx, red, 'HEAD'), historyComplete)) return refused('git does not show its RED as squashed away');
   const ordered = commitIsAncestor(ctx, red, green) === true && commitIsAncestor(ctx, green, tip) === true;
-  const peeled = ordered ? peeledObject(ctx, tip, 'tree') : evidenceNone();
-  return peeled.kind === 'found' && peeled.value === tree && planDigest(planPath) === plan ? { red, green, tip, tree, plan } : undefined;
+  if (!ordered) return refused('git does not show RED, GREEN and the tip in order');
+  const peeled = peeledObject(ctx, tip, 'tree');
+  if (peeled.kind !== 'found' || peeled.value !== tree) return refused('its tree does not match the tip');
+  const digest = planDigest(planPath);
+  if (digest.kind !== 'found' || digest.value !== plan) return refused('the plan file does not match its digest');
+  return evidenceFound({ red, green, tip, tree, plan });
 }
 
 /**
@@ -162,22 +172,23 @@ export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial
  * a rebase or amend rewrote the plan; it was not squashed. Squash evidence for a plan whose task subjects
  * survive is the seal (`--record` before the squash), which `planRow` reads first.
  */
-export function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: string, planPath: string, historyComplete: () => boolean): boolean {
+export function summaryCommitsAllUnreachable(ctx: ProjectContext, phaseDir: string, planPath: string, historyComplete: () => boolean): Evidence<boolean> {
   const rel = toPosixPath(path.relative(phaseDir, planPath));
   for (const candidate of summaryCandidates(rel)) {
     const summary = readBoundedText(path.join(phaseDir, candidate));
     if (summary.kind === 'none') continue;
-    if (summary.kind === 'unreadable') return false;
+    if (summary.kind === 'unreadable') return evidenceUnreadable(summary.reason, candidate);
     const refs = [...new Set(extractTaskCommitRefs(summary.value))];
+    if (refs.length === 0) return evidenceFound(false);
     // More refs than the cap is an ordinary failure: SUMMARY.md is repo content and must not buy unbounded git spawns.
-    if (refs.length === 0 || refs.length > SUMMARY_REFS_MAX) return false;
+    if (refs.length > SUMMARY_REFS_MAX) return evidenceUnreadable(`it lists more than ${SUMMARY_REFS_MAX} task commits`, candidate);
     // Stop at the first ref that is not gone (reachable, unknown, or git could not answer): the plan is then an ordinary failure.
     for (const id of refs) {
-      if (!commitIsGone(commitReachability(ctx, id, 'HEAD'), historyComplete)) return false;
+      if (!commitIsGone(commitReachability(ctx, id, 'HEAD'), historyComplete)) return evidenceFound(false);
     }
-    // Squashed only when some subject is gone from HEAD; a failed lookup (null) leans to FAIL, like rewritten.
+    // Squashed only when some subject is gone from HEAD; a failed lookup (`unreadable`) leans to FAIL, like rewritten.
     const occurs = subjectsOccurOnHead(ctx, refs);
-    return occurs.kind === 'found' && !occurs.value;
+    return occurs.kind === 'found' ? evidenceFound(!occurs.value) : occurs;
   }
-  return false;
+  return evidenceFound(false);
 }
