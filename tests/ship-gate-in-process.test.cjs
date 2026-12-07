@@ -282,7 +282,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     assert.deepEqual(refused(), ['open-work']);
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { open_work: false } }));
     assert.deepEqual(refused(), []);
-    fs.rmSync(path.join(home, '.gsd'), { recursive: true });
+    cleanup(path.join(home, '.gsd'));
     writeGateCap(home, { id: 'security', command: 'exit 3' });
     assert.deepEqual(refused(), []);
   });
