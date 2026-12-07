@@ -431,8 +431,9 @@ PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUM
 [[ "$PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "phase ${PHASE_NUMBER} not found" >&2; exit 1; }
 [ -n "$PHASE_NAME" ] || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick phase_name)
 gsd_run query state.begin-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE_NUMBER}" --name "${PHASE_NAME}" --plans "${PLAN_COUNT}"
+git diff --cached --quiet -- ':(glob).planning/**/state.json' || gsd_run query commit "docs(phase-${PHASE_NUMBER}): begin phase execution" --files "{state_path}"
 ```
-This records the active phase and plan counts in STATE.md.
+This records the active phase and plan counts in STATE.md. The commit takes a staged `state.json` migration: the wave merge refuses a changed index.
 </step>
 
 <step name="cross_ai_delegation">

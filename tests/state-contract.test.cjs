@@ -54,7 +54,10 @@ const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
-const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv } = require('./helpers.cjs');
+const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
+const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { excludeFromGit, inspectIgnoreRule, GIT_PROBE_TIMEOUT_MS } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
@@ -738,6 +741,26 @@ describe('state.json never dirties the tree (#5505)', () => {
       assert.deepStrictEqual(stagedPaths(tmpDir), []);
     });
   }
+
+  // The wave merge (`git merge --no-ff`) refuses a changed index, so execute-phase commits the migration its begin-phase staged.
+  test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
+    const { tmpDir } = boundary(t, { preTracked: true });
+    // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('git diff --cached --quiet --') && l.includes('state.json'));
+    assert.ok(line, 'execute-phase.md holds the migration commit line');
+    const script = `gsd_run() { "${toPosixPath(process.execPath)}" "${toPosixPath(TOOLS_PATH)}" "$@"; }\n${line.replace('{state_path}', '.planning/STATE.md')}\n`;
+    const run = runHook('-s', [], { interpreter: 'bash', input: script, cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    assert.strictEqual(run.exitCode, 0, run.stderr);
+    const wave = path.join(createTempDir('gsd-5505-wave-'), 'wt');
+    t.after(() => cleanup(path.dirname(wave)));
+    git(tmpDir, 'worktree', 'add', '-q', '-b', 'wave', wave);
+    fs.writeFileSync(path.join(wave, 'work.txt'), 'x\n');
+    git(wave, 'add', 'work.txt');
+    git(wave, 'commit', '-q', '-m', 'wave');
+    git(tmpDir, 'merge', 'wave', '--no-ff', '--no-edit');
+    assert.strictEqual(git(tmpDir, 'status', '--porcelain'), '');
+  });
 
   // The carry's own `:(glob)` probe must not read a parent's GIT_LITERAL_PATHSPECS as plain names, or the migration stays staged beside the commit.
   test('aParentsLiteralPathspecsSettingStillCarriesTheMigrationIntoAScopedCommit', (t) => {
