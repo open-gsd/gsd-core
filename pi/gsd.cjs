@@ -534,6 +534,8 @@ const PI_HOOK_DISPOSITIONS = Object.freeze({
     { claude: 'SubagentStop', status: 'unsupported', reason: 'same metrics source as PostToolUse, and a dispatched role is a separate process with no extensions' },
     { claude: 'Stop', status: 'unsupported', reason: 'same metrics source as PostToolUse' },
   ],
+  'gsd-pause-hook.js': [{ claude: 'Stop', status: 'unsupported', reason: 'rides on the Claude Code Stop event and the statusline bridge file; autopause is a Claude-only capability' }],
+  'gsd-resume-hook.js': [{ claude: 'SessionStart', status: 'unsupported', reason: 'rides on the Claude Code SessionStart(clear) event and the host sessions file; autopause is a Claude-only capability' }],
   'gsd-config-reload.js': [{ claude: 'FileChanged', status: 'unsupported', reason: 'Pi 1.3.0 has no file-change event for extensions' }],
   'gsd-node-runner.sh': [{ claude: null, status: 'internal', reason: 'portable node resolver for managed Claude hook commands; Pi runs hooks through its own bridge' }],
   'gsd-cursor-post-tool.js': [{ claude: null, status: 'not-applicable', reason: 'Cursor-specific hook' }],

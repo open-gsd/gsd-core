@@ -44,6 +44,8 @@ const { loadSkillsManifest, resolveProfile } = require(
   path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-profiles.cjs'),
 );
 
+const capabilityRegistry = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'capability-registry.cjs'));
+
 const FAKE_DIR = '/tmp/fake-config-dir-dd';
 
 // ── STEP-0 golden (captured from switch BEFORE edits) ────────────────────────
@@ -464,9 +466,10 @@ describe('resolveRuntimeArtifactLayout — multi-kind runtimes non-vacuous (desc
 // ── #6887: agent exclude suffixes applied at staging ─────────────────────────
 // The agents kind's stage() excludes the entry's own `excludeSuffixes` plus
 // `.compact.md` when the runtime's hostBehaviors (read from the SAME registry
-// the layout is built from) declare `skipCompactAgents`, for both the
-// converter-less and the converter-backed builder. Each case stages the real
-// source agents through an injected registry and lists the staged dir.
+// the layout is built from) declare the deprecated `skipCompactAgents` alias
+// (#6973), for both the converter-less and the converter-backed builder. Each
+// case stages the real source agents through an injected registry and lists
+// the staged dir.
 
 describe('#6887 — agents kind stages with descriptor exclude suffixes', () => {
   const fullProfile = resolveProfile({
@@ -521,7 +524,7 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
     assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
   });
 
-  test('converter-backed entry honors the runtime skipCompactAgents host flag', (t) => {
+  test('converter-backed entry honors the deprecated skipCompactAgents host flag (#6973 alias)', (t) => {
     const staged = stageAgents(
       t,
       'futurecli',
@@ -540,7 +543,7 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
   // The two sources are a union: an entry's own suffix and the host flag's
   // `.compact.md` both apply. Dropping either source stages its files.
   for (const converter of [null, 'convertClaudeAgentToCursorAgent']) {
-    test(`entry excludeSuffixes and the host flag both apply (converter: ${converter})`, (t) => {
+    test(`entry excludeSuffixes and the deprecated host flag both apply (converter: ${converter})`, (t) => {
       const planted = 'gsd-planner.extra.md';
       // The probe proves the planted source is the one staged, so the
       // exclusion assertion below cannot pass vacuously.
@@ -559,6 +562,21 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
         [...sourceCanonical, probe].sort(),
         'every canonical agent, and the planted probe, still stages',
       );
+    });
+  }
+
+  // #6973: claude declares the skip on its agents entries, so the agent set no
+  // longer depends on the deprecated host flag. Stage claude's REAL agents
+  // entries with every real host behavior except the alias.
+  for (const scope of ['global', 'local']) {
+    test(`claude's own ${scope} agents entry excludes compact variants without the host flag (#6973)`, (t) => {
+      const claude = capabilityRegistry.runtimes.claude.runtime;
+      const entry = claude.artifactLayout[scope].find((e) => e.kind === 'agents');
+      assert.ok(entry, `claude declares a ${scope} agents entry`);
+      const { skipCompactAgents: _alias, ...hostBehaviors } = claude.hostBehaviors;
+      const staged = stageAgents(t, 'claude', entry, hostBehaviors);
+      assert.deepStrictEqual(staged.filter(isCompact), [], 'no compact variant stages for claude');
+      assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
     });
   }
 });
