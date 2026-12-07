@@ -46,8 +46,9 @@ function withProject(planFiles, commits, fn) {
 }
 
 const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
+const run = (dir) => evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
 function review(dir) {
-  const result = evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
+  const result = run(dir);
   assert.equal(result.failure, undefined, 'not a usage failure');
   return result.payload;
 }
@@ -153,8 +154,6 @@ function squash(dir, base, subject = 'feat: squashed') {
   git(dir, 'merge', '--squash', 'feature');
   git(dir, 'commit', '-q', '-m', subject);
 }
-
-const run = (dir) => evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
 
 describe('#5354 tdd review checkpoint after a squash', () => {
   /** `subjects` committed on `feature`; `refs` writes their full hashes into the SUMMARY. */
