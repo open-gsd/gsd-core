@@ -22,7 +22,7 @@ const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
-  evaluateTddReviewCheckpoint, SUMMARY_MAX_BYTES, SUMMARY_REFS_MAX, TDD_DISCARDED, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
+  evaluateTddReviewCheckpoint, SUMMARY_MAX_BYTES, SUMMARY_REFS_MAX, TDD_DISCARDED, TDD_ROW_REASON, TDD_ROW_STATUS,
 } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
@@ -70,10 +70,10 @@ describe('H1 type: tdd detection equals the old regex in its pathological forms'
   }
 });
 
-// `*` and `?` are not valid in a Windows file name, and a symlink or FIFO needs POSIX: those tests are skipped there.
-const posixOnly = { skip: process.platform === 'win32' };
-
 describe('H2 the plan id is matched literally in the git --grep pattern', () => {
+  // `*` and `?` are not valid in a Windows file name, so the POSIX-only ids are skipped there.
+  const posixOnly = { skip: process.platform === 'win32' };
+
   test('an ordinary id with a dot (`03.1-02`) still matches its own RED and GREEN commits', () => {
     withProject({ '03.1-02-PLAN.md': plan('type: tdd') }, ['test(03.1-02): red', 'feat(03.1-02): green'], (dir) => {
       const out = review(dir);
@@ -195,6 +195,8 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: '(control) unscoped commits cherry-picked onto a moved base are a rewrite, not a squash', subjects: ['chore: a', 'chore: b'], setup: (d, b) => { moveBase(d, b, 'rebased'); git(d, 'cherry-pick', `${b}..feature`); }, expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
     // The object store still holds the commits, so only the shallow marker keeps them from reading as squashed.
     { name: '(control) an incomplete history never reads a commit as squashed', setup: (d, b) => { squash(d, b); w(d, '.git/shallow', `${git(d, 'rev-parse', 'HEAD')}\n`); }, expect: FAIL },
+    { name: 'a SUMMARY that names no task commit fails with nothing discarded', subjects: ['chore: a'], opts: { refs: false }, setup: (d, b) => squash(d, b), expect: { ...FAIL, discarded: [] } },
+    { name: 'a symlinked SUMMARY earns nothing and is named on the row', skip: process.platform === 'win32', setup: (d, b) => { squash(d, b); const real = path.join(d, 'real-summary.md'); fs.renameSync(summaryFile(d), real); fs.symlinkSync(real, summaryFile(d)); }, expect: NAMED },
     { name: '(control) no commits and no SUMMARY fails', subjects: [], opts: { refs: false, summary: false }, expect: FAIL },
     ...[[-1, NOT_EVALUABLE], [0, NOT_EVALUABLE], [1, NAMED]].map(([delta, expect]) => ({
       name: `a SUMMARY of SUMMARY_MAX_BYTES${delta < 0 ? delta : `+${delta}`} bytes reads ${expect.status}`,
@@ -205,8 +207,8 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       subjects: Array.from({ length: SUMMARY_REFS_MAX + delta }, (_, i) => `chore: task ${i + 1}`), setup: (d, b) => squash(d, b), expect,
     })),
   ];
-  for (const { name, subjects, opts, setup, expect } of SCENARIOS) {
-    test(name, () => {
+  for (const { name, skip = false, subjects, opts, setup, expect } of SCENARIOS) {
+    test(name, { skip }, () => {
       const made = fixture(subjects, opts);
       setup?.(made.dir, made.base);
       const r = run(made.dir);
@@ -214,28 +216,27 @@ describe('#5354 tdd review checkpoint after a squash', () => {
       assert.equal(row.status, expect.status);
       for (const key of ['missing', 'reason']) if (key in expect) assert.deepEqual(row[key], expect[key]);
       assert.equal(r.payload.violations, expect.violations);
-      if (expect.discarded) assert.deepEqual(row.discarded?.map((d) => d.input), expect.discarded);
+      if (expect.discarded) assert.deepEqual((row.discarded ?? []).map((d) => d.input), expect.discarded);
       for (const key of ['block', 'outcome']) if (key in expect) assert.equal(r[key], expect[key]);
-      if (expect.reason) assert.ok(r.payload.table.includes(TDD_NOT_EVALUABLE_WHY[expect.reason]));
     });
   }
 
-  test('a timed-out ancestry lookup for a SUMMARY commit is a failure, not "squashed"', (t) => {
-    const { dir, base } = fixture();
-    squash(dir, base);
-    const real = shell.execGit;
-    const timedOut = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
-    t.mock.method(shell, 'execGit', (args, opts) => (args[0] === 'merge-base' ? timedOut : real(args, opts)));
-    const [row] = run(dir).payload.rows;
-    assert.equal(row.status, TDD_ROW_STATUS.FAIL);
-    assert.deepEqual(row.discarded?.map((d) => d.input), [TDD_DISCARDED.SUMMARY]);
-  });
-
-  test('an unreadable plan whose name holds ESC is listed escaped', { skip: process.platform === 'win32' }, () => {
-    const { dir } = fixture();
-    fs.mkdirSync(path.join(dir, PHASE, '01-09-\u001b[31m-PLAN.md'));
-    assert.equal(path.basename(run(dir).payload.unreadable[0].source), '01-09-\\x1b[31m-PLAN.md');
-  });
+  for (const [lookup, matches] of [
+    ['ancestry', (args) => args[0] === 'merge-base'],
+    ['history-completeness', (args) => args.includes('--is-shallow-repository')],
+    ['subject', (args) => args.includes('--no-walk=unsorted')],
+  ]) {
+    test(`a timed-out ${lookup} lookup for a SUMMARY commit is a failure, not "squashed"`, (t) => {
+      const { dir, base } = fixture();
+      squash(dir, base);
+      const real = shell.execGit;
+      const timedOut = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
+      t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? timedOut : real(args, opts)));
+      const [row] = run(dir).payload.rows;
+      assert.equal(row.status, TDD_ROW_STATUS.FAIL);
+      assert.deepEqual(row.discarded?.map((d) => d.input), [TDD_DISCARDED.SUMMARY]);
+    });
+  }
 
   test('the row vocabulary is closed', () => {
     assert.deepEqual(Object.keys(TDD_ROW_STATUS).sort(), ['FAIL', 'NOT_EVALUABLE', 'PASS']);

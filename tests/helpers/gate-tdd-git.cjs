@@ -1,10 +1,12 @@
 'use strict';
 
 /**
- * Git and file helpers of gate-tdd-review-checkpoint-hardening.test.cjs.
+ * Git, file and evidence helpers of the tdd review checkpoint and evaluation-scope tests.
  */
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { subjectsOccurOnHead: subjectsOccurEvidence } = require('../../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const path = require('node:path');
 const { gitOrThrow } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
@@ -31,10 +33,9 @@ function commit(dir, file, msg) {
 }
 
 // The plan files on the default branch, then one commit per subject on `feature`. The caller removes `dir`.
-function tddProject(subjects, { summary = true, plan = true } = {}) {
+function tddProject(subjects, { summary = true } = {}) {
   const dir = createTempGitProject('gate-5354-');
-  if (!plan) w(dir, `${PHASE}/.keep`, '');
-  if (plan) w(dir, `${PHASE}/01-01-PLAN.md`, '---\nphase: 1\nplan: 1\ntype: tdd\n---\n# Plan\n');
+  w(dir, `${PHASE}/01-01-PLAN.md`, '---\nphase: 1\nplan: 1\ntype: tdd\n---\n# Plan\n');
   if (summary) w(dir, `${PHASE}/01-01-SUMMARY.md`, '# done\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'docs: plans');
@@ -44,4 +45,11 @@ function tddProject(subjects, { summary = true, plan = true } = {}) {
   return { dir, base };
 }
 
-module.exports = { git, w, commit, tddProject, PHASE };
+/** The boolean of `subjectsOccurOnHead`'s `found` evidence, `null` for `unreadable` (git could not answer). */
+function subjectsOccurOnHead(...args) {
+  const evidence = subjectsOccurEvidence(...args);
+  assert.notEqual(evidence.kind, 'none');
+  return evidence.kind === 'found' ? evidence.value : null;
+}
+
+module.exports = { git, w, commit, tddProject, subjectsOccurOnHead, PHASE };

@@ -539,15 +539,15 @@ export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, e
 
 /**
  * Whether every repo `commitIsAncestor` walks has its full history (#5354): a shallow repo cuts commits
- * off, so no repo's "not found" says a commit was squashed away. Anything but a clear `false` answer
- * from every repo (a timeout, no git, a bad `planning.sub_repos`) is "not complete".
+ * off, so no repo's "not found" says a commit was squashed away. `unreadable` when git could not answer
+ * (a timeout, no git, a bad `planning.sub_repos`): not a "complete".
  */
-export function commitHistoryComplete(ctx: ProjectContext): boolean {
+export function commitHistoryComplete(ctx: ProjectContext): Evidence<boolean> {
   requireProjectContext(ctx, 'commitHistoryComplete');
   try {
-    return commitGits(ctx, execGitSeam).every((git) => git(['rev-parse', '--is-shallow-repository']) === 'false');
+    return evidenceFound(commitGits(ctx, execGitSeam).every((git) => git(['rev-parse', '--is-shallow-repository']) === 'false'));
   } catch (error) {
-    if (error instanceof ScopeUnreadable) return false;
+    if (error instanceof ScopeUnreadable) return evidenceUnreadable(error.reason);
     throw error;
   }
 }
@@ -1120,7 +1120,7 @@ function parseLog(out: string, withBody: boolean, parentsOut?: ParentMap): Scope
     const trimmed = record.replace(/^\n+/, '');
     if (!trimmed) continue;
     const [sha, parents, subject, body] = trimmed.split('\x1f');
-    if (!sha || !/^[0-9a-f]{40}$/.test(sha)) continue;
+    if (!isFullSha(sha)) continue;
     const commit: ScopeCommit = { sha, subject: subject ?? '' };
     if (withBody) commit.body = (body ?? '').trim();
     commits.push(commit);

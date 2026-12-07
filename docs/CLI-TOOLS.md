@@ -1974,7 +1974,7 @@ gsd-tools commit-docs-guard disable
 gsd-tools check tdd-review-checkpoint <phase>
 ```
 
-Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. A row is `NotEvaluable`, not a violation, when a squash merge removed the plan's commits from the branch. `gsd-core/references/execute-mvp-tdd.md` states the conditions. The unreadable-plan message and its `unreadable` list print a control byte in a path or reason escaped.
+Reviews the RED/GREEN/REFACTOR commits of each `type: tdd` plan in the phase and prints the review table as JSON. A row is `NotEvaluable`, not a violation, when a squash merge removed the plan's commits from the branch. `gsd-core/references/execute-mvp-tdd.md` states the conditions.
 
 ### Workstreams
 

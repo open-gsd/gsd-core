@@ -269,6 +269,12 @@ describe('gate-evidence — readBoundedTextEvidence (#5354)', () => {
     });
   }
 
+  test('readBoundedTextEvidence: a symlink is unreadable', { skip: process.platform === 'win32' }, () => {
+    fs.writeFileSync(path.join(dir, 'f.txt'), 'x');
+    fs.symlinkSync(path.join(dir, 'f.txt'), path.join(dir, 'link.txt'));
+    assert.equal(readBoundedTextEvidence(path.join(dir, 'link.txt'), CAP).kind, 'unreadable');
+  });
+
   test('readBoundedTextEvidence: an absent file is none, a directory is unreadable', () => {
     assert.equal(readBoundedTextEvidence(path.join(dir, 'missing'), CAP).kind, 'none');
     fs.mkdirSync(path.join(dir, 'sub'));

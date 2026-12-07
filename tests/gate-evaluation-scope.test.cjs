@@ -26,13 +26,13 @@ const {
   planSubjectPattern,
   qualifiedPlanSubjectPattern,
   isSafeRefArgument,
-  subjectsOccurOnHead: subjectsOccurEvidence,
   parseGitVersion,
   remergeDiffSupported,
   sinceAsFilterSupported,
   SCOPE_EXCLUSION_PATHSPECS,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { subjectsOccurOnHead } = require('./helpers/gate-tdd-git.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 const IDENTITY = {
@@ -1687,13 +1687,6 @@ const isHeadListing = (args) => args.includes('HEAD');
 /** Wrap a runner: `onCall(args, run, opts)` answers each call (`run()` is the wrapped runner's answer). */
 function intercept(runner, onCall) {
   return (args, opts) => onCall(args, () => runner(args, opts), opts);
-}
-
-/** The boolean of `subjectsOccurOnHead`'s `found` evidence, `null` for `unreadable` (git could not answer). */
-function subjectsOccurOnHead(...args) {
-  const evidence = subjectsOccurEvidence(...args);
-  assert.notEqual(evidence.kind, 'none');
-  return evidence.kind === 'found' ? evidence.value : null;
 }
 
 describe('subjectsOccurOnHead (#5354)', () => {

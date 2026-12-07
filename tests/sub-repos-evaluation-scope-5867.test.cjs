@@ -23,9 +23,9 @@ const {
   commitIsAncestor,
   commitHistoryComplete,
   commitIsKnown,
-  subjectsOccurOnHead: subjectsOccurEvidence,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { subjectsOccurOnHead } = require('./helpers/gate-tdd-git.cjs');
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.io',
@@ -585,21 +585,15 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     }
   });
 
-  test('[negative] commitHistoryComplete is true for complete sub-repos and false for an unreadable sub_repos entry', () => {
+  test('[negative] commitHistoryComplete is true for complete sub-repos and unreadable for an unreadable sub_repos entry', () => {
     const ws = makeWorkspace(['api']);
     commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.equal(commitHistoryComplete(resolveProjectContext(ws.root)), true);
+    assert.deepEqual(commitHistoryComplete(resolveProjectContext(ws.root)), { kind: 'found', value: true });
     for (const bad of [[1], ['../outside'], ['ghost']]) {
       write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: bad } }));
-      assert.equal(commitHistoryComplete(resolveProjectContext(ws.root)), false, JSON.stringify(bad));
+      assert.equal(commitHistoryComplete(resolveProjectContext(ws.root)).kind, 'unreadable', JSON.stringify(bad));
     }
   });
-
-  /** The boolean of `subjectsOccurOnHead`'s `found` evidence, `null` for `unreadable` (git could not answer). */
-  function subjectsOccurOnHead(...args) {
-    const evidence = subjectsOccurEvidence(...args);
-    return evidence.kind === 'found' ? evidence.value : null;
-  }
 
   test('[regression] subjectsOccurOnHead reads the sub-repo that holds the ids, not the workspace root', () => {
     const ws = makeWorkspace(['other', 'app']);
