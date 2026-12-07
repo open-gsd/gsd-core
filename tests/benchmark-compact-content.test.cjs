@@ -477,7 +477,7 @@ describe('baseline shape parity across the two benchmark scripts (#6904)', () =>
       assert.deepStrictEqual(shapeOf(committed, itemsKey), shapeOf(mod.toBaseline(mod.buildReport()), itemsKey));
     });
 
-    test(`${name}: the report keeps an aggregate computed from its items`, () => {
+    test(`${name}: the report keeps an aggregate computed from its items (control)`, () => {
       const report = mod.buildReport();
       assert.deepStrictEqual(report.aggregate, mod.computeAggregate(report[itemsKey]));
     });
