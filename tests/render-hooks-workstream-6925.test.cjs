@@ -48,7 +48,11 @@ function invocations(calls, gsdWs) {
   ].join('\n');
   let out;
   try {
-    const r = runHook('-c', [script], { interpreter: 'sh', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, ...TEST_ENV_BASE } });
+    // A script file, not `sh -c <text>`: Git Bash on Windows re-parses a long inline argv (quotes, `$(`, `${..}`) and
+    // reported "unexpected EOF while looking for matching ')'" on the last call line, where the file form reads it whole.
+    const scriptFile = path.join(dir, 'calls.sh');
+    fs.writeFileSync(scriptFile, `${script}\n`);
+    const r = runHook(posix(scriptFile), [], { interpreter: 'sh', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, ...TEST_ENV_BASE } });
     assert.equal(r.exitCode, 0, r.stderr);
     out = fs.readFileSync(outFile, 'utf8');
   } finally {

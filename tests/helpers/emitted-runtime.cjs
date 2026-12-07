@@ -1160,6 +1160,38 @@ function extractSquashBuriedTrailers(rawBody, { cwd, timeoutMs }) {
   return { hash, growth };
 }
 
+// GitHub's squash-merge strips the `Co-authored-by:` lines out of a commit body and re-appends them as
+// their own final paragraph (for every co-author, including the commit author when it differs from the PR
+// author). A single-commit PR whose acknowledgment block was the body's last paragraph therefore lands in the
+// merge-group commit as `<ack block>\n\nCo-authored-by: ...`: git's terminal-block parser sees only the
+// co-author paragraph, and the acknowledgments the PR's own run honoured vanish (PR 7109 was ejected from
+// the queue for this). A body that ends in a paragraph made only of `Co-authored-by:` lines is read the way
+// the PR's own commit read: with that paragraph set aside, the preceding paragraph is the terminal block.
+const COAUTHOR_TAIL_RE = /\n\n(?:Co-authored-by:[^\n]*\n?)+\s*$/i;
+
+/** Ack values in the terminal trailer block that precedes a final all-`Co-authored-by:` paragraph. */
+function extractCoAuthorShadowedTrailers(rawBody, { cwd, timeoutMs }) {
+  const m = COAUTHOR_TAIL_RE.exec(rawBody);
+  if (!m) return { hash: [], growth: [] };
+  const head = rawBody.slice(0, m.index);
+  if (!head.trim()) return { hash: [], growth: [] };
+  let parsed;
+  try {
+    parsed = ackTrailerGit(['interpret-trailers', '--parse'], { cwd, timeoutMs, input: `${head}\n` });
+  } catch {
+    return { hash: [], growth: [] };
+  }
+  const hash = [];
+  const growth = [];
+  for (const line of parsed.split('\n')) {
+    const lm = ACK_TRAILER_LINE_RE.exec(line);
+    if (!lm) continue;
+    if (lm[1] === ACK_TRAILER_HASH) hash.push(lm[2]);
+    else growth.push(lm[2]);
+  }
+  return { hash, growth };
+}
+
 // #5734: `.github/workflows/release.yml` titles the release -> main merge PR
 // `chore: merge release v<version> to main`, and GitHub appends ` (#<pr>)` when it
 // squashes it. That one commit re-carries every acknowledgment its squashed commits
@@ -1297,6 +1329,9 @@ function readAckTrailers({ baseRef, headRef = 'HEAD', cwd = REPO_ROOT, timeoutMs
     const recovered = extractSquashBuriedTrailers(body, { cwd, timeoutMs });
     hashValues.push(...recovered.hash);
     growthValues.push(...recovered.growth);
+    const shadowed = extractCoAuthorShadowedTrailers(body, { cwd, timeoutMs });
+    hashValues.push(...shadowed.hash);
+    growthValues.push(...shadowed.growth);
   }
 
   return parseAckTrailers({ hash: hashValues, growth: growthValues });
