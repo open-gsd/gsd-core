@@ -58,10 +58,10 @@ function sync(root, write) {
   });
 }
 
-function main() {
-  const [mode, ...rest] = process.argv.slice(2);
+function main(argv = process.argv.slice(2), root = path.resolve(__dirname, '..')) {
+  const [mode, ...rest] = argv;
   if (rest.length || !['--write', '--check'].includes(mode)) throw new ExitError(1, 'usage: --write | --check');
-  const stale = sync(path.resolve(__dirname, '..'), mode === '--write');
+  const stale = sync(root, mode === '--write');
   if (mode === '--check' && stale.length) {
     throw new ExitError(1, `stale: ${stale.join(', ')}\nRun: node scripts/gen-stop-tracking-recipe.cjs --write`);
   }
@@ -70,4 +70,4 @@ function main() {
 
 if (require.main === module) runMain(main);
 
-module.exports = { sync };
+module.exports = { sync, main };

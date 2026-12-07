@@ -3569,7 +3569,7 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
 
   test('the stop-tracking recipe generator regenerates every marked copy and refuses an unmarked one', (t) => {
     // Required here: the file must still load on a tree without the generator.
-    const { sync: syncRecipe } = require('../scripts/gen-stop-tracking-recipe.cjs');
+    const { sync: syncRecipe, main: recipeMain } = require('../scripts/gen-stop-tracking-recipe.cjs');
     const root = createTempDir('stop-tracking-gen-');
     t.after(() => cleanup(root));
     const doc = (rel, text) => {
@@ -3580,7 +3580,13 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     doc('docs/new-lang/copy.md', marked);
     doc('gsd-core/references/copy.md', marked);
     doc('docs/mention.md', 'Run `git rm -r --cached .planning/` to untrack it.\n');
-    assert.deepStrictEqual(syncRecipe(root, true), ['docs/new-lang/copy.md', 'gsd-core/references/copy.md']);
+    const stale = ['docs/new-lang/copy.md', 'gsd-core/references/copy.md'];
+    assert.deepStrictEqual(syncRecipe(root, false), stale);
+    assert.throws(() => recipeMain(['--check'], root), /stale: docs\/new-lang\/copy\.md/);
+    assert.equal(fs.readFileSync(path.join(root, stale[0]), 'utf8'), marked, 'a check writes nothing');
+    assert.throws(() => recipeMain([], root), /usage/);
+    assert.deepStrictEqual(syncRecipe(root, true), stale);
+    assert.equal(recipeMain(['--check'], root), 0);
     assert.deepStrictEqual(syncRecipe(root, false), []);
     fc.assert(fc.property(fc.stringMatching(/^[a-z \n`]{0,40}$/), (body) => {
       doc('docs/new-lang/copy.md', marked.replace('drifted', body));
