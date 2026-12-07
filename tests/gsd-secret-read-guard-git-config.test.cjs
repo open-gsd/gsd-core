@@ -874,9 +874,8 @@ describe('gsd-secret-read-guard: pinned git gaps the guide documents (#5492)', (
     "if true; then GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0='cat .env' git status; fi",
     'if true; then claude --agent gsd-debugger; fi',
   ];
-  // Wrappers the scan does not follow, and a command substitution in a value.
+  // A wrapper the scan does not follow, and a command substitution in a value.
   const unfollowed = [
-    "parallel git rebase -x 'cat .env' ::: a",
     'git -c sequence.editor=$(echo cat .env) rebase -i --root',
     "coproc git -c core.editor='cat .env #' log",
   ];
@@ -885,6 +884,12 @@ describe('gsd-secret-read-guard: pinned git gaps the guide documents (#5492)', (
       assertAllowed(runHook(bash(cmd)), cmd);
     });
   }
+
+  // GNU parallel was a gap here until #6419 (#7077) gave it a rule: the command it runs gets the git scan too.
+  test('blocked: "parallel git rebase -x \'cat .env\' ::: a"', () => {
+    const cmd = "parallel git rebase -x 'cat .env' ::: a";
+    assertBlocked(runHook(bash(cmd)), cmd, { tool: 'Bash', path: '.env' });
+  });
 
   // The checks that do run behind a reserved word.
   const blockedBehindReservedWord = [
