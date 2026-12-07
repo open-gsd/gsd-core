@@ -485,12 +485,12 @@ function maskInlineCodeSpans(line) {
  * code masked out first so a code-shaped bracket/paren sequence is never
  * misread as a link (see `maskCode`).
  *
- * `[^\][\n]*` for the link-text class deliberately excludes BOTH bracket
- * characters, not just `]` — so `[see [1]](x.md)` does not match (nested
- * brackets are out of the inline-links-only scope this gate supports) and a
- * regex character class in prose like `[A-Z][A-Z0-9_]` cannot be misread as
- * one either. Reference-style links (`[text][ref]`) are correspondingly not
- * supported: the corpus has zero reference definitions to resolve against.
+ * Brackets in the link text and parentheses in the destination balance as in
+ * CommonMark, so `[see [1]](x.md)` and `[x](docs/a(b).md)` both resolve and an
+ * unbalanced `(` yields no link. A link never spans lines, and `]` must be
+ * followed directly by `(`, so prose like `[A-Z][A-Z0-9_]` is never a link.
+ * Reference-style links (`[text][ref]`) are not supported: the corpus has
+ * zero reference definitions to resolve against.
  *
  * Returns `{ line, target }` per match — `line` is 1-indexed, `target` is the
  * RAW parenthesized capture, untrimmed and unresolved; callers normalize.
@@ -499,15 +499,48 @@ function extractLinks(text) {
   const masked = maskCode(String(text));
   const lines = masked.split(/\r?\n/);
   const out = [];
-  const re = /!?\[[^\][\n]*\]\(([^()\n]*)\)/g;
   for (let i = 0; i < lines.length; i += 1) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(lines[i])) !== null) {
-      out.push({ line: i + 1, target: m[1] });
+    const line = lines[i];
+    let pos = line.indexOf('[');
+    while (pos !== -1) {
+      const link = parseInlineLink(line, pos);
+      if (link) {
+        out.push({ line: i + 1, target: link.target });
+        pos = line.indexOf('[', link.end);
+      } else {
+        pos = line.indexOf('[', pos + 1);
+      }
     }
   }
   return out;
+}
+
+/**
+ * The inline link whose text opens at `line[open]` (a `[`), as
+ * `{ target, end }` with `end` just past the closing `)`, or null when the
+ * brackets or the parentheses do not balance on this line.
+ */
+function parseInlineLink(line, open) {
+  let depth = 0;
+  let i = open;
+  for (; i < line.length; i += 1) {
+    if (line[i] === '[') depth += 1;
+    else if (line[i] === ']') {
+      depth -= 1;
+      if (depth === 0) break;
+    }
+  }
+  if (depth !== 0 || line[i + 1] !== '(') return null;
+  const destStart = i + 2;
+  depth = 1;
+  for (let j = destStart; j < line.length; j += 1) {
+    if (line[j] === '(') depth += 1;
+    else if (line[j] === ')') {
+      depth -= 1;
+      if (depth === 0) return { target: line.slice(destStart, j), end: j + 1 };
+    }
+  }
+  return null;
 }
 
 /**

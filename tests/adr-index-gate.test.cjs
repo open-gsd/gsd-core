@@ -1260,10 +1260,24 @@ test('inline code spans close on an equal backtick run', () => {
   assert.deepEqual(extractLinks(twoRun), [{ line: 1, target: 'real.md' }], 'a 2-backtick span closes on the next 2-run');
 });
 
-test('link text with nested brackets is skipped, not misreported', () => {
-  let links;
-  assert.doesNotThrow(() => { links = extractLinks('[see [1]](x.md)'); });
-  assert.deepEqual(links, [], 'nested brackets in link text are out of the inline-links-only scope');
+test('link text with nested brackets still yields its target (#6940)', () => {
+  assert.deepEqual(extractLinks('[see [1]](x.md)'), [{ line: 1, target: 'x.md' }]);
+  assert.deepEqual(extractLinks('[a [b]](x.md)'), [{ line: 1, target: 'x.md' }]);
+});
+
+test('a destination with balanced parentheses yields the full raw target (#6940)', () => {
+  assert.deepEqual(extractLinks('[x](docs/a(b).md)'), [{ line: 1, target: 'docs/a(b).md' }]);
+  assert.deepEqual(
+    extractLinks('![img]( a(b)c(d) ) and [y](y.md)'),
+    [{ line: 1, target: ' a(b)c(d) ' }, { line: 1, target: 'y.md' }],
+    'the raw capture stays untrimmed and a later link on the same line is still found',
+  );
+});
+
+test('an unbalanced parenthesis or bracket yields no link (#6940)', () => {
+  assert.deepEqual(extractLinks('[x](docs/a(b.md)'), []);
+  assert.deepEqual(extractLinks('[x [y](z.md)'), [{ line: 1, target: 'z.md' }], 'an unclosed outer [ falls back to the inner link');
+  assert.deepEqual(extractLinks('[x](a\nb)'), [], 'a destination never spans lines');
 });
 
 test('regex character classes in prose are not links', () => {
