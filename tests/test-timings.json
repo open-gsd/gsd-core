@@ -5,11 +5,12 @@
   "sources": [
     "test-events-linux-node22.jsonl",
     "test-events-linux-node24.jsonl",
-    "manual: codex-config.test.cjs/codex-config-hooks.test.cjs re-measured locally (node --test --test-reporter=tap, max of 3 runs) after next split codex-config.test.cjs (#4139/#4540) — the old 127783ms entry predated the split and codex-config-hooks.test.cjs, which now holds the #3245/#4249 install()-pipeline blocks, had no entry at all (PR #4249).",
+    "manual: codex-config.test.cjs/codex-config-hooks.test.cjs re-measured locally (node --test --test-reporter=tap, max of 3 runs) after next split codex-config.test.cjs (#4139/#4540) \u2014 the old 127783ms entry predated the split and codex-config-hooks.test.cjs, which now holds the #3245/#4249 install()-pipeline blocks, had no entry at all (PR #4249).",
     "backfill: 444 files absent from the table (incl. custom-phase-readers 221s, lint-gate-evidence-drift 133s) added from gsd-test linux node24 runs 421b36fb/6800cc59/2bedeb9d, max of 3, scaled x1.08 (sum ratio over the 247 files both measured) to match this table's units (next run 40803043818, shard 2/3 cap overrun). Existing entries untouched.",
-    "ci-calibrated: per-file test:summary durations from the unit shards of push run 40895178866 on next (fdc4e7a3bd; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) override the Docker-measured entries for the 1126 unit files they cover (#5805). Aux-suite (integration/install/security/slow/qa) entries keep their Docker measurements."
+    "ci-calibrated: per-file test:summary durations from the unit shards of push run 40895178866 on next (fdc4e7a3bd; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) override the Docker-measured entries for the 1126 unit files they cover (#5805). Aux-suite (integration/install/security/slow/qa) entries keep their Docker measurements.",
+    "remeasure (#7102): tests/gsd-secret-read-guard.test.cjs totalled 305860-735504 ms across six gsd-test linux node24 runs (table said 49873); split into five parts of about 149000 ms each (summed top-level describe durations of run d4ced42e / 5)."
   ],
-  "file_count": 1203,
+  "file_count": 1069,
   "timings": {
     "4213-progress-helpers.property.test.cjs": 55,
     "5100-win32-bare-bash-sentinel.property.test.cjs": 50,
@@ -433,7 +434,7 @@
     "gsd-quick-batch-merge-integration.test.cjs": 1169,
     "gsd-quick-batch-quick-regression.test.cjs": 27,
     "gsd-quick-batch-workflow.test.cjs": 21,
-    "gsd-secret-read-guard.test.cjs": 49873,
+    "gsd-secret-read-guard.test.cjs": 149000,
     "gsd-settings-advanced.test.cjs": 2775,
     "gsd-statusline-git.property.test.cjs": 1087,
     "gsd-statusline-state.property.test.cjs": 76,
@@ -1075,6 +1076,10 @@
     "worktree.test.cjs": 195,
     "write-set.test.cjs": 34,
     "zcode-agent-mcp-grants.install.test.cjs": 19539,
-    "phase-entry-grammar-readers.test.cjs": 25088
+    "phase-entry-grammar-readers.test.cjs": 25088,
+    "gsd-secret-read-guard-part-2.test.cjs": 149000,
+    "gsd-secret-read-guard-part-3.test.cjs": 149000,
+    "gsd-secret-read-guard-part-4.test.cjs": 149000,
+    "gsd-secret-read-guard-part-5.test.cjs": 149000
   }
 }
