@@ -133,12 +133,16 @@ INPUT=$(cat)
 
 # Extract command from JSON using Node (handles escaping correctly, no jq needed)
 CMD_ERR=$(mktemp)
-CMD=$(echo "$INPUT" | node -e "
+# #6982: a commit run through another shell tool (lean-ctx ctx_shell/ctx_execute/ctx_call) is mapped to the Bash payload
+# shape by hooks/lib/shell-tool-command.js before the command is read.
+SHELL_TOOL_LIB="$(cd "$(dirname "$0")" && pwd)/lib/shell-tool-command.js"
+CMD=$(echo "$INPUT" | SHELL_TOOL_LIB="$SHELL_TOOL_LIB" node -e "
   let d='';
   process.stdin.on('data',c=>d+=c);
   process.stdin.on('end',()=>{
     try{
-      process.stdout.write(JSON.parse(d).tool_input?.command||'');
+      const {normalizeShellToolPayload}=require(process.env.SHELL_TOOL_LIB);
+      process.stdout.write(normalizeShellToolPayload(JSON.parse(d)).tool_input?.command||'');
     }catch(e){
       process.stderr.write('COMMAND_EXTRACTION_FAILED: '+(e&&e.message?e.message:String(e)));
       process.exit(3);
@@ -166,15 +170,22 @@ fi
 # A naive `^git\s+commit` regex misses all three; this guard fixes that (#3129).
 HOOK_DIR="$(cd "$(dirname "$0")" && pwd)"
 CLASSIFY_ERR=$(mktemp)
-GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" node -e "
+# The command text goes in on STDIN, never as an argument (#6818): under Windows Git
+# Bash (MSYS2) an argument that starts with a path, or with `NAME=/path`, is rewritten
+# to a Windows path (`D:/Program Files/Git/usr/bin/git ...`) when a native executable
+# starts, the tokenizer then splits it at the space, and a full-path or env-prefixed
+# `git commit` is read as "not a commit". stdin is never converted. The script reads
+# it before anything can throw, so the writer never meets a closed pipe.
+printf '%s' "$CMD" | GIT_CMD_LIB="$HOOK_DIR/lib/git-cmd.js" node -e "
   try {
+    const cmd=require('fs').readFileSync(0,'utf8');
     const {isGitSubcommand}=require(process.env.GIT_CMD_LIB);
-    process.exit(isGitSubcommand(process.argv[1],'commit')?0:1);
+    process.exit(isGitSubcommand(cmd,'commit')?0:1);
   } catch(e) {
     process.stderr.write('CLASSIFIER_THREW: '+(e&&e.message?e.message:String(e)));
     process.exit(3);
   }
-" "$CMD" 2>"$CLASSIFY_ERR" || CLASSIFY_STATUS=$?
+" 2>"$CLASSIFY_ERR" || CLASSIFY_STATUS=$?
 # Pre-initialised, NOT left to `${...:-0}` alone: the capture below only
 # assigns on the `||` branch, so on SUCCESS the variable keeps whatever it
 # already held — and an EXPORTED variable of this name is inherited from the
