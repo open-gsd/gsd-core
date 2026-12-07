@@ -39,7 +39,7 @@ module.exports = {
         if (at === -1) return `no ${RECONCILIATION} block`;
         return text.slice(at, at + RECONCILIATION_WINDOW).includes('BLOCKER') || `no BLOCKER within ${RECONCILIATION_WINDOW} characters`;
       }, 'a mismatch must be flagged BLOCKER: the phase must not read as done')
-      .has('AFTER=$(grep -oE \'^plan_head_after: [0-9a-f]{7,40}\' "$SUMMARY_FILE" | awk \'{print $2}\')', 'the reconciliation must extract plan_head_after')
+      .has('AFTER=$(field plan_head_after \'[0-9a-f]{7,40}\' | awk \'{print $2}\')', 'the reconciliation must extract plan_head_after')
       .has('git merge-base --is-ancestor "$AFTER" HEAD', 'the plan end must be verified to still be in history (ancestor check)')
       .has('git rev-list --count "${BASE}..${AFTER}"', 'the measured count must be bounded to the plan own window (BASE..AFTER)')
       .satisfies((text) => {

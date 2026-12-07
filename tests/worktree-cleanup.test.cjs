@@ -762,11 +762,11 @@ describe('bug #48: orchestrator cwd-drift guard at execute_waves entry', () => {
     assert.ok(stepBody.includes('cwd-drift guard') && /#48/.test(stepBody), 'execute_waves entry must contain a cwd-drift guard tagged #48');
   });
 
-  test('cwd-drift guard resolves the worktree root via git rev-parse --show-toplevel (#48)', () => {
+  test('cwd-drift guard resolves the worktree root via the Project Context seam (#48)', () => {
     const g = stepBody.indexOf('cwd-drift guard');
     assert.notStrictEqual(g, -1);
     const region = stepBody.slice(g, g + 1600);
-    assert.ok(/git rev-parse --show-toplevel/.test(region), 'cwd-drift guard must resolve the worktree ROOT via git rev-parse --show-toplevel (#48)');
+    assert.ok(/gsd_run query project-context --raw/.test(region), 'cwd-drift guard must resolve the worktree ROOT via gsd_run query project-context --raw (#48, ADR-4908)');
   });
 
   test('cwd-drift guard discriminates agent worktrees by branch namespace and fails closed (#48)', () => {
@@ -1355,8 +1355,8 @@ describe('bug #630 — wave-cleanup pins to the orchestrator root, not git-workt
     const content = readMd();
     assert.match(
       content,
-      /ORCH_ROOT=\$\(git rev-parse --show-toplevel\)/,
-      'manifest init must capture the dispatch-time orchestrator root via show-toplevel',
+      /ORCH_ROOT=\$\(gsd_run query project-context --raw\)/,
+      'manifest init must capture the dispatch-time orchestrator root via the Project Context seam',
     );
     assert.match(
       content,
@@ -1486,6 +1486,7 @@ const os = require('node:os');
 const { cleanup, readFileNormalized } = require('./helpers.cjs');
 const { runHook, runGit } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const EXECUTE_PHASE_PATH = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
@@ -1552,8 +1553,8 @@ function extractCwdGuardBash() {
   if (!guardBash.trim()) {
     throw new Error('extractCwdGuardBash: extracted bash block is empty');
   }
-  if (!guardBash.includes('git rev-parse --show-toplevel')) {
-    throw new Error('extractCwdGuardBash: sanity check failed — extracted block does not contain "git rev-parse --show-toplevel"');
+  if (!guardBash.includes('gsd_run query project-context --raw')) {
+    throw new Error('extractCwdGuardBash: sanity check failed — extracted block does not contain "gsd_run query project-context --raw"');
   }
   if (!guardBash.includes('(worktree-)?agent-')) {
     throw new Error('extractCwdGuardBash: sanity check failed — extracted block does not contain "(worktree-)?agent-"');
@@ -1580,7 +1581,7 @@ function runGuard(guardBash, cwd) {
   // tests/worktree-safety.test.cjs (`next` run 32608945654). See
   // HOOK_FANOUT_TIMEOUT_MS in ./helpers/timeouts.cjs for the class
   // rationale.
-  const result = runHook('-c', [guardBash], {
+  const result = runHook('-c', [gsdRunPrelude() + guardBash], {
     interpreter: 'bash',
     cwd,
     timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
