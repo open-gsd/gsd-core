@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { git, w, commit, tddProject, PHASE } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, commit, plan, tddProject, PHASE } = require('./helpers/gate-tdd-git.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -45,7 +45,6 @@ function withProject(planFiles, commits, fn) {
   }
 }
 
-const plan = (typeLines) => `---\nphase: 1\nplan: 1\n${typeLines}\n---\n# Plan\n`;
 const run = (dir) => evaluateTddReviewCheckpoint({ ctx: resolveProjectContext(dir), args: ['1'] });
 function review(dir) {
   const result = run(dir);
