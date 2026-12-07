@@ -33,14 +33,14 @@
       "reductionPct": 14.45
     },
     "verify-work": {
-      "offTokens": 15761,
-      "onTokens": 13036,
-      "reductionPct": 17.29
+      "offTokens": 15823,
+      "onTokens": 13098,
+      "reductionPct": 17.22
     }
   },
   "aggregate": {
-    "offTokens": 117239,
-    "onTokens": 98283,
-    "reductionPct": 16.17
+    "offTokens": 117301,
+    "onTokens": 98345,
+    "reductionPct": 16.16
   }
 }
