@@ -18,8 +18,8 @@
       "reductionPct": 16.23
     },
     "execute-phase": {
-      "offTokens": 26437,
-      "onTokens": 24057,
+      "offTokens": 26454,
+      "onTokens": 24074,
       "reductionPct": 9
     },
     "new-project": {
@@ -33,14 +33,14 @@
       "reductionPct": 14.46
     },
     "verify-work": {
-      "offTokens": 15704,
-      "onTokens": 12979,
-      "reductionPct": 17.35
+      "offTokens": 15761,
+      "onTokens": 13036,
+      "reductionPct": 17.29
     }
   },
   "aggregate": {
-    "offTokens": 117183,
-    "onTokens": 98227,
-    "reductionPct": 16.18
+    "offTokens": 117257,
+    "onTokens": 98301,
+    "reductionPct": 16.17
   }
 }
