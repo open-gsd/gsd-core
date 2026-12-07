@@ -7573,3 +7573,78 @@ describe('regressions: #6565 — flock FILE -c STRING runs STRING with sh -c, so
     assertBlocked(runHook(bash('flock /tmp/x cat .env')), 'command word', { tool: 'Bash' });
   });
 });
+
+describe('regressions: #6419 — GNU parallel and sem run the command the guard must read', () => {
+  // `parallel` runs its command string through a shell, runs a shell sub-command, reads arguments from stdin the way
+  // xargs does, and `sem` is `parallel --semaphore`. The guard had no launcher handling for either.
+  const blocked = [
+    ['a command string', "parallel 'cat .env' ::: x"],
+    ['a shell sub-command', "parallel sh -c 'cat .env' ::: x"],
+    ['a piped name', 'echo .env | parallel cat'],
+    ['a piped name and a replace string', 'echo .env | parallel cat {}'],
+    ['a piped name after options', 'echo .env | parallel -j2 -k cat'],
+    ['--pipe with a command string', "parallel --pipe 'cat .env' < /dev/null"],
+    ['sem with a command string', "sem 'cat .env'"],
+    ['sem with a shell', "sem sh -c 'cat .env'"],
+    ['a short option with an attached value', "parallel -j4 'cat .env' ::: x"],
+    ['a long option with a separate value', "parallel --jobs 2 'cat .env' ::: x"],
+    ['a short option with a separate value', "parallel -j 2 'cat .env' ::: x"],
+    ['commands read from stdin', "echo 'cat .env' | parallel"],
+    ['a command and words before the separator', 'parallel cat .env ::: x'],
+    ['a visible operand after the separator (unchanged)', 'parallel cat ::: .env'],
+    ['a launched parallel', "find . -exec parallel 'cat .env' ::: x \\;"],
+    ['an xargs-launched parallel', "echo x | xargs parallel 'cat .env' :::"],
+    ['arguments that are the commands', "parallel ::: 'cat .env'"],
+    ['arguments that are the commands after an option', "parallel -j2 ::: 'cat .env'"],
+    ['a here-string of commands', "parallel <<< 'cat .env'"],
+    ['a heredoc of commands', "parallel <<'E'\ncat .env\nE"],
+    ['a here-string of names', 'parallel cat <<< .env'],
+    ['an unlisted-looking valued option before the command', 'echo .env | parallel --tagstring echo cat'],
+    ['a short valued option before the command', 'echo .env | parallel -s 5 echo cat'],
+    ['an abbreviated long option', 'echo .env | parallel --job 2 cat'],
+    ['a template name through {.}', 'echo .env.example | parallel cat {.}'],
+    ['a template name through {.} in the arguments', 'parallel cat {.} ::: .env.example'],
+    ['a template name through {/.}', 'parallel cat {/.} ::: .env.example'],
+    ['--replace with no value', "parallel --replace 'cat .env' ::: x"],
+    ['the option terminator', "parallel -- 'cat .env' ::: x"],
+    ['a wrapper in front', "time parallel 'cat .env' ::: x"],
+    ['sudo in front', "sudo parallel 'cat .env' ::: x"],
+    ['the :::+ separator', "parallel 'cat .env' :::+ x"],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { code: 'secret-read', tool: 'Bash' });
+    });
+  }
+
+  const allowed = [
+    ['an echo over arguments', 'parallel echo ::: a b'],
+    ['a command string that reads an ordinary file', "parallel 'cat README.md' ::: x"],
+    ['a replace string over visible arguments', 'parallel cat {} ::: a.txt b.txt'],
+    ['options and visible arguments', 'parallel -j4 gzip ::: a.log b.log'],
+    ['a piped ordinary name', 'echo README.md | parallel cat'],
+    ['a piped template name', 'echo .env.example | parallel cat'],
+    ['sem over an ordinary command', 'sem echo hi'],
+    ['--pipe, where stdin is data', 'echo .env | parallel --pipe cat'],
+    ['{.} over ordinary arguments', 'parallel cat {.} ::: a.txt'],
+    ['arguments that are ordinary commands', 'parallel ::: ls pwd'],
+    ['the file-list form (a documented gap)', 'parallel cat :::: list'],
+    ['--semaphore with an ordinary command', 'parallel --semaphore echo hi'],
+    ['stdin lines that are ordinary commands', "echo 'echo hi' | parallel"],
+  ];
+  for (const [label, cmd] of allowed) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  test('property: any protected name piped into parallel cat is blocked', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo ${name} | parallel cat`)), name, { code: 'secret-read', tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
