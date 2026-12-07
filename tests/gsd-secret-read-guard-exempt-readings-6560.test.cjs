@@ -33,7 +33,9 @@ function exemptProject(t) {
   fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify({ hooks: { secret_read_exempt: ['.env'] } }));
   git(root, ['add', '-f', '-A']);
   git(root, ['commit', '-m', 'exempt env']);
-  const exempt = path.join(root, '.env');
+  // Single-quoted: on Windows an absolute path holds backslashes, which an unquoted shell word reads as escapes, so the
+  // guard would see no `.env` basename (the convention of the #4432 exemption tests).
+  const exempt = `'${path.join(root, '.env')}'`;
   const env = { ...process.env };
   delete env.GSD_SECRET_READ_GUARD_ON_CRASH;
   const run = (command) => {
@@ -53,7 +55,7 @@ describe('#6560 an exempt path is not read-only once any heredoc reading sees a 
     const { root, exempt, run } = exemptProject(t);
     assert.equal(run(`cat ${exempt}`), 'ALLOW');
     assert.equal(run(`cat ${exempt}; mv /tmp/a /tmp/b; cat ${exempt}`), 'DENY');
-    assert.equal(run(`cat ${root}/.env.local`), 'DENY');
+    assert.equal(run(`cat '${path.join(root, '.env.local')}'`), 'DENY');
   });
 
   test('a brace-tag heredoc then a move elsewhere is denied', (t) => {
