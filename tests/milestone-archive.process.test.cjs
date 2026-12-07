@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup, runGsdToolsProcess } = require('./helpers.cjs');
-const { GATE_ROADMAP, REPARSING_CONSUMERS, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
+const { GATE_ROADMAP, REPARSING_CONSUMERS, UNLOADABLE_ENGINES, writeGateCap, buildGateProject, restoreGateProject, releaseGateProject, disposeGateProject, seedUnreadableAlphaWorkstream, symlinkDirOrSkip } = require('./helpers/ship-gate-fixture.cjs');
 const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { seedWorkstream } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -23,7 +23,7 @@ const HOSTILE_ROOT_NAMES = [SHELL_ROOT_NAME, 'r with space', 'ré café', "o'bri
 // A gate command that leaves a marker in the phase dir it ran for, then exits with `rest`: the proof that the shell ran the gate for that dir.
 const MARK = 'touch "${GSD_GATE_PHASE_DIR}/ran"; ';
 
-describe('milestone complete re-checks blocking ship:pre predicate gates per milestone phase (#5482)', () => {
+describe('milestone complete re-checks blocking ship:pre predicate gates per milestone phase: process exit code, one-line --json-errors framing and real gate shells (#5482)', () => {
   let tmpDir;
   let home;
   const env = () => isolatedEnv({ home });
@@ -182,6 +182,12 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
   test('G19e a refused close prints exactly one --json-errors line even when a gate also warns (ADR-2619)', () => {
     const blocking = { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' };
     writeGateCap(home, { gates: [{ check: { query: 'status' }, blocking: true, onError: 'halt' }, blocking] });
+    refusal(complete());
+  });
+
+  test('G19f a refused close with a capability that failed to load prints exactly one --json-errors line', () => {
+    writeGateCap(home, { id: 'broken-cap', engines: UNLOADABLE_ENGINES, command: 'exit 0' });
+    writeGateCap(home, { command: 'exit 3' });
     refusal(complete());
   });
 

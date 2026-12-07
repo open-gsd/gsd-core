@@ -501,7 +501,7 @@ interface ResolvedActiveHooks {
   activeHooks: ActiveHook[];
   warnings: string[];
   /** #5482: gates at `point` dropped because their capability failed to load. A gate of a copy whose id also loaded is not listed. */
-  loadFailedGates: Array<{ capId: string; message: string }>;
+  loadFailedGates: Array<{ capId: string; reason: string; removeCommand: string | null; message: string }>;
 }
 
 /**
@@ -601,12 +601,14 @@ function resolveActiveHooksForPoint(
       const capLabel = idValid
         ? `"${blocked.capId}"`
         : 'with an invalid id (withheld) under .gsd/capabilities/';
-      const remediation = idValid
-        ? `Run \`gsd capability remove ${blocked.capId}\` to remove it, or fix the load error.`
+      const removeCommand = idValid ? `gsd capability remove ${blocked.capId}` : null;
+      const remediation = removeCommand
+        ? `Run \`${removeCommand}\` to remove it, or fix the load error.`
         : 'Remove the offending capability directory under .gsd/capabilities/, or fix the load error.';
-      const failure = `capability ${capLabel} failed to load (${sanitizeLoadFailReason(blocked.reason)})`;
+      const reason = sanitizeLoadFailReason(blocked.reason);
+      const failure = `capability ${capLabel} failed to load (${reason})`;
       loadFailWarnings.push(`${failure}; its gate at ${point} is SKIPPED and NOT enforced (failing open). ${remediation}`);
-      if (!Object.hasOwn(loadedCaps, blocked.capId)) loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}` });
+      if (!Object.hasOwn(loadedCaps, blocked.capId)) loadFailedGates.push({ capId: idValid ? String(blocked.capId) : '(invalid id)', reason, removeCommand, message: `${failure}, so its ${point} gate was not run. ${remediation}` });
     }
   }
   // Emit loudly to stderr in every output mode (including --active-cap) unless `quiet`, so a

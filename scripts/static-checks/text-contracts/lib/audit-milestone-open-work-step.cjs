@@ -5,7 +5,7 @@
 const path = require('node:path');
 const yaml = require('js-yaml');
 const LIB = path.join(__dirname, '..', '..', '..', '..', 'gsd-core', 'bin', 'lib');
-const { collectSection, scanInlineCodeSpans } = require(path.join(LIB, 'markdown-sectionizer.cjs'));
+const { collectSection, extractTaggedBlocks, scanInlineCodeSpans } = require(path.join(LIB, 'markdown-sectionizer.cjs'));
 const { splitLines } = require(path.join(LIB, 'text-lines.cjs'));
 
 // The contents of the inline code spans of a text: the typed tokens (field, reason and command names) it names.
@@ -25,11 +25,9 @@ function openWorkYamlFields(md) {
 
 // The lines between <success_criteria> and </success_criteria> of the workflow.
 function successCriteria(md) {
-  const lines = splitLines(md);
-  const open = lines.indexOf('<success_criteria>');
-  const close = lines.indexOf('</success_criteria>');
-  if (open < 0 || close < open) throw new Error('audit-milestone.md lacks a <success_criteria> block');
-  return lines.slice(open + 1, close);
+  const [block] = extractTaggedBlocks(md, 'success_criteria');
+  if (block === undefined) throw new Error('audit-milestone.md lacks a <success_criteria> block');
+  return splitLines(block);
 }
 
 module.exports = { codeSpans, openWorkStep, openWorkYamlFields, successCriteria };

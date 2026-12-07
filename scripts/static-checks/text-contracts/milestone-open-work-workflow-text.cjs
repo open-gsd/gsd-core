@@ -44,7 +44,7 @@ function auditStep(md) {
   if (missing.length > 0) return `step 5.6 does not name ${missing.join(', ')}`;
   if (!isDeepStrictEqual(fields, WOULD_REFUSE_FIELDS)) return `the open_work item of the step-6 YAML has ${fields.join(', ')}`;
   // The block recomputes GSD_WS (shell state does not persist), so the preview gates the audited workstream.
-  const run = String(extractFencedBlock(step, 'bash')).split('\n');
+  const run = splitLines(String(extractFencedBlock(step, 'bash')));
   if (!run[0].endsWith("<<'GSD_ARGS_END' || true") || run[1] !== '$ARGUMENTS' || !run[4]?.startsWith('GSD_WS=') || run[5] !== 'gsd_run query milestone complete {version} --dry-run --check-gates ${GSD_WS:+--ws=${GSD_WS##* }}') return 'step 5.6 must run the close dry-run with --check-gates and the audited workstream';
   const start = spans.indexOf('reason');
   if (!isDeepStrictEqual(spans.slice(start, start + MAPPING_SPANS.length), MAPPING_SPANS)) return `the mapping of a gate_warnings entry to open_work is not ${MAPPING_SPANS.join(', ')}`;
@@ -78,6 +78,10 @@ module.exports = {
     ctx.doc('gsd-core/workflows/complete-milestone.md')
       .satisfies(closePreflight, 'the workflow must preview the close and stop on would_refuse before PROJECT.md, tags or archive')
       .satisfies(refusalReason, 'the close step must branch on milestone_gate_blocked')
+      .satisfies((text) => {
+        const calls = splitLines(text).filter((l) => /gsd_run query milestone[. ]complete .*--(confirm|check-gates)/.test(l));
+        return (calls.length === 3 && calls.every((l) => l.includes('${GSD_WS:+--ws=${GSD_WS##* }}') && (l.includes('--check-gates') || l.includes('--json-errors')))) || `close calls: ${calls.join(' / ')}`;
+      }, 'the preview and both --confirm calls must forward --ws, and the --confirm calls must pass --json-errors')
       .satisfies((text) => splitLines(text).filter((l) => codeSpans(l).includes('would_refuse')).some((l) => codeSpans(l).includes('gate_warnings')) || false,
         'the close preview must name a non-empty gate_warnings next to would_refuse');
     const audit = ctx.doc('gsd-core/workflows/audit-milestone.md');

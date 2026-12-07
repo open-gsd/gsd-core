@@ -16,6 +16,7 @@ const { homePair, setEnvForTest, isolatedEnv } = require('./helpers/isolated-env
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { resolveActiveHooksForPoint } = require('../gsd-core/bin/lib/loop-resolver.cjs');
+const { loadRegistry } = require('../gsd-core/bin/lib/capability-loader.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -226,6 +227,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     fs.mkdirSync(phaseDir('GSD.02-01-setup'), { recursive: true });
     assert.deepEqual(gatedTokens(t, ['GSD.02-01-setup']), [initPhaseNumber('01')]);
   });
+
   test('G19b the predicate timeout reaches the shell seam in milliseconds and a timed-out result blocks', () => {
     const seen = [];
     const deps = stubDeps((opts) => { seen.push(opts.timeoutMs); return TIMED_OUT; });
@@ -313,6 +315,12 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     // The load error, the point and the remedy are the resolver's message, forwarded unchanged.
     const { loadFailedGates } = resolveActiveHooksForPoint(stubProjectContext(tmpDir), 'ship:pre', { quiet: true });
     assert.deepEqual(warnings.map((w) => w.detail), loadFailedGates.map((g) => g.message));
+    const { blockedGates } = loadRegistry({ includeInstalled: true, cwd: tmpDir })._overlay;
+    assert.deepEqual(loadFailedGates.map((g) => [g.reason, g.removeCommand]), blockedGates.map((g) => [g.reason, 'gsd capability remove open-work']));
+    // A directory name that is not a canonical id reaches neither cap_id nor a runnable command.
+    cleanup(path.join(home, '.gsd'));
+    writeGateCap(home, { id: 'x;touch pwned', engines: UNLOADABLE_ENGINES, command: 'exit 3' });
+    assert.deepEqual(verdictOf(BOTH_DIRS, noShell).warnings.map((w) => w.cap_id), ['(invalid id)']);
   });
 
   test('G16i a skipped copy whose id also loaded is not a skipped gate', (t) => {
