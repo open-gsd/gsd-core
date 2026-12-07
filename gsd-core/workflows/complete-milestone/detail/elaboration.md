@@ -16,7 +16,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
-   GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_ARGS=${GSD_ARGS%$'\n'}
    GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1) # Read-loaded file: same parse as the spine
    AUDIT_JSON=$(gsd_run query audit-open --json ${GSD_WS:+--ws=${GSD_WS##* }})
    if [[ "$AUDIT_JSON" == @file:* ]]; then AUDIT_JSON=$(cat "${AUDIT_JSON#@file:}"); fi
