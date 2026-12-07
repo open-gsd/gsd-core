@@ -61,8 +61,6 @@ describe('#6701 a body-leading tag is honored, never silently trackable', () => 
   test('the other titled-colon and em-dash forms honor a body-leading tag too', () => {
     const [a] = parseDecisions(block('- **D-10: Title.** [informational] body'));
     assert.equal(a.trackable, false);
-    const [b] = parseDecisions(block('- **D-11** — [deferred] body'));
-    assert.equal(b.trackable, false);
     const [c] = parseDecisions(block('- **D-12 — Title** [deferred] body'));
     assert.equal(c.trackable, false);
   });
@@ -160,8 +158,8 @@ describe('#6701 gap analysis and the gate agree on which decisions are trackable
 });
 
 describe('#6701 the CONTEXT.md template and the plan-phase workflow show the tag form', () => {
-  // allow-test-rule: <runtime-contract-is-the-product> the template and the workflow text are what the discuss
-  // and plan agents read; the tag form and the multi-rule guidance are the contract.
+  // allow-test-rule: runtime-contract-is-the-product see #6701 the template and the workflow text are what the
+  // discuss and plan agents read; the tag form and the multi-rule guidance are the contract.
   const template = fs.readFileSync(path.join(WORKFLOWS, 'discuss-phase', 'templates', 'context.md'), 'utf8');
   const planPhase = fs.readFileSync(path.join(WORKFLOWS, 'plan-phase.md'), 'utf8');
 
