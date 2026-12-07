@@ -18,9 +18,9 @@ export interface CodeReviewFlags {
   all: boolean;
   /** true when --auto is present (implies fix) */
   auto: boolean;
-  /** --depth= override value, or '' if not supplied */
+  /** --depth override value (`--depth=V` or `--depth V`), or '' if not supplied */
   depth: string;
-  /** --files= override value, or '' if not supplied */
+  /** --files override value (`--files=V` or `--files V`), or '' if not supplied */
   files: string;
 }
 
@@ -41,7 +41,16 @@ export function parseCodeReviewFlags(argv: string[]): CodeReviewFlags {
     files: '',
   };
 
-  for (const arg of argv) {
+  // #6235/#6240: the command documents `--files <list>` and `--depth <level>` with a space as
+  // well as the `=` spelling. A bare flag takes the next token as its value unless that token
+  // is itself a `--flag` (or absent), in which case the value stays empty, as for `--files=`.
+  const takeValue = (index: number): string => {
+    const next = argv[index + 1];
+    return next !== undefined && !next.startsWith('--') ? next : '';
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
     if (arg === '--fix') {
       flags.fix = true;
     } else if (arg === '--all') {
@@ -50,8 +59,14 @@ export function parseCodeReviewFlags(argv: string[]): CodeReviewFlags {
       flags.auto = true;
     } else if (arg.startsWith('--depth=')) {
       flags.depth = arg.slice('--depth='.length);
+    } else if (arg === '--depth') {
+      flags.depth = takeValue(i);
+      if (flags.depth !== '') i++;
     } else if (arg.startsWith('--files=')) {
       flags.files = arg.slice('--files='.length);
+    } else if (arg === '--files') {
+      flags.files = takeValue(i);
+      if (flags.files !== '') i++;
     }
   }
 
