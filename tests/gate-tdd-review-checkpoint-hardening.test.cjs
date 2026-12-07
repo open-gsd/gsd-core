@@ -190,7 +190,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     // A hash git does not know cannot be told from a forged one, so it is no squash evidence.
     { name: 'a SUMMARY id git does not know fails the plan and is named on the row', subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)])), expect: NAMED },
     { name: 'a squashed-away commit beside an unknown id fails', setup: (d, b) => squashWithSummary(d, b, summaryOf([git(d, 'rev-parse', 'HEAD'), 'd'.repeat(40)])), expect: NAMED },
-    { name: '(control) reachable SUMMARY commits are no squash', subjects: ['docs(01-01): notes'], expect: FAIL },
+    { name: '(control) reachable SUMMARY commits are no squash', subjects: ['chore: notes'], expect: { ...FAIL, discarded: [] } },
     { name: '(control) a live plan commit is never overridden by unreachable SUMMARY commits', subjects: ['chore: a'], setup: (d, b) => { squash(d, b); commit(d, 'red.txt', 'test(01-01): red'); }, expect: { ...FAIL, missing: ['GREEN'] } },
     { name: '(control) unscoped commits cherry-picked onto a moved base are a rewrite, not a squash', subjects: ['chore: a', 'chore: b'], setup: (d, b) => { moveBase(d, b, 'rebased'); git(d, 'cherry-pick', `${b}..feature`); }, expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
     // The object store still holds the commits, so only the shallow marker keeps them from reading as squashed.
