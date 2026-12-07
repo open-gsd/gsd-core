@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { git, w, commit, plan, tddProject, PHASE, SUMMARY, TDD_PLAN_FILE } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, commit, plan, tddProject, PHASE, SUMMARY, writeTddPlan, startFeature } = require('./helpers/gate-tdd-git.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -247,11 +247,10 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     fs.mkdirSync(app);
     git(app, 'init', '-q');
     git(app, 'commit', '-q', '--allow-empty', '-m', 'docs: base');
-    const base = git(app, 'rev-parse', 'HEAD');
-    git(app, 'checkout', '-q', '-b', 'feature');
+    const base = startFeature(app);
     commit(app, 'a.txt', 'chore: red');
     w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
-    w(root, ...TDD_PLAN_FILE);
+    writeTddPlan(root);
     w(root, SUMMARY, summaryOf([git(app, 'rev-parse', 'HEAD')]));
     squash(app, base);
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
