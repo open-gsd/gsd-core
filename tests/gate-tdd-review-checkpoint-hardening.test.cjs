@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
-const { git, w, commit, plan, tddProject, PHASE } = require('./helpers/gate-tdd-git.cjs');
+const { git, w, commit, plan, tddProject, PHASE, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
@@ -145,7 +145,7 @@ afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
 
 /** A SUMMARY whose `## Task Commits` lists one row per hash. */
 const summaryOf = (hashes) => `# done\n\n## Task Commits\n\n${hashes.map((h, i) => `${i + 1}. **Task ${i + 1}: x** - \`${h}\``).join('\n')}\n`;
-const summaryFile = (dir) => path.join(dir, PHASE, '01-01-SUMMARY.md');
+const summaryFile = (dir) => path.join(dir, SUMMARY);
 
 /** Squash `feature` onto `base` as one commit on a new `merged` branch. */
 function squash(dir, base, subject = 'feat: squashed') {
@@ -162,7 +162,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     if (refs) commitSummary(dir, summaryOf(tasks(dir, base)));
     return { dir, base };
   }
-  const commitSummary = (dir, text) => commit(dir, `${PHASE}/01-01-SUMMARY.md`, 'docs: summary', text);
+  const commitSummary = (dir, text) => commit(dir, SUMMARY, 'docs: summary', text);
   /** Replace the SUMMARY on `feature`, then squash: no listed commit is reachable. */
   function squashWithSummary(dir, base, text) {
     commitSummary(dir, text);
@@ -180,9 +180,9 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: '7-char SUMMARY ids in a CRLF file are read', setup: (d, b) => squashWithSummary(d, b, summaryOf(tasks(d, b).map((h) => h.slice(0, 7))).replace(/\n/g, '\r\n')), expect: NOT_EVALUABLE },
     { name: 'an absent primary SUMMARY falls through to a later candidate name', setup: (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); }, expect: NOT_EVALUABLE },
     { name: 'a squash whose title repeats one task subject is still not evaluable', subjects: ['chore: red', 'chore: green'], setup: (d, b) => squash(d, b, 'chore: green'), expect: NOT_EVALUABLE },
-    { name: '(control) an existing primary SUMMARY decides over a later candidate name', setup: (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); w(d, `${PHASE}/01-01-SUMMARY.md`, '# done\n'); }, expect: { ...FAIL, discarded: [] } },
+    { name: '(control) an existing primary SUMMARY decides over a later candidate name', setup: (d, b) => { squash(d, b); fs.renameSync(summaryFile(d), path.join(d, PHASE, '01-01-PLAN-SUMMARY.md')); w(d, SUMMARY, '# done\n'); }, expect: { ...FAIL, discarded: [] } },
     // A hash git does not know cannot be told from a forged one, so it is no squash evidence.
-    { name: 'a SUMMARY id git does not know fails the plan and is named on the row', subjects: ['chore: x'], setup: (d) => w(d, `${PHASE}/01-01-SUMMARY.md`, summaryOf(['d'.repeat(40)])), expect: NAMED },
+    { name: 'a SUMMARY id git does not know fails the plan and is named on the row', subjects: ['chore: x'], setup: (d) => w(d, SUMMARY, summaryOf(['d'.repeat(40)])), expect: NAMED },
     { name: 'a squashed-away commit beside an unknown id fails', setup: (d, b) => squashWithSummary(d, b, summaryOf([git(d, 'rev-parse', 'HEAD'), 'd'.repeat(40)])), expect: NAMED },
     { name: '(control) reachable SUMMARY commits are no squash', subjects: ['chore: notes'], expect: { ...FAIL, discarded: [] } },
     { name: '(control) a live plan commit is never overridden by unreachable SUMMARY commits', subjects: ['chore: a'], setup: (d, b) => { squash(d, b); commit(d, 'red.txt', 'test(01-01): red'); }, expect: { ...FAIL, missing: ['GREEN'] } },
@@ -250,7 +250,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     commit(app, 'a.txt', 'chore: red');
     w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
     w(root, `${PHASE}/01-01-PLAN.md`, plan('type: tdd'));
-    w(root, `${PHASE}/01-01-SUMMARY.md`, summaryOf([git(app, 'rev-parse', 'HEAD')]));
+    w(root, SUMMARY, summaryOf([git(app, 'rev-parse', 'HEAD')]));
     squash(app, base);
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
   });
