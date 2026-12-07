@@ -84,6 +84,7 @@ ambiguous empty string:
 | Outcome | stdout | stderr | Exit code |
 | --- | --- | --- | --- |
 | Field present | The field's value, coerced to a string | (none) | `0` |
+| Field present and is an object, or an array holding an object or array | The value as compact JSON (what `jq -c` prints for the same path) | (none) | `0` |
 | Field absent (missing key, out-of-range index, dotted path partially missing, or a non-object JSON root) | empty | Diagnostic naming the field and the available top-level keys (or the actual JSON root type) | `1` (`pick_field_absent`) |
 | Command output is not JSON (including `--raw` output, which is plain text/human-readable, not JSON) | empty | Diagnostic saying the output was not JSON | `1` (`pick_output_not_json`) |
 
@@ -455,7 +456,8 @@ surfaces the warnings before advancing.
 Scope and limits, so the output is not read as more than it is:
 
 - Paths are recovered heuristically from the SUMMARY body — backticked paths and
-  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames, and paths
+  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames,
+  home-relative (`~/…`) and variable-prefixed (`$HOME/…`) paths, and paths
   resolving outside the project are skipped rather than reported.
 - The `key-files:` frontmatter block is **not** read. Its YAML flow-sequence form
   (`created: [a.ts, b.ts]`) is not matched by the prose scan, so a summary whose
