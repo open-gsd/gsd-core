@@ -34,6 +34,7 @@ import path from 'node:path';
 import { platformWriteSync, posixNormalize } from './shell-command-projection.cjs';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 import { armArgsNonce, disarmArgsNonce, readInstalledNonce } from './args-terminator.cjs';
+import { PACKAGE_NAME } from './package-identity.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import installProfiles = require('./install-profiles.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -401,11 +402,11 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
   // #6689: a manifest with no skill stems resolves every profile to an empty surface and would have
   // restaged, pruned and rewritten state from nothing. Refuse before resolving, staging, copying or
   // writing anything. Read-only callers (listSurface/resolveSurface) keep the lenient normalization.
-  if (![...skillManifest.keys()].some((key) => !key.startsWith('_calls_agents_'))) {
+  if (![...skillManifest.keys()].some((key) => typeof key === 'string' && !key.startsWith('_calls_agents_'))) {
     throw new Error(
       'applySurface refused: the skill manifest is empty or unusable (no skill entries), so no surface can be derived and nothing was changed. ' +
       'Pass a Map of skill stem to required stems built with loadSkillsManifest(findInstallSourceRoot(runtimeConfigDir)); ' +
-      'if the install source is missing or incomplete, install or upgrade gsd-core (`npm i -g @opengsd/gsd-core`) before materializing this surface.',
+      `if the install source is missing or incomplete, install or upgrade gsd-core (\`npm i -g ${PACKAGE_NAME}\`) before materializing this surface.`,
     );
   }
   // #5637: re-staged commands and skills keep the typed-text terminator nonce the install wrote,

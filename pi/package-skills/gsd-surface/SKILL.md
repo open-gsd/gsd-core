@@ -190,8 +190,17 @@ receive `__GSD_PI_ENGINE_ROOT__` as `configDir`. The skill dirs themselves live 
 `__GSD_PI_ENGINE_ROOT__/skills/gsd-*/` because the `claude global` layout has `destSubpath =
 'skills'` — they are derived from `configDir`, not the root for it.
 
-The Setup snippet resolves it as `process.env.CLAUDE_CONFIG_DIR || __GSD_PI_ENGINE_ROOT__` and derives artifact
-destinations from the runtime layout (`resolveRuntimeArtifactLayout(runtime, runtimeConfigDir, scope)`).
+```bash
+# Claude Code — global install
+RUNTIME_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-__GSD_PI_ENGINE_ROOT__}"
+SCOPE="global"
+
+# Artifact destinations are derived from runtime layout
+# via resolveRuntimeArtifactLayout(runtime, RUNTIME_CONFIG_DIR, SCOPE)
+# then applySurface(RUNTIME_CONFIG_DIR, layout, manifest, CLUSTERS)
+```
+
+The Setup snippet above resolves the same value as `process.env.CLAUDE_CONFIG_DIR || __GSD_PI_ENGINE_ROOT__`.
 
 Surface state is stored at `${RUNTIME_CONFIG_DIR}/.gsd-surface.json`
 (i.e. `__GSD_PI_ENGINE_ROOT__/.gsd-surface.json`).
