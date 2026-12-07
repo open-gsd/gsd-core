@@ -16,6 +16,7 @@ const { homePair, setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { findBlockingShipGates, SHIP_MD_OWNED_GATE_CAPS, SHIP_GATE_RUN_BUDGET_MS, SHIP_GATE_REASON, SHIP_GATE_WARNING_KIND } = require('../gsd-core/bin/lib/milestone.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
+const { recordProjectConsent, bundleContentHash } = require('../gsd-core/bin/lib/capability-consent.cjs');
 const { listMilestonePhaseDirs } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { WARNING_KEYS, WOULD_REFUSE_FIELDS, check: checkOpenWorkText } = require('../scripts/static-checks/text-contracts/milestone-open-work-workflow-text.cjs');
@@ -299,6 +300,12 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ workflow: { open_work: false } }));
     assert.deepEqual(refused(), []);
     cleanup(path.join(home, '.gsd'));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), '{}');
+    writeGateCap(tmpDir, { engines: UNLOADABLE_ENGINES, command: 'exit 3' });
+    assert.deepEqual(refused(), []);
+    recordProjectConsent({ gsdHome: home, projectRoot: tmpDir, id: 'open-work', integrity: '', disclosureSignature: '', contentHash: bundleContentHash(path.join(tmpDir, '.gsd', 'capabilities', 'open-work')) });
+    assert.deepEqual(refused(), ['open-work']);
+    cleanup(path.join(tmpDir, '.gsd'));
     writeGateCap(home, { id: 'security', command: 'exit 3' });
     assert.deepEqual(refused(), []);
   });
@@ -323,7 +330,10 @@ describe('ship:pre gate engine in-process (#5482)', () => {
     parity({ gate: { when: KEY } }, false);
     parity({ manifest: { activationKey: KEY } }, false);
     parity({ manifest: skills }, true);
+    parity({ gate: { check: { query: 'open-work.pending' } } }, false);
     fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', '.gsd-profile'), 'standard\n');
+    parity({ manifest: skills }, true);
     fs.writeFileSync(path.join(home, '.claude', '.gsd-profile'), 'core\n');
     parity({ manifest: skills }, false);
     // A manifest the validator rejects has no loaded copy; the owner reads these as an inactive hook.

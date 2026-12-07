@@ -501,7 +501,7 @@ interface ResolvedActiveHooks {
   activeHooks: ActiveHook[];
   warnings: string[];
   /** #5482: gates at `point` that would have blocked but were dropped because their capability failed to load (ADR-2008 amendment). */
-  loadFailedGates: Array<{ capId: string; message: string }>;
+  loadFailedGates: Array<{ capId: string; message: string; check: unknown }>;
 }
 
 /**
@@ -613,7 +613,8 @@ function resolveActiveHooksForPoint(
       loadFailWarnings.push(`${failure}; its gate at ${point} is SKIPPED and NOT enforced (failing open). ${remediation}`);
       // #5482: only a gate that would have blocked counts: not advisory, no loaded capability of the same id, active.
       if (blocked.blocking && !Object.hasOwn(loadedCaps, blocked.capId) && wouldHaveRun(blocked)) {
-        loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}` });
+        const check = (blocked.capability['gates'] as Array<{ check?: unknown }>)[0]?.check;
+        loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}`, check });
       }
     }
   }

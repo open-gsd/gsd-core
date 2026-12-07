@@ -592,12 +592,15 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   const warnings: ShipGateWarning[] = [];
   const { activeHooks, loadFailedGates } = resolveActiveHooksForPoint(ctx, 'ship:pre', { quiet: true });
   // A capability that failed to load has no hook left to gate, and the close is a one-way door: refuse it (the loop itself fails open, ADR-1244 D2).
-  for (const [capId, message] of new Map(loadFailedGates.map((g) => [g.capId, g.message]))) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: message, details: null });
+  // As for a loaded gate, only a check.predicate can block the close; any other check warns.
+  const hasPredicate = (check: unknown) => (check as { predicate?: unknown } | undefined)?.predicate !== undefined;
+  for (const g of loadFailedGates) if (!hasPredicate(g.check)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: g.capId });
+  for (const [capId, message] of new Map(loadFailedGates.filter((g) => hasPredicate(g.check)).map((g) => [g.capId, g.message]))) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: message, details: null });
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
   // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
   if (scope === SCOPE.UNREADABLE) {
     for (const hook of gates) {
-      if ((hook.check as { predicate?: unknown } | undefined)?.predicate === undefined) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
+      if (!hasPredicate(hook.check)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: hook.capId });
       else if (hook.onError === 'halt') blocked.push({ cap_id: hook.capId, phase: '*', reason: SHIP_GATE_REASON.WINDOW_UNREADABLE, gate_message: `milestone window scope is "${SCOPE.UNREADABLE}": the phase set cannot be resolved, so this gate was not run`, details: null });
       else if (!warnings.some((w) => w.kind === SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE });
     }
@@ -1075,7 +1078,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
       .map((b) => `${formatDiagnosticToken(b.cap_id)} (phase ${formatDiagnosticToken(b.phase)}): ${formatDiagnosticToken(b.gate_message)}`)
       .join('; ');
     error(
-      `milestone complete refused: blocking ship:pre gate(s) report open work: ${list}. Nothing has been changed. Resolve or waive in that capability; --force does not bypass it.`,
+      `milestone complete refused: blocking ship:pre gate(s) refuse the close: ${list}. Nothing has been changed. --force does not bypass it.`,
       ERROR_REASON.MILESTONE_GATE_BLOCKED,
       { blocked: gateBlocks },
     );
