@@ -446,7 +446,7 @@ const WRAPPERS = new Map([
     // valued one (`--login` vs `--login-class`).
     flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'] }],
   ['doas', { short: 'aCu' }],
-  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, split: { short: 'S', long: '--split-string' } }],
+  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, dash: true, split: { short: 'S', long: '--split-string' } }],
   ['nice', { short: 'n', long: ['--adjustment'] }],
   ['nohup', {}],
   ['command', {}],
@@ -3720,13 +3720,19 @@ function pushSplitWords(pending, value, source) {
 function skipWrapperArgs(pending, spec, assigned) {
   const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
+  let sawAssignment = false;
   while (pending.length) {
     const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
       assigned.push(text);
+      sawAssignment = true;
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
+      pending.pop();
+    } else if (spec.dash && !optionsEnded && !sawAssignment && text === '-') {
+      // GNU env: a lone `-` is `-i` (#6749) while options are read, which stops at the
+      // first assignment; the command word is still ahead.
       pending.pop();
     } else if (!optionsEnded && text.length > 1 && text.startsWith('-')) {
       const word = pending.pop();
