@@ -1536,6 +1536,12 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
           eraseAll('<step name="dispatch_fix">'), 'code-review-flags', /the dispatch-fix\.md step file must contain the dispatch_fix step/],
         ['code-review-fix.md gone from the dispatch_fix step (#3727)', 'gsd-core/workflows/code-review/steps/dispatch-fix.md',
           eraseAll('code-review-fix.md'), 'code-review-flags', /the dispatch_fix step must reference the code-review-fix\.md workflow/],
+        ['the FLAGS_JSON block swallows stderr again instead of halting (#6237)', 'gsd-core/workflows/code-review.md',
+          swap('" -- "$@") || exit 1', '" -- "$@" 2>/dev/null)'), 'code-review-flags', /the FLAGS_JSON block must not swallow stderr with 2>\/dev\/null/],
+        ['a 2>/dev/null re-added beside the kept || exit 1 tail is still a finding (#6237)', 'gsd-core/workflows/code-review.md',
+          swap('" -- "$@") || exit 1', '" -- "$@" 2>/dev/null) || exit 1'), 'code-review-flags', /the FLAGS_JSON block must not swallow stderr with 2>\/dev\/null/],
+        ['the FLAGS_JSON catch no longer prints an ERROR: line (#6237)', 'gsd-core/workflows/code-review.md',
+          swap("process.stderr.write('ERROR: '", "process.stderr.write('WARN: '"), 'code-review-flags', /must print the failure as an ERROR: line/],
   ]) {
     test(`mutation: ${title} (${rel}) fails ${contract}`, (t) => {
       const root = copyOfRepoFiles(t);

@@ -204,3 +204,91 @@ describe('resolveCodeReviewWorkflow', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// #6237 — the shipped code-review.md flags block must not swallow failures.
+// Upstream (#6235/#6240, on next) implemented the parser half: the
+// space-separated forms parse, and a bare flag keeps an empty value instead of
+// throwing (the maintainer's chosen semantic). What next still ships is the old
+// block shape — `FLAGS_JSON=$(node -e …) … 2>/dev/null)` — which swallows any
+// real failure (a corrupt lib, a missing module, a Node failure) and feeds an
+// empty IR to the readers below, so the review silently re-scopes and reports
+// success. The rows here execute the SHIPPED block, extracted from the workflow
+// text, under a real bash with GSD_LIB_DIR pointed at the built lib: a
+// sabotaged lib dir halts (non-zero exit, ERROR: on stderr, no JSON on
+// stdout), and the happy path emits the IR. The block's shape on the page (no
+// `2>/dev/null`, the catch, the `|| exit 1` tail) is the `code-review-flags`
+// text contract's half.
+// ---------------------------------------------------------------------------
+
+// bash availability is probed, never assumed (the shape
+// tests/lint-phase-arg-assignment.test.cjs established): the rows below
+// execute the shipped flag block under bash.
+const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const NO_BASH = (() => {
+  if (process.platform === 'win32') return 'POSIX-only: these rows execute the shipped flag block under bash';
+  const { spawnSync } = require('node:child_process');
+  const probe = spawnSync('bash', ['-c', 'exit 0'], {
+    encoding: 'utf8',
+    timeout: QUICK_SPAWN_TIMEOUT_MS,
+  });
+  return !probe.error && probe.status === 0 ? false : 'bash is not available on this host';
+})();
+
+describe('#6237 — the shipped code-review.md flag block halts instead of swallowing failures', () => {
+  const { execFileSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { createTempDir, cleanup } = require('./helpers.cjs');
+  const root = path.resolve(__dirname, '..');
+  const workflowPath = path.join(root, 'gsd-core', 'workflows', 'code-review.md');
+
+  const workflowSrc = fs.readFileSync(workflowPath, 'utf8');
+  const blockStart = workflowSrc.indexOf('FLAGS_JSON=$(node -e "');
+  const blockEndMarker = '" -- "$@") || exit 1';
+  const blockEnd = workflowSrc.indexOf(blockEndMarker, blockStart);
+  assert.ok(blockStart !== -1, 'code-review.md must contain the FLAGS_JSON=$(node -e …) block');
+  assert.ok(blockEnd !== -1, 'code-review.md FLAGS_JSON block must end with " -- "$@") || exit 1');
+  const flagsBlock = workflowSrc.slice(blockStart, blockEnd + blockEndMarker.length);
+
+  const runBlock = (args, libDir = path.join(root, 'gsd-core', 'bin', 'lib')) => {
+    // The shipped block only ASSIGNS FLAGS_JSON (the workflow's next lines read
+    // the variable), so the harness prints it in the same shell afterwards —
+    // `|| exit 1` still halts before the printf when the parse fails.
+    const harness = flagsBlock + `; printf '%s' "$FLAGS_JSON"`;
+    try {
+      // The block ends with `-- "$@"`, so the argv must arrive as real bash -c
+      // positional arguments (argv[0] is the $0 placeholder).
+      const stdout = execFileSync('bash', ['-c', harness, 'code-review', ...args], {
+        encoding: 'utf8',
+        timeout: QUICK_SPAWN_TIMEOUT_MS,
+        env: { ...process.env, GSD_LIB_DIR: libDir },
+      });
+      return { exitCode: 0, stdout, stderr: '' };
+    } catch (err) {
+      return { exitCode: err.status, stdout: err.stdout || '', stderr: err.stderr || '' };
+    }
+  };
+
+  test('sabotaged GSD_LIB_DIR (lib not loadable): non-zero exit, ERROR: on stderr, no JSON on stdout', { skip: NO_BASH }, (t) => {
+    // An empty temp dir stands in for a corrupt/missing runtime lib: the
+    // block's require of code-review-flags.cjs throws, and the catch must
+    // print it and halt — the old `2>/dev/null` shape swallowed exactly this
+    // and continued with an empty FLAGS_JSON.
+    const emptyLibDir = createTempDir('gsd-6237-empty-lib-');
+    t.after(() => cleanup(emptyLibDir));
+    const r = runBlock(['184', '--files', 'a.py'], emptyLibDir);
+    assert.notStrictEqual(r.exitCode, 0, `the workflow must halt when the lib cannot be loaded, got stdout: ${r.stdout}`);
+    assert.ok(r.stderr.includes('ERROR: '),
+      `stderr must carry the ERROR: line from the catch, got: ${r.stderr}`);
+    assert.strictEqual(r.stdout.trim(), '',
+      `no IR JSON may reach stdout when the lib cannot be loaded, got: ${r.stdout}`);
+  });
+
+  test('happy path: space-separated --files a.py exits 0 with the IR JSON on stdout', { skip: NO_BASH }, () => {
+    const r = runBlock(['184', '--files', 'a.py']);
+    assert.strictEqual(r.exitCode, 0, `exit 0 expected, stderr: ${r.stderr}`);
+    const ir = JSON.parse(r.stdout);
+    assert.strictEqual(ir.files, 'a.py', `the IR must carry the files override, got: ${r.stdout}`);
+  });
+});
