@@ -75,7 +75,7 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
     // `query commit` stands in for cmdCommit: it commits the seal itself unless COMMIT_OUT is set (then it prints that and commits nothing).
     const stub = real
       ? 'gsd_run() { node -e "console.log(JSON.stringify(process.argv.slice(1)))" -- "$@" >> "$CALLS"; node "$GSD_TOOLS_BIN" "$@"; }\n'
-      : 'gsd_run() { node -e "console.log(JSON.stringify(process.argv.slice(1)))" -- "$@" >> "$CALLS"; case "$*" in "run-with-timeout "*) shift 3; case "$*" in "git check-ignore"*) if [ -n "${CHECK_IGNORE_EXIT+x}" ]; then return "$CHECK_IGNORE_EXIT"; fi;; "git status"*) if [ -n "${STATUS_EXIT+x}" ]; then return "$STATUS_EXIT"; fi;; esac; "$@"; return $?;; "query commit"*) if [ -n "${COMMIT_OUT+x}" ]; then echo "$COMMIT_OUT"; else git add "$SEAL" 2>/dev/null && git commit -q -m "$3" -- "$SEAL" 2>/dev/null && git rev-parse HEAD || return 1; fi; return "${COMMIT_RC:-0}";; *--record*) echo "$PICK"; return "$REC";; *) echo "$PICK";; esac; }\n';
+      : 'gsd_run() { node -e "console.log(JSON.stringify(process.argv.slice(1)))" -- "$@" >> "$CALLS"; case "$*" in "run-with-timeout "*) shift 3; case "$*" in "git check-ignore"*) if [ -n "${CHECK_IGNORE_EXIT+x}" ]; then return "$CHECK_IGNORE_EXIT"; fi;; "git status"*) if [ -n "${STATUS_EXIT+x}" ]; then return "$STATUS_EXIT"; fi;; esac; "$@"; return $?;; "query commit"*) if [ -n "${COMMIT_OUT+x}" ]; then echo "$COMMIT_OUT"; else git add "$SEAL" 2>/dev/null && git commit -q -m "$3" -- "$SEAL" 2>/dev/null && git rev-parse HEAD || return 1; fi; return "${COMMIT_RC:-0}";; "loop render-hooks"*) echo true;; *--record*) echo "$PICK"; return "$REC";; *) echo "$PICK";; esac; }\n';
     const r = runHook('-c', [stub + script], {
       interpreter: 'bash', cwd: dir, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       env: isolatedEnv({ home, override: { ...(commitOut === undefined ? {} : { COMMIT_OUT: commitOut }), ...(checkIgnoreExit === undefined ? {} : { CHECK_IGNORE_EXIT: String(checkIgnoreExit) }), ...(statusExit === undefined ? {} : { STATUS_EXIT: String(statusExit) }), COMMIT_RC: String(commitRc), GSD_TOOLS_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), CALLS: calls, GSD_WS: ws, REC: String(recordRc), PICK: picked, PHASE_DIR: PHASE, PHASE_NUMBER: '1', padded_phase: '01', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } }),
@@ -100,13 +100,19 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
   }
 
   // The real commit owner: phase_commit_docs.<phase> beats the project-level commit_docs (#3587).
-  function realSeal(config) {
+  function realSeal(config, workflow = { tdd_mode: true }) {
     return runSealStep({
       real: true,
       subjects: ['test(01-01): red', 'feat(01-01): green'],
-      prepare: (dir) => w(dir, '.planning/config.json', JSON.stringify(config)),
+      prepare: (dir) => w(dir, '.planning/config.json', JSON.stringify({ workflow, ...config })),
     });
   }
+
+  test('ship.md seal step writes and commits nothing when the tdd capability is off', posixOnly, () => {
+    const result = realSeal({}, { tdd_mode: false });
+    expectQuiet(result);
+    assert.equal(fs.existsSync(path.join(result.dir, SEAL)), false);
+  });
 
   // The seal step takes exactly one branch: each row names it, the options that reach it and what else must hold afterwards.
   const SEAL_AB = sealOf(sha('a'), sha('b'));
@@ -165,10 +171,11 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
 
   test('ship.md seal step resolves the phase in the workstream ship resolved it in (#5354)', posixOnly, () => {
     const { calls } = runSealStep({ ws: '--ws ws1', seal: SEAL_AB });
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0][0], 'check');
-    assert.ok(calls[0].includes('--record'), JSON.stringify(calls[0]));
-    assert.deepEqual(calls[1].slice(0, 2), ['query', 'commit']);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[0].slice(0, 2), ['loop', 'render-hooks']);
+    assert.equal(calls[1][0], 'check');
+    assert.ok(calls[1].includes('--record'), JSON.stringify(calls[1]));
+    assert.deepEqual(calls[2].slice(0, 2), ['query', 'commit']);
     for (const argv of calls) assert.equal(argv.filter((a) => a === '--ws=ws1').length, 1, JSON.stringify(argv));
   });
 

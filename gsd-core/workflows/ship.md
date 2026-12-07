@@ -209,13 +209,16 @@ Verify the work is ready to ship:
 </step>
 
 <step name="seal_tdd_review">
-Seal TDD review evidence before push (a squash keeps only the branch tip). No-op without `type: tdd` plans. The seal is committed through `gsd_run query commit`, which applies the phase-resolved `commit_docs` policy (`phase_commit_docs.<phase>` wins over the project value, #3587); when that resolves false the seal stays uncommitted with a warning:
+Seal TDD review evidence before push (a squash keeps only the branch tip). No-op when the `tdd` capability is off (`workflow.tdd_mode`) or the phase has no `type: tdd` plans. The seal is committed through `gsd_run query commit`, which applies the phase-resolved `commit_docs` policy (`phase_commit_docs.<phase>` wins over the project value, #3587); when that resolves false the seal stays uncommitted with a warning:
 
 ```bash
 SEAL="${PHASE_DIR}/TDD-REVIEW-SEAL.json"
 LOSS="the squash will lose RED/GREEN credit"
-OUT=$(gsd_run check tdd.review-checkpoint "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --record --pick tddPlans) && REC=0 || REC=$?
-if [ "$REC" != 0 ] || [ -z "$OUT" ]; then
+TDD_ON=$(gsd_run loop render-hooks execute:post --active-cap tdd ${GSD_WS:+--ws=${GSD_WS##* }}) || TDD_ON=unknown
+if [ "$TDD_ON" != false ]; then OUT=$(gsd_run check tdd.review-checkpoint "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }} --record --pick tddPlans) && REC=0 || REC=$?; fi
+if [ "$TDD_ON" = false ]; then
+  :
+elif [ "$REC" != 0 ] || [ -z "$OUT" ]; then
   echo "WARNING: TDD review could not record the seal; nothing committed." >&2
 elif [ ! -f "$SEAL" ]; then
   case "$OUT" in 0) ;; *) echo "WARNING: no $SEAL (TDD review failed or was not evaluable); $LOSS." >&2 ;; esac
