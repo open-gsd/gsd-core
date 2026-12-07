@@ -7,6 +7,12 @@
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-path-export.js\"", "timeout": 5 },
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-check-update.js\"" }
         ]
+      },
+      {
+        "matcher": "clear",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-resume-hook.js\"", "timeout": 30 }
+        ]
       }
     ],
     "PreToolUse": [
@@ -30,7 +36,7 @@
         ]
       },
       {
-        "matcher": "Read|Grep|Bash",
+        "matcher": "Read|Grep|Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-secret-read-guard.js\"", "timeout": 120 }
         ]
@@ -66,7 +72,8 @@
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-context-monitor.js\"", "timeout": 10 }
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-context-monitor.js\"", "timeout": 10 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/gsd-pause-hook.js\"", "timeout": 10 }
         ]
       }
     ],
