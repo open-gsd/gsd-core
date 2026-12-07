@@ -14,6 +14,7 @@ import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import frontmatterModule from './frontmatter.cjs';
 import { STATE_FIELD_SCHEMA } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
@@ -759,12 +760,6 @@ export function stateExtractField(content: string, fieldName: string): string | 
   return null;
 }
 
-// #7010: `extractFrontmatter` parses under js-yaml FAILSAFE_SCHEMA, so YAML
-// Core Schema null spellings arrive as literal strings rather than `null`.
-// On `current_phase` they mean "no phase" and must fall through to the body
-// ladder; other STATE.md fields keep literal `"null"`/`"~"` text intact.
-const YAML_NULL_SCALAR_RE = /^(?:null|Null|NULL|~)$/;
-
 /**
  * Single owner of the #1760 STATE.md field-extraction fallback chain: "read
  * field F, preferring the YAML frontmatter scalar, falling back to the body
@@ -789,7 +784,8 @@ const YAML_NULL_SCALAR_RE = /^(?:null|Null|NULL|~)$/;
  *      string (except on `current_phase`, where YAML Core Schema null
  *      spellings `null`/`Null`/`NULL`/`~` — bare or quoted, since
  *      `extractFrontmatter` decodes scalars under `FAILSAFE_SCHEMA` — count as
- *      absent, matching `classifyMilestoneScalar`, #7010).
+ *      absent via `frontmatter.cts`'s `isYamlNullScalar`, shared with
+ *      `classifyMilestoneScalar`, #7010).
  *   2. `fm[fmKey]` is a `number` or `boolean` → `String(fm[fmKey])`, so `0`
  *      and `false` are VALUES, not absence.
  *   3. Anything else (`null`, `undefined`, an object, an array, or an
@@ -833,7 +829,7 @@ export function stateFieldValue(
   const v = fmKey === null ? undefined : fm[fmKey];
   const trimmed = typeof v === 'string' ? v.trim() : '';
   let value: string | null;
-  if (trimmed && !(fmKey === 'current_phase' && YAML_NULL_SCALAR_RE.test(trimmed))) {
+  if (trimmed && !(fmKey === 'current_phase' && frontmatterModule.isYamlNullScalar(trimmed))) {
     value = trimmed;
   } else if (typeof v === 'number' || typeof v === 'boolean') {
     value = String(v);
