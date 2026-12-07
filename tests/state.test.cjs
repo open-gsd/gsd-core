@@ -5848,6 +5848,13 @@ describe('state planned-phase command', () => {
         assertField(want, after, `STATE.md was:\n${after}`);
       }
     }
+    // A new phase starts at plan 0, so a negative count is below it too.
+    writeTbdPlanFixture(['Phase: 18', 'Plan: 1 of 2 in current phase', 'Status: Ready']);
+    const before = fs.readFileSync(statePath);
+    const negative = runGsdTools([...PLAN_CMD, '-1', '--json-errors'], tmpDir);
+    assert.strictEqual(negative.success, false, 'a new-phase --plans -1 must be refused');
+    assert.strictEqual(JSON.parse(negative.error).reason, ERROR_REASON.PLANS_BELOW_POSITION);
+    assert.ok(fs.readFileSync(statePath).equals(before), 'a new-phase --plans -1 must not write');
   });
 
   test('#5320: a replan rewrites only the total of an N of M value; a bare N, an unfilled total or TBD gains it', () => {

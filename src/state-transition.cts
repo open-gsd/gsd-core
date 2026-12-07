@@ -1918,8 +1918,8 @@ const echoPlanText = (text: string | null): string => {
  * What `plannedPhaseCore` may write for `--plans <count>` (#5320): a refusal, or the new text of each
  * plan line `advancePlanCore` reads (`undefined`: leave the line as written). Called only when no
  * `Total Plans in Phase:` line holds the count, so that path behaves as before. `Plan:` is never written
- * bare, and an unreadable line of a same-phase replan is rewritten only when no other plan line reads;
- * a new phase rewrites a readable or digit-led line to `0 of M in current phase` and leaves any other unreadable line as written.
+ * bare. A new phase rewrites every readable or digit-led line to `0 of M in current phase`. Any other
+ * unreadable line is rewritten only when no other plan line reads (same phase: and none starts with digits).
  */
 function planLinesForPlanned(content: string, count: number, samePhase: boolean):
   { error: { reason: typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
@@ -1959,14 +1959,15 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
           'Correct one of them and retry.',
       } };
     }
-    const position = Math.max(0, legacy?.n ?? 0, planPos?.n ?? 0);
-    if (position > count) {
-      return { error: {
-        reason: ERROR_REASON.PLANS_BELOW_POSITION,
-        message: `state planned-phase: --plans ${count} is below the recorded plan position ${position}. ` +
-          `Use --plans ${position} or more, or correct the position line.`,
-      } };
-    }
+  }
+  // A new phase starts at plan 0, so only a negative count is below it.
+  const position = samePhase ? Math.max(0, legacy?.n ?? 0, planPos?.n ?? 0) : 0;
+  if (position > count) {
+    return { error: {
+      reason: ERROR_REASON.PLANS_BELOW_POSITION,
+      message: `state planned-phase: --plans ${count} is below the recorded plan position ${position}. ` +
+        `Use --plans ${position} or more, or correct the position line.`,
+    } };
   }
   const carry = (pos: PlanPosition): string => renderPlanTotal(samePhase ? pos : null, count);
   const fresh = renderPlanTotal(null, count);
