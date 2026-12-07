@@ -17,7 +17,7 @@
  */
 
 import path from 'node:path';
-import { extractDecisions } from './decisions.cjs';
+import { extractDecisions, citesDecisionId } from './decisions.cjs';
 import type { Decision } from './decisions.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { stripFencedCode, collectSections, extractXmlTagBodies } from './markdown-sectionizer.cjs';
@@ -69,9 +69,9 @@ function softPhrase(text: unknown): string {
   return words.slice(0, SOFT_PHRASE_MIN_WORDS).join(' ');
 }
 
-export function decisionMentioned(haystack: string | null | undefined, decision: Decision): boolean {
+export function decisionMentioned(haystack: string | null | undefined, decision: Decision, declaredIds: readonly string[] = []): boolean {
   if (!haystack) return false;
-  if (new RegExp(`\\b${decision.id}\\b`).test(haystack)) return true;
+  if (citesDecisionId(haystack, decision.id, declaredIds)) return true;
   const phrase = softPhrase(decision.text);
   return phrase ? normalizePhrase(haystack).includes(phrase) : false;
 }
@@ -135,6 +135,8 @@ export function loadSummaryContents(phaseDir: string): Observed<string[]> {
 
 export interface DecisionExtraction {
   trackable: Decision[];
+  /** Every decision id CONTEXT.md declares, trackable or not (#6700: a declared lettered id owns its citation). */
+  declaredIds: string[];
   outcome: 'parsed' | 'none-present' | 'could-not-parse';
   unreadableIds: string[];
 }
@@ -150,6 +152,7 @@ export function loadDecisionExtraction(contextPath: string): Evidence<DecisionEx
   const extraction = extractDecisions(read.value);
   return evidenceFound({
     trackable: extraction.decisions.filter((d) => d.trackable),
+    declaredIds: extraction.decisions.map((d) => d.id),
     outcome: extraction.outcome,
     unreadableIds: extraction.unreadableIds ?? [],
   });
@@ -297,7 +300,7 @@ export function buildPlanMessage(uncovered: UncoveredItem[]): string {
     '`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`',
     'heading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`',
     'tag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.',
-    'OR move the decision to `### Claude\'s Discretion` / tag it `[informational]` if it should not be tracked.',
+    'OR move the decision to `### Claude\'s Discretion`, or tag it `- **D-NN [informational]:** text` (the tag goes inside the bold, next to the id) if it should not be tracked.',
   ].join('\n');
 }
 
