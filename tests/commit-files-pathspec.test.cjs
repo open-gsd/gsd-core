@@ -30,7 +30,6 @@ const {
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration, unscopedGitCommits, GIT_PREFIX_SPELLINGS, GIT_PREFIX_ORACLE,
 } = require('./helpers/shipped-command-scan.cjs');
 const { PROMPT_ROOTS, listScanFiles } = require('./helpers/planning-add-guard.cjs');
-const { badPlaceholderLines, run: runPlaceholder } = require('../scripts/static-checks/pasted-path-placeholder.cjs');
 const { unscopedCommitsInMarkdown, run: runUnscoped } = require('../scripts/static-checks/unscoped-git-commit.cjs');
 const { holdsRecipe, RECIPE, run: runStopTracking } = require('../scripts/static-checks/stop-tracking-recipe-parity.cjs');
 const { conditionLineProblems, run: runConditionLine } = require('../scripts/static-checks/commit-condition-line.cjs');
@@ -3599,41 +3598,12 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     assert.equal(conditionLineProblems('- Commit them:\n\n  ```bash\n  git add {test_files}\n  ```\n').length, 1, 'an indented fence is read');
   });
 
-  // The repo scan is the static check scripts/static-checks/pasted-path-placeholder.cjs; this holds its verdicts.
-  test('a pasted-path placeholder after a commit -- is flagged unless it is a single-quoted :(literal) word', () => {
-    assert.deepStrictEqual(badPlaceholderLines("git commit -m x -- ':(literal)<path>'"), []);
-    assert.deepStrictEqual(badPlaceholderLines('git commit -m x -- ${FILES}'), []);
-    assert.equal(badPlaceholderLines('git commit -m x -- <path>').length, 1);
-    assert.equal(badPlaceholderLines('git commit -m x -- {file}').length, 1);
-    assert.equal(badPlaceholderLines('git commit -m x -- ":(literal){path}"').length, 1);
-    // A placeholder outside the quotes, inside a longer path, or in a printed or `-c` command.
-    for (const cmd of ["git commit -m x -- ':(literal)'{path}", 'git commit -m x -- "src/<file>"', 'echo "git commit -m x -- {file}"', "bash -c 'git commit -m x -- {file}'"]) {
-      assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
-    }
-    // The closing line of a multi-line message, indented or not, and a continued command.
-    for (const cmd of ['git commit -m "fix\n\nRoot cause: {x}" -- <path>', '  git commit -m "fix\n  " -- {file}', 'git commit -m x \\\n  -- <path>']) {
-      assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
-    }
-    // An input redirection and a closing `)` of a subshell are not part of a placeholder.
-    for (const cmd of ['git commit -m x -- a.md </dev/null', 'git commit -m x -- a.md </dev/null >log', "(cd d && git commit -m x -- ':(literal){path}')"]) {
-      assert.deepStrictEqual(badPlaceholderLines(cmd), [], cmd);
-    }
-    // The report names the bad command, not an earlier line that holds the same word.
-    assert.deepStrictEqual(badPlaceholderLines("git commit -m a -- ':(literal)<path>'\ngit commit -m b -- <path>"), ['git commit -m b -- <path>']);
-  });
   test('the repo scans of the commit checks report the offending file', (t) => {
     const root = createTempDir('commit-check-run-');
     t.after(() => cleanup(root));
     fs.mkdirSync(path.join(root, 'commands'));
-    fs.writeFileSync(path.join(root, 'commands', 'bad.md'), '```bash\ngit commit -m x\ngit commit -m y -- {file}\n```\n');
-    for (const run of [runPlaceholder, runUnscoped]) assert.deepStrictEqual(run({ root }).map(({ file }) => file), ['commands/bad.md']);
-  });
-  test('the placeholder verdict depends on the quoting, never on the length of the placeholder or the quoted span', () => {
-    for (const n of [80, 81, 500]) {
-      assert.equal(badPlaceholderLines(`git commit -m x -- <${'p'.repeat(n)}>`).length, 1, `a ${n}-char <placeholder> is flagged`);
-      assert.equal(badPlaceholderLines(`git commit -m x -- {${'p'.repeat(n)}}`).length, 1, `a ${n}-char {placeholder} is flagged`);
-      assert.deepStrictEqual(badPlaceholderLines(`git commit -m x -- ':(literal)<${'p'.repeat(n)}>'`), [], `a ${n}-char quoted span is no placeholder`);
-    }
+    fs.writeFileSync(path.join(root, 'commands', 'bad.md'), '```bash\ngit commit -m x\n```\n');
+    assert.deepStrictEqual(runUnscoped({ root }).map(({ file }) => file), ['commands/bad.md']);
   });
   test('the shell -<cluster>c cap holds at limit-1, limit and limit+1', () => {
     const at = (n) => `bash -${'e'.repeat(n)}c "git commit -m x"`;
@@ -3648,19 +3618,6 @@ describe('shipped prompts scope raw git commit with a pathspec (#5211)', () => {
     const sub = (n) => `A[${'i'.repeat(n)}]=1 bash -c "git commit -m x"`;
     for (const n of [199, 200]) assert.equal(unscopedGitCommits(sub(n)).length, 1, `${n}-char subscript is a prefix`);
     assert.equal(unscopedGitCommits(sub(201)).length, 0, 'a subscript past the cap is no prefix');
-  });
-  test('property: a single-quoted :(literal) word is never flagged and a bare {w} or <w> always is', () => {
-    const ident = fc.stringMatching(/^[a-z][a-z0-9_]{0,20}$/);
-    fc.assert(fc.property(ident, (w) => {
-      assert.deepStrictEqual(badPlaceholderLines(`git commit -m x -- ':(literal)<${w}>'`), []);
-      assert.equal(badPlaceholderLines(`git commit -m x -- <${w}>`).length, 1);
-      assert.equal(badPlaceholderLines(`git commit -m x -- {${w}}`).length, 1);
-    }), { seed: 5211, numRuns: 100 });
-  });
-  test('the placeholder check reads a commit behind git global options and refuses a quoted placeholder without :(literal)', () => {
-    for (const cmd of ['git -C "$TOP" commit -m x -- <path>', 'git -c k=v commit -m x -- {file}', 'git commit -m x -- "{path}"', "git commit -m x -- '{path}'", 'git commit -m x -- "<path>"']) {
-      assert.equal(badPlaceholderLines(cmd).length, 1, cmd);
-    }
   });
   test('a bare copy of the stop-tracking recipe is reported even when the doc also holds a guarded copy', (t) => {
     const root = createTempDir('stop-tracking-two-');

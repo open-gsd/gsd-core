@@ -408,8 +408,7 @@ const stripCloser = (a) => ((/\)$/.test(a) && a.match(/\)/g).length > (a.match(/
 const isExcludeMagic = (a) => /^:(?:\([^)]{0,64}\bexclude\b[^)]{0,64}\)|\/{0,64}[!^])/.test(a);
 // `inline`: a bare `git commit` in a prose code span names the command, it is not an invocation.
 // An `echo`/`printf` word that holds `git ... commit` (recovery advice), or an `eval` word, is scanned as a script; other quoted prose is not.
-// `visit(text, args, git)` sees the argument tokens of every commit the walk reads, payloads included; `text` is what the offsets index.
-const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
+const unscopedGitCommits = (raw, inline = false) => {
   const out = [];
   // A commit whose source lines carry a declaration is a deliberate unscoped commit.
   const { text, declared } = commentWalk(raw);
@@ -430,7 +429,7 @@ const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
       while (k >= 0 && !toks[k].op && !newlineBetween(text, toks[k].end, toks[k + 1].start)) k -= 1;
       let w = k + 1;
       while (toks[w] && (skippable(toks[w]) || toks[w].value === '{')) w += 1;
-      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(stripBacktick(toks[i].value), inline, visit));
+      if (i > w && ['echo', 'printf', 'eval'].includes(toks[w].value) && !isDeclaredSpan(toks[i].start, toks[i].end)) out.push(...unscopedGitCommits(stripBacktick(toks[i].value), inline));
       continue;
     }
     const c = gitSubcommandIdx(toks, i);
@@ -446,10 +445,6 @@ const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
     }
     // A commit inside `$(...)`, `(...)` or backticks leaves the closer glued to the last word.
     if (argv.length) argv[argv.length - 1] = stripCloser(argv[argv.length - 1]);
-    const args = toks.slice(c + 1, skipTo + 1);
-    const last = args[args.length - 1];
-    if (last && !last.redir && stripCloser(last.value) !== last.value) args[args.length - 1] = { ...last, value: last.value.slice(0, -1), qmask: last.qmask.slice(0, -1), end: last.end - 1 };
-    visit(text, args, toks[i]);
     const dd = argv.indexOf('--');
     const spec = dd === -1 ? [] : argv.slice(dd + 1).filter((a) => !isExcludeMagic(a));
     // The source text after `--`; a glued closer of the enclosing substitution is retried without its last character.
@@ -466,7 +461,7 @@ const unscopedGitCommits = (raw, inline = false, visit = () => {}) => {
   let from = 0;
   for (let k = 0; k < toks.length; k += 1) {
     if (k + 1 < toks.length && !newlineBetween(text, toks[k].end, toks[k + 1].start)) continue;
-    if (!isDeclaredSpan(toks[from].start, toks[k].end)) for (const p of shellDashCPayloads(text.slice(toks[from].start, toks[k].end))) out.push(...unscopedGitCommits(p, inline, visit));
+    if (!isDeclaredSpan(toks[from].start, toks[k].end)) for (const p of shellDashCPayloads(text.slice(toks[from].start, toks[k].end))) out.push(...unscopedGitCommits(p, inline));
     from = k + 1;
   }
   return out;

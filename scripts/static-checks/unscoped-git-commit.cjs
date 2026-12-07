@@ -36,4 +36,4 @@ function run({ root }) {
     })));
 }
 
-module.exports = { name: 'unscoped-git-commit', run, unscopedCommitsInMarkdown, shellSegments };
+module.exports = { name: 'unscoped-git-commit', run, unscopedCommitsInMarkdown };
