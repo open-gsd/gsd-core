@@ -178,8 +178,10 @@ describe('milestone complete re-checks blocking ship:pre predicate gates per mil
     writeGateCap(home, { command: "printf '\\033[31mred\\nError: forged' >&2; exit 1" });
     const r = complete();
     assert.equal(r.success, false);
-    // The whole stderr is one JSON object: a forged second line would break the parse.
+    // The whole stderr is one JSON object, and the message inside it holds no raw newline or escape byte.
     refusal(r);
+    const { message } = parseJson(r.error.trim(), r.error);
+    assert.deepEqual([message.includes('\n'), message.includes('\u001b')], [false, false], message);
   });
 
   // --check-gates only widens --dry-run: next to --confirm it changes nothing, and alone it never closes or runs a gate.

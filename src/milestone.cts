@@ -550,17 +550,19 @@ function applyQuickTasksReset(content: string): { content: string; warning: { fi
 
 // reason: why the close refuses. Tests and callers branch on it, never on gate_message (raw gate output).
 const SHIP_GATE_REASON = Object.freeze({ UNEVALUABLE: 'unevaluable', WINDOW_UNREADABLE: 'window_unreadable', PREDICATE_BLOCKED: 'predicate_blocked', CAPABILITY_LOAD_FAILED: 'capability_load_failed' } as const);
-const SHIP_GATE_WARNING_KIND = Object.freeze({ NOT_CHECK_PREDICATE: 'not_check_predicate', SKIPPED_PHASE: 'skipped_phase', SCOPE_UNREADABLE: 'scope_unreadable', NO_PHASE_DIRS: 'no_phase_dirs' } as const);
+const SHIP_GATE_WARNING_KIND = Object.freeze({ NOT_CHECK_PREDICATE: 'not_check_predicate', SKIPPED_PHASE: 'skipped_phase', SCOPE_UNREADABLE: 'scope_unreadable', NO_PHASE_DIRS: 'no_phase_dirs', CAPABILITY_LOAD_FAILED: 'capability_load_failed' } as const);
 type ShipGateBlock = { cap_id: string; phase: string; reason: (typeof SHIP_GATE_REASON)[keyof typeof SHIP_GATE_REASON]; gate_message: string; details: Record<string, unknown> | null };
 type ShipGateWarning =
   | { kind: typeof SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE; cap_id: string }
   | { kind: typeof SHIP_GATE_WARNING_KIND.SKIPPED_PHASE; cap_id: string; phase: string; detail: string }
   | { kind: typeof SHIP_GATE_WARNING_KIND.SCOPE_UNREADABLE }
-  | { kind: typeof SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS };
+  | { kind: typeof SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS }
+  | { kind: typeof SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED; cap_id: string; detail: string };
 
 function renderShipGateWarning(w: ShipGateWarning): string {
   if (w.kind === SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE) return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} is not a check.predicate; ship.md enforces it, milestone complete cannot\n`;
   if (w.kind === SHIP_GATE_WARNING_KIND.SKIPPED_PHASE) return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} skipped for phase ${formatDiagnosticToken(w.phase)}: ${formatDiagnosticToken(w.detail)}\n`;
+  if (w.kind === SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED) return `warning: ship:pre gate of ${formatDiagnosticToken(w.cap_id)} not enforced: ${formatDiagnosticToken(w.detail)}\n`;
   if (w.kind === SHIP_GATE_WARNING_KIND.NO_PHASE_DIRS) return `warning: ship:pre gates not run: the milestone has no phase directory\n`;
   return `warning: ship:pre gates not re-checked: milestone window scope is "${SCOPE.UNREADABLE}"\n`;
 }
@@ -594,8 +596,10 @@ function findBlockingShipGates(ctx: ProjectContext, phasesDir: string, phaseDirs
   // A capability that failed to load has no hook left to gate, and the close is a one-way door: refuse it (the loop itself fails open, ADR-1244 D2).
   // As for a loaded gate, only a check.predicate can block the close; any other check warns.
   const hasPredicate = (check: unknown) => (check as { predicate?: unknown } | undefined)?.predicate !== undefined;
-  for (const g of loadFailedGates) if (!hasPredicate(g.check)) warnings.push({ kind: SHIP_GATE_WARNING_KIND.NOT_CHECK_PREDICATE, cap_id: g.capId });
-  for (const [capId, message] of new Map(loadFailedGates.filter((g) => hasPredicate(g.check)).map((g) => [g.capId, g.message]))) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: message, details: null });
+  const refused = new Map(loadFailedGates.filter((g) => g.refusable && hasPredicate(g.check)).map((g) => [g.capId, g.message]));
+  for (const [capId, message] of refused) blocked.push({ cap_id: capId, phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED, gate_message: message, details: null });
+  // Every other skipped capability is named once, with its load error and remedy: nothing enforces its gate.
+  for (const [capId, message] of new Map(loadFailedGates.filter((g) => !refused.has(g.capId)).map((g) => [g.capId, g.message]))) warnings.push({ kind: SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, cap_id: capId, detail: message });
   const gates = activeHooks.filter((hook) => hook.kind === 'gate' && hook.blocking === true && !SHIP_MD_OWNED_GATE_CAPS.has(hook.capId));
   // UNREADABLE: the phase set is unresolvable, so each gate is unevaluable: halt blocks, else it warns (once).
   if (scope === SCOPE.UNREADABLE) {

@@ -274,10 +274,17 @@ describe('ship:pre gate engine in-process (#5482)', () => {
 
   test('G16c a capability that failed to load blocks with a typed reason, so no blocks is not read as clean', (t) => {
     withHome(t, home);
-    writeGateCap(home, { command: 'exit 3', engines: UNLOADABLE_ENGINES });
+    const predicateGate = { check: { predicate: { kind: 'command-exit-zero', command: 'exit 3' } }, blocking: true, onError: 'halt' };
+    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [predicateGate, predicateGate] });
     const { blocked, warnings } = verdictOf(BOTH_DIRS, noShell);
     assert.deepEqual(warnings, []);
     assert.deepEqual(blocked.map(({ cap_id, phase, reason }) => ({ cap_id, phase, reason })), [{ cap_id: 'open-work', phase: '*', reason: SHIP_GATE_REASON.CAPABILITY_LOAD_FAILED }]);
+    // A skipped gate that cannot refuse is still reported, with the load error and its remedy.
+    writeGateCap(home, { engines: UNLOADABLE_ENGINES, gates: [{ check: { query: 'open-work.pending' }, blocking: true, onError: 'halt' }] });
+    const skipped = verdictOf(BOTH_DIRS, noShell);
+    assert.deepEqual(skipped.blocked, []);
+    assert.deepEqual(skipped.warnings.map((w) => [w.kind, w.cap_id]), [[SHIP_GATE_WARNING_KIND.CAPABILITY_LOAD_FAILED, 'open-work']]);
+    assert.equal(skipped.warnings[0].detail, blocked[0].gate_message);
   });
 
   test('G16i a failed capability refuses only for a blocking gate that is not switched off and has no loaded copy', (t) => {
@@ -342,7 +349,7 @@ describe('ship:pre gate engine in-process (#5482)', () => {
 
   test('the refusal reasons and warning kinds are locked', () => {
     assert.deepEqual(Object.keys(SHIP_GATE_REASON).sort(), ['CAPABILITY_LOAD_FAILED', 'PREDICATE_BLOCKED', 'UNEVALUABLE', 'WINDOW_UNREADABLE']);
-    assert.deepEqual(Object.keys(SHIP_GATE_WARNING_KIND).sort(), ['NOT_CHECK_PREDICATE', 'NO_PHASE_DIRS', 'SCOPE_UNREADABLE', 'SKIPPED_PHASE']);
+    assert.deepEqual(Object.keys(SHIP_GATE_WARNING_KIND).sort(), ['CAPABILITY_LOAD_FAILED', 'NOT_CHECK_PREDICATE', 'NO_PHASE_DIRS', 'SCOPE_UNREADABLE', 'SKIPPED_PHASE']);
   });
 
   test('G18 no phase directories: no gate runs and the verdict warns once', (t) => {

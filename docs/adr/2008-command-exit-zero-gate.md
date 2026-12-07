@@ -6,7 +6,7 @@
 | **Date** | 2026-07-04 |
 | **Issue** | [#2008 — No generic evaluator for third-party capability gates](https://github.com/open-gsd/gsd-core/issues/2008) |
 | **Supersedes** | — |
-| **Amends** | ADR-0894 (capability declaration format — `check.predicate` evaluation path) |
+| **Amends** | ADR-0894 (capability declaration format — `check.predicate` evaluation path); [ADR-1244](1244-capability-ecosystem.md) D2 (milestone close, #5482) |
 
 ## Context
 
@@ -232,7 +232,7 @@ A fifth dispatch site joins the three generic workflow sites listed under Evalua
 
 [ADR-1244](1244-capability-ecosystem.md) D2 makes a load failure fail open, and the loop still does. The close departs from it, because a milestone close is one-way. The engine refuses with `capability_load_failed` (phase `*`) when a `ship:pre` gate of the failed capability would have blocked:
 
-- the gate is blocking and declares a `check.predicate` (a `check.query` gate only warns, as when it loads);
+- the gate is blocking and declares a `check.predicate` (any other skipped gate only warns `capability_load_failed`);
 - no loaded capability holds the same id;
 - a project-scope capability has a consent record;
 - capability state resolves the gate as active, as it does for a loaded capability (profile, surface, `activationKey`, `when`, `pointFrom`).

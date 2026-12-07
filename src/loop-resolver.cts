@@ -500,8 +500,8 @@ interface ResolvedActiveHooks {
   point: string;
   activeHooks: ActiveHook[];
   warnings: string[];
-  /** #5482: gates at `point` that would have blocked but were dropped because their capability failed to load (ADR-2008 amendment). */
-  loadFailedGates: Array<{ capId: string; message: string; check: unknown }>;
+  /** #5482: gates at `point` dropped because their capability failed to load; `refusable` ones would have blocked (ADR-2008 amendment). */
+  loadFailedGates: Array<{ capId: string; message: string; check: unknown; refusable: boolean }>;
 }
 
 /**
@@ -611,11 +611,10 @@ function resolveActiveHooksForPoint(
         : 'Remove the offending capability directory under .gsd/capabilities/, or fix the load error.';
       const failure = `capability ${capLabel} failed to load (${sanitizeLoadFailReason(blocked.reason)})`;
       loadFailWarnings.push(`${failure}; its gate at ${point} is SKIPPED and NOT enforced (failing open). ${remediation}`);
-      // #5482: only a gate that would have blocked counts: not advisory, no loaded capability of the same id, active.
-      if (blocked.blocking && !Object.hasOwn(loadedCaps, blocked.capId) && wouldHaveRun(blocked)) {
-        const check = (blocked.capability['gates'] as Array<{ check?: unknown }>)[0]?.check;
-        loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}`, check });
-      }
+      // #5482: only a gate that would have blocked can refuse: not advisory, no loaded capability of the same id, active.
+      const refusable = blocked.blocking && !Object.hasOwn(loadedCaps, blocked.capId) && wouldHaveRun(blocked);
+      const check = (blocked.capability['gates'] as Array<{ check?: unknown }>)[0]?.check;
+      loadFailedGates.push({ capId: String(blocked.capId), message: `${failure}, so its ${point} gate was not run. ${remediation}`, check, refusable });
     }
   }
   // Emit loudly to stderr in every output mode (including --active-cap) unless `quiet`, so a
