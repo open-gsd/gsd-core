@@ -91,9 +91,9 @@
 //   the sub-command's read operands. A command with no rule of its own whose
 //   operands name git, a shell, an ssh client, eval, xargs, find, watch, dd or
 //   a wrapper is read as launching it from there (`caffeinate git …`, #5492).
-//   A `BASH_ENV` value in scope where any command runs (a bash it starts
-//   sources it), or an `ENV` value where a shell runs, is a read when it
-//   names a secret, and of the stdin when it is an fd (#6445).
+//   A `BASH_ENV` or `ENV` assignment naming a secret is a read wherever it
+//   is made (#7074); an fd value is a read of the stdin of any command run
+//   with `BASH_ENV` (a bash it starts sources it), or a shell run with `ENV` (#6445).
 //
 // Dollar-quoting (#5255): a command holding `$'…'` or `$"…"`, a run of `$`
 // before `{` or `(`, or a quote and zsh's arithmetic (`((`, `$[`), is scanned under
