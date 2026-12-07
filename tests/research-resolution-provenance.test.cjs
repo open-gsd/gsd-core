@@ -406,7 +406,10 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.ok(auto.includes(`check \`has_plans\`. If false → go to handle_blocker: "Plan phase \${PHASE_NUM} did not produce any plans." If plan-phase printed \`PLANNING STOPPED\`, ${stop}`), '3b');
     assert.ok(auto.includes(`Wait for the plan agent to complete (if not already) and verify plans exist; if it printed \`PLANNING STOPPED\`, ${stop}`), '3c wait');
     assert.ok(auto.includes(`Check \`has_context\`. If false → go to handle_blocker: "Discuss for phase \${PHASE_NUM} did not produce CONTEXT.md." If discuss printed \`PLANNING STOPPED\` (its chain runs plan-phase with \`--auto\`), ${stop}`), '3a discuss');
-    assert.ok(auto.includes(`handle_blocker: "Gap closure planning for phase \${PHASE_NUM} did not produce plans." If it printed \`PLANNING STOPPED\`, ${stop}`), 'gap closure');
+    // The gap-closure attempt lives in a step file; autonomous.md reads it on "Run gap closure".
+    assert.ok(auto.includes('On **"Run gap closure"**: read and execute `gsd-core/workflows/autonomous/steps/gap-closure.md`.'), 'gap closure pointer');
+    const gap = read('gsd-core/workflows/autonomous/steps/gap-closure.md').replace(/\s+/g, ' ');
+    assert.ok(gap.includes(`handle_blocker: "Gap closure planning for phase \${PHASE_NUM} did not produce plans." If it printed \`PLANNING STOPPED\`, ${stop}`), 'gap closure');
     // The background planner is told it cannot ask, so the no-one-can-be-asked stop is observable to it.
     assert.match(auto, /prompt="Background: no AskUserQuestion\. Run plan-phase for phase \$\{PHASE_NUM\}/);
   });
