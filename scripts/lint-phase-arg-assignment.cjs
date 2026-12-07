@@ -91,8 +91,7 @@ const CANONICAL_FORMS = Object.freeze({
    * `/gsd:secure-phase 4` — the phase is the first token of the typed text, minus a `--ws <name>` pair.
    * Later tokens and lines are ignored (#6684): joining them made `4\nnext step` one argument.
    */
-  positional:
-    'PHASE_ARG=$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF{print $1; exit}\')',
+  positional: 'PHASE_ARG=$(echo "$_GSD_TXT" | awk \'NF{print $1; exit}\')',
   /**
    * `/gsd:new-milestone v1.1 Notifications` — the milestone name is the first non-empty line of the typed
    * text, minus a `--ws <name>` pair; its words stay together and later lines are ignored (#6684).
@@ -263,12 +262,18 @@ function main() {
  * beside CANONICAL_FORMS so the derivation and its notice change together.
  */
 const NOTICE_FORMS = Object.freeze({
-  phase:
-    'if [ "$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | wc -w)" -gt 1 ]; then echo "Extra text after the phase argument was ignored."; fi',
+  phase: 'if [ "$(echo "$_GSD_TXT" | wc -w)" -gt 1 ]; then echo "Extra text after the phase argument was ignored."; fi',
   milestone:
     'if [ "$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF\' | wc -l)" -gt 1 ]; then echo "Extra lines after the milestone name were ignored."; fi',
 });
 
-module.exports = { CANONICAL_FORMS, NOTICE_FORMS, EXEMPT, DEFAULT_ROOT, inspect, scan };
+/**
+ * The typed text with every `--ws <name>` pair removed and CRs dropped, computed once per workflow so the phase
+ * argument and its notice read the same text (#6684). Pinned here so the workflows keep one spelling.
+ */
+const TEXT_FORM =
+  '_GSD_TXT=$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\')';
+
+module.exports = { CANONICAL_FORMS, NOTICE_FORMS, TEXT_FORM, EXEMPT, DEFAULT_ROOT, inspect, scan };
 
 if (require.main === module) runMain(main);

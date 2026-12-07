@@ -18,6 +18,7 @@ const path = require('node:path');
 const {
   CANONICAL_FORMS,
   NOTICE_FORMS,
+  TEXT_FORM,
   EXEMPT,
   DEFAULT_ROOT,
   inspect,
@@ -56,7 +57,8 @@ describe('#4777 inspect', () => {
   });
 
   test('each canonical form is recognised and none is flagged as drift', () => {
-    for (const form of Object.values(CANONICAL_FORMS)) {
+    // milestoneLine assigns MILESTONE_ARG, which the lint does not read (tests below pin it).
+    for (const form of Object.values(CANONICAL_FORMS).filter((f) => f.startsWith('PHASE_ARG='))) {
       const report = inspect(bash(form, 'INIT=$(q "${PHASE_ARG}")'));
       assert.deepEqual(report.nonCanonical, [], `flagged as drift: ${form}`);
       assert.equal(report.assignsBeforeRead, true);
@@ -161,7 +163,8 @@ describe('#4777 review Minor — canonical forms against a quoted value', { skip
   const { execFileSync } = require('node:child_process');
 
   function runForm(form, argumentsValue) {
-    const script = `GSD_ARGS='${argumentsValue.replace(/'/g, "'\\''")}'\n${form}\necho -n "$PHASE_ARG"`;
+    const prelude = form === CANONICAL_FORMS.positional ? `${TEXT_FORM}\n` : '';
+    const script = `GSD_ARGS='${argumentsValue.replace(/'/g, "'\\''")}'\n${prelude}${form}\necho -n "$PHASE_ARG"`;
     return execFileSync('bash', ['-c', script], { encoding: 'utf8', timeout: QUICK_SPAWN_TIMEOUT_MS });
   }
 
@@ -224,15 +227,18 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
 
   /** The one shipped assignment line for `name` in a workflow. */
   function shippedLine(rel, name) {
-    const lines = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8').split('\n');
+    const lines = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8').split(/\r?\n/);
     const hits = lines.filter((l) => l.startsWith(`${name}=$(`));
     assert.equal(hits.length, 1, `${rel}: expected exactly one ${name}= line`);
     return hits[0];
   }
 
-  function derive(line, name, typed) {
-    const r = spawnSync('bash', ['-c', `${line}\nprintf '%s' "$${name}"`], {
+  /** Run `line` after `pre` (the typed-text line the workflows share) and print `$name`, or nothing when `name` is null. */
+  function derive(line, name, typed, pre = TEXT_FORM) {
+    const print = name ? `\nprintf '%s' "$${name}"` : '';
+    const r = spawnSync('bash', ['-c', `${pre}\n${line}${print}`], {
       encoding: 'utf8',
+      timeout: QUICK_SPAWN_TIMEOUT_MS,
       env: { ...process.env, GSD_ARGS: typed },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -251,14 +257,16 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
   for (const rel of PHASE_WORKFLOWS) {
     test(`${rel}: the first token is the phase, with no error output`, () => {
       const line = shippedLine(rel, 'PHASE_ARG');
+      const pre = shippedLine(rel, '_GSD_TXT');
       for (const typed of TYPED) {
-        const { value, stderr } = derive(line, 'PHASE_ARG', typed);
+        const { value, stderr } = derive(line, 'PHASE_ARG', typed, pre);
         assert.equal(value, '6', JSON.stringify(typed));
         assert.equal(stderr, '', JSON.stringify(typed));
       }
     });
 
-    test(`${rel}: the line is the canonical positional form`, () => {
+    test(`${rel}: the lines are the canonical text and positional forms`, () => {
+      assert.equal(normalizeForParity(shippedLine(rel, '_GSD_TXT')), normalizeForParity(TEXT_FORM));
       assert.equal(normalizeForParity(shippedLine(rel, 'PHASE_ARG')), normalizeForParity(CANONICAL_FORMS.positional));
     });
   }
@@ -292,15 +300,16 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
   test('each workflow prints the ignored-text notice for extra text and stays silent for a lone argument', () => {
     for (const [rel, notice] of [...PHASE_WORKFLOWS.map((r) => [r, 'phase']), [MILESTONE_WORKFLOW, 'milestone']]) {
       const text = fs.readFileSync(path.join(DEFAULT_ROOT, rel), 'utf8');
-      const noticeLine = text.split('\n').find((l) => l.startsWith('if [ "$(echo "$GSD_ARGS"') && l.includes('ignored.'));
+      const noticeLine = text.split(/\r?\n/).find((l) => l.startsWith('if [ "$(echo "$GSD_ARGS"') && l.includes('ignored.'));
       assert.ok(noticeLine, `${rel}: no notice line`);
       assert.equal(normalizeForParity(noticeLine), normalizeForParity(NOTICE_FORMS[notice]), rel);
       const lone = notice === 'phase' ? '6' : 'v1.1 Notifications';
-      assert.equal(derive(noticeLine, 'GSD_ARGS', lone).stdout, '', `${rel}: lone argument`);
-      assert.match(derive(noticeLine, 'GSD_ARGS', `${lone}\nnext step one`).stdout, /ignored\./, `${rel}: extra text`);
-      assert.equal(derive(noticeLine, 'GSD_ARGS', `${lone}\r\n`).stdout, '', `${rel}: CRLF lone argument`);
+      const pre = notice === 'phase' ? shippedLine(rel, '_GSD_TXT') : '';
+      assert.equal(derive(noticeLine, null, lone, pre).stdout, '', `${rel}: lone argument`);
+      assert.match(derive(noticeLine, null, `${lone}\nnext step one`, pre).stdout, /ignored\./, `${rel}: extra text`);
+      assert.equal(derive(noticeLine, null, `${lone}\r\n`, pre).stdout, '', `${rel}: CRLF lone argument`);
     }
-    assert.equal(derive(NOTICE_FORMS.phase, 'GSD_ARGS', '6 --ws foo').stdout, '', 'a --ws pair is not extra text');
+    assert.equal(derive(NOTICE_FORMS.phase, null, '6 --ws foo').stdout, '', 'a --ws pair is not extra text');
   });
 
   test('empty, whitespace-only and CRLF input derive cleanly', () => {
