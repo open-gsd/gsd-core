@@ -1243,6 +1243,15 @@ function quoteExcerpt(str, i) {
 // Bash command scan — pass 1: tokenizer
 // ---------------------------------------------------------------------------
 
+// #6899: the texts tokenize queued because a nested `${…}` closes later than its first `}`. Such a text is the command
+// as a shell that ends the word at the first `}` reads it, so it is tokenized with that close throughout (no later-close
+// retry, no further queueing): the chain of remainders then has length one, not one per shape. Cleared with each command.
+const firstBraceTexts = new Set();
+// How far past `${` the later close of a nested expansion is looked for (#6899).
+const NESTED_CLOSE_WINDOW = 2048;
+// The reader steps one tokenize call may spend on those looks, apart from the readers' own budget.
+const NESTED_CLOSE_STEPS = 262144;
+
 // Which reading of a heredoc the scan is making (#5513). The guard scans a command that
 // opens a heredoc under every reading below and denies if any of them finds a secret read
 // (see findSecretReadUnderOtherReadings), so a change of reading can add a denial but
@@ -2732,6 +2741,10 @@ function tokenize(str, reading) {
     tokens.push({ kind: 'op', text, quoted: 'none', seg, read, dup });
   };
 
+  const firstBraceReading = firstBraceTexts.has(str);
+  let nestedCloseSteps = NESTED_CLOSE_STEPS;
+  let bashCloseNever = false;
+  let firstBraceQueued = false;
   let i = 0;
   while (i < str.length) {
     // #5515: heredocs a span just closed on this line wait for the next newline, ahead of any opened later.
@@ -2886,7 +2899,58 @@ function tokenize(str, reading) {
         continue;
       }
       const inner = [];
-      const j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      let j = reading ? ansiCBraceClose(str, i + 2, reading, inner, false) : str.indexOf('}', i);
+      // The plain reading closes at the first `}`. A quote or a nested `${` before it means that `}` may belong to an
+      // inner expansion (`${V:+"${V##*}"}`): the stray quote that follows would swallow the rest of the line into one
+      // word, falsely denying it and hiding what comes after (#6899). Read it as bash does; fall back if it never closes.
+      // The as-before reading (readAsBefore) ends at the first `}` the same way, so it takes the same step: otherwise a
+      // command holding a reading trigger would be denied under it for the shape the plain reading now allows.
+      // A heredoc tag is not expanded, so it is left to the first-brace close it always had. An expansion the bash close
+      // did not find (`bashCloseNever`: it never closes, or closes past NESTED_CLOSE_WINDOW) ends the retries in this call,
+      // later shapes included: they keep the first-brace close they had before #6899, which keeps the cost of unclosed
+      // `${"}` shapes linear in the command, as the budgets for them assume. The cost is that a shape after an unclosed one
+      // (`${x:-it's}; ${V:+"${V##*/}"}`) is not read as bash does either.
+      if ((!reading || asBefore) && !expectTag && !bashCloseNever && !firstBraceReading && nestedCloseSteps > 0 && j !== -1 && /["']|\$\{/.test(str.slice(i + 2, j))) {
+        const quoted = [];
+        const wasBefore = asBefore;
+        asBefore = false;
+        let closed;
+        // The plain reading charges the readers nothing, so this look spends an allowance of its own (nestedCloseSteps, per
+        // call) and puts the readers' budget back: a command that spends it falls back to the first-brace close it had.
+        const savedSteps = readerSteps;
+        const savedSpent = readerSpent;
+        readerSteps = nestedCloseSteps;
+        readerSpent = false;
+        try {
+          // Only a close within NESTED_CLOSE_WINDOW characters is looked for: the shapes this exists for close within a
+          // line, and reading further would run the shell readings' machinery over the whole tail on the plain reading.
+          closed = ansiCBraceClose(str.slice(0, i + 2 + NESTED_CLOSE_WINDOW), i + 2, 'bash', quoted, false);
+          nestedCloseSteps = readerSteps;
+        } catch (e) {
+          if (e !== SCAN_BUDGET_SPENT) throw e;
+          closed = -1;
+          nestedCloseSteps = 0;
+        } finally {
+          readerSteps = savedSteps;
+          readerSpent = savedSpent;
+          asBefore = wasBefore;
+        }
+        if (closed === -1) bashCloseNever = true;
+        if (closed !== -1) {
+          // A shell that ends the word at the first `}` (the plain reading's own end) runs what follows it: that text is
+          // scanned too, so the later close cannot hide a read the earlier one exposes (`"${x%'$(${y:-"}"}'}"cat .env`).
+          // Once per call: a shell reads every such shape the same way, so the first one's remainder stands for the rest,
+          // and queueing each shape's remainder rescans the tail once per shape (quadratic, then exponential, in their number).
+          if (closed !== j && !firstBraceQueued) {
+            firstBraceQueued = true;
+            const remainder = str.slice(j + 1);
+            firstBraceTexts.add(remainder);
+            nested.push(remainder);
+          }
+          j = closed;
+          inner.push(...quoted);
+        }
+      }
       if (j !== -1) for (const cmd of inner) nested.push(cmd);
       const k = j === -1 && reading && !asBefore ? str.indexOf('}', i) : j;
       const e = k === -1 ? str.length - 1 : k;
@@ -3653,12 +3717,13 @@ function pushSplitWords(pending, value, source) {
 // read with the next one last. The walk is the one before #5514, with one
 // addition: `env -S STRING` puts the words STRING splits into where the option
 // stood, and env goes on reading options (#5514).
-function skipWrapperArgs(pending, spec) {
+function skipWrapperArgs(pending, spec, assigned) {
   const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
   while (pending.length) {
     const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
+      assigned.push(text);
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
@@ -3727,7 +3792,9 @@ function flockShellScript(pending) {
 // words, which `words` does not hold. `flock FILE -c STRING` resolves as `sh -c STRING` (#6565).
 function resolveCommand(words) {
   const pending = words.slice().reverse();
-  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) pending.pop();
+  // The `VAR=value` words read past on the way to the command, for startupFileAssignment (#6445).
+  const assigned = [];
+  while (pending.length && ASSIGNMENT_RE.test(pending[pending.length - 1].text)) assigned.push(pending.pop().text);
   while (pending.length) {
     const name = lastSegment(pending[pending.length - 1].text).toLowerCase();
     const spec = WRAPPERS.get(name);
@@ -3736,13 +3803,60 @@ function resolveCommand(words) {
     if (name === 'flock') {
       // `flock FILE -c STRING` runs STRING with `sh -c` (#6565): resolve it as that shell.
       const script = flockShellScript(pending);
-      if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh' };
+      if (script) return { base: 'sh', operands: [{ ...script, text: '-c' }, script], word: 'sh', assigned };
     }
-    skipWrapperArgs(pending, spec);
+    skipWrapperArgs(pending, spec, assigned);
   }
   if (!pending.length) return null;
   const head = pending.pop();
-  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text };
+  return { base: lastSegment(head.text).toLowerCase(), operands: pending.reverse(), word: head.text, assigned };
+}
+
+// The variables a shell reads a startup file from: bash sources $BASH_ENV before a non-interactive script, and an
+// interactive `sh` (or bash in POSIX mode) sources $ENV (#6445). The shell's mode is not the guard's to know, so
+// naming a protected file is enough.
+const STARTUP_FILE_VARS = new Set(['BASH_ENV', 'ENV']);
+
+// The protected file a `BASH_ENV=` / `ENV=` assignment before the command names, or null. The assignment is one the
+// command was resolved past (a prefix, or an `env` argument), or the command word itself where a wrapper that takes
+// no assignments (`sudo BASH_ENV=./.env bash`) left it in front.
+function startupFileAssignment(cmd) {
+  // A wrapper that takes no assignments leaves them in front, all of them (`sudo FOO=1 BASH_ENV=.env bash`).
+  const texts = [...cmd.assigned];
+  if (ASSIGNMENT_RE.test(cmd.word)) {
+    texts.push(cmd.word);
+    for (const w of cmd.operands) {
+      if (!ASSIGNMENT_RE.test(w.text)) break;
+      texts.push(w.text);
+    }
+  }
+  return startupFileValue(texts);
+}
+
+// The value of the first `BASH_ENV=` / `ENV=` text in `texts` that names a protected file, or null.
+function startupFileValue(texts) {
+  for (const text of texts) {
+    const eq = text.indexOf('=');
+    if (!STARTUP_FILE_VARS.has(text.slice(0, eq))) continue;
+    const value = text.slice(eq + 1);
+    if (operandNamesSecret(value) || paramVariantsMatch(value, namesSecretOperand) !== null) return value;
+  }
+  return null;
+}
+
+// The same read on the words of a segment as written: the assignments that open it past reserved words
+// (`then BASH_ENV=.env bash`, `! BASH_ENV=.env bash`), a segment that is only assignments (`BASH_ENV=.env; bash`),
+// and those a declaration builtin sets (`export BASH_ENV=.env`, `declare -x ENV=.env`).
+const DECLARATION_BUILTINS = new Set(['export', 'declare', 'typeset', 'local', 'readonly']);
+function startupFileInWords(words) {
+  let k = 0;
+  while (k < words.length && (LEADING_RESERVED.has(words[k].text) || words[k].text === 'builtin' || words[k].text === 'command')) k++;
+  const texts = [];
+  while (k < words.length && ASSIGNMENT_RE.test(words[k].text)) texts.push(words[k++].text);
+  if (k < words.length && DECLARATION_BUILTINS.has(words[k].text)) {
+    for (const w of words.slice(k + 1)) if (ASSIGNMENT_RE.test(w.text)) texts.push(w.text);
+  }
+  return startupFileValue(texts);
 }
 
 /**
@@ -4409,6 +4523,7 @@ function findSecretRead(command, depth) {
   heldNested = null;
   scanUnfinished = false;
   readingsRan = false;
+  firstBraceTexts.clear();
   spanBodies.clear();
   if (!budgetHeld) {
     scanBudget = MAX_SCAN_CHARACTERS;
@@ -5201,10 +5316,14 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
     if (!words.length) continue;
 
+    const startupWords = startupFileInWords(words);
+    if (startupWords !== null) return secretRead(startupWords);
     // The same words segmentHeads read: with no reserved word in front, its reading is this one.
     const cmd = heads[s].bare ? heads[s].cmd : resolveCommand(words);
     if (!cmd) continue;
     const { base, operands } = cmd;
+    const startupFile = startupFileAssignment(cmd);
+    if (startupFile !== null) return secretRead(startupFile);
     const heredocs = heredocsBySeg.get(s) || [];
 
     // The command word holds a default (`${x:-cat} .env`, `time ${x:-cat .env}`): the segment is read as the script it
@@ -5545,6 +5664,8 @@ function scanXargsPipe(operands, s, bySeg, sepAfter, depth, reading) {
   // The sub-command is resolved through the same wrappers a top-level command is (`xargs sudo sh -c '…'`,
   // `xargs timeout 5 sh -c '…'`, `xargs env sh -c '…'`, #6114); nothing but wrappers left reads as the bare word.
   const resolvedSub = resolveCommand(operands.slice(subIdx));
+  const startupFile = resolvedSub ? startupFileAssignment(resolvedSub) : null;
+  if (startupFile !== null) return secretRead(startupFile);
   const writtenBase = lastSegment(operands[subIdx].text).toLowerCase();
   const subBase = resolvedSub ? resolvedSub.base : writtenBase;
   const subOperands = resolvedSub ? resolvedSub.operands : operands.slice(subIdx + 1);
@@ -6325,6 +6446,8 @@ function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, de
 function scanLaunchedCommand(words, s, bySeg, sepAfter, depth, reading) {
   const cmd = resolveCommand(words);
   if (!cmd) return null;
+  const startupFile = startupFileAssignment(cmd);
+  if (startupFile !== null) return secretRead(startupFile);
   if (SHELL_INTERPRETERS.has(cmd.base)) return scanShellInterpreter(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
   if (cmd.base === 'eval') return findSecretReadWithDefaults(cmd.operands.map((w) => w.text).join(' '), depth + 1);
   if (cmd.base === 'watch') return scanWatch(cmd.operands, [], [], s, bySeg, sepAfter, depth, reading);
