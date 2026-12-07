@@ -63,7 +63,7 @@ export function escalationFile(root: string, agentType: string): string {
   return path.join(root, '.gsd', `model-escalation-${agentType}.json`);
 }
 
-/** The root a record for `cwd` lives at: guardRecordRoot, which hooks/lib/isolation-sentinel.js resolveSentinelRoot also asks, raw `cwd` on a resolution error. */
+/** The root a record for `cwd` lives at: guardRecordRoot (hooks/lib/isolation-sentinel.js resolveSentinelRoot computes the same answer without it), raw `cwd` on a resolution error. */
 export function escalationRoot(cwd: string): string {
   try {
     return guardRecordRoot(cwd);

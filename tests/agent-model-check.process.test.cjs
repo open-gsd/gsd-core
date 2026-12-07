@@ -15,6 +15,7 @@ const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts
 const { runGsdTools, isolateGitConfigEnv, createTempDir, cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
 const { carryDirOf } = require('./helpers/workstream-carry.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
 const {
   runHook, writeConfig, parsedObject, ISSUE_CONFIG, PIN, PINNED, agentDispatch, modelProject, plantEscalation,
@@ -47,11 +48,11 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     assert.equal(warned(undefined), false);
   });
 
-  test('a FIFO escalation record is refused without hanging (hook child process bounds the named-pipe read)', { skip: WIN32 }, (t) => {
+  test('a FIFO escalation record is refused without hanging (hook child process bounds the named-pipe read)', { skip: WIN32 || skipUnless('mkfifo') }, (t) => {
     const project = modelProject(t);
     fs.mkdirSync(path.join(project, '.gsd'), { recursive: true });
     const made = runHookSeam(escalationFile(project, 'gsd-executor'), [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
-    if (made.exitCode !== 0) return t.skip('mkfifo unavailable');
+    assert.equal(made.exitCode, 0, made.stderr);
     const hook = () => runHook(agentDispatch(project, 'gsd-executor', 'opus', WORKTREE), project, PINNED);
     const refused = hook();
     assert.equal(refused.status, 0, refused.stderr);
@@ -64,7 +65,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     assert.equal(honoured.stdout.trim(), '', 'positive control: a regular file is honoured');
   });
 
-  test('a FIFO named like an init --ws carry never blocks a read or a record (child processes bound the named-pipe read)', { skip: WIN32 }, (t) => {
+  test('a FIFO named like an init --ws carry never blocks a read or a record (child processes bound the named-pipe read)', { skip: WIN32 || skipUnless('mkfifo') }, (t) => {
     const { INIT_WORKSTREAM_KEY_PREFIX: PREFIX } = require('../gsd-core/bin/lib/active-workstream-store.cjs');
     const saved = saveSessionEnv();
     clearSessionEnv();
@@ -76,7 +77,7 @@ describe('agent-model-check.js: #5328 — cases that need a real process', () =>
     const fifoSession = `${session}-fifo`;
     const fifo = path.join(dir, `${PREFIX}${fifoSession}`);
     const made = runHookSeam(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
-    if (made.exitCode !== 0) return t.skip('mkfifo is not available');
+    assert.equal(made.exitCode, 0, made.stderr);
     t.after(() => cleanup(fifo));
     const lib = path.resolve(__dirname, '../gsd-core/bin/lib/active-workstream-store.cjs');
     const run = (code) => runNode(['-e', code, lib, base, fifoSession, session], { env: isolatedEnv({ home: base }), timeoutMs: PROBE_TIMEOUT_MS });

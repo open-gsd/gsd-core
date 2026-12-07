@@ -216,22 +216,13 @@ test('escalationRoot degrades to the raw cwd on a resolution error', (t) => {
   assert.notEqual(escalationRoot(sub), sub, 'positive control: without the error the project root wins');
 });
 
-test('property: modelFamily agrees with the catalog: each alias maps to its tier id and each tier id back to its alias', () => {
+test('modelFamily agrees with the catalog: each alias maps to its tier id and each tier id back to its alias', () => {
   const { modelFamily } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const { MODEL_ALIAS_MAP, CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-catalog.cjs');
   const ids = Object.entries(MODEL_ALIAS_MAP).filter(([, id]) => typeof id === 'string');
   assert.ok(ids.length > 0, 'positive control: the catalog names tier ids');
   for (const [alias, id] of ids) assert.equal(modelFamily(id), alias, id);
   for (const alias of CLAUDE_AGENT_ALIASES) assert.equal(modelFamily(alias), alias, alias);
-});
-
-test('property: both guard warnings keep the printable part of their inputs, on one line', () => {
-  const { formatNotWritten, formatNotRecorded } = require('../gsd-core/bin/lib/model-escalation.cjs');
-  const word = fc.stringMatching(/^[a-z][a-z0-9-]{0,20}$/);
-  fc.assert(fc.property(word, word, (a, b) => {
-    const lines = [formatNotRecorded(a), formatNotRecorded(a, b), formatNotWritten(a, b)];
-    return lines.every((line) => line.includes(a) && !line.includes('\n')) && lines.slice(1).every((line) => line.includes(b));
-  }));
 });
 
 test('property: both guard warnings print one line whatever the workstream name, reason or model holds', () => {
