@@ -238,7 +238,10 @@ else
     SEAL_OUTCOME=gitignored
     echo "WARNING: $SEAL is gitignored; the squash will not carry it." >&2
   elif [ -n "$DIRTY" ]; then
-    CR=$(gsd_run query commit "docs(${padded_phase}): seal TDD review evidence" --files "$SEAL" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || CR=failed
+    # The trailer keeps this commit out of the TDD audit's `missing` count (step 8 below).
+    CR=$(gsd_run query commit "docs(${padded_phase}): seal TDD review evidence
+
+gate-status: exempt" --files "$SEAL" ${GSD_WS:+--ws=${GSD_WS##* }} --raw) || CR=failed
     case "$CR" in
       skipped) SEAL_OUTCOME=commitSkipped; echo "WARNING: commit_docs resolves false for phase ${PHASE_NUMBER} (or .planning/ is gitignored), so the seal was not committed; $LOSS." >&2 ;;
       failed) echo "SEAL_OUTCOME=commitFailed"; echo "ERROR: TDD seal commit failed" >&2; exit 1 ;;
