@@ -14,7 +14,7 @@ const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const fc = require('fast-check');
 
 const { createTempProject, createTempGitProject, withTempGitProject, createTempDir, cleanup, runGsdTools, runGsdToolsCaptured, homeSandboxEnv, isolateGitConfigEnv, toPosixPath, TOOLS_PATH } = require('./helpers.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { gitOrThrow, excludeFile, excludeSize, isIgnored, writeInfoAttributes, readExclude, failedGit, interceptGit: interceptGitIn, isFsLegalName, canSymlink, SYMLINK_SKIP } = require('./helpers/git-fixture.cjs');
@@ -319,7 +319,7 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
     assert.ok(line, 'execute-phase.md holds the migration commit line');
     const bash = (gsdRun) => {
-      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: { ...isolatedEnv({ home: tmpDir, path: process.env.PATH }), GIT_LITERAL_PATHSPECS: '1' }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
       assert.strictEqual(run.exitCode, 0, run.stderr);
       return run.stdout;
     };
@@ -805,7 +805,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     git(tmpDir, 'check-ignore', '-q', ' notes/.planning/state.json');
   });
 
-  test('aNewlineInThePlanningPathIsRejected', { skip: isFsLegalName('a\nb') ? false : 'this platform rejects a newline in a directory name' }, (t) => {
+  test('aNewlineInThePlanningPathIsRejected', { skip: isFsLegalName('a\nb') ? false : platformSkip('this platform rejects a newline in a directory name') }, (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const before = readExclude(tmpDir);
@@ -829,6 +829,15 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     assert.strictEqual(readExclude(other), before);
   });
 
+  const trackStateJson = (repo) => {
+    fs.writeFileSync(statePathOf(repo), '{}\n');
+    git(repo, 'add', '-f', '--', '.planning/state.json');
+    git(repo, 'commit', '-q', '-m', 'track');
+  };
+  // Under an ignored `.planning`, git refuses to stage the rule file, so the migration rolls its removal back.
+  // The rule file it wrote on the way is what shows that the gate was open.
+  const wroteRuleFile = (repo) => fs.existsSync(path.join(planningDirOf(repo), '.gitignore'));
+
   // The commit_docs gate must also read the cwd repo: an inherited GIT_DIR must not flip it.
   for (const [name, cwdIgnores] of [['otherRepoIgnoresOnly', false], ['cwdRepoIgnoresOnly', true]]) {
     test(`commitDocsGateIgnoresInheritedGitDir:${name}`, (t) => {
@@ -837,12 +846,17 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       t.after(() => { cleanup(tmpDir); cleanup(other); });
       fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), '{}'); // no config at all skips the ignore tier, as loadConfig does
       fs.appendFileSync(excludeFile(cwdIgnores ? tmpDir : other), '.planning\n');
+      // An ignored file gets no new exclude entry either way: a tracked copy is what lets an open gate act.
+      if (cwdIgnores) trackStateJson(tmpDir);
       const before = readExclude(tmpDir);
       setEnvForTest(t, { GIT_DIR: path.join(other, '.git') });
       publishStateContract(stubProjectContext(tmpDir));
       setEnvForTest(t, { GIT_DIR: undefined });
-      // .planning ignored in the cwd repo means commit_docs is off: its exclude stays untouched.
-      if (cwdIgnores) assert.strictEqual(readExclude(tmpDir), before);
+      // .planning ignored in the cwd repo means commit_docs is off: its exclude and its tree stay untouched.
+      if (cwdIgnores) {
+        assert.strictEqual(readExclude(tmpDir), before);
+        assert.strictEqual(wroteRuleFile(tmpDir), false, 'the gate is shut, so no migration starts');
+      }
       else assert.ok(isIgnored(tmpDir, '.planning/state.json'));
     });
   }
@@ -858,12 +872,6 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), true);
   });
 
-  const trackStateJson = (repo) => {
-    fs.writeFileSync(statePathOf(repo), '{}\n');
-    git(repo, 'add', '-f', '--', '.planning/state.json');
-    git(repo, 'commit', '-q', '-m', 'track');
-  };
-
   test('aMigrationRuleFileThatCannotBeWrittenKeepsTheCopyTrackedAndPublishes', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
@@ -871,7 +879,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     fs.mkdirSync(path.join(planningDirOf(tmpDir), '.gitignore'));
     assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
     assert.ok(isTracked(tmpDir), 'no rule, no untrack');
-    assert.strictEqual(git(tmpDir, 'diff', '--cached', '--name-status').trim(), '', 'nothing is staged');
+    assert.deepStrictEqual(stagedPaths(tmpDir), [], 'nothing is staged');
     assert.strictEqual(fs.existsSync(statePathOf(tmpDir)), true);
   });
 
@@ -1036,7 +1044,10 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
         fs.mkdirSync(path.join(tmpDir, 'sub'));
         git(path.join(tmpDir, 'sub'), 'init', '-q');
       }
-      if (shape.ignored) fs.appendFileSync(excludeFile(tmpDir), '.planning\n');
+      if (shape.ignored) {
+        fs.appendFileSync(excludeFile(tmpDir), '.planning\n');
+        trackStateJson(tmpDir);
+      }
       if (shape.ws && !shape.noWsDir) {
         const wsDir = path.join(planning, ...(shape.project ? [shape.project] : []), 'workstreams', shape.ws);
         if (shape.noOwnConfig) fs.mkdirSync(wsDir, { recursive: true });
@@ -1049,6 +1060,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       const published = path.join(planningPaths(stubProjectContext(tmpDir)).planning, 'state.json');
       if (expected && fs.existsSync(published)) assert.ok(isIgnored(tmpDir, toPosixPath(path.relative(tmpDir, published))));
       else assert.strictEqual(excludeSize(tmpDir), before);
+      if (shape.ignored) assert.strictEqual(wroteRuleFile(tmpDir), expected, 'the migration starts only through an open gate');
     });
   }
 

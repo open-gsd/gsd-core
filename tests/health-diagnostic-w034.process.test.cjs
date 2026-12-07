@@ -15,8 +15,8 @@ const { createTempDir, createTempGitProject, cleanup, isolateGitConfigEnv } = re
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { commitJsonFiles, gitOrThrow, isFsLegalName } = require('./helpers/git-fixture.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS, QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { RULES } = require('../gsd-core/bin/lib/health-diagnostic-rules/config-validation.cjs');
 const { buildPlanningSnapshot } = require('../gsd-core/bin/lib/planning-snapshot.cjs');
 const { SEVERITY, REMEDY_ACTION } = require('../gsd-core/bin/lib/health-diagnostic.cjs');
@@ -67,7 +67,7 @@ describe('W034 remedy under a real bash (#5505)', () => {
     assert.deepEqual(runAdvisedThenListTracked(cwd, diagnostic), ['.planning/PROJECT.md', ".planning/my $proj's/STATE.md"], 'the path with a quote and a dollar sign was untracked, its sibling kept');
   });
 
-  test('W034 escapes control characters in a tracked name: the listing is escaped and the advised command untracks it', { skip: (!isFsLegalName('\n') && 'Windows rejects a newline in a file name') || skipUnless('bash') }, (t) => {
+  test('W034 escapes control characters in a tracked name: the listing is escaped and the advised command untracks it', { skip: (!isFsLegalName('\n') && platformSkip('Windows rejects a newline in a file name')) || skipUnless('bash') }, (t) => {
     const cwd = createTempGitProject('gsd-5505-w034-ctrl-');
     t.after(() => cleanup(cwd));
     commitJsonFiles(cwd, ['.planning/a\nb/state.json', '.planning/a\nb/STATE.md']);
@@ -85,7 +85,7 @@ describe('W034 remedy under a real bash (#5505)', () => {
   test('W034 property: quoted remedy round-trips through bash', { skip: skipUnless('bash') }, (t) => {
     const home = createTempDir('gsd-5505-w034-prop-');
     t.after(() => cleanup(home));
-    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: HOOK_FANOUT_TIMEOUT_MS, env: isolatedEnv({ home }) });
+    const bash = (script) => runHook('-s', [], { interpreter: 'bash', input: script, timeoutMs: QUICK_SPAWN_TIMEOUT_MS, env: isolatedEnv({ home }) });
     const alphabet = ['a', 'Z', '0', ' ', "'", '\\', '"', '$', '\n', '\t', '\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\x01', 'é', '-', '/', '`', String.fromCodePoint(0x202e), String.fromCodePoint(0x200d), String.fromCodePoint(0x2028)];
     fc.assert(
       fc.property(fc.array(fc.constantFrom(...alphabet), { minLength: 1, maxLength: 8 }), (chars) => {
