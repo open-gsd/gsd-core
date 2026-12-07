@@ -131,7 +131,11 @@ describe('the pause-work autopause arm fence, executed', { skip: !HAS_BASH }, ()
       assert.equal(r.exitCode, 0, r.stderr);
       const got = JSON.parse(r.stdout.trim().split('\n').pop());
       assert.deepEqual(got.argv, ['arm', 'keep-session']);
-      assert.equal(got.cwd, fs.realpathSync(root));
+      // Windows spells the same directory two ways (RUNNER~1 from os.tmpdir(), runneradmin from the child's realpath), and
+      // realpathSync.native does not always expand the short form. Compare the directory's identity, not its spelling.
+      const here = fs.statSync(got.cwd, { bigint: true });
+      const want = fs.statSync(root, { bigint: true });
+      assert.deepEqual({ dev: here.dev, ino: here.ino }, { dev: want.dev, ino: want.ino }, `the hook ran in ${got.cwd}, not ${root}`);
     } finally {
       cleanup(root);
     }
