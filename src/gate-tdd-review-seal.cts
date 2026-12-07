@@ -198,7 +198,7 @@ export function sealCredit(ctx: ProjectContext, planPath: string, entry: Partial
  * unreadable SUMMARY (a symlink, a non-regular file, or over `REPO_TEXT_MAX_BYTES`), no SUMMARY, no listed
  * hash, more than SUMMARY_REFS_MAX distinct hashes, any reachable hash and any unknown hash.
  *
- * When its subject still occurs on a commit reachable from HEAD but not from the refs,
+ * When the subject of every listed commit still occurs on a commit reachable from HEAD but not from the refs,
  * a rebase or amend rewrote the plan; it was not squashed. Squash evidence for a plan whose task subjects
  * survive is the seal (`--record` before the squash), which `planRow` reads first.
  */
