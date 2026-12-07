@@ -658,7 +658,7 @@ function parseHeadLog(out: string, since?: number): { sha: string; subject: stri
 
 /**
  * The earlier of the committer and the author time per sha (a rewrite keeps the author time). A sha whose line
- * lacks a numeric time is left out, so a gpg line from a user's `log.showSignature` is skipped.
+ * lacks a numeric time is left out.
  */
 function earliestTimes(git: Git, shas: readonly string[]): Map<string, number> {
   const times = new Map<string, number>();
