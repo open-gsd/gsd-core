@@ -58,7 +58,7 @@ The executor MUST:
 The existing end-of-phase TDD review (in `workflows/execute-phase.md`'s `tdd_review_checkpoint` step) is normally **advisory** — it surfaces gate violations but does not block phase completion.
 
 Under TDD mode, escalate this to **blocking**:
-- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A `NotEvaluable` row is not a violation and leaves `block` false. The gate reports it (`summary_unreachable`) only when all of these hold:
+- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A `NotEvaluable` row is not a violation and never sets `block`. The gate reports it (`summary_unreachable`) only when all of these hold:
   - No commit of the plan is on the branch.
   - The plan's SUMMARY (the first existing candidate name decides) names 1 to 64 distinct task commits.
   - Git knows each of them, and none is reachable from HEAD in a complete history (every repo of a `planning.sub_repos` workspace).
