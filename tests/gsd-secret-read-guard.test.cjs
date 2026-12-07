@@ -1153,6 +1153,103 @@ describe('regressions: #6419 — GNU parallel and sem run the command the guard 
 });
 
 
+describe('regressions: #6899 — a quote inside a nested ${…} must not end the expansion at the inner brace', () => {
+  // `${V:+"${V##…}"}` is balanced. The plain reading closed the expansion at the INNER `}`, the next `"` opened
+  // a quote that swallowed the rest of the line into one word, and that word failed closed (a false deny) while
+  // anything after it was hidden from the scan (a missed read).
+  const allows = [
+    ['the minimal nested expansion with an inner double quote', 'cat ${GSD_WS:+"${GSD_WS##* }"}'],
+    ['the shipped verify-phase-goal line', 'PHASE_GOAL=$(gsd_run query roadmap.get-phase "${PHASE_NUMBER}" ${GSD_WS:+--ws} ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal)'],
+    ['an inner single quote', "cat ${GSD_WS:+'${GSD_WS##* }'}"],
+    ['an inner quote in an echo argument', 'echo ${X:+"${X##*/}"} done'],
+    ['a nested expansion with no inner quote', 'cat ${GSD_WS:+${GSD_WS##* }}'],
+    // A reading trigger makes the guard scan the command under every shell reading and the as-before reading too:
+    // each must reach the same verdict as the plain reading.
+    ['the minimal shape beside a $\'…\' trigger', "cat $'a' ${GSD_WS:+\"${GSD_WS##* }\"}"],
+    ['the minimal shape beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}'],
+  ];
+  for (const [label, cmd] of allows) {
+    test(`allows ${label}`, () => {
+      assertAllowed(runHook(bash(cmd)), label);
+    });
+  }
+
+  const blocked = [
+    ['a read after the nested expansion', 'echo ${X:+"${X##*/}"}; cat .env'],
+    ['a read after the shipped line shape', 'echo ${GSD_WS:+"${GSD_WS##*[[:space:]]}"} --pick goal; cat .env'],
+    ['a read after the nested expansion beside a $"…" trigger', 'echo $"x" ${X:+"${X##*/}"}; cat .env'],
+    ['a secret as the default', 'cat ${GSD_WS:-.env}'],
+    ['a secret as a nested default', 'cat ${GSD_WS:+"${GSD_WS:-.env}"}'],
+    ['a secret as a quoted default', 'cat ${GSD_WS:-".env"}'],
+    ['an expansion that never closes', 'cat ${GSD_WS:+"${GSD_WS##* }'],
+    ['a read inside a substitution beside the nested expansion', 'echo "$(cat ${X:+"${X##*/}"} .env)"'],
+    // The later close must not hide a read that ending the word at the first `}` exposes (isolated review).
+    ['a read the first-brace close exposes (valid name)', '"${x%\'$(${y:-"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (shorter)', '"${x%\'$(${"}"}\'}"cat .env'],
+    ['a read the first-brace close exposes (invalid name, next line)', '"${$(${"}"}}"\ncat .env'],
+    ['a quoted brace in a default, then a read', "echo ${x:-'}'}; cat .env"],
+    ['a double-quoted brace in a default, then a read', 'echo ${x:-"}"}; cat .env'],
+    ['a substitution in a quoted default', 'echo ${x:-"$(cat .env)"}'],
+  ];
+  for (const [label, cmd] of blocked) {
+    test(`blocks ${label}`, () => {
+      assertBlocked(runHook(bash(cmd)), label, { tool: 'Bash' });
+    });
+  }
+
+  // The close of a nested expansion is looked for within NESTED_CLOSE_WINDOW (2048) characters of its `${`. Past it the
+  // first-brace close stands, as before #6899 (limit-1, limit, limit+1; the padding sits inside the expansion).
+  const padded = (pad) => `echo \${V:+"\${V##*/}${'a'.repeat(pad)}"}; cat .env`;
+  for (const [label, pad, verdict] of [['limit-1', 2033, 'blocked'], ['limit', 2034, 'blocked'], ['limit+1', 2035, 'allowed']]) {
+    test(`a read after a nested expansion that closes at the window: ${label} is ${verdict}`, () => {
+      const result = runHook(bash(padded(pad)));
+      if (verdict === 'blocked') assertBlocked(result, label, { tool: 'Bash' });
+      else assertAllowed(result, label);
+    });
+  }
+
+  test('property: a secret read after the nested expansion is blocked for every secret name', () => {
+    fc.assert(
+      fc.property(SECRET, (name) => {
+        assertBlocked(runHook(bash(`echo \${X:+"\${X##*/}"}; cat ${name}`)), name, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+
+  // Several nested expansions in one command: each can close later than the first brace, so the guard reads the text
+  // after the first brace once more per shape. The verdict must not depend on how many there are: a read after any
+  // count is blocked (never hidden by the count), and a small count with no read stays allowed.
+  const SHAPE = '${V:+"${V##*/}"}';
+  const repeated = (n) => Array(n).fill(SHAPE).join(' ');
+  for (const n of [1, 2, 9, 10, 11]) {
+    test(`allows ${n} nested expansions with no read after them`, () => {
+      assertAllowed(runHook(bash(`echo ${repeated(n)}; echo done`)), `${n} shapes`);
+    });
+  }
+  for (const n of [1, 2, 9, 10, 11, 40, 80]) {
+    test(`blocks a read after ${n} nested expansions`, () => {
+      assertBlocked(runHook(bash(`echo ${repeated(n)}; cat .env`)), `${n} shapes`, { tool: 'Bash' });
+    });
+  }
+
+  test('property: nested expansions over varied operators and trims stay allowed with no read, blocked with one', () => {
+    const op = fc.constantFrom(':+', '+', ':-', '-');
+    const trim = fc.constantFrom('##*/', '%%/*', '#*/', '%/*');
+    fc.assert(
+      fc.property(op, trim, fc.integer({ min: 1, max: 5 }), (o, t, n) => {
+        const shape = `\${V${o}"\${V${t}}"}`;
+        const body = Array(n).fill(shape).join(' ');
+        assertAllowed(runHook(bash(`echo ${body}; echo done`)), `${o} ${t} x${n}`);
+        assertBlocked(runHook(bash(`echo ${body}; cat .env`)), `${o} ${t} x${n}`, { tool: 'Bash' });
+        return true;
+      }),
+      PROPERTY_RUNS,
+    );
+  });
+});
+
 describe('regressions: #6445 — a BASH_ENV / ENV assignment that names a protected file is a read', () => {
   // bash sources $BASH_ENV before a non-interactive script; sh -i and bash in POSIX mode source $ENV. Either way the
   // shell reads the file, so the assignment names it. The guard dropped every prefix assignment before judging.
