@@ -3498,8 +3498,39 @@ function requestItemSecretRead(base, operands) {
 
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-// `-c`, or a combined short flag ending in `c` (`-lc`, `-ec`, `-euc`): mode c.
-const DASH_C_RE = /^-[A-Za-z]*c$/;
+// `-c`, or a combined short flag holding `c` anywhere in it (`-lc`, `-ec`,
+// `-euc`, `-cx`, `-cs`): mode c. `c` need not end the cluster — a shell takes
+// the flag letters in any order (`bash -cx 'script'` traces while it runs) —
+// so a cluster that merely contains `c` is a mode-c word (#6202).
+const DASH_C_RE = /^-[A-Za-z]*c[A-Za-z]*$/;
+
+// The script operand of a mode-c shell (#6202): the first operand after the
+// `-c` cluster that is not an option word, or null without one. Shells take
+// options after `-c` too, so option words are skipped: a SHELL_VALUE_FLAGS
+// flag (`-o pipefail`, `-O extglob`) skips its value word with it, any other
+// option word (`-e`, `-x`, `+e`, a long option) is skipped alone, and `--`
+// ends the options — the script is the operand after it. The rule this
+// replaces covered only `--` right after the cluster; it now covers every
+// option placement (`-c -x`, `-c -e --`, `-c -o pipefail`, `-cx`, `-cs --`).
+// A quoted `'--'` keeps no quoting on operand text, so it reads as the
+// separator too — the conservative direction (bash would run `--` as the
+// script, reading nothing). Every DASH_C_RE reader routes through here
+// (scanShellInterpreter, findDebuggerCliSpawnUnder, scanXargsShellScripts),
+// so all three locate the same operand; `busybox sh -c --` and
+// `find . -exec bash -c --` are read too and pinned. Residual (#6114): a
+// value flag inside a cluster (`bash -co pipefail 'cat .env'`) is unmodeled.
+function modeCScript(operands, cIdx) {
+  for (let m = cIdx + 1; m < operands.length; m++) {
+    const text = operands[m].text;
+    if (text === '--') return operands[m + 1] || null; // options end: the script is the word after
+    if (text.length > 1 && (text[0] === '-' || text[0] === '+')) {
+      if (SHELL_VALUE_FLAGS.has(text)) m++; // this option's value is the next word
+      continue;
+    }
+    return operands[m]; // the first operand that is not an option word
+  }
+  return null;
+}
 
 const GROUPING_SEPS = new Set(['(', ')', '{', '}']);
 
@@ -5507,9 +5538,14 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
 
     if (SHELL_INTERPRETERS.has(base)) {
       const cIdx = operands.findIndex((w) => DASH_C_RE.test(w.text));
-      if (cIdx !== -1 && operands[cIdx + 1] && depth < MAX_NESTING_DEPTH) {
-        const hit = findDebuggerCliSpawn(operands[cIdx + 1].text, depth + 1);
-        if (hit) return hit;
+      if (cIdx !== -1 && depth < MAX_NESTING_DEPTH) {
+        // The script is the first operand after the `-c` cluster that is not
+        // an option word (modeCScript, #6202).
+        const script = modeCScript(operands, cIdx);
+        if (script) {
+          const hit = findDebuggerCliSpawn(script.text, depth + 1);
+          if (hit) return hit;
+        }
       }
       continue;
     }
@@ -5531,8 +5567,9 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
 function scanShellInterpreter(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
   const cIdx = operands.findIndex((w) => DASH_C_RE.test(w.text));
   if (cIdx !== -1) {
-    // Mode c: the next operand is the script; stdin is DATA (not scanned).
-    const script = operands[cIdx + 1];
+    // Mode c: the script is the first operand after the `-c` cluster that is
+    // not an option word (modeCScript, #6202); stdin is DATA (not scanned).
+    const script = modeCScript(operands, cIdx);
     if (script) return findSecretReadWithDefaults(script.text, depth + 1);
     return null;
   }
@@ -6339,7 +6376,10 @@ function xargsUnquoted(text) {
 function scanXargsShellScripts(shellOperands, replaceStr, upstream, depth) {
   const cIdx = shellOperands.findIndex((w) => DASH_C_RE.test(w.text));
   if (cIdx === -1) return null;
-  const script = shellOperands[cIdx + 1];
+  // The script is the first operand after the `-c` cluster that is not an
+  // option word (modeCScript, #6202): `xargs … bash -c -- '…{}…'` locates the
+  // substituted script, not the separator.
+  const script = modeCScript(shellOperands, cIdx);
   for (const w of upstream) {
     const word = xargsUnquoted(w.text);
     let text = null;
@@ -6869,6 +6909,7 @@ function main() {
 module.exports = {
   DIAGNOSTIC, decodeAnsiC, doubleQuoteEnd, findSecretRead, findSecretReadUnderOtherReadings, scanBashByGrammar, scanBashCommand, scanBashReadings, scanDebuggerSpawn, tokenize, workSpent,
   MAX_SCAN_SEPARATORS, GUARD_ERROR_CAUSE, MAX_SCAN_CHARACTERS, STDIN_TIMEOUT_MS, MAX_COMMAND_LENGTH, MAX_READER_DEPTH,
+  DASH_C_RE, modeCScript,
   spanReaderSteps: () => spanReaderSteps, stackRanOut,
 };
 
