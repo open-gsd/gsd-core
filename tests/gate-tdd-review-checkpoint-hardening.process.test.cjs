@@ -84,12 +84,13 @@ describe('#5354 tdd review checkpoint, spawned processes', () => {
   }
 
   // The exit status of each seal-step branch: only a failed seal commit stops the ship. A branch that reaches the commit owner calls
-  // `query commit`; the others stop before it. The stubbed `gsd_run` call log and the exit status select the branch, not the prose.
+  // `query commit`; the others stop before it. The step prints the branch it took as `SEAL_OUTCOME=<name>`, never read from the prose.
   const SEAL_BRANCH_EXIT = { commitFailed: 1 };
   const COMMIT_OWNER_CALLED = new Set(['commitSkipped', 'commitFailed']);
   const commitCalls = (calls) => calls.filter((argv) => argv[0] === 'query' && argv[1] === 'commit').length;
   function expectBranchWarning({ r, subject, before, calls }, branch) {
     assert.equal(r.exitCode, SEAL_BRANCH_EXIT[branch] ?? 0, r.stderr);
+    assert.ok(splitLines(r.stdout).includes(`SEAL_OUTCOME=${branch}`), r.stdout);
     assert.equal(commitCalls(calls), COMMIT_OWNER_CALLED.has(branch) ? 1 : 0, JSON.stringify(calls));
     assert.equal(subject, before);
   }
