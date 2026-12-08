@@ -1143,7 +1143,7 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     // fence depends on. Windows node cannot open '/dev/stdin' (the workflow's idiom), so the
     // extracted lines read fd 0 instead; the flag derivation is the same.
     const derive = (flag) => printed(bash([`export GSD_LIB_DIR="${path.join(ROOT, 'gsd-core', 'bin', 'lib')}"; set -- 1${flag}`,
-      lines(stepRegion(REVIEW, 'initialize'), 'FLAGS_JSON=$(node', 'FIX_AUTO=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require(\'fs\').readFileSync(\'/dev/stdin\',\'utf-8\')).auto))")').replaceAll("'/dev/stdin'", '0'),
+      lines(stepRegion(REVIEW, 'initialize'), '_gsd_flags_err="$(mktemp)"', 'FIX_AUTO=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require(\'fs\').readFileSync(\'/dev/stdin\',\'utf-8\')).auto))")').replaceAll("'/dev/stdin'", '0'),
       PRINT_VARS('FIX_AUTO')].join('\n')))[0];
     assert.deepStrictEqual([derive(' --auto'), derive('')], ['true', 'false']);
   });
