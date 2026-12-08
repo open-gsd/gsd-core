@@ -84,7 +84,7 @@ Up to 4 suggested next actions with selection (status, resume workflows).
 3-option depth selection for planning workflow preferences.
 - question: "How thorough should planning be?"
 - header: "Depth"
-- options: Quick (3-5 phases, skip research) | Standard (5-8 phases, default) | Comprehensive (8-12 phases, deep research)
+- options: Quick (2-4 phases, skip research) | Standard (4-6 phases, default) | Comprehensive (6-10 phases, deep research)
 
 ## Pattern: context-handling
 3-option handler for existing CONTEXT.md in discuss workflow.

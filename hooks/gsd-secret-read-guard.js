@@ -446,7 +446,7 @@ const WRAPPERS = new Map([
     // valued one (`--login` vs `--login-class`).
     flags: ['--askpass', '--background', '--bell', '--edit', '--help', '--list', '--login', '--non-interactive', '--preserve-env', '--preserve-groups', '--remove-timestamp', '--reset-timestamp', '--set-home', '--shell', '--stdin', '--validate', '--version'] }],
   ['doas', { short: 'aCu' }],
-  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, split: { short: 'S', long: '--split-string' } }],
+  ['env', { short: 'uCSaP', long: ['--unset', '--chdir', '--split-string', '--argv0'], assigns: true, dash: true, split: { short: 'S', long: '--split-string' } }],
   ['nice', { short: 'n', long: ['--adjustment'] }],
   ['nohup', {}],
   ['command', {}],
@@ -3182,13 +3182,17 @@ function findSecretReadWithDefaults(text, depth) {
 // The scan of each variant of `text` (paramVariants), expanded again until none holds a default; null when none reads.
 function findSecretReadInVariants(text, depth) {
   if (!text.includes('${')) return null;
-  if (text.length > MAX_PARAM_TEXT) return secretRead(text);
+  if (text.length > MAX_PARAM_TEXT) {
+    if (!holdsParamDefault(text)) return null;
+    throw SCAN_BUDGET_SPENT;
+  }
   let layer = [text];
   for (let level = 0; level < MAX_PARAM_LEVELS; level++) {
     const next = [];
     for (const word of layer) {
-      const expanded = paramVariants(word, MAX_SCRIPT_VARIANTS, true);
+      const expanded = paramVariants(word, MAX_SCRIPT_VARIANTS, true, true);
       if (expanded.overflow) return secretRead(text);
+      if (expanded.tooMany) throw SCAN_BUDGET_SPENT;
       for (const variant of expanded.variants) {
         const hit = findSecretRead(variant, depth);
         if (hit) return hit;
@@ -3241,10 +3245,15 @@ function textOutsideParams(text) {
 // The first variant of a word holding `${…}` (paramVariants) that names a secret by `check`, or one of its fields.
 // A default can hold another expansion (`${x:-${y:-.env}}`): the variants are expanded again until none holds one. Past
 // a bound, or for an expansion that never balances, the word cannot be read exhaustively and fails closed: the name can be
-// assembled from decoded or split defaults, so what the raw word spells proves nothing.
+// assembled from decoded or split defaults, so what the raw word spells proves nothing. The length bound (#6748) holds only
+// for a word with a default operator in it: one with only operator-free expansions has no variant to read, and a word past
+// the bound that does is a scan the command's budget cannot cover (`command-too-complex`), not a read of a named secret.
 function paramVariantsMatch(text, check) {
   if (!text.includes('${')) return null;
-  if (text.length > MAX_PARAM_TEXT) return text;
+  if (text.length > MAX_PARAM_TEXT) {
+    if (!holdsParamDefault(text)) return null;
+    throw SCAN_BUDGET_SPENT;
+  }
   // An unquoted expansion's value is split into fields (bash, dash), each its own operand, but only in a word that has no
   // whitespace of its own: `cat ${x:-a .env}` splits, `bash -c 'echo ${P:-3}; [ -f .env ]'` is a script.
   const splitFields = !/\s/.test(textOutsideParams(text));
@@ -3276,7 +3285,7 @@ function paramVariantsMatch(text, check) {
 // cannot know the variable, so every combination is a candidate (at most MAX_PARAM_VARIANTS): `cat ${x:-$'.env'}`,
 // `cat ${x-$'.e\x6ev'}`, `cat ${x:+a}.env` and `cat .env${}` all name `.env`. Any other `${…}` form is left as it is.
 const MAX_PARAM_VARIANTS = 4096;
-const MAX_SCRIPT_VARIANTS = 256; // a script text is scanned in full once per variant
+const MAX_SCRIPT_VARIANTS = 256; // a script text is scanned in full once per variant (paramVariants chooses inert defaults of different lines together, #6748)
 const MAX_PARAM_LEVELS = 32;
 // Bounds on the work a word can cost: its length, and the characters its variants add up to (the product of many nested
 // groups grows fast); past either the word fails closed.
@@ -3409,14 +3418,54 @@ function unquoteParamWord(word) {
   return out;
 }
 
-function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false) {
+// #6748: whether `text` holds an expansion paramVariants replaces (a default operator, or an empty `${}`). The one linear
+// walk of paramVariants's first loop, without the choices, so the length bound can leave text with only operator-free
+// expansions alone. An expansion that never balances counts when an operator follows it, as paramVariants fails it closed.
+function holdsParamDefault(text) {
+  let pos = 0;
+  for (;;) {
+    const open = text.indexOf('${', pos);
+    if (open === -1) return false;
+    const close = paramCloseIndex(text, open + 2);
+    if (close === -1) return paramOperatorEnd(text.slice(open + 2)) !== -1;
+    const inner = text.slice(open + 2, close);
+    if (inner === '' || paramOperatorEnd(inner) !== -1) return true;
+    pos = close + 1;
+  }
+}
+
+// A default of letters, digits, spaces and . , : = + @ % / ~ * ? ! - only: no quote, backslash, `$`, backtick, bracket, brace,
+// parenthesis, `;`, `&`, `|`, `#`, redirection or newline, so choosing it adds operands to its own line and leaves every
+// quote, heredoc, substitution and group the script opens as it was. A default that is a heredoc terminator or a
+// compound-command word still only adds an operand to its own line: the scanner reads syntax, not execution, and the rows
+// under "a read among the defaults is still denied" pin those shapes.
+const INERT_DEFAULT_RE = /^[A-Za-z0-9 _.,:=+@%/~*?!\t-]+$/;
+
+// The line breaks of `text` in [from, to) that end a line: one a backslash precedes joins the next line to its own.
+function lineBreaksIn(text, from, to) {
+  let count = 0;
+  for (let at = text.indexOf('\n', from); at !== -1 && at < to; at = text.indexOf('\n', at + 1)) {
+    if (text[at - 1] !== '\\') count++;
+  }
+  return count;
+}
+
+function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false, byLine = false) {
   const parts = []; // a literal string, or the choices an expansion can take
+  const lineOf = new Map(); // byLine: part index -> the line its expansion opens on
+  let line = 0;
+  let counted = 0;
   let pos = 0;
   let changed = false;
   for (;;) {
     const open = text.indexOf('${', pos);
     parts.push(text.slice(pos, open === -1 ? text.length : open));
     if (open === -1) break;
+    if (byLine) {
+      line += lineBreaksIn(text, counted, open);
+      counted = open;
+      lineOf.set(parts.length, line);
+    }
     const close = paramCloseIndex(text, open + 2);
     if (close === -1) {
       // `${x:-"${y:-.env}}`: the quote skipper ran out of text; whatever follows an operator may still be read.
@@ -3464,7 +3513,27 @@ function paramVariants(text, cap = MAX_PARAM_VARIANTS, linear = false) {
     return part.length > 1 && take(index) ? part[0] : (part.length > 1 ? '' : part[0]);
   }).join('');
   const indexes = parts.map((part, index) => (Array.isArray(part) && part.length > 1 ? index : -1)).filter((index) => index !== -1);
-  const variants = [build(() => true), build(() => false), ...indexes.map((chosen) => build((index) => index === chosen))];
+  // #6748: a script is scanned in full once per variant, so one variant per default made the work the number of defaults
+  // times the script's length. Defaults whose value is inert (INERT_DEFAULT_RE) change only the line they stand on, so
+  // those on different lines are chosen together: round r chooses the r-th inert default of every line. The work is then
+  // the most inert defaults one line holds, times the script's length. Every other default keeps its own variant.
+  const lone = [];
+  const rounds = [];
+  const roundOnLine = new Map(); // line -> the round its next inert default joins
+  for (const index of indexes) {
+    if (!byLine || !INERT_DEFAULT_RE.test(parts[index][0])) { lone.push(index); continue; }
+    const seen = lineOf.get(index);
+    const round = roundOnLine.get(seen) || 0;
+    roundOnLine.set(seen, round + 1);
+    if (rounds[round] === undefined) rounds[round] = new Set();
+    rounds[round].add(index);
+  }
+  // Each variant is a whole script, and every scan of one charges its length to the command's budget, so more variants
+  // than that budget covers can never all be read: the caller denies the command as too complex without building them.
+  const count = 2 + lone.length + rounds.length;
+  if (byLine && count * text.length > MAX_SCAN_CHARACTERS) return { variants: [], overflow: false, tooMany: true };
+  const variants = [build(() => true), build(() => false), ...lone.map((chosen) => build((index) => index === chosen))];
+  for (const chosen of rounds) variants.push(build((index) => chosen.has(index)));
   return { variants, overflow: false };
 }
 
@@ -3720,13 +3789,19 @@ function pushSplitWords(pending, value, source) {
 function skipWrapperArgs(pending, spec, assigned) {
   const top = () => pending[pending.length - 1].text;
   let optionsEnded = false;
+  let sawAssignment = false;
   while (pending.length) {
     const text = top();
     if (spec.assigns && ASSIGNMENT_RE.test(text)) {
       assigned.push(text);
+      sawAssignment = true;
       pending.pop();
     } else if (!optionsEnded && text === '--') {
       optionsEnded = true;
+      pending.pop();
+    } else if (spec.dash && !optionsEnded && !sawAssignment && text === '-') {
+      // GNU env: a lone `-` is `-i` (#6749) while options are read, which stops at the
+      // first assignment; the command word is still ahead.
       pending.pop();
     } else if (!optionsEnded && text.length > 1 && text.startsWith('-')) {
       const word = pending.pop();
