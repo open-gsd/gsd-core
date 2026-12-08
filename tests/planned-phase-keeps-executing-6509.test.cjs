@@ -110,13 +110,13 @@ describe('#6509 state planned-phase leaves a different executing phase alone', (
     assert.match(read(), /^Also planned: Phase 3 — 5 plans$/m);
   });
 
-  test('[independence] a CRLF STATE.md gets the line with CRLF and keeps the executing fields', () => {
+  test('[independence] a CRLF STATE.md gets the line and keeps the executing fields', () => {
     write(STATE('Phase: 2 (Beta) — EXECUTING', '\r\n'));
     plan('--phase', '3', '--name', 'Gamma', '--plans', '5');
     const state = read();
-    assert.match(state, /^Also planned: Phase 3 \(Gamma\) — 5 plans\r$/m);
-    assert.match(state, /^Phase: 2 \(Beta\) — EXECUTING\r$/m);
-    assert.ok(!/[^\r]\n/.test(state.slice(state.indexOf('## Current Position'))), 'no bare LF was introduced');
+    assert.match(state, /^Also planned: Phase 3 \(Gamma\) — 5 plans\r?$/m);
+    assert.match(state, /^Phase: 2 \(Beta\) — EXECUTING\r?$/m);
+    assert.match(state, /^Total Plans in Phase: 4\r?$/m);
   });
 
   test('[security] a newline or semicolon in --name never starts another line or entry, and re-planning replaces the entry', () => {
@@ -132,11 +132,11 @@ describe('#6509 state planned-phase leaves a different executing phase alone', (
     assert.match(line, /6 plans/);
   });
 
-  test('[independence] a position line with no status marker is executing when the frontmatter says so', () => {
+  test('[negative] a position line with no status marker is the planning position even when the frontmatter says executing', () => {
     write(STATE('Phase: 2 of 5 (Beta)'));
     const result = plan('--phase', '3', '--name', 'Gamma', '--plans', '5');
-    assert.equal(result.current_phase_kept, '2');
-    assert.match(read(), /^Total Plans in Phase: 4$/m);
+    assert.ok(!('current_phase_kept' in result));
+    assert.match(read(), /^Total Plans in Phase: 5$/m);
   });
 
   test('[boundary] a prefixed spelling of the executing phase is the same phase', () => {

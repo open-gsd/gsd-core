@@ -1600,16 +1600,14 @@ function samePhaseToken(a: string | number, b: string | number): boolean {
  * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
  * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
  */
-function executingPhaseOtherThan(body: string, planned: string | number, fmStatus: unknown): string | null {
+function executingPhaseOtherThan(body: string, planned: string | number): string | null {
   const section = sliceCurrentPositionSection(body);
   if (section === null) return null;
   const line = /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
   if (line === undefined) return null;
-  // The `— EXECUTING` marker `begin-phase` writes, or, for a position line with no status marker at all
-  // (`Phase: 2 of 5 (Beta)`), the frontmatter status.
-  const executing = /—\s*EXECUTING\b/i.test(line)
-    || (!/—\s*[A-Za-z]/.test(line) && typeof fmStatus === 'string' && /^executing\b/i.test(fmStatus.trim()));
-  if (!executing) return null;
+  // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
+  // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
+  if (!/—\s*EXECUTING\b/i.test(line)) return null;
   // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
   const id = phaseIdMod.parsePhaseFromProse(line).phase;
   const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
@@ -2724,7 +2722,7 @@ function plannedPhaseCore(
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
   // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
   // `Also planned:` line and the kept phase is reported.
-  const executing = executingPhaseOtherThan(body, intent.phaseNumber, existingFm['status']);
+  const executing = executingPhaseOtherThan(body, intent.phaseNumber);
   if (executing !== null) {
     const recorded = recordAlsoPlanned(body, intent.phaseNumber, intent.phaseName, intent.planCount);
     return { content: reassemble(recorded), updated: recorded === body ? [] : ['Also planned'], data: { current_phase_kept: executing } };
