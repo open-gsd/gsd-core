@@ -715,8 +715,8 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # generic rejection stand unexplained.
   echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
-  # #4209 R5: temp dir, not $PHASE_DIR (never committed). commit_review removes it
-  # (`--fix --auto` may keep it), as does a `--fix --auto` reviewer failure; no other exit does.
+  # #4209 R5: temp dir, not $PHASE_DIR (never committed). Removed only by commit_review
+  # (`--fix --auto` may keep it) or a `--fix --auto` reviewer failure.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
@@ -945,7 +945,7 @@ else
   echo "No REVIEW.md to commit. Please retry with /gsd:code-review ${PHASE_ARG}"
 fi
 
-# #5019: only a `--fix --auto` run with a valid REVIEW.md and readable state keeps
+# #5019: only `--fix --auto` with a valid REVIEW.md and readable state keeps
 # the lane dir; code-review-fix.md removes it.
 KEEP_AUTO=""
 if [ "${FIX_AUTO:-}" = "true" ]; then
