@@ -29,8 +29,6 @@ const MIN_FILES = 901;
 // exact sorted list, deliberately not a count: `27 !== 26` names no offender.
 const KNOWN_FOLD_SHADOWS = Object.freeze([
   'capability-registry.test.cjs::makeTempCapDir',
-  'codex-config-agents.test.cjs::readHooksSessionStartCommands',
-  'codex-config-agents.test.cjs::runCodexInstall',
   'config-loader.test.cjs::writeConfig',
   'config.test.cjs::readConfig',
   'config.test.cjs::readConfig',
