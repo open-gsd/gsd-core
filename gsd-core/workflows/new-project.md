@@ -303,13 +303,20 @@ gsd_run query commit "docs: initialize project" --files "{project_path}"
 
 **If auto mode:** Skip — config was collected in Step 2a. Proceed to Step 5.5.
 
-**Check for global defaults** at `${GSD_HOME:-$HOME}/.gsd/defaults.json` (`~/.gsd/defaults.json` unless `GSD_HOME` is set). If the file exists, read and display its contents before asking:
+**Check for global defaults** at `${GSD_HOME:-$HOME}/.gsd/defaults.json` (`~/.gsd/defaults.json` unless `GSD_HOME` is set). The prompt below depends on what the file holds, not on whether it exists: read it and list which of the labelled preference keys it contains (#6683):
 
 ```bash
 DEFAULTS_RAW=$(cat "${GSD_HOME:-$HOME}/.gsd/defaults.json" 2>/dev/null)
+SAVED_PREF_KEYS=$(printf '%s' "$DEFAULTS_RAW" | node -e '
+let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
+const keys = ["mode", "granularity", "parallelization", "commit_docs", "model_profile", "workflow.research", "workflow.plan_check", "workflow.verifier", "plan_review.source_grounding", "workflow.agent_hint_routing"];
+const get = (o, p) => p.split(".").reduce((a, k) => (a !== null && typeof a === "object" ? a[k] : undefined), o);
+console.log(keys.filter((k) => get(d, k) != null).join(" "));
+')
+if [ -n "$DEFAULTS_RAW" ] && [ -z "$SAVED_PREF_KEYS" ]; then echo "Saved defaults hold no workflow preferences; asking the questions fresh."; fi
 ```
 
-Format the JSON into human-readable bullets using these label mappings:
+`SAVED_PREF_KEYS` is the space-separated list of labelled keys the file holds. **If it is empty** (the file is missing, is not valid JSON, or holds only keys outside the labelled set such as the installer-written `runtime` and `resolve_model_ids`), skip the prompt below, never offer "Modify some settings", and proceed straight to the fresh questions. Keys outside the labelled set are never displayed, offered or copied by this step. **If it is not empty**, display only the keys it lists, formatted into human-readable bullets using these label mappings:
 - `mode` → "Mode"
 - `granularity` → "Granularity"
 - `parallelization` → "Execution" (`true` → "Parallel", `false` → "Sequential")
@@ -321,7 +328,7 @@ Format the JSON into human-readable bullets using these label mappings:
 - `plan_review.source_grounding` → "Drift Guard" (`true` → "Yes", `false` → "No")
 - `workflow.agent_hint_routing` → "Executor" (`true` or absent → "Allow installed executors", `false` → "gsd-executor only")
 
-Display above the prompt:
+Display above the prompt (only the bullets whose key is in `SAVED_PREF_KEYS`; the full list is shown here):
 
 ```text
 Your saved defaults (~/.gsd/defaults.json):
@@ -356,7 +363,7 @@ AskUserQuestion([
 
 **If "Use as-is":** use the defaults values for config.json and skip directly to **Commit config.json** below.
 
-**If "Modify some settings":** present a selection of every setting with its current saved value.
+**If "Modify some settings":** present a selection of every setting with its current saved value; a setting the file does not hold is shown as "not saved (default applies)".
 
 **If TEXT_MODE is active** (non-Claude runtimes): display a numbered list and ask the user to type the numbers of settings they want to change (comma-separated). Parse the response and proceed.
 
@@ -475,7 +482,7 @@ Round 2 / the AI Models and Executor questions below. Merge user answers over th
 defaults — unchanged settings retain their saved values. Then skip to
 **Commit config.json**.
 
-**If "Configure fresh" or `~/.gsd/defaults.json` doesn't exist:** proceed with the questions below.
+**If "Configure fresh", `~/.gsd/defaults.json` doesn't exist, or `SAVED_PREF_KEYS` is empty:** proceed with the questions below.
 
 **Round 1 — Core workflow settings (4 questions):**
 
