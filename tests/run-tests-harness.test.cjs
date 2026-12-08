@@ -3469,9 +3469,19 @@ describe('partitionIsolatedFiles (#4497 codex-config.test.cjs chunk isolation, d
   // figures. Under real CI cost, emitted-attribution.test.cjs,
   // install-minimal-hooks.test.cjs and install.test.cjs fall below the bar
   // and roadmap.test.cjs crosses it; the pin follows the measurement.
+  //
+  // #7102 split gsd-secret-read-guard.test.cjs (305-735 s as one file against
+  // the 600 s chunk timeout) into five parts priced at ~149000ms each in the
+  // timings table. Each clears the ~120000ms bar, so each is isolated into its
+  // own chunk with a fresh 600 s budget — the intended outcome of the split.
   const EXPECTED_ISOLATED_UNIT_FILES = [
     'config.test.cjs',
     'custom-phase-readers.test.cjs',
+    'gsd-secret-read-guard-part-2.test.cjs',
+    'gsd-secret-read-guard-part-3.test.cjs',
+    'gsd-secret-read-guard-part-4.test.cjs',
+    'gsd-secret-read-guard-part-5.test.cjs',
+    'gsd-secret-read-guard.test.cjs',
     'lint-gate-evidence-drift.test.cjs',
     'phase.test.cjs',
     'roadmap.test.cjs',
