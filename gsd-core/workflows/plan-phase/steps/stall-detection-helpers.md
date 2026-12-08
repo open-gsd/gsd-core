@@ -106,7 +106,7 @@ refused or failed receipt write, or the two hosts above) touches no `*-PLAN.md`,
 before its first `PLAN.md`, so its watch can only end on the completion result or
 as `stalled` at the threshold. There is no heartbeat protocol.
 
-**Single-cycle by design, not one long-lived loop:** `gsd_stall_watch` sleeps
+**Single-cycle by design, not one long-lived loop (foreground hosts; see "Background hosts" above for the one-call loop):** `gsd_stall_watch` sleeps
 for exactly one `PLANNER_STALL_INTERVAL_MINUTES` and returns — it does NOT
 loop internally for the full `PLANNER_STALL_THRESHOLD_MINUTES`. A single Bash
 tool call blocking for `threshold + interval` minutes (up to 15 min at
@@ -116,6 +116,25 @@ the orchestrator-prose level instead means every cycle is a short (default 5
 min), real, bounded call that reliably hands control back — the outer
 threshold is enforced by `dispatch_ts` accumulating across calls, not by one
 call's own duration.
+
+**Background hosts (`run_in_background`; #6409):** one cycle sleeps a full interval (300 s at
+the default 5), longer than Claude Code's default 120 s Bash timeout, which moves the call to
+the background and loses its result; that host also refuses a foreground `sleep`. **On a host
+whose Bash tool offers `run_in_background`, the call sites' "repeat
+`PLANNER_STALL_RESULT=$(gsd_stall_watch ...)` while waiting/active" means this instead:** issue
+ONE Bash call with `run_in_background=true` whose script is this whole fence followed by
+`gsd_stall_watch_loop "$TS" "{receipt}" <glob> <markers...>` (the same arguments the call site
+gives `gsd_stall_watch`, with `$TS` and `{receipt}` already substituted by their literal values).
+The loop repeats `gsd_stall_watch` in the shell while the result is `waiting`/`active` and
+prints only the first other result (`marker_received` or `stalled`) as the call's output. When
+its completion notice arrives, that output IS the watch result: route it exactly as the call
+site routes `PLANNER_STALL_RESULT`/`CHECKER_STALL_RESULT`. Do not poll and do not schedule a
+wake-up (#4079). If the spawned agent's own completion result arrives first, stop the
+background call (the host's task-stop tool) before routing. A background call has no tool
+timeout, which is why this one call may last up to the threshold plus one interval; the
+foreground "single-cycle" rule below applies to hosts without `run_in_background`, which keep
+the per-cycle `gsd_stall_watch` call. The cycle semantics, interval and threshold are
+unchanged.
 
 **Never a wake-up call between cycles (#4079):** while the orchestrator waits
 between `gsd_stall_watch` cycles, it must NOT call `ScheduleWakeup` (or any
@@ -416,5 +435,24 @@ gsd_stall_watch() {
     [ -n "$(find -H "$_d" -maxdepth 1 -type f -name "$_p" -mmin "-${PLANNER_STALL_INTERVAL_MINUTES}" 2>/dev/null)" ] && artifact_fresh="true"
   fi
   gsd_stall_should_recover "$elapsed" "$PLANNER_STALL_THRESHOLD_MINUTES" "$marker_found" "$artifact_fresh"
+}
+
+# gsd_stall_watch_loop — same arguments as gsd_stall_watch. Repeats it while the result is
+# waiting/active and prints only the first other result (#6409). Meant to run as ONE
+# background call (see "Background hosts"): each cycle still sleeps one interval, so no
+# single sleep exceeds PLANNER_STALL_INTERVAL_MINUTES, and the call ends exactly when the
+# foreground repetition would have.
+gsd_stall_watch_loop() {
+  local result
+  # A non-numeric dispatch_ts would make gsd_stall_watch restart its clock every cycle, so
+  # `stalled` could never be reached and this unattended call would never end: end it now.
+  [[ "$1" =~ ^[0-9]+$ ]] || { echo stalled; return 0; }
+  while :; do
+    result=$(gsd_stall_watch "$@")
+    case "$result" in
+      waiting|active) ;;
+      *) printf '%s\n' "$result"; return 0 ;;
+    esac
+  done
 }
 ```
