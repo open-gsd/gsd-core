@@ -267,4 +267,11 @@ alongside `pending_count`/`blocked_count`/`skipped_no_reason`, and its issues-ro
 (`diagnose_issues` vs. proceeding toward promotion) reads `unresolved_issues`, not the raw
 `issues` count from `## Summary`. The raw `issues` count is unchanged and still drives the
 presented summary numbers.
+
+## § 5 — canonicalizing the report after human UAT (#4663)
+
+Blocked rows are not issues, so zero issues can mean that the session observed nothing. The
+`--uat-only` form of the phase-close predicate skips the verification-status blockers, because the
+report still reads `human_needed` here and the full predicate could never pass. `passed` means at
+least one UAT check passed, with no row pending, blocked, failed, or skipped without a reason.
 ```
