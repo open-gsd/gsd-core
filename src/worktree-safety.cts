@@ -2766,7 +2766,7 @@ interface ReapScan {
 }
 
 /** #7122: `fs.Stats.ino` is a Number (53 bits); a Windows file id is 64, so two directories can compare equal as Numbers. */
-interface ExactIdentity { dev: bigint; ino: bigint; birthtimeMs: number }
+interface ExactIdentity { dev: bigint; ino: bigint; birthtimeNs: bigint }
 
 interface ResidueSweep {
   topLevel: string;
@@ -2812,6 +2812,9 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const claudeStat = lstatSafe(claudeDir);
   if (claudeStat === null) return { scan: 'absent', sweep: null };
   if (claudeStat.isSymbolicLink() || !claudeStat.isDirectory()) return { scan: 'aliased', sweep: null };
+  // The exact identity is read BEFORE the Number-typed stat: a root replaced between the two reads then leaves the
+  // old directory's evidence paired with the new one, which the removal check rejects.
+  const rootExact = (deps.identitySafe || defaultIdentitySafe)(root);
   const rootStat = lstatSafe(root);
   if (rootStat === null) return { scan: 'absent', sweep: null };
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || canonicalPath(root) !== root) return { scan: 'aliased', sweep: null };
@@ -2831,7 +2834,7 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   }
   return {
     scan: 'scanned',
-    sweep: { topLevel, claudeDir, root, rootIdent: { dev: rootStat.dev, ino: rootStat.ino, birthtimeMs: rootStat.birthtimeMs }, rootExact: (deps.identitySafe || defaultIdentitySafe)(root), names, registered },
+    sweep: { topLevel, claudeDir, root, rootIdent: { dev: rootStat.dev, ino: rootStat.ino, birthtimeMs: rootStat.birthtimeMs }, rootExact, names, registered },
   };
 }
 
@@ -3053,7 +3056,7 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, exp
   const sameExact = (p: string, want: ExactIdentity | null): boolean => {
     if (want === null) return false;
     const now = identitySafe(p);
-    return now !== null && now.dev === want.dev && now.ino === want.ino && (now.ino !== 0n || now.birthtimeMs === want.birthtimeMs);
+    return now !== null && now.dev === want.dev && now.ino === want.ino && (now.ino !== 0n || now.birthtimeNs === want.birthtimeNs);
   };
 
   // 1. Right before removing: the chain is still real directories, and the candidate is still a real directory
@@ -3121,11 +3124,12 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
 
   for (const name of [...sweep.names].sort()) {
     const dir = path.join(sweep.root, name);
+    // #7122: the full-width identity is read before the Number-typed stat, so a directory swapped in between the two
+    // reads fails the removal check instead of lending its identity to the old directory's evidence.
+    const exact = identitySafe(dir);
     const stat = lstatSafe(dir);
     // A link or a plain file is not a candidate; links are never followed.
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) continue;
-    // #7122: read the full-width identity right away, before anything slow runs.
-    const exact = identitySafe(dir);
     if (lstatSafe(path.join(dir, '.git')) !== null) continue;
     const topNames = readDirSafe(dir);
     // D1 harness identity: the reserved removal name is trusted by contract and needs neither the harness name nor a branch.
@@ -3288,7 +3292,7 @@ function defaultLstatSafe(p: string): fs.Stats | null {
 function defaultIdentitySafe(p: string): ExactIdentity | null {
   try {
     const s = fs.lstatSync(p, { bigint: true });
-    return { dev: s.dev, ino: s.ino, birthtimeMs: Number(s.birthtimeMs) };
+    return { dev: s.dev, ino: s.ino, birthtimeNs: s.birthtimeNs };
   } catch {
     return null;
   }
