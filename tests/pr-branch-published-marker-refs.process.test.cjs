@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { refOf } = require('./helpers/isolated-env.cjs');
+const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { createTempDir } = require('./helpers.cjs');
 const { BUILT, HOSTILE, git, refkeyFn, commitAll, write, commitRound, publish, runSh, refKeys, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, replayed, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 

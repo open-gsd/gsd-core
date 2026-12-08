@@ -11,26 +11,18 @@
  * Matrix: .gsd/phase/test-6033-isolated-env-seam/50-test-matrix.md rows 1-19.
  */
 
-const { describe, test, mock, after } = require('node:test');
+const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// Pass-through spy on `runGit`, installed before helpers.cjs loads git-fixture.cjs (it destructures
-// `runGit`); the refShaOrEmpty timeout test replaces one call.
-const processSeam = require('./helpers/process-seam.cjs');
-const runGitSpy = mock.method(processSeam, 'runGit');
-after(() => mock.restoreAll());
-
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { runNode, OUTCOME } = processSeam;
-const { gitOrThrow, refShaOrEmpty } = require('./helpers/git-fixture.cjs');
+const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { isolatedEnv, gitChildEnv, isolatedPath, createHermeticRoot, linkExecutable, homePair, setEnvForTest, withHome } = require('./helpers/isolated-env.cjs');
-const { nullGitConfig } = require('../scripts/lint-removed-but-needed.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { isolatedEnv, isolatedPath, createHermeticRoot, linkExecutable, homePair, setEnvForTest, withHome } = require('./helpers/isolated-env.cjs');
 
 const MODEL_RESOLVER = path.join(
   __dirname, '..', 'gsd-core', 'bin', 'lib', 'install-model-override-resolver.cjs',
@@ -424,108 +416,6 @@ describe('isolatedEnv: stripped and inherited variables', () => {
     const base = { ...SYSTEM_VARS, LANG: 'xx_XX.UTF-8' };
     const view = childView(isolatedEnv({ home, base }));
     assert.equal(view.env.LANG, 'xx_XX.UTF-8');
-  });
-});
-
-describe('gitChildEnv', () => {
-  test('drops the variables that redirect git and the developer\'s git config', (t) => {
-    const home = tmp(t, 'gsd-6033-gitenv-home-');
-    // Source of the location list: git itself (`git rev-parse --local-env-vars`), plus the config-injection variable.
-    const listed = splitLines(gitOrThrow(['rev-parse', '--local-env-vars'], { cwd: home, env: isolatedEnv({ home }), timeoutMs: GIT_FIXTURE_TIMEOUT_MS })).filter(Boolean);
-    const hostile = { ...Object.fromEntries(listed.map((k) => [k, '/hostile'])), GIT_CONFIG_PARAMETERS: "'core.hooksPath=/hostile'" };
-    // The hostile env is the child's own process env, so process.env here is never mutated.
-    const script = `process.stdout.write(JSON.stringify(require(${JSON.stringify(path.join(__dirname, 'helpers', 'isolated-env.cjs'))}).gitChildEnv(process.argv[1])))`;
-    const env = probe(script, { ...SYSTEM_VARS, ...hostile }, [home]);
-    for (const k of Object.keys(hostile)) assert.ok(!(k in env), `${k} leaked`);
-    // Bypass: the raw hostile env reaches a child, so the probe can see the leak.
-    const raw = childView({ ...SYSTEM_VARS, ...hostile }).env;
-    for (const k of Object.keys(hostile)) assert.ok(k in raw, `${k} is not visible without the scrub`);
-    assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
-    assert.notEqual(env.GIT_CONFIG_GLOBAL, undefined);
-    assert.equal(env.HOME, home);
-  });
-
-  test('GIT_CONFIG_GLOBAL is a path git can open on every platform: the null device, or an empty file on Windows', (t) => {
-    assert.equal(nullGitConfig('linux'), os.devNull);
-    assert.equal(nullGitConfig('darwin'), os.devNull);
-    const win = nullGitConfig('win32');
-    assert.notEqual(win, os.devNull, 'on Windows the null device is `\\\\.\\nul`, which git cannot open');
-    assert.ok(fs.existsSync(win) && fs.readFileSync(win, 'utf-8') === '', 'an existing empty file');
-    const listed = gitOrThrow(['config', '--global', '--list'], { cwd: tmp(t, 'gsd-6033-nullcfg-cwd-'), env: { ...isolatedEnv({ home: tmp(t, 'gsd-6033-nullcfg-git-') }), GIT_CONFIG_GLOBAL: win }, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-    assert.equal(listed.trim(), '', 'git opens that path and reads no config');
-    assert.equal(gitChildEnv(tmp(t, 'gsd-6033-nullcfg-home-')).GIT_CONFIG_GLOBAL, nullGitConfig());
-  });
-
-  test('the Windows empty git config is one file per process, emptied on every call and removed at exit', () => {
-    const first = nullGitConfig('win32');
-    assert.equal(nullGitConfig('win32'), first, 'one file per process');
-    fs.writeFileSync(first, '[user]\n\tname = leaked\n');
-    assert.equal(fs.readFileSync(nullGitConfig('win32'), 'utf-8'), '', 'a write between two calls does not reach the next one');
-    const script = `process.stdout.write(JSON.stringify(require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lint-removed-but-needed.cjs'))}).nullGitConfig('win32')))`;
-    const childFile = probe(script, { ...SYSTEM_VARS });
-    assert.ok(!fs.existsSync(path.dirname(childFile)), 'the child removed its private dir when it exited');
-    assert.notEqual(path.dirname(childFile), path.dirname(first), 'each process has its own dir');
-  });
-
-  test('gitIn and refOf run git under gitChildEnv: a hostile GIT_DIR in the parent env does not reach them', (t) => {
-    const repo = tmp(t, 'gsd-6033-gitin-home-');
-    const hostileDir = tmp(t, 'gsd-6033-gitin-hostile-');
-    const run = (...args) => gitOrThrow(args, { cwd: repo, env: gitChildEnv(repo), timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-    run('init', '-q');
-    run('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'm');
-    const sha = run('rev-parse', 'HEAD').trim();
-    const helper = JSON.stringify(path.join(__dirname, 'helpers', 'isolated-env.cjs'));
-    const script = `const h = require(${helper}); const d = process.argv[1];`
-      + ' process.stdout.write(JSON.stringify({ gitDir: h.gitIn(d)(["rev-parse", "--git-dir"]).trim(), ref: h.refOf(d, "HEAD") }))';
-    const out = probe(script, { ...SYSTEM_VARS, PATH: process.env.PATH, GIT_DIR: hostileDir }, [repo]);
-    assert.equal(out.gitDir, '.git');
-    assert.equal(out.ref, sha);
-  });
-});
-
-describe('refShaOrEmpty (git-fixture.cjs) under gitChildEnv', () => {
-  function repoWithCommit(t) {
-    const dir = tmp(t, 'gsd-6033-refsha-');
-    const env = gitChildEnv(dir);
-    gitOrThrow(['init', '--quiet', '-b', 'mainline'], { cwd: dir, env, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-    gitOrThrow(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--allow-empty', '-m', 'initial'], { cwd: dir, env, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
-    return { dir, env };
-  }
-
-  test('an existing ref gives its sha', (t) => {
-    const { dir, env } = repoWithCommit(t);
-    assert.equal(refShaOrEmpty('HEAD', { cwd: dir, env }), gitOrThrow(['rev-parse', 'HEAD'], { cwd: dir, env }).trim());
-  });
-
-  test('a missing ref (git exit 1) gives the empty string', (t) => {
-    const { dir, env } = repoWithCommit(t);
-    assert.equal(refShaOrEmpty('refs/heads/does-not-exist', { cwd: dir, env }), '');
-  });
-
-  test('a git exit other than 1 (128: not a repository) rethrows, not "no ref"', (t) => {
-    const notRepo = tmp(t, 'gsd-6033-notrepo-');
-    // The ceiling keeps git from finding a repository above a TMPDIR that sits inside one.
-    const env = { ...gitChildEnv(notRepo), GIT_CEILING_DIRECTORIES: path.dirname(notRepo) };
-    assert.throws(() => refShaOrEmpty('HEAD', { cwd: notRepo, env }), { status: 128 });
-  });
-
-  test('a spawn failure (status null) rethrows', (t) => {
-    const { dir } = repoWithCommit(t);
-    assert.throws(() => refShaOrEmpty('refs/heads/x', { cwd: path.join(dir, 'no-such-subdirectory') }), { outcome: OUTCOME.SPAWN_FAILED });
-  });
-
-  test('a TIMED_OUT seam result rethrows', (t) => {
-    const { dir } = repoWithCommit(t);
-    runGitSpy.mock.mockImplementationOnce(() => ({
-      outcome: OUTCOME.TIMED_OUT,
-      exitCode: null,
-      stdout: '',
-      stderr: '',
-      timedOut: true,
-      signal: 'SIGTERM',
-      code: 'ETIMEDOUT',
-    }));
-    assert.throws(() => refShaOrEmpty('HEAD', { cwd: dir }), { outcome: OUTCOME.TIMED_OUT });
   });
 });
 

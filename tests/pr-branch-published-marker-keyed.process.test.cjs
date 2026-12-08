@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { refOf } = require('./helpers/isolated-env.cjs');
+const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { readWorkflowText, extractDeclarationLines } = require('./helpers/pr-branch-filter.cjs');
 const { MARKER, git, refkeyFn, refKeys, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, markerOf, builtOf, replayed, squashMerge, onlyRound2, ghPrelude, boundsOf, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 

@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { refOf } = require('./helpers/isolated-env.cjs');
+const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { readWorkflowText, extractBashBlockContaining, extractPickLoop } = require('./helpers/pr-branch-filter.cjs');
 const { MARKER, printedCmd, lookupHelperLines, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 

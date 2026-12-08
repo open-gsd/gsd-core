@@ -15,7 +15,7 @@ const { cleanup, createTempDir } = require('../helpers.cjs');
 const { toLegacyResult } = require('./git-fixture.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { gitChildEnv, gitIn, refOf } = require('./isolated-env.cjs');
+const { gitChildEnv, gitIn, refOf } = require('./pr-branch-filter.cjs');
 
 const {
   readWorkflowText,

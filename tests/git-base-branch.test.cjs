@@ -36,8 +36,10 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
 const { gitOrThrow, throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { gitChildEnv, gitIn, refOf } = require('./helpers/isolated-env.cjs');
 const {
+  gitChildEnv,
+  gitIn,
+  refOf,
   extractBashBlockContaining,
   extractDeclarationLines,
   TRANSIENT_DIRS_MARKER,

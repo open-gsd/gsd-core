@@ -11,7 +11,8 @@ const { after, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { gitChildEnv, createHermeticRoot } = require('./helpers/isolated-env.cjs');
+const { createHermeticRoot } = require('./helpers/isolated-env.cjs');
+const { gitChildEnv } = require('./helpers/pr-branch-filter.cjs');
 const { lookupHelperLines, prMergedFns, useRepos, commitRound, publish, squashMerge } = require('./helpers/pr-branch-published-fixture.cjs');
 
 // Every zsh run, the probe included, gets a fixture home: the developer's .zshenv never loads.

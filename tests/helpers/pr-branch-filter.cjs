@@ -44,6 +44,31 @@ const { escapeRegex: escapeRe } = require('../../gsd-core/bin/lib/pattern.cjs');
 const { normalizeEol } = require('../../gsd-core/bin/lib/text-lines.cjs');
 const { createTempDir, cleanup } = require('../helpers.cjs');
 const { runHook } = require('./process-seam.cjs');
+const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
+const { isolatedEnv } = require('./isolated-env.cjs');
+const { scrubGitLocationEnv } = require('../../gsd-core/bin/lib/read-only-git-env.cjs');
+
+// gitOrThrow alone inherits the developer's git config and a hook's GIT_DIR, so the fixture repos run under this env.
+// HOME is the fixture, so no global config is read; GIT_CONFIG_GLOBAL stays unset because git on Windows cannot open os.devNull.
+function gitChildEnv(home) {
+  const base = Object.fromEntries(Object.entries(scrubGitLocationEnv(process.env))
+    .filter(([k]) => !/^GIT_(CONFIG|CEILING_|TEMPLATE_|EXEC_|ATTR_)/i.test(k)));
+  return isolatedEnv({ home, base, override: { GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: home } });
+}
+
+function gitIn(dir, timeoutMs = GIT_FIXTURE_TIMEOUT_MS) {
+  return (args) => gitOrThrow(args, { cwd: dir, env: gitChildEnv(dir), timeoutMs });
+}
+
+// '' only when git ran and found no such ref (exit 1): a timeout or a failed git never reads as "no ref".
+function refOf(dir, ref, timeoutMs = GIT_FIXTURE_TIMEOUT_MS) {
+  try {
+    return gitIn(dir, timeoutMs)(['rev-parse', '-q', '--verify', ref]).trim();
+  } catch (e) {
+    if (e.status === 1) return '';
+    throw e;
+  }
+}
 
 const WORKFLOW_PATH = path.join(__dirname, '..', '..', 'gsd-core', 'workflows', 'pr-branch.md');
 
@@ -251,6 +276,9 @@ const otherPlanningPaths = (files, opts) => {
 const LOCALE_STRICT_TR = `unset LC_ALL\ntr() { [ "$1" != '\\0' ] || [ "\${LC_ALL:-}" = C ] || { echo 'tr: Illegal byte sequence' >&2; return 1; }; command tr "$@"; }`;
 
 module.exports = {
+  gitChildEnv,
+  gitIn,
+  refOf,
   LOCALE_STRICT_TR,
   WORKFLOW_PATH,
   parseWorkflow,
