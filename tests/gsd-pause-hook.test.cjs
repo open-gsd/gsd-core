@@ -408,6 +408,19 @@ describe('the settled handoff and the clear command', () => {
     assert.equal(fs.existsSync(path.join(autopauseDir(w), 'pending.4242.json')), false);
   });
 
+  test('keepSessionNeverLingers: with no clear_command the record is spent at the first stop', () => {
+    const w = world({ used: 10, pair: NOW - MINUTE });
+    write(path.join(autopauseDir(w), 'request.4242.json'), { mode: 'keep-session', at: new Date(NOW).toISOString() });
+    assert.equal(w.run().outcome, 'allow');
+    assert.equal(fs.existsSync(path.join(autopauseDir(w), 'request.4242.json')), false);
+  });
+
+  test('keepSessionNeverLingers: a keep-session record does not arm the request stage', () => {
+    const w = world({ used: 10, pair: NOW - MINUTE });
+    write(path.join(autopauseDir(w), 'request.4242.json'), { mode: 'keep-session', at: new Date(NOW).toISOString() });
+    assert.equal(w.run().output, null);
+  });
+
   test('unknownHostFailsClosed: no host means no pending record and no spawn, while the request still works', () => {
     const w = world({ used: 90, defaults, pair: NOW - MINUTE, host: null });
     assert.equal(w.run().output.decision, 'block');

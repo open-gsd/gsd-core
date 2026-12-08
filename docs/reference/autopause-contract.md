@@ -1,0 +1,57 @@
+# Autopause contract
+
+Reference for the default-off `autopause` capability (#4846, [ADR-7025](../adr/7025-autopause-host-hooks-and-clear-handoff.md)): the records it keeps, the environment each user command receives, and the operator entry. Claude Code only. For configuration keys see [Autopause Settings](../CONFIGURATION.md#autopause-settings-autopause); for the steps to turn it on see [Pause and resume unattended](../how-to/pause-and-resume-unattended.md).
+
+## State directory
+
+`.planning/autopause/` under the project. It is created only when a record is written. If it, or `.planning/`, is present but not a plain directory (a committed symlink), nothing is written and the operator entry reports `state-directory-unsafe`.
+
+## Records
+
+Every record is one JSON object, at most 4096 bytes, read without following links. `<pid>` is the process id of the Claude Code process that hosts the session.
+
+| File | Written by | Fields | Meaning |
+|------|-----------|--------|---------|
+| `request.<pid>.json` | `/gsd-autopause request`, `/gsd-autopause keep`, `/gsd-pause-work --request-now`, `--keep-session` | `mode` (`request-now` or `keep-session`), `at` (ISO time) | `request-now`: the next Stop asks the session to pause even below the threshold. `keep-session`: the next clear stage skips `clear_command`. Replaced atomically; the Stop hook renames it to `request.<pid>.done.json` when it acts. |
+| `requested.<session_id>.json` | Stop hook | `at` (ms since epoch), `used_pct` | When this session was last asked to pause; mutes a new request for `request_interval_minutes`. |
+| `pending.<pid>.json` | Stop hook | `host_pid`, `host_started_at`, `old_session_id`, `role_id`, `handoff` (`json`, `md`), `created_at` | The pause-to-resume handshake. Created exclusively before `clear_command` starts, so the command starts once per pause. Older than `pending_ttl_minutes`: ignored and removed. |
+| `pending.<pid>.claimed.json` | resume hook | as `pending` | A pending record the resume hook took. |
+| `resumed.<pid>.json` | resume hook | `host_pid`, `host_started_at`, `old_session_id`, `session_id`, `role_id`, `claimed_as`, `resumed_at`, `session_resume` (`ok` or `failed`), `commit` (`skipped`, `requested` or `failed`) | What the last resume did. |
+
+The handoff pair the hooks watch is the session's own role-keyed slot, `HANDOFF.latest.<role_id>.json` and `.continue-here.latest.<role_id>.md`, in `.planning/` (ADR-4962). A session without a role has no pair and is never cleared.
+
+## Process identity
+
+The hooks decide "this record is mine" by the host process id, found by walking the hook's own process ancestry to a `claude` executable (`ps` on POSIX). `<CLAUDE_CONFIG_DIR or ~/.claude>/sessions/<pid>.json` (`startedAt`, `sessionId`, optional `name`) is read for the session start and name and is accepted only when its start agrees with the process table within 5 seconds. That file is an unpublished Claude Code internal: when it changes or is absent, the cycle degrades to the unclaimed-handoff listing, never to a wrong claim. Windows has no reader here: the hooks degrade to the pause request and the listing, and the operator entry reports `host-process-unidentified`.
+
+## Environment of the user commands
+
+All four commands are honored only from `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`) and `GSD_AUTOPAUSE_<KEY>`; a project value is ignored. A command with no shell metacharacter is started as one program with no shell; any other is run through the platform shell. The values below are data and are never interpolated into the command text.
+
+| Command | Runs | Environment added to the session's own |
+|---------|------|-----------------------------------------|
+| `guard_command` | Stop hook, before a pause request; waited for; non-zero exit skips the request | `GSD_PAUSE_USED_PCT` |
+| `clear_command` | Stop hook, detached, once per pause | `GSD_CLEAR_CLAUDE_PID`, `GSD_CLEAR_SESSION_ID`, `GSD_CLEAR_SESSION_NAME`, `GSD_CLEAR_ROLE_ID`, `GSD_CLEAR_HANDOFF_JSON`, `GSD_CLEAR_CONTINUE_HERE`, `GSD_CLEAR_PENDING_FILE`, `GSD_CLEAR_CWD` |
+| `claim_command` | resume hook, after the claim | `GSD_RESUME_CLAUDE_PID`, `GSD_RESUME_OLD_SESSION_ID`, `GSD_RESUME_SESSION_ID`, `GSD_RESUME_SESSION_NAME`, `GSD_RESUME_ROLE_ID`, `GSD_RESUME_HANDOFF_JSON`, `GSD_RESUME_CONTINUE_HERE`, `GSD_RESUME_CWD` |
+| `context_command` | resume hook, before the handoff is consumed; stdout appended, at most 4 KB | same as `claim_command` |
+
+GSD ships no `clear_command`: how `/clear` is typed into the session (tmux `send-keys`, an IDE macro) is the project's own.
+
+## Operator entry
+
+`node gsd-pause-hook.js <subcommand>`, run on the staged file in the hooks directory, is the same file as the Stop hook with an argument. It prints exactly one JSON line and exits 0 for every outcome, including a refusal. `/gsd-autopause` and the `pause-work` workflow call it.
+
+| Subcommand | Output |
+|------------|--------|
+| `status` (or none) | autopause off: `{"autopause":"off","hint":…,"ignored":[…],"invalid":[…]}`. On: `autopause`, `threshold_used_pct`, `request_interval_minutes`, `pending_ttl_minutes`, `commands` (`guard`, `clear`, `claim`, `context`, each a boolean; the command text is never printed), `ignored`, `invalid`, `host` (`pid`, `via`, or null), `request` (the waiting mode or null), `pending` (boolean). |
+| `arm request-now`, `arm keep-session` | `{"autopause":"on","armed":true,"mode":…,"host_pid":…}`, plus `clear_command` (`set` or `unset`) for `request-now`. Refusals set `armed:false`: autopause off (`hint`), `reason` `host-process-unidentified`, `state-directory-unsafe` or `write-failed`. No record is written on a refusal. |
+| `logs` | `{"entries":[…]}`, the newest 20 `*.json` records, each with `name`, `mtime` and the fields above that are present; `unreadable:true` for a record that is oversize, malformed or not an object. |
+| anything else | `{"error":"usage","usage":"status \| arm request-now \| arm keep-session \| logs"}` |
+
+## Behavior with autopause off
+
+The Stop hook and the resume hook print nothing and write nothing (the resume hook does not list unclaimed handoffs either), and the operator entry's `arm` writes nothing. The context monitor's WARNING and CRITICAL messages are the ones it sent before autopause existed.
+
+## Which hook file the operator entry runs
+
+`/gsd-autopause` and the `/gsd-pause-work` arm step run `gsd-pause-hook.js` from the user-level hooks directory (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`) when it is staged there, and from the project's `.claude/hooks` only when it is not (a local install stages hooks nowhere else). The project copy is inside the same trust boundary as the project's `.claude/settings.json`, which already registers the hooks Claude Code runs. Both run from the project root the workflow resolved, so the record lands in the `.planning/autopause` directory the Stop hook reads. `logs` shows a record field only when it is a plain token of at most 64 characters; anything else prints `(not shown)`, because record files live in the repository.

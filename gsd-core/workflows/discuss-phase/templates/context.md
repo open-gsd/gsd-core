@@ -76,6 +76,12 @@ and friends) it happens to contain before writing it here. Taxonomy:
 ### [Category 2 that was discussed]
 - **D-03:** [Decision or preference captured] — **Reversibility:** [costly] — [rationale]
 
+### Process steps and multi-rule decisions
+[A decision the orchestrator carries out after the last plan (a process step such as "review and fix before verification")
+cannot be cited by a plan: tag it so the coverage gate does not track it, with the tag inside the bold next to the id:
+`- **D-NN [informational]:** <text>` (also `[folded]`, `[deferred]`). A decision that bundles several rules is cited as
+one id; split it into one `D-NN` per rule when each must be covered separately. Omit this subsection when unused.]
+
 ### Claude's Discretion
 [Areas where user said "you decide" — note that Claude has flexibility here]
 

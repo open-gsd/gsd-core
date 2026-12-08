@@ -644,3 +644,30 @@ describe('#1343 — parseDecisions tolerates freeform text before the colon (reg
     assert.strictEqual(ds[1].trackable, false);
   });
 });
+
+// ─── #6700: the gap report agrees with the decision-coverage gates on lettered citations ───
+
+describe('gap-analysis counts a lettered citation like the gates do (#6700)', () => {
+  function gaps(declared, planText) {
+    const tmpDir = createTempProject();
+    try {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-x');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '01-CONTEXT.md'), ['<decisions>', ...declared.map((id) => `- **${id}:** Rule ${id} of the datastore layout is enforced`), '</decisions>', ''].join('\n'));
+      fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), planText);
+      const r = runGsdTools(['gap-analysis', '--phase-dir', phaseDir], tmpDir);
+      assert.ok(r.success, r.error);
+      return Object.fromEntries(JSON.parse(r.output).rows.map((row) => [row.item, row.status]));
+    } finally {
+      cleanup(tmpDir);
+    }
+  }
+
+  test('D-08 declared, only D-08a and D-08b cited -> D-08 covered', () => {
+    assert.deepStrictEqual(gaps(['D-08'], '# Plan\n\nHonors D-08a and D-08b.\n'), { 'D-08': 'Covered' });
+  });
+
+  test('D-08 and D-08a declared, only D-08a cited -> D-08a covered, D-08 not', () => {
+    assert.deepStrictEqual(gaps(['D-08', 'D-08a'], '# Plan\n\nHonors D-08a.\n'), { 'D-08': 'Not covered', 'D-08a': 'Covered' });
+  });
+});
