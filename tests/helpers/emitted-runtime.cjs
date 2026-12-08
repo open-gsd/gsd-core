@@ -1167,14 +1167,26 @@ function extractSquashBuriedTrailers(rawBody, { cwd, timeoutMs }) {
 // co-author paragraph, and the acknowledgments the PR's own run honoured vanish (PR 7109 was ejected from
 // the queue for this). A body that ends in a paragraph made only of `Co-authored-by:` lines is read the way
 // the PR's own commit read: with that paragraph set aside, the preceding paragraph is the terminal block.
-const COAUTHOR_TAIL_RE = /\n\n(?:Co-authored-by:[^\n]*\n?)+\s*$/i;
+const COAUTHOR_LINE_RE = /^Co-authored-by:/i;
+
+/**
+ * The body up to (not including) a final paragraph made only of `Co-authored-by:` lines, or null when the body
+ * does not end that way. Scanned line by line: a regular expression over the whole body backtracks polynomially.
+ */
+function bodyBeforeCoAuthorTail(rawBody) {
+  const lines = rawBody.split('\n');
+  let end = lines.length;
+  while (end > 0 && lines[end - 1].trim() === '') end--;
+  let start = end;
+  while (start > 0 && COAUTHOR_LINE_RE.test(lines[start - 1])) start--;
+  if (start === end || start < 2 || lines[start - 1].trim() !== '') return null;
+  return lines.slice(0, start - 1).join('\n');
+}
 
 /** Ack values in the terminal trailer block that precedes a final all-`Co-authored-by:` paragraph. */
 function extractCoAuthorShadowedTrailers(rawBody, { cwd, timeoutMs }) {
-  const m = COAUTHOR_TAIL_RE.exec(rawBody);
-  if (!m) return { hash: [], growth: [] };
-  const head = rawBody.slice(0, m.index);
-  if (!head.trim()) return { hash: [], growth: [] };
+  const head = bodyBeforeCoAuthorTail(rawBody);
+  if (head === null || !head.trim()) return { hash: [], growth: [] };
   let parsed;
   try {
     parsed = ackTrailerGit(['interpret-trailers', '--parse'], { cwd, timeoutMs, input: `${head}\n` });
