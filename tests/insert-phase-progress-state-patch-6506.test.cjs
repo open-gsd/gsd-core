@@ -142,30 +142,30 @@ describe('#6506 phase.insert writes the Progress table row and the execution-ord
   });
 });
 
-describe('#6506 parsePhaseFromProse names the phase from a parenthetical attached to its id', () => {
-  const nameOf = (value) => parsePhaseFromProse(value).name;
+describe('#6506 parenNameAfterPhaseId names the phase from a parenthetical attached to its id', () => {
+  const { parenNameAfterPhaseId } = require('../gsd-core/bin/lib/phase-id.cjs');
 
-  test('[happy] the parenthetical wins over a status note after the dash', () => {
-    assert.equal(nameOf('01.1 (Hotfix pass) — not planned yet. Phase 1 closed'), 'Hotfix pass');
+  test('[happy] the parenthetical on the id is the name, whatever note follows the dash', () => {
+    assert.equal(parenNameAfterPhaseId('01.1 (Hotfix pass) — not planned yet. Phase 1 closed'), 'Hotfix pass');
+    assert.equal(parenNameAfterPhaseId('Phase 4 (Printable Output)'), 'Printable Output');
   });
 
-  test('[control] the shapes the writers produce keep their names', () => {
-    assert.equal(nameOf('4 — Printable Output (aside)'), 'Printable Output');
-    assert.equal(nameOf('4 (Printable Output) — EXECUTING'), 'Printable Output');
-    assert.equal(nameOf('4 — COMPLETE'), null);
-    assert.equal(nameOf('4 (slug) — Milestone: Title'), 'slug');
-    assert.equal(nameOf('4 — Printable Output'), 'Printable Output');
-    // a status word, a version or a count in the parenthetical is an aside, so the dash name still wins
-    assert.equal(nameOf('4 (complete) — Printable Output'), 'Printable Output');
-    assert.equal(nameOf('3 (v1.0) — Foo'), 'Foo');
-    assert.equal(nameOf('12 (2 of 3 plans) — Name'), 'Name');
+  test('[control] asides, absent parentheticals and a mid-text parenthetical give no name', () => {
+    for (const aside of ['4 (complete) — Printable Output', '3 (v1.0) — Foo', '12 (2 of 3 plans) — Name', '4 — Printable Output (aside)', '4 — COMPLETE', '4 (ready to execute) — x', '', null]) {
+      assert.equal(parenNameAfterPhaseId(aside), null, String(aside));
+    }
   });
 
-  test('[property] N (name) — tail names the phase for any note after the dash', () => {
+  test('[control] the shared parser keeps the dash-name precedence #2821 chose', () => {
+    assert.equal(parsePhaseFromProse('4 (Printable Output) — Real Name').name, 'Real Name');
+    assert.equal(parsePhaseFromProse('4 — Printable Output (aside)').name, 'Printable Output');
+  });
+
+  test('[property] N (name) — note yields name for any non-status name', () => {
     const word = fc.stringMatching(/^[A-Za-z][A-Za-z ]{0,18}[A-Za-z]$/).filter((w) => !/^(complete|executing|not started|planning|planned|ready.*|done|in progress|blocked|paused|verifying)$/i.test(w) && !isPlannedPhaseStatusPhrase(w));
     const tail = fc.stringMatching(/^[a-z][a-z .]{2,30}[a-z]$/);
     fc.assert(fc.property(fc.integer({ min: 1, max: 99 }), word, tail, (n, name, note) => {
-      assert.equal(nameOf(`${n} (${name}) — ${note}`), name.trim());
+      assert.equal(parenNameAfterPhaseId(`${n} (${name}) — ${note}`), name.trim());
     }));
   });
 });

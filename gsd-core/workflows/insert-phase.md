@@ -136,7 +136,7 @@ Expected response shape: `{ added: true, entry: "- Phase ... (URGENT)" }`
 
 <step name="verify_result">
 Read the result back before reporting success (#6506). A matched-field list shows what was touched, not
-whether the values are right. Read `.planning/ROADMAP.md` and `.planning/STATE.md` and confirm:
+whether the values are right. Read ROADMAP.md and STATE.md under `{planning_root}` and confirm:
 
 1. The checklist, the Progress table and the `Phases execute in numeric order:` line each include
    `{decimal_phase}`. When the `phase.insert` response carries `progress_table` or `execution_order` as
