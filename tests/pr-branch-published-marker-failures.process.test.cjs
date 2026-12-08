@@ -118,6 +118,32 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     assert.deepEqual(replayed(dir), ['r4.txt']);
   });
 
+  test('an unmerged pending build behind a hand-set marker is dropped without a command that moves the marker back', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    git(dir, 'branch', '-D', 'feature-pr');
+    git(dir, 'update-ref', MARKER, git(dir, 'rev-parse', 'feature'));
+    commitRound(dir, 2, 'two.txt');
+    const r = publish(dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /update-ref/);
+  });
+
+  // gh that always fails (a non-GitHub remote, not signed in) must not trap the user: the printed command clears the state.
+  test('with a failing gh and an unmerged -pr, the printed discard command lets the next run publish', () => {
+    const dir = repo();
+    commitRound(dir, 1);
+    assert.equal(publish(dir).status, 0);
+    commitRound(dir, 2, 'two.txt');
+    const failing = () => ({ prelude: ghPrelude(repo, builtOf(dir), 'main', 1) });
+    const r = publish(dir, 'main', failing());
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(runSh(printedCmd(r.stderr, 'discard'), dir).status, 0);
+    const again = publish(dir, 'main', { prelude: ghPrelude(repo, git(dir, 'rev-parse', 'feature'), 'main', 1) });
+    assert.equal(again.status, 0, again.stderr);
+  });
+
   // An unpublished commit whose committer date is older than the rebased published copy; only --topo-order keeps the order.
   test('rebased branch with a clock-skewed unpublished commit on top: the published copy is still the base', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);

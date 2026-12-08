@@ -187,11 +187,11 @@ fi
 PR_WT=$(_to git for-each-ref --format='%(worktreepath)' "refs/heads/$PR_BRANCH") || { echo "Cannot list the worktrees; re-run." >&2; exit 1; }
 [ -z "$PR_WT" ] || { echo "$_P is checked out in $(printf '%s' "$PR_WT" | LC_ALL=C tr -c '[:print:]' '?'): check out another branch there, then re-run." >&2; exit 1; }
 # A leftover -pr branch is reset only when already merged. Refuse before handle_sub_repos pushes or opens PRs.
-[ -z "$PR_BRANCH_TIP" ] || [ -n "$PR_BRANCH_MERGED" ] || [ -z "$LOOKUP_FAILED" ] || { echo "Cannot check whether $_P is merged; re-run." >&2; exit 1; }
+[ -z "$PR_BRANCH_TIP" ] || [ -n "$PR_BRANCH_MERGED" ] || [ -z "$LOOKUP_FAILED" ] || { echo "Cannot check whether $_P is merged. Re-run, or discard it, then re-run:" >&2; echo "  discard: git branch -D $(shq "$PR_BRANCH")" >&2; exit 1; }
 if [ -n "$PR_BRANCH_TIP" ] && { [ -z "$PR_BRANCH_MERGED" ] || [ "$PENDING_VERDICT" = unproven ]; }; then
   if [ -z "$PR_BRANCH_MERGED" ]; then echo "$_P exists and is not merged into $_T (if it was merged on a remote $_T, update $_T and re-run). Else choose one, then re-run:" >&2
   else echo "$_P is merged into $_T but no longer holds the pending build $PENDING_TIP. Choose one, then re-run:" >&2; fi
-  if [ "$PENDING_VERDICT" != promote ] && git rev-parse -q --verify "$PENDING_REF" >/dev/null; then
+  if [ "$PENDING_VERDICT" != promote ] && [ "$PENDING_VERDICT" != stale ] && git rev-parse -q --verify "$PENDING_REF" >/dev/null; then
     echo "  published (re-anchor): git update-ref $(shq "$MARKER_REF") \$(git rev-parse $(shq "$PENDING_REF")) && git branch -D $(shq "$PR_BRANCH") && $DISCARD_PENDING" >&2
     echo "  discard: git branch -D $(shq "$PR_BRANCH") && $DISCARD_PENDING" >&2
   else

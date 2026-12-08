@@ -58,10 +58,18 @@ if [ -n "$PENDING_TIP" ]; then
   elif [ -n "$PR_BRANCH_MERGED" ] && { _lkv _ahead git rev-list --count "$PR_BRANCH_TIP" --not "$PR_BUILT_TIP" 2>/dev/null; [ "$_ahead" != 0 ]; }; then PENDING_VERDICT=unproven
   else PENDING_VERDICT=drop
   fi
-  [ "$PENDING_VERDICT" != promote ] && [ -n "$LOOKUP_FAILED" ] && {
+  # A pending build at or behind a marker that was re-anchored by hand is stale, whatever its verdict: drop it, so neither the marker nor BASE moves back.
+  if [ -n "$MARKER_TIP" ]; then
+    _to git merge-base --is-ancestor "$PENDING_TIP" "$MARKER_TIP" 2>/dev/null; _a=$?
+    [ $_a -le 1 ] || { echo "Cannot check $MARKER_REF; re-run." >&2; exit 1; }
+    [ $_a != 0 ] || PENDING_VERDICT=stale
+  fi
+  [ "$PENDING_VERDICT" != promote ] && [ "$PENDING_VERDICT" != stale ] && [ -n "$LOOKUP_FAILED" ] && {
+    # The commands also delete a leftover -pr: without that, a gh that always fails would refuse it on every later run.
+    _D=${PR_BRANCH_TIP:+"git branch -D $(shq "$PR_BRANCH") && "}$DISCARD_PENDING
     echo "Cannot check whether the pending build is merged. Re-run, or choose one, then re-run:" >&2
-    echo "  published (re-anchor): git update-ref $(shq "$MARKER_REF") $PENDING_TIP && $DISCARD_PENDING" >&2
-    echo "  discard: $DISCARD_PENDING" >&2; exit 1; }
+    echo "  published (re-anchor): git update-ref $(shq "$MARKER_REF") $PENDING_TIP && $_D" >&2
+    echo "  discard: $_D" >&2; exit 1; }
 fi
 settle_pending() {
   case $PENDING_VERDICT in
@@ -74,11 +82,6 @@ settle_pending() {
   esac
 }
 
-# A pending build at or behind a marker that was re-anchored by hand is stale: drop it and keep the marker, so neither the marker nor BASE moves back.
-if [ "$PENDING_VERDICT" = promote ] && [ -n "$MARKER_TIP" ]; then
-  LK_OK=1 _lk git merge-base --is-ancestor "$PENDING_TIP" "$MARKER_TIP" 2>/dev/null && PENDING_VERDICT=stale
-  [ -z "$LOOKUP_FAILED" ] || { echo "Cannot check $MARKER_REF; re-run." >&2; exit 1; }
-fi
 [ "$PENDING_VERDICT" = promote ] && MARKER_TIP=$PENDING_TIP
 if [ -n "$MARKER_TIP" ]; then
   _to git merge-base --is-ancestor "$MARKER_TIP" "$CUR"; _a=$?
@@ -127,7 +130,7 @@ RW_PATHS_EOF
     esac
   fi
 elif [ -n "$PR_BRANCH_MERGED" ]; then
-  echo "WARNING: $_P is merged into $_T but nothing is recorded as published for $_B in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $CURRENT_BRANCH>" >&2
+  echo "WARNING: $_P is merged into $_T but nothing is recorded as published for $_B in $PR_MODE mode, so every commit is picked again. If an earlier publish is merged, re-anchor: git update-ref $(shq "$MARKER_REF") <last published commit on $_B>" >&2
 fi
 PUBLISHED_STATE_DONE=1
 ```
