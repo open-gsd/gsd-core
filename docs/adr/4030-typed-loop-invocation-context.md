@@ -34,7 +34,7 @@ it is told which workstream. Each
 resolution and hook activation use the invoking workstream.
 
 The resolver never treats a caller-supplied directory as a source of truth. It
-resolves `phaseDir` itself by calling `guardedFindPhase(cwd, phase,
+resolves `phaseDir` itself by calling `guardedFindPhase(ctx, phase,
 config.project_code, config.phase_naming)` (`src/phase-locator.cts`) — the same function `init.*`
 uses, not the bare `findPhaseInternal` it wraps — and surfaces both as an
 additive `context: { phase, phaseDir }` field, where `phaseDir` is the
