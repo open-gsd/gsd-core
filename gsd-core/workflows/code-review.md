@@ -44,11 +44,21 @@ _gsd_pick "${GSD_TOOLS:+${GSD_TOOLS%/*}/lib}" "$_gsd_rt/gsd-core/bin/lib" "$_gsd
 if [ -z "$GSD_LIB_DIR" ]; then echo "ERROR: code-review-flags.cjs not found in the GSD runtime. Looked in: ${GSD_TOOLS:+${GSD_TOOLS%/*}/lib, }${_gsd_rt}/gsd-core/bin/lib (and its .claude and .codex forms), ${_gsd_gr:-next to gsd_run (not on PATH)}, ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/lib, ${CODEX_HOME:-$HOME/.codex}/gsd-core/bin/lib. Reinstall: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi
 export GSD_LIB_DIR
 # gsd-resolve-lib end
+# #6237: keep the parse stage's stderr and refuse on an empty capture or a failed parse. A
+# discarded failure left every flag empty, so `--fix --all` silently took the review-only path.
+_gsd_flags_err="$(mktemp)"
+_gsd_flags_rc=0
 FLAGS_JSON=$(node -e "
   const { parseCodeReviewFlags } = require(require('path').join(process.env.GSD_LIB_DIR, 'code-review-flags.cjs'));
   const flags = parseCodeReviewFlags(process.argv.slice(1));
   process.stdout.write(JSON.stringify(flags));
-" -- "$@" 2>/dev/null)
+" -- "$@" 2>"$_gsd_flags_err") || _gsd_flags_rc=$?
+if [ -z "$FLAGS_JSON" ] || [ "$_gsd_flags_rc" -ne 0 ]; then
+  echo "ERROR: the code-review flag parse failed (exit ${_gsd_flags_rc}, no usable result); refusing to default every flag to off. Parser output: $(head -c 2000 "$_gsd_flags_err" 2>/dev/null)" >&2
+  rm -f "$_gsd_flags_err"
+  exit 1
+fi
+rm -f "$_gsd_flags_err"
 
 # Extract individual flag values from the IR
 FIX_FLAG=$(echo "$FLAGS_JSON" | node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync('/dev/stdin','utf-8')).fix))")
