@@ -3015,3 +3015,104 @@ describe('bug #5182 — the stall watch observes a GSD-owned return receipt, nev
     assert.ok(counts.active > 0 && counts.stalled > 0, `both outcomes must occur (active ${counts.active}, stalled ${counts.stalled})`);
   });
 });
+
+// #6409: on Claude Code a 300 s foreground watch cycle outlives the Bash tool's 120 s timeout (the
+// call is moved to the background and its result is lost) and a foreground `sleep` is refused.
+// `gsd_stall_watch_loop` is the one-background-call form: it repeats `gsd_stall_watch` in-shell and
+// prints only the first result that is not waiting/active, so its completion notice carries it.
+describe('gsd_stall_watch_loop: one background call that returns the first non-waiting result (#6409)', () => {
+  const shq = (value) => JSON.stringify(value);
+  /** Run the extracted helpers under a file-backed fake clock; `receiptOnSleep` writes the receipt during that sleep. */
+  function runLoop({ interval, threshold, receiptOnSleep = 0, artifactEverySleep = false, receiptArg, startOffsetSeconds = 0 }) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6409-'));
+    try {
+      const fwd = dir.replace(/\\/g, '/');
+      const receipt = `${fwd}/receipt`;
+      const phase = `${fwd}/phase`;
+      fs.mkdirSync(phase);
+      const start = 1700000000;
+      fs.writeFileSync(path.join(dir, 'clock'), String(start));
+      fs.writeFileSync(path.join(dir, 'count'), '0');
+      const script = [
+        extractStallFunctionsBash(),
+        `date() { if [ "$1" = "+%s" ]; then cat ${shq(`${fwd}/clock`)}; else command date "$@"; fi; }`,
+        `sleep() {`,
+        `  echo "$1" >> ${shq(`${fwd}/sleeps`)}`,
+        `  echo $(( $(cat ${shq(`${fwd}/clock`)}) + $1 )) > ${shq(`${fwd}/clock`)}`,
+        `  n=$(( $(cat ${shq(`${fwd}/count`)}) + 1 )); echo "$n" > ${shq(`${fwd}/count`)}`,
+        receiptOnSleep ? `  [ "$n" -ge ${receiptOnSleep} ] && printf '## PLANNING COMPLETE\\n' > ${shq(receipt)}` : '  :',
+        artifactEverySleep ? `  : > ${shq(`${phase}/01-PLAN.md`)}` : '  :',
+        `}`,
+        `PLANNER_STALL_INTERVAL_MINUTES=${interval}`,
+        `PLANNER_STALL_THRESHOLD_MINUTES=${threshold}`,
+        `gsd_stall_watch_loop ${start - startOffsetSeconds} ${shq(receiptArg === undefined ? receipt : receiptArg)} ${shq(`${phase}/*-PLAN.md`)} '## PLANNING COMPLETE'`,
+      ].join('\n') + '\n';
+      const run = runBashScript(script);
+      const sleepsPath = path.join(dir, 'sleeps');
+      const sleeps = fs.existsSync(sleepsPath) ? splitLines(fs.readFileSync(sleepsPath, 'utf8')).filter(Boolean).map(Number) : [];
+      return { run, sleeps };
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  test('a receipt arriving during the third cycle ends the loop with marker_received and nothing else on stdout', () => {
+    const { run, sleeps } = runLoop({ interval: 5, threshold: 99999, receiptOnSleep: 3 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, 'marker_received\n');
+    assert.deepEqual(sleeps, [300, 300, 300]);
+  });
+
+  test('no receipt and no artifact is stalled once the threshold is reached, not before', () => {
+    const { run, sleeps } = runLoop({ interval: 5, threshold: 10 });
+    assert.equal(run.stdout, 'stalled\n');
+    assert.deepEqual(sleeps, [300, 300], 'cycle 1 is 300 s (waiting); cycle 2 reaches 600 s');
+  });
+
+  test('fresh artifact activity keeps the loop going; only the receipt ends it', () => {
+    const { run, sleeps } = runLoop({ interval: 5, threshold: 10, receiptOnSleep: 4, artifactEverySleep: true });
+    assert.equal(run.stdout, 'marker_received\n', 'active is never printed as a result');
+    assert.equal(sleeps.length, 4);
+  });
+
+  test('a malformed dispatch_ts ends the loop as stalled at once instead of running forever', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6409-ts-'));
+    try {
+      const run = runBashScript([
+        extractStallFunctionsBash(), 'sleep() { :; }',
+        'PLANNER_STALL_INTERVAL_MINUTES=5', 'PLANNER_STALL_THRESHOLD_MINUTES=10',
+        `gsd_stall_watch_loop '$TS' '' ${shq(`${dir.replace(/\\/g, '/')}/*-PLAN.md`)} '## PLANNING COMPLETE'`,
+      ].join('\n') + '\n');
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout, 'stalled\n');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('an empty receipt path is a valid argument: the loop ends on the threshold', () => {
+    const { run } = runLoop({ interval: 5, threshold: 10, receiptArg: '' });
+    assert.equal(run.stdout, 'stalled\n');
+  });
+
+  test('a dispatch one second older than the threshold step stalls on the first cycle (boundary)', () => {
+    const { run, sleeps } = runLoop({ interval: 5, threshold: 10, startOffsetSeconds: 301 });
+    assert.equal(run.stdout, 'stalled\n');
+    assert.deepEqual(sleeps, [300], '601 s elapsed after one cycle is past the 600 s threshold');
+  });
+
+  for (const interval of [1, 2, 5]) {
+    test(`no single sleep is longer than one interval (interval ${interval} min)`, () => {
+      const { sleeps } = runLoop({ interval, threshold: 99999, receiptOnSleep: 3 });
+      assert.deepEqual(sleeps, [interval * 60, interval * 60, interval * 60]);
+    });
+  }
+
+  test('the helpers doc tells a run_in_background host to run the loop as ONE background call and keeps the per-cycle path for the rest', () => {
+    const doc = readStallHelpersDoc();
+    const section = blockAt(doc, '**Background hosts');
+    inOrder(section, ['run_in_background', 'gsd_stall_watch_loop', 'completion notice'], 'background-host paragraph');
+    assert.match(section, /120/, 'it names the host timeout the per-cycle call cannot meet');
+    assert.match(section, /without `run_in_background`/, 'hosts without run_in_background keep the per-cycle call');
+  });
+});
