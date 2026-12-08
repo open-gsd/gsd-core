@@ -29,6 +29,11 @@ The gate is happiest when:
 1. Every plan that implements a decision **cites the id** somewhere —
    `must_haves.truths: ["D-12: bit offsets exposed"]` or a `D-12:` mention
    in the plan body. Strict id match is the cheapest, deterministic path.
+   A decision with several rules can be cited by sub-rule: `D-08a` and
+   `D-08b` both count as citations of `D-08`, one lowercase letter at most
+   (`D-08ab` does not). The exception is a decision you declare yourself:
+   when CONTEXT.md declares both `D-08` and `D-08a`, citing `D-08a` covers
+   `D-08a` only, so cite `D-08` by its own id too.
 2. Soft phrase matching is a fallback for paraphrases — if a 6+-word slice
    of the decision text appears verbatim in a plan/summary, it counts.
 
