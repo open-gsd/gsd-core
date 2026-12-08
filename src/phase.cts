@@ -1593,21 +1593,28 @@ function comparePhaseIds(a: string, b: string): number {
 const spliceAfter = (raw: string, at: number, eol: string, line: string): string => `${raw.slice(0, at)}${eol}${line}${raw.slice(at)}`;
 
 /**
- * #6506: a phase inserted into a ROADMAP that already has a checklist also belongs in its Progress table and in the
+ * #6506: a phase recorded in a ROADMAP that already has a checklist also belongs in its Progress table and in the
  * `Phases execute in numeric order: 1 → 2 → 3` line, or the three disagree until someone edits the file by hand.
  * Only the template shape is edited: a milestone-grouped table, a missing table or an ambiguous archive report
- * `not updated` and leave the bytes alone. The order line is only touched when it is in the active milestone.
+ * `not updated` and leave the bytes alone. The order line is edited only inside the active milestone's Progress
+ * section; when it is absent or is not a plain id list, `order` says `not updated` while the table row stays.
  */
-function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: 'updated' | 'not updated' } {
+type ProgressWrite = 'updated' | 'not updated';
+
+function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
+  const untouched = { content: raw, progress: 'not updated' as ProgressWrite, order: 'not updated' as ProgressWrite };
   const archived = roadmapParserMod.maskArchivedDetails(raw, ctx);
-  if (archived.ambiguous) return { content: raw, progress: 'not updated' };
+  if (archived.ambiguous) return untouched;
   const inserted = foldPhaseId(id);
   let wrote = false;
-  // The new id is spelled the way the table already spells its phases (`1` or `01`).
-  const firstRowId = /^[ \t]*\|\s*(\d+(?:\.\d+)*)\.?\s/m.exec(archived.visible.slice(Math.max(0, archived.visible.search(/^[ \t]*\|.*\bPlans\b/im))))?.[1];
+  // The new id is spelled the way the table already spells its phases (`1` or `01`); without a header, as folded.
+  const headerAt = archived.visible.search(/^[ \t]*\|[^\n]*\bPlans\b/im);
+  const firstRowId = headerAt === -1 ? undefined : /^[ \t]*\|\s*(\d+(?:\.\d+)*)\.?\s/m.exec(archived.visible.slice(headerAt))?.[1];
   const spelled = firstRowId !== undefined && /^0\d/.test(firstRowId) ? id : inserted;
   const edited = editProgressTableSlice(archived.visible, (scoped: string) => {
-    if (findPhaseTableHeader(scoped) === -1 || /^[ \t]*\|[^\n]*\bMilestone\b[^\n]*\|/im.test(scoped)) return scoped;
+    const header = findPhaseTableHeader(scoped);
+    // A grouped table carries a `Milestone` column in its own header line; a later table's header is not that.
+    if (header === -1 || /\bMilestone\b/i.test(scoped.slice(header).split('\n', 1)[0])) return scoped;
     const cell: Record<string, string> = { Phase: `${spelled}. ${description}`, 'Plans Complete': '0/0', Status: 'Not started' };
     const r = insertTableRow(scoped, (col) => cell[col]);
     if (!r.ok) return scoped;
@@ -1625,17 +1632,21 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
     if (later !== -1) lines.splice(later, 0, ...lines.splice(last, 1));
     return lines.join('\n');
   }, archived.activeRange);
-  if (!wrote) return { content: raw, progress: 'not updated' };
-  const order = /^([ \t]*Phases execute in numeric order:[ \t]*)(\d[^\n]*?)[ \t]*$/m;
-  const visible = edited.replace(order, (line: string, lead: string, ids: string) => {
+  if (!wrote) return untouched;
+  let orderWrote = false;
+  // `[^\n]*` keeps the match linear; the trailing whitespace (and a CR) is split off afterwards.
+  const orderLine = /^([ \t]*Phases execute in numeric order:[ \t]*)(\d[^\n]*)$/m;
+  const visible = editRoadmapProgress(edited, (section: string) => section.replace(orderLine, (line: string, lead: string, tail: string) => {
+    const ids = tail.trimEnd();
     const tokens = ids.split(/[ \t]*→[ \t]*/);
     if (tokens.some((t) => !/^\d+(?:\.\d+)*$/.test(t)) || tokens.some((t) => foldPhaseId(t) === inserted)) return line;
     const at = tokens.findIndex((t) => comparePhaseIds(foldPhaseId(t), inserted) > 0);
     tokens.splice(at === -1 ? tokens.length : at, 0, spelled);
-    return `${lead}${tokens.join(' → ')}`;
-  });
+    orderWrote = true;
+    return `${lead}${tokens.join(' → ')}${tail.slice(ids.length)}`;
+  }), { active: archived.activeRange });
   const restored = archived.restore(visible);
-  return restored === null ? { content: raw, progress: 'not updated' } : { content: restored, progress: 'updated' };
+  return restored === null ? untouched : { content: restored, progress: 'updated', order: orderWrote ? 'updated' : 'not updated' };
 }
 
 /**
@@ -1643,14 +1654,16 @@ function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, 
  * Writes `- [ ] **Phase N: desc**` after the active milestone's checklist (for an insert: after
  * phase `after`'s own entries, else before the first later entry); with no checklist, a `N. desc | Not started` progress-table row;
  * with neither, nothing. Entries inside an open <details> (shipped blocks) are not the checklist.
+ * #6506: `phase add`, `add-batch` and `insert` (`withProgress`) also write the Progress table row and the execution-order
+ * line beside a checklist entry, and report each outcome.
  */
-function recordNewPhase(raw: string, ctx: ProjectContext, id: string | number, description: string, after?: string, label?: string, withProgress = false): { content: string; entry: 'checklist' | 'progress_table' | 'none'; progress_table?: 'updated' | 'not updated' } {
+function recordNewPhase(raw: string, ctx: ProjectContext, id: string | number, description: string, after?: string, label?: string, withProgress = false): { content: string; entry: 'checklist' | 'progress_table' | 'none'; progress_table?: ProgressWrite; execution_order?: ProgressWrite } {
   const recorded = recordNewPhaseEntry(raw, ctx, id, description, after, label);
-  // #6506: only `phase insert` asks for the Progress table row beside a checklist entry.
   if (!withProgress) return recorded;
-  if (recorded.entry === 'progress_table') return { ...recorded, progress_table: 'updated' };
-  if (recorded.entry === 'none') return { ...recorded, progress_table: 'not updated' };
-  return { ...recorded, ...(({ content, progress }) => ({ content, progress_table: progress }))(recordProgressTableEntry(recorded.content, ctx, String(id), description)) };
+  if (recorded.entry === 'progress_table') return { ...recorded, progress_table: 'updated', execution_order: 'not updated' };
+  if (recorded.entry === 'none' || label !== undefined) return { ...recorded, progress_table: 'not updated', execution_order: 'not updated' };
+  const written = recordProgressTableEntry(recorded.content, ctx, String(id), description);
+  return { ...recorded, content: written.content, progress_table: written.progress, execution_order: written.order };
 }
 
 function recordNewPhaseEntry(raw: string, ctx: ProjectContext, id: string | number, description: string, after?: string, label?: string): { content: string; entry: 'checklist' | 'progress_table' | 'none' } {
@@ -2239,7 +2252,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   if (convention === 'bracket') assertBracketGeneratedIdentity('phase add', config, customId);
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, config) : null;
 
-  const { newPhaseId, dirName, roadmapEntry } = withPlanningLock(ctx, () => {
+  const { newPhaseId, dirName, roadmapEntry, progressTable, executionOrder } = withPlanningLock(ctx, () => {
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add');
@@ -2297,10 +2310,10 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
 
     const insertAt = phaseEntryInsertOffset(rawContent, ctx, convention);
     const recorded = recordNewPhase(spliceRoadmapBlock(rawContent, insertAt, phaseEntry), ctx, _newPhaseId, description, undefined,
-      bracketContext && typeof _newPhaseId === 'number' ? renderPhaseId(bracketPhaseId(bracketContext, _newPhaseId)) : undefined);
+      bracketContext && typeof _newPhaseId === 'number' ? renderPhaseId(bracketPhaseId(bracketContext, _newPhaseId)) : undefined, true);
 
     platformWriteSync(roadmapPath, recorded.content, { verbatim: true });
-    return { newPhaseId: _newPhaseId, dirName: _dirName, roadmapEntry: recorded.entry };
+    return { newPhaseId: _newPhaseId, dirName: _dirName, roadmapEntry: recorded.entry, progressTable: recorded.progress_table, executionOrder: recorded.execution_order };
   });
 
   const titleWarning = describeGoalShapedTitle(description);
@@ -2316,6 +2329,8 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
     ),
     naming_mode: naming.phaseNaming,
     roadmap_entry: roadmapEntry,
+    // #6506: whether the Progress table row and execution-order line were written beside the checklist entry.
+    ...(progressTable ? { progress_table: progressTable, execution_order: executionOrder } : {}),
   };
   if (titleWarning) result['warning'] = titleWarning;
 
@@ -2452,10 +2467,11 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
       }
       const insertAt = phaseEntryInsertOffset(rawContent, ctx, convention);
       const recorded = recordNewPhase(spliceRoadmapBlock(rawContent, insertAt, phaseEntry), ctx, newPhaseId, description, undefined,
-        bracketContext && typeof newPhaseId === 'number' ? renderPhaseId(bracketPhaseId(bracketContext, newPhaseId)) : undefined);
+        bracketContext && typeof newPhaseId === 'number' ? renderPhaseId(bracketPhaseId(bracketContext, newPhaseId)) : undefined, true);
       rawContent = recorded.content;
       added.push({
         roadmap_entry: recorded.entry,
+        ...(recorded.progress_table ? { progress_table: recorded.progress_table, execution_order: recorded.execution_order } : {}),
         phase_number: typeof newPhaseId === 'number' ? newPhaseId : String(newPhaseId),
         padded:
           typeof newPhaseId === 'number' ? String(newPhaseId).padStart(2, '0') : String(newPhaseId),
@@ -2813,7 +2829,7 @@ function cmdPhaseInsert(
   const convention = resolvePhaseIdConvention(ctx);
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, insertConfig) : null;
 
-  const { decimalPhase, dirName, roadmapEntry, progressTable } = withPlanningLock(ctx, () => {
+  const { decimalPhase, dirName, roadmapEntry, progressTable, executionOrder } = withPlanningLock(ctx, () => {
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase insert');
 
@@ -2979,7 +2995,8 @@ function cmdPhaseInsert(
 
     let updatedContent: string;
     let roadmapEntry: 'checklist' | 'progress_table' | 'none';
-    let progressTable: 'updated' | 'not updated' | undefined;
+    let progressTable: ProgressWrite | undefined;
+    let executionOrder: ProgressWrite | undefined;
 
     if (isBulletStyle) {
       const boldBulletPattern = phaseEntryRegExp(
@@ -3124,7 +3141,7 @@ function cmdPhaseInsert(
         }
       }
 
-      ({ content: updatedContent, entry: roadmapEntry, progress_table: progressTable } = recordNewPhase(
+      ({ content: updatedContent, entry: roadmapEntry, progress_table: progressTable, execution_order: executionOrder } = recordNewPhase(
         rawContent.slice(0, insertIdx) + phaseEntry + rawContent.slice(insertIdx), ctx, _decimalPhase, description, afterPhase, bracketId ? renderPhaseId(bracketId) : undefined, true));
     }
 
@@ -3144,7 +3161,7 @@ function cmdPhaseInsert(
       updatedContent,
       bracketContext ? { preserveFencedMarkdownStructure: true } : undefined,
     );
-    return { decimalPhase: _decimalPhase, dirName: _dirName, roadmapEntry, progressTable };
+    return { decimalPhase: _decimalPhase, dirName: _dirName, roadmapEntry, progressTable, executionOrder };
   });
 
   const result = {
@@ -3157,7 +3174,7 @@ function cmdPhaseInsert(
     ),
     roadmap_entry: roadmapEntry,
     // #6506: whether the Progress table row and execution-order line were written beside the checklist entry.
-    ...(progressTable ? { progress_table: progressTable } : {}),
+    ...(progressTable ? { progress_table: progressTable, execution_order: executionOrder } : {}),
   };
 
   output(result, raw, decimalPhase);

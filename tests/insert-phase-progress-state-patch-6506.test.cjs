@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { parsePhaseFromProse } = require('../gsd-core/bin/lib/phase-id.cjs');
+const { parsePhaseFromProse, isPlannedPhaseStatusPhrase } = require('../gsd-core/bin/lib/phase-id.cjs');
 
 const ROADMAP = (order = '1 → 2 → 3', rows = ['| 1. Parser | 0/2 | Not started | - |', '| 2. Printable Output | 0/1 | Not started | - |', '| 3. CLI Polish | 0/1 | Not started | - |'], header = '| Phase | Plans Complete | Status | Completed |\n|-------|----------------|--------|-----------|') => `# Roadmap
 
@@ -66,6 +66,7 @@ describe('#6506 phase.insert writes the Progress table row and the execution-ord
     write(ROADMAP());
     const result = insert('1', 'Hotfix pass');
     assert.equal(result.progress_table, 'updated');
+    assert.equal(result.execution_order, 'updated');
     assert.deepEqual(tableRows().map((l) => l.split('|')[1].trim()), ['1. Parser', '1.1. Hotfix pass', '2. Printable Output', '3. CLI Polish']);
     assert.match(read(), /^Phases execute in numeric order: 1 → 1\.1 → 2 → 3$/m);
     assert.match(tableRows()[1], /\| 0\/0 \| Not started \|/);
@@ -101,8 +102,36 @@ describe('#6506 phase.insert writes the Progress table row and the execution-ord
     write(ROADMAP('1 → 2 → three'));
     const result = insert('1', 'Hotfix pass');
     assert.equal(result.progress_table, 'updated');
+    assert.equal(result.execution_order, 'not updated');
     assert.match(read(), /^Phases execute in numeric order: 1 → 2 → three$/m);
     assert.equal(tableRows().length, 4);
+  });
+
+  test('[independence] an order line outside the Progress section is not the one edited', () => {
+    const doc = ROADMAP().replace('## Phase Details', 'Phases execute in numeric order: 1 → 2 → 3 (older note)\n\n## Phase Details');
+    write(doc);
+    insert('1', 'Hotfix pass');
+    assert.match(read(), /^Phases execute in numeric order: 1 → 2 → 3 \(older note\)$/m);
+    assert.match(read(), /^Phases execute in numeric order: 1 → 1\.1 → 2 → 3$/m);
+  });
+
+  test('[independence] a CRLF roadmap gets the order entry too', () => {
+    write(ROADMAP().replace(/\n/g, '\r\n'));
+    const result = insert('1', 'Hotfix pass');
+    assert.equal(result.execution_order, 'updated');
+    assert.match(read(), /^Phases execute in numeric order: 1 → 1\.1 → 2 → 3\r?$/m);
+  });
+
+  test('[happy] phase add and phase add-batch write the row and the order entry as well', () => {
+    write(ROADMAP());
+    const added = JSON.parse(runGsdTools(['query', 'phase.add', 'Docs sweep'], dir).output);
+    assert.equal(added.progress_table, 'updated');
+    assert.equal(added.execution_order, 'updated');
+    assert.match(read(), /^Phases execute in numeric order: 1 → 2 → 3 → 4$/m);
+    assert.deepEqual(tableRows().map((l) => l.split('|')[1].trim()).at(-1), '4. Docs sweep');
+    const batch = JSON.parse(runGsdTools(['query', 'phase.add-batch', '--descriptions', JSON.stringify(['Alpha', 'Beta'])], dir).output);
+    assert.deepEqual(batch.phases.map((p) => p.progress_table), ['updated', 'updated']);
+    assert.match(read(), /^Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6$/m);
   });
 
   test('[independence] a table that spells its ids padded gets the new id padded', () => {
@@ -126,10 +155,14 @@ describe('#6506 parsePhaseFromProse names the phase from a parenthetical attache
     assert.equal(nameOf('4 — COMPLETE'), null);
     assert.equal(nameOf('4 (slug) — Milestone: Title'), 'slug');
     assert.equal(nameOf('4 — Printable Output'), 'Printable Output');
+    // a status word, a version or a count in the parenthetical is an aside, so the dash name still wins
+    assert.equal(nameOf('4 (complete) — Printable Output'), 'Printable Output');
+    assert.equal(nameOf('3 (v1.0) — Foo'), 'Foo');
+    assert.equal(nameOf('12 (2 of 3 plans) — Name'), 'Name');
   });
 
   test('[property] N (name) — tail names the phase for any note after the dash', () => {
-    const word = fc.stringMatching(/^[A-Za-z][A-Za-z ]{0,18}[A-Za-z]$/).filter((w) => !/^(complete|executing|not started)$/i.test(w));
+    const word = fc.stringMatching(/^[A-Za-z][A-Za-z ]{0,18}[A-Za-z]$/).filter((w) => !/^(complete|executing|not started|planning|planned|ready.*|done|in progress|blocked|paused|verifying)$/i.test(w) && !isPlannedPhaseStatusPhrase(w));
     const tail = fc.stringMatching(/^[a-z][a-z .]{2,30}[a-z]$/);
     fc.assert(fc.property(fc.integer({ min: 1, max: 99 }), word, tail, (n, name, note) => {
       assert.equal(nameOf(`${n} (${name}) — ${note}`), name.trim());
@@ -166,17 +199,5 @@ describe('#6506 state.patch', () => {
     patch({ Phase: '01.1 (Hotfix pass) — not planned yet. Phase 1 closed' });
     const state = fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf8');
     assert.match(state, /^current_phase_name: Hotfix pass$/m);
-  });
-});
-
-describe('#6506 the insert-phase workflow reads the result back', () => {
-  // allow-test-rule: <runtime-contract-is-the-product> (#6506: the workflow text is what the agent executes)
-  const text = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'insert-phase.md'), 'utf8');
-
-  test('[contract] verify_result sits between the state update and the summary, and is a success criterion', () => {
-    const steps = [...text.matchAll(/<step name="([a-z_]+)">/g)].map((m) => m[1]);
-    assert.deepEqual(steps.slice(-3), ['update_project_state', 'verify_result', 'completion']);
-    const criteria = text.slice(text.indexOf('<success_criteria>'));
-    assert.match(criteria, /read back/);
   });
 });

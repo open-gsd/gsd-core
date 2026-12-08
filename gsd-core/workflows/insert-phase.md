@@ -139,8 +139,8 @@ Read the result back before reporting success (#6506). A matched-field list show
 whether the values are right. Read `.planning/ROADMAP.md` and `.planning/STATE.md` and confirm:
 
 1. The checklist, the Progress table and the `Phases execute in numeric order:` line each include
-   `{decimal_phase}`. When the `phase.insert` response carries `progress_table: "not updated"`, add the
-   table row and the order entry through the roadmap handlers yourself, then read again.
+   `{decimal_phase}`. When the `phase.insert` response carries `progress_table` or `execution_order` as
+   `"not updated"`, edit ROADMAP.md to add the table row or the order entry, then read again.
 2. STATE.md holds what `state.patch` was given: the `Current Phase` pointer is `{decimal_phase}` and
    `current_phase_name` is the inserted description, not text from a status note. Any field the response lists
    under `failed` comes with a `reasons` entry; follow it (for example patch the body field it names).

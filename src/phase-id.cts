@@ -2294,7 +2294,9 @@ function parsePhaseFromProse(
   const dashRaw = dashName?.[1]?.trim() ?? null;
   // #6506: a parenthetical attached to the phase id (`01.1 (Hotfix pass) — …`) names the phase; the prose after
   // the dash is then a note, never the name. `N — Name (aside)` has no parenthetical on the id and is unchanged.
-  const parenNamesPhase = /^\s*(?:Phase\s+)?(?:[A-Z][A-Z0-9_]*-)?\d+[A-Z]?(?:\.\d+)*[ \t]*\(/i.test(str);
+  // A status word, a version (`v1.0`) or a count (`2 of 3 plans`) in that parenthetical is an aside, not a name.
+  const idParen = /^\s*(?:Phase\s+)?(?:[A-Z][A-Z0-9_]*-)?\d+[A-Z]?(?:\.\d+)*[ \t]*\(([^)]{1,200})\)/i.exec(str)?.[1]?.trim();
+  const parenNamesPhase = idParen !== undefined && /^[A-Za-z]/.test(idParen) && !/^v\d/i.test(idParen) && !STATUSY_TAIL_RE.test(idParen);
   const dashIsName = dashRaw !== null && dashRaw.length > 0
     && !parenNamesPhase
     && !STATUSY_TAIL_RE.test(dashRaw)
