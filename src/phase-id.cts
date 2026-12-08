@@ -2292,7 +2292,11 @@ function parsePhaseFromProse(
   const STATUS_WORD_RE = /^(?:complete|executing|not started)$/i;
   const STATUSY_TAIL_RE = /^(?:completed?|executing|not started|planning|planned|ready(?:\s+to\s+\S.{0,50})?|done|in progress|blocked|paused|verifying)$/i;
   const dashRaw = dashName?.[1]?.trim() ?? null;
+  // #6506: a parenthetical attached to the phase id (`01.1 (Hotfix pass) — …`) names the phase; the prose after
+  // the dash is then a note, never the name. `N — Name (aside)` has no parenthetical on the id and is unchanged.
+  const parenNamesPhase = /^\s*(?:Phase\s+)?(?:[A-Z][A-Z0-9_]*-)?\d+[A-Z]?(?:\.\d+)*[ \t]*\(/i.test(str);
   const dashIsName = dashRaw !== null && dashRaw.length > 0
+    && !parenNamesPhase
     && !STATUSY_TAIL_RE.test(dashRaw)
     && !/^milestone\s*:/i.test(dashRaw)
     // A lone ALL-CAPS token after the dash reads as a status marker whenever a

@@ -891,7 +891,11 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     const updated = [...reconciled, ...alreadyHeld];
     const updatedSet = new Set(updated);
     const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
-    const results = { updated, failed };
+    // #6506: a field that was not written says why, as `state update` does (#3699); the key is absent when nothing failed.
+    const results: { updated: string[]; failed: string[]; reasons?: Record<string, string> } = { updated, failed };
+    if (failed.length > 0) {
+      results.reasons = Object.fromEntries(failed.map((field) => [field, explainUpdateFailure(field)]));
+    }
 
     output(results, raw, results.updated.length > 0 ? 'true' : 'false');
   } catch (err) {
