@@ -2,8 +2,9 @@
 
 // Plan execution loads only the STATE.md sections it uses (#6388): the read block lives once, in
 // gsd-core/references/executor-state-sections.md, with its rules word for word; gsd-executor.md's load_project_state
-// and execute-plan.md's init_context (after the GSD_WS parse) include it and carry no copy; both places a plan's
-// `@`-references are read point at the rule; and no executor spawn prompt (execute-phase, the isolation dispatch, quick,
+// and execute-plan.md's init_context (after the GSD_WS parse) include it and carry no copy; gsd-executor.md's load_plan,
+// where a plan's `@`-references are read, points at the reference's @-reference rule (execute-plan.md gets it through
+// the include, and stays under its size cap); and no executor spawn prompt (execute-phase, the isolation dispatch, quick,
 // quick-batch) lists STATE.md as required reading or leaves a {state_rel} to substitute. Was
 // tests/executor-state-sections-contract.test.cjs; the block itself runs in real bash in
 // tests/executor-state-sections.integration.test.cjs.
@@ -122,11 +123,6 @@ module.exports = {
       .has(WS_PARSE, 'init_context must parse --ws into GSD_WS')
       .satisfies(hasLine(INCLUDE, 'the include'), 'init_context must include the read block on its own line')
       .before(WS_PARSE, INCLUDE, 'init_context must include the read block after GSD_WS is set');
-    plan.step('execute').satisfies((text) => {
-      const line = text.split('\n').find((candidate) => candidate.startsWith('1. Read @context files from prompt'));
-      if (!line) return 'execute step 1 does not read the @context files';
-      return line.includes(AT_REFERENCE_RULE) || 'execute step 1 does not state the rule';
-    }, 'execute step 1 must state the STATE.md @-reference rule');
 
     ctx.doc(EXECUTE_PHASE)
       .satisfies(stateReading('{phase_dir}/{plan_file} (Plan)'), 'the harness executor prompt must not list STATE.md as required reading')

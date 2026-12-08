@@ -27,7 +27,6 @@ const FILES = [REFERENCE, AGENT, EXECUTE_PLAN, EXECUTE_PHASE, ISOLATION, QUICK, 
 const INCLUDE = '@~/.claude/gsd-core/references/executor-state-sections.md';
 const BLOCK_START = '# #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.';
 const WS_PARSE_LINE = 'GSD_WS=$(echo " $GSD_ARGS" | sed -nE';
-const AT_RULE = 'a STATE.md `@`-reference is covered by the #6388 section reads';
 
 function copyOfRepoFiles(t) {
   const root = createTempDir('gsd-executor-state-sections-contract-');
@@ -93,15 +92,14 @@ describe('executor-state-sections (#6388)', () => {
     ['the include in load_project_state not on its own line', AGENT, swap(`\n${INCLUDE}\n`, `\nSee ${INCLUDE}\n`), /load_project_state must include the read block/],
     ['the include gone from init_context', EXECUTE_PLAN, swap(`${INCLUDE}\n`, ''), /init_context must include the read block on its own line/],
     ['the include in init_context before the GSD_WS parse', EXECUTE_PLAN,
-      (text) => swapFirst('```bash\nIFS= read -rd', `${INCLUDE}\n\`\`\`bash\nIFS= read -rd`)(swap(`Then, in this shell:\n${INCLUDE}\n`, 'Then, in this shell:\n')(text)),
+      (text) => swapFirst('```bash\nIFS= read -rd', `${INCLUDE}\n\`\`\`bash\nIFS= read -rd`)(swap(`\n${INCLUDE}\n`, '\n')(text)),
       /init_context must include the read block after GSD_WS is set/],
     ['the GSD_WS parse gone from init_context', EXECUTE_PLAN, swap(WS_PARSE_LINE, 'WS=$(echo " $GSD_ARGS" | sed -nE'), /init_context must parse --ws into GSD_WS/],
     // execute-plan.md's required reading.
-    ['"Read STATE.md before any operation" back in execute-plan.md', EXECUTE_PLAN, swap("Load project state with `init_context`'s STATE.md section reads.", 'Read STATE.md before any operation to load project context.'), /must not tell the executor to read the whole STATE\.md/],
-    ['the required-reading pointer gone from execute-plan.md', EXECUTE_PLAN, swap("Load project state with `init_context`'s STATE.md section reads.", 'Load project state.'), /required reading must point at the section reads/],
-    // The @-reference rule line at both sites.
+    ['"Read STATE.md before any operation" back in execute-plan.md', EXECUTE_PLAN, swap("Use `init_context`'s STATE.md section reads.", 'Read STATE.md before any operation to load project context.'), /must not tell the executor to read the whole STATE\.md/],
+    ['the required-reading pointer gone from execute-plan.md', EXECUTE_PLAN, swap("Use `init_context`'s STATE.md section reads.", 'Load project state.'), /required reading must point at the section reads/],
+    // The @-reference rule line in load_plan.
     ['the @-reference rule gone from load_plan', AGENT, swap('A STATE.md `@`-reference is covered by the #6388 section reads.', ''), /load_plan must state the STATE\.md @-reference rule/],
-    ['the @-reference rule gone from execute step 1', EXECUTE_PLAN, swap(`; ${AT_RULE}`, ''), /execute step 1 must state the STATE\.md @-reference rule/],
     // No STATE.md in the four executor required-reading blocks.
     ['STATE.md back in the execute-phase harness prompt', EXECUTE_PHASE,
       insertAfter('       - ${PROJECT_ROOT}/{phase_dir}/{plan_file} (Plan)', '       - ${PROJECT_ROOT}/{state_rel} (State)'), /harness executor prompt must not list STATE\.md/],
