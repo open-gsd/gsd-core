@@ -955,7 +955,11 @@ describe('bug #2650 plan-phase — all five planner/plan-checker spawns dispatch
     // expected) to name "teams-status" in prose explaining that independence
     // (AC2 self-documentation) — what must never appear is a SECOND `query
     // teams-status` invocation, or any conditional gating on its result.
-    const teamsStatusCallOccurrences = workflow.split('query teams-status').length - 1;
+    // #6925: the agent-teams fence moved out of plan-phase.md into its lazily
+    // loaded step file to keep the host under the frozen byte ceiling; the single
+    // call site now lives there, so count the host and that step file together.
+    const agentTeamsStep = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'plan-phase', 'steps', 'agent-teams-check.md'), 'utf8');
+    const teamsStatusCallOccurrences = `${workflow}\n${agentTeamsStep}`.split('query teams-status').length - 1;
     assert.equal(teamsStatusCallOccurrences, 1, 'teams-status guard must remain scoped to its single pre-existing call site');
     assert.doesNotMatch(readStallHelpersDoc(), /query teams-status/, 'stall-detection helpers must not add their own teams-status call site');
   });
