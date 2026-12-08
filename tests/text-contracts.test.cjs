@@ -2095,4 +2095,38 @@ describe('resolver-include-never-source finds every resolver include that owns n
   test('a missing launcher snippet is a finding, since the guard sends agents to it', (t) => {
     assert.deepEqual(run(fixture(t, '# none\n', { snippet: false })).map((f) => f.file), ['gsd-core/workflows/_runtime-launcher.snippet.sh']);
   });
+
+  // The contract's reach: a guard counts only within two lines of its include, on either side.
+  const WINDOW = 2;
+
+  test('an include is guarded exactly when its guard sits within the window, before or after it (property)', (t) => {
+    // Blocks sit 10 blank lines apart, so no guard can reach another block's include.
+    const block = fc.record({ guard: fc.boolean(), before: fc.boolean(), gap: fc.nat(4) });
+    fc.assert(fc.property(fc.array(block, { minLength: 1, maxLength: 4 }), (blocks) => {
+      const lines = [];
+      const expected = [];
+      for (const { guard, before, gap } of blocks) {
+        lines.push(...Array(10).fill(''));
+        const blanks = Array(gap).fill('');
+        const body = !guard ? [INCLUDE] : before ? [GUARD, ...blanks, INCLUDE] : [INCLUDE, ...blanks, GUARD];
+        if (!guard || gap + 1 > WINDOW) expected.push(lines.length + body.indexOf(INCLUDE) + 1);
+        lines.push(...body);
+      }
+      const findings = run(fixture(t, `${lines.join('\n')}\n`));
+      assert.deepEqual(findings, expected.length === 0 ? [] : [finding(FIXTURE, `unguarded include at line ${expected.join(', ')}`)]);
+    }));
+  });
+
+  test('k packed include/guard pairs with one guard removed report exactly one unguarded include (property)', (t) => {
+    const shape = fc.integer({ min: 1, max: 6 }).chain((k) => fc.record({ k: fc.constant(k), missing: fc.nat(k - 1) }));
+    fc.assert(fc.property(shape, ({ k, missing }) => {
+      const lines = [];
+      for (let i = 0; i < k; i += 1) lines.push(INCLUDE, ...(i === missing ? [] : [GUARD]));
+      const includeLines = lines.flatMap((line, i) => (line === INCLUDE ? [i + 1] : []));
+      const findings = run(fixture(t, `${lines.join('\n')}\n`));
+      assert.equal(findings.length, 1, JSON.stringify(findings));
+      const flagged = /unguarded include at line (\d+)\)$/.exec(findings[0].message);
+      assert.ok(flagged && includeLines.includes(Number(flagged[1])), findings[0].message);
+    }));
+  });
 });
