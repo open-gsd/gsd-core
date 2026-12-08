@@ -274,6 +274,7 @@ module.exports = {
   "tests/release-ancestry.test.cjs",
   "tests/release-backmerge-invariants.test.cjs",
   "tests/release-notes-real-os-5922.test.cjs",
+  "tests/render-hooks-workstream-6925.test.cjs",
   "tests/repo-layout.test.cjs",
   "tests/require-fs-op-fallback.rule.test.cjs",
   "tests/require-full-tmpdir-triad.rule.test.cjs",
