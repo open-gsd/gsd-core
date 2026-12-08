@@ -257,6 +257,7 @@ describe('research-provider boundary: LOW classification', () => {
       'LOW'
     );
   });
+
   // Rule 7: completely unknown provider, no other signals → LOW
   test('unknown provider, no verdict → LOW', () => {
     assert.equal(
