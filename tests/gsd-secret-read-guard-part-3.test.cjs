@@ -1820,3 +1820,138 @@ describe('gsd-secret-read-guard: a heredoc or here-string that cat prints into a
     );
   });
 });
+
+describe('gsd-secret-read-guard: scripts with many default expansions, and the length bound (#6748)', () => {
+  const { scanBashCommand, workSpent } = require(HOOK_PATH);
+  const TOO_COMPLEX = { code: 'command-too-complex', text: '' };
+  // The guard's length bound for text holding a default expansion (MAX_PARAM_TEXT), spelled out so a change to it is seen here.
+  const BOUND = 262144;
+  const scan = (command) => scanBashCommand(command);
+
+  // Two defaults on a line, none reading a file: the report's shape. `IFS=$'\t'` makes the guard read each line under more readings.
+  const defaultLine = (i) => `echo "\${v${i}:-x}"; [ -n "\${w${i}:+y}" ] && a=1`;
+  const script = (n, extra = []) => [...Array.from({ length: n }, (_, i) => defaultLine(i)), ...extra].join('\n');
+  const heredoc = (n, extra) => `bash <<'EOF'\nIFS=$'\\t'\n${script(n, extra)}\nEOF`;
+
+  describe('a heredoc script of defaults that read no file', () => {
+    for (const n of [29, 30, 100]) {
+      test(`${n} lines are allowed`, () => {
+        assert.equal(scan(heredoc(n)), null);
+      });
+    }
+    test('lines past what the scan budget can cover are command-too-complex, never secret-read', () => {
+      assert.deepEqual(scan(heredoc(1000)), TOO_COMPLEX);
+    });
+    test('the scan work grows with the script, not with its defaults times its length', () => {
+      const cost = (n) => { assert.equal(scan(heredoc(n)), null, `${n} lines`); return workSpent().scan; };
+      const half = cost(40);
+      const whole = cost(80);
+      assert.ok(whole <= 2.2 * half, `80 lines cost ${whole}, 40 lines cost ${half}`);
+    });
+  });
+
+  describe('a read among the defaults is still denied', () => {
+    const rows = [
+      ['a secret named by a default', heredoc(30, ['cat ${s:-.env}'])],
+      ['a command assembled by a default', heredoc(30, ['${s:-cat .env}'])],
+      ['a default holding a quote that hides the read from a flat scan', heredoc(30, ['echo ${q:-"}; cat .env; echo "}'])],
+      ['the read ahead of the defaults', `bash <<'EOF'\n${'${s:-cat .env}'}\n${script(30)}\nEOF`],
+      ['a default on a line that continues the next', heredoc(30, ['cat \\', '${s:-.env}'])],
+      ['eval of a default', 'eval ${x:-cat .env}'],
+      ['a plain read', 'cat .env'],
+      // A default that is a heredoc terminator or a compound-command word, alone in command position, is still read
+      // through every variant (isolated review).
+      ['a terminator-word default, then a read the early-ended heredoc runs', heredoc(30, ['cat <<A', '${p:-A}', 'cat <<B', 'A', '${s:-cat .env}'])],
+      ['a terminator-word default with EOF-like words', heredoc(30, ['cat <<X', '${p:-X}', 'cat <<Y', 'X', '${s:-cat .env}'])],
+      ['a keyword default, then a read', heredoc(30, ['for i in 1; do', 'echo ${p:-done}', 'done', '${s:-cat .env}'])],
+      ['a keyword default outside a heredoc', `${script(30)}\nfor i in 1; do\necho \${p:-done}\ndone\n\${s:-cat .env}`],
+      ['an opening-word default, then a read on the next line', heredoc(30, ['echo ${p:-case x in}', '${s:-cat .env}'])],
+      ['a lone while default, then a read on the next line', heredoc(30, ['${p:-while true}', '${s:-cat .env}'])],
+      ['a lone if default outside a heredoc, then a read', `${script(30)}\n\${p:-if true}\n\${s:-cat .env}`],
+      ['a lone done default closing a loop early', heredoc(30, ['for i in 1; do', '${p:-done}', 'done', '${s:-cat .env}'])],
+      ['a lone fi default closing a conditional early', heredoc(30, ['if true; then', '${p:-fi}', 'fi', '${s:-cat .env}'])],
+      ['a lone esac default closing a case early', heredoc(30, ['case x in x)', '${p:-esac}', 'esac', '${s:-cat .env}'])],
+      ['a terminator default behind a continued heredoc operator', heredoc(30, ['cat <\\', '<A', '${p:-A}', 'cat <\\', '<B', 'A', '${s:-cat .env}'])],
+      ['a terminator default behind an empty-quote heredoc operator', `${script(30)}\ncat <''<A\n\${p:-A}\ncat <''<B\nA\n\${s:-cat .env}`],
+    ];
+    for (const [name, cmd] of rows) {
+      test(`${name}`, () => {
+        assert.equal(scan(cmd).code, 'secret-read');
+      });
+    }
+  });
+
+  describe('the length bound applies only to text that holds a default operator', () => {
+    const wrap = {
+      'a heredoc body': (text) => `bash <<'EOF'\n${text}\nEOF`,
+      'a bash -c body': (text) => `bash -c '${text}'`,
+      'an eval body': (text) => `eval "${text}"`,
+      'a cat operand': (text) => `cat "${text}"`,
+    };
+    // Text of exactly `length` characters whose first line or prefix is `lead`, then filler that names no file. A heredoc's
+    // body ends in the newline before its terminator, so its filler is one shorter.
+    const text = (shape, length, lead) => lead + 'a'.repeat(length - (shape === 'a heredoc body' ? 1 : 0) - lead.length);
+    const leadOf = (shape, name) => (shape === 'a cat operand' ? `\${${name}}/` : `echo \${${name}}; : <`);
+    for (const [shape, wrapIt] of Object.entries(wrap)) {
+      for (const length of [BOUND - 1, BOUND, BOUND + 1]) {
+        test(`${shape} holding \${HOME}, ${length} characters, is allowed`, () => {
+          assert.equal(scan(wrapIt(text(shape, length, leadOf(shape, 'HOME')))), null);
+        });
+      }
+      test(`${shape} holding a default operator past the bound is command-too-complex`, () => {
+        assert.deepEqual(scan(wrapIt(text(shape, BOUND + 1, leadOf(shape, 'x:-a')))), TOO_COMPLEX);
+      });
+      for (const length of [BOUND - 1, BOUND]) {
+        test(`${shape} at ${length} characters that holds a default operator is read, not refused`, () => {
+          assert.equal(scan(wrapIt(text(shape, length, leadOf(shape, 'x:-a')))), null);
+        });
+      }
+    }
+    test('an operand past the bound with only operator-free expansions is allowed', () => {
+      assert.equal(scan(`echo "\${HOME}${'a'.repeat(BOUND)}"`), null);
+    });
+    test('a heredoc of 20,165 plain ${HOME} lines is allowed', () => {
+      assert.equal(scan(`bash <<'EOF'\n${'echo ${HOME}\n'.repeat(20165)}EOF`), null);
+    });
+    test('a secret named past the bound by an expansion with no default is still read', () => {
+      assert.equal(scan(`bash -c 'cat \${HOME}/.env; : <${'a'.repeat(BOUND)}'`).code, 'secret-read');
+    });
+  });
+
+  // Property: a script of n default lines reads a secret exactly when one of its lines names it, wherever that line stands.
+  test('property: a secret default among n default lines is denied at any position, and n lines alone are allowed', () => {
+    const SECRET_LINES = ['cat ${s:-.env}', '${s:-cat .env}', 'cat ${s:-.e}nv', 'cat .env${s:+}'];
+    fc.assert(fc.property(
+      fc.integer({ min: 0, max: 60 }), fc.nat(60), fc.constantFrom(...SECRET_LINES),
+      (n, at, secret) => {
+        const lines = Array.from({ length: n }, (_, i) => defaultLine(i));
+        assert.equal(scan(`bash <<'EOF'\n${lines.join('\n')}\nEOF`), null, `${n} lines`);
+        lines.splice(Math.min(at, n), 0, secret);
+        assert.equal(scan(`bash <<'EOF'\n${lines.join('\n')}\nEOF`).code, 'secret-read', `${secret} at ${Math.min(at, n)} of ${n}`);
+        return true;
+      },
+    ), { ...PROPERTY_RUNS, numRuns: 25 });
+  });
+
+  // Property: grouping defaults must never hide a read the one-default-at-a-time variants expose, whatever words the
+  // defaults are (heredoc terminators and compound-command keywords included) and wherever the heredocs fall.
+  test('property: a read stays denied behind defaults that are terminator words or keywords', () => {
+    const WORDS = ['A', 'B', 'EOF', 'X', 'done', 'fi', 'esac', 'then', 'x', 'y', 'case x in', 'while true', 'until false', 'for i in 1 2', 'select i in a b', 'if true', 'function f', 'time', '! true'];
+    const OPENERS = [['for i in 1; do', 'done'], ['if true; then', 'fi'], ['true', 'true']];
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom(...WORDS), { minLength: 0, maxLength: 12 }),
+      fc.array(fc.constantFrom(...OPENERS), { minLength: 0, maxLength: 4 }),
+      fc.constantFrom('${s:-cat .env}', 'cat ${s:-.env}'),
+      (words, openers, secret) => {
+        const lines = [...Array.from({ length: 14 }, (_, i) => `echo \${p${i}:-z${i}}`)];
+        words.forEach((w, i) => {
+          const [open, close] = openers[i % Math.max(openers.length, 1)] || ['true', 'true'];
+          lines.push(open, `\${t${i}:-${w}}`, close);
+        });
+        lines.push(secret);
+        assert.equal(scan(`bash <<'EOF'\n${lines.join('\n')}\nEOF`).code, 'secret-read', lines.join(' | '));
+        return true;
+      },
+    ), { ...PROPERTY_RUNS, numRuns: 40 });
+  });
+});
