@@ -91,8 +91,8 @@ describe('quick workflow: plan:pre planner contributions (#3778)', () => {
       contributionInstruction(initialPrompt, 'initial planner'),
       'both planner paths must apply the byte-identical filtering and injection contract',
     );
-    assert.equal((quick.match(/loop render-hooks plan:pre --raw/g) || []).length, 1);
-    assert.equal((revision.match(/loop render-hooks plan:pre --raw/g) || []).length, 0);
+    assert.equal((quick.match(/loop render-hooks plan:pre(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? --raw/g) || []).length, 1);
+    assert.equal((revision.match(/loop render-hooks plan:pre(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})? --raw/g) || []).length, 0);
     const initialStep = quick.indexOf('**Step 5: Spawn planner (quick mode)**');
     const revisionGate = quick.indexOf('<!-- gsd:section id="plan-checker-loop" when="flag:--validate" -->');
     assert.notEqual(initialStep, -1, 'standard initial planner step must exist');
