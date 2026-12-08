@@ -1540,6 +1540,10 @@ function beginPhaseCore(
     body = mutateCurrentPositionResume(body, intent, today, updated);
   }
 
+  // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
+  // on non-canonical frontmatter still resyncs it. This core edits body text only, through helpers
+  // that list each edit in `updated`.
+
   // #2736: surface the #3127 resume decision so the adapter can drop its
   // intent-first current_phase_name override on a resume — the core just
   // preserved the mid-flight name, and an override would drift frontmatter
@@ -2121,7 +2125,13 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   } = parsePlanFields(content);
 
   if (parsedCurrent === null || parsedTotal === null) {
-    return { content: reassemble(body), updated: [], data: { error: true } };
+    // #6168: a refusal returns the INPUT document, not `reassemble(body)`.
+    // The rebuild re-serializes the frontmatter (re-quoting scalars), so the
+    // no-op guard (`modified === content`) did not fire and the sync step then
+    // added its fields and wrote the refusal to disk.
+    // Only refusals must be no-ops; the begin, complete and planned phase cores are not refusals and
+    // rebuild on purpose (see the comment at each of their returns).
+    return { content, updated: [], data: { error: true } };
   }
   const currentPlan = parsedCurrent;
   const totalPlans = parsedTotal;
@@ -2159,7 +2169,7 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   // would be this transition inventing an answer to a question nobody asked it.
   if (legacyOwnCurrent !== null && planOwnCurrent !== null && legacyOwnCurrent !== planOwnCurrent) {
     return {
-      content: reassemble(body),
+      content, // #6168: input document, so the refusal is a no-op write
       updated: [],
       data: {
         error: true,
@@ -2612,6 +2622,9 @@ function completePhaseCore(
     }
   }
 
+  // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
+  // on non-canonical frontmatter still resyncs it. Returning the input here could drop an edit: the
+  // inline `percent:` rewrite above is not listed in `updated`.
   return { content: reassemble(body), updated };
 }
 
@@ -2741,6 +2754,9 @@ function plannedPhaseCore(
     }
   }
 
+  // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
+  // on non-canonical frontmatter still resyncs it. The one direct `existingFm` edit
+  // (`progress.total_plans`) is listed in `updated`.
   return { content: reassemble(body), updated };
 }
 
