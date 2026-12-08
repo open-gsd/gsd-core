@@ -19,7 +19,7 @@
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const fc = require('fast-check');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS, GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -582,7 +582,7 @@ describe('gsd-secret-read-guard: past the budget, only a word that could name a 
       for (const p of parts) alts = alts.flatMap((a) => p.alts.map((b) => a + b));
       if (!alts.some(namesSecret)) return true;
       return scanBashCommand(`cat ${parts.map((p) => p.text).join('')}`) !== null;
-    }), { seed: 6142, numRuns: 4000 });
+    }), { numRuns: 4000 });
     assert.ok(checked >= 300, `only ${checked} words were past the budget`);
   });
 
@@ -594,7 +594,7 @@ describe('gsd-secret-read-guard: past the budget, only a word that could name a 
       const all = [...parts, last];
       if (all.reduce((n, p) => n * p.n, 1) <= 64) return true;
       return scanBashCommand(`cat ${pre}${all.map((p) => p.text).join('')}`) === null;
-    }), { seed: 6142, numRuns: 500 });
+    }), { numRuns: 500 });
   });
 });
 
@@ -680,7 +680,7 @@ describe('gsd-secret-read-guard: past the budget, a word judged as written must 
       let alts = [''];
       for (const p of parts) alts = alts.flatMap((a) => p.alts.map((b) => a + b));
       return inPlace && !alts.some(namesSecret) && !alts.some((a) => /^[-+]/.test(a));
-    }), { seed: 6142, numRuns: 6000 });
+    }), { numRuns: 6000 });
     assert.ok(allowed >= 20, `only ${allowed} over-budget words were allowed`);
   });
 });
@@ -784,7 +784,7 @@ describe('gsd-secret-read-guard: brace properties (#6142)', () => {
       const cmd = command === 'bash -c' ? `bash -c 'cat ${word}'` : `${command} ${word}`;
       const hit = scanBashCommand(cmd);
       return secret ? hit !== null && hit.code === 'secret-read' : hit === null;
-    }), { seed: 6142, numRuns: 3000 });
+    }), { numRuns: 3000 });
   });
 
   test('property: every command the frozen scanner denies, the hook denies (brace soup)', () => {
@@ -807,7 +807,7 @@ describe('gsd-secret-read-guard: brace properties (#6142)', () => {
       if (baseScan(cmd) === null) return true;
       denied++;
       return scanBashCommand(cmd) !== null;
-    }), { seed: 6142, numRuns: 20000 });
+    }), { numRuns: 20000 });
     assert.ok(denied >= 1000, `the frozen scanner denied ${denied} of 20,000`);
   });
 });
