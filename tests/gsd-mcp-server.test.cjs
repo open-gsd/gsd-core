@@ -54,7 +54,8 @@ for (const subcommand of [undefined, '']) {
 
     const cli = runGsdTools(['config-path', '--raw', '--json-errors'], dir);
     assert.equal(cli.success, true, cli.error);
-    assert.equal(cli.output, path.join(dir, '.planning', 'config.json'));
+    // The CLI resolves the project root to its real path; on macOS the temp dir sits behind the /var -> /private/var link.
+    assert.equal(cli.output, path.join(fs.realpathSync(dir), '.planning', 'config.json'));
 
     const args = { family: 'config-path' };
     if (subcommand !== undefined) args.subcommand = subcommand;
