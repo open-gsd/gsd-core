@@ -2858,6 +2858,10 @@ const BRACE_SUMMARY = {
   }),
 };
 
+// The characters the shell reads back as themselves in a word: braceSequenceValues leaves them unquoted and
+// braceCannotNameSecret holds a harmless word to them, so the two decisions share one set.
+const BRACE_PLAIN_CHAR_RE = /[A-Za-z0-9._/:=@%+-]/;
+
 // Whether the words the word `raw` makes are harmless where they stand, read off its summary (BRACE_SUMMARY). They
 // hold only letters, digits and `._/:=@%+-`, so the shell reads each back as itself (no quote, expansion, glob or
 // space); none holds `.env` or `.secrets`, which every secret name, and every part of a word the guard judges as
@@ -2869,7 +2873,7 @@ function braceCannotNameSecret(raw, reading, shell) {
   const s = braceExpand(raw, reading, BRACE_SUMMARY, shell);
   if (!s.digit || (s.ends[0] & (1 << BRACE_MATCH)) !== 0) return false;
   if (s.first.has('-') || s.first.has('+')) return false;
-  for (const ch of s.chars) if (!/[A-Za-z0-9._/:=@%+-]/.test(ch)) return false;
+  for (const ch of s.chars) if (!BRACE_PLAIN_CHAR_RE.test(ch)) return false;
   return true;
 }
 
@@ -3031,7 +3035,7 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
   const format = (v) => {
     if (letters && quote) {
       const ch = String.fromCodePoint(Number(v));
-      if (/[A-Za-z0-9._/:=@%+-]/.test(ch)) return ch;
+      if (BRACE_PLAIN_CHAR_RE.test(ch)) return ch;
       return ch === "'" ? `"'"` : `'${ch}'`;
     }
     if (letters) return String.fromCharCode(Number(v));
