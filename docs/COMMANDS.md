@@ -858,15 +858,37 @@ Save context handoff when stopping mid-phase.
 | Flag | Description |
 |------|-------------|
 | `--report` | Generate a post-session summary in `.planning/reports/` capturing commits, file changes, and phase progress |
+| `--request-now` | With [autopause](#gsd-autopause) on: arm a pause for this session's next stop instead of pausing now; no handoff is written by this invocation, the Stop hook asks the session for a plain pause. Goes before any `--role` |
+| `--keep-session` | With autopause on: pause as usual and skip the clear for this session. Goes before any `--role`. Not combinable with `--request-now` |
 | `--role <text>` | Name this session's role (free text, last argument). The pause is written to that role's slot, `HANDOFF.latest.<role_id>.json`, so a later session with the same role can claim it |
 
 ```bash
 /gsd-pause-work                     # This session's own handoff and a continue-here file
 /gsd-pause-work --role Coordinator  # The Coordinator role's handoff slot
 /gsd-pause-work --report            # Handoff + session report
+/gsd-pause-work --keep-session      # Handoff, and autopause does not clear this session
 ```
 
-The handoff belongs to the session that wrote it; nothing is written to `paused_at` or `status: paused`. See [Run two sessions with roles](how-to/run-two-sessions-with-roles.md).
+The handoff belongs to the session that wrote it; nothing is written to `paused_at` or `status: paused`. When autopause is off or its hooks are not installed, the command prints how to turn it on (Claude Code) or nothing (other runtimes). See [Run two sessions with roles](how-to/run-two-sessions-with-roles.md) and [Pause and resume unattended](how-to/pause-and-resume-unattended.md).
+
+### `/gsd-autopause`
+
+Operate the opt-in autopause capability (Claude Code only, `autopause.enabled`, default off): the unattended pause, `/clear` and resume cycle of a long run.
+
+| Subcommand | Description |
+|------------|-------------|
+| `status` (default) | The configuration in effect, which of the four `*_command` keys are set (never their text), the Claude Code process hosting the session, and any waiting request or pending record |
+| `request` | Ask this session to pause at its next stop, even below the threshold |
+| `keep` | Arm this session's next pause to skip the clear |
+| `logs` | The newest records under `.planning/autopause/` |
+
+```bash
+/gsd-autopause                      # Same as status
+/gsd-autopause request              # Pause this session at its next stop
+/gsd-autopause logs                 # What the hooks recorded
+```
+
+Nothing is written unless autopause is on and the hosting Claude Code process is identified. See [Pause and resume unattended](how-to/pause-and-resume-unattended.md) and the [autopause contract](reference/autopause-contract.md).
 
 ### `/gsd-manager`
 
