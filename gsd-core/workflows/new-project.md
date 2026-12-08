@@ -502,9 +502,9 @@ questions: [
     question: "How finely should scope be sliced into phases?",
     multiSelect: false,
     options: [
-      { label: "Coarse", description: "Fewer, broader phases (3-5 phases, 1-3 plans each)" },
-      { label: "Standard", description: "Balanced phase size (5-8 phases, 3-5 plans each)" },
-      { label: "Fine", description: "Many focused phases (8-12 phases, 5-10 plans each)" }
+      { label: "Coarse", description: "Fewer, broader phases (2-4 phases, 1-3 plans each)" },
+      { label: "Standard", description: "Balanced phase size (4-6 phases, 3-5 plans each)" },
+      { label: "Fine", description: "Many focused phases (6-10 phases, 5-10 plans each)" }
     ]
   },
   {
