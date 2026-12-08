@@ -12,9 +12,9 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 98 | 98 | 98 | 0 | 0 |
-| [Config keys](#config-keys) | 129 | 129 | 129 | 0 | 0 |
+| [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
-| [Hooks](#hooks) | 31 | 31 | 31 | 0 | 0 |
+| [Hooks](#hooks) | 32 | 32 | 32 | 0 | 0 |
 | [Templates](#templates) | 39 | 39 | 39 | 0 | 0 |
 | [Installer flags](#installer-flags) | 37 | 37 | 37 | 0 | 0 |
 
@@ -243,6 +243,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `git.allow_default_branch_commits` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
 | `git.base_branch` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
 | `git.branching_strategy` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
+| `git.commit_timeout_ms` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
 | `git.create_tag` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
 | `git.milestone_branch_template` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
 | `git.phase_branch_template` | [CONFIGURATION.md#git-branching](../CONFIGURATION.md#git-branching) (table) | Reference | 3/3 | — |
@@ -417,6 +418,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `gsd-prompt-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-read-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-read-injection-scanner.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
+| `gsd-resume-hook.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-secret-read-guard.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-session-state.sh` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |
 | `gsd-statusline.js` | [INVENTORY.md#hooks](../INVENTORY.md#hooks) | Reference | 1/1 | — |

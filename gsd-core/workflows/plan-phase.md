@@ -1402,7 +1402,7 @@ to step 13b.
 **If `passed` is false:** Display the handler's `message` block. It already
 names each uncovered decision (`D-NN | category | text`) and tells the user
 what to do — cite the id in a relevant plan's `must_haves` / `truths`, or
-move the decision under `### Claude's Discretion` / tag it `[informational]`
+move it under `### Claude's Discretion` or tag it `**D-NN [informational]:**`
 if it should not be tracked. Then offer:
 
 ```text
