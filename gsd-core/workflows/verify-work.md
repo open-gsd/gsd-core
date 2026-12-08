@@ -686,8 +686,8 @@ Run the owner's route — the ONE verification action — here when `VERIFICATIO
 SUMMARY.md, so execute-phase would resume straight at the verification gates — the verify step
 never ran on an executed phase). A `missing` report on a phase that is NOT fully executed does NOT
 dispatch the step: the code review, regression gate and verifier have nothing complete to verify
-there, so fall through to the completion predicate below, which blocks with the owner's own
-`NEXT_COMMAND` (execute-phase) exactly as before #5118. This workflow never rewrites VERIFICATION.md
+there, so fall through to the completion predicate below, which blocks with the owner's
+`NEXT_COMMAND` (execute-phase) as before #5118. This workflow never rewrites VERIFICATION.md
 itself (its only write is the canonicalization, #4663).
 Load the step's inputs through the SAME bundle execute-phase loads, then include the step:
 
