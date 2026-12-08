@@ -554,6 +554,7 @@
   "gsd-core/workflows/plan-phase.md",
   "gsd-core/workflows/plan-phase/detail/elaboration.md",
   "gsd-core/workflows/plan-phase/steps/adr-ingest-express-path.md",
+  "gsd-core/workflows/plan-phase/steps/agent-teams-check.md",
   "gsd-core/workflows/plan-phase/steps/ai-spec-artifact.md",
   "gsd-core/workflows/plan-phase/steps/api-surface-regen.md",
   "gsd-core/workflows/plan-phase/steps/auto-advance-check.md",
