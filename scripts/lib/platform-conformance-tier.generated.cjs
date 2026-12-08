@@ -160,6 +160,7 @@ module.exports = {
   "tests/in-process-cli.test.cjs",
   "tests/in-tier-msys-fork-stress.test.cjs",
   "tests/in-tier-sh-pipeline-timing.test.cjs",
+  "tests/ingest-classifier-output-file-6692.test.cjs",
   "tests/init-manager.test.cjs",
   "tests/insert-phase-init-context.test.cjs",
   "tests/insert-phase-note-literal.test.cjs",
