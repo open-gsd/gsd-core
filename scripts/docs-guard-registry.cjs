@@ -351,6 +351,7 @@ const DOCS_GUARD_TESTS = {
     'docs/ko-KR/reference/state-md.md',
     'docs/pt-BR/reference/state-md.md',
   ],
+  'tests/granularity-phase-counts-6708.test.cjs': ['docs/'],
   'tests/gsd-write-guard.test.cjs': ['docs/USER-GUIDE.md'],
   'tests/host-integration-descriptors.test.cjs': [
     'docs/reference/host-integration-capability-matrix.md',
