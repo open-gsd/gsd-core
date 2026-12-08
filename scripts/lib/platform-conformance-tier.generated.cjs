@@ -279,6 +279,7 @@ module.exports = {
   "tests/require-fs-op-fallback.rule.test.cjs",
   "tests/require-full-tmpdir-triad.rule.test.cjs",
   "tests/require-userprofile-with-home.rule.test.cjs",
+  "tests/requirements-gap-closure-guard-6698.test.cjs",
   "tests/response-language-coverage.test.cjs",
   "tests/retired-artifact-cleanup.test.cjs",
   "tests/review-build-prompt-optional-sections.test.cjs",
