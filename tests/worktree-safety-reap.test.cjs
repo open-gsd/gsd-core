@@ -1505,6 +1505,39 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
       assert.strictEqual(fs.readFileSync(path.join(wt, 'fresh-untracked-work.txt'), 'utf8'), 'new work\n');
     });
 
+    // A 64-bit Windows file id keeps only 53 bits as a Number, so two different directories can report the same
+    // `dev` and `ino`. The injected lstat reports the replacement exactly as it reports the original.
+    const collidingIds = (wt) => (p) => {
+      const real = fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+      return real !== null && p === wt ? Object.assign(Object.create(real), { ino: 4503599627370496 }) : real;
+    };
+
+    test('[security] a replaced directory whose Number-typed ids collide with the original\'s is told apart by its exact identity', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      let swapped = false;
+      const swapping = (args, opts) => {
+        if (!swapped && args.includes('--ignored')) {
+          swapped = true;
+          fs.renameSync(wt, path.join(tmpBase, 'moved-away'));
+          fs.mkdirSync(wt);
+          fs.writeFileSync(path.join(wt, 'fresh-untracked-work.txt'), 'new work\n');
+        }
+        return realExecGit(args, opts);
+      };
+
+      assert.deepStrictEqual(rows(repo, { execGit: swapping, lstatSafe: collidingIds(wt) }), [[NAME, 'skipped', 'residue_unreadable']]);
+      assert.strictEqual(swapped, true, 'the replacement happened');
+      assert.strictEqual(fs.readFileSync(path.join(wt, 'fresh-untracked-work.txt'), 'utf8'), 'new work\n');
+    });
+
+    test('[independence] a directory that was not replaced is still reaped when its ids are reported as Numbers', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      assert.deepStrictEqual(rows(repo, { lstatSafe: collidingIds(wt) }), [[NAME, 'reaped', 'unregistered_residue']]);
+      assert.ok(!fs.existsSync(wt));
+    });
+
     test('[independence] a reserved-name stub is taken to be this sweep\'s stranded removal: it needs no harness name or branch, and goes when old', () => {
       const repo = adrRepo();
       const wt = residueDir(repo);
