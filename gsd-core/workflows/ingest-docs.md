@@ -177,14 +177,17 @@ Name each classifier's output file once, up front (#6692): a classifier has no t
 
 ```bash
 # classifier_output_table — stdin: one doc path per line; stdout: `FILEPATH<TAB>OUTPUT_FILENAME` per doc
+# The program has no backslash: a Windows argv round-trip rewrites backslashes inside `node -e` text (#6692).
 node -e '
 const c = require("crypto"), p = require("path");
-for (const raw of require("fs").readFileSync(0, "utf8").split(/\r?\n/).filter(Boolean)) {
-  const posix = raw.replace(/\\/g, "/");
-  const slug = p.posix.basename(posix).replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9]/g, "-") || "doc";
-  console.log(raw + "\t" + slug + "-" + c.createHash("sha256").update(posix).digest("hex").slice(0, 8) + ".json");
-}
-'
+const BS = String.fromCharCode(92), NL = String.fromCharCode(10), CR = String.fromCharCode(13), TAB = String.fromCharCode(9);
+for (const line of require("fs").readFileSync(0, "utf8").split(NL)) {
+  const raw = line.split(CR).join("");
+  if (!raw) continue;
+  const posix = raw.split(BS).join("/");
+  const slug = p.posix.basename(posix).replace(/[.][^.]*$/, "").replace(/[^A-Za-z0-9]/g, "-") || "doc";
+  console.log(raw + TAB + slug + "-" + c.createHash("sha256").update(posix).digest("hex").slice(0, 8) + ".json");
+}'
 ```
 
 For each discovered doc, spawn `gsd-doc-classifier` in parallel. In Claude Code, issue all Task calls in a single message with multiple tool uses so the harness runs them concurrently. For Copilot / sequential runtimes, fall back to sequential dispatch.

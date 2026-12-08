@@ -43,6 +43,19 @@ describe('#6692 the orchestrator names each classifier output file', () => {
     assert.equal(outputTable([p]).get(p), expectedName('0001-use-postgres', p));
   });
 
+  test('the shipped naming program carries no backslash, which a Windows argv round-trip rewrites inside node -e text', () => {
+    const block = extractBashBlockContaining(read(INGEST), 'classifier_output_table');
+    assert.equal(block.includes('\\'), false, 'a backslash in the node -e program broke the merge-group Windows lane (#6692)');
+  });
+
+  test('CRLF-terminated stdin lines get the same names as LF-terminated ones', () => {
+    const block = extractBashBlockContaining(read(INGEST), 'classifier_output_table');
+    const p = '/repo/docs/crlf/spec.md';
+    const r = runHook('-c', [block], { interpreter: 'bash', input: `${p}\r\n`, timeoutMs: PROBE_TIMEOUT_MS });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stdout.trim(), `${p}\t${expectedName('spec', p)}`);
+  });
+
   test('two same-basename documents in different folders get distinct names', () => {
     const a = '/repo/docs/a/README.md';
     const b = '/repo/docs/b/README.md';
