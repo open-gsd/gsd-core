@@ -11,5 +11,6 @@ group: v1.36.0 Features
 - REQ-CMDPATH-02: Profile generation commands read the path from config and write to the specified location
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
+- REQ-CMDPATH-05: In link mode, `generate-claude-md` writes each `@` import relative to the directory of the instruction file, so it resolves from a `claude_md_path` or `--output` inside the project; `--auto` regenerates a section that still holds the project-root-relative import earlier versions wrote (in a file with CRLF line endings only after #7040 is fixed)
 
 **Configuration:** `claude_md_path`
