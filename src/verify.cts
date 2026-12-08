@@ -27,7 +27,7 @@ import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { tryWithinRoot } from './security.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { detectSchemaFiles } from './schema-detect.cjs';
-import { extractTaggedBlocks } from './markdown-sectionizer.cjs';
+import { extractTaggedBlocks, stripFencedCode, stripInlineCode } from './markdown-sectionizer.cjs';
 import { scanBaselineNotation, parseCriteriaAllowMarkers } from './criterion-baseline.cjs';
 import { replayBaselineCriteria, REPLAY_LIMITS, type ReplayReport } from './criterion-replay.cjs';
 import { compileUserPattern, MAX_USER_PATTERN_LEN } from './pattern.cjs';
@@ -1349,6 +1349,58 @@ interface PlanTaskInfo {
   hasVerification: boolean;
   // cross-checkpoint common
   hasResumeSignal: boolean;
+  /** Task child tags that do not open and close in balance inside `<task>` (#6961). */
+  unbalancedTags: string[];
+}
+
+const TASK_CHILD_TAG_SET = new Set<string>([
+  'name',
+  'files',
+  'read_first',
+  'action',
+  'acceptance_criteria',
+  'verify',
+  'automated',
+  'fails_when',
+  'done',
+  'what-built',
+  'how-to-verify',
+  'decision',
+  'options',
+  'instructions',
+  'verification',
+  'resume-signal',
+]);
+const TASK_CHILD_TAG_RE = /<(\/?)([a-z][a-z0-9_-]*)(?:\s[^>]{0,1000})?>/g;
+
+function findUnbalancedTaskChildTags(body: string): string[] {
+  const fenced = stripFencedCode(body);
+  const noFences = fenced.unterminatedFence ? body : fenced.text;
+  const stripped = stripInlineCode(noFences);
+  const depth = new Map<string, number>();
+  const unbalanced = new Set<string>();
+
+  TASK_CHILD_TAG_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = TASK_CHILD_TAG_RE.exec(stripped)) !== null) {
+    const [full, slash, tag] = match;
+    if (!TASK_CHILD_TAG_SET.has(tag)) continue;
+    if (slash === '' && full.endsWith('/>')) continue;
+    if (slash === '/') {
+      const prev = depth.get(tag) ?? 0;
+      if (prev <= 0) {
+        unbalanced.add(tag);
+      } else {
+        depth.set(tag, prev - 1);
+      }
+    } else {
+      depth.set(tag, (depth.get(tag) ?? 0) + 1);
+    }
+  }
+  for (const [tag, count] of depth.entries()) {
+    if (count !== 0) unbalanced.add(tag);
+  }
+  return [...unbalanced];
 }
 
 /**
@@ -1419,6 +1471,7 @@ function extractPlanTaskInfos(content: string): PlanTaskInfo[] {
       hasInstructions: /<instructions[\s>]/.test(body),
       hasVerification: /<verification[\s>]/.test(body),
       hasResumeSignal: /<resume-signal[\s>]/.test(body),
+      unbalancedTags: findUnbalancedTaskChildTags(body),
     });
 
     // Guard against zero-length matches looping forever.
@@ -1486,6 +1539,10 @@ function validatePlanTaskStructure(task: PlanTaskInfo): { errors: string[]; warn
 
   if (!task.hasName) {
     errors.push('Task missing <name> element');
+  }
+
+  for (const tag of task.unbalancedTags) {
+    errors.push(`Task '${taskName}' has unbalanced <${tag}> tag`);
   }
 
   if (isCheckpointType(task.type)) {
@@ -2808,4 +2865,6 @@ export = {
   cmdValidateAgents,
   cmdStampCodebaseMap,
   STATE_HEAD_ADVISORY_COMMITS,
+  TASK_CHILD_TAG_SET,
+  findUnbalancedTaskChildTags,
 };

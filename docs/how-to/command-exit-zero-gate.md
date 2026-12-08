@@ -137,7 +137,7 @@ at your chosen point. The workflow gate-dispatch (`execute:wave:post`,
 dispatches the evaluator automatically — no further wiring needed.
 
 ```bash
-gsd_run loop render-hooks ship:pre --raw
+gsd_run loop render-hooks ship:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw
 ```
 
 ## Gotchas
