@@ -1600,13 +1600,25 @@ function samePhaseToken(a: string | number, b: string | number): boolean {
  * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
  * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
  */
-function executingPhaseOtherThan(body: string, planned: string | number): string | null {
+function executingPhaseOtherThan(body: string, planned: string | number, fmStatus: unknown): string | null {
   const section = sliceCurrentPositionSection(body);
   if (section === null) return null;
   const line = /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
-  if (line === undefined || !/—\s*EXECUTING\b/i.test(line)) return null;
+  if (line === undefined) return null;
+  // The `— EXECUTING` marker `begin-phase` writes, or, for a position line with no status marker at all
+  // (`Phase: 2 of 5 (Beta)`), the frontmatter status.
+  const executing = /—\s*EXECUTING\b/i.test(line)
+    || (!/—\s*[A-Za-z]/.test(line) && typeof fmStatus === 'string' && /^executing\b/i.test(fmStatus.trim()));
+  if (!executing) return null;
+  // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
   const id = phaseIdMod.parsePhaseFromProse(line).phase;
-  return id === null || samePhaseToken(id, planned) ? null : id;
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
+  return id === null || samePhaseToken(id, plannedId) ? null : id;
+}
+
+/** #6509: a value interpolated into the `Also planned:` line stays one plain, `;`-free line. */
+function plainEntryText(value: string | number): string {
+  return String(value).replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ').replace(/;/g, ',').trim();
 }
 
 /**
@@ -1619,7 +1631,8 @@ function recordAlsoPlanned(body: string, phaseNumber: string | number, phaseName
   const section = body.slice(span.start, span.end);
   const eol = section.includes('\r\n') ? '\r\n' : '\n';
   const counted = planCount === null || planCount === undefined ? 'planned' : `${planCount} ${planCount === 1 ? 'plan' : 'plans'}`;
-  const entry = `Phase ${phaseNumber}${phaseName ? ` (${phaseName})` : ''} — ${counted}`;
+  const safeName = phaseName ? plainEntryText(phaseName) : '';
+  const entry = `Phase ${plainEntryText(phaseNumber)}${safeName ? ` (${safeName})` : ''} — ${counted}`;
   const existing = /^Also planned:[ \t]*([^\r\n]*)/im.exec(section);
   const others = existing === null
     ? []
@@ -2711,7 +2724,7 @@ function plannedPhaseCore(
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
   // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
   // `Also planned:` line and the kept phase is reported.
-  const executing = executingPhaseOtherThan(body, intent.phaseNumber);
+  const executing = executingPhaseOtherThan(body, intent.phaseNumber, existingFm['status']);
   if (executing !== null) {
     const recorded = recordAlsoPlanned(body, intent.phaseNumber, intent.phaseName, intent.planCount);
     return { content: reassemble(recorded), updated: recorded === body ? [] : ['Also planned'], data: { current_phase_kept: executing } };

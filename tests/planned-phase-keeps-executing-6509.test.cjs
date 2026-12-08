@@ -8,6 +8,7 @@ const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const fc = require('fast-check');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
 const STATE = (phaseLine = 'Phase: 2 (Beta) — EXECUTING', eol = '\n') => [
@@ -116,6 +117,62 @@ describe('#6509 state planned-phase leaves a different executing phase alone', (
     assert.match(state, /^Also planned: Phase 3 \(Gamma\) — 5 plans\r$/m);
     assert.match(state, /^Phase: 2 \(Beta\) — EXECUTING\r$/m);
     assert.ok(!/[^\r]\n/.test(state.slice(state.indexOf('## Current Position'))), 'no bare LF was introduced');
+  });
+
+  test('[security] a newline or semicolon in --name never starts another line or entry, and re-planning replaces the entry', () => {
+    write(STATE());
+    plan('--phase', '3', '--name', 'x\nStatus: Done\n## Session; Phase 9 (Evil)', '--plans', '5');
+    const state = read();
+    assert.equal(state.split('\n').filter((l) => l.startsWith('Also planned:')).length, 1);
+    assert.match(state, /^Status: Executing; next 02-03$/m);
+    assert.ok(!/^Status: Done$/m.test(state));
+    plan('--phase', '3', '--name', 'x\nStatus: Done\n## Session; Phase 9 (Evil)', '--plans', '6');
+    const line = read().split('\n').find((l) => l.startsWith('Also planned:'));
+    assert.equal(line.split('Phase 3').length, 2, line);
+    assert.match(line, /6 plans/);
+  });
+
+  test('[independence] a position line with no status marker is executing when the frontmatter says so', () => {
+    write(STATE('Phase: 2 of 5 (Beta)'));
+    const result = plan('--phase', '3', '--name', 'Gamma', '--plans', '5');
+    assert.equal(result.current_phase_kept, '2');
+    assert.match(read(), /^Total Plans in Phase: 4$/m);
+  });
+
+  test('[boundary] a prefixed spelling of the executing phase is the same phase', () => {
+    write(STATE('Phase: M-02 (Beta) — EXECUTING'));
+    const result = plan('--phase', 'M-02', '--name', 'Beta', '--plans', '6');
+    assert.ok(!('current_phase_kept' in result));
+    assert.match(read(), /^Total Plans in Phase: 6$/m);
+  });
+
+  test('[independence] plan files on disk do not move the executing phase totals', () => {
+    write(STATE());
+    const phaseDir = path.join(dir, '.planning', 'phases', '02-beta');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const n of ['01', '02', '03', '04']) fs.writeFileSync(path.join(phaseDir, `02-${n}-PLAN.md`), '# plan\n');
+    plan('--phase', '3', '--name', 'Gamma', '--plans', '5');
+    assert.match(frontmatter(), /total_plans: 4\n/);
+    assert.match(read(), /^Total Plans in Phase: 4$/m);
+  });
+
+  test('[property] the Also planned line lists each planned phase once, with its latest count', () => {
+    write(STATE());
+    fc.assert(fc.property(fc.array(fc.tuple(fc.integer({ min: 3, max: 6 }), fc.integer({ min: 1, max: 9 })), { minLength: 1, maxLength: 4 }), (calls) => {
+      write(STATE());
+      const latest = new Map();
+      for (const [phase, plans] of calls) {
+        plan('--phase', String(phase), '--name', `P${phase}`, '--plans', String(plans));
+        latest.set(phase, plans);
+      }
+      const lines = read().split('\n').filter((l) => l.startsWith('Also planned:'));
+      assert.equal(lines.length, 1);
+      const entries = lines[0].slice('Also planned: '.length).split('; ');
+      assert.equal(entries.length, latest.size);
+      for (const [phase, plans] of latest) {
+        assert.ok(entries.includes(`Phase ${phase} (P${phase}) — ${plans} ${plans === 1 ? 'plan' : 'plans'}`), lines[0]);
+      }
+    }), { numRuns: 8 });
   });
 
   test('[boundary] a decimal executing phase differs from the integer phase planned', () => {
