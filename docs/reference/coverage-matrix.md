@@ -10,7 +10,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
-| [Slash commands](#slash-commands) | 72 | 72 | 72 | 0 | 0 |
+| [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
 | [`gsd-tools` verbs](#gsd-tools-verbs) | 101 | 101 | 101 | 0 | 0 |
 | [Config keys](#config-keys) | 130 | 130 | 130 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
@@ -32,6 +32,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-audit-milestone` | [COMMANDS.md#gsd-audit-milestone](../COMMANDS.md#gsd-audit-milestone) | Reference | n/a | — |
 | `/gsd-audit-uat` | [COMMANDS.md#gsd-audit-uat](../COMMANDS.md#gsd-audit-uat) | Reference | n/a | — |
 | `/gsd-autonomous` | [COMMANDS.md#gsd-autonomous](../COMMANDS.md#gsd-autonomous) | Reference | 5/5 | — |
+| `/gsd-autopause` | [COMMANDS.md#gsd-autopause](../COMMANDS.md#gsd-autopause) | Reference | n/a | — |
 | `/gsd-capture` | [COMMANDS.md#gsd-capture](../COMMANDS.md#gsd-capture) | Reference | 9/9 | — |
 | `/gsd-cleanup` | [COMMANDS.md#gsd-cleanup](../COMMANDS.md#gsd-cleanup) | Reference | n/a | — |
 | `/gsd-code-review` | [COMMANDS.md#gsd-code-review](../COMMANDS.md#gsd-code-review) | Reference | 5/5 | — |
@@ -65,7 +66,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-new-project` | [COMMANDS.md#gsd-new-project](../COMMANDS.md#gsd-new-project) | Reference | 1/1 | — |
 | `/gsd-next` | [COMMANDS.md#gsd-next](../COMMANDS.md#gsd-next) | Reference | n/a | — |
 | `/gsd-onboard` | [COMMANDS.md#gsd-onboard](../COMMANDS.md#gsd-onboard) | Reference | 2/2 | — |
-| `/gsd-pause-work` | [COMMANDS.md#gsd-pause-work](../COMMANDS.md#gsd-pause-work) | Reference | 2/2 | — |
+| `/gsd-pause-work` | [COMMANDS.md#gsd-pause-work](../COMMANDS.md#gsd-pause-work) | Reference | 4/4 | — |
 | `/gsd-phase` | [COMMANDS.md#gsd-phase](../COMMANDS.md#gsd-phase) | Reference | 3/3 | — |
 | `/gsd-plan-phase` | [COMMANDS.md#gsd-plan-phase](../COMMANDS.md#gsd-plan-phase) | Reference | 21/21 | — |
 | `/gsd-plan-review-convergence` | [COMMANDS.md#gsd-plan-review-convergence](../COMMANDS.md#gsd-plan-review-convergence) | Reference | 17/17 | — |

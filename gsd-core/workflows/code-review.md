@@ -312,7 +312,7 @@ section yielded no commit id, so their work is not in the union). When the union
 no task rows, or only planning paths — the resolver widens to the phase-directory range and says so
 (`status: degraded`, `reason`); an unreadable phase or repository is `unresolvable`, never an empty
 scope that reports success. Its `rangeBase` (the parent of the commit that first added the phase
-directory, or `LAST_REVIEW_COMMIT` when a prior review exists — #3661) is `DIFF_BASE`, kept only for
+directory, or `LAST_REVIEW_COMMIT` when a prior review exists and no `--files` — #3661) is `DIFF_BASE`, kept only for
 the reviewer lanes that need an anchor sha.
 ```bash
 # Exit 69 (UNAVAILABLE) is the resolver saying "could not look" (`status: unresolvable`): its JSON
@@ -328,6 +328,8 @@ SCOPE_STATUS=$(scope_field status); [ -n "$SCOPE_STATUS" ] || SCOPE_STATUS="unre
 SCOPE_REASON=$(scope_field reason)
 SCOPE_SOURCE=$(scope_field source)
 DIFF_BASE=$(scope_field rangeBase)
+# #6474: --files keeps the phase-start base
+[ -n "$FILES_OVERRIDE" ] && [ -n "$LAST_REVIEW_COMMIT" ] && DIFF_BASE=$(SCOPE_JSON=$(gsd_run check evaluation-scope --phase "$PADDED_PHASE" --raw 2>/dev/null) && scope_field rangeBase)
 SCOPE_FILES=$(scope_field files)
 
 if [ "$SCOPE_STATUS" != "resolved" ]; then
@@ -713,7 +715,7 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # dispatch-step's provenance check would fail closed on an empty --base-sha anyway, but
   # silently — explain why explicitly requested lanes did not run instead of letting that
   # generic rejection stand unexplained.
-  echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no prior review, no phase-start commit) — skipping external dispatch." >&2
+  echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no phase-start commit or prior review) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
   # #4209 R5: temp dir, not $PHASE_DIR (never committed). Removed only by commit_review
   # (`--fix --auto` may keep it) or a `--fix --auto` reviewer failure.
