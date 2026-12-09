@@ -8,9 +8,10 @@
     "manual: codex-config.test.cjs/codex-config-hooks.test.cjs re-measured locally (node --test --test-reporter=tap, max of 3 runs) after next split codex-config.test.cjs (#4139/#4540) — the old 127783ms entry predated the split and codex-config-hooks.test.cjs, which now holds the #3245/#4249 install()-pipeline blocks, had no entry at all (PR #4249).",
     "backfill: 444 files absent from the table (incl. custom-phase-readers 221s, lint-gate-evidence-drift 133s) added from gsd-test linux node24 runs 421b36fb/6800cc59/2bedeb9d, max of 3, scaled x1.08 (sum ratio over the 247 files both measured) to match this table's units (next run 40803043818, shard 2/3 cap overrun). Existing entries untouched.",
     "ci-calibrated: per-file test:summary durations from the unit shards of push run 40895178866 on next (fdc4e7a3bd; c8-instrumented, GitHub ubuntu-latest, node 24; artifacts test-timings-ubuntu-unit-job1..3) override the Docker-measured entries for the 1126 unit files they cover (#5805). Aux-suite (integration/install/security/slow/qa) entries keep their Docker measurements.",
-    "remeasure (#7102): tests/gsd-secret-read-guard.test.cjs totalled 305860-735504 ms across six gsd-test linux node24 runs (table said 49873); split into five parts of about 149000 ms each (summed top-level describe durations of run d4ced42e / 5)."
+    "remeasure (#7102): tests/gsd-secret-read-guard.test.cjs totalled 305860-735504 ms across six gsd-test linux node24 runs (table said 49873); split into five parts of about 149000 ms each (summed top-level describe durations of run d4ced42e / 5).",
+    "remeasure (#5807): tests/codex-config-agents.test.cjs ran past the 600 s run-tests chunk timeout on a Windows runner (next push run 47982973533, shard 2/6; 285819 ms recorded); split into three parts, the recorded weight apportioned by install-driving call count."
   ],
-  "file_count": 1069,
+  "file_count": 1071,
   "timings": {
     "4213-progress-helpers.property.test.cjs": 55,
     "5100-win32-bare-bash-sentinel.property.test.cjs": 50,
@@ -169,7 +170,6 @@
     "codebuddy-install.test.cjs": 2798,
     "codebuddy-upgrades.test.cjs": 1626,
     "codex-agent-toml.test.cjs": 26,
-    "codex-config-agents.test.cjs": 69354,
     "codex-config-hooks.test.cjs": 39037,
     "codex-config-install.test.cjs": 34680,
     "codex-config.test.cjs": 517,
@@ -1080,6 +1080,9 @@
     "gsd-secret-read-guard-part-2.test.cjs": 149000,
     "gsd-secret-read-guard-part-3.test.cjs": 149000,
     "gsd-secret-read-guard-part-4.test.cjs": 149000,
-    "gsd-secret-read-guard-part-5.test.cjs": 149000
+    "gsd-secret-read-guard-part-5.test.cjs": 149000,
+    "codex-config-agents.test.cjs": 24232,
+    "codex-config-agents-part-2.test.cjs": 20890,
+    "codex-config-agents-part-3.test.cjs": 24232
   }
 }
