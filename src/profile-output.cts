@@ -1212,13 +1212,45 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   const globalAssemblyMode = (assemblyConfig['mode'] as string) || 'embed';
   const blockModes = (assemblyConfig['blocks'] as Record<string, string>) || {};
 
+  // #7037: an `@` import resolves against the directory of the file that holds it,
+  // as that directory is spelled, so link mode writes the path from there. The
+  // project root is found among that directory's ancestors by real path, so a
+  // symlinked spelling of the root still counts; an output path with no such
+  // ancestor is outside the project and keeps the project-root-relative path.
+  const realpathOrNull = (p: string): string | null => {
+    try { return fs.realpathSync.native(p); } catch { return null; }
+  };
+  const outputDir = path.dirname(path.resolve(outputPath));
+  const realRoot = realpathOrNull(cwd);
+  let rootAsSpelled: string | null = null;
+  for (let dir = outputDir; realRoot !== null && rootAsSpelled === null; dir = path.dirname(dir)) {
+    if (realpathOrNull(dir) === realRoot) rootAsSpelled = dir;
+    else if (path.dirname(dir) === dir) break;
+  }
+  function linkImportPath(linkPath: string): string {
+    if (rootAsSpelled === null) return linkPath;
+    return path.relative(outputDir, path.join(rootAsSpelled, linkPath)).split(path.sep).join('/');
+  }
+
+  // #7037: under --auto, a link section that still holds the project-root-relative
+  // import earlier versions wrote is not a hand edit, so it is regenerated once
+  // with the import from the instruction file's directory.
+  function expectedLinkBody(fileContent: string, name: string, heading: string, linkPath: string): string {
+    const body = `${heading}\n\n@${linkImportPath(linkPath)}`;
+    const earlierBody = `${heading}\n\n@${linkPath}`;
+    if (body === earlierBody) return body;
+    const current = extractSectionContent(fileContent, name);
+    const normalize = (s: string) => s.replace(/\r\n/g, '\n').trim().replace(/\n{3,}/g, '\n\n');
+    return current !== null && normalize(current) === normalize(earlierBody) ? earlierBody : body;
+  }
+
   // Return the assembled content for a section, respecting link vs embed mode.
-  // "link" mode writes `@<linkPath>` when the generator has a real source file.
+  // "link" mode writes `@<import path>` when the generator has a real source file.
   // Falls back to "embed" for sections without a linkable source (workflow, fallbacks).
   function buildSectionContent(name: string, gen: SectionResult, heading: string): string {
     const effectiveMode = blockModes[name] || globalAssemblyMode;
     if (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback) {
-      return buildSection(name, gen.source, `${heading}\n\n@${gen.linkPath}`);
+      return buildSection(name, gen.source, `${heading}\n\n@${linkImportPath(gen.linkPath)}`);
     }
     return buildSection(name, gen.source, `${heading}\n\n${gen.content}`);
   }
@@ -1272,7 +1304,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
         if (options.auto) {
           const effectiveMode = blockModes[name] || globalAssemblyMode;
           const expectedBody = (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback)
-            ? `${heading}\n\n@${gen.linkPath}`
+            ? expectedLinkBody(fileContent, name, heading, gen.linkPath)
             : `${heading}\n\n${gen.content}`;
           if (detectManualEdit(fileContent, name, expectedBody)) {
             sectionsSkipped.push(name);
