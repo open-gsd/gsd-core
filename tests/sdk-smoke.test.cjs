@@ -43,7 +43,7 @@ test('an external author can build a host-plugin against the SDK surface ONLY', 
   // an external author writes. No require() of any internal path succeeds here.
   const model = SDK.createModelAdapter({ modelMode: 'passive' });
   const bus = SDK.createHookBus({ bus: 'engine' });
-  const io = SDK.createStateIO({ io: 'filesystem' });
+  const io = SDK.createStateIO({ io: 'filesystem' }, { root: process.cwd() });
   const adapter = SDK.createImperativeAdapter({ runtime: 'my-third-party-host' });
 
   // Negotiate this host's capabilities via the SDK handshake.

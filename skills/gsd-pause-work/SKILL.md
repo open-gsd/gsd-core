@@ -1,7 +1,7 @@
 ---
 name: gsd-pause-work
 description: "Create context handoff when pausing work mid-phase"
-argument-hint: "[--report] [--role <text>]"
+argument-hint: "[--report] [--request-now | --keep-session] [--role <text>]"
 allowed-tools:
   - Read
   - Write
@@ -16,6 +16,8 @@ The text inside `<arguments>` is exactly what the user typed after the command n
 
 <objective>
 Create a per-session handoff (plus a `.continue-here` file) to preserve complete work state across sessions. With `--role <text>` as the last argument the pause is written to that role's slot, `HANDOFF.latest.<role_id>.json`; without a role it is this session's own `HANDOFF.<session_id>.json`.
+
+With autopause on (Claude Code, opt-in), `--request-now` arms a pause for this session's next stop instead of pausing now, and `--keep-session` pauses without the clear; both go before any `--role`.
 
 Routes to the pause-work workflow which handles:
 - Current phase detection from recent files
