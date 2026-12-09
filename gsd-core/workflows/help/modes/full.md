@@ -324,15 +324,23 @@ Resume work from previous session with full context restoration.
 
 Usage: `/gsd:resume-work`
 
-**`/gsd:pause-work [--report] [--role <text>]`**
+**`/gsd:pause-work [--report] [--request-now | --keep-session] [--role <text>]`**
 Create context handoff when pausing work mid-phase.
 
 - `--report` — generate a post-session summary in `.planning/reports/` capturing commits, file changes, and phase progress
+- `--request-now` / `--keep-session` — with autopause on (Claude Code), arm a pause for the next stop, or pause without the clear
 - Creates a per-session handoff and .continue-here file; `--role <text>` pauses under a named role that `/gsd:resume-work --role <text>` claims
 - Updates STATE.md session continuity section
 - Captures in-progress work context
 
 Usage: `/gsd:pause-work`
+
+**`/gsd:autopause [status | request | keep | logs]`**
+Operate the opt-in autopause capability (Claude Code): the unattended pause, `/clear` and resume cycle of a long run.
+
+- `status` — configuration in effect and what is on disk; `request` — pause this session at its next stop; `keep` — skip the clear on the next pause; `logs` — newest records
+
+Usage: `/gsd:autopause status`
 
 ### Debugging
 
