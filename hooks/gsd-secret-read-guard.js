@@ -4594,8 +4594,7 @@ function readingTrigger(command) {
   return paramWordNeedsReading(joined) ? 'word' : null;
 }
 
-// #6115: probeBudget is set back after each reading a 'word' command starts. Returns the budget to set back, or
-// null otherwise.
+// #6115: restores probeBudget after readings triggered for this path.
 function probeBudgetLent(trigger) {
   return trigger === 'word' ? probeBudget : null;
 }

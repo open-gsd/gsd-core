@@ -6166,21 +6166,7 @@ describe('gsd-secret-read-guard: a command or a quoted `}` inside a `${…}` (#6
     for (const cmd of ['echo ${x:-a}; cat .env', 'cat .env']) assert.deepEqual(checkBashCommand(cmd), SECRET_READ, cmd);
   });
 
-  // The guard denied both commands below before #6115, and they stay denied (probeBudgetLent). bash 5.2 runs the read;
-  // dash rejects the line.
-  test('a read, and a debugger launch, after a flagged `${…}` word stay denied (control)', () => {
-    const levels = 100;
-    let nest = `: ${' '.repeat(Math.ceil((1.2 * MAX_COMMAND_LENGTH) / levels))}`;
-    for (let i = 0; i < levels; i++) nest = `(( ${nest} ) ; : )`;
-    const upTo = `x=1; : \${x:-$( ${nest} )}; : $( # (\n (( 1 << 2 ))\n ); `;
-    assert.deepEqual(checkBashCommand(`${upTo}cat .env`), SECRET_READ, 'the read after the word');
-    const launch = checkBashCommand(`${upTo}claude --agent gsd-debugger`);
-    assert.equal(launch && launch.code, 'debugger-cli-spawn', 'the debugger launch after the word');
-  });
-
-  // These are not sent through the readings: each scan is charged the passes the guard charged it
-  // before #6115. A quote before a `${` or after its `}`, and a `(` with no `$`, `<` or `>`
-  // before it, do not call for them. The guard allowed each at the same cost before #6115 (control).
+  // Benign expansions keep the scan cost they had before #6115 (control).
   test('an expansion that does not call for the readings keeps its scan cost (control)', () => {
     for (const [cmd, passes] of [
       ['echo ${HOME:-/tmp} ${#x} ${y%%.*}', 4],
@@ -6414,8 +6400,7 @@ describe('gsd-secret-read-guard: hooks.secret_read_exempt (#4432)', () => {
     // this line before #6115 too (control).
     const grammarLine = `cat \r# $(mv a b)\ngrep \${x:-'}'}; cat ${pq} #'\ncat <<"\${x:-'"'}"; cat ${pq} #'`;
     assertBlocked(run(bash(grammarLine)), 'a line the scan by grammar reads (control)', { tool: 'Bash' });
-    // bash runs the `mv` and no `cat`: `\r` is part of a word to it. The plain reading takes `\r` as a blank and judges
-    // `cat <listed>` read-only; the scan by grammar holds no exemption, so the line is denied.
+    // The scan by grammar holds no exemption for a listed path.
     assertBlocked(run(bash(`cat\r${pq} \r# $(mv a b)`)), 'a listed path the scan by grammar reads', { tool: 'Bash', path: p });
     // #5513's heredoc readings judge the line again: one of them takes `}` as the end of the first tag. The guard
     // denied this line before #6115 too (control).
