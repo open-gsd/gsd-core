@@ -186,6 +186,7 @@
   "gsd-core/commands/gsd/audit-milestone.md",
   "gsd-core/commands/gsd/audit-uat.md",
   "gsd-core/commands/gsd/autonomous.md",
+  "gsd-core/commands/gsd/autopause.md",
   "gsd-core/commands/gsd/capture.md",
   "gsd-core/commands/gsd/cleanup.md",
   "gsd-core/commands/gsd/code-review.md",
