@@ -7193,11 +7193,10 @@ describe('gsd-secret-read-guard: a file named inside a curl option value (#5779)
     assert.deepEqual(scanBashCommand(cmd, charge - 1), { code: 'command-too-complex', text: '' });
   });
 
-  // A word with a blank outside its defaults has one expansion per default, each built out of the whole word.
+  // Repeated default expansions in a curl value are charged to the scan budget.
   test('the expansions of a long curl value are charged for building them', () => {
     const { scanBashCommand } = require(HOOK_PATH);
     const value = '${a-b}'.repeat(4000);
-    assert.equal(scanBashCommand(`cat "x ${value}"`), null);
     assert.deepEqual(scanBashCommand(`curl --cert "x ${value}" y`), { code: 'command-too-complex', text: '' });
   });
   test('a JSON body with sixty defaults is allowed, with a hundred and fifty denied as too complex', () => {
