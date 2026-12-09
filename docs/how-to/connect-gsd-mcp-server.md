@@ -164,8 +164,12 @@ rather than a real marker.
 
 - **`command not found: gsd-mcp-server`** — invoke via `npx` as shown above, or
   install the package globally first (`npm i -g @opengsd/gsd-core`).
-- **`gsd_read_state` fails with ENOENT** — the path is resolved literally; pass
-  an absolute path under the project's `.planning/`.
+- **`gsd_read_state` / `gsd_write_state` fail with a "state path validation
+  failed" error** — the tools only reach files under `<cwd>/.planning`, where
+  `cwd` is the server's working directory. Pass an absolute path under it, or a
+  path relative to `cwd` such as `.planning/STATE.md`. Absolute paths elsewhere,
+  `..` segments and symlinks that leave `.planning/` are rejected. An ENOENT means
+  the file inside `.planning/` does not exist yet.
 - **The host lists no GSD tools** — confirm the server starts in isolation:
   `npx @opengsd/gsd-core gsd-mcp-server` then send an `initialize` request on
   stdin; it writes a `protocolVersion` response and exits on EOF.
@@ -177,8 +181,8 @@ rather than a real marker.
 | Tool | Arguments | Returns |
 |------|-----------|---------|
 | `gsd_invoke_command` | `{family: string, subcommand?: string, args?: unknown[]}` | the command's stdout as text |
-| `gsd_read_state` | `{path: string}` | the file contents as text |
-| `gsd_write_state` | `{path: string, content: string}` | `{ok: true, path}` as JSON text |
+| `gsd_read_state` | `{path: string}` — under `<cwd>/.planning`, absolute or cwd-relative | the file contents as text |
+| `gsd_write_state` | `{path: string, content: string}` — under `<cwd>/.planning`, absolute or cwd-relative | `{ok: true, path}` as JSON text |
 
 Errors from a tool are returned as MCP tool errors (`isError: true`), not as
 JSON-RPC protocol errors — the host surfaces them in its normal tool-failure UX.

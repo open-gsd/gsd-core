@@ -15,6 +15,7 @@ group: Infrastructure Features
 - REQ-HOOK-06: All hooks MUST fail silently on any error
 - REQ-HOOK-07: The context meter's 100% MUST be the token count at which Claude Code auto-compacts — the window from `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else the `autoCompactWindow` setting `/autocompact` saves (per model under `modelSettings`, or top-level), else the model window, minus the 33k auto-compact buffer and lowered by `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` — and MUST be the model window when auto-compact is off (`autoCompactEnabled: false` in settings, or `DISABLE_AUTO_COMPACT` / `DISABLE_COMPACT`). The bridge's `remaining_percentage` MUST count down to the same point, so the context monitor warns before compaction
 - REQ-HOOK-08: Update banner MUST be opt-in and silent unless an update is available (PR #2795)
+- REQ-HOOK-09: The autopause hooks (`gsd-pause-hook.js` on `Stop`, `gsd-resume-hook.js` on `SessionStart(clear)`) are registered through `hooks/hooks.json` like every other managed hook, declare crash policy ALLOW, and MUST print nothing and write nothing unless `autopause.enabled` is true (ADR-7025). While it is on, the context monitor MUST give one signal instead of a prompt to tell the user (see [Autopause](autopause.md))
 
 **Statusline Display:**
 ```text
