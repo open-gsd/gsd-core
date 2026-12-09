@@ -707,7 +707,7 @@ The three refusals (an existing hook you did not get from GSD, `core.hooksPath` 
 
 ## Autopause Settings (`autopause.*`)
 
-Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). This release ships the configuration reader, the capability manifest, the Stop hook (`hooks/gsd-pause-hook.js`, which reads `threshold_used_pct`, `request_interval_minutes`, `guard_command` and `clear_command`) and the `SessionStart(clear)` resume hook (`hooks/gsd-resume-hook.js`, which reads `pending_ttl_minutes`, `claim_command` and `context_command`); the commands that arm a pause arrive in a later change. Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
+Default-off capability for the unattended pause, `/clear` and resume cycle of a long run on Claude Code (#4846, ADR-7025). The capability is the configuration reader, the Stop hook (`hooks/gsd-pause-hook.js`, which reads `threshold_used_pct`, `request_interval_minutes`, `guard_command` and `clear_command`), the `SessionStart(clear)` resume hook (`hooks/gsd-resume-hook.js`, which reads `pending_ttl_minutes`, `claim_command` and `context_command`), the context-monitor signal, and the commands that arm a pause (`/gsd-autopause`, `/gsd-pause-work --request-now` and `--keep-session`). The how-to guide is [Pause and resume unattended](how-to/pause-and-resume-unattended.md); the file contract is [autopause-contract](reference/autopause-contract.md). Read from the project's `.planning/config.json` (nested `autopause: {}` or flat `"autopause.<key>"`, nested wins) and then `~/.gsd/defaults.json` (or `$GSD_HOME/.gsd/defaults.json`). A value that is present but unusable is reported and replaced by the default; it never stops a hook.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
@@ -721,6 +721,15 @@ Default-off capability for the unattended pause, `/clear` and resume cycle of a 
 | `autopause.context_command` | string | `""` | Command whose output (at most 4 KB) is appended to the injected resume context. |
 
 The four `*_command` keys run a shell command on a session event, so they are honored only from `~/.gsd/defaults.json` and from the environment variables `GSD_AUTOPAUSE_GUARD_COMMAND`, `GSD_AUTOPAUSE_CLEAR_COMMAND`, `GSD_AUTOPAUSE_CLAIM_COMMAND` and `GSD_AUTOPAUSE_CONTEXT_COMMAND` (the environment wins). A value in a project's `.planning/config.json` is ignored, so a cloned repository cannot run a command on your session. A command is at most 4096 characters and contains no NUL byte; a blank value means unset.
+
+### What the Stop hook does
+
+With `autopause.enabled` off the Stop hook prints nothing and writes nothing. With it on, a Stop does one of two things, never in a sub-agent and never on a hook-triggered continuation (`stop_hook_active`):
+
+1. **Clear stage.** When the session's own role-keyed handoff pair (`HANDOFF.latest.<role>.json` and `.continue-here.latest.<role>.md`) was written after the Claude Code process started and is unchanged across two reads one second apart, the hook creates `.planning/autopause/pending.<host_pid>.json` exclusively and starts `clear_command` detached, once per pause. A `keep-session` request (`/gsd-pause-work --keep-session`) skips this stage and is consumed.
+2. **Request stage.** When the statusline bridge reading is fresh and context used is at or above `threshold_used_pct` (or a `request-now` request exists), it answers `decision: block` with a reason asking the session to run `/gsd-pause-work` unattended, at most once per `request_interval_minutes`. A non-zero exit from `guard_command` skips the request.
+
+The context monitor adds one signal while autopause is on: its WARNING tells the session to wrap up because the pause runs at the threshold, and its CRITICAL says context is nearly exhausted and the pause is requested at the next stop at or past the threshold, in place of the usual prompt to tell the user. Both messages are unchanged while autopause is off.
 
 ### What the resume hook does
 
