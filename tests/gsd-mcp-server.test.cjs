@@ -66,7 +66,9 @@ for (const subcommand of [undefined, '']) {
       { cwd: dir },
     );
     assert.notEqual(res.result.isError, true, 'the family-only command must reach the CLI through MCP');
-    assert.equal(res.result.content[0].text.trim(), cli.output);
+    const viaMcp = res.result.content[0].text.trim();
+    assert.equal(path.basename(viaMcp), 'config.json');
+    assert.equal(fs.realpathSync(path.dirname(viaMcp)), fs.realpathSync(path.dirname(cli.output)));
   });
 }
 
