@@ -33,12 +33,14 @@ const FROZEN = {
   bun: 'bun install --frozen-lockfile',
 };
 
-function extractBlock() {
-  const text = fs.readFileSync(GATE, 'utf-8');
-  const begin = text.indexOf('# gsd-handoff:begin dependency-reconcile');
-  const endMarker = '# gsd-handoff:end dependency-reconcile';
+const EXECUTE_PHASE = path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md');
+
+function extractBlock(name = 'dependency-reconcile', file = GATE) {
+  const text = fs.readFileSync(file, 'utf-8');
+  const begin = text.indexOf(`# gsd-handoff:begin ${name}`);
+  const endMarker = `# gsd-handoff:end ${name}`;
   const end = text.indexOf(endMarker);
-  assert.ok(begin !== -1 && end > begin, 'the gate must carry a dependency-reconcile block');
+  assert.ok(begin !== -1 && end > begin, `the workflow must carry a ${name} block`);
   return text.slice(begin, end + endMarker.length);
 }
 
@@ -95,7 +97,7 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6511-'));
     calls = path.join(dir, '.calls');
     git(dir, 'init', '-q');
-    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ packageManager: 'npm@10.0.0' }));
     fs.writeFileSync(path.join(dir, '.gitignore'), '.calls\n');
     for (const lockfile of LOCKFILES) fs.writeFileSync(path.join(dir, lockfile), 'v1');
     git(dir, 'add', '-A');
@@ -200,6 +202,64 @@ describe('#6511 the gate reconciles dependencies with the merged lockfile', { sk
       run();
       assert.deepEqual(installs(), [FROZEN[manager]], manager);
     }
+  });
+
+  test('[independence] the pre-merge head is consumed: a second gate run installs nothing', () => {
+    recordPreMergeHead(git(dir, 'rev-parse', 'HEAD'));
+    commitChange('package-lock.json');
+    run();
+    assert.deepEqual(installs(), ['npm ci']);
+    run();
+    assert.deepEqual(installs(), ['npm ci'], 'the second run found no recorded head');
+  });
+
+  test('[happy] step 5.5 records HEAD before the merge, in the place the gate reads it', () => {
+    const line = fs.readFileSync(EXECUTE_PHASE, 'utf-8').split(/\r?\n/).find((l) => l.includes('/gsd-handoff/pre-merge-head" 2>/dev/null'));
+    assert.ok(line, 'step 5.5 must record the pre-merge HEAD');
+    fs.mkdirSync(handoff(), { recursive: true });
+    const head = git(dir, 'rev-parse', 'HEAD');
+    const result = runHook('-c', [line.trim()], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(handoff(), 'pre-merge-head'), 'utf-8').trim(), head);
+  });
+
+  // The test gate's run-and-report region, with the runner's exit code supplied: a failed install skips the run
+  // without borrowing an exit code, so a runner that exits 125 is still reported as the failure it is.
+  const runTestGate = (runnerExit) => {
+    const script = [
+      'gsd_run() { case "$1" in run-with-timeout) shift 3; "$@";; esac; }',
+      'TEST_GATE_TIMEOUT=600',
+      `TEST_CMD='exit ${runnerExit}'`,
+      extractBlock('test-gate-run'),
+    ].join('\n');
+    const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: GIT_ENV });
+    assert.equal(result.exitCode, 0, result.stderr);
+    return result.stdout;
+  };
+  const markInstallFailed = () => {
+    fs.mkdirSync(handoff(), { recursive: true });
+    fs.writeFileSync(path.join(handoff(), 'install-failed'), '');
+  };
+
+  test('[happy] a failed install skips the test run and adds nothing to the tally', () => {
+    markInstallFailed();
+    const out = runTestGate(1);
+    assert.match(out, /test gate skipped/);
+    assert.doesNotMatch(out, /test gate failed/);
+    assert.equal(tally(), 0, 'the install failure was tallied by the reconcile block');
+  });
+
+  test('[boundary] a runner exiting 125 is a test failure, tallied once, not a skip', () => {
+    const out = runTestGate(125);
+    assert.match(out, /test gate failed \(exit code 125\)/);
+    assert.equal(tally(), 1);
+  });
+
+  test('[independence] a passing runner passes and a failing one is tallied', () => {
+    assert.match(runTestGate(0), /test gate passed/);
+    assert.equal(tally(), 0);
+    runTestGate(2);
+    assert.equal(tally(), 1);
   });
 
   test('[property] the install runs exactly when one of the six lockfiles changed', () => {
