@@ -29,6 +29,7 @@ const { loadConfig } = configLoaderMod;
 import phaseIdMod = require('./phase-id.cjs');
 const {
   parsePhaseFromProse,
+  parenNameAfterPhaseId,
   phaseNumberTokenSource,
   phaseKeyFromToken,
   phaseKeyFromDir,
@@ -891,7 +892,11 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     const updated = [...reconciled, ...alreadyHeld];
     const updatedSet = new Set(updated);
     const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
-    const results = { updated, failed };
+    // #6506: a field that was not written says why, as `state update` does (#3699); the key is absent when nothing failed.
+    const results: { updated: string[]; failed: string[]; reasons?: Record<string, string> } = { updated, failed };
+    if (failed.length > 0) {
+      results.reasons = Object.fromEntries(failed.map((field) => [field, explainUpdateFailure(field)]));
+    }
 
     output(results, raw, results.updated.length > 0 ? 'true' : 'false');
   } catch (err) {
@@ -2889,7 +2894,10 @@ function parseProsePhaseField(
   // v0.5 -> "5"), so syncStateFrontmatter's #905 guard preserves the real
   // current_phase instead of clobbering it.
   // #5626: under `milestone-prefixed` the id is the whole `M-NN`; the convention comes from its owner.
-  return parsePhaseFromProse(value, convention, directoryContext);
+  const parsed = parsePhaseFromProse(value, convention, directoryContext);
+  // #6506: `01.1 (Hotfix pass) — not planned yet`: the parenthetical on the id is the name, the prose after the dash a note.
+  const parenName = parenNameAfterPhaseId(value);
+  return parenName !== null && parsed.phase !== null ? { phase: parsed.phase, name: parenName } : parsed;
 }
 
 function resolveStatePhase(fm: Record<string, unknown>, body: string, convention?: string | null, directoryContext?: PhaseDirectoryContext): {
