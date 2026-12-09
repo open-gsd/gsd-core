@@ -6780,6 +6780,8 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   };
 
   let precomputedUpdated: string[] = [];
+  // #6509: set when a different phase is executing and the transition only recorded this one as planned.
+  let keptPhase: string | null = null;
   readModifyWriteStateMd(statePath, (content) => {
     if (!intent.phaseName) {
       const preFm = extractFrontmatter(content, statePath) as Record<string, unknown>;
@@ -6791,6 +6793,13 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     }
     const result = transitionCore(content, intent, deps);
     precomputedUpdated = result.updated;
+    const kept = result.data?.['current_phase_kept'];
+    if (typeof kept === 'string') {
+      // The executing phase keeps its name: no authoritative override, and no bracket display rewrite.
+      keptPhase = kept;
+      rmwOptions.authoritativeFm = undefined;
+      return result.content;
+    }
     if (resolvePhaseIdConvention(ctx) === 'bracket') {
       const display = phaseDisplayFor(ctx, phaseNumber as string | number);
       let transitioned = result.content;
@@ -6823,7 +6832,9 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   // `cmdStateBeginPhase`.
   const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
 
-  const result = updated.length === 0
+  const result = keptPhase !== null
+    ? { updated, phase: phaseNumber, plan_count: planCount, current_phase_kept: keptPhase }
+    : updated.length === 0
     ? { updated, phase: phaseNumber, plan_count: planCount, warning: 'STATE.md Current Position has no recognized labels — transition was a no-op. Verify STATE.md uses the canonical labeled format (Status:, Total Plans in Phase:, etc.).' }
     : { updated, phase: phaseNumber, plan_count: planCount };
   output(result, raw, updated.length > 0 ? 'true' : 'false');

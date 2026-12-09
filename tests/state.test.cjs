@@ -19824,7 +19824,9 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
           '## Current Position',
           '',
           'Status: Executing',
-          'Phase: 3 (Foo) — EXECUTING',
+          // Not EXECUTING: since #6509 `planned-phase` leaves a different executing phase's position alone, and this
+          // test is about the advance of `current_phase` being reported.
+          'Phase: 3 (Foo) — READY TO EXECUTE',
           '',
           '## Session Continuity',
           '',
