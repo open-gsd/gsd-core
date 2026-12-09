@@ -54,7 +54,10 @@ for (const subcommand of [undefined, '']) {
 
     const cli = runGsdTools(['config-path', '--raw', '--json-errors'], dir);
     assert.equal(cli.success, true, cli.error);
-    assert.equal(cli.output, path.join(dir, '.planning', 'config.json'));
+    // On macOS the temp dir sits behind the /var -> /private/var link and the CLI may report either spelling of it,
+    // so the directory is compared by its real path.
+    assert.equal(path.basename(cli.output), 'config.json');
+    assert.equal(fs.realpathSync(path.dirname(cli.output)), fs.realpathSync(path.join(dir, '.planning')));
 
     const args = { family: 'config-path' };
     if (subcommand !== undefined) args.subcommand = subcommand;
@@ -63,7 +66,9 @@ for (const subcommand of [undefined, '']) {
       { cwd: dir },
     );
     assert.notEqual(res.result.isError, true, 'the family-only command must reach the CLI through MCP');
-    assert.equal(res.result.content[0].text.trim(), cli.output);
+    const viaMcp = res.result.content[0].text.trim();
+    assert.equal(path.basename(viaMcp), 'config.json');
+    assert.equal(fs.realpathSync(path.dirname(viaMcp)), fs.realpathSync(path.dirname(cli.output)));
   });
 }
 
@@ -129,15 +134,109 @@ test('tools/call: explicit subcommand and positional args still reach the CLI (#
 test('tools/call gsd_read_state + gsd_write_state: round-trip through the stateIO seam (point 5)', () => {
   const dir = createTempDir();
   try {
-    const file = path.join(dir, 'STATE.md');
-    const writeRes = handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gsd_write_state', arguments: { path: file, content: '# State\n' } } });
+    // The state tools are confined to <cwd>/.planning/ (#6146): the path lives there.
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    const file = path.join(dir, '.planning', 'STATE.md');
+    const writeRes = handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gsd_write_state', arguments: { path: file, content: '# State\n' } } }, { cwd: dir });
     assert.strictEqual(writeRes.result.isError, undefined, 'write must succeed');
     assert.strictEqual(fs.readFileSync(file, 'utf-8'), '# State\n', 'write went through to fs');
-    const readRes = handleMessage({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'gsd_read_state', arguments: { path: file } } });
+    const readRes = handleMessage({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'gsd_read_state', arguments: { path: file } } }, { cwd: dir });
     assert.strictEqual(readRes.result.content[0].text, '# State\n', 'read returns the written content');
   } finally {
     cleanup(dir);
   }
+});
+
+// ─── gsd_read_state / gsd_write_state confinement to <cwd>/.planning (#6146) ─
+
+function stateCall(name, args, cwd) {
+  return handleMessage({ jsonrpc: '2.0', id: 90, method: 'tools/call', params: { name, arguments: args } }, { cwd }).result;
+}
+
+function makeStateFixture(t) {
+  const dir = createTempDir();
+  t.after(() => cleanup(dir));
+  fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.planning-x'), { recursive: true });
+  const outside = path.join(dir, 'outside');
+  fs.mkdirSync(outside, { recursive: true });
+  const secret = path.join(outside, 'secret.txt');
+  fs.writeFileSync(secret, 'SECRET\n');
+  return { dir, outside, secret };
+}
+
+test('gsd_read_state: an absolute path outside .planning is an isError naming the boundary, and nothing is read (#6146)', (t) => {
+  const { dir, secret } = makeStateFixture(t);
+  const res = stateCall('gsd_read_state', { path: secret }, dir);
+  assert.strictEqual(res.isError, true);
+  assert.match(res.content[0].text, /\.planning/);
+  assert.doesNotMatch(res.content[0].text, /SECRET/, 'the outside file content must not leak');
+});
+
+test('gsd_write_state: an absolute path outside .planning is an isError and creates nothing (#6146)', (t) => {
+  const { dir, outside } = makeStateFixture(t);
+  const target = path.join(outside, 'created.txt');
+  const res = stateCall('gsd_write_state', { path: target, content: 'x' }, dir);
+  assert.strictEqual(res.isError, true);
+  assert.match(res.content[0].text, /\.planning/);
+  assert.strictEqual(fs.existsSync(target), false);
+});
+
+test('gsd_read_state / gsd_write_state: .. traversal is rejected, never normalized into the root (#6146)', (t) => {
+  const { dir, secret } = makeStateFixture(t);
+  const viaDots = path.join(dir, '.planning', '..', 'outside', 'secret.txt');
+  assert.strictEqual(stateCall('gsd_read_state', { path: viaDots }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_read_state', { path: '../outside/secret.txt' }, dir).isError, true);
+  const escaped = path.join(dir, 'escaped.txt');
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(dir, '.planning', '..', 'escaped.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(fs.existsSync(escaped), false);
+  assert.strictEqual(fs.readFileSync(secret, 'utf-8'), 'SECRET\n');
+});
+
+test('gsd_read_state / gsd_write_state: the bare parent and a prefix-sharing sibling are rejected (#6146)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const sibling = path.join(dir, '.planning-x', 'a.md');
+  assert.strictEqual(stateCall('gsd_write_state', { path: sibling, content: 'x' }, dir).isError, true);
+  assert.strictEqual(fs.existsSync(sibling), false);
+  assert.strictEqual(stateCall('gsd_read_state', { path: dir }, dir).isError, true);
+});
+
+test('gsd_read_state / gsd_write_state: a symlink inside .planning that points outside is rejected (file, directory, dangling) (#6146)', (t) => {
+  const { dir, outside, secret } = makeStateFixture(t);
+  const root = path.join(dir, '.planning');
+  const target = path.join(outside, 'not-yet.txt');
+  try {
+    fs.symlinkSync(secret, path.join(root, 'link.txt'));
+    fs.symlinkSync(outside, path.join(root, 'linkdir'), 'dir');
+    fs.symlinkSync(target, path.join(root, 'dangling.txt'));
+  } catch {
+    t.skip('symlink creation is not permitted on this platform');
+    return;
+  }
+  assert.strictEqual(stateCall('gsd_read_state', { path: path.join(root, 'link.txt') }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(root, 'link.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_read_state', { path: path.join(root, 'linkdir', 'secret.txt') }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(root, 'linkdir', 'new.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(stateCall('gsd_write_state', { path: path.join(root, 'dangling.txt'), content: 'x' }, dir).isError, true);
+  assert.strictEqual(fs.readFileSync(secret, 'utf-8'), 'SECRET\n');
+  assert.strictEqual(fs.existsSync(path.join(outside, 'new.txt')), false);
+  assert.strictEqual(fs.existsSync(target), false);
+});
+
+test('gsd_write_state then gsd_read_state: an absolute path inside .planning still round-trips (#6146)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const file = path.join(dir, '.planning', 'STATE.md');
+  assert.strictEqual(stateCall('gsd_write_state', { path: file, content: '# S\n' }, dir).isError, undefined);
+  assert.strictEqual(stateCall('gsd_read_state', { path: file }, dir).content[0].text, '# S\n');
+});
+
+test('gsd_read_state / gsd_write_state: a relative path resolves against the server cwd, so .planning/STATE.md works and a bare STATE.md is rejected (#6146)', (t) => {
+  const { dir } = makeStateFixture(t);
+  assert.strictEqual(stateCall('gsd_write_state', { path: '.planning/STATE.md', content: '# R\n' }, dir).isError, undefined);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '.planning', 'STATE.md'), 'utf-8'), '# R\n');
+  assert.strictEqual(stateCall('gsd_read_state', { path: '.planning/STATE.md' }, dir).content[0].text, '# R\n');
+  assert.strictEqual(stateCall('gsd_write_state', { path: 'STATE.md', content: 'x' }, dir).isError, true, 'a bare name lands in cwd, outside .planning');
+  assert.strictEqual(fs.existsSync(path.join(dir, 'STATE.md')), false);
 });
 
 test('tools/call gsd_invoke_command: dispatches to the command hub (point 1); unknown family returns a hub error, not a crash', () => {

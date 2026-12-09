@@ -29,6 +29,7 @@ const { loadConfig } = configLoaderMod;
 import phaseIdMod = require('./phase-id.cjs');
 const {
   parsePhaseFromProse,
+  parenNameAfterPhaseId,
   phaseNumberTokenSource,
   phaseKeyFromToken,
   phaseKeyFromDir,
@@ -891,7 +892,11 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     const updated = [...reconciled, ...alreadyHeld];
     const updatedSet = new Set(updated);
     const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
-    const results = { updated, failed };
+    // #6506: a field that was not written says why, as `state update` does (#3699); the key is absent when nothing failed.
+    const results: { updated: string[]; failed: string[]; reasons?: Record<string, string> } = { updated, failed };
+    if (failed.length > 0) {
+      results.reasons = Object.fromEntries(failed.map((field) => [field, explainUpdateFailure(field)]));
+    }
 
     output(results, raw, results.updated.length > 0 ? 'true' : 'false');
   } catch (err) {
@@ -2889,7 +2894,10 @@ function parseProsePhaseField(
   // v0.5 -> "5"), so syncStateFrontmatter's #905 guard preserves the real
   // current_phase instead of clobbering it.
   // #5626: under `milestone-prefixed` the id is the whole `M-NN`; the convention comes from its owner.
-  return parsePhaseFromProse(value, convention, directoryContext);
+  const parsed = parsePhaseFromProse(value, convention, directoryContext);
+  // #6506: `01.1 (Hotfix pass) — not planned yet`: the parenthetical on the id is the name, the prose after the dash a note.
+  const parenName = parenNameAfterPhaseId(value);
+  return parenName !== null && parsed.phase !== null ? { phase: parsed.phase, name: parenName } : parsed;
 }
 
 function resolveStatePhase(fm: Record<string, unknown>, body: string, convention?: string | null, directoryContext?: PhaseDirectoryContext): {
@@ -6772,6 +6780,8 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   };
 
   let precomputedUpdated: string[] = [];
+  // #6509: set when a different phase is executing and the transition only recorded this one as planned.
+  let keptPhase: string | null = null;
   readModifyWriteStateMd(statePath, (content) => {
     if (!intent.phaseName) {
       const preFm = extractFrontmatter(content, statePath) as Record<string, unknown>;
@@ -6783,6 +6793,13 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
     }
     const result = transitionCore(content, intent, deps);
     precomputedUpdated = result.updated;
+    const kept = result.data?.['current_phase_kept'];
+    if (typeof kept === 'string') {
+      // The executing phase keeps its name: no authoritative override, and no bracket display rewrite.
+      keptPhase = kept;
+      rmwOptions.authoritativeFm = undefined;
+      return result.content;
+    }
     if (resolvePhaseIdConvention(ctx) === 'bracket') {
       const display = phaseDisplayFor(ctx, phaseNumber as string | number);
       let transitioned = result.content;
@@ -6815,7 +6832,9 @@ function cmdStatePlannedPhase(ctx: ProjectContext, phaseNumber: string | number 
   // `cmdStateBeginPhase`.
   const updated = reconcileReportedFields(statePath, preWriteState, precomputedUpdated, divergedFields);
 
-  const result = updated.length === 0
+  const result = keptPhase !== null
+    ? { updated, phase: phaseNumber, plan_count: planCount, current_phase_kept: keptPhase }
+    : updated.length === 0
     ? { updated, phase: phaseNumber, plan_count: planCount, warning: 'STATE.md Current Position has no recognized labels — transition was a no-op. Verify STATE.md uses the canonical labeled format (Status:, Total Plans in Phase:, etc.).' }
     : { updated, phase: phaseNumber, plan_count: planCount };
   output(result, raw, updated.length > 0 ? 'true' : 'false');
