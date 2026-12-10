@@ -382,7 +382,7 @@ Branch on `$DECISION` — it already applies the order (filter, blocked, not-rea
   WAITING on incomplete predecessors, not finished — report it by name and exit (`execute-phase/steps/ready-wave-gate.md`).
 - **`resume-at-gates`** — the owner routes to execute-phase when the verify step never ran
   (`VERIFY_STATUS == missing`, #2868) and when covered source changed after the verifier ran (#4682), on both
-  sides of `PHASE_MARKED`; also `skipped` while unmarked (#6943: the gates rerun, the verifier stays off). Report `$VERIFY_STATUS` with:
+  sides of `PHASE_MARKED`; also `skipped` while unmarked (#6943: gates rerun, verifier stays off). Report `$VERIFY_STATUS` with:
   `"All {plan_count} plans are summarized but no VERIFICATION.md exists — resuming at the phase gates (#2868)."`
   (or, for a stale report, "…verification is stale — resuming at the phase gates to re-run the verifier (#4682).")
      SKIP `cross_ai_delegation`, `execute_waves` and `checkpoint_handling` — there is no wave work
@@ -1181,7 +1181,7 @@ step escalates the end-of-phase review to blocking: refuse to mark the phase com
 `close_parent_artifacts`, `verify_phase_goal`'s verifier or `phase.complete` past that block. Full
 contract: `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`.
 
-Route on `$STATUS`: if `passed` or `skipped` (#6943: say so), proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` and, when `$NEXT_COMMAND` is non-empty, show it as the next command. The query covers every case — including no report (`missing`) and no phase directory (`phase_dir_not_found`) — and a status outside the closed set is a hard error the shared step already halted on, so no other arm is needed.
+Route on `$STATUS`: if `passed` or `skipped` (#6943: say so), proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` and, when `$NEXT_COMMAND` is non-empty, show it as the next command. The query covers every case, including `missing` and `phase_dir_not_found`; a status outside the closed set is a hard error the shared step already halted on, so no other arm is needed.
 
 **If human_needed:**
 
