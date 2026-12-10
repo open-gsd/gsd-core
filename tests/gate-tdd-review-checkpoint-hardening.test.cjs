@@ -17,9 +17,12 @@ const { test, describe, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempGitProject, cleanup } = require('./helpers.cjs');
+const { createTempGitProject, createTempDir, cleanup } = require('./helpers.cjs');
 const { git, w, commit, plan, tddProject, SUMMARY } = require('./helpers/gate-tdd-git.cjs');
 
+const fc = require('fast-check');
+const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { auditEntries } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   evaluateTddReviewCheckpoint, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
@@ -139,6 +142,8 @@ describe('H2 the plan id is matched literally in the git --grep pattern', () => 
   });
 });
 
+const PHASE = path.dirname(SUMMARY);
+const writeTddPlan = (dir) => w(dir, SUMMARY.replace('SUMMARY', 'PLAN'), plan('type: tdd'));
 const RG = ['test(01-01): red', 'feat(01-01): green'];
 const dirs = [];
 afterEach(() => { while (dirs.length) cleanup(dirs.pop()); });
@@ -156,16 +161,30 @@ const summaryOf = (hash) => `# done\n\n## Task Commits\n\n1. **Task 1: x** - \`$
  * `subjects` committed on `feature`, squashed with `message` onto a `merged` branch; `feature` is then deleted and
  * its objects pruned, as after the issue's repro.
  */
-function squashed(message, subjects = RG, { touchPhase = true, refs = false } = {}) {
+function squashed(message, subjects = RG, { touchPhase = true, refs = false, keep = false } = {}) {
   const { dir, base } = tddProject(subjects);
   dirs.push(dir);
-  if (touchPhase) commit(dir, SUMMARY, 'docs: summary', refs ? summaryOf(git(dir, 'rev-parse', 'HEAD')) : '# summary\n');
+  if (touchPhase) commit(dir, SUMMARY, 'docs: summary', refs ? summaryOf(git(dir, 'rev-parse', refs === 'test' ? 'HEAD~1' : 'HEAD')) : '# summary\n');
   git(dir, 'checkout', '-q', '-b', 'merged', base);
   git(dir, 'merge', '--squash', 'feature');
   git(dir, 'commit', '-q', '--cleanup=verbatim', '-m', message);
+  if (keep) return dir;
   git(dir, 'branch', '-q', '-D', 'feature');
   git(dir, 'reflog', 'expire', '--expire=now', '--all');
   git(dir, 'gc', '-q', '--prune=now');
+  return dir;
+}
+
+/** A project whose history never tracked `.planning`: the record sits in a commit that touched no plan file. */
+function untrackedHistory(source) {
+  const dir = createTempGitProject('gate-5354-untracked-');
+  dirs.push(dir);
+  writeTddPlan(dir);
+  w(dir, SUMMARY, '# done\n');
+  const message = git(source, 'log', '--format=%B', '--grep=## TDD Audit', '-1');
+  w(dir, 'code.txt', 'code\n');
+  git(dir, 'add', 'code.txt');
+  git(dir, 'commit', '-q', '--cleanup=verbatim', '-m', message);
   return dir;
 }
 
@@ -176,15 +195,19 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   const NONE = { status: TDD_ROW_STATUS.NOT_EVALUABLE, reason: TDD_ROW_REASON.NO_EVIDENCE, violations: 0, block: false, outcome: 'advisory' };
   const FAIL = { status: TDD_ROW_STATUS.FAIL, violations: 1 };
   const SCENARIOS = [
-    { name: 'a recorded RED/GREEN pair passes after the branch is deleted and pruned', dir: () => squashed(audit([[RED, GREEN]])), expect: { ...PASS, recorded: true } },
+    { name: 'a recorded RED/GREEN pair passes after the branch is deleted and pruned', dir: () => squashed(audit([[RED, GREEN]])), expect: PASS },
+    { name: 'a record passes when the rows of parallel plans pair across plans', dir: () => squashed(audit([['test(01-02): red', GREEN], [RED, 'feat(01-02): green']])), expect: PASS },
+    { name: 'a record passes after the phase directory is archived', dir: () => { const d = squashed(audit([[RED, GREEN]])); fs.mkdirSync(path.join(d, '.planning', 'milestones', 'v1.0-phases'), { recursive: true }); git(d, 'mv', PHASE, '.planning/milestones/v1.0-phases/01-x'); git(d, 'commit', '-q', '-m', 'docs: archive'); return d; }, expect: PASS },
+    { name: 'a record passes when .planning is not tracked', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d); }, expect: PASS },
+    { name: 'known SUMMARY commits with the plan\'s test subject are not evaluable while the branch exists', dir: () => squashed('feat: squashed', RG, { refs: 'test', keep: true }), expect: NONE },
     { name: 'a record with CRLF lines is read', dir: () => squashed(audit([[RED, GREEN]]).replace(/\n/g, '\r\n')), expect: PASS },
     { name: 'no record and no reachable commit is not evaluable', dir: () => squashed('feat: squashed'), expect: NONE },
     { name: 'SUMMARY task commits pruned from the object store are not evaluable', dir: () => squashed('feat: squashed', RG, { refs: true }), expect: NONE },
     { name: '(control) an executed plan whose SUMMARY task commits are reachable fails', dir: () => { const { dir } = tddProject(['chore: a']); dirs.push(dir); commit(dir, SUMMARY, 'docs: summary', summaryOf(git(dir, 'rev-parse', 'HEAD'))); return dir; }, expect: FAIL },
     { name: 'a table outside the TDD Audit section is no record', dir: () => squashed(`## TDD Audit\n\n## Other\n\n| \`a1b2c3d\` ${RED} | \`e4f5a6b\` ${GREEN} |`), expect: NONE },
     { name: 'a record in a commit that did not touch the phase directory is not read', dir: () => squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }), expect: NONE },
-    { name: 'a record without a RED fails', dir: () => squashed(audit([[null, GREEN]])), expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
-    { name: 'a recorded GREEN before its RED fails', dir: () => squashed(audit([[null, GREEN], [RED, null]])), expect: FAIL },
+    { name: '(control) a record without a RED fails', dir: () => squashed(audit([[null, GREEN]])), expect: { ...FAIL, missing: ['RED', 'GREEN'] } },
+    { name: '(control) a recorded GREEN before its RED fails', dir: () => squashed(audit([[null, GREEN], [RED, null]])), expect: FAIL },
     { name: "another plan's record gives no credit", dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green']])), expect: NONE },
     { name: '(control) a plan that never had RED still fails', dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
     { name: "(control) another branch's commits in the SUMMARY give a plan without RED no way out", dir: () => { const { dir } = tddProject([GREEN]); dirs.push(dir); git(dir, 'checkout', '-q', '-b', 'other', 'HEAD~1'); commit(dir, 'o.txt', 'chore: other'); const foreign = git(dir, 'rev-parse', 'HEAD'); git(dir, 'checkout', '-q', 'feature'); commit(dir, SUMMARY, 'docs: summary', summaryOf(foreign)); return dir; }, expect: { ...FAIL, missing: ['RED'] } },
@@ -194,11 +217,74 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     test(name, () => {
       const r = run(dir());
       const [row] = r.payload.rows;
-      for (const key of ['status', 'reason', 'missing', 'recorded']) if (key in expect) assert.deepEqual(row[key], expect[key]);
+      for (const key of ['status', 'reason', 'missing']) if (key in expect) assert.deepEqual(row[key], expect[key]);
       assert.equal(r.payload.violations, expect.violations);
       for (const key of ['block', 'outcome']) if (key in expect) assert.equal(r[key], expect[key]);
     });
   }
+
+  for (const [count, status] of [[63, TDD_ROW_STATUS.NOT_EVALUABLE], [64, TDD_ROW_STATUS.NOT_EVALUABLE], [65, TDD_ROW_STATUS.FAIL]]) {
+    test(`a SUMMARY with ${count} pruned task commits reads ${status}`, () => {
+      const dir = squashed('feat: squashed', RG, { touchPhase: false });
+      const rows = Array.from({ length: count }, (_, i) => `${i + 1}. **Task ${i + 1}: x** - \`${(i + 1).toString(16).padStart(40, 'a')}\``);
+      w(dir, SUMMARY, `# done\n\n## Task Commits\n\n${rows.join('\n')}\n`);
+      assert.equal(run(dir).payload.rows[0].status, status);
+    });
+  }
+
+  test('an unreadable SUMMARY keeps the row FAIL', () => {
+    const dir = squashed('feat: squashed', RG, { touchPhase: false });
+    fs.unlinkSync(path.join(dir, SUMMARY));
+    fs.mkdirSync(path.join(dir, SUMMARY));
+    assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.FAIL);
+  });
+
+  for (const [lookup, matches] of [['record', (args) => args.includes('--grep=## TDD Audit')], ['SUMMARY commit', (args) => args.includes('--verify')]]) {
+    test(`a timed-out ${lookup} lookup keeps the row FAIL`, (t) => {
+      const dir = squashed('feat: squashed', RG, { refs: true });
+      const real = shell.execGit;
+      const timedOut = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
+      t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? timedOut : real(args, opts)));
+      assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.FAIL);
+    });
+  }
+
+  test('a record in a planning.sub_repos squash commit passes the plan', () => {
+    const root = createTempDir('gate-5354-ws-');
+    dirs.push(root);
+    const app = path.join(root, 'app');
+    fs.mkdirSync(app);
+    git(app, 'init', '-q');
+    git(app, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
+    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['app'] } }));
+    writeTddPlan(root);
+    w(root, SUMMARY, '# done\n');
+    assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
+  });
+
+  const pattern = [{ planId: '01-01', anchored: /^[a-z]+\(0*1-0*1\)!?:/ }];
+
+  test('the table of ship.md step 8 is read', () => {
+    const ship = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
+    const lines = ship.split(/\r?\n/);
+    const start = lines.indexOf('## TDD Audit');
+    const example = lines.slice(start, lines.indexOf('```', start)).join('\n');
+    const any = [{ planId: 'x', anchored: /^[a-z]+:/ }];
+    assert.deepEqual(auditEntries(example, any).map((e) => [e.kind, e.paired]), []);
+    // The example's placeholder ids are not hex; a real table holds git shas.
+    const scoped = example.replace(/`[0-9a-z]{7}`/g, '`a1b2c3d`').replace(/(test|feat|refactor):/g, '$1(01-01):');
+    assert.deepEqual(auditEntries(scoped, pattern).map((e) => [e.kind, e.paired]), [['test', false], ['feat', true], ['test', false], ['feat', true], ['refactor', false]]);
+  });
+
+  test('any rendered table reads back its entries in order, LF or CRLF', () => {
+    const kind = fc.constantFrom('test', 'feat', 'fix', 'refactor');
+    const cell = fc.option(kind, { nil: null });
+    fc.assert(fc.property(fc.array(fc.tuple(cell, cell)), fc.constantFrom('\n', '\r\n'), (rows, eol) => {
+      const text = audit(rows.map((r) => r.map((k) => k && `${k}(01-01): x`))).split('\n').join(eol);
+      const expected = rows.flatMap((r) => r.filter(Boolean).map((k, i) => [k, i > 0]));
+      assert.deepEqual(auditEntries(text, pattern).map((e) => [e.kind, e.paired]), expected);
+    }), { seed: 5354 });
+  });
 
   test("a dependent plan's recorded GREEN supplies a RED-only plan (#4867)", () => {
     const dir = squashed(audit([[RED, 'feat(01-02): fix']]), [RED, 'feat(01-02): fix']);
