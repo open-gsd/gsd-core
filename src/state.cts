@@ -52,7 +52,7 @@ const { getMilestoneInfo, extractCurrentMilestone, isMilestoneBoundedInRoadmap, 
 import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, type FileIdentity } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, planningPaths, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
+const { planningDir, planningPaths, planningRoot, resolvePhaseIdConvention, withPlanningLock } = planningWorkspace;
 import { realClock } from './clock.cjs';
 // #6796: leaf module; it imports nothing from state.cts, so there is no cycle.
 import {
@@ -8598,6 +8598,13 @@ function currentPhaseForPrune(ctx: ProjectContext, statePath: string, stateBytes
  * as the phase-only prune parses it) is positive, and is skipped otherwise (never run at 0). Refuses while a
  * quick-task batch has a pending item. The archive-first transaction, rollback and lock are the phase prune's.
  *
+ * Locks (#7006 review): a real run takes the planning lock and, inside it, the STATE.md lock, and checks for a
+ * pending batch item inside both, right before the move. `completeQuickItem`, `createBatch` and `resumeBatch` hold
+ * the planning lock (not the STATE.md lock) while they write a row or a manifest, so no batch can start and no item
+ * can append its row between the check and the move or during it. The order is the one `phase complete` already
+ * uses (planning lock, then STATE.md lock); nothing that holds the STATE.md lock takes the planning lock. A dry run
+ * writes nothing and checks without the locks.
+ *
  * Result: the phase prune's keys plus `keep_recent_quick` (the N applied: an interrupted block's when the run
  * completed it); `cutoff_phase` is null when no phase part ran, `keep_recent` null without --keep-recent.
  */
@@ -8622,7 +8629,6 @@ function cmdStatePruneQuick(
     emit({ error: 'STATE.md not found' }, raw);
     return { pruned: false, error: 'STATE.md not found' };
   }
-  refuseQuickPruneDuringPendingBatch(ctx);
 
   const currentPhase = keepRecent === null ? 0 : currentPhaseForPrune(ctx, statePath, stateBytesBefore);
   const cutoff = keepRecent !== null && currentPhase - keepRecent > 0 ? currentPhase - keepRecent : null;
@@ -8645,6 +8651,7 @@ function cmdStatePruneQuick(
   });
 
   if (dryRun) {
+    refuseQuickPruneDuringPendingBatch(ctx);
     const dryBytes = platformReadBytesSync(statePath);
     if (dryBytes === null) {
       emit({ error: 'STATE.md not found' }, raw);
@@ -8672,7 +8679,8 @@ function cmdStatePruneQuick(
   let rollback: ArchiveRollback | null = null;
   let applied = params;
   const archived: PrunedSection[] = [];
-  readModifyWriteStateMd(statePath, (content) => {
+  withPlanningLock(ctx, () => readModifyWriteStateMd(statePath, (content) => {
+    refuseQuickPruneDuringPendingBatch(ctx);
     const first = runPruneCore(content, params);
     const published = publishQuickPruneToArchive(statePath, archivePath, first, (at) => runPruneCore(content, at), params, currentPhase);
     applied = published.params;
@@ -8684,7 +8692,7 @@ function cmdStatePruneQuick(
     onWriteFailure: (stateErr) => {
       if (rollback !== null) rollback.restore(stateErr);
     },
-  });
+  }));
 
   const r = resultOf(applied, archived, 'entries_archived');
   return finish({
