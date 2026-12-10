@@ -25,7 +25,7 @@ const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { auditEntries } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
-  evaluateTddReviewCheckpoint, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
+  evaluateTddReviewCheckpoint, SUMMARY_REFS_MAX, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
 } = require('../gsd-core/bin/lib/gate-tdd-review-checkpoint.cjs');
 
 function withProject(planFiles, commits, fn) {
@@ -236,16 +236,28 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     const dir = squashed('feat: squashed', RG, { touchPhase: false });
     fs.unlinkSync(path.join(dir, SUMMARY));
     fs.mkdirSync(path.join(dir, SUMMARY));
-    assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.FAIL);
+    const { rows, message } = run(dir).payload;
+    assert.equal(rows[0].status, TDD_ROW_STATUS.FAIL);
+    assert.match(message, /Plan 01-01 SUMMARY not read: 01-01-SUMMARY\.md/);
   });
 
-  for (const [lookup, matches] of [['record', (args) => args.includes('--grep=## TDD Audit')], ['SUMMARY commit', (args) => args.includes('--verify')]]) {
-    test(`a timed-out ${lookup} lookup keeps the row FAIL`, (t) => {
+  test('the documented SUMMARY cap is SUMMARY_REFS_MAX', () => {
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'references', 'execute-mvp-tdd.md'), 'utf8');
+    assert.ok(doc.includes(`at most ${SUMMARY_REFS_MAX} task commits`));
+  });
+
+  const TIMED_OUT = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
+  const FATAL = { exitCode: 128, stdout: '', stderr: 'fatal', signal: null, error: null, timedOut: false };
+  const isRecord = (args) => args.includes('--grep=## TDD Audit');
+  const isVerify = (args) => args.includes('--verify');
+  for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['timed-out SUMMARY commit', isVerify, TIMED_OUT], ['fatal SUMMARY commit', isVerify, FATAL]]) {
+    test(`a ${name} lookup keeps the row FAIL`, (t) => {
       const dir = squashed('feat: squashed', RG, { refs: true });
       const real = shell.execGit;
-      const timedOut = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
-      t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? timedOut : real(args, opts)));
-      assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.FAIL);
+      t.mock.method(shell, 'execGit', (args, opts) => (matches(args) ? answer : real(args, opts)));
+      const { rows, message } = run(dir).payload;
+      assert.equal(rows[0].status, TDD_ROW_STATUS.FAIL);
+      if (matches === isRecord) assert.match(message, /Plan 01-01 TDD Audit record not read/);
     });
   }
 
