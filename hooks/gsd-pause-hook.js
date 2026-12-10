@@ -9,6 +9,7 @@
 //   2. Request stage — context used is at or above `autopause.threshold_used_pct` (or a `request-now` record exists):
 //      answer with `decision: block` asking for /gsd:pause-work, at most once per `request_interval_minutes`, never
 //      when `stop_hook_active` is set, never when `guard_command` says "not now".
+// With a subcommand argument the same file is the operator entry (hooks/lib/autopause-cli.js): `status`, `arm`, `logs`.
 // Crash policy ALLOW. `*_command` values come from user defaults and the environment only; the GSD_CLEAR_* environment is
 // data, never interpolated into a command. Windows has no host-process reader: there the cycle degrades to the request.
 
@@ -23,9 +24,6 @@ const ON_CRASH = HOOK_ON_CRASH.ALLOW;
 
 const BRIDGE_STALE_SECONDS = 60;
 const SETTLE_MS = 1000;
-// A command with none of these is a plain program path: run it directly, with no shell between it and the user's value.
-const SHELL_META_RE = /[\s|&;<>()$`\\"'*?[\]#~=%{}!]/;
-
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function statSnapshot(file) {
@@ -70,18 +68,14 @@ function pairIsSettled(cwd, names, floorMs, settle) {
 const isControl = (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127;
 const cleanName = (name) => (typeof name === 'string' ? Array.from(name).filter((ch) => !isControl(ch)).join('') : '');
 
-function plainProgram(command) {
-  return !SHELL_META_RE.test(command);
-}
-
 function spawnDetached(command, env, cwd) {
-  const child = spawn(command, [], { shell: !plainProgram(command), detached: true, stdio: 'ignore', env, cwd, windowsHide: true });
+  const child = spawn(command, [], { shell: !shared.isPlainProgram(command), detached: true, stdio: 'ignore', env, cwd, windowsHide: true });
   child.on('error', () => {});
   child.unref();
 }
 
 function runGuard(command, env, cwd) {
-  const r = spawnSync(command, [], { shell: !plainProgram(command), stdio: 'ignore', env, cwd, windowsHide: true });
+  const r = spawnSync(command, [], { shell: !shared.isPlainProgram(command), stdio: 'ignore', env, cwd, windowsHide: true });
   return r.error ? 1 : r.status === null ? 1 : r.status;
 }
 
@@ -125,11 +119,15 @@ function decide(input, deps = productionDeps()) {
 
   const nowMs = deps.now();
   const dir = shared.statePaths(cwd).dir;
-  const host = deps.host === undefined ? shared.hostProcess({ env, home }) : deps.host;
+  const host = shared.resolveHost(deps.host, { env, home });
   const request = host === null ? null : shared.readRequest(dir, host.pid);
 
   // --- clear stage -----------------------------------------------------------------------------------------
-  if (host !== null && config.clear_command !== null) {
+  if (host !== null && request !== null && request.mode === 'keep-session' && config.clear_command === null) {
+    // Nothing to keep the session out of: the record is spent at the first stop, so it cannot suppress a clear that is
+    // configured later.
+    shared.consumeRequest(dir, host.pid);
+  } else if (host !== null && config.clear_command !== null) {
     if (request !== null && request.mode === 'keep-session') {
       shared.consumeRequest(dir, host.pid);
       return allowed;
@@ -137,7 +135,14 @@ function decide(input, deps = productionDeps()) {
     const role = sessionRole(cwd, sessionId);
     const names = role === null ? null : shared.handoffPairNames(role);
     if (names !== null) {
-      if (fs.existsSync(shared.pidRecordPath(dir, 'pending', host.pid))) return allowed;
+      if (fs.existsSync(shared.pidRecordPath(dir, 'pending', host.pid))) {
+        // A record the resume hook never took (no /clear followed, a reused pid) must not mute this process for good:
+        // past `pending_ttl_minutes` it is stale, exactly as the resume hook treats it (ADR-7025 Decision 2).
+        const left = shared.readPending(dir, host.pid);
+        const created = left !== null && typeof left.created_at === 'string' ? Date.parse(left.created_at) : NaN;
+        if (!Number.isFinite(created) || nowMs - created <= config.pending_ttl_minutes * 60000) return allowed;
+        shared.removePending(dir, host.pid);
+      }
       if (pairIsSettled(cwd, names, host.startedAt, deps.settle)) {
         const pendingFile = shared.pidRecordPath(dir, 'pending', host.pid);
         const written = shared.writeExclusive(pendingFile, {
@@ -196,7 +201,25 @@ function decide(input, deps = productionDeps()) {
   return { outcome: 'block', output: { decision: 'block', reason: blockReason(used, config.threshold_used_pct) } };
 }
 
+/**
+ * `node gsd-pause-hook.js <subcommand>` is the operator entry (the autopause command, the pause-work arm step); the Stop hook
+ * is the same file with no argument and the event on stdin. The entry prints one JSON line and always exits 0.
+ */
+function operatorEntry(argv) {
+  let stdout;
+  try {
+    stdout = require('./lib/autopause-cli.js').run(argv).stdout;
+  } catch {
+    stdout = '{"error":"internal"}\n';
+  }
+  process.stdout.write(stdout);
+}
+
 function main() {
+  if (process.argv.length > 2) {
+    operatorEntry(process.argv.slice(2));
+    return;
+  }
   let raw = '';
   const stdinTimeout = setTimeout(() => allow(undefined), 8000);
   process.stdin.on('error', () => { clearTimeout(stdinTimeout); allow(undefined); });

@@ -108,6 +108,11 @@ function handoffPairNames(roleId) {
   return { json: `HANDOFF.latest.${roleId}.json`, md: `.continue-here.latest.${roleId}.md` };
 }
 
+/** The name a consumed slot is renamed to: `HANDOFF.claimed.<role>.<session>.json` (ADR-4962 Decision 3). */
+function claimedHandoffName(roleId, sessionId) {
+  return `HANDOFF.claimed.${roleId}.${sessionId}.json`;
+}
+
 /** Where the capability keeps its records. Computed only: nothing is created here. */
 function statePaths(cwd) {
   return { dir: path.join(cwd, '.planning', 'autopause') };
@@ -304,6 +309,82 @@ function consumeRequest(dir, pid) {
   } catch { /* already gone */ }
 }
 
+/** False when the state directory or its parent is present but not a plain directory (a committed symlink must not redirect a record). */
+function stateDirIsPlain(dir) {
+  for (const candidate of [path.dirname(dir), dir]) {
+    let st = null;
+    try { st = fs.lstatSync(candidate); } catch { /* absent: nothing to follow */ }
+    if (st !== null && !st.isDirectory()) return false;
+  }
+  return true;
+}
+
+/** The pending record a Stop hook left for a host process, or null: absent, oversize, not a regular file or not an object. */
+function readPending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  return file === null || !stateDirIsPlain(dir) ? null : readSmallJson(file);
+}
+
+/**
+ * Take a pending record by renaming it to `pending.<pid>.claimed.json`, so a hook that acted on it never acts on it twice.
+ * True when this call performed the rename; false when the record was already gone (another resume took it) or the rename
+ * failed. Never throws.
+ */
+function claimPending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return false;
+  try {
+    fs.renameSync(file, path.join(dir, `pending.${pid}.claimed.json`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Put a record taken by claimPending back, when the resume it was taken for could not go ahead. Never throws. */
+function restorePending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return;
+  try { fs.renameSync(path.join(dir, `pending.${pid}.claimed.json`), file); } catch { /* nothing to restore */ }
+}
+
+/** Remove a pending record that is stale or answers the session it was written for. Never throws. */
+function removePending(dir, pid) {
+  const file = pidRecordPath(dir, 'pending', pid);
+  if (file === null || !stateDirIsPlain(dir)) return;
+  try { fs.unlinkSync(file); } catch { /* already gone */ }
+}
+
+/** Create or replace a per-process record atomically (temp file + rename): 'written' or 'failed'. Same directory guard as writeExclusive. */
+function writeReplace(file, record) {
+  const tmpFile = `${file}.${process.pid}.tmp`;
+  try {
+    const dir = path.dirname(file);
+    for (const candidate of [path.dirname(dir), dir]) {
+      let st = null;
+      try { st = fs.lstatSync(candidate); } catch { /* absent: created below */ }
+      if (st !== null && !st.isDirectory()) return 'failed';
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmpFile, JSON.stringify(record), { flag: 'wx' });
+    fs.renameSync(tmpFile, file);
+    return 'written';
+  } catch {
+    try { fs.unlinkSync(tmpFile); } catch { /* none to remove */ }
+    return 'failed';
+  }
+}
+
+// --- Commands the user configured --------------------------------------------------------------------
+
+// A command with none of these is a plain program path: run it directly, with no shell between it and the user's value.
+const SHELL_META_RE = /[\s|&;<>()$`\\"'*?[\]#~=%{}!]/;
+
+/** True when `command` can be spawned as one program with no shell interpreting it. */
+function isPlainProgram(command) {
+  return typeof command === 'string' && command !== '' && !SHELL_META_RE.test(command);
+}
+
 // --- The host agent process -----------------------------------------------------------------------
 
 const HOST_COMM_RE = /^claude(?:\.exe)?$/i;
@@ -374,21 +455,36 @@ function hostProcess({ startPid = process.ppid, readProc = psReadProc, platform 
   return { pid: found.pid, startedAt: found.started, sessionId: null, name: null, via: 'process-table' };
 }
 
+/** The host process for one entry: a seam value (`undefined` = look it up, `null` = not identified) or the real lookup. */
+function resolveHost(seam, { env, home }) {
+  return seam === undefined ? hostProcess({ env, home }) : seam;
+}
+
 module.exports = {
   COMMAND_KEYS,
   SESSION_ENV_KEYS,
   autopauseConfig,
   classifyHandoffName,
+  claimedHandoffName,
   consumeRequest,
+  HOST_START_SKEW_MS,
+  claimPending,
   handoffPairNames,
   hostProcess,
+  resolveHost,
+  stateDirIsPlain,
   isOwnHandoff,
+  isPlainProgram,
   pidRecordPath,
   psReadProc,
+  readPending,
   readRequest,
+  removePending,
+  restorePending,
   readSmallJson,
   resolveSessionId,
   sanitizeSessionId,
   statePaths,
   writeExclusive,
+  writeReplace,
 };

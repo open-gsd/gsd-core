@@ -194,7 +194,7 @@ onboarding flow does not yet auto-detect, and a project using one should not hav
 RED commits go unseen:
 - `*.test.*` / `*.spec.*` next to source — JS/TS and anything sharing the convention
 - `__tests__/` directory
-- `tests/` directory at root
+- `tests/` directory, at the root or nested (`crates/core/tests/`)
 - `*_test.go` — Go
 - `test_*.py` / `*_test.py` — Python (in addition to `tests/`)
 - `*_test.exs` — Elixir

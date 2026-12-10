@@ -84,6 +84,7 @@ ambiguous empty string:
 | Outcome | stdout | stderr | Exit code |
 | --- | --- | --- | --- |
 | Field present | The field's value, coerced to a string | (none) | `0` |
+| Field present and is an object, or an array holding an object or array | The value as compact JSON (what `jq -c` prints for the same path) | (none) | `0` |
 | Field absent (missing key, out-of-range index, dotted path partially missing, or a non-object JSON root) | empty | Diagnostic naming the field and the available top-level keys (or the actual JSON root type) | `1` (`pick_field_absent`) |
 | Command output is not JSON (including `--raw` output, which is plain text/human-readable, not JSON) | empty | Diagnostic saying the output was not JSON | `1` (`pick_output_not_json`) |
 
@@ -182,9 +183,16 @@ node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
 node gsd-tools.cjs state signal-waiting --type TYPE --question "..." --options "A|B" --phase P
 node gsd-tools.cjs state signal-resume
+
+# Reset STATE.md for a new milestone cycle (new-milestone workflow, step 5)
+node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 ```
 
+`state milestone-switch` resets `milestone`, `milestone_name`, `status` (`planning`), `last_updated`, `last_activity` and the zeroed `progress` block in the frontmatter, and the four template lines (Phase, Plan, Status, Last activity) of `## Current Position`. Frontmatter keys STATE.md does not define, such as a custom `team_owner`, keep their lines unchanged, including full-line and inline comments, when the frontmatter is spliced (the usual case; only the reset keys are regenerated). When the splice cannot match the block key for key (a duplicate key), the frontmatter is rebuilt instead: the custom keys and their full-line comments are kept, inline comments are not, and comments inside a mapping nested more than three levels are not re-emitted. An unparseable frontmatter block is never rebuilt: the command refuses with `FRONTMATTER_UNPARSEABLE` and leaves STATE.md unchanged. A spliced frontmatter keeps the document's own key order and each kept key's raw text, so for a hand-edited STATE.md the frontmatter bytes can differ from a full rebuild; the reset keys and the classified curated keys behave as before. The reset rewrites only the first line outside a fenced block of `Phase`, `Plan`, `Status`, `Last activity` and `Progress` in `## Current Position`, together with the indented lines directly below it that wrap its value; those are not moved. An indented line that itself reads as `label:`, `**label:**` or a table row is not a wrap line: it is moved. Every other line, including a second `Status:` line and every other field the frontmatter sync reads (`Current Plan`, `Total Phases`, `Stopped At`, `Paused At`, ...), is moved, once and in its original order, to the top of `## Accumulated Context` (the section is created when it is missing) and listed in the JSON result under `moved_current_position_lines` as the operator wrote it; the key is absent when nothing moved. A moved line the frontmatter sync would still read as a field is written to the file as a list item (`- Status: ...`), so an old-milestone value cannot return to the frontmatter, and a fenced block left unclosed gets a closing delimiter. Blank lines outside a fenced block are not moved. `milestone complete` handles `## Current Position` the same way (#6174).
+
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
+
+`state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
 `state record-session` lists the fields it wrote under `updated`, and under `replacedRecord` any Stopped At / Resume File value the write displaced (the `None` placeholder is not a record). In the session section, a line inside a fenced code block is an example: no session writer (`record-session`, `state update`/`patch` of a session field, `phase complete`) changes it, and neither the frontmatter sync nor `state-snapshot` reads it as a field. A field whose current value continues onto the next line is left unchanged, because a single-line write would orphan the rest (a line directly below shaped `words: text` counts as a continuation unless its label is bold or one STATE.md defines, such as `Resume file` or `Status`, since a wrapped sentence can take that shape): it is listed under `skipped` as `{ "field", "reason": "wrapped_value", "continuation" }` with a warning on stderr (the continuation is echoed up to 200 characters, then `…`), and when every field to update was skipped the call reports `"recorded": false`. With no session heading, Last session, Last Date and Resume file are not written in place — `state-snapshot` reads them from a session section only — and the call appends a `## Session` section (reported as `"created": true`, which an insert into an existing section is not) holding the new Last session and Stopped at, and the passed Resume file or else the body's existing one rather than `None` (a Stopped at skipped as wrapped carries its existing value); a carried value holding U+2028/U+2029 is left out and listed as `{ "field", "reason": "line_separator" }`, and when the document ends inside an unclosed code fence nothing is appended (it would land inside the fence) and each field the call writes (Last session, and Stopped at or Resume file when passed) that was not written in place or skipped for another reason is listed with `"reason": "unclosed_fence"`. `state record-session`, `state update` and `state patch` write a session field (Stopped At, Paused At, Resume File, Last session, Last Date) inside the session section — not a fenced example there, and not a copy in another section such as `## Session Continuity Archive` — which is where the frontmatter sync and `state-snapshot` read it. `record-session` inserts a field the section lacks; `state update` and `state patch` report it updated, and a document whose session section lacks the field, or that has no session section, reports it not found and is left unchanged. `state patch`, like `state update`, reports a field that already holds the requested value as updated. `state update` and `state patch` replace a field's first line only and do not check for a wrapped value, so a continuation line below it stays in place: fold a wrapped value onto one line before updating it with them.
 
@@ -259,6 +267,9 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # add, add-batch and insert also write the phase's ROADMAP record (#5221): a checklist entry
 # after the active checklist, else a progress-table row, else no readable record; the output's
 # roadmap_entry says which ("checklist" | "progress_table" | "none")
+# (#6506) beside a checklist entry they also add the phase's Progress table row and its execution-order
+# entry; `progress_table` and `execution_order` each report "updated" or "not updated" (a milestone-grouped
+# table, no table, an order line that is not a plain id list)
 
 # Remove phase, renumber subsequent
 # (bracket convention: also reports roadmap_lines_rewritten and
@@ -409,7 +420,8 @@ surfaces the warnings before advancing.
 Scope and limits, so the output is not read as more than it is:
 
 - Paths are recovered heuristically from the SUMMARY body — backticked paths and
-  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames, and paths
+  `Created:`/`Modified:`-style lines. Globs, URLs, bare hostnames,
+  home-relative (`~/…`) and variable-prefixed (`$HOME/…`) paths, and paths
   resolving outside the project are skipped rather than reported.
 - The `key-files:` frontmatter block is **not** read. Its YAML flow-sequence form
   (`created: [a.ts, b.ts]`) is not matched by the prose scan, so a summary whose
@@ -1147,6 +1159,7 @@ Compares the changes since `last_mapped_commit` against the codebase map in `.pl
 | Category | Change | Rule |
 |---|---|---|
 | `new_dir` | added file | its directory is not mapped |
+| `new_file` | added file | it sits at the repository root and no generated document names it |
 | `barrel` | added file | a barrel export at `(packages\|apps)/*/src/index.*` |
 | `migration` | added file | a migration file |
 | `route` | added file | a route module under `routes/` or `api/` |
@@ -1651,6 +1664,8 @@ node gsd-tools.cjs requirements mark-complete <ids>
 | `--release-map <file>` | Opt-in (#5706): archive a per-repository release map. `<file>` is a JSON array of `{ repo, release, reference, environment, status, tag }` entries (fields and limits in [Per-repository release mapping](CONFIGURATION.md#per-repository-release-mapping)). The map is validated before anything is written; any problem fails the command with every error listed and changes nothing. On success the map is written to `.planning/milestones/<version>-RELEASE-MAP.json`, a `**Release mapping:**` table is added to the MILESTONES.md entry, and the JSON result carries `release_map: { path, entries }`. The file must be a regular file of at most 1 MiB. A later run for the same version never overwrites an archived map that differs. Without the flag, output and files are unchanged. |
 | `--force` | Override the unstarted-phase guard (see below). |
 | `--dry-run` | Print the archive plan (roadmap, requirements, phases, and — when `--archive-quick` is also passed — quick-task dirs to move) without mutating anything. With `--release-map`, the map is validated and reported under `would_archive.release_map`. |
+
+**Operator lines in `## Current Position` (#6174).** The close-out resets `## Current Position` to its four template lines. Every line in that section the reset does not rewrite (all but the first `Phase`, `Plan`, `Status`, `Last activity` and `Progress`) is moved, once and in its original order, to the top of `## Accumulated Context` (created when missing), and the JSON result lists them under `moved_current_position_lines` (absent when nothing moved). `state milestone-switch` treats them identically; its entry above says which lines the reset rewrites and how a moved line that still reads as a field is written.
 
 **Unstarted-phase guard.** Before archiving, the command scans the ROADMAP scoped for `<version>` and refuses if any `### Phase N:` heading in that slice has no matching phase directory on disk (`disk_status: no_directory`). Phase 0 (pre-milestone) and Phase 999 (backlog) sentinels are excluded. The guard runs whenever `--force` is absent, independent of `STATE.md`'s `milestone:` field — if that field is present but does not match `<version>`, a WARNING naming both values is emitted to stderr and the scan still runs (#2946). Pass `--force --confirm` to override (`--confirm` is required for any mutating run — #3726; `--force` alone does not imply it).
 
@@ -2421,7 +2436,7 @@ Output: `{provider, package, ecosystem, legitimacyVerdict, verified, confidence}
 
 ### `resolve-package-manager <script>`
 
-Prints, as plain text, the command that runs package script `<script>` with the project's package manager, or nothing when `<script>` is not a plain identifier (`[A-Za-z0-9_][A-Za-z0-9:_-]{0,63}`). The manager is the `packageManager` field of `package.json` (read only when the file is at most 1 MiB), else the first lockfile found in the order `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, else `npm`. `test` prints `<manager> test` except under `bun`; every other case prints `<manager> run <script>`.
+Prints, as plain text, the command that runs package script `<script>` with the project's package manager, or nothing when `<script>` is not a plain identifier (`[A-Za-z0-9_][A-Za-z0-9:_-]{0,63}`). The manager is the `packageManager` field of `package.json` (read only when the file is at most 1 MiB), else the first lockfile found in the order `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `bun.lockb`, else `npm`. `test` prints `<manager> test` except under `bun`; every other case prints `<manager> run <script>`. The name `install` is not a script: it prints the manager's frozen-lockfile install (`npm ci`, `pnpm install --frozen-lockfile`, `yarn install --immutable`, `bun install --frozen-lockfile`). The post-merge gate runs it when a wave's merge changed a lockfile, so the build and tests see the merged dependencies; a failed install is reported as its own failure and skips the build and test gates.
 
 ### `resolve-granularity <phase-type> [--granularity <coarse|standard|fine>]`
 
