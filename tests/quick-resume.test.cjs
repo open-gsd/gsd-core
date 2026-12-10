@@ -721,7 +721,7 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     task_dir: '/p/.planning/quick/260101-abc-fix-login',
     ...(resume === undefined ? {} : { resume }),
   });
-  const PROBE = 'printf "STAGE=%s\\nROW=%s\\nDESC=%s\\n" "$RESUME_STAGE" "$RESUME_STATE_ROW" "$DESCRIPTION"';
+  const PROBE = 'printf "STAGE=%s\\nDESC=%s\\n" "$RESUME_STAGE" "$DESCRIPTION"';
   const read = (r, key) => new RegExp(`^${key}=(.*)$`, 'm').exec(r.stdout)?.[1];
 
   test('Step 2 takes the slug from `resume <slug>` in the arguments itself, with no RESUME_SLUG handed over', () => {
@@ -760,26 +760,114 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
 
   test('Step 2 routes a resume by what the task already has; it never re-plans or re-executes', () => {
     const rows = [
-      [{ has_plan: false, has_summary: false, state_row: false }, 'unplanned', 'false'],
-      [{ has_plan: true, has_summary: false, state_row: false }, 'execute', 'false'],
-      [{ has_plan: true, has_summary: false, state_row: true }, 'execute', 'true'],
-      [{ has_plan: true, has_summary: true, state_row: false }, 'record', 'false'],
-      [{ has_plan: true, has_summary: true, state_row: true }, 'done', 'true'],
+      [{ has_plan: false, plan_runnable: false, has_summary: false, state_row: false }, 'unplanned'],
+      [{ has_plan: true, plan_runnable: true, has_summary: false, state_row: false }, 'execute'],
+      [{ has_plan: true, plan_runnable: true, has_summary: false, state_row: true }, 'execute'],
+      [{ has_plan: true, plan_runnable: false, has_summary: false, state_row: false }, 'unrunnable'],
+      [{ has_plan: true, has_summary: false, state_row: false }, 'unrunnable'],
+      [{ has_plan: true, plan_runnable: true, has_summary: true, state_row: false }, 'record'],
+      [{ has_plan: true, plan_runnable: false, has_summary: true, state_row: false }, 'record'],
+      [{ has_plan: true, plan_runnable: true, has_summary: true, state_row: true }, 'done'],
     ];
-    for (const [resume, stage, row] of rows) {
+    for (const [resume, stage] of rows) {
       const r = run(step2(), { env: { GSD_ARGS: 'resume fix-login', STUB_INIT: facts(resume) }, probe: PROBE });
       assert.equal(r.status, 0, r.stderr);
       assert.equal(read(r, 'STAGE'), stage, JSON.stringify(resume));
-      assert.equal(read(r, 'ROW'), row, JSON.stringify(resume));
     }
   });
 
-  test('Step 7c appends no second STATE.md row for a resumed task whose row exists', () => {
-    for (const [row, appends] of [['true', 0], ['false', 1], ['', 1]]) {
-      const r = run(step7c(), { preamble: ['quick_id=260101-abc slug=fix-login DESCRIPTION=fix-login', `RESUME_STATE_ROW=${row}`] });
-      assert.equal(r.status, 0, r.stderr);
-      assert.equal(r.calls.filter((argv) => argv[0] === 'quick-tasks-append').length, appends, `RESUME_STATE_ROW=${row}`);
+  // Step 7's shell, fenced bash only, from its heading to 7d: what a `record` resume runs first.
+  const step7 = () => {
+    const lines = span(QUICK, '**Step 7: Update STATE.md**', '**7d. Update');
+    const out = [];
+    let inBash = false;
+    for (const line of lines) {
+      if (/^```bash\s*$/.test(line.trim())) { inBash = true; continue; }
+      if (inBash && line.trim() === '```') { inBash = false; continue; }
+      if (inBash) out.push(line);
     }
+    return out;
+  };
+  const gitIn = (dir, ...args) => {
+    const { spawnSync } = require('node:child_process');
+    const r = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const TASK_BRANCH = 'gsd/quick-260101-abc-fix-login';
+  const step7Preamble = (quickDir) => [
+    `quick_id=260101-abc slug=fix-login DESCRIPTION=fix-login VERIFICATION_STATUS=passed branch_name=${TASK_BRANCH}`,
+    quickDir === null ? 'unset QUICK_DIR' : `QUICK_DIR=${JSON.stringify(quickDir)}`,
+  ];
+
+  test('Step 7 records nothing from another branch: a record resume must be on the task branch first', () => {
+    gitIn(work, 'init', '-q', '-b', 'main');
+    gitIn(work, 'commit', '-q', '--allow-empty', '-m', 'base');
+    gitIn(work, 'branch', TASK_BRANCH);
+    const quickDir = path.join(work, '.planning', 'quick', '260101-abc-fix-login');
+    // On another branch: no append, and the run stops.
+    const away = run(step7(), { preamble: step7Preamble(quickDir) });
+    assert.notEqual(away.status, 0, 'Step 7 must stop on a branch that is not the task branch');
+    assert.equal(away.calls.filter((argv) => argv[0] === 'quick-tasks-append').length, 0);
+    // On the task branch the append runs.
+    gitIn(work, 'switch', '-q', TASK_BRANCH);
+    const home = run(step7(), { preamble: step7Preamble(quickDir) });
+    assert.equal(home.status, 0, home.stderr);
+    assert.ok(home.calls.some((argv) => argv[0] === 'quick-tasks-append'));
+  });
+
+  test('Step 7 stops when QUICK_DIR was never set (Step 4 skipped)', () => {
+    gitIn(work, 'init', '-q', '-b', TASK_BRANCH);
+    gitIn(work, 'commit', '-q', '--allow-empty', '-m', 'base');
+    const r = run(step7(), { preamble: step7Preamble(null) });
+    assert.notEqual(r.status, 0, 'an unset QUICK_DIR must stop Step 7');
+    assert.equal(r.calls.filter((argv) => argv[0] === 'quick-tasks-append').length, 0);
+  });
+
+  // The plan an `execute` resume runs is `${QUICK_DIR}/${quick_id}-PLAN.md`, built from validated
+  // values, and only when it holds a task. A file name the resolver found never routes to execution.
+  describe('which plan an `execute` resume runs', () => {
+    const TASKS = '---\ntype: quick\n---\n\n<tasks>\n<task type="auto">\n  <name>Fix it</name>\n  <action>Do it</action>\n</task>\n</tasks>\n';
+    const cases = [
+      ['its own plan with a task', { '260101-abc-PLAN.md': TASKS }, true, 'execute'],
+      ['a zero-byte plan (interrupted write)', { '260101-abc-PLAN.md': '' }, false, 'unrunnable'],
+      ['a plan with no task (truncated)', { '260101-abc-PLAN.md': '---\ntype: quick\n---\n\n# Plan\n' }, false, 'unrunnable'],
+      ['only a $(...)-named plan', { '$(touch pwned-sub)-PLAN.md': TASKS }, false, 'unrunnable'],
+      ['only a backtick-named plan', { '`touch pwned-bt`-PLAN.md': TASKS }, false, 'unrunnable'],
+      ['only a quote-named plan', { 'a"; touch pwned-dq; "-PLAN.md': TASKS }, false, 'unrunnable'],
+      ['only a space-named plan', { 'a b-PLAN.md': TASKS }, false, 'unrunnable'],
+      ['its own plan beside a $(...)-named one', { '260101-abc-PLAN.md': TASKS, '$(touch pwned-sub)-PLAN.md': TASKS }, true, 'execute'],
+    ];
+    for (const [name, files, runnable, stage] of cases) {
+      test(`${name}: plan_runnable ${runnable}, stage ${stage}`, () => {
+        const project = fs.realpathSync(createTempProject('gsd-quick-resume-plan-'));
+        try {
+          makeTask(project, '260101-abc-fix-login', files);
+          const init = initQuick(project, ['--resume', 'fix-login']);
+          const out = okJson(init);
+          assert.equal(out.resume.has_plan, true);
+          assert.equal(out.resume.plan_runnable, runnable);
+          const r = run(step2(), { env: { GSD_ARGS: 'resume fix-login', STUB_INIT: init.output }, probe: PROBE });
+          assert.equal(r.status, 0, r.stderr);
+          assert.equal(read(r, 'STAGE'), stage);
+          assert.deepEqual(fs.readdirSync(work).filter((f) => f.startsWith('pwned')), []);
+        } finally {
+          cleanup(project);
+        }
+      });
+    }
+
+    test('a legacy task whose only plan is a bare PLAN.md is not executed', () => {
+      const project = fs.realpathSync(createTempProject('gsd-quick-resume-plan-'));
+      try {
+        makeTask(project, '20250101-fix-login', { 'PLAN.md': TASKS });
+        const out = okJson(initQuick(project, ['--resume', 'fix-login']));
+        assert.equal(out.resume.has_plan, true);
+        assert.equal(out.resume.plan_runnable, false);
+      } finally {
+        cleanup(project);
+      }
+    });
   });
 
   // An agent substitutes `${DESCRIPTION}` into the shell text it runs. The plan file is artifact
@@ -801,5 +889,50 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     const append = after.calls.find((argv) => argv[0] === 'quick-tasks-append');
     assert.equal(append[append.indexOf('--task') + 1], 'fix-login');
     assert.equal(after.calls.find((argv) => argv[1] === 'commit')[2], 'docs(quick-260101-abc): fix-login');
+  });
+});
+
+// `quick-tasks-append --quick-id` never writes a second row for a quick id that already has one,
+// so a resumed task keeps one row however the workflow's shell state was carried (#6530).
+describe('#6530 quick-tasks-append writes no second row for an existing quick id', () => {
+  let tmpDir;
+  beforeEach(() => {
+    tmpDir = fs.realpathSync(createTempProject('gsd-quick-resume-append-'));
+  });
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+  const writeState = (rows) => fs.writeFileSync(statePath(), `# STATE\n\n${quickTasksTable(rows, { heading: '### Quick Tasks Completed' })}`);
+  const append = (...args) => runGsdTools(['quick-tasks-append', '--task', 'Again', ...args], tmpDir);
+
+  test('an existing quick id: STATE.md is unchanged and the result says the row exists', () => {
+    writeState([['260101-abc', '[260101-abc-fix-login](./quick/260101-abc-fix-login/)']]);
+    const before = fs.readFileSync(statePath(), 'utf8');
+    const out = okJson(append('--quick-id', '260101-abc', '--slug', 'fix-login'));
+    assert.equal(out.skipped, true);
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
+  });
+
+  test('a legacy date shared by two same-day tasks: only the task whose row names its directory is skipped', () => {
+    writeState([['20250101', '[20250101-fix-login](./quick/20250101-fix-login/)']]);
+    const before = fs.readFileSync(statePath(), 'utf8');
+    assert.equal(okJson(append('--quick-id', '20250101', '--slug', 'fix-login')).skipped, true);
+    assert.equal(fs.readFileSync(statePath(), 'utf8'), before);
+    const other = okJson(append('--quick-id', '20250101', '--slug', 'other-task'));
+    assert.notEqual(other.skipped, true);
+    assert.notEqual(fs.readFileSync(statePath(), 'utf8'), before);
+  });
+
+  test('(control) a new quick id, or no quick id, appends a row', () => {
+    writeState([['260101-abc', '[260101-abc-fix-login](./quick/260101-abc-fix-login/)']]);
+    const before = fs.readFileSync(statePath(), 'utf8');
+    const fresh = okJson(append('--quick-id', '260101-abd', '--slug', 'next-task'));
+    assert.notEqual(fresh.skipped, true);
+    const afterFresh = fs.readFileSync(statePath(), 'utf8');
+    assert.notEqual(afterFresh, before);
+    okJson(append());
+    assert.notEqual(fs.readFileSync(statePath(), 'utf8'), afterFresh);
   });
 });
