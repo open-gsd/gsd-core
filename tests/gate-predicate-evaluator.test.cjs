@@ -19,7 +19,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { spell, ALLOWED, PAIRS, ADR_2008_COMMAND } = require('./helpers/gate-placeholder-rows.cjs');
+const { spell, ALLOWED, PAIRS, INDEPENDENT_COMMAND } = require('./helpers/gate-placeholder-rows.cjs');
 
 const {
   LEGACY_CONTEXT_PLACEHOLDER_RE,
@@ -494,10 +494,14 @@ describe('evaluatePredicate — message trimming', () => {
     assert.equal(shell.calls.length, 0);
   });
 
-  test('the gate command of ADR-2008, written before the check, stays accepted', () => {
+  test('a gate command written before the check stays accepted', () => {
     const shell = fakeShell({ exitCode: 0 });
-    evaluatePredicate({ kind: 'command-exit-zero', command: ADR_2008_COMMAND }, baseCtx, { runBoundedShell: shell.run });
+    evaluatePredicate({ kind: 'command-exit-zero', command: INDEPENDENT_COMMAND }, baseCtx, { runBoundedShell: shell.run });
     assert.equal(shell.calls.length, 1);
+  });
+
+  test('the refusal reasons are a closed set', () => {
+    assert.deepEqual(Object.keys(PHASE_REFUSAL_REASON).sort(), ['OPTION_LIKE_VALUE', 'UNPROVABLE_PLACEHOLDER']);
   });
 
   test('timeout with empty stderr keeps the HEAD of a long command (program name survives)', () => {
