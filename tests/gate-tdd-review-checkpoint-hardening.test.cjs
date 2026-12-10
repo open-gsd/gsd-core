@@ -284,10 +284,18 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
 
-  test('a missing candidate file does not drop the record', () => {
+  test('a plan file that cannot be stat\'ed does not drop the record', (t) => {
     const dir = squashed(audit([[RED, GREEN]]));
-    const missing = path.join(dir, PHASE, 'absent-SUMMARY.md');
-    const recorded = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY), missing]);
+    // A record outside the file's history: only the read-every-message fallback would pick it up.
+    commit(dir, 'other.txt', audit([['refactor(01-01): unrelated', null]]), 'x');
+    const ctx = resolveProjectContext(dir);
+    const summary = path.join(dir, SUMMARY);
+    const real = fs.statSync;
+    t.mock.method(fs, 'statSync', (target, ...rest) => {
+      if (target === summary) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return real(target, ...rest);
+    });
+    const recorded = recordedPlanCommits(ctx, ['01-01'], [summary]);
     assert.deepEqual(recorded?.map((e) => e.kind), ['test', 'feat']);
   });
 
