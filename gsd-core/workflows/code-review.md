@@ -903,6 +903,8 @@ Run:
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 if [ "${FIX_AUTO:-}" != "false" ]; then
   gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+  # The clear removes the lane dir the state names, so a fresh shell needs no LANE_RUN_DIR.
+  # The line below covers only a failed state write, in a shell that still holds it.
   if [ -n "${LANE_RUN_DIR:-}" ]; then rm -rf "$LANE_RUN_DIR"; fi
 fi
 ```
