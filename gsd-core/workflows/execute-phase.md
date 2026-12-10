@@ -382,7 +382,7 @@ Branch on `$DECISION` — it already applies the order (filter, blocked, not-rea
   WAITING on incomplete predecessors, not finished — report it by name and exit (`execute-phase/steps/ready-wave-gate.md`).
 - **`resume-at-gates`** — the owner routes to execute-phase when the verify step never ran
   (`VERIFY_STATUS == missing`, #2868) and when covered source changed after the verifier ran (#4682), on both
-  sides of `PHASE_MARKED`. Report `$VERIFY_STATUS` with:
+  sides of `PHASE_MARKED` (#6943: or no gates record). Report `$VERIFY_STATUS` with:
   `"All {plan_count} plans are summarized but no VERIFICATION.md exists — resuming at the phase gates (#2868)."`
   (or, for a stale report, "…verification is stale — resuming at the phase gates to re-run the verifier (#4682).")
      SKIP `cross_ai_delegation`, `execute_waves` and `checkpoint_handling` — there is no wave work
