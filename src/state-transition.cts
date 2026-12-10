@@ -1857,7 +1857,7 @@ type PlanPosition = {
   /** The value spelled `N of M`. */
   ofM: boolean;
   /** A bare `N` with any trailing text and no total to fill; beside `Total Plans in Phase:` it is the legacy pair. */
-  legacy: boolean;
+  bareTail: boolean;
   /** Inline total of an `N of M` value; `null` for a bare `N` or past the safe range. */
   m: number | null;
   /** The value with its total slot cut out: text before, digit width, text after. */
@@ -1879,15 +1879,15 @@ function readPlanValue(raw: string | null | undefined): PlanPosition | null {
   if (ofM) {
     const mAt = ofM[0].length - ofM[3].length - ofM[2].length;
     // Only an M written with a leading zero is padded; `10` shrinking to `9` is not `09`.
-    return { n: planNumberFrom(ofM[1]), ofM: true, legacy: false, m: planNumberFrom(ofM[2]), slot: [raw.slice(0, mAt), /^0\d/.test(ofM[2]) ? ofM[2].length : 1, ofM[3]] };
+    return { n: planNumberFrom(ofM[1]), ofM: true, bareTail: false, m: planNumberFrom(ofM[2]), slot: [raw.slice(0, mAt), /^0\d/.test(ofM[2]) ? ofM[2].length : 1, ofM[3]] };
   }
   const bare = PLAN_SHAPE_N.exec(raw);
   if (!bare) return null;
   const n = planNumberFrom(bare[1]);
   // `N of ?` (begin-phase without --plans) holds an unfilled total: a `?` or a lone capital letter (`N of M`, not `A/B`) is the slot, so no second " of" is written.
   const unfilled = /^(\s+of\s+)(?:\?|[A-Z])(?=\s|$)/.exec(bare[2]);
-  if (unfilled) return { n, ofM: false, legacy: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, 1, bare[2].slice(unfilled[0].length)] };
-  return { n, ofM: false, legacy: !/^\s+TBD\b/.test(bare[2]), m: null, slot: [`${bare[1]} of `, 1, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
+  if (unfilled) return { n, ofM: false, bareTail: false, m: null, slot: [`${bare[1]}${unfilled[1]}`, 1, bare[2].slice(unfilled[0].length)] };
+  return { n, ofM: false, bareTail: !/^\s+TBD\b/.test(bare[2]), m: null, slot: [`${bare[1]} of `, 1, bare[2].replace(/^\s+TBD\b/, '') || ' in current phase'] };
 }
 
 /**
@@ -1976,7 +1976,14 @@ const echoPlanText = (text: string | null): string => {
  * unreadable line is rewritten only when no other plan line reads (same phase: and none starts with digits).
  */
 function planLinesForPlanned(content: string, count: number, samePhase: boolean):
-  { error: { reason: typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
+  { error: { reason: typeof ERROR_REASON.USAGE | typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
+  // A larger count is written as digits or an exponent that `readPlanValue` cannot read back.
+  if (!Number.isSafeInteger(count)) {
+    return { error: {
+      reason: ERROR_REASON.USAGE,
+      message: `state planned-phase: --plans must be at most ${Number.MAX_SAFE_INTEGER}.`,
+    } };
+  }
   const lines = readPlanLines(content);
   const { legacy, planPos } = lines;
   if (lines.plan === null && lines.currentPlan === null) {
@@ -1989,7 +1996,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
   // `N of` with no readable total (`2 of 5.5`, `1 of ?x`, `2 of`): the count has no slot, and rewriting would leave a second " of" in the line.
   // A new phase discards the old position and writes `0 of M in current phase`, so only a same-phase replan refuses.
   for (const [name, value, pos] of [['Plan', lines.plan, planPos], ['Current Plan', lines.currentPlan, legacy]] as const) {
-    if (samePhase && pos?.legacy && /^\d+\s+of/i.test(value ?? '')) {
+    if (samePhase && pos?.bareTail && /^\d+\s+of/i.test(value ?? '')) {
       return { error: {
         reason: ERROR_REASON.STATE_PLANS_NO_LINE,
         message: `state planned-phase: --plans cannot replace the total in ${echoPlanText(`${name}: ${value}`)}. ` +

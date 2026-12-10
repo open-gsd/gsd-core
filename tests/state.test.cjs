@@ -5758,6 +5758,8 @@ describe('state planned-phase command', () => {
       [['Phase: 18', 'Plan: 2', 'Total Plans in Phase: 5'], '19', '3', ['Plan: 2']],
       [['Phase: 19', 'Plan: 2 of 5', 'Current Plan: 3 of 5', 'Total Plans in Phase: 5'], '19', '6', ['Plan: 2 of 5', 'Current Plan: 3 of 5']],
       [['Current Phase: 19', 'Current Plan: 2', 'Total Plans in Phase: 5'], '19', '6', ['Current Plan: 2']],
+      // pinned: with no Current Plan: line the Plan: line keeps its old M (docs/COMMANDS.md)
+      [['Phase: 19', 'Plan: 2 of 5', 'Total Plans in Phase: 5'], '19', '8', ['Plan: 2 of 5']],
     ]) {
       writeTbdPlanFixture([...lines, 'Status: Ready']);
       const r = runGsdTools(['state', 'planned-phase', '--phase', phase, '--name', 'Tbd', '--plans', plans], tmpDir);
@@ -5765,6 +5767,22 @@ describe('state planned-phase command', () => {
       const after = fs.readFileSync(statePath, 'utf8');
       assert.strictEqual(fieldAt('Total Plans in Phase', after), plans, `STATE.md was:\n${after}`);
       for (const line of kept) assertField(line, after, `${line} stays as written; STATE.md was:\n${after}`);
+    }
+  });
+
+  test('#5320: planned-phase refuses a --plans count past the safe-integer range and writes nothing', () => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    for (const [plans, ok] of [['9007199254740990', true], ['9007199254740991', true], ['9007199254740992', false], ['99999999999999999999999', false]]) {
+      writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 5', 'Status: Ready']);
+      const before = fs.readFileSync(statePath, 'utf8');
+      const r = runGsdTools(['--json-errors', ...PLAN_CMD, plans], tmpDir);
+      assert.strictEqual(r.success, ok, `${plans}: ${r.error}`);
+      if (ok) {
+        assert.deepStrictEqual(planAt('Plan'), { n: 2, ofM: true, m: Number(plans) }, plans);
+      } else {
+        assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.USAGE, plans);
+        assert.strictEqual(fs.readFileSync(statePath, 'utf8'), before, plans);
+      }
     }
   });
 
