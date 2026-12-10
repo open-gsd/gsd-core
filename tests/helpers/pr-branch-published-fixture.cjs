@@ -85,7 +85,7 @@ function publish(dir, target = 'main', { branch = 'feature', mode = 'true', gh =
     splitLines(text).find((l) => l.startsWith('PR_BASE=$(git remote')), // the one resolver; its fence also loads gsd-tools, so only this line runs
     // run-with-timeout <secs> -- cmd...: log the call, then exec cmd (the real verb bounds it; the log proves it was used).
     // `arms` are case arms matched against the command (after the bound), to make one call fail, time out or lose output.
-    `gsd_run() { if [ "$1" = run-with-timeout ]; then echo "$*" >> .git/rwt.log; echo "$2" >> .git/rwt.bound; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then git rev-parse --show-toplevel; else echo ${mode}; fi; }`,
+    `gsd_run() { if [ "$1" = run-with-timeout ]; then _gd=$(git rev-parse --git-dir); echo "$*" >> "$_gd/rwt.log"; echo "$2" >> "$_gd/rwt.bound"; shift 3; case "$*" in ${arms} esac; "$@"; elif [ "$2" = project-context ]; then git rev-parse --show-toplevel; else echo ${mode}; fi; }`,
     prelude || `gh() { ${gh}; }`, // hermetic: no network lookup unless a test supplies one
     b('PR_STRICT=$(gsd_run query config-get'), // the mode and the filter projections come first; the preconditions read them
     b(TRANSIENT_DIRS_MARKER),
@@ -137,7 +137,7 @@ const prMergedFns = () => {
 // Runs the shipped pr_merged on feature-pr in `cwd`: MERGED or UNMERGED. `pre` stubs gh and gsd_run (the default runs
 // the command unbounded: without a gsd_run every `_to` call fails and any probe reads UNMERGED).
 const probePrMerged = (cwd, pre = 'gsd_run() { shift 3; "$@"; }\ngh() { return 1; }') => {
-  const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ncd "$(git rev-parse --show-toplevel)" || exit 1 # the workflow's own first step\n${pre}\n${prMergedFns()}\npr_merged feature-pr && echo MERGED || echo UNMERGED\necho "\${LOOKUP_FAILED:+FAILED}"`, cwd);
+  const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\n${pre}\n${prMergedFns()}\npr_merged feature-pr && echo MERGED || echo UNMERGED\necho "\${LOOKUP_FAILED:+FAILED}"`, cwd);
   return r.stdout.trim().replace('\n', ' ');
 };
 
@@ -189,7 +189,7 @@ const onlyRound2 = (r, dir) => {
 const ghPrelude = (repo, sha, base = 'main', status = 0) => {
   const bin = createTempDir('gsd-prmarker-bin-');
   repo.keep(bin);
-  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n: > .git/gh-called\n[ "$*" = "pr list --state merged --head feature-pr --base ${base} --json headRefOid --jq .[].headRefOid" ] && echo ${sha}\nexit ${status}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\n: > "$(git rev-parse --git-dir)/gh-called"\n[ "$*" = "pr list --state merged --head feature-pr --base ${base} --json headRefOid --jq .[].headRefOid" ] && echo ${sha}\nexit ${status}\n`, { mode: 0o755 });
   return `PATH="${bin.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`)}:$PATH"`;
 };
 

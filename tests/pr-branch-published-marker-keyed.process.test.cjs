@@ -7,6 +7,7 @@
  */
 
 const { describe, test } = require('node:test');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -16,8 +17,18 @@ const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { readWorkflowText, extractDeclarationLines } = require('./helpers/pr-branch-filter.cjs');
 const { MARKER, git, refkeyFn, refKeys, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, markerOf, builtOf, replayed, squashMerge, onlyRound2, ghPrelude, boundsOf, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
-describe('#5469 pr-branch published marker (real git): keyed', () => {
+describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
+
+  test('a project in a package subdirectory keeps its planning files off the -pr branch', () => {
+    const dir = repo();
+    write(dir, 'pkg/code.txt', 'v1\n');
+    write(dir, 'pkg/.planning/phases/r1.md', 'plan\n');
+    commitAll(dir, 'feat: package work');
+    const r = publish(dir, 'main', { cwd: path.join(dir, 'pkg') });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['pkg/code.txt']);
+  });
 
   test('markers are keyed by target: a release run does not anchor a main run', () => {
     const dir = repo();

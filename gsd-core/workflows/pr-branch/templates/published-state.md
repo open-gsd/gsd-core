@@ -1,6 +1,6 @@
 # Published state of an earlier publish
 
-Read this from `pr-branch.md` (step `analyze_commits`) only when an earlier publish left a `refs/gsd/pr-built*` ref, a `refs/gsd/pr-published` ref or a `-pr` branch. A first publish has none and never loads it.
+Read this from `pr-branch.md` (step `detect_state`) only when an earlier publish left a `refs/gsd/pr-built*` ref, a `refs/gsd/pr-published` ref or a `-pr` branch. A first publish has none and never loads it.
 Run the block in the same shell as the preconditions block: it uses their variables and helpers (`_to`, `shq`, `picked`) and defines the lookup helpers `_lk` and `_lkv`. It sets `PR_BRANCH_MERGED`, `PENDING_VERDICT`, `settle_pending` and `BASE`, or stops with exit 1 when a lookup fails.
 
 ```bash
@@ -27,7 +27,7 @@ pr_merged() {
       if _lk git -c diff.relative=false diff --name-only --no-renames -z "$_fork" "$_sha" >"$_l"; then
         # One diff per path, in this shell: the status of xargs differs between GNU (123) and BSD (1).
         _eq=1
-        while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false --literal-pathspecs diff --quiet "$_sha" "$TARGET_SHA" -- "$_p" || { _eq=; break; }; done <"$_l"
+        while IFS= read -r -d '' _p; do LK_OK=1 _lk git -c diff.relative=false diff --quiet "$_sha" "$TARGET_SHA" -- ":(top,literal)$_p" || { _eq=; break; }; done <"$_l"
         [ -z "$_eq" ] || { rm -f "$_l"; return 0; }
       fi
       rm -f "$_l" # no trap: this runs in the session shell, whose own traps must survive

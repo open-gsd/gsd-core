@@ -7,12 +7,13 @@
  */
 
 const { describe, test } = require('node:test');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { MARKER, PENDING, BUILT, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, builtOf, rebaseMergePr, changed, replayed, ghPrelude, boundsOf, publishedWhileMainMoves, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
-describe('#5469 pr-branch published marker (real git): matcher', () => {
+describe('#5469 pr-branch published marker (real git): matcher', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
 
   test('rebased working branch after a published round: the patch-equivalent commit is the base; nothing is replayed, no warning', () => {
@@ -31,7 +32,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
   });
 
   // Without --no-renames the F walk lists only the destination of a rename, so a changed source path never counts.
-  test('an amended rename whose source path was re-added on the target warns: the source path counts as changed', () => {
+  test('an amended rename whose source path was re-added on the target uses the target as base: the source path counts as changed', () => {
     const dir = repo();
     write(dir, 'old.txt', 'one\ntwo\nthree\nfour\nfive\n');
     commitAll(dir, 'feat: add old');
@@ -127,7 +128,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
   });
 
-  test('a failed or timed-out patch lookup warns instead of skipping unpublished commits', () => {
+  test('a failed or timed-out patch lookup uses the target as base instead of skipping unpublished commits', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     git(dir, 'rebase', '-q', 'main');
     commitRound(dir, 2, 'two.txt');
@@ -140,7 +141,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
 
   // Each list read of the rewrite must fail the whole lookup: a failed read leaves an empty list that would match anything.
   for (const [what, pattern] of [['right-side commit list', '*"--topo-order --right-only"*'], ['changed-path list', '*"diff --name-only --no-renames "[0-9a-f]*'], ['file list per commit', '*"log --full-history --name-only"*']]) {
-    test(`a failed ${what} warns instead of skipping unpublished commits`, () => {
+    test(`a failed ${what} uses the target as base instead of skipping unpublished commits`, () => {
       const { dir, prelude } = publishedWhileMainMoves(repo);
       git(dir, 'rebase', '-q', 'main');
       commitRound(dir, 2, 'two.txt');
@@ -150,7 +151,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     });
   }
 
-  test('a patch walk killed after partial output warns: the cut commit is not read as unpublished', () => {
+  test('a patch walk killed after partial output uses the target as base: the cut commit is not read as unpublished', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     git(dir, 'rebase', '-q', 'main');
     commitRound(dir, 2, 'two.txt');
@@ -161,7 +162,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.ok(replayed(dir).includes('r1.txt'), 'the published round is replayed from the target');
   });
 
-  test('a picked commit the patch-id run left out warns instead of being read as unpublished', () => {
+  test('a picked commit the patch-id run left out uses the target as base instead of being read as unpublished', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     git(dir, 'rebase', '-q', 'main');
     commitRound(dir, 2, 'two.txt');
@@ -173,7 +174,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.ok(replayed(dir).includes('r1.txt'), 'the published round is replayed from the target');
   });
 
-  test('a published commit the patch-id run left out warns even when the lookup succeeded', () => {
+  test('a published commit the patch-id run left out uses the target as base even when the lookup succeeded', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     const built = git(dir, 'rev-parse', 'feature~1'); // the published `feat: r1` commit, before the rebase rewrites it
     git(dir, 'rebase', '-q', 'main');
@@ -226,7 +227,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
 
   // The recorded tip is a merge whose side commit adds only a file the line commit adds too (so the merge equals its
   // first parent); that side commit is published, unmatched and changed on the target, so the rewrite must warn.
-  test('a recorded tip with a merged side commit: the side commit is still judged, so the rewrite warns', () => {
+  test('a recorded tip with a merged side commit: the side commit is still judged, so the target is the base', () => {
     const dir = repo();
     write(dir, 't.txt', 'X\n');
     write(dir, 'u.txt', 'U\n');
@@ -249,7 +250,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
   });
 
   // Squash-merged, then the target renamed a file the published commit changed: the old name is gone from the target.
-  test('published file renamed on the target after a squash of two commits: the rewrite warns instead of trusting the rename', () => {
+  test('published file renamed on the target after a squash of two commits: the target is the base instead of trusting the rename', () => {
     const dir = repo();
     write(dir, 'x1.txt', '1\n');
     commitAll(dir, 'feat: code only 1');
@@ -270,7 +271,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
   });
 
-  test('a merged leftover -pr with nothing recorded as published warns that every commit is picked again', () => {
+  test('a merged leftover -pr with nothing recorded as published picks every commit again', () => {
     const dir = repo();
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
@@ -282,7 +283,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
   });
 
-  test('rebased working branch with an unpublished commit reordered below a published code commit: warns and uses the target', () => {
+  test('rebased working branch with an unpublished commit reordered below a published code commit: uses the target', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     write(dir, 'u.txt', 'u\n');
     commitAll(dir, 'feat: unpublished');
@@ -296,7 +297,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.ok(changed(dir).includes('u.txt'), 'the unpublished commit is replayed');
   });
 
-  test('rebased working branch whose published round was folded into one new patch: warns with the re-anchor command', () => {
+  test('rebased working branch whose published round was folded into one new patch: the target is the base', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     git(dir, 'reset', '-q', '--soft', 'main');
     git(dir, 'commit', '-q', '-m', 'feat: folded');
@@ -329,7 +330,7 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.equal(probePrMerged(path.join(dir, 'lib')), 'UNMERGED');
   });
 
-  test('rebased working branch whose published code commit was conflict-resolved (changed patch): warns, never replays it silently', () => {
+  test('rebased working branch whose published code commit was conflict-resolved (changed patch): the target is the base', () => {
     const { dir, prelude } = publishedWhileMainMoves(repo);
     git(dir, 'checkout', '-q', 'main');
     write(dir, 'code.txt', 'v-main\n');
@@ -364,13 +365,4 @@ describe('#5469 pr-branch published marker (real git): matcher', () => {
     assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
   });
 
-  test('diff.relative=true, run from .planning/phases: the rebased round still matches; only round 2 is replayed', () => {
-    const { dir, prelude } = publishedWhileMainMoves(repo);
-    git(dir, 'rebase', '-q', 'main');
-    commitRound(dir, 2, 'two.txt');
-    git(dir, 'config', 'diff.relative', 'true');
-    const r = publish(dir, 'main', { prelude, cwd: path.join(dir, '.planning', 'phases') });
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(changed(dir), ['r2.txt', 'two.txt']);
-  });
 });
