@@ -1018,8 +1018,12 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     'check_review_exists': () => lines(stepRegion(FIX, 'check_review_exists'), CALL, CALL),
     'check_review_status': () => lines(stepRegion(FIX, 'check_review_status'), CALL, CALL),
     'spawn_fixer': () => lines(stepRegion(FIX, 'spawn_fixer'), CALL, CALL),
-    // the reviewer-failure exit reuses the REVIEW_PATH spawn_reviewer's step already derived
-    'spawn_reviewer': () => lines(stepRegion(REVIEW, 'spawn_reviewer'), IF_AUTO, 'fi'),
+    // the reviewer-failure exit derives its own REVIEW_PATH: the step's last fence, its own shell
+    'spawn_reviewer': () => {
+      const l = splitLines(stepRegion(REVIEW, 'spawn_reviewer'));
+      const from = l.lastIndexOf('```bash') + 1;
+      return l.slice(from, l.indexOf('```', from)).join('\n');
+    },
   };
 
   for (const [name, snippet] of Object.entries(REMOVALS)) {
@@ -1211,14 +1215,13 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
     });
   });
 
-  test('the reviewer-failure fence clears the REVIEW_PATH it is given', { skip: SKIP_BASH_BLOCK }, (t) => {
+  test('the reviewer-failure fence clears the state from a fresh shell', { skip: SKIP_BASH_BLOCK }, (t) => {
     sandbox(t, (sb) => {
-      const sentinel = path.join(sb.dir, 'other-REVIEW.md');
       const lanes = sb.lane('abc123');
-      persistLaneEvidence(sentinel, 'abc123', 'once', 'block', sb.tmp);
-      const state = laneStatePath(sentinel, sb.tmp);
-      bash(`${envOf(sb)}${FIX_ENV}; REVIEW_PATH="${sentinel}"\n${REMOVALS.spawn_reviewer()}`);
-      assert.deepStrictEqual([fs.existsSync(state), fs.existsSync(lanes)], [false, false]);
+      persistLaneEvidence(sb.review, 'abc123', 'auto', 'block', sb.tmp);
+      // neither REVIEW_PATH nor LANE_RUN_DIR crosses a fence boundary
+      bash(`${envOf(sb)}; FIX_AUTO=true\n${REMOVALS.spawn_reviewer()}`);
+      assert.deepStrictEqual([fs.existsSync(sb.state), fs.existsSync(lanes)], [false, false]);
     });
   });
 

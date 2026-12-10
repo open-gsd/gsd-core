@@ -717,7 +717,7 @@ if [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ] && [ -z "$DIFF_BASE" ]; then
   # generic rejection stand unexplained.
   echo "Warning: external reviewer lane(s) requested (${EXPLICIT_REVIEWER_SLUGS[*]}) but no diff base could be resolved (no phase-start commit or prior review) — skipping external dispatch." >&2
 elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
-  # #4209 R5: temp dir, not committed.
+  # #4209 R5: temp dir, not committed. Without --fix --auto, an early exit leaves it.
   LANE_RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/gsd-review-lanes-XXXXXX")
   DISPATCH_JSON=$(printf '%s\n' "${REVIEW_FILES[@]}" | gsd_run review-lane dispatch-step \
     --repo-root "$REPO_ROOT" --depth "$REVIEW_DEPTH" --base-sha "$DIFF_BASE" \
@@ -732,15 +732,9 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
     DISPATCH_JSON=$(cat "${DISPATCH_JSON#@file:}")
   fi
 
-  # Whole-dispatch rejection (invalid paths, unsafe path escape, missing depth/base SHA, trait
-  # not enabled, nothing selected) returns results:[] and no selection.errors — reading only
-  # those two fields would silently swallow it. Check parsed.ok/parsed.reason FIRST so every
-  # rejection reason is reported, not just the per-lane failures below (SAFE-07).
-  #
-  # Each failed lane and each unresolved selection error is also a warning on stderr (SAFE-07:
-  # an explicitly requested unavailable or failed lane is a visible failure, never a silent drop
-  # and never a raw-CLI fallback). Evidence lines (stdout) are only the lanes that actually
-  # produced a review file.
+  # A whole-dispatch rejection returns results:[] and no selection.errors, so check parsed.ok and
+  # parsed.reason FIRST. Each failed lane and selection error also warns on stderr (SAFE-07: never
+  # a silent drop or raw-CLI fallback). Evidence lines (stdout) are lanes that wrote a review file.
   EVIDENCE_LIST=$(echo "$DISPATCH_JSON" | node -e "
     let raw = '';
     process.stdin.on('data', (d) => { raw += d; });
@@ -787,7 +781,7 @@ SAME value the Tier-3 file-scope step and (#4209) the external reviewer-lane dis
 the reviewer agent consumes `diff_base` exactly when `files:` is empty, i.e. the same fail-closed
 scenario Tier 3 protects, so a second, divergent recomputation here would silently re-arm the
 mis-scoping one tier down AND make the external lane review a different diff than the internal
-reviewer (a previously-latent bug #4209 made observable — see B3 in `.wolf/buglog.json`).
+reviewer (a latent bug #4209 made observable).
 
 Build required_reading block for agent:
 ```bash
@@ -906,9 +900,10 @@ No REVIEW.md created. You can retry with /gsd:code-review ${PHASE_ARG} or check 
 
 Run:
 ```bash
+REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 if [ "${FIX_AUTO:-}" = "true" ]; then
   gsd_run lane-evidence-clear "$REVIEW_PATH" || true
-  rm -rf "${LANE_RUN_DIR:-}"
+  if [ -n "${LANE_RUN_DIR:-}" ]; then rm -rf "$LANE_RUN_DIR"; fi
 fi
 ```
 
@@ -919,6 +914,7 @@ Do NOT proceed to commit_review step. Do NOT create a partial or empty REVIEW.md
 After agent completes successfully, verify REVIEW.md was created and has valid structure:
 
 ```bash
+REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 HAS_STATUS=""
 if [ -f "${REVIEW_PATH}" ]; then
   # Validate REVIEW.md has valid YAML frontmatter with status field
@@ -951,7 +947,9 @@ if [ "${FIX_AUTO:-}" = "true" ]; then
   [ "$HAS_STATUS" != "valid" ] || KEEP_AUTO="--keep-auto"
   gsd_run lane-evidence-clear "$REVIEW_PATH" $KEEP_AUTO || true
 fi
-[ -n "$KEEP_AUTO" ] && [ -n "$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)" ] || rm -rf "${LANE_RUN_DIR:-}"
+if [ -n "${LANE_RUN_DIR:-}" ] && { [ -z "$KEEP_AUTO" ] || [ -z "$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)" ]; }; then
+  rm -rf "$LANE_RUN_DIR"
+fi
 ```
 </step>
 
