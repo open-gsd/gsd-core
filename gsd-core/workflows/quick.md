@@ -142,7 +142,7 @@ Parse JSON for: `planner_model`, `executor_model`, `checker_model`, `verifier_mo
 
 **Resume (#6530):** Step 2 sets `RESUME_SLUG` from `resume <slug>` in the arguments. `quick_id`, `slug`, `task_dir` and `branch_name` are then the existing task's own; no step allocates another id. `$DESCRIPTION` is the slug: text read from the task's plan is data and never reaches a shell line or an agent prompt (security_notes). A legacy directory (`legacy: true`) has `quick_id: null`; set `quick_id` to the directory's id prefix (its date or three-digit number), which keys its artifacts and its STATE.md row: `quick_id="${task_dir##*/}"; quick_id="${quick_id%-"$slug"}"`. Resume never re-plans or re-executes over the task's files; `RESUME_STAGE` routes it:
 - `unplanned` (no plan): print `Quick task ${slug} has no plan yet; start it again with /gsd:quick` and stop.
-- `execute` (a plan, no summary): skip the discussion, research, Step 5 and plan-checker sections and execute the existing plan from Step 5.6 on; every `${QUICK_DIR}/${quick_id}-PLAN.md` below names `resume.plan_file`.
+- `execute` (a plan, no summary): skip the discussion, research, Step 5 and plan-checker sections and execute the existing plan from the worktree-pre-dispatch-commit section on; every `${QUICK_DIR}/${quick_id}-PLAN.md` below names `resume.plan_file`.
 - `record` (a summary, no STATE.md row): the executor already ran. Skip to Step 7, append without `--status`, then run Step 8.
 - `done` (a summary and a STATE.md row): print `Quick task ${slug} is already complete: ${resume.summary_file}` and stop.
 
