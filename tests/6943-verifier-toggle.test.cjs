@@ -219,7 +219,7 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
   });
 
   test('a phases/ directory outside the planning tree is not a phase, whatever its name', (t) => {
-    const { root } = project(t, OFF);
+    const { root, phaseDir } = project(t, OFF);
     const outside = path.join(root, 'notes', 'phases', '01-alpha');
     fs.mkdirSync(outside, { recursive: true });
     fs.writeFileSync(path.join(outside, '01-01-PLAN.md'), '---\nphase: 01\nplan: 01\n---\n\n# Plan\n');
@@ -227,7 +227,9 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     // Relative, as a library caller may pass it: resolved against the project root, not the process cwd.
     const relative = path.join('notes', 'phases', '01-alpha');
     assert.deepEqual(recordGates(root, relative), { recorded: false, reason: 'not_a_phase_directory' });
-    fs.writeFileSync(path.join(outside, 'GATES.json'), '{}');
+    // A record that matches its plan set byte for byte (the same files as the real phase's) still does not count.
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    fs.copyFileSync(path.join(phaseDir, 'GATES.json'), path.join(outside, 'GATES.json'));
     assert.equal(status(root, relative).status, 'missing');
   });
 
