@@ -259,6 +259,23 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(root, phaseDir).status, 'missing');
   });
 
+  test('a phases root symlinked out of the planning tree is not a planning store', (t) => {
+    const { root } = project(t, OFF);
+    // A milestone archive's `<v>-phases/` that is a link out of the planning tree: its phase is not one of this project's.
+    const store = path.join(root, 'elsewhere', 'v1.0-phases');
+    const archived = path.join(store, '01-alpha');
+    fs.mkdirSync(archived, { recursive: true });
+    fs.writeFileSync(path.join(archived, '01-01-PLAN.md'), '---\nphase: 01\nplan: 01\n---\n\n# Plan\n');
+    fs.writeFileSync(path.join(archived, '01-01-SUMMARY.md'), '---\nphase: 01\nplan: 01\n---\n\n# Summary\n');
+    const milestones = path.join(root, '.planning', 'milestones');
+    fs.mkdirSync(milestones, { recursive: true });
+    if (!linked(t, store, path.join(milestones, 'v1.0-phases'), 'dir')) return;
+    const phaseDir = path.join(milestones, 'v1.0-phases', '01-alpha');
+    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: 'not_a_phase_directory' });
+    assert.equal(fs.existsSync(path.join(archived, 'GATES.json')), false, 'record-gates must not write outside the planning tree');
+    assert.equal(status(root, phaseDir).status, 'missing');
+  });
+
   test('a GATES.json symlinked out of the phase is neither written through nor read', (t) => {
     const { root, phaseDir } = project(t, OFF);
     assert.equal(recordGates(root, phaseDir).recorded, true);
