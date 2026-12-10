@@ -318,6 +318,17 @@ describe('[4030] dispatch contract and call-site binds under a real bash, becaus
     assert.deepStrictEqual(recordedArgv(`P=05\n${call}`), ['x', '--phase', '05']);
   });
 
+  test('[e2e] a render call whose phase variable is empty passes no --phase', () => {
+    for (const [file, point] of sites().SITES) {
+      const lines = splitLines(fs.readFileSync(path.join(ROOT, file), 'utf8'));
+      for (const { m } of sites().callSites(lines, point)) {
+        const name = sites().phaseVarOf(m[1]);
+        const argv = recordedArgv(`${name}=\nGSD_WS=\nPHASE_DIR=x\ngsd_run${m[1]}`);
+        assert.ok(!argv.some((a) => a.startsWith('--phase')), `${file} ${point}: ${argv.join(' ')}`);
+      }
+    }
+  });
+
   test('[phaseDrop] an unresolved phase reaches the discuss:pre handler', (t) => {
     const fx = thirdParty(t);
     const envelope = render(fx, 'discuss:pre', ['--phase', '03']);
