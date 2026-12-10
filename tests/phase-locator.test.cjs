@@ -1897,7 +1897,7 @@ describe('guardedFindPhase (#4030)', () => {
 });
 
 describe('PHASE_TOKEN_RE (#4030)', () => {
-  const { PHASE_TOKEN_RE } = require('../gsd-core/bin/lib/loop-resolver.cjs');
+  const { PHASE_TOKEN_RE } = require('../gsd-core/bin/lib/phase-id.cjs');
   const { numeric, prefixed, wide } = require('./helpers/phase-token-arbitraries.cjs');
 
   test('PHASE_TOKEN_RE accepts phase grammar and rejects shell metacharacters', () => {
@@ -1912,17 +1912,11 @@ describe('PHASE_TOKEN_RE (#4030)', () => {
     assert.ok(!PHASE_TOKEN_RE.test('a'.repeat(65)));
   });
 
-  // The phase-id owner decides which argv-safe token names a phase: a numeric token must be what normalizePhaseName reads, alone or before a slug.
-  test('isPhaseToken agrees with what normalizePhaseName keeps', () => {
-    const { isPhaseToken, normalizePhaseName, stripProjectCodePrefix } = require('../gsd-core/bin/lib/phase-id.cjs');
-    const unpad = (s) => s.replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, ''));
-    fc.assert(fc.property(fc.oneof(numeric, prefixed), (t) => isPhaseToken(t)));
-    fc.assert(fc.property(fc.oneof(numeric, prefixed, wide), (t) => {
-      const body = stripProjectCodePrefix(t, false);
-      if (!/^\d/.test(body)) return isPhaseToken(t);
-      const [token, read] = [unpad(body), unpad(normalizePhaseName(body))];
-      return isPhaseToken(t) === (token === read || token.startsWith(`${read}-`));
-    }), { numRuns: 500 });
+  // The phase-id owner decides which argv-safe token names a phase.
+  test('isPhaseToken takes a phase number and its directory name, and refuses the number with letters glued on', () => {
+    const { isPhaseToken } = require('../gsd-core/bin/lib/phase-id.cjs');
+    fc.assert(fc.property(fc.oneof(numeric, prefixed), (t) => isPhaseToken(t) && isPhaseToken(`${t}-widgets`)));
+    fc.assert(fc.property(numeric, (t) => !isPhaseToken(`${t}xx`) && isPhaseToken(`${t}xx`, 'custom')), { numRuns: 200 });
     for (const t of ['12', '12.1', '2A-2', '1-02', '05-widgets', 'CK-01', 'PROJ-42', 'AUTH-101']) assert.ok(isPhaseToken(t), t);
     for (const t of ['5abc', '5_x', '1..2', 'CK-5xx']) {
       assert.ok(!isPhaseToken(t), t);

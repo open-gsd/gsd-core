@@ -27,6 +27,7 @@
  *   - capability-registry.cjs (byLoopPoint, consumed at call time)
  *   - capability-state.cjs (resolveCapabilityRuntimeState — for capabilities list)
  *   - ./security.cjs       (isContainedIn, PathAcceptance)
+ *   - ./phase-id.cjs       (isPhaseToken)
  *   - ./phase-locator.cjs  (guardedFindPhase)
  *   - ./planning-workspace.cjs (planningDir)
  *   - ./project-context.cjs (resolveProjectContext: the planning root phases are confined to; requirePlanningArtifactPath)
@@ -46,7 +47,7 @@ const { resolvePhaseArtifactFile } = verificationMod;
 import { isContainedIn, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-id.cjs is an `export =` module, which only `import x = require` can name
 import phaseId = require('./phase-id.cjs');
-const { isPhaseToken, PHASE_TOKEN_RE } = phaseId;
+const { isPhaseToken } = phaseId;
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-locator.cjs is an `export =` module, which only `import x = require` can name
@@ -996,7 +997,7 @@ export = {
   renderLoopHooks,
   cmdLoopRenderHooks,
   resolveActiveHooksForPoint,
-  PHASE_DROP, PHASE_TOKEN_RE,
+  PHASE_DROP,
   partitionHooksByFingerprint,
   // Exported for tests
   _getNestedConfigValue,

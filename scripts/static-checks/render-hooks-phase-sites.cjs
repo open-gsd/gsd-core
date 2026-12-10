@@ -186,7 +186,7 @@ const fences = (lines) => scanFencedBlocks(lines).map((b) => ({
 }));
 
 // The last assignment of `name` before lines[idx] in any bash fence. `line` is its index (-1: none, so
-// the variable would expand empty and degrade to `--phase ""`); `sameFence` says whether it sits in
+// the variable would expand empty and drop `--phase`); `sameFence` says whether it sits in
 // the call's own fence. A `name="{placeholder}"` line is text the agent fills in, so it never counts.
 function phaseVarBinding(lines, idx, name) {
   const assign = assignRe(name);
@@ -210,7 +210,7 @@ function firstMissing(own, need) {
 }
 
 // Each fence runs as its own shell, so every site binds its phase variable in the call's own fence
-// (a missed bind degrades to `--phase ""`, which warns and omits context, ADR-4030). A bind that
+// (a missed bind drops `--phase`, so the render has no context, ADR-4030). A bind that
 // reads `${1}` takes the first positional token of $GSD_ARGS: ARGS_BIND drops every flag, the value
 // of --ws, --wave and --force-mvp-gate, and a --batch size when a later token can be the phase. A file
 // that can run with no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
@@ -326,7 +326,7 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
       // The phase binding also reads source variables ($INIT, $PHASE, ...): each one assigned in another fence is pinned.
       for (const name of new Set([...bindLine.matchAll(/\$\{?(\w+)/g)].map((r) => r[1]))) {
         const src = phaseVarBinding(lines, b.line, name);
-        // INIT and PHASE come from a workflow fence: with no assignment the call gets an empty --phase.
+        // INIT and PHASE come from a workflow fence: with no assignment the call gets no --phase flag.
         const unassigned = src.line === -1 && (name === 'INIT' || name === 'PHASE');
         if (name === phaseVar || src.sameFence || (src.line === -1 && !unassigned)) continue;
         pinUsed.add(key);

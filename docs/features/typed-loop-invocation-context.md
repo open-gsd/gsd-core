@@ -56,7 +56,7 @@ different phases that are *both* inside the project.
   `context` key appears and no fallback phase is invented.
 - A token that matches no phase directory, matches more than one, matches
   only an archived milestone's phase, resolves outside `.planning/phases`, or
-  carries a foreign project-code prefix, is not a safe token, or meets an unusable
+  carries a foreign project-code prefix, is not a phase token (unsafe characters, or a number that reads as another phase), or meets an unusable
   `.planning/config.json` omits `context`, appends to the existing `warnings` array and sets the
   envelope's typed `phaseDrop` code. `--phase` degrades; it never fails a render. A
   `ref.command` handler keeps the host's `${PHASE_NUMBER}` for the four drops that come from

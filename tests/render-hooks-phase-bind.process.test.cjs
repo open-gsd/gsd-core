@@ -120,7 +120,7 @@ describe('[4030] dispatch contract parity with the resolver', () => {
   });
 
   test('[phase token] dispatch contract regex equals PHASE_TOKEN_RE.source', () => {
-    assert.strictEqual(tokenCheckSource(dispatchMdOnce()), require('../gsd-core/bin/lib/loop-resolver.cjs').PHASE_TOKEN_RE.source);
+    assert.strictEqual(tokenCheckSource(dispatchMdOnce()), require('../gsd-core/bin/lib/phase-id.cjs').PHASE_TOKEN_RE.source);
   });
 });
 
