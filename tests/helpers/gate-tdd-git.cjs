@@ -4,10 +4,8 @@
  * Git, file and evidence helpers of the tdd review checkpoint and evaluation-scope tests.
  */
 
-const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { subjectsOccurOnHead: subjectsOccurEvidence } = require('../../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { createTempGitProject } = require('../helpers.cjs');
@@ -45,10 +43,10 @@ function startFeature(dir) {
 }
 
 // The plan files on the default branch, then one commit per subject on `feature`. The caller removes `dir`.
-function tddProject(subjects, { summary = true } = {}) {
+function tddProject(subjects) {
   const dir = createTempGitProject('gate-5354-');
   writeTddPlan(dir);
-  if (summary) w(dir, SUMMARY, '# done\n');
+  w(dir, SUMMARY, '# done\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-m', 'docs: plans');
   const base = startFeature(dir);
@@ -56,11 +54,4 @@ function tddProject(subjects, { summary = true } = {}) {
   return { dir, base };
 }
 
-/** The boolean of `subjectsOccurOnHead`'s `found` evidence, `null` for `unreadable` (git could not answer). */
-function subjectsOccurOnHead(...args) {
-  const evidence = subjectsOccurEvidence(...args);
-  assert.notEqual(evidence.kind, 'none');
-  return evidence.kind === 'found' ? evidence.value : null;
-}
-
-module.exports = { git, w, commit, plan, tddProject, subjectsOccurOnHead, PHASE, SUMMARY, writeTddPlan, startFeature };
+module.exports = { git, w, commit, plan, tddProject, PHASE, SUMMARY, writeTddPlan, startFeature };

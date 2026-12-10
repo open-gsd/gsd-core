@@ -58,13 +58,13 @@ The executor MUST:
 The existing end-of-phase TDD review (in `workflows/execute-phase.md`'s `tdd_review_checkpoint` step) is normally **advisory** — it surfaces gate violations but does not block phase completion.
 
 Under TDD mode, escalate this to **blocking**:
-- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A `NotEvaluable` row is not a violation and never sets `block`. The gate reports it (`summary_unreachable`) only when all of these hold:
+- If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete. A squash merge drops those commits, so the gate also reads the `## TDD Audit` table that `workflows/ship.md` writes, from the messages of commits on the branch that touched the phase directory. A `test(<plan>):` row followed by a `feat(<plan>):` or `fix(<plan>):` row passes the plan. A `NotEvaluable` row (`no_evidence`) is not a violation and never sets `block`. The gate reports it only when all of these hold:
   - No commit of the plan is on the branch.
-  - The plan's SUMMARY (the first existing candidate name decides) names 1 to 64 distinct task commits.
-  - Git knows each of them, and none is reachable from HEAD in a complete history (every repo of a `planning.sub_repos` workspace).
-  - They were not all rewritten. A named commit counts as rewritten when its exact subject line occurs on a commit reachable from HEAD but not from the named commits, and whose committer date is not before the earliest author or committer date of any named commit.
+  - No such table names the plan.
+  - The plan has a SUMMARY, and no task commit the SUMMARY lists is reachable from HEAD (a pruned or unknown hash is unreachable).
 
-  Every other case fails as before. A hash git does not know is no squash evidence: a fabricated id cannot be told from a collected one. A plan with no SUMMARY task commits fails too (issue #5354 words it "not evaluable"), because the gate cannot tell a squashed plan from one that skipped TDD. A SUMMARY that names more than 64 distinct task commits, is over 64 KiB or is not a regular file fails, and so does a lookup that git cannot answer.
+  Every other case fails as before.
+
 - The user is shown the same review table, but the verdict line reads:
   > "Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD. Resolve and re-run /gsd:execute-phase, or record an acceptance with `/gsd:execute-phase {phase} --force-mvp-gate "<reason>"` to proceed anyway."
 

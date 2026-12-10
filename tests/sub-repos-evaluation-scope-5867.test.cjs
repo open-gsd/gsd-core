@@ -16,16 +16,12 @@ const path = require('node:path');
 
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const {
   resolveEvaluationScope,
   evaluateEvaluationScope,
   commitIsAncestor,
-  commitHistoryComplete,
-  commitIsKnown,
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
-const { subjectsOccurOnHead } = require('./helpers/gate-tdd-git.cjs');
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.io',
@@ -562,97 +558,5 @@ describe('#5867 the check evaluation-scope verb and commitIsAncestor', () => {
     const ws = makeWorkspace(['api']);
     const known = commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
     assert.equal(commitIsAncestor(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', known), null);
-  });
-
-  test('[happy] commitIsKnown finds a commit only the second sub-repo holds, and says false when none does', () => {
-    const ws = makeWorkspace(['api', 'web']);
-    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    const inWeb = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
-    assert.deepEqual(commitIsKnown(resolveProjectContext(ws.root), inWeb), { kind: 'found', value: true });
-    assert.deepEqual(commitIsKnown(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'), { kind: 'found', value: false });
-  });
-
-  test('[negative] commitIsKnown is unreadable for an unsafe argument and for an unreadable sub_repos entry, never false', () => {
-    const ws = makeWorkspace(['api']);
-    const sha = commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.equal(commitIsKnown(resolveProjectContext(ws.root), '--all').kind, 'unreadable');
-    // One repo says "no" and the other cannot answer: not a "no".
-    write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['api', 'ghost'] } }));
-    assert.equal(commitIsKnown(resolveProjectContext(ws.root), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef').kind, 'unreadable');
-    for (const bad of [[1], ['../outside']]) {
-      write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: bad } }));
-      assert.equal(commitIsKnown(resolveProjectContext(ws.root), sha).kind, 'unreadable', JSON.stringify(bad));
-    }
-  });
-
-  test('[boundary] commitHistoryComplete is false when only the second sub-repo is shallow', () => {
-    const ws = makeWorkspace(['api', 'web']);
-    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    const head = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
-    fs.writeFileSync(path.join(ws.repos.web.dir, '.git', 'shallow'), `${head}\n`);
-    assert.deepEqual(commitHistoryComplete(resolveProjectContext(ws.root)), { kind: 'found', value: false });
-  });
-
-  test('[negative] commitHistoryComplete is true for complete sub-repos and unreadable for an unreadable sub_repos entry', () => {
-    const ws = makeWorkspace(['api']);
-    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
-    assert.deepEqual(commitHistoryComplete(resolveProjectContext(ws.root)), { kind: 'found', value: true });
-    for (const bad of [[1], ['../outside'], ['ghost']]) {
-      write(ws.root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: bad } }));
-      assert.equal(commitHistoryComplete(resolveProjectContext(ws.root)).kind, 'unreadable', JSON.stringify(bad));
-    }
-  });
-
-  test('[regression] subjectsOccurOnHead reads the sub-repo that holds the ids, not the workspace root', () => {
-    const ws = makeWorkspace(['other', 'app']);
-    commit(ws.repos.other, 'o.js', 'chore: other', 1_700_000_000);
-    commit(ws.repos.app, 'base.js', 'chore: base', 1_700_000_000);
-    ws.repos.app.git('checkout', '-q', '-b', 'side');
-    const side = commit(ws.repos.app, 'a.js', 'feat(01-01): add a', 1_700_000_100);
-    ws.repos.app.git('checkout', '-q', 'main');
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), [side]), false);
-    commit(ws.repos.app, 'a2.js', 'feat(01-01): add a', 1_700_000_200);
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), [side]), true);
-  });
-
-  test('[boundary] subjectsOccurOnHead reads ids that span two sub-repos per repo and is null for an id no repo holds', () => {
-    const ws = makeWorkspace(['a', 'b']);
-    const sides = ['a', 'b'].map((name, i) => {
-      const repo = ws.repos[name];
-      commit(repo, 'base.js', `chore: base ${name}`, 1_700_000_000);
-      repo.git('checkout', '-q', '-b', 'side');
-      const side = commit(repo, `${name}.js`, `feat(01-01): add ${name}`, 1_700_000_100 + i);
-      repo.git('checkout', '-q', 'main');
-      return side;
-    });
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides), false);
-    commit(ws.repos.a, 'a2.js', 'feat(01-01): add a', 1_700_000_300);
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides), false, 'a twin in one repo does not cover the other');
-    commit(ws.repos.b, 'b2.js', 'feat(01-01): add b', 1_700_000_300);
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides), true);
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), [sides[0], 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef']), null);
-  });
-
-  test('[boundary] subjectsOccurOnHead: a subject gone in one repo is false even when another repo cannot answer; true plus unanswered is null', () => {
-    const ws = makeWorkspace(['a', 'b']);
-    const sides = ['a', 'b'].map((name, i) => {
-      const repo = ws.repos[name];
-      commit(repo, 'base.js', `chore: base ${name}`, 1_700_000_000);
-      repo.git('checkout', '-q', '-b', 'side');
-      const side = commit(repo, `${name}.js`, `feat(01-01): add ${name}`, 1_700_000_100 + i);
-      repo.git('checkout', '-q', 'main');
-      return side;
-    });
-    // Repo `name` reports no commit times (the call that asks for `%ct` and `%at`): that repo's answer is null.
-    const unansweredIn = (name) => (args, opts) => {
-      const result = execGit(args, opts);
-      const silent = args.some((arg) => String(arg).includes('%ct%x1f%at')) && fs.realpathSync(opts.cwd) === fs.realpathSync(ws.repos[name].dir);
-      return silent ? { ...result, stdout: '' } : result;
-    };
-    // Repo a lost its subject, repo b cannot answer.
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides, unansweredIn('b')), false);
-    // Repo a kept its subject, repo b cannot answer.
-    commit(ws.repos.a, 'a2.js', 'feat(01-01): add a', 1_700_000_300);
-    assert.equal(subjectsOccurOnHead(resolveProjectContext(ws.root), sides, unansweredIn('b')), null);
   });
 });

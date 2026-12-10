@@ -17,11 +17,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 
-const { createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempProject, cleanup } = require('./helpers.cjs');
 const {
   readTextEvidence,
   readDirEvidence,
-  readBoundedTextEvidence,
   verdictFromEvidence,
   evidenceFound,
   evidenceNone,
@@ -254,31 +253,4 @@ describe('gate-evidence › unreadable arm cannot return pass', () => {
       'a real compile error in the module under test would otherwise hide behind the fixtures',
     );
   });
-});
-
-describe('gate-evidence — readBoundedTextEvidence (#5354)', () => {
-  const CAP = 16;
-  let dir;
-  beforeEach(() => { dir = createTempDir('gate-evidence-bounded-'); });
-  afterEach(() => cleanup(dir));
-
-  for (const [label, size, kind] of [['limit-1', CAP - 1, 'found'], ['limit', CAP, 'found'], ['limit+1', CAP + 1, 'unreadable']]) {
-    test(`readBoundedTextEvidence at ${label} (${size} bytes) is ${kind}`, () => {
-      fs.writeFileSync(path.join(dir, 'f.txt'), 'x'.repeat(size));
-      assert.equal(readBoundedTextEvidence(path.join(dir, 'f.txt'), CAP).kind, kind);
-    });
-  }
-
-  test('readBoundedTextEvidence: a symlink is unreadable', { skip: process.platform === 'win32' }, () => {
-    fs.writeFileSync(path.join(dir, 'f.txt'), 'x');
-    fs.symlinkSync(path.join(dir, 'f.txt'), path.join(dir, 'link.txt'));
-    assert.equal(readBoundedTextEvidence(path.join(dir, 'link.txt'), CAP).kind, 'unreadable');
-  });
-
-  test('readBoundedTextEvidence: an absent file is none, a directory is unreadable', () => {
-    assert.equal(readBoundedTextEvidence(path.join(dir, 'missing'), CAP).kind, 'none');
-    fs.mkdirSync(path.join(dir, 'sub'));
-    assert.equal(readBoundedTextEvidence(path.join(dir, 'sub'), CAP).kind, 'unreadable');
-  });
-
 });

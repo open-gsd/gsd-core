@@ -27,9 +27,6 @@ const { scanPhasePlans } = planScanMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 const { SCOPE } = planningScopeMod;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- capability-ledger.cjs is an export= CommonJS module (#5354)
-import ledgerMod = require('./capability-ledger.cjs');
-const { readSmallRegularFile } = ledgerMod;
 
 /** The evidence is there; `value` is what was read. */
 export type Found<T> = { readonly kind: 'found'; readonly value: T };
@@ -111,21 +108,6 @@ export function statEvidence(targetPath: string): Evidence<fs.Stats> {
     return evidenceFound(fs.statSync(targetPath));
   } catch (err) {
     return classifyFailure<fs.Stats>(err, targetPath);
-  }
-}
-
-/**
- * Read repo-controlled text through the one shared bounded reader (`readSmallRegularFile`): a symlink, a
- * non-regular file or one over `maxBytes` is `unreadable`; absent is `none`.
- */
-export function readBoundedTextEvidence(filePath: string, maxBytes: number): Evidence<string> {
-  try {
-    // Repo content: a committed link must not make the gate read a file outside the project.
-    if (fs.lstatSync(filePath).isSymbolicLink()) return evidenceUnreadable('is a symbolic link', filePath);
-    const text = readSmallRegularFile(filePath, maxBytes);
-    return text === null ? evidenceNone<string>() : evidenceFound(text);
-  } catch (err) {
-    return classifyFailure<string>(err, filePath);
   }
 }
 
