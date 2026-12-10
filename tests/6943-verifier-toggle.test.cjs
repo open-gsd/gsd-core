@@ -233,6 +233,65 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(root, relative).status, 'missing');
   });
 
+  /** Creating a symlink needs privilege on Windows: a case that cannot create one skips itself. */
+  const linked = (t, target, link, type) => {
+    try {
+      fs.symlinkSync(target, link, type);
+      return true;
+    } catch (err) {
+      t.skip(`symlink creation failed here (${err.code})`);
+      return false;
+    }
+  };
+
+  test('a phase directory symlinked out of the planning tree is not a phase (Codex on #7070)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    // The executed phase, its matching record included, moves out of the planning tree and is linked back in.
+    const outside = path.join(root, 'elsewhere', '01-alpha');
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.renameSync(phaseDir, outside);
+    if (!linked(t, outside, phaseDir, 'dir')) return;
+    assert.equal(status(root, phaseDir).status, 'missing', 'a record outside the planning tree is no evidence');
+    fs.unlinkSync(path.join(outside, 'GATES.json'));
+    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: 'not_a_phase_directory' });
+    assert.equal(fs.existsSync(path.join(outside, 'GATES.json')), false, 'record-gates must not write outside the planning tree');
+    assert.equal(status(root, phaseDir).status, 'missing');
+  });
+
+  test('a GATES.json symlinked out of the phase is neither written through nor read', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    const target = path.join(root, 'elsewhere', 'GATES.json');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.renameSync(path.join(phaseDir, 'GATES.json'), target);
+    if (!linked(t, target, path.join(phaseDir, 'GATES.json'), 'file')) return;
+    assert.equal(status(root, phaseDir).status, 'missing', 'a matching record reached through a link is no evidence');
+    const before = fs.readFileSync(target, 'utf-8');
+    fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '---\nphase: 01\nplan: 01\n---\n\n# Summary, re-executed\n');
+    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: 'gates_record_not_a_file' });
+    assert.equal(fs.readFileSync(target, 'utf-8'), before, 'record-gates must not write through the link');
+  });
+
+  test('a planning store or phases store behind a symlink still records and reads skipped', (t) => {
+    // The whole .planning entry points at a store elsewhere.
+    const a = project(t, OFF);
+    const store = path.join(a.root, 'store', 'planning');
+    fs.mkdirSync(path.dirname(store), { recursive: true });
+    fs.renameSync(path.join(a.root, '.planning'), store);
+    if (!linked(t, store, path.join(a.root, '.planning'), 'dir')) return;
+    assert.equal(recordGates(a.root, a.phaseDir).recorded, true);
+    assert.equal(status(a.root, a.phaseDir).status, 'skipped');
+    // Only .planning/phases points at a store elsewhere (a per-scope phases store).
+    const b = project(t, OFF);
+    const phasesStore = path.join(b.root, 'store', 'phases');
+    fs.mkdirSync(path.dirname(phasesStore), { recursive: true });
+    fs.renameSync(path.join(b.root, '.planning', 'phases'), phasesStore);
+    if (!linked(t, phasesStore, path.join(b.root, '.planning', 'phases'), 'dir')) return;
+    assert.equal(recordGates(b.root, b.phaseDir).recorded, true);
+    assert.equal(status(b.root, b.phaseDir).status, 'skipped');
+  });
+
   test('no agent may write skipped: a report claiming it is refused as out of the closed set', (t) => {
     const { root, phaseDir } = project(t, OFF);
     writeReport(phaseDir, 'status: skipped');
