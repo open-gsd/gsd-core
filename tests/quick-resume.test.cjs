@@ -460,7 +460,8 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
 });
 
 describe('#6530 quick-resume properties', () => {
-  const slugArb = fc.stringMatching(/^[a-z0-9-]{1,20}$/);
+  // A valid slug: SLUG_RE refuses a leading "-" (a query like "-" is an invalid slug, not a miss).
+  const slugArb = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,19}$/);
   const tokenArb = fc.string({ maxLength: 12 }).filter((t) => t !== '--resume' && !t.startsWith('--resume='));
 
   test('removing one --resume occurrence (either form) gives back exactly the other tokens', () => {
