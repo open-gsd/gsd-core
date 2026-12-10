@@ -2796,8 +2796,6 @@ describe('#3899 REVIEWS.md path resolution is path-safe and fails closed', () =>
 describe('plan-review-convergence workflow: converged planned-phase records the live plan count (#6122)', () => {
   const { splitLines: splitWorkflowLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-  const JQ_SHIM = 'jq() { node -e "let s=\'\';process.stdin.on(\'data\',d=>s+=d).on(\'end\',()=>{const k=process.argv[1].replace(/^\\./,\'\').replace(/ \\/\\/ 0$/,\'\');const v=JSON.parse(s)[k];process.stdout.write(String(v??0))})" "$2"; }';
-
   function convergedFence() {
     const lines = splitWorkflowLines(fs.readFileSync(WORKFLOW_PATH, 'utf8'));
     const head = lines.findIndex((line) => line.startsWith('**If HIGH_COUNT == 0 and ACTIONABLE_COUNT == 0 and OPEN_CONFLICTS == 0 (converged):**'));
@@ -2809,12 +2807,10 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
   }
 
   // the run as the orchestrator has it: the stale pre-loop physical count, the phase, the real find-phase, and a
-  // recording stand-in for the state writer (the state writer itself is out of scope). `jq` is a test-local reader
-  // of the one `.field // 0` expression the fence uses, because the bench image carries no jq.
+  // recording stand-in for the state writer (the state writer itself is out of scope).
   function runConverged(project, staleCount) {
     const script = [
       'gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }',
-      JQ_SHIM,
       `PHASE='08'; phase_name='demo'; PLAN_COUNT='${staleCount}'`,
       convergedFence(),
     ].join('\n');
@@ -2840,6 +2836,15 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     assert.equal(runConverged(added, 2), 'STATE:state planned-phase --phase 08 --name demo --plans 3', 'an added plan with nothing superseded');
     const physicalOnly = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded']]);
     assert.equal(runConverged(physicalOnly, 2), 'STATE:state planned-phase --phase 08 --name demo --plans 1', 'the stale value 2 counted the superseded plan');
+  });
+
+  test('a failed live-count read stops the converged branch before it records anything', (t) => {
+    const project = phaseProject(t, [['08-01-PLAN.md', null]]);
+    const script = ['gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }', 'PHASE=99; phase_name=demo', convergedFence()].join('\n');
+    const r = runHook('-c', [script], { interpreter: 'bash', cwd: project, env: { ...process.env, GSD_TOOLS_PATH }, timeoutMs: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS });
+    assert.equal(r.outcome, OUTCOME.EXITED);
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.stdout, '', 'the state stand-in printed nothing: no --plans 0 is recorded for a phase find-phase cannot read');
   });
 
   test('a run that changed no plan records the same count as before', (t) => {
