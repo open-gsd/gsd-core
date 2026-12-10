@@ -24,6 +24,7 @@ const fc = require('fast-check');
 const shell = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { auditEntries } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
+const { setEnvForTest } = require('./helpers/isolated-env.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   evaluateTddReviewCheckpoint, TDD_UNREAD, TDD_NOT_EVALUABLE_WHY, TDD_ROW_REASON, TDD_ROW_STATUS,
@@ -274,19 +275,13 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
   });
 
-  test('a record passes after the phase moves into a workstream', () => {
+  test('a record passes after the phase moves into a workstream', (t) => {
     const dir = squashed(audit([[RED, GREEN]]));
     fs.mkdirSync(path.join(dir, '.planning', 'workstreams', 'a'), { recursive: true });
     git(dir, 'mv', '.planning/phases', '.planning/workstreams/a/phases');
     git(dir, 'commit', '-q', '-m', 'docs: migrate');
-    const before = process.env.GSD_WORKSTREAM;
-    process.env.GSD_WORKSTREAM = 'a';
-    try {
-      assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.PASS);
-    } finally {
-      if (before === undefined) delete process.env.GSD_WORKSTREAM;
-      else process.env.GSD_WORKSTREAM = before;
-    }
+    setEnvForTest(t, { GSD_WORKSTREAM: 'a' });
+    assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
 
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
