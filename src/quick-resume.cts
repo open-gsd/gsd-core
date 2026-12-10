@@ -46,8 +46,9 @@ const LEGACY_DATE_RE = /^\d{8}$/;
 // Its STATE.md row's `#` is that number, unique per task.
 const LEGACY_NUMBER_RE = /^\d{3}$/;
 // The slug rule commands/gsd/quick.md applies before any lookup: only
-// [a-z0-9-], at most 60 characters. `..` and `/` cannot pass it.
-const SLUG_RE = /^[a-z0-9-]{1,60}$/;
+// [a-z0-9-], at most 60 characters, never a leading `-` (it would reach the
+// CLI as a flag). `..` and `/` cannot pass it.
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,59}$/;
 
 const RESUME_FAILURE = Object.freeze({
   INVALID_SLUG: 'invalid_slug',
@@ -218,7 +219,7 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
   switch (result.reason) {
     case RESUME_FAILURE.INVALID_SLUG:
       return error(
-        `init.quick --resume: invalid slug ${JSON.stringify(slug)}; a slug is 1-60 characters of a-z, 0-9 and "-"`,
+        `init.quick --resume: invalid slug ${JSON.stringify(slug)}; a slug is 1-60 characters of a-z, 0-9 and "-", not starting with "-"`,
         ERROR_REASON.USAGE,
       );
     case RESUME_FAILURE.NOT_FOUND:
