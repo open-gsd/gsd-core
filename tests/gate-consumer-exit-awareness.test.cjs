@@ -318,7 +318,7 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
   // #4030: the call sites bind PHASE_NUMBER with `jq -r '.phase_number // empty'`; `// empty` prints nothing
   // for a null or false field, and the value (a number included) otherwise. Under -e, no output exits 4.
   const PHASE_NUMBER = '.phase_number // empty';
-  const realJq = realJqRun(['--version']).status === 0;
+  const noJq = skipUnless('jq');
   for (const [doc, printed, exitE] of [
     ['{"phase_number":"05"}', '05\n', 0],
     ['{"phase_number":0}', '0\n', 0],
@@ -334,7 +334,7 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
     });
 
     // Where a real jq is installed the stub answers to it, not to the values above.
-    test(`${doc}: the stub agrees with real jq on -r and -er PHASE_NUMBER`, { skip: !realJq && 'jq is not installed (the Tester Image ships none)' }, () => {
+    test(`${doc}: the stub agrees with real jq on -r and -er PHASE_NUMBER`, { skip: noJq }, () => {
       for (const flags of [['-r'], ['-er']]) {
         const stub = jq([...flags, PHASE_NUMBER], doc);
         const real = realJqRun([...flags, PHASE_NUMBER], doc);

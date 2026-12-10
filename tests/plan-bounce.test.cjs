@@ -11,7 +11,7 @@
  * - Re-runs checker on bounced plans
  */
 
-const { test, describe } = require('node:test');
+const { before, test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -89,8 +89,12 @@ describe('Plan Bounce: config template defaults', () => {
 describe('Plan Bounce: plan-phase.md step 12.5', () => {
   // Step 12.5's body is a lazily read step file (read only when bounce is activated): check the
   // spine and that step together, where the agent reads them.
-  const host = fs.readFileSync(PLAN_PHASE_PATH, 'utf-8');
-  const content = `${host}\n${fs.readFileSync(PLAN_BOUNCE_STEP_PATH, 'utf-8')}`;
+  let host;
+  let content;
+  before(() => {
+    host = fs.readFileSync(PLAN_PHASE_PATH, 'utf-8');
+    content = `${host}\n${fs.readFileSync(PLAN_BOUNCE_STEP_PATH, 'utf-8')}`;
+  });
 
   test('plan-phase.md step 12.5 reads its step file', () => {
     assert.ok(host.includes('read and execute `gsd-core/workflows/plan-phase/steps/plan-bounce.md`'), 'step 12.5 must read plan-phase/steps/plan-bounce.md');
