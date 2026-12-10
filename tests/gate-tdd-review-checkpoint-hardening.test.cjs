@@ -264,6 +264,12 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
   });
 
+  test("an earlier milestone's archived same-named phase gives no credit", () => {
+    const dir = squashed('feat: squashed');
+    commit(dir, '.planning/milestones/v0.9-phases/01-x/x.md', audit([[RED, GREEN]]), 'x');
+    assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.NOT_EVALUABLE);
+  });
+
   test('a record in a planning.sub_repos squash commit passes the plan', () => {
     const root = createTempDir('gate-5354-ws-');
     dirs.push(root);
