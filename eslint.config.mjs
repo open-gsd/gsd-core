@@ -1003,8 +1003,9 @@ export default tseslint.config(
       // #7148: a spawn's bound is the process seam's hang backstop, not a performance budget. A
       // `timeout`/`timeoutMs` between 0 and DEFAULT_TIMEOUT_MS (tests/helpers/process-seam.cjs) kills a
       // healthy child on a slow runner and hides the kill behind empty stdout. Completion decides.
-      // Pre-existing sites are counted in eslint-rules/spawn-timeout-below-backstop.baseline.json, which
-      // only ratchets down. No eslint-disable escape, same policy as no-unbounded-spawn.
+      // Pre-existing sites are counted in eslint-rules/spawn-timeout-below-backstop.baseline.json: a file
+      // may not exceed its entry; headroom from removed sites stays until the generator's --write lowers it.
+      // No eslint-disable escape, same policy as no-unbounded-spawn.
       'local/spawn-timeout-below-backstop': 'error',
       // Ban a bare numeric `timeout`/`timeoutMs` literal in tests (DEFECT.AD-HOC-TIMEOUT-LITERAL,
       // #4428): two independently-guessed copies of the same magic number can drift apart, or

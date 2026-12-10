@@ -557,6 +557,7 @@ module.exports = {
   formatSeamResult,
   assertSeamExit,
   requireExited,
+  STDERR_TAIL_CHARS,
   SPAWN_LOG_ENV,
   SLOW_SPAWN_ENV,
   SPAWN_RECORD_TYPE,

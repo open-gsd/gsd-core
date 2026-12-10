@@ -1116,12 +1116,37 @@ describe('#7148: requireExited', () => {
     assert.throws(() => processSeam.requireExited(neverStarted, 'fixture'), /outcome=spawn_failed/);
   });
 
-  test('the stderr tail is capped at the seam tail length', () => {
-    const long = `${'a'.repeat(5000)}END`;
-    const result = toSeamResult({ error: undefined, status: null, signal: 'SIGKILL', stdout: '', stderr: long });
-    assert.throws(
-      () => processSeam.requireExited(result, 'fixture'),
-      (error) => error.message.endsWith('END') && error.message.length < long.length,
-    );
+  describe('the stderr tail is capped at STDERR_TAIL_CHARS', () => {
+    const CAP = processSeam.STDERR_TAIL_CHARS;
+    const tailOf = (stderr) => {
+      const result = toSeamResult({ error: undefined, status: null, signal: 'SIGKILL', stdout: '', stderr });
+      let message = '';
+      try {
+        processSeam.requireExited(result, 'fixture');
+      } catch (error) {
+        message = error.message;
+      }
+      const marker = '\nstderr: ';
+      return message.slice(message.lastIndexOf(marker) + marker.length);
+    };
+
+    for (const [name, length] of [['one under the cap', CAP - 1], ['exactly the cap', CAP], ['one over the cap', CAP + 1]]) {
+      test(`${name}: the tail is min(input, cap) long and is the END of the input`, () => {
+        const input = `${'a'.repeat(length - 1)}Z`;
+        const tail = tailOf(input);
+        assert.equal(tail.length, Math.min(length, CAP));
+        assert.equal(tail, input.slice(-CAP));
+        assert.equal(tail.endsWith('Z'), true);
+      });
+    }
+
+    test('one over the cap drops the first character', () => {
+      const tail = tailOf(`Q${'b'.repeat(CAP)}`);
+      assert.equal(tail, 'b'.repeat(CAP));
+    });
+
+    test('an input at the cap keeps its first character', () => {
+      assert.equal(tailOf(`Q${'b'.repeat(CAP - 1)}`).startsWith('Q'), true);
+    });
   });
 });

@@ -1,9 +1,10 @@
 // allow-test-rule: structural-regression-guard [#7148]
 /**
  * `local/spawn-timeout-below-backstop` (#7148) has no exemption surface except
- * its baseline file, which only ratchets down. An inline `eslint-disable`
- * naming the rule would be a second one, so no test file may carry one. Same
- * contract and same scan as tests/no-unbounded-spawn-allowlist.test.cjs.
+ * its baseline file (a file may not exceed its entry; headroom stays until the
+ * generator's --write lowers it). An inline `eslint-disable` naming the rule, or a
+ * blanket `eslint-disable` with no rule list, would be a second exemption, so no
+ * test file may carry one. Same contract as tests/no-unbounded-spawn-allowlist.test.cjs.
  *
  * Reading test-file contents and matching text is what `local/no-source-grep`
  * bans; the annotation on line 1 is the documented exemption for a guard whose
@@ -35,8 +36,12 @@ function listTestFiles() {
   return out;
 }
 
+// `/* eslint-disable */` or a bare `eslint-disable-next-line` with no rule list: disables every rule.
+const BLANKET_DISABLE_RE = /\/\*\s*eslint-disable\s*\*\/|eslint-disable(?:-next-line|-line)?[ \t]*(?:\r?\n|$)/m;
+
 function containsDisableDirective(contents, ruleName) {
-  return new RegExp(`eslint-disable[^\\n]*${ruleName}`).test(contents);
+  if (new RegExp(`eslint-disable[^\\n]*${ruleName}`).test(contents)) return true;
+  return BLANKET_DISABLE_RE.test(contents);
 }
 
 describe('spawn-timeout-below-backstop: no inline disable of this rule', () => {
@@ -50,7 +55,7 @@ describe('spawn-timeout-below-backstop: no inline disable of this rule', () => {
     assert.deepEqual(
       offenders,
       [],
-      `test files inline-disabling spawn-timeout-below-backstop (forbidden; lower the bound or omit timeoutMs): ${JSON.stringify(offenders)}`,
+      `test files inline-disabling spawn-timeout-below-backstop (forbidden; raise the bound to at least the seam backstop or omit timeoutMs): ${JSON.stringify(offenders)}`,
     );
   });
 
@@ -58,6 +63,15 @@ describe('spawn-timeout-below-backstop: no inline disable of this rule', () => {
     const synthetic = ["'use strict';", `// eslint-disable-next-line ${GUARDED_RULE}`, 'run(p, { timeoutMs: 5000 });'].join('\n');
     assert.equal(containsDisableDirective(synthetic, GUARDED_RULE), true);
     assert.equal(containsDisableDirective("'use strict';\nrun(p, { timeoutMs: 5000 });", GUARDED_RULE), false);
+  });
+
+  test('detection flags a blanket disable and passes a disable naming another rule', () => {
+    const blockDisable = ['/* eslint-' + 'disable */', 'run(p);'].join('\n');
+    const lineDisable = ['// eslint-' + 'disable-next-line', 'run(p);'].join('\n');
+    const otherRule = ['// eslint-' + 'disable-next-line local/other-rule', 'run(p);'].join('\n');
+    assert.equal(containsDisableDirective(blockDisable, GUARDED_RULE), true);
+    assert.equal(containsDisableDirective(lineDisable, GUARDED_RULE), true);
+    assert.equal(containsDisableDirective(otherRule, GUARDED_RULE), false);
   });
 
   test('the scan reaches files in subdirectories of tests/', () => {

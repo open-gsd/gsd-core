@@ -17,9 +17,11 @@ const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const GENERATOR = path.join(__dirname, '..', 'scripts', 'gen-spawn-timeout-baseline.cjs');
 
-const TWO_SITES = "'use strict';\nrun(p, { timeout: 5000 });\nrun(p, { timeoutMs: 6000 });\n";
-const ONE_SITE = "'use strict';\nrun(p, { timeoutMs: 7000 });\n";
-const NO_SITE = "'use strict';\nrun(p, { input });\n";
+// Fixture code: a spawn site is a binding from a known module, so each file requires the seam.
+const SEAM_REQUIRE = "const { runNode } = require('./helpers/process-seam.cjs');\n";
+const TWO_SITES = `'use strict';\n${SEAM_REQUIRE}runNode(p, { timeout: 5000 });\nrunNode(p, { timeoutMs: 6000 });\n`;
+const ONE_SITE = `'use strict';\n${SEAM_REQUIRE}runNode(p, { timeoutMs: 7000 });\n`;
+const NO_SITE = `'use strict';\n${SEAM_REQUIRE}runNode(p, { input });\n`;
 
 /** A fixture repo: tests/{b,a,clean}.test.cjs and an empty eslint-rules/ directory. */
 function makeFixture(t) {
@@ -122,6 +124,14 @@ describe('gen-spawn-timeout-baseline: no mode', () => {
 });
 
 describe('gen-spawn-timeout-baseline: arguments and failures', () => {
+  test('--check together with --write is a usage error and writes nothing', (t) => {
+    const fx = makeFixture(t);
+    const r = runNode([GENERATOR, '--check', '--write', '--root', fx.root, '--baseline', fx.baselinePath]);
+    assert.equal(r.exitCode, 2, r.stderr);
+    assert.ok(r.stderr.includes('mutually exclusive'), r.stderr);
+    assert.equal(fs.existsSync(fx.baselinePath), false);
+  });
+
   test('an option whose value is the next flag is a usage error and writes nothing', (t) => {
     const fx = makeFixture(t);
     const r = runNode([GENERATOR, '--root', '--write', '--baseline', fx.baselinePath]);

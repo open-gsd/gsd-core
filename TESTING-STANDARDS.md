@@ -182,15 +182,13 @@ Do not write a bare numeric `timeout`/`timeoutMs` option value at a test call si
 const r = runHookSeam(WORKER_PATH, [], { timeoutMs: 15000 });
 ```
 
-**Compliant — same class of subprocess as an existing class-norm:**
+**Compliant — a seam call with no `timeoutMs` (the 60000 ms backstop is the only bound):**
 
 ```javascript
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-
-const r = runHookSeam(WORKER_PATH, [], { timeoutMs: GIT_TIMEOUT_MS });
+const r = requireExited(runHookSeam(WORKER_PATH, [], { input }), 'worker');
 ```
 
-**Compliant — a genuinely distinct class, declared locally with a margin over the thing it wraps** (the actual fix in PR #4428 — the worker's inner `npm view` call is bounded by its own named `NPM_VIEW_TIMEOUT_MS`, so the outer test imports it and adds explicit headroom instead of re-guessing a number):
+**Compliant — a genuinely distinct class whose bound is ABOVE the backstop, declared locally with a margin over the thing it wraps** (the actual fix in PR #4428 — the worker's inner `npm view` call is bounded by its own named `NPM_VIEW_TIMEOUT_MS`, so the outer test imports it and adds explicit headroom instead of re-guessing a number):
 
 ```javascript
 const { NPM_VIEW_TIMEOUT_MS } = require('../gsd-core/bin/check-latest-version.cjs');
@@ -200,7 +198,7 @@ const WORKER_TEARDOWN_MARGIN_MS = 10_000; // real headroom beyond the inner time
 const r = runHookSeam(WORKER_PATH, [], { timeoutMs: NPM_VIEW_TIMEOUT_MS + WORKER_TEARDOWN_MARGIN_MS });
 ```
 
-Import an existing class-norm constant from `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`, `GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`, and the rest of its exports) when the call is the same class of subprocess. Otherwise declare a local one with a comment justifying why it is a distinct class — see CONTRIBUTING.md's "Use Centralized Test Helpers" section. A local constant must not reuse a `timeouts.cjs` export name. A file-local `GIT_TIMEOUT_MS` holding thirty seconds reads as the shared fifteen-second norm while meaning something else. Give it its own name, such as `QUICK_BRANCHING_GIT_TIMEOUT_MS`. A coincidental *value* is fine; a reused *name* is not.
+The class-norm constants in `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`, `GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`, and the rest) that sit below the backstop are grandfathered by the baseline pending #7152: new spawn code omits `timeoutMs`, and a local constant is only for a bound above the backstop, with a comment citing the evidence that the command needs it. Declare it with a comment justifying why it is a distinct class — see CONTRIBUTING.md's "Use Centralized Test Helpers" section. A local constant must not reuse a `timeouts.cjs` export name. A file-local `GIT_TIMEOUT_MS` holding thirty seconds reads as the shared fifteen-second norm while meaning something else. Give it its own name, such as `QUICK_BRANCHING_GIT_TIMEOUT_MS`. A coincidental *value* is fine; a reused *name* is not.
 
 The constants in `tests/helpers/timeouts.cjs` that are below the process seam's `DEFAULT_TIMEOUT_MS` (`PROBE_TIMEOUT_MS`, `BUILD_TIMEOUT_MS` and the rest of the sub-60000 ones) are grandfathered by `eslint-rules/spawn-timeout-below-backstop.baseline.json` pending #7152. A new spawn that passes one of them as a `timeout`/`timeoutMs` is rejected by `local/spawn-timeout-below-backstop`: omit `timeoutMs` on a seam call instead (see "A spawn's timeout is a hang backstop, not a budget"). Their evidence entries stay; the evidence test is unchanged.
 
@@ -242,7 +240,7 @@ The fields of a `measured` entry:
 
 #### A spawn's timeout is a hang backstop, not a budget
 
-Do not give a test spawn a `timeout` or `timeoutMs` below the process seam's `DEFAULT_TIMEOUT_MS` (`tests/helpers/process-seam.cjs`, 60000 ms). A tight wall clock kills a healthy child on a slow or loaded runner, and a caller that swallows the kill reads empty stdout. On `next` at 87aca70344 a Windows shard ran a hook spawn that takes about 60 ms for 8240 ms under an 8000 ms bound, and the failure read `Unexpected end of JSON input` with no sign a child had been killed (#7148).
+Do not give a test spawn a `timeout` or `timeoutMs` below the process seam's `DEFAULT_TIMEOUT_MS` (`tests/helpers/process-seam.cjs`, 60000 ms). A tight wall clock kills a healthy child on a slow or loaded runner, and a caller that swallows the kill reads empty stdout. In Tests run 48613816260 (job 149393349514) a Windows shard's hook spawn ran 8240 ms against an 8000 ms bound (sibling hook spawns in the same job ran 60-95 ms), the child ran past its bound, and the kill was swallowed: the failure read `Unexpected end of JSON input` with no sign a child had been killed (#7148).
 
 Completion decides: the payload goes in `input`, stdin closes, and the child exits. The seam default is the only bound, so a seam call omits `timeoutMs`. `local/no-unbounded-spawn` still requires every spawn to be bounded; the seam's default satisfies it.
 

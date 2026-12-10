@@ -86,6 +86,10 @@ async function main(argv = process.argv.slice(2)) {
     process.stderr.write(`spawn-timeout baseline: ${error.message}\n${USAGE}`);
     return 2;
   }
+  if (argv.includes('--check') && argv.includes('--write')) {
+    process.stderr.write(`spawn-timeout baseline: --check and --write are mutually exclusive\n${USAGE}`);
+    return 2;
+  }
   const counts = await measure(root);
 
   if (argv.includes('--check')) {
