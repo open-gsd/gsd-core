@@ -248,9 +248,10 @@ describe('#5354 tdd review checkpoint after a squash', () => {
 
   const TIMED_OUT = { exitCode: 124, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
   const FATAL = { exitCode: 128, stdout: '', stderr: 'fatal', signal: null, error: null, timedOut: false };
+  const CUT = { exitCode: 0, stdout: '', stderr: '', signal: null, error: Object.assign(new Error('ENOBUFS'), { code: 'ENOBUFS' }), timedOut: false };
   const isRecord = (args) => args.includes('--grep=## TDD Audit');
   const isVerify = (args) => args.includes('--verify');
-  for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['timed-out SUMMARY commit', isVerify, TIMED_OUT], ['fatal SUMMARY commit', isVerify, FATAL]]) {
+  for (const [name, matches, answer] of [['timed-out record', isRecord, TIMED_OUT], ['timed-out SUMMARY commit', isVerify, TIMED_OUT], ['fatal SUMMARY commit', isVerify, FATAL], ['cut record', isRecord, CUT]]) {
     test(`a ${name} lookup keeps the row FAIL`, (t) => {
       const dir = squashed('feat: squashed', RG, { refs: true });
       const real = shell.execGit;
