@@ -433,6 +433,16 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.ok(isTracked(tmpDir));
   });
 
+  test('aTimedOutIgnoreProbeDoesNotTurnCommitDocsOn', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), '{}');
+    interceptGitIn(t, (args) => (args.includes('check-ignore') && args.includes('-q')
+      ? { ...failedGit(''), status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+      : undefined));
+    assert.strictEqual(loadConfig(stubProjectContext(tmpDir), { persist: false }).commit_docs, false);
+  });
+
   test('aUserNegationKeepsATrackedStateJsonTracked', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));

@@ -1309,7 +1309,8 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         const projectExplicit = _getConfigValue(projectParsed, 'commit_docs', { section: 'planning', field: 'commit_docs' });
         if (projectExplicit !== undefined) return projectExplicit;
         // tiers 3-4 through the one tier resolver (tier 2 is the default value, so a false default stays false)
-        return resolveCommitDocsTiers(undefined, getAliased('commit_docs') ?? defaults.commit_docs, () => isGitIgnored(ctx, '.planning/')).resolved;
+        // An unanswered probe reads as ignored: do not commit docs the user may keep out of git (#5505).
+        return resolveCommitDocsTiers(undefined, getAliased('commit_docs') ?? defaults.commit_docs, () => probeGitIgnored(ctx, '.planning/') ?? true).resolved;
       })(),
       search_gitignored: getAliased('search_gitignored') ?? defaults.search_gitignored,
       branching_strategy: getAliased('branching_strategy') ?? defaults.branching_strategy,

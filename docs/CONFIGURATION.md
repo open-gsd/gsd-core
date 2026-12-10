@@ -605,7 +605,7 @@ When `sub_repos` is set and a CLI is invoked from inside a listed child repo, bo
 
 ### Auto-Detection
 
-If `.planning/` is in `.gitignore`, `commit_docs` is automatically `false` regardless of config.json. This prevents git errors.
+If `.planning/` is in `.gitignore`, `commit_docs` is automatically `false` regardless of config.json. This prevents git errors. When `git check-ignore` does not answer in time and the project config sets no value, GSD treats `.planning/` as ignored.
 
 #### Caveat: `.gitignore` does not affect files git already tracks
 
