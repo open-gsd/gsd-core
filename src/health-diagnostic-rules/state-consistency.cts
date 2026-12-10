@@ -425,135 +425,6 @@ const RULE_W026: Rule = {
  */
 const STATE_MD_OVERSIZE_FACTOR = 3;
 
-/**
- * #6389: what W031's remedy says each tool does, as typed facts; `w031RemedyFacts` maps every field to the phrase
- * the advisory text carries and `renderW031Remedy` builds the text from those phrases only. `state prune` archives old phase-tagged
- * entries and, given `--keep-recent-quick N`, moves all but the newest N Quick Tasks rows (directory-less ones
- * included) into STATE-ARCHIVE.md unchanged. `milestone archive-quick` resets the table whenever any directory exists
- * under .planning/quick/ (the trigger is directories on disk, not rows) and deletes every row; running
- * `state prune --keep-recent-quick 0` first keeps them all in the archive. With no directory it leaves the table.
- */
-const W031_REMEDY = Object.freeze({
-  prune: Object.freeze({
-    command: 'gsd-tools state prune',
-    phaseSections: Object.freeze(['Decisions', 'Recently Completed']),
-    quickOption: '--keep-recent-quick N',
-    quickArchive: 'STATE-ARCHIVE.md',
-    quickRowsWithoutDirectory: 'archived' as const,
-  }),
-  archiveQuick: Object.freeze({
-    command: 'gsd-tools milestone archive-quick <version>',
-    moves: '.planning/quick/*',
-    resetTrigger: 'any_quick_directory' as const,
-    resetScope: 'all_rows' as const,
-    runFirst: 'gsd-tools state prune --keep-recent-quick 0',
-    withoutDirectories: 'table_untouched' as const,
-  }),
-});
-
-// #6389: the phrase each enumerated IR value stands for. A value with no entry is a TypeError, never a silent default.
-const W031_ROWS_WITHOUT_DIRECTORY = Object.freeze({ archived: 'rows without a task directory included' });
-const W031_RESET_TRIGGER = Object.freeze({
-  any_quick_directory: (quickDir: string) =>
-    `The reset runs whenever at least one directory exists under ${quickDir}, whether or not a table row links to it`,
-});
-const W031_RESET_SCOPE = Object.freeze({ all_rows: 'it deletes every row' });
-const W031_WITHOUT_DIRECTORIES = Object.freeze({
-  table_untouched: (quickDir: string) => `When ${quickDir} holds no directory, archive-quick leaves the table alone`,
-});
-
-/** #6389: why the renderer refused a W031 IR. `wrong_type`: a text field that is not a string, or a list that is not an
- * array of strings. */
-const W031_REMEDY_ERROR = Object.freeze({
-  NO_PHRASE: 'no_phrase',
-  MOVES_NOT_CHILDREN: 'moves_not_children',
-  WRONG_TYPE: 'wrong_type',
-} as const);
-type W031RemedyErrorKind = (typeof W031_REMEDY_ERROR)[keyof typeof W031_REMEDY_ERROR];
-
-/** #6389: a W031 IR the renderer refuses. `kind` says why, `field` names the IR field and `value` is what it held. */
-class W031RemedyError extends TypeError {
-  constructor(public readonly kind: W031RemedyErrorKind, public readonly field: string, public readonly value: unknown) {
-    super(w031RefusalMessage(kind, field, value));
-    this.name = 'W031RemedyError';
-  }
-}
-
-/** #6389: a value as the refusal's message shows it. Never throws (a BigInt, a cycle or a throwing toJSON included). */
-function w031Show(value: unknown): string {
-  if (typeof value === 'bigint') return `${value}n`;
-  try {
-    const json = JSON.stringify(value);
-    return json === undefined ? String(value) : json;
-  } catch {
-    return Object.prototype.toString.call(value);
-  }
-}
-
-function w031RefusalMessage(kind: W031RemedyErrorKind, field: string, value: unknown): string {
-  const shown = w031Show(value);
-  if (kind === W031_REMEDY_ERROR.NO_PHRASE) return `W031 remedy: no phrase for ${field} = ${shown}`;
-  if (kind === W031_REMEDY_ERROR.MOVES_NOT_CHILDREN) return `W031 remedy: ${field} must name a directory's children (got ${shown})`;
-  return `W031 remedy: ${field} has the wrong type (got ${shown})`;
-}
-
-/** #6389: an IR text field, refused unless it is a string. */
-function w031Text(value: unknown, field: string): string {
-  if (typeof value !== 'string') throw new W031RemedyError(W031_REMEDY_ERROR.WRONG_TYPE, field, value);
-  return value;
-}
-
-function w031Phrase<T>(table: Readonly<Record<string, T>>, value: unknown, field: string): T {
-  if (typeof value !== 'string' || !Object.prototype.hasOwnProperty.call(table, value)) {
-    throw new W031RemedyError(W031_REMEDY_ERROR.NO_PHRASE, field, value);
-  }
-  return table[value];
-}
-
-/**
- * #6389: the facts the W031 remedy states, one per IR field, each as the exact phrase the remedy carries (commands
- * without their backticks). The renderer is built from these and nothing else, and the docs parity test holds the
- * docs/COMMANDS.md W031 paragraph to the same phrases.
- */
-function w031RemedyFacts(ir: typeof W031_REMEDY): Record<string, string> {
-  const { prune, archiveQuick } = ir;
-  const moves = w031Text(archiveQuick.moves, 'archiveQuick.moves');
-  if (!moves.endsWith('/*')) {
-    throw new W031RemedyError(W031_REMEDY_ERROR.MOVES_NOT_CHILDREN, 'archiveQuick.moves', moves);
-  }
-  const phaseSections: unknown = prune.phaseSections;
-  if (!Array.isArray(phaseSections) || !phaseSections.every((s) => typeof s === 'string')) {
-    throw new W031RemedyError(W031_REMEDY_ERROR.WRONG_TYPE, 'prune.phaseSections', phaseSections);
-  }
-  const quickDir = moves.slice(0, -1);
-  return {
-    pruneCommand: w031Text(prune.command, 'prune.command'),
-    phaseSections: `archive old ${phaseSections.join(' and ')} entries`,
-    quickOption: w031Text(prune.quickOption, 'prune.quickOption'),
-    quickArchive: w031Text(prune.quickArchive, 'prune.quickArchive'),
-    quickRowsWithoutDirectory: w031Phrase(W031_ROWS_WITHOUT_DIRECTORY, prune.quickRowsWithoutDirectory, 'prune.quickRowsWithoutDirectory'),
-    archiveQuickCommand: w031Text(archiveQuick.command, 'archiveQuick.command'),
-    moves: `every directory under ${quickDir}`,
-    resetTrigger: w031Phrase(W031_RESET_TRIGGER, archiveQuick.resetTrigger, 'archiveQuick.resetTrigger')(quickDir),
-    resetScope: w031Phrase(W031_RESET_SCOPE, archiveQuick.resetScope, 'archiveQuick.resetScope'),
-    runFirst: w031Text(archiveQuick.runFirst, 'archiveQuick.runFirst'),
-    withoutDirectories: w031Phrase(W031_WITHOUT_DIRECTORIES, archiveQuick.withoutDirectories, 'archiveQuick.withoutDirectories')(quickDir),
-  };
-}
-
-/** #6389: the W031 remedy text, rendered from the facts of its IR (every field is read). */
-function renderW031Remedy(ir: typeof W031_REMEDY): string {
-  const f = w031RemedyFacts(ir);
-  return (
-    `Run \`${f.pruneCommand}\` to ${f.phaseSections}, and add \`${f.quickOption}\` ` +
-    `to move all but the newest N Quick Tasks rows into ${f.quickArchive}, unchanged (${f.quickRowsWithoutDirectory}). ` +
-    `\`${f.archiveQuickCommand}\` instead moves ${f.moves} into milestones/<version>-quick/ and then resets the table. ` +
-    `${f.resetTrigger}, and ${f.resetScope}, including rows without a task directory (logged by /gsd-fast), ` +
-    `so run \`${f.runFirst}\` (or copy the rows out) before running archive-quick. ` +
-    f.withoutDirectories
-  );
-}
-
 const RULE_W031: Rule = {
   code: 'W031',
   severity: SEVERITY.WARNING,
@@ -569,7 +440,16 @@ const RULE_W031: Rule = {
         message:
           `STATE.md is ${lines} lines, more than ${STATE_MD_OVERSIZE_FACTOR}x its ` +
           `${STATE_MD_LINE_TARGET}-line target — it is a digest, not an archive`,
-        remedy: adviseRemedy(renderW031Remedy(W031_REMEDY)),
+        remedy: adviseRemedy(
+          'Run `gsd-tools state prune` to archive old Decisions and Recently Completed entries, and add `--keep-recent-quick N` ' +
+          'to move all but the newest N Quick Tasks rows into STATE-ARCHIVE.md, unchanged (rows without a task directory included). ' +
+          '`gsd-tools milestone archive-quick <version>` instead moves every directory under .planning/quick/ into ' +
+          'milestones/<version>-quick/ and then resets the table. ' +
+          'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a table row links to it, ' +
+          'and it deletes every row, including rows without a task directory (logged by /gsd-fast), ' +
+          'so run `gsd-tools state prune --keep-recent-quick 0` (or copy the rows out) before running archive-quick. ' +
+          'When .planning/quick/ holds no directory, archive-quick leaves the table alone',
+        ),
       },
     ];
   },
@@ -579,4 +459,4 @@ const RULE_W031: Rule = {
 
 const RULES: Rule[] = [RULE_W024, RULE_W002, RULE_W011, RULE_W021, RULE_W026, RULE_W031];
 
-export = { RULES, W031_REMEDY, W031_REMEDY_ERROR, W031RemedyError, renderW031Remedy, w031RemedyFacts };
+export = { RULES };
