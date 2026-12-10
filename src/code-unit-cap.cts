@@ -7,7 +7,7 @@
  * A "genuine leaf" module (CONTEXT.md's term): zero I/O, zero imports from other
  * `src/*.cts` modules, one pure string function. Owner of the cut shared by
  * `prefixedCap` (gate-predicate-evaluator), the Pi description cap
- * (runtime-artifact-conversion) and the raw-status token cut (verification).
+ * (runtime-artifact-conversion), the plan-line echo (state-transition) and the raw-status token cut (verification).
  */
 
 /**
