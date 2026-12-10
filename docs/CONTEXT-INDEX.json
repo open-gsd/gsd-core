@@ -1404,7 +1404,7 @@
     {
       "id": "SEAM.phase-locator-foreign-prefix-guard.owns",
       "klass": "SEAM",
-      "value": "guardedFindPhase(ctx, phase, projectCode, phaseNaming) is the single owner of the #2056 foreign-prefix guard over findPhaseInternal, used by init and the milestone ship gate token map (#5482)"
+      "value": "guardedFindPhase(ctx, phase, projectCode, phaseNaming) is the single owner of the #2056 foreign-prefix guard over findPhaseInternal (#5482)"
     },
     {
       "id": "SEAM.phase-locator-milestone-enum.enforced-by",

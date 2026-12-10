@@ -18,7 +18,7 @@
 
 'use strict';
 
-const { test, describe, beforeEach, afterEach } = require('node:test');
+const { test, describe, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -2126,11 +2126,13 @@ describe('phase-plan-index: readiness fail-closed edges (#4628)', () => {
 
 describe('guardedFindPhase: a query with another project code finds nothing', () => {
   let tmpDir;
-  afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
-
-  test('OTHER-01 does not resolve to dir 01-setup under project code MAIN; 01 does', () => {
+  before(() => {
     tmpDir = createTempProject();
     fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-setup'), { recursive: true });
+  });
+  after(() => cleanup(tmpDir));
+
+  test('OTHER-01 does not resolve to dir 01-setup under project code MAIN; 01 does', () => {
     const ctx = stubProjectContext(tmpDir);
     assert.equal(phaseLocator.guardedFindPhase(ctx, 'OTHER-01', 'MAIN', undefined), null);
     assert.equal(phaseLocator.guardedFindPhase(ctx, '01', 'MAIN', undefined)?.phase_number, '01');

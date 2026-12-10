@@ -14,7 +14,7 @@
  * outlives the test, #6086).
  */
 
-const { describe, test, beforeEach, afterEach } = require('node:test');
+const { describe, test, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -499,13 +499,17 @@ test('check predicate rejects old context spellings as usage errors before shell
   }
 });
 
-test('check predicate refuses an unquoted phase placeholder as a usage error before shell side effects (#5482)', (t) => {
-  const dir = createTempProject('gate-phase-unquoted-');
-  t.after(() => cleanup(dir));
-  const result = runGsdTools(['check', 'predicate', '--predicate', JSON.stringify({
-    kind: 'command-exit-zero', command: 'touch SHOULD_NOT_RUN; echo $GSD_GATE_PHASE_NUMBER',
-  })], dir, { GSD_JSON_ERRORS: '1', GSD_EXIT_CONTRACT: 'v2' });
-  assert.equal(result.exitCode, 64, result.error);
-  assert.equal(JSON.parse(result.error).reason, 'usage');
-  assert.equal(fs.existsSync(path.join(dir, 'SHOULD_NOT_RUN')), false);
+describe('check predicate phase placeholder refusal (#5482)', () => {
+  let dir;
+  before(() => { dir = createTempProject('gate-phase-unquoted-'); });
+  after(() => cleanup(dir));
+
+  test('check predicate refuses an unquoted phase placeholder as a usage error before shell side effects (#5482)', () => {
+    const result = runGsdTools(['check', 'predicate', '--predicate', JSON.stringify({
+      kind: 'command-exit-zero', command: 'touch SHOULD_NOT_RUN; echo $GSD_GATE_PHASE_NUMBER',
+    })], dir, { GSD_JSON_ERRORS: '1', GSD_EXIT_CONTRACT: 'v2' });
+    assert.equal(result.exitCode, 64, result.error);
+    assert.equal(JSON.parse(result.error).reason, 'usage');
+    assert.equal(fs.existsSync(path.join(dir, 'SHOULD_NOT_RUN')), false);
+  });
 });

@@ -1,5 +1,5 @@
 ---
-type: Added
+type: Changed
 pr: 6960
 ---
-**A gate command must hold each phase variable in plain double quotes in an allowed position** — a gate that places a `GSD_GATE_PHASE_*` variable where the shell can run its value as code is now unevaluable (`PS4="$GSD_GATE_PHASE_DIR"`, `sh -c "test -d $GSD_GATE_PHASE_DIR"`, `eval`, `trap`, a pipe, a glob, a comment, `$(...)`, `-v` or `-R` on `test` or `[`, `-v` on `printf`, a code option such as `node -e`). Move a refused command into a script and pass the variable as its argument (`sh check.sh "$GSD_GATE_PHASE_NUMBER"`). `docs/reference/gate-predicates.md`, "Allowed positions", lists every rule and size limit. (#5482)
+**A gate command must hold each phase variable in plain double quotes in an allowed position** — a gate that places a `GSD_GATE_PHASE_*` variable elsewhere, or gives it a value that starts with `-`, is now unevaluable (see "Allowed positions" in `docs/reference/gate-predicates.md`). (#5482)

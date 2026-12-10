@@ -164,11 +164,17 @@ function evaluateCommandExitZero(
     GSD_GATE_PHASE_DIR: ctx.phaseDir ?? '',
     GSD_GATE_PHASE_REQ_IDS: ctx.phaseReqIds ?? '',
   };
+  // Quoted, a value is one word, but a leading "-" makes the command read it as an option (`find "-delete"`).
+  for (const [name, value] of Object.entries(env)) {
+    if (value.startsWith('-') && new RegExp(`\\$\\{?${name}\\b`).test(command)) {
+      throw Object.assign(new Error(`$${name} starts with "-", so the gate command would read it as an option`), { reason: 'option-like-phase-value', placeholder: name });
+    }
+  }
   const res = deps.runBoundedShell({ command, cwd: ctx.cwd, timeoutMs, env });
   const hasStderr = isNonEmptyString(res.stderr);
 
   if (res.timedOut) {
-    const prefix = `command timed out after ${timeoutMs < 1000 ? `${timeoutMs}ms` : `${Math.round(timeoutMs / 1000)}s`}: `;
+    const prefix = `command timed out after ${Math.round(timeoutMs / 1000)}s: `;
     return {
       block: true,
       // The command's head (program name, leading args) identifies it; only stderr is tail-capped.

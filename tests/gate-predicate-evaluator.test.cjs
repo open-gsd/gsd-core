@@ -479,15 +479,26 @@ describe('evaluatePredicate — message trimming', () => {
     );
   });
 
-  // The ship gate cuts a command to the time left of its budget: the message names that cut, not 0s.
-  test('a timeout under one second is worded in milliseconds, one of exactly 1000 ms in seconds', () => {
-    const timedOut = (timeout) => evaluatePredicate(
-      { kind: 'command-exit-zero', command: 'x', timeout },
-      baseCtx,
-      { runBoundedShell: fakeShell({ timedOut: true, exitCode: null, stderr: '' }).run },
-    ).message;
-    assert.equal(timedOut(0.999), 'command timed out after 999ms: x');
-    assert.equal(timedOut(1), 'command timed out after 1s: x');
+  // A value that starts with "-" is one word, but a command reads it as an option (`find "-delete"`).
+  test('a phase value that starts with "-" is unevaluable and never reaches the shell (#5482)', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    assert.throws(
+      () => evaluatePredicate(
+        { kind: 'command-exit-zero', command: 'find "$GSD_GATE_PHASE_NUMBER" -name x' },
+        { ...baseCtx, phaseNumber: '-delete' },
+        { runBoundedShell: shell.run },
+      ),
+      { reason: 'option-like-phase-value', placeholder: 'GSD_GATE_PHASE_NUMBER' },
+    );
+    assert.equal(shell.calls.length, 0);
+  });
+
+  // Verbatim from base docs/adr/2008-command-exit-zero-gate.md (#5318), written before the allowed-position check (#5482).
+  test('the gate command of ADR-2008, written before the check, stays accepted', () => {
+    const shell = fakeShell({ exitCode: 0 });
+    const command = 'node checks/pre-ship.js "$GSD_GATE_PHASE_DIR" "$GSD_GATE_PHASE_NUMBER" "$GSD_GATE_PHASE_REQ_IDS"';
+    evaluatePredicate({ kind: 'command-exit-zero', command }, baseCtx, { runBoundedShell: shell.run });
+    assert.equal(shell.calls.length, 1);
   });
 
   test('timeout with empty stderr keeps the HEAD of a long command (program name survives)', () => {
@@ -777,7 +788,7 @@ describe('evaluatePredicate — phase transport properties (fast-check)', () => 
   for (const name of PHASE_ENV_NAMES) {
     test(`${name}: any value reaches the environment and never the command text`, () => {
       fc.assert(
-        fc.property(fc.string({ maxLength: 40 }), (value) => {
+        fc.property(fc.string({ maxLength: 40 }).filter((v) => !v.startsWith('-')), (value) => {
           const shell = fakeShell({ exitCode: 0 });
           evaluatePredicate(
             { kind: 'command-exit-zero', command: `echo "\${${name}}"` },

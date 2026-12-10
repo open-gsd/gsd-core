@@ -29,8 +29,8 @@ Write a command that follows the **exit-0-on-success** contract. It receives
 the project root as its cwd and the inherited process environment.
 
 ```bash
-# Example: a bundled check script shipped with the capability
-node "${GSD_CAP_DIR}/checks/pre-ship.js"
+# Example: a check script in the project
+node checks/pre-ship.js
 ```
 
 Read loop context from the namespaced environment variables provided to the
@@ -77,7 +77,7 @@ config key with `when`:
       "check": {
         "predicate": {
           "kind": "command-exit-zero",
-          "command": "sh checks/pre-ship.sh \"$GSD_GATE_PHASE_DIR\"",
+          "command": "node checks/pre-ship.js \"$GSD_GATE_PHASE_DIR\"",
           "timeout": 30
         }
       },

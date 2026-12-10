@@ -182,6 +182,7 @@ ADR-2008 "Trust model".
 - Literal retired `$PHASE_*`, `${PHASE_*}`, other braced parameter, length and indirect spellings listed under "Breaking migration", even when a manifest declares its own variable of that name. Arithmetic and backslash-newline spellings are outside this literal guard.
 - `timeout` present but not a positive finite number.
 - A phase variable that is not provably in plain double quotes in an allowed position (see "Allowed positions" above).
+- A phase variable used in the command whose value starts with `-`, because the command would read it as an option.
 - Unknown `kind`.
 
 ### `artifact-frontmatter-equals`

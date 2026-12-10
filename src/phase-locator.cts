@@ -946,7 +946,7 @@ function guardedFindPhase(
   phaseNaming: unknown,
 ): PhaseSearchResult | null {
   const found = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode }));
-  if (isForeignPrefixedPhaseQuery(phase, projectCode) && found?.phase_number.toUpperCase() !== phase.toUpperCase()) return null;
+  if (isForeignPrefixedPhaseQuery(phase, projectCode) && String(found?.phase_number).toUpperCase() !== phase.toUpperCase()) return null;
   return found;
 }
 
