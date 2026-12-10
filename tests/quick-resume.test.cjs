@@ -694,7 +694,7 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
   /** Run `lines` in `work`; returns the exit status, stderr, probe output and every gsd_run argv. */
   function run(lines, { env = {}, preamble = [], probe = '' } = {}) {
     const log = path.join(work, 'argv.log');
-    fs.rmSync(log, { force: true });
+    fs.writeFileSync(log, ''); // each run starts with an empty argv log
     const script = [
       `gsd_run() { printf '%s${US}' "$@" >> "$ARGV_LOG"; printf '${RS}' >> "$ARGV_LOG"; if [ "$1 $2" = "query init.quick" ]; then printf %s "$STUB_INIT"; fi; }`,
       ...preamble,
