@@ -46,12 +46,12 @@ test('property: writeEscalation leaves .gsd/.gitignore exactly as the one owner 
   assert.equal(fs.readFileSync(file, 'utf8'), '*\n', 'an absent .gitignore must become *');
   const line = fc.constantFrom('*', '* ', '!*', 'a*', '/x', '', marker, '# gsd-core dispatch sentinel');
   fc.assert(fc.property(fc.array(line, { maxLength: 4 }), fc.constantFrom('\n', '\r\n'), fc.boolean(), (lines, eol, trailing) => {
-    const before = lines.join(eol) + (trailing && lines.length ? eol : '');
-    fs.writeFileSync(file, before);
+    const planted = lines.join(eol) + (trailing && lines.length ? eol : '');
+    fs.writeFileSync(file, planted);
     writeEscalation(dir, 'gsd-executor', 'opus');
     const once = fs.readFileSync(file, 'utf8');
     writeEscalation(dir, 'gsd-executor', 'opus');
-    const want = before + ignoreAdditions(before, { marker, rules });
+    const want = planted + ignoreAdditions(planted, { marker, rules });
     return once === want && fs.readFileSync(file, 'utf8') === once;
   }));
 });
