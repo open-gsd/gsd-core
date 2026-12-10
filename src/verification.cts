@@ -1153,12 +1153,13 @@ function deriveCoveredDigest(
     // (`a/../../b` → `../b`), so this start-of-string check is already the
     // full lexical confinement test — no separate post-`path.resolve`
     // re-check can observe a different answer.
-    // #6811: `readRel` is where a relocated path's bytes live now; it gets
+    // #6811: `rel` is confined first; only then is it relocated. `readRel` is
+    // where a relocated path's bytes live now and gets the same check and
     // every check below. `rel` stays the spelling that is hashed.
+    const escapes = (r: string): boolean => r === '' || r === '..' || r.startsWith('../') || path.isAbsolute(r);
+    if (escapes(rel)) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
     const readRel = relocation === null ? rel : relocatedRel(ctx, rel, relocation);
-    if ([rel, readRel].some((r) => r === '' || r === '..' || r.startsWith('../') || path.isAbsolute(r))) {
-      return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
-    }
+    if (escapes(readRel)) return { ok: true, digest: null, files: declared, mappedPhaseDir: artifactMappedPhaseDir };
     // #5095 (R7): a `.planning`-spelled path may resolve inside the checkout
     // root OR the LONGEST-prefix anchored planning scope that claims it
     // (`bestPlanningScopeForRel`) — every other path is confined to the
