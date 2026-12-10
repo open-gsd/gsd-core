@@ -71,7 +71,7 @@ INIT=$(gsd_run query init.quick-batch ${GSD_WS:+--ws=${GSD_WS##* }} ${RESUME_BAT
 QB_INIT_RC=$?
 if [ $QB_INIT_RC -ne 0 ]; then exit 1; fi
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
-QB_MODES=$(printf '%s' "$INIT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const m=JSON.parse(s).modes;process.stdout.write(Array.isArray(m)?m.join(" "):"")}catch{process.stdout.write("")}})')
+QB_MODES=$(printf '%s' "$INIT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const m=JSON.parse(s).modes;if(!Array.isArray(m))throw 0;process.stdout.write(m.join(" "))}catch{console.error("init.quick-batch: no modes array");process.exit(1)}})') || exit 1
 VALIDATE_MODE=false; RESEARCH_MODE=false
 for QB_MODE in $(printf '%s' "$QB_MODES"); do
   case "$QB_MODE" in validate) VALIDATE_MODE=true ;; research) RESEARCH_MODE=true ;; esac
@@ -83,7 +83,7 @@ AGENT_SKILLS_VERIFIER=$(gsd_run query agent-skills gsd-verifier ${GSD_WS:+--ws=$
 AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-**If `$QB_INIT_RC` is non-zero:** print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, or its mode flags differ from the modes the batch was created with (the error names them). Do not dispatch anything.
+**If `$QB_INIT_RC` is non-zero:** print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, or its mode flags differ from the modes the batch was created with (the error names them). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
 
 Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `commit_docs`, `quick_dir`, `quick_batches_dir`, `roadmap_exists`, `planning_exists`.
 
