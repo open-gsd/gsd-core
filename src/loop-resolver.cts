@@ -44,6 +44,9 @@ const { output: coreOutput, error: coreError } = ioMod;
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { isContainedIn, PathAcceptance } from './security.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-id.cjs is an `export =` module, which only `import x = require` can name
+import phaseId = require('./phase-id.cjs');
+const { isPhaseToken, PHASE_TOKEN_RE } = phaseId;
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4030 phase-locator.cjs is an `export =` module, which only `import x = require` can name
@@ -528,8 +531,6 @@ const PHASE_DROP = Object.freeze({
   CONFIG_FAULT: 'CONFIG_FAULT',
 } as const);
 type PhaseDrop = typeof PHASE_DROP[keyof typeof PHASE_DROP];
-/** The grammar a --phase token must match before it is looked up, echoed or spliced into a handler argv. */
-const PHASE_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 interface ResolvedActiveHooks {
   point: string;
@@ -584,9 +585,9 @@ function resolvePhaseContext(
       `--phase ${shown(phaseArg)} not resolved: .planning/config.json is unusable (${configFault}), ` +
       'so project_code and phase_naming are unknown; context omitted.',
     );
-  } else if (phaseArg !== undefined && !PHASE_TOKEN_RE.test(phaseArg)) {
+  } else if (phaseArg !== undefined && !isPhaseToken(phaseArg, phaseNaming)) {
     drop = PHASE_DROP.INVALID_TOKEN;
-    phaseWarnings.push(`--phase ${shown(phaseArg)} is not a safe phase token; context omitted.`);
+    phaseWarnings.push(`--phase ${shown(phaseArg)} is not a phase token; context omitted.`);
   } else if (phaseArg !== undefined) {
     // guardedFindPhase is typed Record<string, unknown> | null; narrow once to
     // the fields read below.
@@ -657,10 +658,10 @@ function resolvePhaseContext(
           `--phase-dir ${shown(phaseDirArg)} does not match the directory ` +
           `--phase ${shown(phaseArg)} resolves to (${shown(phaseResult.directory)}); context omitted.`,
         );
-      } else if (!PHASE_TOKEN_RE.test(phaseResult.phase_number)) {
+      } else if (!isPhaseToken(phaseResult.phase_number, phaseNaming)) {
         // The locator's own value, not the validated token, is what reaches a handler's argv.
         drop = PHASE_DROP.INVALID_TOKEN;
-        phaseWarnings.push(`--phase ${shown(phaseArg)} resolved to ${shown(String(phaseResult.phase_number))}, which is not a safe phase token; context omitted.`);
+        phaseWarnings.push(`--phase ${shown(phaseArg)} resolved to ${shown(String(phaseResult.phase_number))}, which is not a phase token; context omitted.`);
       } else {
         phaseContext = { phase: phaseResult.phase_number, phaseDir: phaseResult.directory };
       }

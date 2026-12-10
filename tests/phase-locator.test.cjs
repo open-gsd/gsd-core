@@ -1911,6 +1911,25 @@ describe('PHASE_TOKEN_RE (#4030)', () => {
     assert.ok(PHASE_TOKEN_RE.test('a'.repeat(63)) && PHASE_TOKEN_RE.test('a'.repeat(64)));
     assert.ok(!PHASE_TOKEN_RE.test('a'.repeat(65)));
   });
+
+  // The phase-id owner decides which argv-safe token names a phase: a numeric token must be what normalizePhaseName reads, alone or before a slug.
+  test('isPhaseToken agrees with what normalizePhaseName keeps', () => {
+    const { isPhaseToken, normalizePhaseName, stripProjectCodePrefix } = require('../gsd-core/bin/lib/phase-id.cjs');
+    const unpad = (s) => s.replace(/\d+/g, (d) => d.replace(/^0+(?=\d)/, ''));
+    fc.assert(fc.property(fc.oneof(numeric, prefixed), (t) => isPhaseToken(t)));
+    fc.assert(fc.property(fc.oneof(numeric, prefixed, wide), (t) => {
+      const body = stripProjectCodePrefix(t, false);
+      if (!/^\d/.test(body)) return isPhaseToken(t);
+      const [token, read] = [unpad(body), unpad(normalizePhaseName(body))];
+      return isPhaseToken(t) === (token === read || token.startsWith(`${read}-`));
+    }), { numRuns: 500 });
+    for (const t of ['12', '12.1', '2A-2', '1-02', '05-widgets', 'CK-01', 'PROJ-42', 'AUTH-101']) assert.ok(isPhaseToken(t), t);
+    for (const t of ['5abc', '5_x', '1..2', 'CK-5xx']) {
+      assert.ok(!isPhaseToken(t), t);
+      assert.ok(isPhaseToken(t, 'custom'), `custom naming takes ${t}`);
+    }
+    assert.ok(!isPhaseToken('a;b', 'custom'));
+  });
 });
 
 // ─── F. The guard — both detectors, proven fail-capable ──────────────────
