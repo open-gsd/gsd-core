@@ -27,12 +27,17 @@ test('a surface without the rule, and a missing surface, are flagged', (t) => {
   assert.deepEqual(lint().run({ root: dir }).map((f) => f.file), lint().SURFACES.filter((rel) => rel !== good));
 });
 
-test('a surface with only the bracket clause is flagged', (t) => {
+test('a surface lacking any one clause is flagged', (t) => {
   const dir = createTempDir('nest-rule-');
   t.after(() => cleanup(dir));
-  fs.writeFileSync(path.join(dir, 'only-bracket.md'), 'bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`)\n');
-  fs.writeFileSync(path.join(dir, 'no-join.md'), 'it nests by default; bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`)\n');
-  assert.deepEqual(lint().scan(dir, ['only-bracket.md', 'no-join.md']), ['only-bracket.md', 'no-join.md']);
+  const bracket = 'bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`)';
+  const fixtures = {
+    'no-bracket.md': 'it nests by default; `--sibling` joins the parent level',
+    'no-default.md': `\`--sibling\` joins the parent level; ${bracket}`,
+    'no-join.md': `it nests by default; ${bracket}`,
+  };
+  for (const [rel, text] of Object.entries(fixtures)) fs.writeFileSync(path.join(dir, rel), `${text}\n`);
+  assert.deepEqual(lint().scan(dir, Object.keys(fixtures)), Object.keys(fixtures));
 });
 
 test('each 200-character gap allows 199 and 200 and refuses 201', () => {
