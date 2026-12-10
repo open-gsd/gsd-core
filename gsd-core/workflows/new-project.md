@@ -677,7 +677,7 @@ gsd_run query config-new-project '{"mode":"[yolo|interactive]","granularity":"[s
 **Commit config.json:**
 
 ```bash
-gsd_run query commit "chore: add project config" --files "{config_path}" "$(dirname "{config_path}")/.gitignore"
+gsd_run query commit "chore: add project config" --files "{config_path}" "$(dirname "{config_path}")/.gitignore" .planning/.gitignore
 ```
 
 The `.gitignore` beside `{config_path}` holds the rule that keeps the derived `state.json` out of every clone; `config-new-project` writes it when `commit_docs` resolves true.

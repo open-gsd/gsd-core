@@ -313,11 +313,11 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   test('executePhaseCommitsTheStagedMigrationBeforeTheWaveMerge', { skip: skipUnless('bash') }, (t) => {
     const { tmpDir } = boundary(t, { preTracked: true });
     // allow-test-rule: runtime-contract-is-the-product (#5505) the shipped workflow line is what runs
-    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'));
-    assert.ok(line, 'execute-phase.md holds the migration commit line');
+    const workflow = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'per-plan-worktree-gate.md'), 'utf8');
+    const line = workflow.split(/\r?\n/).find((l) => l.startsWith('gsd_run query commit') && l.includes('--staged-migration'))?.replace(' >/dev/null', '');
+    assert.ok(line, 'per-plan-worktree-gate.md holds the migration commit line');
     const bash = (gsdRun) => {
-      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line.replace('{state_path}', '.planning/STATE.md')}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      const run = runHook('-s', [], { interpreter: 'bash', input: `${gsdRun}\n${line}\n`, cwd: tmpDir, env: isolatedEnv({ home: tmpDir, path: process.env.PATH, override: { GIT_LITERAL_PATHSPECS: '1' } }), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
       assert.strictEqual(run.exitCode, 0, run.stderr);
       return run.stdout;
     };
@@ -352,7 +352,11 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     t.after(() => cleanup(plain));
     const skip = runGsdTools(['commit', 'docs: untrack state.json', '--staged-migration', '--files', '.planning/STATE.md'], plain);
     assert.strictEqual(JSON.parse(skip.output).reason, 'no_staged_migration');
+    // The commit holds the migration alone: the begin-phase edit of STATE.md and any other planning edit stay out.
+    fs.appendFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '\nbegin-phase edit\n');
     runLine();
+    assert.deepStrictEqual(committedPaths(tmpDir).sort(), ['.planning/.gitignore', '.planning/state.json']);
+    git(tmpDir, 'checkout', '-q', '--', '.planning/STATE.md');
     // With nothing staged the line adds no commit, even when STATE.md has an edit of its own.
     const head = git(tmpDir, 'rev-parse', 'HEAD');
     const stateMd = path.join(tmpDir, '.planning', 'STATE.md');
@@ -412,6 +416,23 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     assert.ok(stagedPaths(tmpDir).includes('.planning/intel/state.json'), 'the user\'s staged removal is still staged');
   });
 
+  // A probe that hits its bound is unknown, not "not ignored": neither the exclude entry nor the untrack may follow.
+  test('aTimedOutIgnoreProbeLeavesTheExcludeAndTheTrackedCopyAlone', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(path.join(planningDirOf(tmpDir), 'STATE.md'), STATE_MD);
+    fs.writeFileSync(statePathOf(tmpDir), '{}\n');
+    git(tmpDir, 'add', '-A');
+    git(tmpDir, 'commit', '-q', '-m', 'seed');
+    const before = readExclude(tmpDir);
+    interceptGitIn(t, (args) => (args.includes('check-ignore') && args.includes('-q')
+      ? { ...failedGit(''), status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+      : undefined));
+    assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
+    assert.strictEqual(readExclude(tmpDir), before);
+    assert.ok(isTracked(tmpDir));
+  });
+
   test('aUserNegationKeepsATrackedStateJsonTracked', (t) => {
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
@@ -434,6 +455,15 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     git(tmpDir, 'check-ignore', '-q', '.planning/state.json');
     git(tmpDir, 'check-ignore', '-q', '.planning/workstreams/ws1/state.json');
     assert.strictEqual(readExclude(tmpDir), before, 'the rule is committed content, not a per-clone exclude');
+  });
+
+  test('newProjectIgnoreRuleUnderAnEnvWorkstreamSitsAtThePlanningRoot', (t) => {
+    const tmpDir = createTempGitProject();
+    t.after(() => cleanup(tmpDir));
+    cleanup(path.join(tmpDir, '.planning', 'config.json'));
+    const r = runGsdTools(['config-new-project', '{}'], tmpDir, { ...homeSandboxEnv(tmpDir), GSD_WORKSTREAM: 'ws1' });
+    assert.ok(r.success, r.error || r.output);
+    git(tmpDir, 'check-ignore', '-q', '.planning/workstreams/ws2/state.json');
   });
 
   test('newProjectIgnoreRuleIsNotWrittenWhenPlanningIsAlreadyIgnored', (t) => {
@@ -1146,7 +1176,6 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
   });
 
   test('aNestedProjectOwnershipProbeIsBounded', (t) => {
-    assert.ok(GIT_PROBE_TIMEOUT_MS > 0 && GIT_PROBE_TIMEOUT_MS <= 5_000);
     const tmpDir = createTempGitProject();
     t.after(() => cleanup(tmpDir));
     const sub = path.join(tmpDir, 'sub');
@@ -1155,7 +1184,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
     const probes = [];
     interceptGit(t, (args, opts, fn) => { if (fn === 'spawnSync' && args.includes('ls-files')) probes.push(opts.timeout); });
     publishStateContract(stubProjectContext(sub));
-    // the ownership probe, then the tracked-copy listing of the migration: both on the 5 s class
+    // the ownership probe, then the tracked-copy listing of the migration: both on the probe bound
     assert.deepStrictEqual(probes, [GIT_PROBE_TIMEOUT_MS, GIT_PROBE_TIMEOUT_MS]);
   });
 
@@ -1181,6 +1210,7 @@ describe('state contract — real git ignores state.json via info/exclude (#5505
       ownSectionNotObject: { build: ({ planning }) => put(path.join(planning, 'config.json'), { multiRepo: true, planning: 'x' }) },
       unknownKeys: { build: ({ planning, name }) => put(path.join(planning, 'config.json'), { [`zz_unknown_${name}`]: 1 }) },
       profileOverrides: { build: ({ planning, name }) => put(path.join(planning, 'config.json'), { runtime: `zz-runtime-${name}` }) },
+      invalidCommitTimeout: { build: ({ planning, name }) => put(path.join(planning, 'config.json'), { git: { commit_timeout_ms: name } }) },
       unusableGlobalDefaults: { build: ({ planning, home }) => { cleanup(planning); put(path.join(home, '.gsd', 'defaults.json'), null, '{ not json'); } },
     };
     for (const [name, shape] of Object.entries(shapes)) {

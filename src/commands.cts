@@ -2152,7 +2152,7 @@ function commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown
   return resolveCommitDocsPolicy(
     config,
     detectPhaseNumberFromFiles(files),
-    () => isGitIgnored(ctx, '.planning'),
+    () => isGitIgnored(ctx, '.planning/'),
   );
 }
 
@@ -2432,7 +2432,8 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   const removedDeclared = filesRemoved ?? [];
   const explicitFiles = (files && files.length > 0) || removedDeclared.length > 0;
   // The default scope is a project-relative path too: rebase it like the declared ones.
-  const filesToStage = explicitFiles ? (files ?? []) : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
+  // `--staged-migration` stages nothing: it commits the index the gate above admitted.
+  const filesToStage = stagedMigrationOnly ? [] : explicitFiles ? (files ?? []) : (rebaseToWorktree(ctx, ['.planning/']) ?? ['.planning/']);
   const stagedPaths: string[] = [];
   // #2608: a `git add` that fails must abort the commit, not be skipped.
   // #2523 stopped a failed path entering the commit pathspec, but skipping it
@@ -2527,7 +2528,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // So when nothing but those paths was staged before this call, the commit takes the index as it is.
   // The git call runs only when something was pre-staged. Names come from git's own output and may
   // hold glob characters, so they are literal pathspecs downstream.
-  const migrationStaged = explicitFiles ? listStagedMigration(ctx, preStaged) : [];
+  const migrationStaged = explicitFiles || stagedMigrationOnly ? listStagedMigration(ctx, preStaged) : [];
   // #4208: caller-declared removals -- see stageDeclaredRemovals.
   const declaredRemovals = stageDeclaredRemovals(cwd, removedDeclared);
   const removedEntries = declaredRemovals.removedEntries;
@@ -2537,7 +2538,7 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
   // A call whose own files were all skipped has nothing to commit: the migration alone is no commit of this call's.
   // The carry makes the commit unscoped, so every pre-staged path must be the migration's: `preStaged` lists the whole
   // index (`cwd` is the worktree root), also a path outside a project nested in its repo.
-  const carried = stagedPaths.length > 0 && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
+  const carried = (stagedMigrationOnly || stagedPaths.length > 0) && [...preStaged].every((p) => migrationStaged.includes(p)) ? migrationStaged : [];
   stagedPaths.push(...carried.filter((p) => !stagedPaths.includes(p)));
   // A REMOVAL'S PATH IS A PATH DOWNSTREAM TOO. Literalising the staging alone
   // does not protect the COMMIT's own pathspec: with a tracked file literally
@@ -4430,7 +4431,7 @@ function cmdCheckCommit(ctx: ProjectContext, raw: boolean): void {
       const policy = resolveCommitDocsPolicy(
         config,
         detectPhaseNumberFromFiles(planningFiles),
-        () => isGitIgnored(ctx, '.planning', hookEnv),
+        () => isGitIgnored(ctx, '.planning/', hookEnv),
       );
       if (!policy.resolved) {
         error(
