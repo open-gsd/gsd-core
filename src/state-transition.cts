@@ -1976,14 +1976,7 @@ const echoPlanText = (text: string | null): string => {
  * unreadable line is rewritten only when no other plan line reads (same phase: and none starts with digits).
  */
 function planLinesForPlanned(content: string, count: number, samePhase: boolean):
-  { error: { reason: typeof ERROR_REASON.USAGE | typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
-  // A larger count is written as digits or an exponent that `readPlanValue` cannot read back.
-  if (!Number.isSafeInteger(count)) {
-    return { error: {
-      reason: ERROR_REASON.USAGE,
-      message: `state planned-phase: --plans must be at most ${Number.MAX_SAFE_INTEGER}.`,
-    } };
-  }
+  { error: { reason: typeof ERROR_REASON.STATE_PLANS_NO_LINE | typeof ERROR_REASON.PLANS_BELOW_POSITION | typeof ERROR_REASON.AMBIGUOUS_PLAN_POSITION; message: string } } | { error?: undefined; plan?: string; currentPlan?: string } {
   const lines = readPlanLines(content);
   const { legacy, planPos } = lines;
   if (lines.plan === null && lines.currentPlan === null) {
@@ -2836,6 +2829,12 @@ function plannedPhaseCore(
   // #1255: body-field replacements operate on body only.
   const { existingFm, hasFrontmatter, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
+
+  // A larger count is written as digits or an exponent that the plan readers cannot read back (#5320).
+  if (intent.planCount != null && !Number.isSafeInteger(intent.planCount)) {
+    return { content, updated: [], data: { refused: { reason: ERROR_REASON.USAGE,
+      message: `state planned-phase: --plans must be at most ${Number.MAX_SAFE_INTEGER}.` } } };
+  }
 
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
   // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
