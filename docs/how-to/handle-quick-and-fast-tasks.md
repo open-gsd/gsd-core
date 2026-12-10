@@ -72,10 +72,15 @@ Flags compose freely:
 
 `resume` continues the task you name, under its own quick id, directory and branch. It never starts a new id.
 The slug must match a directory name exactly: `260101-abc-fix-login/` is found by `resume fix-login`, never by
-`resume login`. If one slug names more than one task directory, `resume` stops and lists them instead of picking
-one; rename or archive all but one, then resume again. A task in an older `YYYYMMDD-{slug}/` or three-digit `NNN-{slug}/` directory can still be
-resumed. Mode flags (`--discuss`, `--research`, `--validate`, `--full`) apply to the resumed run as on a first run,
-so pass the ones the task started with: `/gsd-quick resume my-task-slug --validate`.
+`resume login`; `status` uses the same lookup. If one slug names more than one task directory, `resume` stops and
+lists them instead of picking one; rename or archive all but one, then resume again. A task in an older
+`YYYYMMDD-{slug}/` or three-digit `NNN-{slug}/` directory can still be resumed.
+
+`resume` never re-plans or re-runs work over the task's files. A task with a plan and no summary executes that
+plan (a plan task already committed on the branch is not redone). A task with a summary but no STATE.md row only
+gets its row; a task with both is reported complete. A task with no plan yet is not resumed: start it again.
+`--discuss` and `--research` do nothing on resume, since their stages come before the plan; `--validate` and
+`--full` verify and review the task the resumed run executes: `/gsd-quick resume my-task-slug --validate`.
 
 ---
 
