@@ -241,6 +241,7 @@ module.exports = {
   "tests/project-skills-manifest.test.cjs",
   "tests/prune-orphaned-worktrees.test.cjs",
   "tests/quick-batch-command-router.stdin.test.cjs",
+  "tests/quick-batch.process.test.cjs",
   "tests/quick-batch.test.cjs",
   "tests/quick-branching.test.cjs",
   "tests/quick-commit-boundary.test.cjs",

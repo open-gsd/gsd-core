@@ -41,9 +41,7 @@ const {
 const { auditOpenArtifacts } = require('../gsd-core/bin/lib/audit.cjs');
 const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
-const { runGsdTools, cleanup, TOOLS_PATH } = require('./helpers.cjs');
-const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runGsdTools, cleanup } = require('./helpers.cjs');
 
 // #3677: crash-window duplicate-dispatch guard — combines resumeBatch (this
 // module) with filterAlreadyExecuted (the pure decision extracted into
@@ -1762,49 +1760,6 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       assert.equal(findPendingBatchItems(resolveProjectContext(dir)).ok, false);
     });
 
-    // #6389 review: a BATCH.json that is a FIFO (or a link to one) must be refused as unreadable, not read: a FIFO
-    // with no writer blocks a plain read forever, and the prune holds no answer until it returns. Each row runs the
-    // reader in a child under a kill timer, so a regression shows as outcome `timed_out`, not as a hung suite.
-    // The child resolves the project context for `dir` itself: the library functions take a ProjectContext.
-    const READ_SCRIPT = 'const [lib, ctxLib, fn, dir, ...a] = process.argv.slice(1);'
-      + 'process.stdout.write(JSON.stringify(require(lib)[fn](require(ctxLib).resolveProjectContext(dir), ...a)))';
-    const QUICK_BATCH_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'quick-batch.cjs');
-    const PROJECT_CONTEXT_LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs');
-
-    /** A FIFO at `p`, or false (and the row skipped) where the platform cannot make one. */
-    function plantFifo(t, p) {
-      try {
-        execFileSync('mkfifo', [p], { stdio: 'ignore', timeout: MKFIFO_PROBE_TIMEOUT_MS });
-      } catch (err) {
-        t.skip(`mkfifo unavailable: ${err instanceof Error ? err.message : String(err)}`);
-        return false;
-      }
-      // Some Windows runners resolve `mkfifo` to a binary that exits 0 and creates nothing.
-      if (!fs.existsSync(p)) { t.skip('mkfifo exited successfully but created no file on this platform'); return false; }
-      return true;
-    }
-
-    function readInChild(fn, dir, ...args) {
-      const r = runNode(['-e', READ_SCRIPT, QUICK_BATCH_LIB, PROJECT_CONTEXT_LIB, fn, dir, ...args], { timeoutMs: PROBE_TIMEOUT_MS });
-      assertSeamExit(assert, r, 0, `${fn} must return on its own`);
-      return JSON.parse(r.stdout);
-    }
-
-    for (const viaLink of [false, true]) {
-      test(`a BATCH.json that is ${viaLink ? 'a symlink to ' : ''}a FIFO fails closed without blocking`, (t) => {
-        const dir = mkTmpProject();
-        t.after(() => cleanupDir(dir));
-        const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
-        fs.mkdirSync(batchDir, { recursive: true });
-        const fifo = viaLink ? path.join(dir, 'elsewhere.fifo') : path.join(batchDir, 'BATCH.json');
-        if (!plantFifo(t, fifo)) return;
-        if (viaLink) fs.symlinkSync(fifo, path.join(batchDir, 'BATCH.json'));
-        const manifestPath = path.join(batchDir, 'BATCH.json');
-        assert.deepEqual(readInChild('findPendingBatchItems', dir),
-          { ok: false, reason: `unable to read ${manifestPath}: ENXIO: ${manifestPath} is not a regular file — refusing to read it` });
-      });
-    }
-
     // A device is refused the same way: a link to /dev/null would read as empty, and a character device can block.
     test('a BATCH.json that is a symlink to a device (/dev/null) is refused as not a regular file', (t) => {
       if (process.platform === 'win32') { t.skip('no /dev/null device on Windows'); return; }
@@ -1828,22 +1783,6 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       fs.symlinkSync(moved, manifestPath);
       assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)),
         { ok: true, value: [{ batchId: batch.batchId, quickId: batch.manifest.items[0].quick_id }] });
-    });
-
-    test('state prune --keep-recent-quick with a FIFO BATCH.json is refused without blocking, nothing written', (t) => {
-      const dir = mkTmpProject();
-      t.after(() => cleanupDir(dir));
-      writeState(dir, stateWithQuickTasksSection());
-      const statePath = path.join(dir, '.planning', 'STATE.md');
-      const before = fs.readFileSync(statePath);
-      const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
-      fs.mkdirSync(batchDir, { recursive: true });
-      if (!plantFifo(t, path.join(batchDir, 'BATCH.json'))) return;
-      const r = runNode([TOOLS_PATH, '--json-errors', 'state', 'prune', '--keep-recent-quick', '1'], { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
-      assertSeamExit(assert, r, 1, 'the prune must refuse on its own');
-      assert.equal(JSON.parse(r.stderr).reason, 'quick_batch_unfinished');
-      assert.deepEqual(fs.readFileSync(statePath), before);
-      assert.equal(fs.existsSync(path.join(dir, '.planning', 'STATE-ARCHIVE.md')), false);
     });
 
     test('a workstream reads its own quick-batches directory', (t) => {
