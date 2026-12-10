@@ -356,23 +356,23 @@ rm -rf -- "$PROMPT_FILE" || { echo "FATAL: could not remove the executor prompt 
 # These run BEFORE worktree creation, so a gate exit leaves nothing to tear
 # down; the post-dispatch-isolation fail-closed check governs the worktree
 # itself once one exists.
-printf '%s' "$EXECUTOR_PROMPT" | grep -q '<required_reading>' || {
+grep -q '<required_reading>' <<<"$EXECUTOR_PROMPT" || {
   echo "FATAL: executor prompt for plan {plan_number} is missing the required-reading contract — the template is truncated. Halting rather than spawning a generic process." >&2
   exit 1
 }
-printf '%s' "$EXECUTOR_PROMPT" | grep -q 'skipped_gitignored' || {
+grep -q 'skipped_gitignored' <<<"$EXECUTOR_PROMPT" || {
   echo "FATAL: executor prompt for plan {plan_number} is missing the gitignored-planning skip semantics — executors without them force-stage planning artifacts (#3637). Halting." >&2
   exit 1
 }
-printf '%s' "$EXECUTOR_PROMPT" | grep -q 'Inline the actual contents' && {
+grep -q 'Inline the actual contents' <<<"$EXECUTOR_PROMPT" && {
   echo "FATAL: executor prompt for plan {plan_number} still contains its compose-time placeholder — the build-time embeds were not performed. Halting rather than dispatching instructions-about-instructions (#3637)." >&2
   exit 1
 }
-printf '%s' "$EXECUTOR_PROMPT" | grep -q '\${AGENT_SKILLS}' && {
+grep -q '\${AGENT_SKILLS}' <<<"$EXECUTOR_PROMPT" && {
   echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${AGENT_SKILLS} marker — the role definition was not spliced in (#3637). Halting." >&2
   exit 1
 }
-if printf '%s' "$EXECUTOR_PROMPT" | grep -q '\${TDD_APPLICABLE'; then
+if grep -q '\${TDD_APPLICABLE' <<<"$EXECUTOR_PROMPT"; then
   echo "FATAL: executor prompt for plan {plan_number} still contains the un-substituted \${TDD_APPLICABLE marker — the TDD-applicability decision was not resolved into the prompt (#4266). Halting." >&2
   exit 1
 fi
