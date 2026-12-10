@@ -284,11 +284,10 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     assert.equal(run(dir).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
 
-  test('a plan file that cannot be stat\'ed does not drop the record', { skip: process.platform === 'win32' }, () => {
+  test('a missing candidate file does not drop the record', () => {
     const dir = squashed(audit([[RED, GREEN]]));
-    const loop = path.join(dir, PHASE, 'loop-SUMMARY.md');
-    fs.symlinkSync(loop, loop);
-    const recorded = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY), loop]);
+    const missing = path.join(dir, PHASE, 'absent-SUMMARY.md');
+    const recorded = recordedPlanCommits(resolveProjectContext(dir), ['01-01'], [path.join(dir, SUMMARY), missing]);
     assert.deepEqual(recorded?.map((e) => e.kind), ['test', 'feat']);
   });
 
