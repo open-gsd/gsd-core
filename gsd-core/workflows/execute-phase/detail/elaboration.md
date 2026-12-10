@@ -20,11 +20,7 @@ checkpoints between tasks. The user can review, modify, or redirect work at any 
 
 **Interactive execution flow:**
 
-1. Load plan inventory as normal (discover_and_group_plans). Before the first plan, commit a staged `state.json` migration:
-
-   ```bash
-   gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/state.json
-   ```
+1. Load plan inventory as normal (discover_and_group_plans)
 2. For each plan (sequentially, ignoring wave grouping):
 
    a. **Present the plan to the user:**

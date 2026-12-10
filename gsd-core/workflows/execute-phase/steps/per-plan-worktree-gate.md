@@ -4,12 +4,6 @@ This gate has two parts that run at **different times**. **Part 1** (this part) 
 
 `SUBMODULE_PATHS` is computed once in the `initialize` step (parsed from `.gitmodules`).
 
-The wave merge needs a clean index. Before the first plan, commit a staged `state.json` migration (`--staged-migration` stages nothing, so `--files` adds no file):
-
-```bash
-gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/state.json
-```
-
 `PLAN_FILES` is the whitespace-separated list of paths the plan declared it will touch, extracted from the `phase-plan-index` JSON loaded in `discover_and_group_plans`:
 
 ```bash
@@ -180,3 +174,11 @@ fi
 **`PLAN_FILES` is reused after dispatch (#2596):** pass it as `--files "$PLAN_FILES"` on the step-3 `worktree.record-agent` call (and on `worktree.create` in the orchestrator-worktree path) so the post-wave cleanup gauntlet can compare each plan branch's actual committed diff against the scope the plan declared, and report any path outside it. That check is advisory — it warns, it never blocks the merge — and omitting the flag simply skips it for that plan.
 
 **`PLAN_DELETIONS` is reused the same way (#3003):** pass it as `--deletions "$PLAN_DELETIONS"` on the same `worktree.record-agent` / `worktree.create` calls. Unlike `--files`, this one is **not** advisory — it is what lets the post-wave deletions guard merge a branch whose plan declared a file removal. Matching is exact per path: a declared path merges, anything else still blocks that entry (and only that entry). Omitting the flag keeps the guard's original behavior of blocking on any deletion at all, so a plan that declares nothing loses nothing.
+
+## Part 3 — Commit the `state.json` migration (once, right after `state.begin-phase`)
+
+The wave merge needs a clean index. Commit a staged `state.json` migration on every execute path (`--staged-migration` stages nothing, so `--files` adds no file):
+
+```bash
+gsd_run query commit "docs: untrack state.json" --staged-migration ${GSD_WS:+--ws=${GSD_WS##* }} --files .planning/state.json
+```
