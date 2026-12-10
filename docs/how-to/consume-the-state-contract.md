@@ -201,7 +201,7 @@ resolves most disagreements.
 
 **Should I commit `state.json`?** No. A new project ignores it from its first
 commit: `config-new-project` writes `/state.json` and `/workstreams/*/state.json`
-into `.planning/.gitignore`,
+into the `.gitignore` at the project planning root (`.planning/`, or `.planning/<project>/` under `GSD_PROJECT`),
 which `/gsd-new-project` commits with `config.json`, so a fresh clone or CI
 checkout is clean before any boundary command runs. The first boundary command
 in each clone also adds `/<prefix>state.json` (e.g. `/.planning/state.json`), when
