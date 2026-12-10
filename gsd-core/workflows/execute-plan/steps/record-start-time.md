@@ -47,7 +47,8 @@ while [ ! -d "$TIMING_ROOT/.planning" ] && [ "$TIMING_ROOT" != / ]; do TIMING_RO
 TIMING_SCOPE=$(gsd_run --cwd "$TIMING_ROOT" query planning.inspect --pick generated_from.planning_root) || exit 1
 TIMING_SCOPE=${TIMING_SCOPE##*/.planning}
 TIMING_KEY=$(printf '%s\0%s\0%s' "$TIMING_SCOPE" "$CANONICAL_PHASE_ID" "$CANONICAL_PLAN_ID" | git hash-object --stdin) || exit 1
-TIMING_DIR=$(git -C "$TIMING_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { [ ! -e "$TIMING_ROOT/.git" ] || { echo "ERROR: git could not resolve the timing directory." >&2; exit 1; }; TIMING_DIR="$TIMING_ROOT/.planning"; }
+TIMING_DIR=$(gsd_run --cwd "$TIMING_ROOT" query project-context --pick gitCommonDir 2>/dev/null) || { echo "ERROR: git could not resolve the timing directory." >&2; exit 1; }
+if [ -z "$TIMING_DIR" ]; then [ ! -e "$TIMING_ROOT/.git" ] || { echo "ERROR: git could not resolve the timing directory." >&2; exit 1; }; TIMING_DIR="$TIMING_ROOT/.planning"; fi
 TIMING_FILE="$TIMING_DIR/gsd-plan-timing-$TIMING_KEY"
 # plan-timing-key:end
 case "$GSD_TIMING_ATTEMPT" in

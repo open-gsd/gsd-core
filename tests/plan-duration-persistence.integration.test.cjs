@@ -116,7 +116,7 @@ const AGENT = path.join(__dirname, '..', 'agents', 'gsd-executor.md');
       'date() { if [ "$*" = +%s ]; then printf "%s\\n" "$FIXTURE_EPOCH"; else printf "%s\\n" "$FIXTURE_ISO"; fi; }',
       // Intercept only the state mutation to inspect the actual named arguments.
       realCli ? 'gsd_run() { node "$FIXTURE_TOOLS" "$@"; }' :
-        'gsd_run() { case " $* " in *" planning.inspect "*) node "$FIXTURE_TOOLS" "$@"; return ;; esac; if [ -n "$FIXTURE_MUTATION_LOG" ]; then node -e \'const fs=require("node:fs");fs.appendFileSync(process.argv[1],JSON.stringify(process.argv.slice(2))+"\\n")\' "$FIXTURE_MUTATION_LOG" "$@"; fi; if [ "$2" = summary-extract ]; then printf "%s\\n" "$FIXTURE_DECISIONS_JSON"; elif [ "$2" = state.record-metric ]; then node -e \'const a=process.argv.slice(1);process.stdout.write(JSON.stringify({duration:a[a.indexOf("--duration")+1]})+"\\n")\' "$@"; fi; }',
+        'gsd_run() { case " $* " in *" project-context "*) if [ -n "$FIXTURE_SEAM_EMPTY" ]; then return 0; fi; node "$FIXTURE_TOOLS" "$@"; return ;; *" planning.inspect "*) node "$FIXTURE_TOOLS" "$@"; return ;; esac; if [ -n "$FIXTURE_MUTATION_LOG" ]; then node -e \'const fs=require("node:fs");fs.appendFileSync(process.argv[1],JSON.stringify(process.argv.slice(2))+"\\n")\' "$FIXTURE_MUTATION_LOG" "$@"; fi; if [ "$2" = summary-extract ]; then printf "%s\\n" "$FIXTURE_DECISIONS_JSON"; elif [ "$2" = state.record-metric ]; then node -e \'const a=process.argv.slice(1);process.stdout.write(JSON.stringify({duration:a[a.indexOf("--duration")+1]})+"\\n")\' "$@"; fi; }',
       executableCode
         .replaceAll('{timing_phase}', JSON.stringify(phase))
         .replaceAll('{timing_plan}', JSON.stringify(plan))
@@ -397,7 +397,9 @@ const AGENT = path.join(__dirname, '..', 'agents', 'gsd-executor.md');
         // A .planning/ lets a wrong fallback succeed, so only a real stop leaves it empty.
         fs.mkdirSync(path.join(dir, '.planning'));
         const initial = fs.readdirSync(dir);
-        assert.throws(() => runFresh(dir, 'git() { case " $* " in *" rev-parse "*) return 23 ;; esac; command git "$@"; }\n' + start(), 1000), (error) => error.exitCode === 1);
+        // A degraded project-context seam answers empty at exit 0 while .git exists
+        // (measured against an unreadable .git); the fence must stop, not fall back.
+        assert.throws(() => runFresh(dir, 'export FIXTURE_SEAM_EMPTY=1\n' + start(), 1000), (error) => error.exitCode === 1);
         assert.deepEqual(fs.readdirSync(path.join(dir, '.planning')), []);
         assert.throws(() => runFresh(dir, 'git() { if [ "$1" = hash-object ]; then return 23; fi; command git "$@"; }\n' + start(), 1000), (error) => error.exitCode === 1);
         assert.throws(() => runFresh(dir, finish(), 1000), (error) => error.exitCode === 1);
