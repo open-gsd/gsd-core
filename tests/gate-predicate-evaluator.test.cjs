@@ -506,6 +506,7 @@ describe('evaluatePredicate — message trimming', () => {
       () => evaluatePredicate({ kind: 'command-exit-zero', command: INDEPENDENT_REFUSED }, baseCtx, { runBoundedShell: shell.run }),
       { reason: PHASE_REFUSAL_REASON.UNPROVABLE_PLACEHOLDER },
     );
+    assert.equal(shell.calls.length, 0);
   });
 
   test('the refusal reasons are a closed set', () => {

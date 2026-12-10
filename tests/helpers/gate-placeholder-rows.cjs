@@ -20,7 +20,8 @@ const ALLOWED = [
   'echo "@" || true',
 ];
 
-// The PAIRS rows come from the docs (ADR-2008, gate-predicates.md). `hazard` says what a real shell does with the refused
+// PAIRS is the parity table of the docs examples (ADR-2008, gate-predicates.md): each refused spelling is refused and its
+// rewrite passes. It does not prove the check on its own; the independent rows below do that. `hazard` says what a real shell does with the refused
 // spelling when the value is hostile: `words` (the value splits or globs) or `code` (the value runs as a command). The
 // two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes.
 const PAIRS = [
