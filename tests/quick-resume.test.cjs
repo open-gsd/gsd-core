@@ -677,7 +677,7 @@ describe('#6530 hasLegacyQuickTaskRow agrees with hasQuickTaskRow', () => {
 describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip: skipUnless('bash', 'node') }, () => {
   const QUICK = 'gsd-core/workflows/quick.md';
   const step2 = () => span(QUICK, 'DISCUSS_PARAM=""', 'AGENT_SKILLS_RESEARCHER=');
-  // Step 7c's append (the non-validate form) and Step 8's docs commit.
+  // Step 7c's append (the first, --validate form) and Step 8's docs commit.
   const step7c = () => span(QUICK, 'TASK_TITLE="${DESCRIPTION}"', 'gsd_run quick-tasks-append');
   const step8 = () => span(QUICK, 'gsd_run query commit "docs(quick-${quick_id}): ${DESCRIPTION}"', 'gsd_run query commit');
   const RS = '\x1e';
@@ -798,7 +798,8 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
     const after = run(rendered, { preamble: ['quick_id=260101-abc slug=fix-login file_list=x'] });
     assert.deepEqual(fs.readdirSync(work).filter((f) => f.startsWith('pwned')), [], 'no part of the title may run');
     assert.equal(description, 'fix-login');
-    assert.deepEqual(after.calls.find((argv) => argv[0] === 'quick-tasks-append').slice(-2), ['--task', 'fix-login']);
+    const append = after.calls.find((argv) => argv[0] === 'quick-tasks-append');
+    assert.equal(append[append.indexOf('--task') + 1], 'fix-login');
     assert.equal(after.calls.find((argv) => argv[1] === 'commit')[2], 'docs(quick-260101-abc): fix-login');
   });
 });
