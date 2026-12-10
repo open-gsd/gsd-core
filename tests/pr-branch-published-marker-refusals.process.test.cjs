@@ -7,13 +7,14 @@
  */
 
 const { describe, test } = require('node:test');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { createTempDir } = require('./helpers.cjs');
 const { git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, refsOf, onlyRound2, amendedMerged, boundsOf, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
-describe('#5469 pr-branch published marker (real git): refusals', () => {
+describe('#5469 pr-branch published marker (real git): refusals', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
 
   test('a dirty tree refuses before promoting or dropping the pending build', () => {

@@ -5,7 +5,7 @@
  * awk program that reads the L, R, D, F, P and N sections and prints `OK <base>` or `WARN` —
  * and for `picked`, the one owner of the pick rule that both the pick list and the matcher use.
  *
- * The shell text is extracted from `gsd-core/workflows/pr-branch.md`, so the tests run the
+ * The shell text is extracted from `gsd-core/workflows/pr-branch.md` and `pr-branch/templates/published-state.md`, so the tests run the
  * shipped code on input shaped like `git rev-list`, `git log --name-only` and `git patch-id`.
  *
  * Properties: (a) after a linear rebase the base is the last commit of the leading run of
@@ -18,6 +18,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { readWorkflowText, readPublishedStateText, extractBashBlockContaining, extractDeclarationLines, PRECONDITIONS_MARKER, runBashFile, classifyCommit, readWorkflow, LOCALE_STRICT_TR } = require('./helpers/pr-branch-filter.cjs');
@@ -28,7 +29,7 @@ const workflowText = lazy(readWorkflowText);
 const awkProgram = lazy(() => {
   const block = extractBashBlockContaining(readPublishedStateText(), 'REWRITE=$(printf');
   const m = block.slice(block.indexOf('REWRITE=$(printf')).match(/awk '([^']*)'/);
-  assert.ok(m, 'matcher awk program not found in pr-branch.md');
+  assert.ok(m, 'matcher awk program not found in pr-branch/templates/published-state.md');
   return m[1];
 });
 
@@ -129,7 +130,7 @@ function expected({ left, right }) {
   return `OK ${tip}`;
 }
 
-describe('pr-branch rewritten-history matcher (property)', () => {
+describe('pr-branch rewritten-history matcher (property, real bash and awk)', { skip: skipUnless('bash') }, () => {
   test('the base ends the leading published-or-unpicked run; a published copy above an unpublished commit warns', () => {
     fc.assert(fc.property(history, (h) => {
       assert.equal(match(render(h)), expected(h));
@@ -198,7 +199,7 @@ const PATHS = ['-n', 'src/a.js', 'src/é.js', 'README.md', '.planningX/a', '.pla
   '.planning/config.json', '.planning/notes-é.md', '.planning/intel/x.md', '.planning/phases/01/PLAN.md', '.planning/milestones/v1-ROADMAP.md',
   '.planning/milestones/v1-phases/p.md', '.planning/workstreams/w.md'];
 
-describe('pr-branch pick rule (property)', () => {
+describe('pr-branch pick rule (property, real bash)', { skip: skipUnless('bash') }, () => {
   test('a lone code path named like an echo option is picked and counted', () => {
     assert.deepEqual(verdicts([['-n'], ['-e'], ['-E']], false), ['1 1 0 0', '1 1 0 0', '1 1 0 0', '1']); // picked, and counted as one non-planning path
   });

@@ -2,7 +2,7 @@
 
 /**
  * #5469: the `/gsd-pr-branch` workflow text runs in the user's shell, which may be zsh. The lookup helpers
- * `_to`, `_lk` and `_lkv` are the shipped lines of `pr-branch.md`, so this runs them under a real zsh
+ * `_to` is the shipped line of `pr-branch.md`, and `_lk` and `_lkv` are those of `published-state.md`, so this runs them under a real zsh
  * (skipped where zsh is not installed, see #7012); `pr_merged` runs there too, for its `read -r -d ''` path loop. The bash behaviour is covered in
  * `pr-branch-published-marker-failures.process.test.cjs`.
  */

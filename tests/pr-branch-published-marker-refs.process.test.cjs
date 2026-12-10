@@ -7,6 +7,7 @@
  */
 
 const { describe, test } = require('node:test');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +16,7 @@ const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { createTempDir } = require('./helpers.cjs');
 const { BUILT, HOSTILE, git, refkeyFn, commitAll, write, commitRound, publish, runSh, refKeys, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, replayed, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
-describe('#5469 pr-branch published marker (real git): refs', () => {
+describe('#5469 pr-branch published marker (real git): refs', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
 
   test('round 3 replays only the round-3 commits; marker follows the tip; merged leftover -pr is replaced', () => {

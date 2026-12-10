@@ -2744,15 +2744,15 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     g(['add', '-A']);
     g(['commit', '-qm', 'changes + planning deletion']);
 
-    const { out } = runVerify(repo);
-    assert.match(out, /GATE_PLANNING_DELETIONS=1/, `deletion count must be non-zero: ${out.slice(0, 400)}`);
+    const { gates } = runVerify(repo);
+    assert.equal(gates.PLANNING_DELETIONS, '1', 'deletion count must be non-zero');
     assert.equal(pendingRef(repo), '', 'a failed gate records no pending build');
   });
 
   // #5486: the pending build is recorded only when both gates pass.
   const PENDING_REF = 'refs/gsd/pr-built/default/main/feature';
   // `to` stands in for the preconditions' bounded runner `_to` (default: run the command unbounded).
-  // Returns `{ out, exitCode }`: the run's stdout and stderr, and its exit status.
+  // Returns `{ out, gates, exitCode }`: stdout and stderr, the `GATE_*` lines of stdout by name, and the exit status.
   function runVerify(repo, to = '_to() { "$@"; }', prBranch = 'pr') {
     const workflowText = readFileNormalized(PR_BRANCH_MD); // read here, so a failure fails the named test
     const script = [
@@ -2777,7 +2777,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     ].join('\n');
     const r = runBashFile(script, { prefix: 'gsd-verify-', cwd: repo, env: () => gitChildEnv(repo), timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
     assert.ok(splitLines(r.stdout).includes(`PENDING_REF=${PENDING_REF}`), 'the shipped ref name is the one these tests read');
-    return { out: r.stdout + r.stderr, exitCode: r.exitCode };
+    const gates = Object.fromEntries(splitLines(r.stdout).filter((l) => l.startsWith('GATE_')).map((l) => l.slice('GATE_'.length).split('=')));
+    return { out: r.stdout + r.stderr, gates, exitCode: r.exitCode };
   }
   const pendingRef = (repo) => refOf(repo, PENDING_REF);
 
@@ -2799,16 +2800,16 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
 
   test('verify records no pending build when the PR diff holds a forbidden planning path', (t) => {
     const { repo } = leakedPhaseRepo(t, 'gsd-3679-verify-forbidden-');
-    const { out } = runVerify(repo);
-    assert.match(out, /GATE_FORBIDDEN=1/, out.slice(0, 400));
+    const { gates } = runVerify(repo);
+    assert.equal(gates.FORBIDDEN, '1');
     assert.equal(pendingRef(repo), '', 'a failed gate records no pending build');
   });
 
   // the shipped path split must run under LC_ALL=C or the locale-strict `tr` fails and verify stops on a good branch.
   test('verify splits its NUL path lists under LC_ALL=C, so a locale-strict tr does not stop it', (t) => {
     const { repo } = leakedPhaseRepo(t, 'gsd-3679-verify-tr-locale-');
-    const { out, exitCode } = runVerify(repo, `_to() { "$@"; }\n${LOCALE_STRICT_TR}`);
-    assert.match(out, /GATE_FORBIDDEN=1/, out.slice(0, 400));
+    const { gates, exitCode } = runVerify(repo, `_to() { "$@"; }\n${LOCALE_STRICT_TR}`);
+    assert.equal(gates.FORBIDDEN, '1');
     assert.notEqual(exitCode, 1, 'the run was not stopped by the path read');
   });
 
@@ -2829,8 +2830,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     g(['add', '-A']);
     g(['commit', '-qm', 'code only']);
 
-    const { out } = runVerify(repo);
-    assert.match(out, /GATE_PLANNING_DELETIONS=0/, `clean diff must count zero deletions: ${out.slice(0, 400)}`);
+    const { gates } = runVerify(repo);
+    assert.equal(gates.PLANNING_DELETIONS, '0', 'clean diff must count zero deletions');
     assert.equal(pendingRef(repo), refOf(repo, 'HEAD'), 'both gates pass: HEAD is the pending build');
   });
 
@@ -2864,9 +2865,9 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       fs.writeFileSync(path.join(repo, '.planning', 'phases', name), 'p\n');
       g(['add', '-A']);
       g(['commit', '-qm', 'delete one, leak one']);
-      const { out } = runVerify(repo);
-      assert.match(out, /GATE_FORBIDDEN=1/, out.slice(0, 400));
-      assert.match(out, /GATE_PLANNING_DELETIONS=1/, out.slice(0, 400));
+      const { gates } = runVerify(repo);
+      assert.equal(gates.FORBIDDEN, '1');
+      assert.equal(gates.PLANNING_DELETIONS, '1');
       assert.equal(pendingRef(repo), '', 'a failed gate records no pending build');
     });
   }
@@ -2877,10 +2878,10 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       const { repo, g } = leakedPhaseRepo(t, 'gsd-3679-verify-timeout-');
       g(['checkout', '-q', 'main']); // verify runs after the build returned to the working branch
       // Only a read run with the 60 s bound (TO=60) times out; a read that lost its bound runs and the stop assertion fails.
-      const { out, exitCode } = runVerify(repo, `_to() { case "\${TO:-}:$*" in 60:*"${cmd}"*) return 124 ;; esac; "$@"; }`);
+      const { gates, exitCode } = runVerify(repo, `_to() { case "\${TO:-}:$*" in 60:*"${cmd}"*) return 124 ;; esac; "$@"; }`);
       assert.equal(exitCode, 1, 'the run stops with exit 1');
       assert.equal(refOf(repo, 'refs/heads/pr'), '', 'the unchecked -pr is deleted, so a re-run is not refused');
-      assert.doesNotMatch(out, /GATE_FORBIDDEN=/, 'the run stopped before the gates');
+      assert.equal(gates.FORBIDDEN, undefined, 'the run stopped before the gates');
       assert.equal(pendingRef(repo), '', 'a stopped verify records no pending build');
     });
   }
@@ -2890,10 +2891,10 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
     t.after(() => cleanup(repo));
     const g = gitIn(repo);
     g(['branch', 'pr']);
-    const { out, exitCode } = runVerify(repo, '_to() { [ "${TO:-}" = 60 ] && return 124; "$@"; }\ngit() { [ "$1" = branch ] && return 1; command git "$@"; }');
+    const { gates, exitCode } = runVerify(repo, '_to() { [ "${TO:-}" = 60 ] && return 124; "$@"; }\ngit() { [ "$1" = branch ] && return 1; command git "$@"; }');
     assert.equal(exitCode, 1, 'the run stops with exit 1');
     assert.notEqual(refOf(repo, 'refs/heads/pr'), '', 'the -pr branch is still there');
-    assert.doesNotMatch(out, /GATE_FORBIDDEN=/, 'the run stopped before the gates');
+    assert.equal(gates.FORBIDDEN, undefined, 'the run stopped before the gates');
   });
 
   // A tag named like the -pr branch wins in a bare rev lookup; verify must read the branch.

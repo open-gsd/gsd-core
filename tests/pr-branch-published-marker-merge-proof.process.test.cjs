@@ -7,6 +7,7 @@
  */
 
 const { describe, test } = require('node:test');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +15,7 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { HOSTILE, git, commitAll, write, commitRound, publish, runSh, mergePr, printedCmd, markerOf, pendingOf, builtOf, refsOf, prMergedFns, squashMerge, onlyRound2, ghPrelude, boundsOf, renameFixture, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
-describe('#5469 pr-branch published marker (real git): merge-proof', () => {
+describe('#5469 pr-branch published marker (real git): merge-proof', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
 
   test('squash-merged -pr kept: promoted by content, leftover branch replaced, nothing replayed', () => {

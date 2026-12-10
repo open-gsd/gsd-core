@@ -7,6 +7,7 @@
  */
 
 const { describe, test } = require('node:test');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +16,7 @@ const { refOf } = require('./helpers/pr-branch-filter.cjs');
 const { readWorkflowText, extractBashBlockContaining, extractPickLoop } = require('./helpers/pr-branch-filter.cjs');
 const { MARKER, printedCmd, lookupHelperLines, git, commitAll, write, commitRound, publish, runSh, mergePr, probePrMerged, replayed, markerOf, pendingOf, builtOf, refsOf, changed, squashMerge, ghPrelude, publishedWhileMainMoves, noRefs, useRepos } = require('./helpers/pr-branch-published-fixture.cjs');
 
-describe('#5469 pr-branch published marker (real git): failures', () => {
+describe('#5469 pr-branch published marker (real git): failures', { skip: skipUnless('bash') }, () => {
   const repo = useRepos();
 
   // Root files named like the matcher's old section markers.
@@ -445,8 +446,8 @@ describe('#5469 pr-branch published marker (real git): failures', () => {
     });
   });
 
-  // The -pr is unmerged only as far as the lookup went: a timed-out check offers no discard command.
-  test('a timed-out merge lookup of a leftover -pr without a pending build stops the run and offers no discard', () => {
+  // The -pr is unmerged only as far as the lookup went.
+  test('a timed-out merge lookup of a leftover -pr without a pending build stops the run', () => {
     const dir = repo();
     commitRound(dir, 1);
     git(dir, 'branch', 'feature-pr', 'feature');
