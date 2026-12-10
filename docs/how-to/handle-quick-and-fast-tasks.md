@@ -76,9 +76,11 @@ The slug must match a directory name exactly: `260101-abc-fix-login/` is found b
 lists them instead of picking one; rename or archive all but one, then resume again. A task in an older
 `YYYYMMDD-{slug}/` or three-digit `NNN-{slug}/` directory can still be resumed.
 
-`resume` never re-plans or re-runs work over the task's files. A task with a plan and no summary executes that
-plan (a plan task already committed on the branch is not redone). A task with a summary but no STATE.md row only
-gets its row; a task with both is reported complete. A task with no plan yet is not resumed: start it again.
+`resume` never re-plans or re-runs work over the task's files. A task with no summary executes its own
+`{quick_id}-PLAN.md` (a plan task already committed on the branch is not redone); if that plan is missing, empty
+or holds no task (an interrupted plan write), `resume` stops and says so. A task with a summary but no STATE.md
+row only gets its row, on the task's branch; a task with both is reported complete. A task with no plan yet is
+not resumed: start it again.
 `--discuss` and `--research` do nothing on resume, since their stages come before the plan; `--validate` and
 `--full` verify and review the task the resumed run executes: `/gsd-quick resume my-task-slug --validate`.
 

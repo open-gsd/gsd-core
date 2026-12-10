@@ -163,7 +163,8 @@ When SUBCMD=resume and SLUG is set (already validated):
 5. Execute the quick workflow with the arguments as given. Its Step 2 takes the slug from `resume {SLUG}`
    itself, sets `$DESCRIPTION` to the slug (never to text read from the plan), and loads context with
    `init.quick --resume`, so the run keeps the task's quick id, directory and branch. It never re-plans or
-   re-executes: a task with a plan and no summary executes that plan, a task with a summary only gets its
+   re-executes: a task with no summary executes its own `{quick_id}-PLAN.md` when that plan holds a task
+   (an empty or task-less plan stops with a recovery message), a task with a summary only gets its
    missing STATE.md row, and a task with both stops as complete.
 
 ## RUN subcommand (default)
