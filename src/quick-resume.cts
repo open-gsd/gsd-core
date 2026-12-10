@@ -28,6 +28,8 @@ import quickBatch = require('./quick-batch.cjs');
 import auditMod = require('./audit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
+import planDocument = require('./plan-document.cjs');
 
 const { planningDir, quickDirFrom } = planningWorkspace;
 const { resolveQuickTaskPlanFile, resolveQuickTaskSummaryFile } = auditMod;
@@ -80,6 +82,12 @@ interface QuickResumeMatch {
      */
     plan_file: string | null;
     summary_file: string | null;
+    /**
+     * The task's own plan, `<id prefix>-PLAN.md` (a path built from validated
+     * values only), is a regular file holding at least one task. The quick
+     * workflow executes only that file on resume, never a name found on disk.
+     */
+    plan_runnable: boolean;
     state_row: boolean;
   };
 }
@@ -136,6 +144,30 @@ function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName
     }
   }
   return false;
+}
+
+/**
+ * Whether STATE.md already has the row for `quickId`: `hasQuickTaskRow` for a
+ * quick id or a legacy number (unique), and for a legacy 8-digit date, which
+ * same-day tasks share, a row that also names `<date>-<slug>` (no slug: no
+ * answer, so false). `state_row` and `quick-tasks-append`'s skip share it.
+ */
+function quickTaskRowExists(stateContent: string, quickId: string, slug?: string): boolean {
+  if (LEGACY_DATE_RE.test(quickId)) {
+    return typeof slug === 'string' && slug !== '' && hasLegacyQuickTaskRow(stateContent, quickId, `${quickId}-${slug}`);
+  }
+  return hasQuickTaskRow(stateContent, quickId);
+}
+
+/** `<idPrefix>-PLAN.md` under `taskDir` is a regular file whose plan holds a task (an empty or truncated plan does not). */
+function isPlanRunnable(taskDir: string, idPrefix: string): boolean {
+  const planPath = path.join(taskDir, `${idPrefix}-PLAN.md`);
+  try {
+    if (!fs.lstatSync(planPath).isFile()) return false;
+    return planDocument.parsePlanDocument(fs.readFileSync(planPath, 'utf-8'), planPath).taskCount > 0;
+  } catch {
+    return false;
+  }
 }
 
 function readStateContent(ctx: ProjectContext): string {
@@ -196,13 +228,12 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
       has_summary: summaryFile !== null,
       plan_file: planFile === null ? null : toPosixPath(planFile),
       summary_file: summaryFile === null ? null : toPosixPath(summaryFile),
+      plan_runnable: isPlanRunnable(taskDir, match.prefix),
       // The STATE.md row is keyed by the id prefix: the quick id, a legacy
       // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
       // Step 2). Two legacy tasks of one day share that date, so a dated row
       // must also name this directory; a quick id or a number is unique.
-      state_row: match.form === 'legacy_date'
-        ? hasLegacyQuickTaskRow(readStateContent(ctx), match.prefix, match.name)
-        : hasQuickTaskRow(readStateContent(ctx), match.prefix),
+      state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
     },
   };
 }
@@ -285,6 +316,8 @@ export = {
   assertQuickResumeArgs,
   // Exported for its direct rows and its parity property against hasQuickTaskRow (tests/quick-resume.test.cjs).
   hasLegacyQuickTaskRow,
+  // The duplicate-row check `quick-tasks-append --quick-id` makes at append time (gsd-core/bin/gsd-tools.cjs).
+  quickTaskRowExists,
   RESUME_FAILURE,
   resolveQuickResume,
   resolveQuickResumeOrExit,

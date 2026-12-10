@@ -2043,6 +2043,9 @@ node gsd-tools.cjs quick-tasks-append --task "<description>" --directory "[<id>-
 # $VALIDATE_MODE row shape workflows/quick.md renders) — omitted, the Status cell falls back to
 # `appendQuickTaskRow`'s own '—' default, unchanged for every caller that never sets it:
 node gsd-tools.cjs quick-tasks-append --task "<description>" --quick-id <id> --slug <slug> --status PASS
+# A --quick-id that already has its row (a legacy 8-digit date: a row that also names
+# `<date>-<slug>`) writes nothing and reports `{"ok":true,"skipped":true,"reason":"row_exists"}`,
+# exit 0, so a resumed `/gsd-quick` task keeps one row (#6530).
 # This append touches only the body table — it no longer forces a re-derive of the disk-derived
 # `progress.*` frontmatter, which previously overwrote curated values (#3356).
 # A --task over 240 characters (the #2618 todo-bullet bound; "characters" are UTF-16 code units,
