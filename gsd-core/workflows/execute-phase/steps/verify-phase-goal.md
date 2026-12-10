@@ -134,12 +134,20 @@ On `REGRESSION GATE ABORTED`, HALT — do not dispatch the verifier.
 <step name="verifier_dispatch">
 **Verifier turned off (#6943).** If `verifier_enabled` is `false` (the project sets
 `workflow.verifier: false`), do NOT call the Agent below and skip the regeneration: no verifier
-runs and no report is written. Go straight to **Read the regenerated verdict** — the owner reads
-`skipped` for an executed phase with no report (an existing report still governs, so a `stale`,
-`unparseable` or status-less `missing` one still stops below: remove it or set `workflow.verifier`
-back to `true`). The gates above have already run; the toggle never skips them. On `skipped`, the
-caller reports `Verification skipped (workflow.verifier: false)` and treats the phase as complete
-(ADR-3180 Amendment 11).
+runs and no report is written. The gates above have run (one that halted stopped this step), so
+record them, then go straight to **Read the regenerated verdict**:
+
+```bash
+gsd_run query verification.record-gates "$PHASE_DIR"
+```
+
+It writes `GATES.json` (a digest of the phase's plans and summaries, not a report) only for an
+executed phase with no report, and the owner reads `skipped` while that digest matches: a new or
+changed plan or summary reads `missing` until the gates run again. An existing report still
+governs: a `stale`, `unparseable` or status-less one stops below, and its next action names the
+remedy (delete it, or set `workflow.verifier` back to `true`). On `skipped`, the caller reports
+`Verification skipped (workflow.verifier: false)` and treats the phase as complete (ADR-3180
+Amendment 11).
 
 **Dispatch the verifier.** Verify the phase achieved its GOAL, not just completed tasks.
 
