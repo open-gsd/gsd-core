@@ -274,34 +274,118 @@ describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
 });
 
 describe('spawn-timeout-below-backstop: a sub-floor default on a timeout binding', () => {
-  test('parameter and destructure defaults and ?? / || fallbacks are reported', () => {
+  // A default counts only inside a function that makes a resolved spawn call.
+  const inHelper = (params, body = '') => `${SEAM}function helper(${params}) {${body} return runNode(['x']); }`;
+
+  test('parameter and destructure defaults and ?? / || fallbacks are reported inside a spawn helper', () => {
     ruleTester.run(RULE_ID, rule, {
       valid: [],
       invalid: [
-        { code: `function call(args, { timeoutMs = 8000 } = {}) { return args; }`, filename: FILE, errors: SITE },
-        { code: `function call(args, timeoutMs = 8000) { return args; }`, filename: FILE, errors: SITE },
-        { code: `const { timeout = 5000 } = opts;`, filename: FILE, errors: SITE },
-        { code: `const { timeout: limit = 5000 } = opts;`, filename: FILE, errors: SITE },
-        { code: `const DEFAULT_MS = 15000;\nconst { timeoutMs = DEFAULT_MS, ...rest } = options;`, filename: FILE, errors: SITE },
-        { code: `const t = opts.timeoutMs ?? 15000;`, filename: FILE, errors: SITE },
-        { code: `const t = timeout || 5000;`, filename: FILE, errors: SITE },
-        { code: `${TIMEOUTS}const { timeoutMs = PROBE_TIMEOUT_MS } = opts;`, filename: FILE, errors: SITE },
+        { code: inHelper('args, { timeoutMs = 8000 } = {}'), filename: FILE, errors: SITE },
+        { code: inHelper('args, timeoutMs = 8000'), filename: FILE, errors: SITE },
+        { code: inHelper('opts', ' const { timeout = 5000 } = opts;'), filename: FILE, errors: SITE },
+        { code: inHelper('opts', ' const { timeout: limit = 5000 } = opts;'), filename: FILE, errors: SITE },
+        { code: `const DEFAULT_MS = 15000;\n${inHelper('options', ' const { timeoutMs = DEFAULT_MS, ...rest } = options;')}`, filename: FILE, errors: SITE },
+        { code: inHelper('opts', ' const t = opts.timeoutMs ?? 15000;'), filename: FILE, errors: SITE },
+        { code: inHelper('timeout', ' const t = timeout || 5000;'), filename: FILE, errors: SITE },
+        { code: `${TIMEOUTS}${inHelper('opts', ' const { timeoutMs = PROBE_TIMEOUT_MS } = opts;')}`, filename: FILE, errors: SITE },
+        { code: `${CP}const f = ({ timeoutMs = 8000 } = {}) => execFileSync(c, a);`, filename: FILE, errors: SITE },
       ],
+    });
+  });
+
+  test('a default with no spawn call in its function is not reported (the review probes)', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `${SEAM}function startServer({ timeoutMs = 2000 } = {}) { return timeoutMs; }\nrunNode(['x']);`, filename: FILE },
+        { code: `function racePromise(p, { timeoutMs = 2000 } = {}) { return Promise.race([p, delay(timeoutMs)]); }`, filename: FILE },
+        { code: `function prod(opts) { return opts.timeout ?? 100; }`, filename: FILE },
+        { code: `function later(fn, timeout) { return setTimeout(fn, timeout || 250); }`, filename: FILE },
+        { code: `function hookEntry({ timeout = 5 } = {}) { return { type: 'command', timeout }; }`, filename: FILE },
+        { code: `${SEAM}function other() { return runNode(['x']); }\nfunction cfg({ timeoutMs = 8000 } = {}) { return timeoutMs; }`, filename: FILE },
+        { code: `const { timeoutMs = 8000 } = opts;`, filename: FILE },
+      ],
+      invalid: [],
     });
   });
 
   test('a default at or above the floor, an unresolvable default and a poll helper are not reported', () => {
     ruleTester.run(RULE_ID, rule, {
       valid: [
-        { code: `const { timeoutMs = ${FLOOR} } = opts;`, filename: FILE },
-        { code: `const { timeoutMs = ${FLOOR + 1} } = opts;`, filename: FILE },
-        { code: `const { timeoutMs = SOME_DEFAULT } = opts;`, filename: FILE },
-        { code: `const { retries = 5, delayMs = 20 } = opts;`, filename: FILE },
-        { code: `async function waitFor(cond, { timeoutMs = 20000, intervalMs = 250 } = {}) { return cond; }`, filename: FILE },
-        { code: `const waitForRecord = ({ timeoutMs = 2000 } = {}) => timeoutMs;`, filename: FILE },
-        { code: `function pollUntil(cond, timeoutMs = 2000) { return cond; }`, filename: FILE },
-        { code: `const t = opts.timeoutMs ?? ${FLOOR};`, filename: FILE },
-        { code: `const t = opts.delayMs ?? 5000;`, filename: FILE },
+        { code: inHelper(`{ timeoutMs = ${FLOOR} } = {}`), filename: FILE },
+        { code: inHelper(`{ timeoutMs = ${FLOOR + 1} } = {}`), filename: FILE },
+        { code: inHelper('{ timeoutMs = SOME_DEFAULT } = {}'), filename: FILE },
+        { code: inHelper('{ retries = 5, delayMs = 20 } = {}'), filename: FILE },
+        { code: `${SEAM}async function waitFor(cond, { timeoutMs = 20000, intervalMs = 250 } = {}) { runNode(['x']); return cond; }`, filename: FILE },
+        { code: `${SEAM}const waitForRecord = ({ timeoutMs = 2000 } = {}) => runNode(['x']);`, filename: FILE },
+        { code: `${SEAM}function pollUntil(cond, timeoutMs = 2000) { runNode(['x']); return cond; }`, filename: FILE },
+        { code: `${SEAM}function waitForIdle() { return () => { runNode(['x']); const { timeoutMs = 2000 } = {}; return timeoutMs; }; }`, filename: FILE },
+        { code: inHelper('opts', ` const t = opts.timeoutMs ?? ${FLOOR};`), filename: FILE },
+        { code: inHelper('opts', ' const t = opts.delayMs ?? 5000;'), filename: FILE },
+      ],
+      invalid: [],
+    });
+  });
+});
+
+describe('spawn-timeout-below-backstop: ternaries, held options and bound modules', () => {
+  test('a ternary is reported when either branch resolves sub-floor, with the smaller branch as the value', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `${SEAM}runNode(p, { timeoutMs: cond ? ${FLOOR} : ${FLOOR + 1} });`, filename: FILE },
+        { code: `${SEAM}runNode(p, { timeoutMs: cond ? unknownA : unknownB });`, filename: FILE },
+      ],
+      invalid: [
+        { code: `${SEAM}runNode(p, { timeoutMs: cond ? ${FLOOR + 1} : 5000 });`, filename: FILE, errors: SITE },
+        { code: `${SEAM}runNode(p, { timeoutMs: cond ? 5000 : ${FLOOR + 1} });`, filename: FILE, errors: SITE },
+        { code: `${SEAM}runNode(p, { timeoutMs: cond ? 20000 : 10000 });`, filename: FILE, errors: SITE },
+        { code: `${SEAM}runNode(p, { timeoutMs: cond ? unknownA : 5000 });`, filename: FILE, errors: SITE },
+        { code: `${CP}spawnSync(c, a, { timeout: typeof options.timeoutMs === 'number' ? options.timeoutMs : 10000 });`, filename: FILE, errors: SITE },
+        { code: `${SEAM}const A = 20000;\nconst B = 10000;\nrunNode(p, { timeoutMs: s === X ? A : B });`, filename: FILE, errors: SITE },
+      ],
+    });
+    const [message] = lint(`${SEAM}runNode(p, { timeoutMs: cond ? 20000 : 10000 });`);
+    assert.match(message.message, /timeoutMs: 10000/);
+  });
+
+  test('an options object held in a single-write const is resolved', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `${CP}let opts = { timeout: 8000 };\nexecFileSync(a, [], opts);`, filename: FILE },
+        { code: `${CP}const opts = { ...base, timeout: unknownValue };\nexecFileSync(a, [], opts);`, filename: FILE },
+        { code: `const opts = { timeout: 8000 };\nnotASpawn(a, [], opts);`, filename: FILE },
+        { code: `${CP}const opts = { timeout: 8000 };\nconst other = 1;`, filename: FILE },
+      ],
+      invalid: [
+        { code: `${CP}const opts = { timeout: 8000 };\nexecFileSync(a, [], opts);`, filename: FILE, errors: SITE },
+        { code: `${SEAM}const spawnOpts = { cwd, timeoutMs: 5000 };\nrunNode(['x'], spawnOpts);`, filename: FILE, errors: SITE },
+        // One held object used by two calls is one site, not two.
+        { code: `${CP}const opts = { timeout: 8000 };\nexecFileSync(a, [], opts);\nexecFileSync(b, [], opts);`, filename: FILE, errors: SITE },
+      ],
+    });
+  });
+
+  test('a destructure from a const binding of require(child_process) resolves', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `const cp = require('./other.cjs');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE },
+        { code: `let cp = require('child_process');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE },
+      ],
+      invalid: [
+        { code: `const cp = require('child_process');\nconst { execFileSync } = cp;\nexecFileSync(a, [], { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const cp = require('node:child_process');\nconst { spawnSync: ss } = cp;\nss(a, [], { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const seam = require('./helpers/process-seam.cjs');\nconst { runNode } = seam;\nrunNode(a, { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+      ],
+    });
+  });
+
+  test('known boundaries: spread options, let bindings and local-wrapper call sites are not reported', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `${CP}execFileSync(a, [], { ...base, timeout: unknownValue });`, filename: FILE },
+        { code: `${CP}execFileSync(a, [], { ...{ timeout: 8000 } });`, filename: FILE },
+        { code: `${CP}let { execFileSync: run } = require('node:child_process');\nrun(a, [], { timeout: 5000 });`, filename: FILE },
+        { code: `function localRun(args, o) { return o; }\nlocalRun(['x'], { timeoutMs: 8000 });`, filename: FILE },
       ],
       invalid: [],
     });
@@ -434,7 +518,7 @@ describe('spawn-timeout-below-backstop: what resolves', () => {
       valid: [
         { code: `${SEAM}runNode(p, { timeout: 5000 });`, filename: 'src/foo.cts' },
         { code: `${SEAM}runNode(p, { timeout: 5000 });`, filename: 'bin/foo.cjs' },
-        { code: `const { timeout = 5000 } = opts;`, filename: 'src/foo.cts' },
+        { code: `${SEAM}function f({ timeout = 5000 } = {}) { return runNode(['x']); }`, filename: 'src/foo.cts' },
       ],
       invalid: [],
     });
@@ -614,7 +698,7 @@ describe('spawn-timeout-below-backstop: property', () => {
   test('a destructure default follows the same bounds', () => {
     fc.assert(
       fc.property(fc.integer({ min: -10, max: FLOOR + 10 }), (v) => {
-        const messages = lint(`const { timeoutMs = ${v} } = opts;`);
+        const messages = lint(`${SEAM}function f({ timeoutMs = ${v} } = {}) { return runNode(['x']); }`);
         return messages.length === (v > 0 && v < FLOOR ? 1 : 0);
       }),
     );

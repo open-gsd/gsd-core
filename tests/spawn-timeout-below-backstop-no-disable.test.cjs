@@ -36,7 +36,8 @@ function listTestFiles() {
   return out;
 }
 
-// `/* eslint-disable */` or a bare `eslint-disable-next-line` with no rule list: disables every rule.
+// A block directive with no rule list, or a bare line directive: both silence every rule.
+// This comment must not contain the directive text itself, or the scan would flag this file.
 const BLANKET_DISABLE_RE = /\/\*\s*eslint-disable\s*\*\/|eslint-disable(?:-next-line|-line)?[ \t]*(?:\r?\n|$)/m;
 
 function containsDisableDirective(contents, ruleName) {
@@ -72,6 +73,12 @@ describe('spawn-timeout-below-backstop: no inline disable of this rule', () => {
     assert.equal(containsDisableDirective(blockDisable, GUARDED_RULE), true);
     assert.equal(containsDisableDirective(lineDisable, GUARDED_RULE), true);
     assert.equal(containsDisableDirective(otherRule, GUARDED_RULE), false);
+  });
+
+  test('the guard does not match its own file or any other file under tests/', () => {
+    const self = fs.readFileSync(__filename, 'utf8');
+    assert.equal(containsDisableDirective(self, GUARDED_RULE), false);
+    assert.equal(BLANKET_DISABLE_RE.test(self), false);
   });
 
   test('the scan reaches files in subdirectories of tests/', () => {

@@ -51,19 +51,26 @@ function loadBaselineFile(file) {
   return data;
 }
 
+/*
+ * Known boundaries (not resolved, so never reported): options built by spread (`{ ...base }`),
+ * options held in a `let` or a reassigned binding, a call to a local wrapper that forwards its own
+ * timeout parameter (the wrapper's sub-floor default is what gets reported), a constant imported
+ * from a module other than helpers/timeouts.cjs, and any value that is not a literal, `* + - /`,
+ * a ternary of those, or a same-file `const`. no-unbounded-spawn lists the same limits.
+ */
+
 /**
  * spawn-timeout-below-backstop (#7148): flag a `timeout`/`timeoutMs` below the process seam's hang
  * backstop (DEFAULT_TIMEOUT_MS in tests/helpers/process-seam.cjs) in tests/. Reported: a property
- * of an object literal passed directly to a spawn call, and a sub-floor default on a binding named
- * timeout/timeoutMs (`{ timeoutMs = 8000 }`, `opts.timeoutMs ?? 15000`). A spawn call resolves to a
- * child_process function, a process-seam export, or a SPAWN_WRAPPERS helper export, by require or
- * destructure (aliases, member access and util.promisify included); a name alone never counts.
- * Values: literals, unary +/-, `* + - /`, same-file `const`, and helpers/timeouts.cjs bindings.
- * Evidence: Tests run 48613816260, job 149393349514: a hook spawn ran 8240 ms against an 8000 ms
- * timeout, was killed, and the kill surfaced as a JSON parse error; sibling hook spawns ran 60-95 ms.
- * Ratchet: the baseline JSON maps a test path to its site count. A file may not exceed its entry;
- * headroom left by removed sites stays usable until scripts/gen-spawn-timeout-baseline.cjs --write
- * lowers it (eslint-rules/lib/comment-ratchet.cjs precedent). #7152 drives entries to zero.
+ * of an options object passed to a spawn call (a literal or a single-write `const`), and a sub-floor
+ * default on a `timeout`/`timeoutMs` binding, only inside a function that makes a spawn call.
+ * A spawn call resolves to a child_process function, a process-seam export, or a SPAWN_WRAPPERS
+ * export, by require or destructure (aliases, member access, util.promisify); a name alone never counts.
+ * Values: literals, unary +/-, `* + - /`, a ternary (the smaller branch), same-file `const`, and
+ * helpers/timeouts.cjs bindings. Evidence: Tests run 48613816260, job 149393349514: a hook spawn ran
+ * 8240 ms against an 8000 ms timeout, was killed, and surfaced as a JSON parse error; sibling hook
+ * spawns ran 60-95 ms. Ratchet: the baseline maps a test path to its site count; a file may not exceed
+ * its entry, headroom stays until gen-spawn-timeout-baseline.cjs --write lowers it. #7152 drives it to 0.
  * @type {import('eslint').Rule.RuleModule}
  */
 const rule = {
@@ -191,6 +198,12 @@ const rule = {
             default: return undefined;
           }
         }
+        case 'ConditionalExpression': {
+          // Either branch can run: report the smaller positive one that resolves.
+          const branches = [evalNumeric(node.consequent, depth + 1), evalNumeric(node.alternate, depth + 1)]
+            .filter((v) => v !== undefined && v > 0);
+          return branches.length > 0 ? Math.min(...branches) : undefined;
+        }
         case 'Identifier': {
           const declarator = constDeclarator(findVariable(node, node.name));
           if (!declarator) return undefined;
@@ -259,7 +272,7 @@ const rule = {
         const declarator = constDeclarator(findVariable(callee, callee.name));
         if (!declarator) return false;
         if (declarator.id.type === 'ObjectPattern') {
-          const names = spawnNamesFor(requireSource(declarator.init));
+          const names = moduleNames(declarator.init);
           if (!names) return false;
           return declarator.id.properties.some((prop) => {
             if (prop.type !== 'Property' || prop.computed) return false;
@@ -281,35 +294,75 @@ const rule = {
       return isPromisify(callee) && resolvesToSpawn(callee.arguments[0], depth + 1);
     }
 
-    /** True inside a poll helper (`waitFor*`, `poll*`), whose `timeoutMs` default is a deadline, not a child's bound. */
+    const isFunction = (n) =>
+      n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression';
+
+    function functionName(fn) {
+      if (fn.id) return fn.id.name;
+      const parent = fn.parent;
+      if (parent && parent.type === 'VariableDeclarator' && parent.id.type === 'Identifier') return parent.id.name;
+      if (parent && parent.type === 'Property') return keyName(parent);
+      return null;
+    }
+
+    /** True inside any enclosing poll helper (`waitFor*`, `poll*`): its `timeoutMs` default is a deadline, not a child's bound. */
     function insidePollHelper(node) {
       for (let cur = node.parent; cur; cur = cur.parent) {
-        if (cur.type !== 'FunctionDeclaration' && cur.type !== 'FunctionExpression' && cur.type !== 'ArrowFunctionExpression') continue;
-        let name = cur.id ? cur.id.name : null;
-        if (!name && cur.parent && cur.parent.type === 'VariableDeclarator' && cur.parent.id.type === 'Identifier') name = cur.parent.id.name;
-        if (!name && cur.parent && cur.parent.type === 'Property') name = keyName(cur.parent);
-        return name !== null && POLL_HELPER_RE.test(name);
+        if (!isFunction(cur)) continue;
+        const name = functionName(cur);
+        if (name !== null && POLL_HELPER_RE.test(name)) return true;
       }
       return false;
     }
 
-    function record(node, key, valueNode) {
-      const value = evalNumeric(valueNode);
-      if (value === undefined || !Number.isFinite(value)) return;
-      if (value > 0 && value < BACKSTOP_FLOOR_MS) sites.push({ node, key, value });
+    function enclosingFunction(node) {
+      for (let cur = node.parent; cur; cur = cur.parent) if (isFunction(cur)) return cur;
+      return null;
+    }
+
+    /** @type {object[]} resolved spawn-site calls */
+    const spawnCalls = [];
+    /** @type {Array<{node: object, key: string, value: number}>} sub-floor defaults, kept only when a spawn is in reach */
+    const defaults = [];
+
+    function resolve(node) {
+      const value = evalNumeric(node);
+      return value !== undefined && Number.isFinite(value) && value > 0 && value < BACKSTOP_FLOOR_MS ? value : null;
+    }
+
+    function addSite(node, key, valueNode) {
+      const value = resolve(valueNode);
+      if (value !== null && !sites.some((site) => site.node === node)) sites.push({ node, key, value });
+    }
+
+    function addDefault(node, key, valueNode) {
+      const value = resolve(valueNode);
+      if (value !== null) defaults.push({ node, key, value });
+    }
+
+    /** The ObjectExpression an argument stands for: a literal, or a single-write `const` holding one. */
+    function optionsObject(arg) {
+      if (arg.type === 'ObjectExpression') return arg;
+      if (arg.type !== 'Identifier') return null;
+      const declarator = constDeclarator(findVariable(arg, arg.name));
+      return declarator && declarator.id.type === 'Identifier' && declarator.init.type === 'ObjectExpression'
+        ? declarator.init
+        : null;
     }
 
     return {
-      // `{ timeout: X }` passed directly to a spawn call.
-      Property(node) {
-        const literal = node.parent;
-        if (!literal || literal.type !== 'ObjectExpression') return;
-        const call = literal.parent;
-        if (!call || call.type !== 'CallExpression' || !call.arguments.includes(literal)) return;
-        const key = keyName(node);
-        if (key === null || !TIMEOUT_KEYS.has(key)) return;
+      CallExpression(call) {
         if (!resolvesToSpawn(call.callee)) return;
-        record(node, key, node.value);
+        spawnCalls.push(call);
+        for (const arg of call.arguments) {
+          const literal = optionsObject(arg);
+          if (!literal) continue;
+          for (const prop of literal.properties) {
+            if (prop.type !== 'Property') continue;
+            const key = keyName(prop);
+            if (key !== null && TIMEOUT_KEYS.has(key)) addSite(prop, key, prop.value);
+          }
+        }
       },
 
       // `function f({ timeoutMs = 8000 })`, `const { timeout = 5000 } = opts`, `function f(timeoutMs = 8000)`.
@@ -321,7 +374,7 @@ const rule = {
           ? viaKey
           : (node.left.type === 'Identifier' && TIMEOUT_KEYS.has(node.left.name) ? node.left.name : null);
         if (key === null || insidePollHelper(node)) return;
-        record(node, key, node.right);
+        addDefault(node, key, node.right);
       },
 
       // `opts.timeoutMs ?? 15000`, `timeout || 5000`.
@@ -330,10 +383,20 @@ const rule = {
         const left = node.left;
         const key = left.type === 'Identifier' ? left.name : (left.type === 'MemberExpression' ? propertyName(left) : null);
         if (key === null || !TIMEOUT_KEYS.has(key) || insidePollHelper(node)) return;
-        record(node, key, node.right);
+        addDefault(node, key, node.right);
       },
 
       'Program:exit'() {
+        // A default counts only when its enclosing function (or the file, at top level) makes a spawn call.
+        for (const item of defaults) {
+          const fn = enclosingFunction(item.node);
+          const reaches = spawnCalls.some((call) => {
+            if (!fn) return true;
+            for (let cur = call.parent; cur; cur = cur.parent) if (cur === fn) return true;
+            return false;
+          });
+          if (reaches && !sites.some((site) => site.node === item.node)) sites.push(item);
+        }
         const count = sites.length;
         const allowed = Object.prototype.hasOwnProperty.call(baseline, rel) ? baseline[rel] : undefined;
 
