@@ -238,6 +238,34 @@ The fields of a `measured` entry:
 
 **Enforcement:** `local/no-adhoc-timeout-literal` (ESLint, `error`) for literals; `tests/timeout-evidence.test.cjs` for the evidence in `tests/helpers/timeouts.cjs`; code review for the comment shape of file-local constants. A non-literal value (an `Identifier`, `MemberExpression`, or `CallExpression`) is trusted; only a resolvable numeric literal is flagged. There is no marker-comment escape — the fix is always to extract a named constant. There is no allowlist. `eslint-rules/no-adhoc-timeout-literal.allowlist.json` grandfathered pre-existing legacy violations; the epic that introduced it (#4445) migrated every site across seventeen batches and deleted the file in its terminal batch, so `local/no-adhoc-timeout-literal` now runs with **no exemption surface**.
 
+#### A spawn's timeout is a hang backstop, not a budget
+
+Do not give a test spawn a `timeout` or `timeoutMs` below the process seam's `DEFAULT_TIMEOUT_MS` (`tests/helpers/process-seam.cjs`, 60000 ms). A tight wall clock kills a healthy child on a slow or loaded runner, and a caller that swallows the kill reads empty stdout. On `next` at 87aca70344 a Windows shard ran a hook spawn that takes about 60 ms for 8240 ms under an 8000 ms bound, and the failure read `Unexpected end of JSON input` with no sign a child had been killed (#7148).
+
+Completion decides: the payload goes in `input`, stdin closes, and the child exits. The seam default is the only bound, so a seam call omits `timeoutMs`. `local/no-unbounded-spawn` still requires every spawn to be bounded; the seam's default satisfies it.
+
+A helper that spawns must not hide a child that did not finish. Fail on `result.outcome !== OUTCOME.EXITED` with `formatSeamResult(result)` in the message, so a killed or failed child names itself. Do not `catch` an `execFileSync` error and return its empty `stdout`.
+
+**Non-compliant:**
+
+```js
+const HOOK_TIMEOUT_MS = 8000;
+let stdout = '';
+try { stdout = execFileSync(process.execPath, [HOOK], { input, timeout: HOOK_TIMEOUT_MS }); }
+catch (e) { stdout = e.stdout || ''; }
+JSON.parse(stdout);
+```
+
+**Compliant:**
+
+```js
+const r = runHook(HOOK, [], { input });
+if (r.outcome !== OUTCOME.EXITED) throw new Error(`hook did not exit: ${formatSeamResult(r)}`);
+JSON.parse(r.stdout);
+```
+
+**Enforcement:** `local/spawn-timeout-below-backstop` (ESLint, `error`). It resolves numeric literals, unary `+`/`-`, `*` `+` `-` `/`, same-file `const` identifiers, names destructured from `require('./helpers/timeouts.cjs')`, and `<binding>.NAME` on a whole-module require of it. Anything it cannot resolve is not reported. Existing sites are counted per file in `eslint-rules/spawn-timeout-below-backstop.baseline.json`. A file not in the baseline, or over its count, reports every site; a file at or under its count reports nothing, so a stale entry never breaks the queue. `node scripts/gen-spawn-timeout-baseline.cjs --write` lowers or removes entries, and `--check` lists the stale ones. The baseline only goes down. There is no `eslint-disable` escape (`tests/spawn-timeout-below-backstop-no-disable.test.cjs`). A fixture-data `timeout` (a hook entry's `timeout` field in a settings fixture) that is below the floor is counted in the baseline like any other site; do not add a new one.
+
 ### One installer run per runtime configuration per run
 
 A real `bin/install.js` run is the most expensive thing a test can do: about a second, most of it
@@ -529,6 +557,7 @@ to be byte-identical afterwards.
 | `local/no-magic-sleep-in-tests` | `error` | `setTimeout`/`sleep`/`delay` calls inside `test()`/`it()`/`describe()` bodies |
 | `local/no-elapsed-assertion` | `error` (promoted by #3331, precondition delivered by #3314) | Assertions on `Date.now()` delta, `process.hrtime()`, `performance.now()` comparisons |
 | `local/no-adhoc-timeout-literal` | `error` | Bare numeric `timeout`/`timeoutMs` option literal in `tests/**/*.cjs` (PR #4428) |
+| `local/spawn-timeout-below-backstop` | `error` (#7148; per-file baseline that only ratchets down) | A `timeout`/`timeoutMs` resolving to a number above 0 and below the process seam `DEFAULT_TIMEOUT_MS` in `tests/**/*.cjs` |
 | `local/no-adhoc-env-isolation` | `error` (no options; allowlist retired by #6040) | A hand-written PATH split/filter or HOME/USERPROFILE env in `tests/**/*.cjs`; `tests/helpers/isolated-env.cjs` is the only route and the only exempt file |
 | `local/no-raw-root-resolution` | `error` (#6047) | In `src/`, `bin/`, `gsd-core/bin/` and `hooks/` outside `src/project-context.cts`: a call to a retired root resolver, or an argv array holding `rev-parse` with `--show-toplevel` or `--git-common-dir` |
 | `no-only-tests/no-only-tests` | `error` | `test.only`/`describe.only`/`it.only` committed to non-scratch files |
