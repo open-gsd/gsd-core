@@ -23,7 +23,7 @@ const ALLOWED = [
 // PAIRS is the parity table of the docs examples (ADR-2008, gate-predicates.md): each refused spelling is refused and its
 // rewrite passes. It does not prove the check on its own; the independent rows below do that. `hazard` says what a real shell does with the refused
 // spelling when the value is hostile: `words` (the value splits or globs) or `code` (the value runs as a command). The
-// two tests after the parity test show it in a shell, so each row guards a hazard that the shell makes.
+// shell tests in tests/gate-predicate-evaluator.process.test.cjs show it, so each row guards a hazard that the shell makes.
 const PAIRS = [
   { hazard: 'words', refused: 'for id in $GSD_GATE_PHASE_REQ_IDS; do :; done', rewrite: 'sh check.sh "${GSD_GATE_PHASE_REQ_IDS}"' },
   { hazard: 'words', refused: 'sh -c \'test -d $GSD_GATE_PHASE_DIR\'', rewrite: 'sh check.sh "${GSD_GATE_PHASE_DIR}"' },
