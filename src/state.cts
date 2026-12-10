@@ -8598,13 +8598,6 @@ function currentPhaseForPrune(ctx: ProjectContext, statePath: string, stateBytes
  * as the phase-only prune parses it) is positive, and is skipped otherwise (never run at 0). Refuses while a
  * quick-task batch has a pending item. The archive-first transaction, rollback and lock are the phase prune's.
  *
- * Locks (#7006 review): a real run takes the planning lock and, inside it, the STATE.md lock, and checks for a
- * pending batch item inside both, right before the move. `completeQuickItem`, `createBatch` and `resumeBatch` hold
- * the planning lock (not the STATE.md lock) while they write a row or a manifest, so no batch can start and no item
- * can append its row between the check and the move or during it. The order is the one `phase complete` already
- * uses (planning lock, then STATE.md lock); nothing that holds the STATE.md lock takes the planning lock. A dry run
- * writes nothing and checks without the locks.
- *
  * Result: the phase prune's keys plus `keep_recent_quick` (the N applied: an interrupted block's when the run
  * completed it); `cutoff_phase` is null when no phase part ran, `keep_recent` null without --keep-recent.
  */
@@ -8679,6 +8672,11 @@ function cmdStatePruneQuick(
   let rollback: ArchiveRollback | null = null;
   let applied = params;
   const archived: PrunedSection[] = [];
+  // Locks (#7006 review): the planning lock and, inside it, the STATE.md lock, with the pending-item check inside
+  // both, right before the move. completeQuickItem, createBatch and resumeBatch hold the planning lock (not the
+  // STATE.md lock) while they write a row or a manifest, so no batch starts and no item appends its row between the
+  // check and the move or during it. The order is phase complete's (planning, then STATE.md); nothing that holds the
+  // STATE.md lock takes the planning lock. The dry run above writes nothing and checks without the locks.
   withPlanningLock(ctx, () => readModifyWriteStateMd(statePath, (content) => {
     refuseQuickPruneDuringPendingBatch(ctx);
     const first = runPruneCore(content, params);
