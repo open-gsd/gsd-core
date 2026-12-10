@@ -2,4 +2,4 @@
 type: Added
 pr: 6923
 ---
-**On Claude Code, Agent() calls are checked against the model GSD resolved** — an orchestrator that passed `gsd-executor`, `gsd-verifier`, `gsd-plan-checker` or `gsd-planner` another model ran that agent on the wrong tier without a word; the isolation hook now warns, or blocks a wrong or an omitted model with `hooks.agent_model_guard: "deny"`; a model escalation under `resolve-execution --attempt N` writes `.gsd/model-escalation-<agent>.json`, and `init --ws` writes a carry file for the workstream; an unusable-input warning now escapes control and format characters in the path, and the hook checks only `gsd-core:<name>` and bare agent names, not another plugin's `<plugin>:gsd-planner`. (#5328)
+**On Claude Code, you now see when an agent runs on a model other than the one GSD chose** — an orchestrator could pass `gsd-executor`, `gsd-verifier`, `gsd-plan-checker` or `gsd-planner` another model, and the agent ran on the wrong tier without a word. The isolation hook now warns about it. With `hooks.agent_model_guard: "deny"` it blocks a wrong or omitted model. (#5328)
