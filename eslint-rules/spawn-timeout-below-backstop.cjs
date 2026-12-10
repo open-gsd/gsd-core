@@ -8,40 +8,53 @@ const path = require('path');
 const { DEFAULT_TIMEOUT_MS: BACKSTOP_FLOOR_MS } = require('../tests/helpers/process-seam.cjs');
 const TIMEOUT_CONSTANTS = require('../tests/helpers/timeouts.cjs');
 
+const REPO_ROOT = path.resolve(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'spawn-timeout-below-backstop.baseline.json');
 
 // `require('./helpers/timeouts.cjs')` / `require('../helpers/timeouts')` from any depth.
 const TIMEOUTS_MODULE_RE = /^(?:\.{1,2}\/)+helpers\/timeouts(?:\.cjs)?$/;
+const SEAM_MODULE_RE = /(?:^|\/)process-seam(?:\.cjs)?$/;
+const CHILD_PROCESS_SOURCES = new Set(['child_process', 'node:child_process']);
+const CHILD_PROCESS_FNS = new Set(['spawnSync', 'execFileSync', 'execSync', 'spawn', 'execFile', 'exec']);
+const SEAM_FNS = new Set(['runNode', 'runGit', 'runHook', 'spawnSeam']);
+// Any other callee that reads as a spawn site: spawn*, exec*, run*, or a git wrapper.
+const SPAWN_NAME_RE = /^(?:spawn|exec|run)|git/i;
+// node:test APIs and polling helpers take a `timeout` that is not a child's bound.
+const NOT_A_SPAWN_RE = /^(?:test|it|describe|suite|before|after|beforeEach|afterEach|waitFor\w*|poll\w*)$/;
 
 const TIMEOUT_KEYS = new Set(['timeout', 'timeoutMs']);
 
 /** Recursion depth cap for value resolution — guards a pathological identifier cycle. */
 const MAX_EVAL_DEPTH = 20;
 
-let cachedBaseline = null;
-function loadBaselineFile() {
-  if (cachedBaseline === null) {
-    try {
-      cachedBaseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
-    } catch {
-      cachedBaseline = {};
-    }
+// Parsed baselines by path, reloaded when the file's mtime changes (a long-lived ESLint
+// process sees a regenerated baseline).
+const baselineCache = new Map();
+function loadBaselineFile(file) {
+  let mtimeMs = null;
+  try { mtimeMs = fs.statSync(file).mtimeMs; } catch { /* absent: empty baseline */ }
+  const cached = baselineCache.get(file);
+  if (cached && cached.mtimeMs === mtimeMs) return cached.data;
+  let data = {};
+  if (mtimeMs !== null) {
+    try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { data = {}; }
   }
-  return cachedBaseline;
+  baselineCache.set(file, { mtimeMs, data });
+  return data;
 }
 
 /**
- * spawn-timeout-below-backstop (#7148): flag a test `timeout`/`timeoutMs` whose value resolves
- * to a number > 0 and below the process seam's hang backstop (DEFAULT_TIMEOUT_MS in
- * tests/helpers/process-seam.cjs). A tight wall clock kills a healthy child on a slow runner;
- * completion decides, the seam backstop is the only bound. Omit `timeoutMs` on a seam call.
- * Resolved: numeric literals, unary +/-, `* + - /`, same-file `const` identifiers, bindings
- * destructured from require('./helpers/timeouts.cjs') (read from the real module), and
- * `<binding>.NAME` on a whole-module require of it. Anything else is not reported.
- * Ratchet: eslint-rules/spawn-timeout-below-backstop.baseline.json maps a test path to its
- * sub-floor site count. Not in the baseline, or over it: every site is reported. At or under
- * it: silent (a stale entry never breaks the queue; scripts/gen-spawn-timeout-baseline.cjs
- * --write lowers it). No eslint-disable escape. The `baseline` option replaces the file.
+ * spawn-timeout-below-backstop (#7148): flag a `timeout`/`timeoutMs` in the options object
+ * passed DIRECTLY to a spawn call under tests/ whose value is > 0 and below the process seam's
+ * hang backstop (DEFAULT_TIMEOUT_MS in tests/helpers/process-seam.cjs). Spawn calls: child_process
+ * functions and process-seam exports (aliases included) and any callee named spawn*, exec*, run*
+ * or *git*. node:test options, polling helpers and nested fixture data are never reported.
+ * Values resolved: literals, unary +/-, `* + - /`, same-file `const`, names destructured from
+ * require('./helpers/timeouts.cjs') and `<binding>.NAME` on a whole-module require of it.
+ * Ratchet: the baseline JSON maps a test path to its site count. A file may not exceed its entry
+ * (not in it, or over it: every site is reported); headroom left by removed sites stays usable
+ * until scripts/gen-spawn-timeout-baseline.cjs --write lowers the entry (the comment-ratchet
+ * precedent, eslint-rules/lib/comment-ratchet.cjs). #7152 drives entries to zero.
  * @type {import('eslint').Rule.RuleModule}
  */
 const rule = {
@@ -57,6 +70,8 @@ const rule = {
         type: 'object',
         properties: {
           baseline: { type: 'object', additionalProperties: { type: 'integer', minimum: 0 } },
+          baselinePath: { type: 'string' },
+          root: { type: 'string' },
         },
         additionalProperties: false,
       },
@@ -64,23 +79,25 @@ const rule = {
     messages: {
       belowBackstop:
         '`{{key}}: {{value}}` is below the {{floor}}ms process-seam hang backstop{{context}}. ' +
-        'A tight wall-clock bound kills a healthy child on a slow or loaded runner and hides ' +
-        'the kill behind empty stdout (#7148: a ~60ms hook spawn ran 8240ms under an 8000ms ' +
-        'bound on Windows and surfaced as a JSON parse error). Completion should decide ' +
-        '(stdin closed, the child exits); the only bound is the seam backstop. Omit ' +
-        '`timeoutMs` on a runNode/runHook/runGit call to take it, and fail on a result whose ' +
-        'outcome is not exited using formatSeamResult.',
+        'A tight wall-clock bound on a spawn kills a healthy child on a slow or loaded runner ' +
+        'and hides the kill behind empty stdout (#7148: a ~60ms hook spawn ran 8240ms under an ' +
+        '8000ms bound on Windows and surfaced as a JSON parse error). Let completion decide ' +
+        '(stdin closed, the child exits) with the seam backstop as the only bound: on a ' +
+        'process-seam call omit `timeoutMs`; on a raw child_process call or a wrapper, route ' +
+        'it through the seam or give it at least the backstop. Fail on a result whose outcome ' +
+        'is not exited (requireExited in tests/helpers/process-seam.cjs).',
     },
   },
 
   create(context) {
+    const options = context.options[0] || {};
+    const root = options.root ? path.resolve(options.root) : REPO_ROOT;
     const filename = context.filename || context.getFilename();
-    const cwd = context.cwd || (context.getCwd ? context.getCwd() : process.cwd());
-    const rel = path.relative(cwd, filename).split(path.sep).join('/');
+    // From the repo root, never the process cwd: another cwd must not switch the rule off.
+    const rel = path.relative(root, path.resolve(filename)).split(path.sep).join('/');
     if (!rel.startsWith('tests/')) return {};
 
-    const options = context.options[0] || {};
-    const baseline = options.baseline || loadBaselineFile();
+    const baseline = options.baseline || loadBaselineFile(options.baselinePath || BASELINE_PATH);
     const sourceCode = context.sourceCode || context.getSourceCode();
 
     /** @type {Array<{node: object, key: string, value: number}>} */
@@ -186,9 +203,53 @@ const rule = {
       }
     }
 
+    /** Local names bound to a child_process function or a process-seam export. */
+    const spawnAliases = new Set();
+
+    function requireSource(node) {
+      return node && node.type === 'CallExpression' && node.callee.type === 'Identifier' &&
+        node.callee.name === 'require' && node.arguments.length === 1
+        ? stringValue(node.arguments[0])
+        : null;
+    }
+
+    function calleeName(callee) {
+      if (callee.type === 'Identifier') return callee.name;
+      if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier') {
+        return callee.property.name;
+      }
+      return null;
+    }
+
+    /** True when `call` is a spawn site: its options object is where a child's bound lives. */
+    function isSpawnCall(call) {
+      const name = calleeName(call.callee);
+      if (name === null || NOT_A_SPAWN_RE.test(name)) return false;
+      if (call.callee.type === 'Identifier' && spawnAliases.has(name)) return true;
+      return CHILD_PROCESS_FNS.has(name) || SEAM_FNS.has(name) || SPAWN_NAME_RE.test(name);
+    }
+
     return {
+      VariableDeclarator(node) {
+        if (node.id.type !== 'ObjectPattern') return;
+        const source = requireSource(node.init);
+        if (source === null) return;
+        const fns = CHILD_PROCESS_SOURCES.has(source) ? CHILD_PROCESS_FNS : SEAM_MODULE_RE.test(source) ? SEAM_FNS : null;
+        if (fns === null) return;
+        for (const prop of node.id.properties) {
+          if (prop.type !== 'Property' || prop.computed) continue;
+          const key = keyName(prop);
+          const target = prop.value.type === 'AssignmentPattern' ? prop.value.left : prop.value;
+          if (key !== null && fns.has(key) && target.type === 'Identifier') spawnAliases.add(target.name);
+        }
+      },
+
       Property(node) {
-        if (!node.parent || node.parent.type !== 'ObjectExpression') return;
+        const literal = node.parent;
+        if (!literal || literal.type !== 'ObjectExpression') return;
+        const call = literal.parent;
+        if (!call || call.type !== 'CallExpression' || !call.arguments.includes(literal)) return;
+        if (!isSpawnCall(call)) return;
         const key = keyName(node);
         if (key === null || !TIMEOUT_KEYS.has(key)) return;
         const value = evalNumeric(node.value);

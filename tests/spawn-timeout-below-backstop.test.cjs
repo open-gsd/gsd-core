@@ -13,10 +13,12 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { RuleTester, Linter } = require('eslint');
 
 const fc = require('./helpers/fast-check-setup.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
 const { DEFAULT_TIMEOUT_MS: FLOOR } = require('./helpers/process-seam.cjs');
 const { PROBE_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const rule = require('../eslint-rules/spawn-timeout-below-backstop.cjs');
@@ -32,15 +34,15 @@ const ruleTester = new RuleTester({
 
 const SITE = [{ messageId: 'belowBackstop' }];
 
-/** Lint `code` with the rule alone; `baseline` replaces the baseline file. */
-function lint(code, { filename = FILE, baseline = {} } = {}) {
-  const linter = new Linter({ configType: 'flat' });
+/** Lint `code` with the rule alone; `baseline` replaces the baseline file, `ruleOptions` adds options. */
+function lint(code, { filename = FILE, baseline = {}, cwd, ruleOptions = {} } = {}) {
+  const linter = new Linter({ configType: 'flat', ...(cwd ? { cwd } : {}) });
   return linter.verify(
     code,
     {
       languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs' },
       plugins: { local: { rules: { 'spawn-timeout-below-backstop': rule } } },
-      rules: { [RULE_ID]: ['error', { baseline }] },
+      rules: { [RULE_ID]: ['error', { baseline, ...ruleOptions }] },
     },
     { filename },
   );
@@ -108,7 +110,118 @@ describe('spawn-timeout-below-backstop: the #7148 shape', () => {
     assert.match(message.message, /timeoutMs: 8000/);
     assert.ok(message.message.includes(String(FLOOR)), message.message);
     assert.ok(message.message.includes('#7148'), message.message);
-    assert.match(message.message, /Completion should decide/);
+    assert.match(message.message, /Let completion decide/);
+  });
+});
+
+describe('spawn-timeout-below-backstop: which calls count as a spawn', () => {
+  test('node:test options, polling helpers and nested fixture data are never reported', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `test('x', { timeout: 5000 }, fn);`, filename: FILE },
+        { code: `describe('x', { timeout: 5000 }, () => {});`, filename: FILE },
+        { code: `it('x', { timeout: 5000 }, fn);`, filename: FILE },
+        { code: `before(fn, { timeout: 5000 });`, filename: FILE },
+        { code: `waitFor(cond, { timeoutMs: 2000 });`, filename: FILE },
+        { code: `waitForRecord(cond, { timeoutMs: 2000 });`, filename: FILE },
+        { code: `const settings = { hooks: [{ type: 'command', command: 'x', timeout: 10 }] };`, filename: FILE },
+        { code: `writeSettings(dir, { hooks: [{ timeout: 10 }] });`, filename: FILE },
+        { code: `run(p, { opts: { timeout: 5000 } });`, filename: FILE },
+        { code: `const o = { timeout: 5000 };\nrun(p, o);`, filename: FILE },
+        { code: `foo(p, { timeout: 5000 });`, filename: FILE },
+      ],
+      invalid: [],
+    });
+  });
+
+  test('child_process functions, process-seam exports and spawn-named wrappers are spawn sites', () => {
+    ruleTester.run(RULE_ID, rule, {
+      valid: [
+        { code: `const { runNode: n } = require('./other.cjs');\nn(['a'], { timeoutMs: 5000 });`, filename: FILE },
+        { code: `const { spawnSync: ss } = require('./other.cjs');\nss(c, a, { timeout: 5000 });`, filename: FILE },
+      ],
+      invalid: [
+        { code: `execFileSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `spawn(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `execFile(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `cp.spawnSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `require('node:child_process').execFileSync(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { spawnSync: ss } = require('node:child_process');\nss(c, a, { timeout: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { runNode: n } = require('./helpers/process-seam.cjs');\nn(['a'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+        { code: `const { runHook: runHookSeam } = require('../helpers/process-seam');\nrunHookSeam(p, [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+        { code: `spawnSeam('node', [], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+        { code: `runGit(['status'], { timeoutMs: 5000 });`, filename: FILE, errors: SITE },
+        {
+          code: `const GIT_TIMEOUT_MS = 15000;\ngitOrThrow(args, { timeout: GIT_TIMEOUT_MS });`,
+          filename: FILE,
+          errors: SITE,
+        },
+        {
+          code: `const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');\ngitOrThrow(args, { timeout: GIT_TIMEOUT_MS });`,
+          filename: FILE,
+          errors: SITE,
+        },
+      ],
+    });
+  });
+});
+
+describe('spawn-timeout-below-backstop: paths come from the repo root, not the cwd', () => {
+  const SITE_CODE = 'run(p, { timeout: 5000 });';
+  const elsewhere = os.tmpdir();
+
+  test('an absolute path inside the repo is in scope when the linter cwd is elsewhere', () => {
+    const file = path.join(REPO_ROOT, 'tests', 'zz-fixture.test.cjs');
+    const messages = lint(SITE_CODE, { filename: file, cwd: elsewhere });
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].messageId, 'belowBackstop');
+  });
+
+  test('a baseline entry is matched by the repo-relative path from any cwd', () => {
+    const file = path.join(REPO_ROOT, 'tests', 'zz-fixture.test.cjs');
+    const messages = lint(SITE_CODE, { filename: file, cwd: elsewhere, baseline: { 'tests/zz-fixture.test.cjs': 1 } });
+    assert.deepEqual(messages, []);
+  });
+
+  test('a file outside the repo is out of scope even when it sits in a tests/ directory', () => {
+    const file = path.join(elsewhere, 'tests', 'zz-fixture.test.cjs');
+    assert.deepEqual(lint(SITE_CODE, { filename: file, cwd: elsewhere }), []);
+  });
+
+  test('the root option moves the scope to a fixture tree', () => {
+    const root = path.join(elsewhere, 'zz-7148-root');
+    const file = path.join(root, 'tests', 'a.test.cjs');
+    assert.equal(lint(SITE_CODE, { filename: file, ruleOptions: { root } }).length, 1);
+  });
+});
+
+describe('spawn-timeout-below-backstop: the baseline file is re-read when it changes', () => {
+  test('a regenerated baseline is picked up by the same process', (t) => {
+    const dir = createTempDir('gsd-7148-cache-');
+    t.after(() => cleanup(dir));
+    const baselinePath = path.join(dir, 'baseline.json');
+    const code = 'run(p, { timeout: 5000 });';
+    const useFile = { baselinePath };
+    const lintFromFile = () => {
+      const linter = new Linter({ configType: 'flat' });
+      return linter.verify(
+        code,
+        {
+          languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs' },
+          plugins: { local: { rules: { 'spawn-timeout-below-backstop': rule } } },
+          rules: { [RULE_ID]: ['error', useFile] },
+        },
+        { filename: FILE },
+      );
+    };
+
+    assert.equal(lintFromFile().length, 1, 'no baseline file: the site is reported');
+    fs.writeFileSync(baselinePath, JSON.stringify({ [FILE]: 1 }));
+    assert.deepEqual(lintFromFile(), [], 'an entry for the file admits its one site');
+    fs.writeFileSync(baselinePath, JSON.stringify({}));
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(baselinePath, later, later);
+    assert.equal(lintFromFile().length, 1, 'the emptied baseline is re-read once its mtime moves');
   });
 });
 

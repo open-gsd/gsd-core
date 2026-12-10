@@ -1075,3 +1075,53 @@ describe('#3271: hook fan-out timeout class', () => {
     );
   });
 });
+
+describe('#7148: requireExited', () => {
+  const rawKilled = (error, signal) => toSeamResult({ error, status: null, signal, stdout: '', stderr: 'tail-marker' });
+
+  test('returns the same result for a child that exited zero', (t) => {
+    const tmpDir = createTempDir('gsd-7148-require-exited-');
+    t.after(() => cleanup(tmpDir));
+    const fixture = writeFixture(tmpDir, 'exit.cjs', FIXTURE_EXIT);
+    const result = runNode([fixture, '0', 'out']);
+    assert.equal(processSeam.requireExited(result, 'fixture'), result);
+  });
+
+  test('does not throw for a non-zero exit: the caller asserts on exitCode', (t) => {
+    const tmpDir = createTempDir('gsd-7148-require-exited-');
+    t.after(() => cleanup(tmpDir));
+    const fixture = writeFixture(tmpDir, 'exit.cjs', FIXTURE_EXIT);
+    const result = runNode([fixture, '3']);
+    assert.equal(result.outcome, OUTCOME.EXITED);
+    assert.equal(processSeam.requireExited(result, 'fixture').exitCode, 3);
+  });
+
+  test('throws for a timed-out child, naming the label, the outcome and the stderr tail', () => {
+    const timedOut = rawKilled(Object.assign(new Error('x ETIMEDOUT'), { code: 'ETIMEDOUT' }), 'SIGTERM');
+    assert.equal(timedOut.outcome, OUTCOME.TIMED_OUT);
+    assert.throws(
+      () => processSeam.requireExited(timedOut, 'context-monitor hook'),
+      (error) => error.message.startsWith('context-monitor hook did not run to completion: ')
+        && error.message.includes(`outcome=${OUTCOME.TIMED_OUT}`)
+        && error.message.includes('tail-marker'),
+    );
+  });
+
+  test('throws for a child killed by a signal and for a spawn that never started', () => {
+    const killed = rawKilled(undefined, 'SIGKILL');
+    assert.equal(killed.outcome, OUTCOME.KILLED);
+    assert.throws(() => processSeam.requireExited(killed, 'fixture'), /outcome=killed/);
+    const neverStarted = toSeamResult({ error: Object.assign(new Error('x ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: '', stderr: '' });
+    assert.equal(neverStarted.outcome, OUTCOME.SPAWN_FAILED);
+    assert.throws(() => processSeam.requireExited(neverStarted, 'fixture'), /outcome=spawn_failed/);
+  });
+
+  test('the stderr tail is capped at the seam tail length', () => {
+    const long = `${'a'.repeat(5000)}END`;
+    const result = toSeamResult({ error: undefined, status: null, signal: 'SIGKILL', stdout: '', stderr: long });
+    assert.throws(
+      () => processSeam.requireExited(result, 'fixture'),
+      (error) => error.message.endsWith('END') && error.message.length < long.length,
+    );
+  });
+});

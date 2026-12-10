@@ -120,3 +120,27 @@ describe('gen-spawn-timeout-baseline: no mode', () => {
     assert.equal(fs.existsSync(fx.baselinePath), false);
   });
 });
+
+describe('gen-spawn-timeout-baseline: arguments and failures', () => {
+  test('an option whose value is the next flag is a usage error and writes nothing', (t) => {
+    const fx = makeFixture(t);
+    const r = runNode([GENERATOR, '--root', '--write', '--baseline', fx.baselinePath]);
+    assert.equal(r.exitCode, 2, r.stderr);
+    assert.equal(fs.existsSync(fx.baselinePath), false);
+  });
+
+  test('an option with no value at the end of argv is a usage error', (t) => {
+    const fx = makeFixture(t);
+    const r = runNode([GENERATOR, '--write', '--root', fx.root, '--baseline']);
+    assert.equal(r.exitCode, 2, r.stderr);
+    assert.equal(fs.existsSync(fx.baselinePath), false);
+  });
+
+  test('an error inside main is printed and exits non-zero, not swallowed as an unhandled rejection', (t) => {
+    const fx = makeFixture(t);
+    fs.writeFileSync(fx.baselinePath, '{ not json');
+    const r = runNode([GENERATOR, '--check', '--root', fx.root, '--baseline', fx.baselinePath]);
+    assert.equal(r.exitCode, 1, r.stderr);
+    assert.ok(r.stderr.startsWith('spawn-timeout baseline: '), r.stderr);
+  });
+});

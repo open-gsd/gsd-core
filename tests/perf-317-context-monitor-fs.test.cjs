@@ -30,31 +30,15 @@ const { cleanup } = require('./helpers.cjs');
 const {
   runHook: runHookSeam,
   runNode,
-  OUTCOME,
-  formatSeamResult,
+  requireExited,
 } = require('./helpers/process-seam.cjs');
 
 const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 const tmpDir = os.tmpdir();
 
-/**
- * Completion decides, not a wall clock (#7148). Every spawn in this file goes
- * through the process seam with stdin closed after the payload, so a child ends
- * when it exits; the seam's own hang backstop is the only bound. A spawn the
- * seam did not see EXIT (killed, timed out, never started) throws here with the
- * seam's one-line account, instead of surfacing as empty stdout and a JSON
- * parse error that hides which child failed.
- *
- * @param {object} r - a process-seam result
- * @param {string} label - what was spawned, for the failure message
- * @returns {object} r, unchanged
- */
-function requireExited(r, label) {
-  if (r.outcome === OUTCOME.EXITED) return r;
-  throw new Error(
-    `${label} did not run to completion: ${formatSeamResult(r)}\nstderr: ${String(r.stderr).slice(-2000)}`
-  );
-}
+// Completion decides, not a wall clock (#7148): every spawn here goes through the process seam
+// with the 60000 ms default as the only bound, and requireExited throws for a child that did not
+// exit, so a kill never surfaces as empty stdout and a JSON parse error.
 
 /**
  * Spawn the context-monitor hook with the given options.
@@ -418,7 +402,7 @@ function runHook(sessionId, remainingPct, cwd) {
 
 /**
  * Run gsd-tools state record-session synchronously.
- * Returns { exitCode, stdout, stderr }.
+ * Returns { exitCode, stdout, stderr }; a child that did not exit throws.
  * Used to verify the persistence seam deterministically without relying on
  * the fire-and-forget subprocess timing that caused flake (#3726).
  */
@@ -428,8 +412,6 @@ function runRecordSession(cwd, stoppedAt) {
   ), 'gsd-tools state record-session');
   return {
     exitCode: result.exitCode,
-    signal: result.signal,
-    error: undefined,
     stdout: result.stdout,
     stderr: result.stderr,
   };
@@ -570,7 +552,7 @@ describe('#1974 context exhaustion auto-record', () => {
     assert.strictEqual(
       recordResult.exitCode,
       0,
-      `record-session should exit 0 (signal=${recordResult.signal || 'none'} error=${recordResult.error ? recordResult.error.message : 'none'}): ${recordResult.stderr}`
+      `record-session should exit 0: ${recordResult.stderr}`
     );
     const content = fs.readFileSync(statePath, 'utf-8');
     assert.match(content, /context exhaustion at 80% \(2026-01-01\)/, 'STATE.md must contain direct record-session value');

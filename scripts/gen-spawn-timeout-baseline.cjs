@@ -30,7 +30,7 @@ async function measure(root) {
       files: ['tests/**/*.cjs'],
       plugins: { local: { rules: { 'spawn-timeout-below-backstop': rule } } },
       languageOptions: { sourceType: 'commonjs', ecmaVersion: 'latest' },
-      rules: { [RULE_ID]: ['error', { baseline: {} }] },
+      rules: { [RULE_ID]: ['error', { baseline: {}, root }] },
     }],
   });
   const results = await eslint.lintFiles(['tests/**/*.cjs']);
@@ -60,16 +60,32 @@ function staleEntries(baseline, counts, root) {
   return stale;
 }
 
+const USAGE = 'usage: node scripts/gen-spawn-timeout-baseline.cjs --write | --check [--root <dir>] [--baseline <path>]\n';
+
+class UsageError extends Error {}
+
+/** The value after `name`, or `fallback` when the flag is absent; a missing value or a following flag is a usage error. */
 function option(argv, name, fallback) {
   const i = argv.indexOf(name);
-  return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
+  if (i < 0) return fallback;
+  const value = argv[i + 1];
+  if (value === undefined || value.startsWith('--')) throw new UsageError(`${name} needs a value`);
+  return value;
 }
 
 async function main(argv = process.argv.slice(2)) {
-  const root = path.resolve(option(argv, '--root', DEFAULT_ROOT));
-  const baselinePath = path.resolve(
-    option(argv, '--baseline', path.join(root, 'eslint-rules', 'spawn-timeout-below-backstop.baseline.json')),
-  );
+  let root;
+  let baselinePath;
+  try {
+    root = path.resolve(option(argv, '--root', DEFAULT_ROOT));
+    baselinePath = path.resolve(
+      option(argv, '--baseline', path.join(root, 'eslint-rules', 'spawn-timeout-below-backstop.baseline.json')),
+    );
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    process.stderr.write(`spawn-timeout baseline: ${error.message}\n${USAGE}`);
+    return 2;
+  }
   const counts = await measure(root);
 
   if (argv.includes('--check')) {
@@ -88,10 +104,18 @@ async function main(argv = process.argv.slice(2)) {
     process.stdout.write(`spawn-timeout baseline: wrote ${Object.keys(counts).length} files\n`);
     return 0;
   }
-  process.stderr.write('usage: node scripts/gen-spawn-timeout-baseline.cjs --write | --check [--root <dir>] [--baseline <path>]\n');
+  process.stderr.write(USAGE);
   return 2;
 }
 
-if (require.main === module) main().then((code) => { process.exitCode = code; });
+if (require.main === module) {
+  main().then(
+    (code) => { process.exitCode = code; },
+    (error) => {
+      process.stderr.write(`spawn-timeout baseline: ${error && error.stack ? error.stack : error}\n`);
+      process.exitCode = 1;
+    },
+  );
+}
 
 module.exports = { measure, render, staleEntries, main };
