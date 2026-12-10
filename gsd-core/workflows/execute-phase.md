@@ -382,7 +382,7 @@ Branch on `$DECISION` — it already applies the order (filter, blocked, not-rea
   WAITING on incomplete predecessors, not finished — report it by name and exit (`execute-phase/steps/ready-wave-gate.md`).
 - **`resume-at-gates`** — the owner routes to execute-phase when the verify step never ran
   (`VERIFY_STATUS == missing`, #2868) and when covered source changed after the verifier ran (#4682), on both
-  sides of `PHASE_MARKED`; also `skipped` while unmarked (#6943: gates rerun, verifier stays off). Report `$VERIFY_STATUS` with:
+  sides of `PHASE_MARKED`. Report `$VERIFY_STATUS` with:
   `"All {plan_count} plans are summarized but no VERIFICATION.md exists — resuming at the phase gates (#2868)."`
   (or, for a stale report, "…verification is stale — resuming at the phase gates to re-run the verifier (#4682).")
      SKIP `cross_ai_delegation`, `execute_waves` and `checkpoint_handling` — there is no wave work
@@ -397,7 +397,7 @@ Branch on `$DECISION` — it already applies the order (filter, blocked, not-rea
      `update_roadmap`. Never skip `aggregate_results`, `code_review_gate` or `regression_gate` on
      this path — the manual workaround this replaces skipped all three, and that gap is the reason
      this route exists rather than telling users to spawn the verifier by hand.
-- **`update-roadmap`** — the report is fresh and `passed`, but the phase is not marked complete: the run died
+- **`update-roadmap`** — the report is fresh and `passed` (or `skipped`, #6943), but the phase is not marked complete: the run died
   between `verify_phase_goal` and `update_roadmap` (#3684). Verification EXISTS — do not redo it or the gates
   already run. Report `"Phase {X} is verified but never marked complete — resuming at update_roadmap (#3684)."`
   and continue directly at `update_roadmap`; the tail steps then run in their normal order. This is the ONLY
@@ -1332,7 +1332,7 @@ These items are tracked and will appear in `/gsd:progress` and `/gsd:audit-uat`.
 ```
 
 ```bash
-gsd_run query commit "docs(phase-{X}): complete phase execution" --files "{roadmap_path}" "{state_path}" "{requirements_path}" {phase_dir}/*-VERIFICATION.md
+gsd_run query commit "docs(phase-{X}): complete phase execution" --files "{roadmap_path}" "{state_path}" "{requirements_path}" {phase_dir}/*-VERIFICATION.md {phase_dir}/GATES.json
 ```
 </step>
 

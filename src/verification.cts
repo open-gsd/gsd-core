@@ -90,10 +90,12 @@ type Scope = planningScopeMod.Scope;
  *   - `phase_dir_not_found` there was no phase directory to look in (ADR-5057
  *                           amendment 2, #4987) — a usage error, never
  *                           `execute-phase`
- *   - `skipped`             no report, every plan summarized, and the project
- *                           sets `workflow.verifier: false` (#6943): the user
- *                           turned the verifier off. No report claims it and
- *                           no agent writes it (ADR-3180 Amendment 11)
+ *   - `skipped`             no report, every plan summarized, the project
+ *                           sets `workflow.verifier: false` (#6943), and the
+ *                           gates before the verifier are recorded for the
+ *                           current plan set (`GATES.json`): the user turned
+ *                           the verifier off. No report claims it and no agent
+ *                           writes it (ADR-3180 Amendment 11)
  *
  * An out-of-set report status is NOT a member either: the reader throws, and
  * `isPhaseComplete`'s no-throw projection of it is `status: null` with scope
@@ -1316,7 +1318,37 @@ interface RouteResultContext {
   message?: string;
   /** #4817: the stale diagnostic's detail — which artifacts the report never covered, and whether a covered file also changed. */
   staleDetail?: StaleDetail;
+  /**
+   * #6943 (Minor 1 on #7070): the verifier is off, so this report cannot be regenerated —
+   * route from VERIFIER_OFF_REPORT_ROUTES instead of VERIFICATION_ROUTES.
+   */
+  verifierOff?: boolean;
 }
+
+/**
+ * #6943 (Minor 1 on #7070): with `workflow.verifier: false`, execute-phase never regenerates a
+ * report, so routing a stale or status-less report back to it would stop on the same report again,
+ * and an unparseable one gains a second remedy. These name the way out and route nowhere, so
+ * `verification all-summarized` presents them instead of rerunning the gates.
+ */
+const VERIFIER_OFF_REMEDY = 'delete it (execute-phase then reruns the gates and reads skipped), or set workflow.verifier to true and re-run execute-phase.';
+const VERIFIER_OFF_REPORT_ROUTES: Readonly<Partial<Record<VerificationStatus, Readonly<VerificationRoute>>>> = Object.freeze({
+  stale: Object.freeze<VerificationRoute>({
+    next_action: `Verification is stale, and workflow.verifier is false, so execute-phase never regenerates the *-VERIFICATION.md: ${VERIFIER_OFF_REMEDY}`,
+    command: '',
+    tail: '',
+  }),
+  missing: Object.freeze<VerificationRoute>({
+    next_action: `The *-VERIFICATION.md has no status, and workflow.verifier is false, so execute-phase never regenerates it: ${VERIFIER_OFF_REMEDY}`,
+    command: '',
+    tail: '',
+  }),
+  unparseable: Object.freeze<VerificationRoute>({
+    next_action: `The *-VERIFICATION.md frontmatter is not parseable YAML, and workflow.verifier is false: fix its syntax, ${VERIFIER_OFF_REMEDY}`,
+    command: '',
+    tail: '',
+  }),
+});
 
 /** At most this many uncovered artifact names are spelled out in `next_action`; the rest are counted. */
 const STALE_NAMED_ARTIFACT_LIMIT = 5;
@@ -1347,14 +1379,15 @@ function staleNextAction(detail: StaleDetail): string {
  * same table entry, so they cannot disagree.
  */
 function routeResult(status: VerificationStatus, ctx: RouteResultContext): VerificationStatusResult {
-  const entry = VERIFICATION_ROUTES[status];
+  const offEntry = ctx.verifierOff ? VERIFIER_OFF_REPORT_ROUTES[status] : undefined;
+  const entry = offEntry ?? VERIFICATION_ROUTES[status];
   const detail = status === VERIFICATION_STATUS.STALE && ctx.staleDetail
     && (ctx.staleDetail.uncovered.length > 0 || ctx.staleDetail.moved.length > 0)
     ? ctx.staleDetail
     : undefined;
   return {
     status,
-    next_action: detail ? staleNextAction(detail) : entry.next_action,
+    next_action: detail && !offEntry ? staleNextAction(detail) : entry.next_action,
     next_command: projectNextCommand(entry.command, ctx.runtime, `${ctx.phaseArg}${entry.tail}`),
     route: entry.command,
     ...(ctx.message !== undefined ? { message: ctx.message } : {}),
@@ -1871,18 +1904,77 @@ function workflowVerifierOff(ctx: ProjectContext): boolean {
 }
 
 /**
- * #6943: a phase with no report reads `skipped`, not `missing`, exactly when it
- * is a phase directory (its parent is `phases/` or a milestone archive's
- * `<v>-phases/`; a quick task directory keeps `missing`, since quick runs its
- * own verifier whatever the toggle says), every plan is summarized (an
- * unexecuted phase is still `missing`), and `workflowVerifierOff`. The config
- * is read last, only for a phase that passed the cheaper checks.
+ * #6943 (Nit 2 on #7070): a phase directory of this project — its parent is
+ * `phases/` (a workstream's included) or a milestone archive's `<v>-phases/`,
+ * and it sits in the planning tree (the `.planning` entry, or the store it
+ * points at). A quick task directory, or a `phases/` directory elsewhere, is
+ * not one. A relative path resolves against the project root, never the
+ * process cwd.
+ */
+function isPlanningPhaseDirectory(phaseDir: string, ctx: ProjectContext): boolean {
+  const resolved = path.resolve(ctx.projectRoot, phaseDir);
+  const parent = path.basename(path.dirname(resolved));
+  if (parent !== 'phases' && !parent.endsWith('-phases')) return false;
+  return isContainedIn(resolved, path.join(ctx.projectRoot, '.planning')) || isContainedIn(resolved, ctx.planningRoot);
+}
+
+/**
+ * #6943: the owner's preconditions for `skipped` other than the gates record:
+ * a planning phase directory (a quick task directory keeps `missing`, since
+ * quick runs its own verifier whatever the toggle says), every plan
+ * summarized (an unexecuted phase is still `missing`), and
+ * `workflowVerifierOff`. The config is read last, only for a phase that
+ * passed the cheaper checks. The caller has already found no report file.
  */
 function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
-  const parent = path.basename(path.dirname(path.resolve(phaseDir)));
-  if (parent !== 'phases' && !parent.endsWith('-phases')) return false;
+  if (!isPlanningPhaseDirectory(phaseDir, ctx)) return false;
   if (!scanPhasePlans(phaseDir).completed) return false;
   return workflowVerifierOff(ctx);
+}
+
+/**
+ * #6943 (Major 1 on #7070): the record `verification record-gates` writes in
+ * the phase directory when the verify step reaches the verifier with the
+ * verifier off, so every gate before it (security, code review, close-parent,
+ * regression) has run without halting. It is not a report: it carries no
+ * status, no agent writes it, and `resolveVerificationFile` never reads it.
+ */
+const GATES_RECORD_FILE = 'GATES.json';
+
+/**
+ * The phase's plan set as the gates saw it: every plan and summary file on
+ * disk (superseded ones included), by phase-relative name and content (CRLF
+ * folded to LF, so a checkout's line endings do not move it). A new plan, a
+ * new or rewritten summary, or a renamed file moves the digest. null when the
+ * scan is incomplete or a file cannot be read, which fails closed.
+ */
+function planSetDigest(phaseDir: string): string | null {
+  const scan = scanPhasePlans(phaseDir);
+  if (scan.scope !== SCOPE.COMPLETE) return null;
+  const files = [...new Set([...scan.allPlanFiles, ...scan.summaryFiles].map(toPosix))].sort();
+  const aggregate = crypto.createHash('sha256');
+  try {
+    for (const rel of files) {
+      const text = fs.readFileSync(path.join(phaseDir, rel), 'utf-8').replace(/\r\n/g, '\n');
+      aggregate.update(`${rel}\n${crypto.createHash('sha256').update(text, 'utf-8').digest('hex')}\n`);
+    }
+  } catch {
+    return null;
+  }
+  return `sha256:${aggregate.digest('hex')}`;
+}
+
+/** The gates record exists and was written for exactly the phase's current plan set. */
+function gatesRecordedForPlanSet(phaseDir: string): boolean {
+  let recorded: unknown;
+  try {
+    recorded = JSON.parse(fs.readFileSync(path.join(phaseDir, GATES_RECORD_FILE), 'utf-8'));
+  } catch {
+    return false;
+  }
+  if (recorded === null || typeof recorded !== 'object') return false;
+  const digest = planSetDigest(phaseDir);
+  return digest !== null && (recorded as { plan_set_digest?: unknown }).plan_set_digest === digest;
 }
 
 interface VerificationStatusResult {
@@ -2007,8 +2099,9 @@ function findStaleVerificationSummary(
  *    none is canonical — #3357/#3511; and, when the directory's only report
  *    is a bare `VERIFICATION.md`, that file — #4187, matching
  *    `verification.resolve-file`). If none → status 'missing', or 'skipped'
- *    when every plan is summarized and `workflow.verifier` is `false` (#6943;
- *    a report file without a `status` stays 'missing').
+ *    when every plan is summarized, `workflow.verifier` is `false` and the
+ *    gates are recorded for the current plan set (#6943; a report file
+ *    without a `status` stays 'missing').
  * 2. Extract `status` from FRONTMATTER ONLY via the shared extractFrontmatter
  *    parser (DEFECT.FRONTMATTER-SCALAR-BROAD-GREP fix — parser anchors at byte 0).
  *    If no frontmatter block or no `status` key → status 'missing'.
@@ -2064,6 +2157,10 @@ function readVerificationStatus(
   const phaseArg = phaseArgSource ? ` ${phaseArgSource}` : '';
   const route = (status: VerificationStatus, extra: Partial<RouteResultContext> = {}): VerificationStatusResult =>
     routeResult(status, { runtime, phaseArg, ...extra });
+  // #6943 (Minor 1 on #7070): a report this phase has but execute-phase cannot regenerate under the
+  // toggle (stale, status-less, unparseable) names the remedy instead of routing back into the step.
+  const reportRoute = (status: VerificationStatus, extra: Partial<RouteResultContext> = {}): VerificationStatusResult =>
+    route(status, { ...extra, verifierOff: isPlanningPhaseDirectory(phaseDir, opts.ctx) && workflowVerifierOff(opts.ctx) });
 
   // Steps 0-2 (no phase dir → usage error; find the report; parse its
   // frontmatter and judge `status`) are the frontmatter-only locator shared
@@ -2076,11 +2173,14 @@ function readVerificationStatus(
     return route(VERIFICATION_STATUS.PHASE_DIR_NOT_FOUND, { message: phaseDirNotFoundMessage(phaseDir) });
   }
   if (located.kind === 'missing') {
-    // #6943: any report file, even one without a `status`, wins over the toggle.
-    const skipped = located.noReport === true && verifierTurnedOff(phaseDir, opts.ctx);
+    // #6943: any report file, even one without a `status`, wins over the toggle. Major 1 on #7070:
+    // `skipped` also needs the gates recorded for the current plan set, or a halted gate, a new plan
+    // or a re-executed summary would read complete without the gates having run for it.
+    if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING);
+    const skipped = verifierTurnedOff(phaseDir, opts.ctx) && gatesRecordedForPlanSet(phaseDir);
     return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
   }
-  if (located.kind === 'unparseable') return route(VERIFICATION_STATUS.UNPARSEABLE);
+  if (located.kind === 'unparseable') return reportRoute(VERIFICATION_STATUS.UNPARSEABLE);
   const { status: reportStatus, fm } = located;
 
   // #4155: a report that declares a covered-input fingerprint is checked by
@@ -2190,7 +2290,7 @@ function readVerificationStatus(
   if (isStale) {
     // #4682 / #5118: the one stale route — execute-phase's verify_phase_goal
     // step re-runs the verifier, regenerating VERIFICATION.md and its digest.
-    return route(VERIFICATION_STATUS.STALE, staleDetail ? { staleDetail } : {});
+    return reportRoute(VERIFICATION_STATUS.STALE, staleDetail ? { staleDetail } : {});
   }
 
   // 3. Route the writer-set member through the one table.
@@ -2348,6 +2448,41 @@ function cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefi
   output(result, raw);
 }
 
+/**
+ * #6943 (Major 1 on #7070): `verification record-gates <phase-dir>` — what execute-phase's
+ * verify step runs in place of the verifier dispatch when `workflow.verifier` is false. The
+ * step reaches it only after every gate before the verifier ran without halting, so it writes
+ * `GATES.json` with the digest of the phase's current plan set, and the owner then reads
+ * `skipped` for exactly that set. It records only what the owner would read as `skipped`:
+ * otherwise it writes nothing and answers `recorded: false` with the reason (exit 0), and the
+ * verdict read that follows reports the phase's real status. A re-run writes the same bytes.
+ */
+function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void {
+  if (!phaseDirArg) {
+    error('phase directory required for verification.record-gates');
+    return;
+  }
+  const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
+  const refuse = (reason: string): void => output({ recorded: false, reason }, raw);
+  const located = locatePhaseReport(phaseDir, defaultFsImpl);
+  if (located.kind === 'phase_dir_not_found') {
+    error(phaseDirNotFoundMessage(phaseDir));
+    return;
+  }
+  if (!isPlanningPhaseDirectory(phaseDir, ctx)) return refuse('not_a_phase_directory');
+  if (!(located.kind === 'missing' && located.noReport === true)) return refuse('report_exists');
+  if (!workflowVerifierOff(ctx)) return refuse('verifier_on');
+  if (!verifierTurnedOff(phaseDir, ctx)) return refuse('plans_not_summarized');
+  const digest = planSetDigest(phaseDir);
+  if (digest === null) return refuse('plan_set_unreadable');
+  const file = path.join(phaseDir, GATES_RECORD_FILE);
+  const content = `${JSON.stringify({ plan_set_digest: digest }, null, 2)}\n`;
+  let current: string | null = null;
+  try { current = fs.readFileSync(file, 'utf-8'); } catch { /* no record yet */ }
+  if (current !== content) platformWriteSync(file, content, { verbatim: true });
+  output({ recorded: true, file, plan_set_digest: digest }, raw);
+}
+
 // ─── The all-plans-summarized decision (#6096) ───────────────────────────────────
 
 /**
@@ -2362,9 +2497,9 @@ const ALL_SUMMARIZED_DECISION = Object.freeze({
   EXIT_BLOCKED: 'exit-blocked',
   /** A plan was skipped because `ready: false`: the phase is waiting on predecessors. */
   EXIT_NOT_READY: 'exit-not-ready',
-  /** The owner routes to execute-phase (no report, or stale), or `skipped` and not marked (#6943): resume at the gates. */
+  /** The owner routes to execute-phase (no report, or stale): resume at the verification gates. */
   RESUME_AT_GATES: 'resume-at-gates',
-  /** Verified and not yet marked complete: resume at update_roadmap. */
+  /** Verified (or skipped, #6943) and not yet marked complete: resume at update_roadmap. */
   UPDATE_ROADMAP: 'update-roadmap',
   /** Verified (or skipped, #6943) and marked complete: nothing to do. */
   EXIT_UNCHANGED: 'exit-unchanged',
@@ -2398,9 +2533,8 @@ function decideAllSummarized(
   if (facts.notReadySkip) return ALL_SUMMARIZED_DECISION.EXIT_NOT_READY;
   if (result === null) throw new TypeError('decideAllSummarized: the owner status is required when no plan-index exit applies');
   if (result.route === 'execute-phase') return ALL_SUMMARIZED_DECISION.RESUME_AT_GATES;
-  // #6943: `skipped` says the verifier is off, not that the gates before it ran. An unmarked
-  // phase resumes at the gates (the step skips the dispatch); only `phase complete` marks it.
-  if (result.status === VERIFICATION_STATUS.SKIPPED && !facts.phaseMarked) return ALL_SUMMARIZED_DECISION.RESUME_AT_GATES;
+  // #6943: `skipped` is read only with the gates recorded for the current plan set, so it resumes
+  // like `passed`; with no record the owner reads `missing`, which resumes at the gates above.
   if (verificationCompletesPhase(result.status)) {
     return facts.phaseMarked ? ALL_SUMMARIZED_DECISION.EXIT_UNCHANGED : ALL_SUMMARIZED_DECISION.UPDATE_ROADMAP;
   }
@@ -3031,7 +3165,9 @@ const verificationModule = {
   isPhaseComplete,
   verificationCompletesPhase,
   workflowVerifierOff,
+  GATES_RECORD_FILE,
   cmdVerificationStatus,
+  cmdVerificationRecordGates,
   ALL_SUMMARIZED_DECISION,
   decideAllSummarized,
   parseAllSummarizedFacts,
