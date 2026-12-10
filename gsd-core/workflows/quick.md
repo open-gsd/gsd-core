@@ -697,9 +697,9 @@ STATE.md is a digest: the row names the task, the task's SUMMARY.md holds the de
 `TASK_TITLE` to a one-line title of at most 240 characters — `${DESCRIPTION}` itself when it is
 already one short line, otherwise a summary of it. Never paste the SUMMARY or a multi-sentence
 description into the row. A longer `--task` is still written in full, but the command reports a
-`warnings` entry; if it does, shorten the title next time rather than editing the row. A quick id
-that already has its row gets no second one (#6530: the command checks at append time and reports
-`skipped: true`), so a resumed task keeps one row.
+`warnings` entry; if it does, shorten the title next time rather than editing the row. A task
+whose row exists (its quick id, Directory naming `${quick_id}-${slug}`) gets no second one (#6530:
+the command checks at append time and reports `skipped: true`), so a resumed task keeps one row.
 
 **If `$VALIDATE_MODE` (or table has Status column):**
 ```bash

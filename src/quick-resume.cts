@@ -23,8 +23,6 @@ import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import coreUtils = require('./core-utils.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
-import quickBatch = require('./quick-batch.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import auditMod = require('./audit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import io = require('./io.cjs');
@@ -35,7 +33,6 @@ const { planningDir, quickDirFrom } = planningWorkspace;
 const { resolveQuickTaskPlanFile, resolveQuickTaskSummaryFile } = auditMod;
 const { error, ERROR_REASON } = io;
 const { toPosixPath } = coreUtils;
-const { hasQuickTaskRow } = quickBatch;
 
 // The quick-id grammar `cmdInitQuick` (src/init.cts) allocates, replicated the
 // way src/quick-batch.cts replicates it: YYMMDD, a dash, three base-36 chars.
@@ -124,11 +121,13 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
 const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
 
 /**
- * `hasQuickTaskRow` (src/quick-batch.cts) for a legacy dated directory: the same
+ * `hasQuickTaskRow` (src/quick-batch.cts) for one task directory: the same
  * section and table resolution, and the row must also name `dirName` in its
  * `Directory` cell, as a whole `[0-9a-z-]` run (so `x-fix` never matches
- * `x-fix-login`). A legacy row's `#` is only its date, which two tasks from
- * the same day share. A `—` or empty cell is no answer, so false.
+ * `x-fix-login`). Named for the legacy date `#` it was written for, which two
+ * same-day tasks share; `quickTaskRowExists` now uses it for every id form,
+ * since two quick ids minted in one two-second block are equal too. A `—` or
+ * empty cell is no answer, so false.
  */
 function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName: string): boolean {
   if (!stateContent) return false;
@@ -147,16 +146,16 @@ function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName
 }
 
 /**
- * Whether STATE.md already has the row for `quickId`: `hasQuickTaskRow` for a
- * quick id or a legacy number (unique), and for a legacy 8-digit date, which
- * same-day tasks share, a row that also names `<date>-<slug>` (no slug: no
- * answer, so false). `state_row` and `quick-tasks-append`'s skip share it.
+ * Whether STATE.md already has this task's row: a row keyed `quickId` whose
+ * `Directory` cell names the task directory `<quickId>-<slug>`. The id alone is
+ * not enough for any form: a legacy date is shared by same-day tasks, and
+ * `init.quick` mints quick ids from two-second clock blocks, so two tasks
+ * started in one block share an id. No slug: no answer, so false (the caller
+ * appends; a row is never lost). `state_row` and `quick-tasks-append`'s skip
+ * share it.
  */
 function quickTaskRowExists(stateContent: string, quickId: string, slug?: string): boolean {
-  if (LEGACY_DATE_RE.test(quickId)) {
-    return typeof slug === 'string' && slug !== '' && hasLegacyQuickTaskRow(stateContent, quickId, `${quickId}-${slug}`);
-  }
-  return hasQuickTaskRow(stateContent, quickId);
+  return typeof slug === 'string' && slug !== '' && hasLegacyQuickTaskRow(stateContent, quickId, `${quickId}-${slug}`);
 }
 
 /** `<idPrefix>-PLAN.md` under `taskDir` is a regular file whose plan holds a task (an empty or truncated plan does not). */
@@ -231,8 +230,8 @@ function resolveQuickResume(ctx: ProjectContext, slug: string): QuickResumeResul
       plan_runnable: isPlanRunnable(taskDir, match.prefix),
       // The STATE.md row is keyed by the id prefix: the quick id, a legacy
       // number, or a legacy directory's date prefix (gsd-core/workflows/quick.md
-      // Step 2). Two legacy tasks of one day share that date, so a dated row
-      // must also name this directory; a quick id or a number is unique.
+      // Step 2), and it must also name this directory: same-day legacy tasks
+      // share a date, and two quick ids minted in one two-second block are equal.
       state_row: quickTaskRowExists(readStateContent(ctx), match.prefix, slug),
     },
   };
