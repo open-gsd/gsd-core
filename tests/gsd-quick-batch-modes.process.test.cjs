@@ -91,12 +91,18 @@ function initModesBlock() {
   return extractBashFence(WORKFLOW_PATH, ['query init.quick-batch', 'VALIDATE_MODE=']);
 }
 
-/** Runs quick-batch.md's init+modes block for a resume (or a new batch when `resumeId` is empty). */
-function runInitModes(t, dir, { resumeId = '', validate = false, research = false }) {
+/** A `gsd_run` stand-in whose `init.quick-batch` prints `$QB_STUB_INIT` (an init from another gsd-tools build). */
+const INIT_STUB = 'gsd_run() { case "$*" in *init.quick-batch*) printf \'%s\' "$QB_STUB_INIT" ;; esac; }';
+
+/**
+ * Runs quick-batch.md's init+modes block for a resume (or a new batch when `resumeId` is empty).
+ * With `stubInit`, `init.quick-batch` prints that text instead of running the real gsd-tools.
+ */
+function runInitModes(t, dir, { resumeId = '', validate = false, research = false, stubInit }) {
   return runBlocks(
     t,
     dir,
-    [launcherBlock(), initModesBlock(), 'printf \'VAR:SECTIONS=%s\\n\' "$(printf \'%s\' "$INIT" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).section_manifest.included.join(","))})\')"'],
+    [stubInit === undefined ? launcherBlock() : INIT_STUB, initModesBlock(), 'printf \'VAR:SECTIONS=%s\\n\' "$(printf \'%s\' "$INIT" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).section_manifest.included.join(","))})\')"'],
     {
       RESUME_BATCH_ID: resumeId,
       VALIDATE_PARAM: validate ? '--validate' : '',
@@ -105,6 +111,7 @@ function runInitModes(t, dir, { resumeId = '', validate = false, research = fals
       // The values parse-args would have set from the invocation's flags.
       VALIDATE_MODE: validate ? 'true' : 'false',
       RESEARCH_MODE: research ? 'true' : 'false',
+      QB_STUB_INIT: stubInit ?? '',
     },
     ['VALIDATE_MODE', 'RESEARCH_MODE'],
   );
@@ -238,6 +245,24 @@ describe('#6532, real bash (the shipped init block run by a shell): a new batch 
       assert.equal(res.exitCode, 0, res.stderr);
       assert.equal(res.values.VALIDATE_MODE, String(modes.includes('validate')));
       assert.equal(res.values.RESEARCH_MODE, String(modes.includes('research')));
+    });
+  }
+});
+
+// ─── An init without a modes array stops the block ──────────────────────────
+
+describe('#6532, real bash (the exit status of the shipped init block run by a shell): an init result without a modes array stops the block', () => {
+  for (const [label, stubInit] of [
+    ['a JSON init that omits modes', '{"section_manifest":{"included":[]},"quick_dir":".planning/quick"}'],
+    ['init output that is not JSON', 'not json\n{"modes":["validate"]}'],
+  ]) {
+    test(`stops on ${label} instead of dropping --validate`, (t) => {
+      const dir = createTempProject('gsd-6532-no-modes-');
+      t.after(() => cleanup(dir));
+      const res = runInitModes(t, dir, { validate: true, stubInit });
+      assert.equal(res.outcome, OUTCOME.EXITED, res.stderr);
+      assert.equal(res.exitCode, 1, 'the workflow block stops when init carries no modes array');
+      assert.equal(res.values.VALIDATE_MODE, undefined, 'no mode variable is reported after the stop');
     });
   }
 });
