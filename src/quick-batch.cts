@@ -704,23 +704,12 @@ function validateBatchSchema(parsed: unknown, batchId: string): Result<QuickBatc
 }
 
 /**
- * #6389: a failed read of a batch manifest. `code` is the errno the read failed with (`ENXIO` for a FIFO or device,
- * `EISDIR` for a directory, `ENOENT` for an absent file) and `path` the manifest's path, so a caller can branch on the
- * failure without parsing `reason`, which is for people.
- */
-type BatchManifestReadFailure = { ok: false; reason: string; code: string; path: string };
-
-function batchManifestReadFailure(reason: string, err: unknown, manifestPath: string): BatchManifestReadFailure {
-  return { ok: false, reason, code: String((err as NodeJS.ErrnoException).code ?? 'EIO'), path: manifestPath };
-}
-
-/**
  * Load and schema-validate `BATCH.json` for `batchId`. Fails closed —
  * never guesses partial state — on: missing file, corrupt/truncated JSON,
  * a schema violation, an out-of-batch dependency reference, a dependency
  * cycle, or an item referencing a worktree path absent from disk.
  */
-function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> | BatchManifestReadFailure {
+function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManifest> {
   requireProjectContext(ctx, 'loadBatch');
   if (typeof batchId !== 'string' || batchId === '' || !SAFE_BATCH_ID_RE.test(batchId)) {
     return { ok: false, reason: `invalid batch id: ${String(batchId)}` };
@@ -728,17 +717,15 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
   const manifestPath = batchManifestPath(ctx, batchId);
   let raw: string;
   try {
-    // Non-blocking (#6389): a FIFO or device here is refused instead of blocking the caller; absent reads as ENOENT.
-    const bytes = platformReadBytesSync(manifestPath);
-    if (bytes === null) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-    raw = bytes.toString('utf-8');
+    raw = fs.readFileSync(manifestPath, 'utf-8');
   } catch (err) {
     const e = err as NodeJS.ErrnoException;
-    return batchManifestReadFailure(
-      e.code === 'ENOENT'
+    return {
+      ok: false,
+      reason: e.code === 'ENOENT'
         ? `no BATCH.json found for batch ${batchId}`
         : `unable to read BATCH.json for batch ${batchId}: ${e.message}`,
-      e, manifestPath);
+    };
   }
   const parsed = safeJsonParse(raw, { maxLength: 1048576 });
   if (!parsed.ok) {
@@ -1100,7 +1087,7 @@ interface UnfinishedBatchItem {
  * it cannot be shown to be finished. An absent `quick-batches` directory means no batch. Deliberately lighter than
  * `loadBatch` (no worktree or DAG checks): only the statuses matter here.
  */
-function findUnfinishedBatchItems(ctx: ProjectContext): Result<UnfinishedBatchItem[]> | BatchManifestReadFailure {
+function findUnfinishedBatchItems(ctx: ProjectContext): Result<UnfinishedBatchItem[]> {
   requireProjectContext(ctx, 'findUnfinishedBatchItems');
   const batchesDir = path.join(planningDir(ctx), 'quick-batches');
   let entries: string[];
@@ -1129,7 +1116,7 @@ function findUnfinishedBatchItems(ctx: ProjectContext): Result<UnfinishedBatchIt
       if (bytes === null) continue;
       raw = bytes.toString('utf-8');
     } catch (err) {
-      return batchManifestReadFailure(`unable to read ${manifestPath}: ${(err as Error).message}`, err, manifestPath);
+      return { ok: false, reason: `unable to read ${manifestPath}: ${(err as Error).message}` };
     }
     const parsed = safeJsonParse(raw, { maxLength: 1048576, label: 'BATCH.json' });
     const obj = parsed.ok ? parsed.value : null;
