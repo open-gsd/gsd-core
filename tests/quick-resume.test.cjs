@@ -844,7 +844,9 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
       ['its own plan beside a $(...)-named one', { '260101-abc-PLAN.md': TASKS, '$(touch pwned-sub)-PLAN.md': TASKS }, true, 'execute'],
     ];
     for (const [name, files, runnable, stage] of cases) {
-      test(`${name}: plan_runnable ${runnable}, stage ${stage}`, () => {
+      // Windows refuses `"` in a file name, so that row runs only where the name can exist.
+      const skip = process.platform === 'win32' && Object.keys(files).some((f) => f.includes('"')) ? 'win32 forbids " in file names' : false;
+      test(`${name}: plan_runnable ${runnable}, stage ${stage}`, { skip }, () => {
         const project = fs.realpathSync(createTempProject('gsd-quick-resume-plan-'));
         try {
           makeTask(project, '260101-abc-fix-login', files);
