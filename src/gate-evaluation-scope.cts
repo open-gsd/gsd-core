@@ -550,7 +550,10 @@ export function recordedPlanCommits(ctx: ProjectContext, planIds: readonly strin
   });
   // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
   const format = '--format=%x1e%H%x1f%ct%x1f%B%x1f';
-  const files = planFiles.filter((file) => fs.existsSync(file)).map((file) => toPosixPath(path.relative(ctx.projectRoot, file)));
+  const stats = planFiles.map((file) => ({ file, stat: statEvidence(file) }));
+  // A file git cannot be asked about would silently widen the search, so it is no answer.
+  if (stats.some((s) => s.stat.kind === 'unreadable')) return null;
+  const files = stats.filter((s) => s.stat.kind === 'found').map((s) => toPosixPath(path.relative(ctx.projectRoot, s.file)));
   const recorded: RecordedCommit[] = [];
   try {
     for (const git of commitGits(ctx, execGitSeam)) {
