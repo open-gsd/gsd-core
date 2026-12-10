@@ -47,14 +47,14 @@ function plantFifo(t, p) {
 }
 
 function readInChild(fn, dir) {
-  const r = runNode(['-e', READ_SCRIPT, QUICK_BATCH_LIB, PROJECT_CONTEXT_LIB, fn, dir], { timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode(['-e', READ_SCRIPT, QUICK_BATCH_LIB, PROJECT_CONTEXT_LIB, fn, dir, ''], { timeoutMs: PROBE_TIMEOUT_MS });
   assertSeamExit(assert, r, 0, `${fn} must return on its own`);
   return JSON.parse(r.stdout);
 }
 
 describe('a FIFO BATCH.json never blocks the quick prune (#6389)', () => {
   for (const viaLink of [false, true]) {
-    test(`findPendingBatchItems: a BATCH.json that is ${viaLink ? 'a symlink to ' : ''}a FIFO fails closed without blocking (child process under a kill timer: a regression blocks the read)`, (t) => {
+    test(`findUnprunableBatchItems: a BATCH.json that is ${viaLink ? 'a symlink to ' : ''}a FIFO fails closed without blocking (child process under a kill timer: a regression blocks the read)`, (t) => {
       const dir = mkTmpProject(t);
       const batchDir = path.join(dir, '.planning', 'quick-batches', 'b1');
       fs.mkdirSync(batchDir, { recursive: true });
@@ -62,7 +62,7 @@ describe('a FIFO BATCH.json never blocks the quick prune (#6389)', () => {
       const fifo = viaLink ? path.join(dir, 'elsewhere.fifo') : manifestPath;
       if (!plantFifo(t, fifo)) return;
       if (viaLink) fs.symlinkSync(fifo, manifestPath);
-      assert.deepEqual(readInChild('findPendingBatchItems', dir),
+      assert.deepEqual(readInChild('findUnprunableBatchItems', dir),
         { ok: false, reason: `unable to read ${manifestPath}: ENXIO: ${manifestPath} is not a regular file — refusing to read it` });
     });
   }

@@ -1634,7 +1634,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
 // ─── #6389: rows can leave the table (state prune --keep-recent-quick) ─────────
 
 describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
-  const { findPendingBatchItems } = require('../gsd-core/bin/lib/quick-batch.cjs');
+  const { findUnprunableBatchItems } = require('../gsd-core/bin/lib/quick-batch.cjs');
 
   test('completing an already-complete item whose row was pruned does not append the row again', (t) => {
     const dir = mkTmpProject();
@@ -1681,7 +1681,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     assert.equal(loadBatch(resolveProjectContext(dir), created.value.batchId).value.items[0].status, 'complete');
   });
 
-  describe('findPendingBatchItems', () => {
+  describe('findUnprunableBatchItems', () => {
     function setStatuses(dir, batchId, statuses) {
       const p = path.join(dir, '.planning', 'quick-batches', batchId, 'BATCH.json');
       const m = JSON.parse(fs.readFileSync(p, 'utf-8'));
@@ -1693,7 +1693,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
     test('no quick-batches directory: nothing unfinished', (t) => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
-      assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)), { ok: true, value: [] });
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] });
     });
 
     // #7006 review: only a pending item can still append a STATE row; failed and blocked items are not listed.
@@ -1704,12 +1704,28 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       const two = createBatch(stubProjectContext(dir), [{ description: 'c' }, { description: 'd' }, { description: 'e' }, { description: 'f' }]).value;
       setStatuses(dir, one.batchId, ['complete', 'complete']);
       setStatuses(dir, two.batchId, ['failed', 'pending', 'blocked', 'pending']);
-      const found = findPendingBatchItems(resolveProjectContext(dir));
+      const found = findUnprunableBatchItems(resolveProjectContext(dir), '');
       assert.equal(found.ok, true);
       assert.deepEqual(found.value, [
-        { batchId: two.batchId, quickId: two.manifest.items[1].quick_id },
-        { batchId: two.batchId, quickId: two.manifest.items[3].quick_id },
+        { batchId: two.batchId, quickId: two.manifest.items[1].quick_id, status: 'pending' },
+        { batchId: two.batchId, quickId: two.manifest.items[3].quick_id, status: 'pending' },
       ]);
+    });
+
+    // #7006 review (Codex): a failed or blocked item whose row is already in STATE.md (a completion that wrote the
+    // row but not the manifest) is listed: resumeBatch completes it from that row, so the row must stay.
+    test('a failed or blocked item is listed only when its row is already in STATE.md', (t) => {
+      const dir = mkTmpProject();
+      t.after(() => cleanupDir(dir));
+      const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }, { description: 'c' }]).value;
+      setStatuses(dir, batch.batchId, ['failed', 'blocked', 'failed']);
+      const [a, b, c] = batch.manifest.items.map((it) => it.quick_id);
+      let state = stateWithQuickTasksSection();
+      for (const quickId of [a, b]) state = appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c', quickId }).value.content;
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), state), { ok: true, value: [
+        { batchId: batch.batchId, quickId: a, status: 'failed' },
+        { batchId: batch.batchId, quickId: b, status: 'blocked' },
+      ] }, `${c} has no row and is not listed`);
     });
 
     test('a batch left with only failed and blocked items lists nothing', (t) => {
@@ -1717,7 +1733,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       t.after(() => cleanupDir(dir));
       const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
       setStatuses(dir, batch.batchId, ['failed', 'blocked']);
-      assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)), { ok: true, value: [] });
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] });
     });
 
     test('a directory without BATCH.json and a stray file are skipped', (t) => {
@@ -1725,7 +1741,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       t.after(() => cleanupDir(dir));
       fs.mkdirSync(path.join(dir, '.planning', 'quick-batches', 'empty'), { recursive: true });
       fs.writeFileSync(path.join(dir, '.planning', 'quick-batches', 'README.md'), 'notes\n');
-      assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)), { ok: true, value: [] });
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] });
     });
 
     for (const [label, content] of [
@@ -1740,7 +1756,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
         t.after(() => cleanupDir(dir));
         fs.mkdirSync(path.join(dir, '.planning', 'quick-batches', 'b1'), { recursive: true });
         fs.writeFileSync(path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json'), content);
-        assert.equal(findPendingBatchItems(resolveProjectContext(dir)).ok, false);
+        assert.equal(findUnprunableBatchItems(resolveProjectContext(dir), '').ok, false);
       });
     }
 
@@ -1749,7 +1765,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       t.after(() => cleanupDir(dir));
       const manifestPath = path.join(dir, '.planning', 'quick-batches', 'b1', 'BATCH.json');
       fs.mkdirSync(manifestPath, { recursive: true });
-      const found = findPendingBatchItems(resolveProjectContext(dir));
+      const found = findUnprunableBatchItems(resolveProjectContext(dir), '');
       assert.deepEqual(found, { ok: false, reason: `unable to read ${manifestPath}: EISDIR: ${manifestPath} is a directory` });
     });
 
@@ -1757,7 +1773,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       const dir = mkTmpProject();
       t.after(() => cleanupDir(dir));
       fs.writeFileSync(path.join(dir, '.planning', 'quick-batches'), 'x');
-      assert.equal(findPendingBatchItems(resolveProjectContext(dir)).ok, false);
+      assert.equal(findUnprunableBatchItems(resolveProjectContext(dir), '').ok, false);
     });
 
     // A device is refused the same way: a link to /dev/null would read as empty, and a character device can block.
@@ -1769,7 +1785,7 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       fs.mkdirSync(batchDir, { recursive: true });
       const manifestPath = path.join(batchDir, 'BATCH.json');
       fs.symlinkSync('/dev/null', manifestPath);
-      assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)),
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''),
         { ok: false, reason: `unable to read ${manifestPath}: ENXIO: ${manifestPath} is not a regular file — refusing to read it` });
     });
 
@@ -1781,8 +1797,8 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       const moved = path.join(dir, 'moved-BATCH.json');
       fs.renameSync(manifestPath, moved);
       fs.symlinkSync(moved, manifestPath);
-      assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)),
-        { ok: true, value: [{ batchId: batch.batchId, quickId: batch.manifest.items[0].quick_id }] });
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''),
+        { ok: true, value: [{ batchId: batch.batchId, quickId: batch.manifest.items[0].quick_id, status: 'pending' }] });
     });
 
     test('a workstream reads its own quick-batches directory', (t) => {
@@ -1794,9 +1810,9 @@ describe('quick-batch: a row pruned from the Quick Tasks table (#6389)', () => {
       t.after(() => { if (prev === undefined) delete process.env.GSD_WORKSTREAM; else process.env.GSD_WORKSTREAM = prev; });
       const batch = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]).value;
       assert.ok(fs.existsSync(path.join(dir, '.planning', 'workstreams', 'alpha', 'quick-batches', batch.batchId, 'BATCH.json')));
-      assert.equal(findPendingBatchItems(resolveProjectContext(dir)).value.length, 2);
+      assert.equal(findUnprunableBatchItems(resolveProjectContext(dir), '').value.length, 2);
       delete process.env.GSD_WORKSTREAM;
-      assert.deepEqual(findPendingBatchItems(resolveProjectContext(dir)), { ok: true, value: [] }, 'the root sees no batch');
+      assert.deepEqual(findUnprunableBatchItems(resolveProjectContext(dir), ''), { ok: true, value: [] }, 'the root sees no batch');
     });
   });
 });

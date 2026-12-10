@@ -1632,7 +1632,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
   const stateLib = require('../gsd-core/bin/lib/state.cjs');
   const scp = require('../gsd-core/bin/lib/shell-command-projection.cjs');
   const { realClock } = require('../gsd-core/bin/lib/clock.cjs');
-  const { createBatch, completeQuickItem } = require('../gsd-core/bin/lib/quick-batch.cjs');
+  const { createBatch, completeQuickItem, resumeBatch } = require('../gsd-core/bin/lib/quick-batch.cjs');
   const { appendQuickTaskRow } = require('../gsd-core/bin/lib/markdown-table.cjs');
   const { makeFakeClock } = require('./helpers/clock.cjs');
   const { seedWorkstream } = require('./fixtures/index.cjs');
@@ -2807,7 +2807,7 @@ describe('#6389: state prune --keep-recent-quick', () => {
       const result = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
       assert.strictEqual(result.exitCode, 1);
       assert.strictEqual(JSON.parse(result.error).reason, 'quick_batch_unfinished');
-      assert.match(JSON.parse(result.error).message, /has a pending item/);
+      assert.match(JSON.parse(result.error).message, /has a pending item \(/);
       assert.deepStrictEqual(fs.readFileSync(statePath), before);
       assert.strictEqual(archiveText(), null);
     }
@@ -2824,6 +2824,47 @@ describe('#6389: state prune --keep-recent-quick', () => {
       assert.strictEqual(result.exitCode, 0, result.error);
       assert.strictEqual(JSON.parse(result.output).total_archived, 1);
       assert.deepStrictEqual(tableIds(), ['2', '3', '4', '5']);
+    });
+  }
+
+  // #7006 review (Codex): completeQuickItem also completes a failed or blocked item. When its STATE.md write lands
+  // and its BATCH.json write fails, the item keeps its status and its row is in STATE.md, the state resumeBatch
+  // completes. Pruning that row would let a retried completion append it a second time (its check reads STATE.md
+  // only), so such an item blocks the quick prune until a resume completes it; then the prune runs.
+  for (const status of ['failed', 'blocked']) {
+    test(`a ${status} item whose completion wrote its row but not its manifest blocks the quick prune until a resume completes it`, () => {
+      write(stateDoc({ phase: null }));
+      const { batchId, manifestPath } = batchWith([status]);
+      const quickId = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].quick_id;
+      const fields = { description: 'recovered', date: DAY, commit: 'c' };
+      failWritesTo(manifestPath, 'EIO');
+      const done = completeQuickItem(stubProjectContext(tmpDir), batchId, quickId, fields);
+      endFaults();
+      assert.strictEqual(done.ok, false, 'the manifest write failed');
+      assert.ok(tableIds().includes(quickId), 'the row reached STATE.md');
+      assert.strictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].status, status);
+
+      const before = fs.readFileSync(statePath);
+      for (const args of [['--keep-recent-quick', '0'], ['--keep-recent-quick', '0', '--dry-run']]) {
+        const refused = runGsdTools(['--json-errors', 'state', 'prune', ...args], tmpDir);
+        assert.strictEqual(refused.exitCode, 1, `${args.join(' ')} must refuse`);
+        assert.strictEqual(JSON.parse(refused.error).reason, 'quick_batch_unfinished');
+        assert.match(JSON.parse(refused.error).message, new RegExp(`has a ${status} item whose row is already in STATE\\.md`));
+        assert.deepStrictEqual(fs.readFileSync(statePath), before, 'STATE.md byte-identical');
+        assert.strictEqual(archiveText(), null, 'no archive');
+      }
+
+      // Not for good: a resume completes the item (its row exists), and the prune then runs.
+      const resumed = resumeBatch(stubProjectContext(tmpDir), batchId);
+      assert.strictEqual(resumed.ok, true, resumed.reason);
+      assert.strictEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).items[0].status, 'complete');
+      run({ keepRecentQuick: 0 });
+      assert.deepStrictEqual(tableIds(), []);
+      assert.strictEqual(archiveText().split(quickId).length - 1, 1, 'the row is archived once');
+      const again = completeQuickItem(stubProjectContext(tmpDir), batchId, quickId, fields);
+      assert.strictEqual(again.ok, true, again.reason);
+      assert.strictEqual(again.value.appended, false);
+      assert.deepStrictEqual(tableIds(), [], 'the archived row is not appended again');
     });
   }
 
