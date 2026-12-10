@@ -7,7 +7,7 @@
  * `tests/pr-branch-matcher.property.process.test.cjs`. Besides the planning-path
  * filter it exports `extractDeclarationLines` (one-line declarations) and
  * `extractFunction` (a multi-line function) so tests run the shipped text, and
- * `runBashFile`, the one runner of a shipped recipe from a file. It also
+ * `runBashFile`, which runs a shipped recipe from a file. It also
  * exports `LOCALE_STRICT_TR`, the locale-strict `tr` stand-in for tests.
  *
  * The workflow (`gsd-core/workflows/pr-branch.md`) is the single source of
@@ -47,12 +47,13 @@ const { runHook } = require('./process-seam.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
 const { scrubGitLocationEnv } = require('../../gsd-core/bin/lib/read-only-git-env.cjs');
+const { isolatedGitEnv } = require('../../scripts/lint-removed-but-needed.cjs');
 
 // gitOrThrow alone inherits the developer's git config and a hook's GIT_DIR, so the fixture repos run under this env.
 // HOME is the fixture, so no global config is read; GIT_CONFIG_GLOBAL stays unset because git on Windows cannot open os.devNull.
 function gitChildEnv(home) {
-  const base = Object.fromEntries(Object.entries(scrubGitLocationEnv(process.env))
-    .filter(([k]) => !/^GIT_(CONFIG|CEILING_|TEMPLATE_|EXEC_|ATTR_)/i.test(k)));
+  const base = scrubGitLocationEnv(isolatedGitEnv(home));
+  delete base.GIT_CONFIG_GLOBAL;
   return isolatedEnv({ home, base, override: { GIT_CONFIG_NOSYSTEM: '1', XDG_CONFIG_HOME: home } });
 }
 
@@ -123,11 +124,10 @@ const readPublishedStateText = () => fs.readFileSync(path.join(path.dirname(WORK
 const BASH_FENCE_OPEN_RE = /^```bash\s*$/;
 const BASH_FENCE_CLOSE_RE = /^```\s*$/;
 // A line that identifies each shipped bash block the tests run: the mode's TRANSIENT_DIRS, its FILTER_PATHS
-// projection, the preconditions (PR_BRANCH and the helpers declared with it), the REVS pick list and the pick loop.
+// projection, the preconditions (PR_BRANCH and the helpers declared with it), and the pick loop.
 const TRANSIENT_DIRS_MARKER = 'TRANSIENT_DIRS="phases';
 const FILTER_PATHS_MARKER = 'FILTER_PATHS=$(for d';
 const PRECONDITIONS_MARKER = 'PR_BRANCH="${CURRENT_BRANCH}-pr"';
-const REVS_MARKER = 'REVS=$(TO=60';
 const PICK_LOOP_MARKER = 'for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")';
 
 /**
@@ -209,7 +209,7 @@ const extractFunction = (text, marker, name) => {
   return m[0];
 };
 
-// The one owner of "run a shipped bash recipe from a file, not argv" (Windows MSYS2 mis-parses long quote-heavy
+// Runs a shipped bash recipe from a file, not argv (Windows MSYS2 mis-parses long quote-heavy
 // argv): `script` and `files` (name -> content) go into a fresh dir; bash runs the script in `cwd` (default the
 // fresh dir) under `env(dir)`, bounded by `timeoutMs` when given. Returns the seam result.
 const runBashFile = (script, { prefix, env, cwd, files = {}, timeoutMs }) => {
@@ -293,7 +293,6 @@ module.exports = {
   TRANSIENT_DIRS_MARKER,
   FILTER_PATHS_MARKER,
   PRECONDITIONS_MARKER,
-  REVS_MARKER,
   normalizePaths,
   forbiddenRegex,
   forbiddenPaths,
