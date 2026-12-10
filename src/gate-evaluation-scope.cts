@@ -419,6 +419,8 @@ function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): stri
   if (result.timedOut) throw new ScopeUnreadable('git-timeout');
   if (result.exitCode === 127) throw new ScopeUnreadable('git-unavailable');
   if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
+  // A child that exits 0 can still have overflowed the output buffer (ENOBUFS): the output is cut.
+  if (result.error) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`);
   return result.stdout;
 }
 
