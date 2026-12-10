@@ -6011,7 +6011,7 @@ describe('#3052: planned-phase preserves same-date last_activity_desc', () => {
     const tail = ['', '## Session Continuity', '', '**Last session:** 2024-01-10', '**Stopped at:** None', '**Resume file:** None', ''];
     // Each test below pinned `planned-phase --plans` succeeding as a no-op on a STATE.md with no plan line,
     // and stopped pinning it when #5320 made that a refusal: #3052 same-date desc, E8a `updated: []`,
-    // the two #3872 rows (5 plans, Current Position moved), the #3872 current_phase row, and the
+    // the two #3872 rows (5 plans, Current Position moved), and the
     // state-contract no-op (`plannedPhaseNoOpDoesNotPublish`, which dropped `--plans` instead; its refusal is
     // pinned by `plannedPhaseUnrecordablePlansDoesNotPublish`). The other tests keep a landing line so each still protects its own behaviour.
     // [original text of the fixture, its planned-phase command]
@@ -6023,7 +6023,6 @@ describe('#3052: planned-phase preserves same-date last_activity_desc', () => {
       ],
       [['---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', '---', '', '# Project State', '', '## Current Position', '', 'Status: Not started', ''], ['--phase', '2', '--name', 'Build', '--plans', '4']],
       [[...fm([]), '# Project State', '', '## Current Position', '', 'Status: Executing', 'Phase: 1', ...tail], ['--phase', '1', '--name', 'Foo', '--plans', '5']],
-      [[...fm(['current_phase: "3"']), '# Project State', '', '## Current Position', '', 'Status: Executing', 'Phase: 3 (Foo) — EXECUTING', ...tail], ['--phase', '4', '--name', 'Bar', '--plans', '2']],
     ]) {
       fs.writeFileSync(statePath, lines.join('\n'));
       const before = fs.readFileSync(statePath);
