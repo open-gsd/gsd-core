@@ -14,8 +14,8 @@ If any of these is false, the gate is inactive — execution proceeds normally.
 
 For each task gated by TDD, the executor MUST verify (before running the implementation step):
 
-1. **A failing-test commit exists.** Search git log on the current branch for a commit matching `test({phase}-{plan})` whose subject mentions the same plan as the current task. The commit must touch a test file (`*.test.*`, `*.spec.*`, `tests/**`).
-2. **The test was actually red — INTENTIONALLY (#3770).** Read `gsd-core/references/tdd.md`, "Red-Green-Refactor Cycle", RED step 4, and follow its complete evidence contract before GREEN. That section owns format selection (TAP, including Node/Vitest; JUnit XML, including Surefire/Failsafe; swift-testing console; or Python `unittest` text), reporter reruns, report freshness, the classifier invocation, and semantic inspection. Require `RED_EVIDENCE_OK` for the actual run and verify the planned target assertion failed for the intended reason. An `INVALID_RED` verdict, unsupported format, or failed semantic assessment trips this gate; self-attestation cannot substitute for machine validation. A `RED:` prefix or `(RED)` tag in the commit message is not evidence.
+1. **A failing-test commit exists.** Search git log on the current branch for a commit matching `test({phase}-{plan})` whose subject mentions the same plan as the current task. The commit must touch a test file (see `gsd-core/references/tdd.md` § Create first test file for the patterns).
+2. **The test was actually red — INTENTIONALLY (#3770).** Read `gsd-core/references/tdd.md`, "Red-Green-Refactor Cycle", RED step 4, and follow its complete evidence contract before GREEN. That section owns format selection (TAP, including Node/Vitest; JUnit XML, including Surefire/Failsafe and pytest `--junitxml`, where a pytest collection or fixture `<error>` is a load failure, never RED; swift-testing console; or Python `unittest` text), reporter reruns, report freshness, the classifier invocation, and semantic inspection. Require `RED_EVIDENCE_OK` for the actual run and verify the planned target assertion failed for the intended reason. An `INVALID_RED` verdict, unsupported format, or failed semantic assessment trips this gate; self-attestation cannot substitute for machine validation. A `RED:` prefix or `(RED)` tag in the commit message is not evidence.
 3. **No implementation commit yet.** No `feat({phase}-{plan})` or `fix({phase}-{plan})` commit may exist for the same plan ID before the failing-test commit.
 
 If any check fails, the gate trips. A non-zero exit from `gsd_run check tdd-red-evidence` (`69` `UNAVAILABLE`: the record could not be read, #5170) is a command failure that has NOT authorized GREEN — the gate trips. For check 2, an `INVALID_RED` classifier verdict or a failed semantic assessment trips the gate (halt reason `invalid_red`) — the executor MUST halt and block the implementation step.
@@ -25,7 +25,7 @@ If any check fails, the gate trips. A non-zero exit from `gsd_run check tdd-red-
 A task is behavior-adding when:
 - Its frontmatter has `tdd="true"` AND
 - Its `<behavior>` block names at least one user-visible outcome (not a config-only or doc-only task) AND
-- Its `<files>` list includes at least one source file (not exclusively docs/tests/config files such as `*.md`, `*.json`, `*.test.*`, `*.spec.*`, `*.yml`, `*.yaml`, `*.toml`, `*.ini`, `.env*`)
+- Its `<files>` list includes at least one source file (not exclusively docs/tests/config files such as `*.md`, `*.json`, test files (see `gsd-core/references/tdd.md` § Create first test file), `*.yml`, `*.yaml`, `*.toml`, `*.ini`, `.env*`)
 
 Pure documentation, configuration, or test-only tasks are skipped by this gate even when both modes are active.
 
@@ -60,9 +60,9 @@ The existing end-of-phase TDD review (in `workflows/execute-phase.md`'s `tdd_rev
 Under TDD mode, escalate this to **blocking**:
 - If any TDD plan is missing a RED or GREEN commit, the executor MUST refuse to mark the phase complete.
 - The user is shown the same review table, but the verdict line reads:
-  > "Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD. Resolve and re-run /gsd:execute-phase, or override with `/gsd:execute-phase {phase} --force-mvp-gate` to ship anyway."
+  > "Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD. Resolve and re-run /gsd:execute-phase, or record an acceptance with `/gsd:execute-phase {phase} --force-mvp-gate "<reason>"` to proceed anyway."
 
-The `--force-mvp-gate` flag is documented but not introduced by this plan — it is the escape hatch the spec mentions; if the user later builds it, the workflow already references the contract.
+The `--force-mvp-gate "<reason>"` flag is implemented: it records one attributed, durable deviation acceptance per violating plan in `<phase-dir>/TDD-DEVIATIONS.md` frontmatter `deviations:` (fields `plan`, `violation`, `reason`, `accepted_by`, `accepted_at` — the `overrides:` shape of `gsd-core/references/verification-overrides.md`), then re-runs the review. The gate honors only attributed acceptances (non-empty `reason` and `accepted_by`), annotates each released FAIL row `deviationAccepted`, and reports an unreadable record as the `unreadable` verdict (never a pass); execute-phase under TDD mode STOPS on that verdict instead of proceeding — there is no unrecorded bypass.
 
 ## What this gate does NOT do
 

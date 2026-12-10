@@ -29,6 +29,7 @@ const fc = require('fast-check');
 const {
   hasReachingGitAdd, scanText, scanRepo, SCAN_ROOTS,
 } = require('./helpers/planning-add-guard.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -850,6 +851,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const commands = require('../gsd-core/bin/lib/commands.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const configCli = require('../gsd-core/bin/lib/config.cjs');
 const { loadConfigResolved, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
 const io = require('../gsd-core/bin/lib/io.cjs');
@@ -886,7 +888,7 @@ function captureFdWrite(fd, fn) {
 
 function runCommit(tmpDir, message, files) {
   const out = captureFdWrite(1, () => {
-    cmdCommit(tmpDir, message, files, false, false, false);
+    cmdCommit(resolveProjectContext(tmpDir), message, files, false, false, false);
   });
   return JSON.parse(out);
 }
@@ -901,7 +903,7 @@ function runConfigSetExpectError(tmpDir, keyPath, value) {
   try {
     capturedStderr = captureFdSync(2, () => {
       try {
-        configCli.cmdConfigSet(tmpDir, keyPath, value, true);
+        configCli.cmdConfigSet(stubProjectContext(tmpDir), keyPath, value, true);
         assert.fail('expected cmdConfigSet to throw ExitError');
       } catch (inner) {
         if (!(inner instanceof ExitError)) throw inner;
@@ -931,26 +933,26 @@ describe('#3587 per-phase commit_docs override', () => {
   // ── A: registration — the key must actually exist ──────────────────────
   describe('A: registration', () => {
     test('A1: perPhaseKeyRoundTripsThroughCli — config-set phase_commit_docs.03 true persists to config.json', () => {
-      captureFdWrite(1, () => configCli.cmdConfigSet(tmpDir, 'phase_commit_docs.03', 'true', true));
+      captureFdWrite(1, () => configCli.cmdConfigSet(stubProjectContext(tmpDir), 'phase_commit_docs.03', 'true', true));
       const onDisk = JSON.parse(fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf-8'));
       assert.deepStrictEqual(onDisk.phase_commit_docs, { '03': true });
     });
 
     test('A2: perPhaseKeyReadsBack — config-get phase_commit_docs.03 returns the value', () => {
       writeConfig(tmpDir, { phase_commit_docs: { '03': true } });
-      const out = captureFdWrite(1, () => configCli.cmdConfigGet(tmpDir, 'phase_commit_docs.03', true, undefined));
+      const out = captureFdWrite(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), 'phase_commit_docs.03', true, undefined));
       assert.strictEqual(out.trim(), 'true');
     });
 
     test('A3: perPhaseKeySurvivesLoadConfig — present in schema but absent from defaults manifest is NOT silently dropped', () => {
       writeConfig(tmpDir, { phase_commit_docs: { '03': true, '07': false } });
-      const { config } = loadConfigResolved(tmpDir, { workstream: null });
+      const { config } = loadConfigResolved(stubProjectContext(tmpDir), { workstream: null });
       assert.deepStrictEqual(config.phase_commit_docs, { '03': true, '07': false });
     });
 
     test('A3b: with no phase_commit_docs key at all, loadConfig projects an empty object (never undefined)', () => {
       writeConfig(tmpDir, { commit_docs: true });
-      const { config } = loadConfigResolved(tmpDir, { workstream: null });
+      const { config } = loadConfigResolved(stubProjectContext(tmpDir), { workstream: null });
       assert.deepStrictEqual(config.phase_commit_docs, {});
     });
 
@@ -1125,7 +1127,7 @@ describe('#3587 per-phase commit_docs override', () => {
 
     test('C5: loadConfigUnchangedWithoutPerPhaseKey — loadConfigResolved output is unchanged in shape/values with no per-phase key', () => {
       writeConfig(tmpDir, { commit_docs: true, model_profile: 'balanced' });
-      const { config, source, degraded, reason } = loadConfigResolved(tmpDir, { workstream: null });
+      const { config, source, degraded, reason } = loadConfigResolved(stubProjectContext(tmpDir), { workstream: null });
       assert.strictEqual(config.commit_docs, true);
       assert.strictEqual(config.model_profile, 'balanced');
       assert.strictEqual(source, 'root');
@@ -1340,7 +1342,7 @@ describe('#3587 per-phase commit_docs override', () => {
     });
 
     function configGet(keyPath, defaultValue) {
-      return captureFdSync(1, () => configCli.cmdConfigGet(tmpDir, keyPath, true, defaultValue)).trim();
+      return captureFdSync(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), keyPath, true, defaultValue)).trim();
     }
 
     function gitignorePlanning() {
@@ -1385,7 +1387,7 @@ describe('#3587 per-phase commit_docs override', () => {
     // where the literal walk failed. Each such state is pinned to the value the
     // runtime resolves in it.
     function runtimeCommitDocs() {
-      return loadConfigResolved(tmpDir, { workstream: null, persist: false }).config.commit_docs;
+      return loadConfigResolved(stubProjectContext(tmpDir), { workstream: null, persist: false }).config.commit_docs;
     }
 
     test('with no .planning/ directory, both keys read the default rather than "No config.json"', () => {
@@ -1466,7 +1468,7 @@ describe('#3587 per-phase commit_docs override', () => {
         const file = path.join(tmpDir, '.planning', 'config.json');
         fs.writeFileSync(file, body);
         t.mock.method(process.stderr, 'write', () => true);
-        assert.strictEqual(loadConfigResolved(tmpDir, { workstream: null, persist: false }).reason, CONFIG_REASON.CONFIG_UNPARSEABLE);
+        assert.strictEqual(loadConfigResolved(stubProjectContext(tmpDir), { workstream: null, persist: false }).reason, CONFIG_REASON.CONFIG_UNPARSEABLE);
         for (const key of LOADER_KEYS) assertParseFailure([key, '--raw'], {}, `${label}, ${key}`);
         assertParseFailure(['commit_docs', '--raw', '--default', 'false'], {}, `${label}, --default false`);
         assert.strictEqual(fs.readFileSync(file, 'utf-8'), body, 'the read leaves the file as it was');
@@ -1476,7 +1478,7 @@ describe('#3587 per-phase commit_docs override', () => {
     test('a config.json that cannot be read (a directory) fails with config_parse_failed', (t) => {
       fs.mkdirSync(path.join(tmpDir, '.planning', 'config.json'));
       t.mock.method(process.stderr, 'write', () => true);
-      assert.strictEqual(loadConfigResolved(tmpDir, { workstream: null, persist: false }).reason, CONFIG_REASON.CONFIG_UNREADABLE);
+      assert.strictEqual(loadConfigResolved(stubProjectContext(tmpDir), { workstream: null, persist: false }).reason, CONFIG_REASON.CONFIG_UNREADABLE);
       for (const key of LOADER_KEYS) assertParseFailure([key, '--raw'], {}, `directory, ${key}`);
     });
 
@@ -1572,7 +1574,7 @@ describe('#3587 per-phase commit_docs override', () => {
     test('without --raw, both keys print the resolved value as JSON', () => {
       writeConfig(tmpDir, { planning: { commit_docs: false } });
       for (const key of ['commit_docs', 'planning.commit_docs']) {
-        const out = captureFdSync(1, () => configCli.cmdConfigGet(tmpDir, key, false, undefined));
+        const out = captureFdSync(1, () => configCli.cmdConfigGet(stubProjectContext(tmpDir), key, false, undefined));
         assert.strictEqual(JSON.parse(out), false, key);
       }
     });
@@ -1599,7 +1601,7 @@ describe('#3587 per-phase commit_docs override', () => {
             if (gitIgnored) gitignorePlanning();
 
             const expected = String(flat ?? nested ?? !gitIgnored);
-            const runtime = String(loadConfigResolved(tmpDir, { workstream: null, persist: false }).config.commit_docs);
+            const runtime = String(loadConfigResolved(stubProjectContext(tmpDir), { workstream: null, persist: false }).config.commit_docs);
             assert.strictEqual(runtime, expected);
             assert.strictEqual(configGet('commit_docs'), expected);
             assert.strictEqual(configGet('planning.commit_docs'), expected);

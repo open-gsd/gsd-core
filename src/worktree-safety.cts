@@ -15,6 +15,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { execGit as execGitSeam, posixNormalize, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
+import type { ProjectContext } from './project-context.cjs';
+
+/**
+ * project-context.cjs requires this module (an `export =` module), so a top-level value import of it here
+ * would be a require cycle that hands project-context an empty module whenever this one loads first.
+ * The guard is therefore resolved at call time, after both modules have finished loading.
+ */
+function requireProjectContext(ctx: ProjectContext, verb: string): void {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above; removable when worktree-safety no longer sits under project-context
+  const projectContextMod = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  const guard: (candidate: unknown, name: string) => void = projectContextMod.requireProjectContext;
+  guard(ctx, verb);
+}
+
+/** The seam's git probes (ADR-4908 §6, #6047), resolved at call time for the same cycle reason as above. */
+function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTopLevel' | 'probeGitDirs'> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6878 require cycle with project-context.cts, see above
+  const { probeGitTopLevel, probeGitDirs } = require('./project-context.cjs') as typeof import('./project-context.cjs');
+  return { probeGitTopLevel, probeGitDirs };
+}
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 io.cts is an `export =` module, which only `import x = require` can name
 import ioMod = require('./io.cjs');
 
@@ -144,6 +164,8 @@ interface WorktreeDeps {
   mtimeSafe?: (file: string) => Date | null;
   /** ADR-5812: `lstat` that returns null instead of throwing; the residue sweep never follows a link. */
   lstatSafe?: (p: string) => fs.Stats | null;
+  /** ADR-5812 D5 / #7122: the exact (bigint) device and file id of a path, or null; a Windows file id is wider than a Number holds. */
+  identitySafe?: (p: string) => ExactIdentity | null;
   /** ADR-5812: rename a residue directory to its reserved removal name (and back). */
   renameDir?: (from: string, to: string) => void;
   /** ADR-5812: delete a residue directory tree; never follows a symlink or junction inside it. */
@@ -1667,7 +1689,8 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   };
 }
 
-function cmdWorktreeCleanupWave(cwd: string, args: string[] = []): void {
+function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = []): void {
+  requireProjectContext(ctx, 'cmdWorktreeCleanupWave');
   const manifestFlagIndex = args.indexOf('--manifest');
   const manifestPath = manifestFlagIndex >= 0 ? args[manifestFlagIndex + 1] : '';
   if (!manifestPath) {
@@ -1678,7 +1701,7 @@ function cmdWorktreeCleanupWave(cwd: string, args: string[] = []): void {
 
   let manifest: string;
   try {
-    manifest = fs.readFileSync(path.resolve(cwd, manifestPath), 'utf8');
+    manifest = fs.readFileSync(path.resolve(ctx.projectRoot, manifestPath), 'utf8');
   } catch (err) {
     process.stdout.write(`${JSON.stringify({
       ok: false,
@@ -1689,7 +1712,8 @@ function cmdWorktreeCleanupWave(cwd: string, args: string[] = []): void {
     return;
   }
 
-  const plan = planWorktreeWaveCleanup(cwd, manifest);
+  // The wave merges each agent branch into the checkout the orchestrator is in: git runs in worktreeRoot.
+  const plan = planWorktreeWaveCleanup(ctx.worktreeRoot, manifest);
   const result = executeWorktreeWaveCleanupPlan(plan);
   const response = {
     ok: result.ok,
@@ -1724,6 +1748,30 @@ interface RecordAgentFields {
  */
 function parseDeclaredScopeFlag(raw?: string): string[] {
   return String(raw || '').split(/\s+/).filter((token) => token.length > 0);
+}
+
+/**
+ * #6510: `--files`/`--deletions` values are whitespace-separated, so a token
+ * containing a comma is a comma-joined list mis-typed as ONE path — exactly
+ * the silent scope-defeat the cleanup-wave warnings exist to fail loudly
+ * about. Reject it outright rather than split it: splitting on commas would
+ * invent a second separator the flag never promised. Returns null when clean.
+ */
+function commaJoinedScopeRejection(
+  files?: string,
+  deletions?: string,
+): { reason: string; hint: string } | null {
+  const flags: Array<[string, string | undefined]> = [['--files', files], ['--deletions', deletions]];
+  for (const [flagName, raw] of flags) {
+    const offender = String(raw || '').split(/\s+/).find((token) => token.includes(',')) || null;
+    if (offender !== null) {
+      return {
+        reason: 'comma_joined_scope',
+        hint: `${flagName} paths are whitespace-separated; "${offender}" contains a comma. Re-run with paths separated by spaces, never commas, e.g. ${flagName} "a b c".`,
+      };
+    }
+  }
+  return null;
 }
 
 interface RecordAgentPlan {
@@ -1784,6 +1832,18 @@ function planWorktreeRecordAgent(manifestRaw: string, fields: RecordAgentFields)
   // #3003: reuse parseDeclaredScopeFlag — a blank/absent --deletions leaves the
   // entry shape untouched, mirroring the --files rule directly above.
   const declaredDeletions = parseDeclaredScopeFlag(fields.deletions);
+  // #6510: a comma-joined scope value is rejected outright, never recorded as
+  // one bogus path — before any candidate construction or manifest write.
+  const commaRejection = commaJoinedScopeRejection(fields.files, fields.deletions);
+  if (commaRejection) {
+    return {
+      ok: false,
+      reason: commaRejection.reason,
+      hint: commaRejection.hint,
+      entry: null,
+      manifest: null,
+    };
+  }
   const candidate = {
     agent_id: agentId,
     worktree_path: worktreePath,
@@ -1923,7 +1983,8 @@ interface RecordAgentCmdResult {
  * missing/garbled or the manifest is absent/malformed, rather than appending an
  * under-populated entry that the cleanup reader would silently drop.
  */
-function cmdWorktreeRecordAgent(cwd: string, args: string[] = [], deps: RecordAgentCmdDeps = {}): RecordAgentCmdResult {
+function cmdWorktreeRecordAgent(ctx: ProjectContext, args: string[] = [], deps: RecordAgentCmdDeps = {}): RecordAgentCmdResult {
+  requireProjectContext(ctx, 'cmdWorktreeRecordAgent');
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -1939,7 +2000,7 @@ function cmdWorktreeRecordAgent(cwd: string, args: string[] = [], deps: RecordAg
     return { ok: false, reason: 'usage', entry: null };
   }
 
-  const resolved = path.resolve(cwd, manifestPath);
+  const resolved = path.resolve(ctx.projectRoot, manifestPath);
   const readFile = deps.readFile || ((p: string) => fs.readFileSync(p, 'utf8'));
   let manifestRaw: string;
   try {
@@ -2031,6 +2092,17 @@ function planWorktreeCreate(fields: WorktreeCreateFields): WorktreeCreatePlan {
   // #3003: reuse parseDeclaredScopeFlag — a blank/absent --deletions leaves the
   // entry shape untouched, mirroring the --files rule directly above.
   const declaredDeletions = parseDeclaredScopeFlag(fields.deletions);
+  // #6510: same comma gate as planWorktreeRecordAgent — reject before any
+  // candidate construction, manifest write, or git command runs.
+  const commaRejection = commaJoinedScopeRejection(fields.files, fields.deletions);
+  if (commaRejection) {
+    return {
+      ok: false,
+      reason: commaRejection.reason,
+      hint: commaRejection.hint,
+      entry: null,
+    };
+  }
   const candidate = {
     agent_id: agentId,
     worktree_path: worktreePath,
@@ -2206,7 +2278,10 @@ interface WorktreeCreateCmdResult {
  * manifest entry (cleanup-wave/reap-orphans only discover worktrees via the
  * manifest, never a directory scan) or an uncaught throw.
  */
-function cmdWorktreeCreate(cwd: string, args: string[] = [], deps: RecordAgentCmdDeps & WorktreeDeps = {}): WorktreeCreateCmdResult {
+function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: RecordAgentCmdDeps & WorktreeDeps = {}): WorktreeCreateCmdResult {
+  requireProjectContext(ctx, 'cmdWorktreeCreate');
+  // git runs in the checkout the orchestrator is in; a relative worktree path is git's, so it resolves there.
+  const cwd = ctx.worktreeRoot;
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -2223,7 +2298,7 @@ function cmdWorktreeCreate(cwd: string, args: string[] = [], deps: RecordAgentCm
   }
 
   // 1. Read the manifest (no side effect yet).
-  const resolved = path.resolve(cwd, manifestPath);
+  const resolved = path.resolve(ctx.projectRoot, manifestPath);
   const readFile = deps.readFile || ((p: string) => fs.readFileSync(p, 'utf8'));
   let manifestRaw: string;
   try {
@@ -2324,6 +2399,7 @@ function cmdWorktreeCreate(cwd: string, args: string[] = [], deps: RecordAgentCm
     return { ok: false, reason: 'root_required', hint };
   }
   {
+    // --root bounds --path, so both resolve against the same base (the checkout git runs in).
     const absRoot = path.resolve(cwd, rootFlag);
     const absWorktree = path.resolve(cwd, plan.entry.worktree_path);
     // Lexical containment (ADR-4650): the worktree does not exist yet, so there is
@@ -2689,11 +2765,16 @@ interface ReapScan {
   residue_dir: ResidueScan;
 }
 
+/** #7122: `fs.Stats.ino` is a Number (53 bits); a Windows file id is 64, so two directories can compare equal as Numbers. */
+interface ExactIdentity { dev: bigint; ino: bigint; birthtimeNs: bigint }
+
 interface ResidueSweep {
   topLevel: string;
   claudeDir: string;
   root: string;
   rootIdent: { dev: number; ino: number; birthtimeMs: number };
+  /** The root's exact identity when the sweep located it; null when it could not be read. */
+  rootExact: ExactIdentity | null;
   names: string[];
   /** Canonical and resolved paths git listed BEFORE the sweep's own prune; null when git could not list them. */
   registered: Set<string> | null;
@@ -2714,8 +2795,9 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const readDirSafe = deps.readDirSafe || defaultReadDirSafe;
 
-  const top = execGit(['rev-parse', '--show-toplevel'], { cwd: repoRoot });
-  const dirs = execGit(['rev-parse', '--git-dir', '--git-common-dir'], { cwd: repoRoot });
+  const probes = seamProbes();
+  const top = probes.probeGitTopLevel(repoRoot, execGit);
+  const dirs = probes.probeGitDirs(repoRoot, execGit);
   if (!gitResultOk(top) || !gitResultOk(dirs)) return { scan: 'top_unresolved', sweep: null };
   const [gitDirRaw, commonDirRaw] = dirs.stdout.replace(/\r\n/g, '\n').split('\n');
   if (!gitDirRaw || !commonDirRaw || !top.stdout.trim()) return { scan: 'top_unresolved', sweep: null };
@@ -2730,6 +2812,9 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   const claudeStat = lstatSafe(claudeDir);
   if (claudeStat === null) return { scan: 'absent', sweep: null };
   if (claudeStat.isSymbolicLink() || !claudeStat.isDirectory()) return { scan: 'aliased', sweep: null };
+  // The exact identity is read BEFORE the Number-typed stat: a root replaced between the two reads then leaves the
+  // old directory's evidence paired with the new one, which the removal check rejects.
+  const rootExact = (deps.identitySafe || defaultIdentitySafe)(root);
   const rootStat = lstatSafe(root);
   if (rootStat === null) return { scan: 'absent', sweep: null };
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory() || canonicalPath(root) !== root) return { scan: 'aliased', sweep: null };
@@ -2749,7 +2834,7 @@ function locateResidueSweep(repoRoot: string, deps: WorktreeDeps): { scan: Resid
   }
   return {
     scan: 'scanned',
-    sweep: { topLevel, claudeDir, root, rootIdent: { dev: rootStat.dev, ino: rootStat.ino, birthtimeMs: rootStat.birthtimeMs }, names, registered },
+    sweep: { topLevel, claudeDir, root, rootIdent: { dev: rootStat.dev, ino: rootStat.ino, birthtimeMs: rootStat.birthtimeMs }, rootExact, names, registered },
   };
 }
 
@@ -2948,10 +3033,11 @@ function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string)
  * is renamed back and reported, because part of it may already be gone. When a rename back fails, the row names the
  * reserved path, since that is where the files are.
  */
-function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, stranded: boolean, deps: WorktreeDeps, results: ReapResult[]): void {
+function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, expectedExact: ExactIdentity | null, stranded: boolean, deps: WorktreeDeps, results: ReapResult[]): void {
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const renameDir = deps.renameDir || renameWithRetry;
   const removeDir = deps.removeDir || defaultRemoveDir;
+  const identitySafe = deps.identitySafe || defaultIdentitySafe;
   const skip = (at: string, reason: string): void => { results.push({ path: at, status: 'skipped', reason }); };
 
   const rootStillSafe = (): boolean => {
@@ -2965,6 +3051,13 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
   // An inode of 0 is "unknown" (some network and FAT volumes): then the birth time has to match as well.
   const sameIdentity = (a: fs.Stats, b: { dev: number; ino: number; birthtimeMs: number }): boolean =>
     a.dev === b.dev && a.ino === b.ino && (a.ino !== 0 || a.birthtimeMs === b.birthtimeMs);
+  // #7122: the same question asked with the full-width ids. A path whose identity cannot be read now, or was not read
+  // when the sweep looked, is not known to be the same directory.
+  const sameExact = (p: string, want: ExactIdentity | null): boolean => {
+    if (want === null) return false;
+    const now = identitySafe(p);
+    return now !== null && now.dev === want.dev && now.ino === want.ino && (now.ino !== 0n || now.birthtimeNs === want.birthtimeNs);
+  };
 
   // 1. Right before removing: the chain is still real directories, and the candidate is still a real directory
   //    with no `.git` entry, directly inside the root.
@@ -2972,8 +3065,8 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
   //    swapped in while git was being asked would otherwise be removed on the old directory's evidence.
   const stat = lstatSafe(dir);
   const rootNow = lstatSafe(sweep.root);
-  if (!rootStillSafe() || rootNow === null || !sameIdentity(rootNow, sweep.rootIdent)
-    || stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, expected)
+  if (!rootStillSafe() || rootNow === null || !sameIdentity(rootNow, sweep.rootIdent) || !sameExact(sweep.root, sweep.rootExact)
+    || stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, expected) || !sameExact(dir, expectedExact)
     || lstatSafe(path.join(dir, '.git')) !== null || !isDirectChild(dir)) {
     skip(dir, 'residue_unreadable');
     return;
@@ -2989,13 +3082,13 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
       // The candidate is gone and the root is the same directory (device and inode): a concurrent sweep took it,
       // and reports it, so this sweep reports no row. A root that was moved or recreated gets the failure row.
       const parent = lstatSafe(sweep.root);
-      if (lstatSafe(dir) === null && parent !== null && sameIdentity(parent, sweep.rootIdent)) return;
+      if (lstatSafe(dir) === null && parent !== null && sameIdentity(parent, sweep.rootIdent) && sameExact(sweep.root, sweep.rootExact)) return;
       skip(dir, 'residue_remove_failed');
       return;
     }
     // 3. It must have landed where expected, as a real directory; otherwise put it back.
     const landed = lstatSafe(reserved);
-    if (landed === null || landed.isSymbolicLink() || !landed.isDirectory() || !isDirectChild(reserved) || !sameIdentity(landed, expected)) {
+    if (landed === null || landed.isSymbolicLink() || !landed.isDirectory() || !isDirectChild(reserved) || !sameIdentity(landed, expected) || !sameExact(reserved, expectedExact)) {
       try { renameDir(reserved, dir); skip(dir, 'residue_unreadable'); } catch { skip(reserved, 'residue_unreadable'); }
       return;
     }
@@ -3020,6 +3113,7 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, str
 function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: WorktreeDeps, results: ReapResult[]): void {
   const execGit = deps.execGit || execGitDefault;
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
+  const identitySafe = deps.identitySafe || defaultIdentitySafe;
   const walkLimit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
   const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, walkLimit + 1));
   const guardMs = deps.reapMtimeGuardMs !== undefined ? deps.reapMtimeGuardMs : REAP_MTIME_GUARD_MS;
@@ -3030,6 +3124,9 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
 
   for (const name of [...sweep.names].sort()) {
     const dir = path.join(sweep.root, name);
+    // #7122: the full-width identity is read before the Number-typed stat, so a directory swapped in between the two
+    // reads fails the removal check instead of lending its identity to the old directory's evidence.
+    const exact = identitySafe(dir);
     const stat = lstatSafe(dir);
     // A link or a plain file is not a candidate; links are never followed.
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) continue;
@@ -3081,7 +3178,7 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
     if (data === 'present') { skip(dir, 'residue_has_user_data'); continue; }
     if (data === 'unverified') { skip(dir, 'residue_unverified'); continue; }
 
-    removeResidue(sweep, dir, stat, stranded, deps, results);
+    removeResidue(sweep, dir, stat, exact, stranded, deps, results);
   }
 }
 
@@ -3192,6 +3289,15 @@ function defaultLstatSafe(p: string): fs.Stats | null {
   try { return fs.lstatSync(p); } catch { return null; }
 }
 
+function defaultIdentitySafe(p: string): ExactIdentity | null {
+  try {
+    const s = fs.lstatSync(p, { bigint: true });
+    return { dev: s.dev, ino: s.ino, birthtimeNs: s.birthtimeNs };
+  } catch {
+    return null;
+  }
+}
+
 // `fs.rmSync` with `recursive` unlinks a symlink or junction inside the tree without following it, so a
 // `node_modules` reparse point never reaches its target (the reason agents/gsd-code-fixer.md forbids `rm -rf`).
 // A transient Windows lock on a file inside the tree is retried a few times (local/require-fs-op-fallback).
@@ -3210,13 +3316,14 @@ function defaultRemoveDir(dir: string): void {
   throw lastErr;
 }
 
-function cmdWorktreeReapOrphans(cwd: string, deps: RecordAgentCmdDeps & WorktreeDeps = {}): void {
+function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & WorktreeDeps = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeReapOrphans');
   const write = deps.write || ((s: string) => process.stdout.write(s));
   const writeErr = deps.writeErr || ((s: string) => process.stderr.write(s));
   let result: ReapResult[];
   let scan: ReapScan | null = null;
   try {
-    ({ results: result, scan } = reapOrphanWorktreesDetailed(cwd, deps));
+    ({ results: result, scan } = reapOrphanWorktreesDetailed(ctx.worktreeRoot, deps));
   } catch (err) {
     // Surface failure as a one-line warning; keep exit-zero so workflows don't break.
     writeErr(`[gsd] worktree.reap-orphans failed: ${err && (err as Error).message ? (err as Error).message : String(err)}\n`);
@@ -3306,7 +3413,9 @@ function writeWorkerRecord(
   renameWithRetry(tmp, recordPath);
 }
 
-function cmdWorktreeWorkerRecord(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeWorkerRecord');
+  const cwd = ctx.projectRoot; // paths only; this verb runs no git
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -3425,7 +3534,9 @@ function readWorkerRecordsFromRoot(
   return out;
 }
 
-function cmdWorktreeWorkerStatus(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeWorkerStatus');
+  const cwd = ctx.projectRoot; // paths only; this verb runs no git
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';
@@ -3478,7 +3589,9 @@ function cmdWorktreeWorkerStatus(cwd: string, args: string[] = [], deps: Record<
   write(`${JSON.stringify({ ok: true, found: true, workers: views }, null, 2)}\n`);
 }
 
-function cmdWorktreeWorkerComplete(cwd: string, args: string[] = [], deps: Record<string, unknown> = {}): void {
+function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
+  requireProjectContext(ctx, 'cmdWorktreeWorkerComplete');
+  const cwd = ctx.projectRoot; // paths only; this verb runs no git
   const flag = (name: string): string => {
     const i = args.indexOf(name);
     if (i < 0 || i + 1 >= args.length) return '';

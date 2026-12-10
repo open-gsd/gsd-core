@@ -41,9 +41,14 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const {
   reapOrphanWorktrees,
-  cmdWorktreeReapOrphans,
+  cmdWorktreeReapOrphans: cmdWorktreeReapOrphansWithContext,
   pruneOrphanedWorktrees,
 } = require('../gsd-core/bin/lib/worktree-safety.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+
+// #6878: the verb takes a ProjectContext; these suites drive it with a fixture directory, so a stub context
+// names that directory as every root.
+const cmdWorktreeReapOrphans = (dir, deps) => cmdWorktreeReapOrphansWithContext(stubProjectContext(dir), deps);
 
 // ─── Fixed clock values (ADR-456 clock seam) ─────────────────────────────────
 
@@ -1498,6 +1503,116 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
 
       assert.deepStrictEqual(rows(repo, { execGit: swapping }), [[NAME, 'skipped', 'residue_unreadable']]);
       assert.strictEqual(fs.readFileSync(path.join(wt, 'fresh-untracked-work.txt'), 'utf8'), 'new work\n');
+    });
+
+    // A 64-bit Windows file id keeps only 53 bits as a Number, so two different directories can report the same
+    // `dev` and `ino` (2 ** 52 stands in for such a pair). The injected lstat reports the replacement, and the
+    // reserved name the directory is renamed to, exactly as it reports the original.
+    const collidingIds = (wt) => (p) => {
+      const real = fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
+      const alias = real !== null && (p === wt || path.basename(p).startsWith('.gsd-reap-'));
+      return alias ? Object.assign(Object.create(real), { ino: 4503599627370496 }) : real;
+    };
+
+    // The exact (bigint) probe, with `fake(p, n, id)` free to answer the n-th question about a path differently.
+    const exactIds = (fake) => {
+      const asked = new Map();
+      return (p) => {
+        const st = fs.lstatSync(p, { bigint: true, throwIfNoEntry: false });
+        if (!st) return null;
+        const n = (asked.get(p) ?? 0) + 1;
+        asked.set(p, n);
+        return fake(p, n, { dev: st.dev, ino: st.ino, birthtimeNs: st.birthtimeNs });
+      };
+    };
+    const isReserved = (p) => path.basename(p).startsWith('.gsd-reap-');
+
+    const swapWhileGitIsAsked = (wt) => {
+      let swapped = false;
+      return {
+        happened: () => swapped,
+        execGit: (args, opts) => {
+          if (!swapped && args.includes('--ignored')) {
+            swapped = true;
+            fs.renameSync(wt, path.join(tmpBase, 'moved-away'));
+            fs.mkdirSync(wt);
+            fs.writeFileSync(path.join(wt, 'fresh-untracked-work.txt'), 'new work\n');
+          }
+          return realExecGit(args, opts);
+        },
+      };
+    };
+
+    test('[security] a replaced directory whose Number-typed ids collide with the original\'s is told apart by its exact identity', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      const swap = swapWhileGitIsAsked(wt);
+
+      assert.deepStrictEqual(rows(repo, { execGit: swap.execGit, lstatSafe: collidingIds(wt) }), [[NAME, 'skipped', 'residue_unreadable']]);
+      assert.strictEqual(swap.happened(), true, 'the replacement happened');
+      assert.strictEqual(fs.readFileSync(path.join(wt, 'fresh-untracked-work.txt'), 'utf8'), 'new work\n');
+    });
+
+    test('[independence] a directory that was not replaced is still reaped when its ids are reported as Numbers', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      assert.deepStrictEqual(rows(repo, { lstatSafe: collidingIds(wt) }), [[NAME, 'reaped', 'unregistered_residue']]);
+      assert.ok(!fs.existsSync(wt));
+    });
+
+    test('[boundary] two file ids that differ only above 2 ** 53 are different directories', () => {
+      assert.strictEqual(Number(2n ** 60n), Number(2n ** 60n + 1n), 'the Number type cannot tell them apart');
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      const identitySafe = exactIds((p, n, id) => (p === wt ? { ...id, ino: n === 1 ? 2n ** 60n : 2n ** 60n + 1n } : id));
+      assert.deepStrictEqual(rows(repo, { identitySafe }), [[NAME, 'skipped', 'residue_unreadable']]);
+      assert.ok(fs.existsSync(wt));
+    });
+
+    test('[boundary] the same exact id on every look is the same directory', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      const identitySafe = exactIds((p, n, id) => (p === wt || isReserved(p) ? { ...id, ino: 2n ** 60n } : id));
+      assert.deepStrictEqual(rows(repo, { identitySafe }), [[NAME, 'reaped', 'unregistered_residue']]);
+    });
+
+    test('[security] a root whose exact identity changed between the sweep\'s look and the removal keeps the directory', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      const root = rootOf(repo);
+      const identitySafe = exactIds((p, n, id) => (p === root && n > 1 ? { ...id, ino: id.ino + 1n } : id));
+      assert.deepStrictEqual(rows(repo, { identitySafe }), [[NAME, 'skipped', 'residue_unreadable']]);
+      assert.ok(fs.existsSync(wt));
+    });
+
+    test('[security] a directory whose exact identity changed on the way to the reserved name is put back', () => {
+      const repo = adrRepo();
+      const wt = residueDir(repo);
+      const identitySafe = exactIds((p, n, id) => (isReserved(p) ? { ...id, ino: id.ino + 1n } : id));
+      assert.deepStrictEqual(rows(repo, { identitySafe }), [[NAME, 'skipped', 'residue_unreadable']]);
+      assert.ok(fs.existsSync(wt), 'what was renamed is back at the original path');
+    });
+
+    test('[negative] an exact identity that cannot be read, at the first look or at the removal, keeps the directory', () => {
+      for (const unreadableFrom of [1, 2]) {
+        const repo = adrRepo(path.join(tmpBase, `case-${unreadableFrom}`));
+        const wt = residueDir(repo);
+        const identitySafe = exactIds((p, n, id) => (p === wt && n >= unreadableFrom ? null : id));
+        assert.deepStrictEqual(rows(repo, { identitySafe }), [[NAME, 'skipped', 'residue_unreadable']], `unreadable from look ${unreadableFrom}`);
+        assert.ok(fs.existsSync(wt));
+      }
+    });
+
+    test('[boundary] where the file id is unknown (0), the birth time decides: equal removes, different keeps', () => {
+      for (const [birthAtRemoval, row] of [[100n, [NAME, 'reaped', 'unregistered_residue']], [200n, [NAME, 'skipped', 'residue_unreadable']]]) {
+        const repo = adrRepo(path.join(tmpBase, `birth-${birthAtRemoval}`));
+        const wt = residueDir(repo);
+        const identitySafe = exactIds((p, n, id) => {
+          if (isReserved(p)) return { ...id, ino: 0n, birthtimeNs: birthAtRemoval };
+          return p === wt ? { ...id, ino: 0n, birthtimeNs: n === 1 ? 100n : birthAtRemoval } : id;
+        });
+        assert.deepStrictEqual(rows(repo, { identitySafe }), [row], `birth time at removal ${birthAtRemoval}`);
+      }
     });
 
     test('[independence] a reserved-name stub is taken to be this sweep\'s stranded removal: it needs no harness name or branch, and goes when old', () => {

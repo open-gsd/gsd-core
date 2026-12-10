@@ -44,7 +44,7 @@ Core package and are stamped with the package version at release (per
 ADR-1244 D6). They are not subject to the consent or integrity-pin flow applied
 to third-party capabilities.
 
-### Feature capabilities (role: feature) — 23
+### Feature capabilities (role: feature) — 25
 
 Feature capabilities extend what the loop does — contributing research,
 planning, execution, verification, or ship artefacts at the loop extension
@@ -52,9 +52,11 @@ points.
 
 | id | role | tier | engines.gsd | extension points | hook kinds | source |
 |---|---|---|---|---|---|---|
+| `advisor-prefilter` | feature | full | `>=1.23.0` | `verify:post`, `ship:pre` | contribution | first-party |
 | `ai-integration` | feature | full | `>=1.6.0` | `plan:pre`, `verify:pre` | step, contribution, gate | first-party |
 | `assumption-delta` | feature | full | `>=1.6.0` | `plan:pre` | contribution | first-party |
 | `audit` | feature | full | `>=1.6.0` | — | — | first-party |
+| `autopause` | feature | full | `>=1.24.0` | — | — | first-party |
 | `broken-windows` | feature | full | `>=1.7.0` | `ship:pre` | gate | first-party |
 | `claude-orchestration` | feature | full | `>=1.7.0` | `plan:post` | contribution | first-party |
 | `code-review` | feature | full | `>=1.6.0` | `execute:wave:post`, `execute:post` | step | first-party |
@@ -108,16 +110,18 @@ emission), so their extension-point and hook-kind cells are `—`.
 ### Reviewer capabilities (role: reviewer) — 4
 
 Reviewer capabilities declare a cross-AI **reviewer lane** — one external CLI or
-model endpoint `/gsd-review` hands a plan to (ADR-2782 D3). They are not install
+model endpoint that GSD hands review material to (ADR-2782 D3). `/gsd-review`
+selects only the first-party lanes; an installed lane runs through
+`/gsd-code-review <phase> --<flag>`. They are not install
 targets: they emit no skills, agents, hooks or surface files, so their
 extension-point and hook-kind cells are `—`. A host that is *also* a reviewer
 (Claude, Codex, Cursor, OpenCode, Qwen, Antigravity) keeps one manifest and
 appears under **runtime** above, carrying its lane alongside its runtime body;
 only lanes that GSD never installs into appear here.
 
-Because a lane receives the plan text, requirements, research findings and
-`CONTEXT.md` decisions, it is a disclosed executable surface and is consent-gated
-at install like any other — see
+Because a lane can receive the plan text, requirements, research findings and
+`CONTEXT.md` decisions (the classes its install disclosure names), it is a
+disclosed executable surface and is consent-gated at install like any other — see
 [the trust model](../explanation/capability-trust-model.md).
 
 | id | role | tier | engines.gsd | extension points | hook kinds | source |

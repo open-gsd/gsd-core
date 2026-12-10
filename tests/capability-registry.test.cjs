@@ -5298,7 +5298,7 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
       );
 
       const workflow = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'execute-phase.md'), 'utf8');
-      const wavePre = workflow.indexOf('WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre --raw)');
+      const wavePre = workflow.indexOf('WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)');
       const stepDispatch = workflow.indexOf('**Step dispatch:**', wavePre);
       const executorSpawn = workflow.indexOf('3. **Spawn executor agents:**', wavePre);
       assert.ok(
@@ -6195,6 +6195,7 @@ describe('#1747: new-project config emits only schema-recognized provider keys',
     'ref_search',
     'perplexity',
     'jina',
+    'serply_search',
   ];
 
   test('the four previously-missing provider keys are in VALID_CONFIG_KEYS', () => {
@@ -6493,7 +6494,7 @@ describe('bug-2851: workflow files must not call bare `gsd-tools` (#2245 sweep r
     let foundPlanPostDispatch = false;
     for (const blk of blocks) {
       for (const line of blk.lines) {
-        if (/gsd_run\s+loop\s+render-hooks\s+plan:post\s+--raw/.test(line) && !/^\s*#/.test(line)) {
+        if (/gsd_run\s+loop\s+render-hooks\s+plan:post(?:\s+\$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\s+--raw/.test(line) && !/^\s*#/.test(line)) {
           foundPlanPostDispatch = true;
         }
       }

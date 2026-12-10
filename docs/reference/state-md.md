@@ -114,17 +114,19 @@ paused_at: null
 
 ### Status values
 
-`normalizeStateStatus()` in `gsd-core/bin/lib/state-document.cjs` maps raw body text to these canonical values:
+`normalizeStateStatus()` in `gsd-core/bin/lib/state-document.cjs` maps the whole raw `Status` value to these canonical values. Matching is on the whole value, ignoring case and extra spaces; text that merely contains a status word is not matched and is returned unchanged (#4186):
 
-| Canonical value | Matched text (case-insensitive) |
+| Canonical value | Matched value (whole field, case-insensitive) |
 |---|---|
-| `discussing` | contains `discussing` |
-| `planning` | contains `planning` or `ready to plan` |
-| `executing` | contains `executing`, `in progress`, or `ready to execute` |
-| `verifying` | contains `verif` |
-| `completed` | contains `complete` or `done` |
-| `paused` | contains `paused` or `stopped`, or `paused_at` is present |
-| `unknown` | none of the above |
+| `discussing` | `discussing` |
+| `planning` | `planning`, `ready to plan`, `planning complete`, or `planning phase N` |
+| `executing` | `executing`, `in progress`, `ready to execute`, or `executing phase N` |
+| `verifying` | `verifying`, `phase complete — ready for verification`, or `verifying phase N` |
+| `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`, or `complete ✓` |
+| `paused` | `paused`, `stopped`, or `paused_at` is present |
+| `unknown` | `unknown` or an empty value |
+
+A frontmatter `status: paused` that nothing clears can be repaired with `state session-resume`: when no `Paused At:` line (and no frontmatter `paused_at`) claims the pause and the body `Status:` line names a non-paused status, it rewrites the frontmatter `status` to that status through the ordinary write path. It reports `status: { before, after, cleared }` and leaves a project with a `Paused At:` line untouched. See [CLI-TOOLS.md](../CLI-TOOLS.md) for the per-session pause verbs.
 
 When an orchestrator command is in flight, the convention (issue #2833) is to write the lifecycle stage directly to `status`:
 

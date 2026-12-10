@@ -36,6 +36,8 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { formatGsdSlash, resolveRuntime, runtimeCommand } from './runtime-slash.cjs';
+// #6797 (ADR-4962): the pause is per session; the store owns the handoff grammar, identity and ownership.
+import { hasOwnHandoff, resolveIdentity } from './session-store.cjs';
 // #3696: the calendar-validity predicate moved to the STATE.md document module
 // so `state validate` can assert the same `last_activity` invariant this reader
 // already enforces (ADR-227). Two copies would let the two surfaces disagree
@@ -57,7 +59,7 @@ import roadmapParser = require('./roadmap-parser.cjs');
 const { extractCurrentMilestone, scanMilestonePhaseIds } = roadmapParser;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateDocument = require('./state-document.cjs');
-const { stateFieldValue } = stateDocument;
+const { stateFieldValue, normalizeStateStatus, statusKey } = stateDocument;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseId = require('./phase-id.cjs');
 const { comparePhaseNum, extractPhaseToken, customPhaseQuery, customDirectoryOwner, parsePhaseFromProse, stripProjectCodePrefix } = phaseId;
@@ -73,6 +75,7 @@ const { warnUnusableInput, UNUSABLE_REASON } = unusableInput;
 // #5118: the verification-status owner's frontmatter-only report check.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { findVerificationStatusError } = verificationMod;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -298,7 +301,8 @@ interface GitSignals {
 }
 
 /** Read-only git signals. Any git error is swallowed → "no git signal". */
-function readGitSignals(cwd: string): GitSignals {
+function readGitSignals(ctx: ProjectContext): GitSignals {
+  const cwd = ctx.projectRoot;
   const run = (args: string[]): string => {
     try {
       return execFileSync('git', args, {
@@ -348,12 +352,12 @@ function phaseTokenFromState(raw: string | null, context?: PhaseDirectoryContext
  * blocked, failed, or fail. Scoped to STATE.md's current phase so a leftover or
  * newer phase tree cannot skew routing. Returns true only on a clear positive signal.
  */
-function detectVerifyFailed(cwd: string, currentPhaseRaw: string | null): boolean {
-  const phasesDir = path.join(planningPaths(cwd).phases);
+function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null): boolean {
+  const phasesDir = path.join(planningPaths(ctx).phases);
   // #4304: both the directory admission scan and the later selector must read
   // the same current-checkout grammar. Bracket is the only opt-in widening.
-  const convention = resolvePhaseIdConvention(cwd) === 'bracket' ? 'bracket' : undefined;
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const convention = resolvePhaseIdConvention(ctx) === 'bracket' ? 'bracket' : undefined;
+  const directoryContext = phaseDirectoryOptions(ctx);
   let entries: string[] = [];
   try {
     entries = fs.readdirSync(phasesDir)
@@ -373,7 +377,7 @@ function detectVerifyFailed(cwd: string, currentPhaseRaw: string | null): boolea
   const phaseToken = phaseTokenFromState(currentPhaseRaw, directoryContext);
   let targetDir: string | undefined;
   if (phaseToken) {
-    const lookup = resolvePhaseDirectoryLookup(cwd, phaseToken, undefined, directoryContext);
+    const lookup = resolvePhaseDirectoryLookup(ctx, phaseToken, undefined, directoryContext);
     // #2528: the fourth directory-resolution site, and the one where a miss is
     // silent — a phase whose directory cannot be found reports "not failed",
     // which reads identically to a healthy phase. It must therefore apply the
@@ -439,16 +443,24 @@ function readStateFile(statePath: string): {
   return { fm, body };
 }
 
-/** Collect the full signal set from disk for `cwd`. Exported for unit tests. */
-export function detectSignals(cwd: string, now: () => number = Date.now): SmartEntrySignals {
-  const paths = planningPaths(cwd);
+/** Collect the full signal set from disk for the context's project root. Exported for unit tests. */
+export function detectSignals(ctx: ProjectContext, now: () => number = Date.now): SmartEntrySignals {
+  requireProjectContext(ctx, 'detectSignals');
+  const cwd = ctx.projectRoot;
+  const paths = planningPaths(ctx);
   const hasPlanning = fs.existsSync(paths.planning);
   const hasRoadmap = fs.existsSync(paths.roadmap);
-  const git = readGitSignals(cwd);
-  // #6431: `/gsd-pause-work` never writes `paused_at`; what it always writes is the ROOT `.planning/HANDOFF.json` (whatever scope
-  // the human-readable `.continue-here.md` lands in, and under a workstream too), and `/gsd-resume-work` consumes it. That file
+  const git = readGitSignals(ctx);
+  // #6431: `/gsd-pause-work` never writes `paused_at`; what it writes is a handoff file in the ROOT `.planning/` (whatever scope
+  // the human-readable `.continue-here.md` lands in, and under a workstream too), and `/gsd-resume-work` consumes it. A handoff
   // IS the recorded pause, so it classifies as paused alongside the STATE.md field, and a resume routes forward again.
-  const handoffPresent = hasPlanning && fs.existsSync(path.join(cwd, '.planning', 'HANDOFF.json'));
+  // #6797: a handoff pauses only the session that owns it (its role slot, its own session file, or a legacy file that names no
+  // other role). The caller's identity comes from a runtime key, never a terminal, so with none a handoff owns nobody here.
+  const planningRootDir = path.join(cwd, '.planning');
+  let handoffPresent = false;
+  if (hasPlanning) {
+    handoffPresent = hasOwnHandoff(planningRootDir, resolveIdentity(planningRootDir, {}));
+  }
 
   const empty: SmartEntrySignals = {
     current_phase: null,
@@ -541,7 +553,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
   // STATUS: marker on the current phase's summary/verify artifact.
   const verifyFailed =
     /\bverify-fail(ed)?|verification-fail|uat-fail\b/i.test(statusRaw || '') ||
-    detectVerifyFailed(cwd, currentPhaseRaw);
+    detectVerifyFailed(ctx, currentPhaseRaw);
 
   // #2427: derive global phase counts from ROADMAP.md's Progress table. These
   // are preferred over STATE.md's cached milestone-scoped `total_phases` (which
@@ -560,7 +572,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
       // #5228: the ordered phase list of the current milestone, from the same
       // scan the milestone-scoped commands use.
       milestonePhases = [
-        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, cwd), resolvePhaseIdConvention(cwd)),
+        ...scanMilestonePhaseIds(extractCurrentMilestone(roadmapContent, ctx), resolvePhaseIdConvention(ctx)),
       ].sort(comparePhaseNum);
     } catch {
       /* ROADMAP.md unreadable — leave null; isComplete falls back to legacy. */
@@ -571,7 +583,7 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
   // readStateHeadFreshness so the tri-state and the hash fence stay identical
   // to validate.health's W024 — one derivation, two surfaces.
   const stateHeadRaw = stateFieldValue(fm, body, 'state_head', 'State Head').value;
-  const freshness = readStateHeadFreshness(cwd, stateHeadRaw);
+  const freshness = readStateHeadFreshness(ctx, stateHeadRaw);
 
   return {
     current_phase: phaseTokenFromState(currentPhaseRaw),
@@ -597,6 +609,8 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
 
 // ─── Situation classification ─────────────────────────────────────────────────
 
+const BARE_DONE_KEY = statusKey('done');
+
 /**
  * True when the workflow has fully completed all phases.
  *
@@ -604,7 +618,9 @@ export function detectSignals(cwd: string, now: () => number = Date.now): SmartE
  * authoritative, never stale) when available, with a legacy fallback to
  * STATE.md's cached `total_phases` when the roadmap has no parseable Progress
  * table (e.g. a fresh project or a non-standard roadmap layout). The status
- * regex was tightened to require milestone-level completion language
+ * is read two ways: through the shared status vocabulary (`normalizeStateStatus`
+ * → `completed`, bare `done` excluded, #6176), then through a legacy regex that
+ * was tightened to require milestone-level completion language
  * (`milestone complete` / `all phases complete` / `complete(d)`) and no longer
  * matches per-phase messages like "Phase X shipped — PR #N" that falsely
  * satisfied the pre-fix alternation (`\bcomplete(d)?|done|shipped\b`).
@@ -631,6 +647,11 @@ function isComplete(s: SmartEntrySignals): boolean {
       if (comparePhaseNum(s.current_phase, s.total_phases) < 0) return false;
     }
   }
+  // #6176: terminal statuses come from the shared vocabulary, so a value added
+  // there (ADR-2207's `Awaiting next milestone`) cannot fall through to
+  // `unknown` here again. Bare `done` stays excluded (see below), compared on
+  // the vocabulary's own key so case and spacing cannot slip past it.
+  if (normalizeStateStatus(s.status, null) === 'completed' && statusKey(s.status) !== BARE_DONE_KEY) return true;
   // Status regex: require milestone-level completion language. The pre-fix
   // regex matched any "shipped" / "done" substring (per-phase language).
   // Tightened to match:
@@ -860,8 +881,10 @@ function progressLine(tail: string, s: SmartEntrySignals): string {
  * writes. Exported for direct unit testing and reuse. The clock seam drives
  * staleness detection inside detectSignals.
  */
-export function classifyProject(cwd: string, now: () => number = Date.now): SmartEntryResult {
-  const signals = detectSignals(cwd, now);
+export function classifyProject(ctx: ProjectContext, now: () => number = Date.now): SmartEntryResult {
+  requireProjectContext(ctx, 'classifyProject');
+  const cwd = ctx.projectRoot;
+  const signals = detectSignals(ctx, now);
   const situation = classify(signals);
   const actions = actionsFor(situation, signals, resolveRuntime(cwd));
   const recommended = actions.find((a) => a.recommended)?.id ?? 'progress';
@@ -875,9 +898,11 @@ export function classifyProject(cwd: string, now: () => number = Date.now): Smar
  * (returns `no-project`); other internal failures surface a typed error via
  * `output()` so the workflow can fall back to `/gsd:progress`.
  */
-export function runSmartEntry(cwd: string, args: string[], raw: boolean): void {
+export function runSmartEntry(ctx: ProjectContext, args: string[], raw: boolean): void {
+  requireProjectContext(ctx, 'runSmartEntry');
+  const cwd = ctx.projectRoot;
   const json = args.includes('--json');
-  const result = classifyProject(cwd);
+  const result = classifyProject(ctx);
   if (json) {
     output(result, raw, undefined);
     return;

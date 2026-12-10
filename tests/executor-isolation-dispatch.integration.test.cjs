@@ -126,7 +126,9 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
         assert.ok(Buffer.from(r.stdout, 'base64').equals(prompt), 'the bytes must reach the executor unchanged');
         assert.ok(!fs.existsSync(marker), 'no command ran');
       }),
-      { numRuns: 20, examples: [[[Buffer.from('a'), Buffer.from([0xff]), Buffer.from('b')]], [[Buffer.from([0xc3])]]] },
+      // includeErrorInReport: fast-check 4 keeps the failed assertion in the thrown error's `cause`, which the run's
+      // event serializer drops, so a red run named the counterexample and not the exit code, stderr or byte mismatch.
+      { numRuns: 20, includeErrorInReport: true, examples: [[[Buffer.from('a'), Buffer.from([0xff]), Buffer.from('b')]], [[Buffer.from([0xc3])]]] },
     );
   });
 
@@ -144,6 +146,28 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     const r = runBlock(root, `${stubs}\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT"');
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(r.stdout, prompt, 'the prompt must reach the executor unchanged');
+  });
+
+  test('#5531: a prompt larger than a pipe buffer passes the contract checks although grep -q stops reading at its first match', (t) => {
+    const root = path.join(tempDir(t), 'orch');
+    // Over the 64 KiB pipe buffer, so a printf feeding a grep that has already exited is killed by SIGPIPE (141), which `set -o pipefail`
+    // turns into a failed check: the required-reading guard then halts on a prompt that carries the marker, and the `&&` guards for the
+    // markers that must be absent read the same SIGPIPE as "not found". The stub answers each guard pattern at once without reading, as a
+    // grep -q that matched on the first chunk does.
+    const prompt = `${GUARDED}${'x'.repeat(200 * 1024)}\n`;
+    fs.writeFileSync(create(root), prompt);
+    const stub = [
+      'grep() {',
+      '  case "$*" in',
+      "    *'<required_reading>'*|*skipped_gitignored*) return 0 ;;",
+      "    *'Inline the actual contents'*|*AGENT_SKILLS*|*TDD_APPLICABLE*) return 1 ;;",
+      '  esac',
+      '  command grep "$@"',
+      '}',
+    ].join('\n');
+    const r = runBlock(root, `${stub}\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT" | wc -c | tr -d " "');
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(Number(r.stdout), Buffer.byteLength(prompt), 'the whole prompt must reach the executor');
   });
 
   test('#5531: block 1 prints the TDD verdict it resolved, so the orchestrator can fill the ${TDD_APPLICABLE ? ...} line', (t) => {

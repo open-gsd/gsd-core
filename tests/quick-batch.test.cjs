@@ -50,6 +50,8 @@ const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { filterAlreadyExecuted } = require('../gsd-core/bin/lib/quick-batch-dispatch.cjs');
 const { generateSlugInternal } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { planningPaths } = require('../gsd-core/bin/lib/planning-workspace.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 /**
  * A single `mkfifo` subprocess call, near-instant. Distinct from
@@ -142,7 +144,7 @@ describe('quick-batch: task-list parsing', () => {
       const listPath = path.join(dir, '.planning', 'tasks.txt');
       fs.writeFileSync(listPath, '- alpha\n- beta\n');
       const inline = parseTaskList('- alpha\n- beta\n');
-      const fromFile = parseTaskListFromFile(dir, listPath);
+      const fromFile = parseTaskListFromFile(resolveProjectContext(dir), listPath);
       assert.equal(fromFile.ok, true);
       assert.deepEqual(fromFile.value, inline.value);
     } finally {
@@ -153,7 +155,7 @@ describe('quick-batch: task-list parsing', () => {
   test('row 6: --file ../../../etc/passwd is rejected as a traversal escape', () => {
     const dir = mkTmpProject();
     try {
-      const result = parseTaskListFromFile(dir, '../../../etc/passwd');
+      const result = parseTaskListFromFile(resolveProjectContext(dir), '../../../etc/passwd');
       assert.equal(result.ok, false);
       assert.match(result.reason, /escapes allowed directory|validation failed/);
     } finally {
@@ -169,7 +171,7 @@ describe('quick-batch: task-list parsing', () => {
       fs.writeFileSync(secretPath, '- a\n- b\n');
       const linkPath = path.join(dir, '.planning', 'escape.txt');
       fs.symlinkSync(secretPath, linkPath);
-      const result = parseTaskListFromFile(dir, linkPath);
+      const result = parseTaskListFromFile(resolveProjectContext(dir), linkPath);
       assert.equal(result.ok, false);
       assert.match(result.reason, /escapes allowed directory|validation failed/);
     } finally {
@@ -183,7 +185,7 @@ describe('quick-batch: task-list parsing', () => {
     try {
       const subdir = path.join(dir, '.planning', 'a-directory');
       fs.mkdirSync(subdir);
-      const result = parseTaskListFromFile(dir, subdir);
+      const result = parseTaskListFromFile(resolveProjectContext(dir), subdir);
       assert.equal(result.ok, false);
       assert.match(result.reason, /not a regular file/);
     } finally {
@@ -210,7 +212,7 @@ describe('quick-batch: task-list parsing', () => {
         t.skip('mkfifo exited successfully but created no file on this platform');
         return;
       }
-      const result = parseTaskListFromFile(dir, fifoPath);
+      const result = parseTaskListFromFile(resolveProjectContext(dir), fifoPath);
       assert.equal(result.ok, false);
       assert.match(result.reason, /not a regular file/);
     } finally {
@@ -233,7 +235,7 @@ describe('quick-batch: task-list parsing', () => {
       assert.deepEqual(result.value.map((it) => it.description), ['; rm -rf /', '`whoami`', '$(id)']);
       // Threaded through createBatch + STATE completion without ever reaching a shell:
       // survives byte-for-byte in the manifest and in the rendered STATE.md cell.
-      const created = createBatch(dir, result.value.map((it) => ({ description: it.description })));
+      const created = createBatch(stubProjectContext(dir), result.value.map((it) => ({ description: it.description })));
       assert.equal(created.ok, true);
       const items = created.value.manifest.items;
       assert.deepEqual(items.map((it) => it.description), result.value.map((it) => it.description));
@@ -249,7 +251,7 @@ describe('quick-batch: task-list parsing', () => {
       const result = parseTaskList(`- ${payload}\n- a second real task`);
       assert.equal(result.ok, true);
       assert.equal(result.value[0].description, payload);
-      const created = createBatch(dir, result.value.map((it) => ({ description: it.description })));
+      const created = createBatch(stubProjectContext(dir), result.value.map((it) => ({ description: it.description })));
       assert.equal(created.ok, true);
       // Byte-identical in the manifest — this module never parses task
       // description text for directives, only for the bullet/number prefix
@@ -269,7 +271,7 @@ describe('quick-batch: task-list parsing', () => {
       assert.equal(result.ok, true);
       assert.equal(result.value[0].description, '开发任务 🚀');
       assert.equal(result.value[1].description, 'مهمة جديدة');
-      const created = createBatch(dir, result.value.map((it) => ({ description: it.description })));
+      const created = createBatch(stubProjectContext(dir), result.value.map((it) => ({ description: it.description })));
       assert.equal(created.ok, true);
       // Quick-id grammar itself is ASCII-only — unaffected by non-ASCII description content.
       for (const item of created.value.manifest.items) {
@@ -288,7 +290,7 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
   test('row 13: allocate N=5 quick ids in one batch-init call — 5 distinct ids', () => {
     const dir = mkTmpProject();
     try {
-      const result = allocateQuickIds(dir, 5);
+      const result = allocateQuickIds(resolveProjectContext(dir), 5);
       assert.equal(result.ok, true);
       assert.equal(result.value.length, 5);
       assert.equal(new Set(result.value).size, 5);
@@ -301,7 +303,7 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
   test('row 13 boundary-1: allocate N=1', () => {
     const dir = mkTmpProject();
     try {
-      const result = allocateQuickIds(dir, 1);
+      const result = allocateQuickIds(resolveProjectContext(dir), 1);
       assert.equal(result.ok, true);
       assert.equal(result.value.length, 1);
     } finally {
@@ -312,7 +314,7 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
   test('row 13 boundary invalid: allocate N=0 is rejected', () => {
     const dir = mkTmpProject();
     try {
-      const result = allocateQuickIds(dir, 0);
+      const result = allocateQuickIds(resolveProjectContext(dir), 0);
       assert.equal(result.ok, false);
     } finally {
       cleanupDir(dir);
@@ -323,13 +325,13 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
     const dir = mkTmpProject();
     try {
       const clock = makeFakeClock(Date.UTC(2026, 0, 15, 10, 0, 0)); // fixed instant
-      const first = allocateQuickIds(dir, 1, { clock });
+      const first = allocateQuickIds(resolveProjectContext(dir), 1, { clock });
       assert.equal(first.ok, true);
       const naturalId = first.value[0];
       // Simulate a real dispatched quick-task directory already claiming that id.
       fs.mkdirSync(path.join(dir, '.planning', 'quick', `${naturalId}-existing-task`), { recursive: true });
 
-      const second = allocateQuickIds(dir, 1, { clock });
+      const second = allocateQuickIds(resolveProjectContext(dir), 1, { clock });
       assert.equal(second.ok, true);
       assert.notEqual(second.value[0], naturalId);
       assert.match(second.value[0], /^\d{6}-[0-9a-z]{3}$/);
@@ -371,8 +373,8 @@ describe('quick-batch: collision-safe quick-id preallocation', () => {
     const dir = mkTmpProject();
     try {
       const clock = makeFakeClock(Date.UTC(2026, 2, 3, 8, 30, 0));
-      const first = createBatch(dir, [{ description: 'a' }, { description: 'b' }], { clock });
-      const second = createBatch(dir, [{ description: 'c' }, { description: 'd' }], { clock });
+      const first = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { clock });
+      const second = createBatch(stubProjectContext(dir), [{ description: 'c' }, { description: 'd' }], { clock });
       assert.equal(first.ok, true);
       assert.equal(second.ok, true);
       assert.notEqual(first.value.batchId, second.value.batchId);
@@ -392,7 +394,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 16: linear chain A -> B -> C produces wave order A, then B, then C', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a' },
         { description: 'B', clientId: 'b', dependsOn: ['a'] },
         { description: 'C', clientId: 'c', dependsOn: ['b'] },
@@ -412,7 +414,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 17: diamond A->B, A->C, B->D, C->D — A alone; B,C together (file-disjoint); D alone', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a', plannedFiles: ['a.ts'] },
         { description: 'B', clientId: 'b', dependsOn: ['a'], plannedFiles: ['b.ts'] },
         { description: 'C', clientId: 'c', dependsOn: ['a'], plannedFiles: ['c.ts'] },
@@ -436,7 +438,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 18: dependency cycle A->B->C->A fails closed at batch-init, before any wave is built', () => {
     const dir = mkTmpProject();
     try {
-      const result = createBatch(dir, [
+      const result = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a', dependsOn: ['c'] },
         { description: 'B', clientId: 'b', dependsOn: ['a'] },
         { description: 'C', clientId: 'c', dependsOn: ['b'] },
@@ -453,7 +455,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 19: dependency referencing an item not in this batch fails closed at batch-init', () => {
     const dir = mkTmpProject();
     try {
-      const result = createBatch(dir, [
+      const result = createBatch(stubProjectContext(dir), [
         { description: 'A', dependsOn: ['ghost'] },
         { description: 'B' },
       ]);
@@ -467,7 +469,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 20: two independent items, disjoint planned_files, no dependency -> same wave', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', plannedFiles: ['a.ts'] },
         { description: 'B', plannedFiles: ['b.ts'] },
       ]);
@@ -487,7 +489,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 21: two independent items, overlapping planned_files -> different waves', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', plannedFiles: ['shared.ts'] },
         { description: 'B', plannedFiles: ['shared.ts'] },
       ]);
@@ -505,7 +507,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 22: files differing only by path separator style normalize to the same file -> different waves', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', plannedFiles: ['src/a.ts'] },
         { description: 'B', plannedFiles: ['src\\a.ts'] },
       ]);
@@ -525,7 +527,7 @@ describe('quick-batch: dependency-DAG validation and wave construction', () => {
   test('row 23: B depends on A with disjoint files — DAG readiness alone puts B strictly after A', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a', plannedFiles: ['a.ts'] },
         { description: 'B', clientId: 'b', dependsOn: ['a'], plannedFiles: ['b.ts'] },
       ]);
@@ -551,20 +553,20 @@ describe('quick-batch: BATCH.json validation and resume', () => {
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'one' }, { description: 'two' }, { description: 'three' },
       ]);
       assert.equal(created.ok, true);
       const [item1, item2, item3] = created.value.manifest.items;
-      const completed = completeQuickItem(dir, created.value.batchId, item1.quick_id, {
+      const completed = completeQuickItem(stubProjectContext(dir), created.value.batchId, item1.quick_id, {
         description: item1.description, date: '2026-01-01', commit: 'abc',
       });
       assert.equal(completed.ok, true);
 
-      const resumed = resumeBatch(dir, created.value.batchId);
+      const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(resumed.ok, true);
       assert.deepEqual(resumed.value.eligible.slice().sort(), [item2.quick_id, item3.quick_id].sort());
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.value.items.find((it) => it.quick_id === item1.quick_id).status, 'complete');
     } finally {
       cleanupDir(dir);
@@ -575,7 +577,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a' },
         { description: 'B', clientId: 'b', dependsOn: ['a'] },
       ]);
@@ -589,7 +591,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       manifest.items[0].status = 'failed';
       fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
-      const resumed = resumeBatch(dir, created.value.batchId);
+      const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(resumed.ok, true);
       assert.deepEqual(resumed.value.eligible, []);
       const bItem = resumed.value.manifest.items.find((it) => it.quick_id !== a.quick_id);
@@ -598,7 +600,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       assert.equal(aItem.status, 'failed');
 
       // A second resume must NOT auto-retry the failed item or re-transition blocked B.
-      const resumedAgain = resumeBatch(dir, created.value.batchId);
+      const resumedAgain = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(resumedAgain.value.manifest.items.find((it) => it.quick_id === a.quick_id).status, 'failed');
       assert.equal(resumedAgain.value.manifest.items.find((it) => it.quick_id !== a.quick_id).status, 'blocked');
     } finally {
@@ -612,7 +614,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       const batchDir = path.join(dir, '.planning', 'quick-batches', 'x1');
       fs.mkdirSync(batchDir, { recursive: true });
       fs.writeFileSync(path.join(batchDir, 'BATCH.json'), '{"schema_version":1,"items":[');
-      const result = loadBatch(dir, 'x1');
+      const result = loadBatch(resolveProjectContext(dir), 'x1');
       assert.equal(result.ok, false);
       assert.match(result.reason, /not valid JSON/);
     } finally {
@@ -631,7 +633,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
         created_at: '2026-01-01T00:00:00.000Z',
         items: [{ quick_id: '260101-abc', description: 'ok', status: 'not-a-real-status', depends_on: [], planned_files: [] }],
       }));
-      const result = loadBatch(dir, 'x2');
+      const result = loadBatch(resolveProjectContext(dir), 'x2');
       assert.equal(result.ok, false);
       assert.match(result.reason, /invalid or missing status/);
     } finally {
@@ -645,7 +647,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
       const batchDir = path.join(dir, '.planning', 'quick-batches', 'x2b');
       fs.mkdirSync(batchDir, { recursive: true });
       fs.writeFileSync(path.join(batchDir, 'BATCH.json'), JSON.stringify({ schema_version: 1, batch_id: 'x2b' }));
-      const result = loadBatch(dir, 'x2b');
+      const result = loadBatch(resolveProjectContext(dir), 'x2b');
       assert.equal(result.ok, false);
     } finally {
       cleanupDir(dir);
@@ -666,7 +668,7 @@ describe('quick-batch: BATCH.json validation and resume', () => {
           worktree: path.join(dir, 'nonexistent-worktree'),
         }],
       }));
-      const result = loadBatch(dir, 'x3');
+      const result = loadBatch(resolveProjectContext(dir), 'x3');
       assert.equal(result.ok, false);
       assert.match(result.reason, /worktree that does not exist/);
     } finally {
@@ -677,9 +679,9 @@ describe('quick-batch: BATCH.json validation and resume', () => {
   test('negative space: an all-pending manifest (nothing started yet) is NOT treated as corrupt', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
-      const loaded = loadBatch(dir, created.value.batchId);
+      const loaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(loaded.ok, true);
       assert.ok(loaded.value.items.every((it) => it.status === 'pending'));
     } finally {
@@ -695,16 +697,16 @@ describe('quick-batch: exactly-once STATE completion', () => {
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const item = created.value.manifest.items[0];
       const fields = { description: item.description, date: '2026-01-01', commit: 'sha1' };
 
-      const first = completeQuickItem(dir, created.value.batchId, item.quick_id, fields);
+      const first = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
       assert.equal(first.ok, true);
       assert.equal(first.value.appended, true);
 
-      const second = completeQuickItem(dir, created.value.batchId, item.quick_id, fields);
+      const second = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
       assert.equal(second.ok, true);
       assert.equal(second.value.appended, false, 'second call is a no-op relative to STATE.md content');
 
@@ -720,7 +722,7 @@ describe('quick-batch: exactly-once STATE completion', () => {
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const item = created.value.manifest.items[0];
 
@@ -733,10 +735,10 @@ describe('quick-batch: exactly-once STATE completion', () => {
       assert.equal(appended.ok, true);
       fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), appended.value.content);
 
-      const preResume = loadBatch(dir, created.value.batchId);
+      const preResume = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(preResume.value.items.find((it) => it.quick_id === item.quick_id).status, 'pending');
 
-      const resumed = resumeBatch(dir, created.value.batchId);
+      const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(resumed.ok, true);
       const transition = resumed.value.transitions.find((t) => t.quickId === item.quick_id);
       assert.ok(transition, 'a transition to complete must be recorded');
@@ -746,7 +748,7 @@ describe('quick-batch: exactly-once STATE completion', () => {
       const occurrences = state.split(item.quick_id).length - 1;
       assert.equal(occurrences, 1, 'never a duplicate row');
 
-      const postResume = loadBatch(dir, created.value.batchId);
+      const postResume = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(postResume.value.items.find((it) => it.quick_id === item.quick_id).status, 'complete');
     } finally {
       cleanupDir(dir);
@@ -772,7 +774,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'crashed item' }, { description: 'clean item' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'crashed item' }, { description: 'clean item' }]);
       assert.equal(created.ok, true);
       const [crashed, clean] = created.value.manifest.items;
 
@@ -782,14 +784,14 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       // merge. BATCH.json is untouched — still `pending` — and no STATE.md
       // row exists (that is written only in Step 9, well after this point).
       const slug = generateSlugInternal(crashed.description);
-      const itemDir = path.join(planningPaths(dir).quick, `${crashed.quick_id}-${slug}`);
+      const itemDir = path.join(planningPaths(stubProjectContext(dir)).quick, `${crashed.quick_id}-${slug}`);
       fs.mkdirSync(itemDir, { recursive: true });
       fs.writeFileSync(
         path.join(itemDir, `${crashed.quick_id}-SUMMARY.md`),
         '---\nstatus: complete\n---\n\n# Summary\n\nDid the thing.\n',
       );
 
-      const preResume = loadBatch(dir, created.value.batchId);
+      const preResume = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(
         preResume.value.items.find((it) => it.quick_id === crashed.quick_id).status,
         'pending',
@@ -800,7 +802,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       // Step 6 substep 1 does. BOTH items come back eligible: resumeBatch's
       // own crash-window detection (hasQuickTaskRow) only fires on a
       // STATE.md row, which does not exist yet for the crashed item.
-      const resumed = resumeBatch(dir, created.value.batchId);
+      const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(resumed.ok, true);
       assert.deepEqual(
         resumed.value.eligible.slice().sort(),
@@ -815,7 +817,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       const executedIds = resumed.value.eligible.filter((quickId) => {
         const item = resumed.value.manifest.items.find((it) => it.quick_id === quickId);
         const itemSlug = generateSlugInternal(item.description);
-        const summaryPath = path.join(planningPaths(dir).quick, `${quickId}-${itemSlug}`, `${quickId}-SUMMARY.md`);
+        const summaryPath = path.join(planningPaths(stubProjectContext(dir)).quick, `${quickId}-${itemSlug}`, `${quickId}-SUMMARY.md`);
         return fs.existsSync(summaryPath);
       });
       assert.deepEqual(executedIds, [crashed.quick_id], 'only the crashed item has a real on-disk SUMMARY.md');
@@ -829,7 +831,7 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
       // SUMMARY.md on disk, not yet merged) already expects to find.
       assert.equal(fs.existsSync(path.join(itemDir, `${crashed.quick_id}-SUMMARY.md`)), true);
       assert.equal(
-        loadBatch(dir, created.value.batchId).value.items.find((it) => it.quick_id === crashed.quick_id).status,
+        loadBatch(resolveProjectContext(dir), created.value.batchId).value.items.find((it) => it.quick_id === crashed.quick_id).status,
         'pending',
         'filterAlreadyExecuted performs no BATCH.json write — merge-wave.md still finds it pending with an on-disk SUMMARY.md',
       );
@@ -842,18 +844,18 @@ describe('quick-batch: crash-window duplicate-dispatch guard (#3677) — SUMMARY
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'never started' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'never started' }]);
       assert.equal(created.ok, true);
       const [item] = created.value.manifest.items;
 
-      const resumed = resumeBatch(dir, created.value.batchId);
+      const resumed = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.deepEqual(resumed.value.eligible, [item.quick_id]);
 
       // No SUMMARY.md written anywhere — the filesystem check must find nothing.
       const executedIds = resumed.value.eligible.filter((quickId) => {
         const it = resumed.value.manifest.items.find((x) => x.quick_id === quickId);
         const s = generateSlugInternal(it.description);
-        return fs.existsSync(path.join(planningPaths(dir).quick, `${quickId}-${s}`, `${quickId}-SUMMARY.md`));
+        return fs.existsSync(path.join(planningPaths(stubProjectContext(dir)).quick, `${quickId}-${s}`, `${quickId}-SUMMARY.md`));
       });
       assert.deepEqual(executedIds, []);
 
@@ -879,13 +881,13 @@ describe('quick-batch: independence from scanQuickTasks, regression on existing 
       // scanQuickTasks (not itself exported) — compare its quick_tasks slice
       // (excluding the whole-report scanned_at timestamp, which legitimately
       // differs between calls) before and after the batch manifest exists.
-      const before = auditOpenArtifacts(dir);
+      const before = auditOpenArtifacts(stubProjectContext(dir));
 
-      const created = createBatch(dir, [{ description: 'x' }, { description: 'y' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'x' }, { description: 'y' }]);
       assert.equal(created.ok, true);
       assert.ok(fs.existsSync(path.join(planDir, 'quick-batches', created.value.batchId, 'BATCH.json')));
 
-      const after = auditOpenArtifacts(dir);
+      const after = auditOpenArtifacts(stubProjectContext(dir));
       assert.deepEqual(after.items.quick_tasks, before.items.quick_tasks, 'quick_tasks items are unaffected by the batch manifest\'s existence');
       assert.deepEqual(after.counts.quick_tasks, before.counts.quick_tasks);
       assert.deepEqual(after.acknowledged.quick_tasks, before.acknowledged.quick_tasks);
@@ -924,7 +926,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
   test('createBatch persists caller-supplied batchOptions and baseRevision verbatim', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }], {
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], {
         batchOptions: { maxConcurrency: 3, note: 'from a test' },
         baseRevision: 'deadbeefcafe',
       });
@@ -939,7 +941,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
   test('createBatch defaults options to {} and base_revision to null when the caller supplies neither', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       assert.deepEqual(created.value.manifest.options, {});
       assert.equal(created.value.manifest.base_revision, null);
@@ -951,7 +953,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
   test('createBatch assigns each item its computed wave index, matching computeWaves', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a' },
         { description: 'B', clientId: 'b', dependsOn: ['a'] },
       ]);
@@ -968,15 +970,15 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const item = created.value.manifest.items[0];
       assert.equal(item.commit, null, 'unset before completion');
-      const result = completeQuickItem(dir, created.value.batchId, item.quick_id, {
+      const result = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, {
         description: item.description, date: '2026-01-01', commit: 'sha-abc123',
       });
       assert.equal(result.ok, true);
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.value.items.find((it) => it.quick_id === item.quick_id).commit, 'sha-abc123');
     } finally {
       cleanupDir(dir);
@@ -990,12 +992,12 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
       const dir = mkTmpProject();
       writeState(dir, stateWithQuickTasksSection());
       try {
-        const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+        const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
         assert.equal(created.ok, true);
         const item = created.value.manifest.items[0];
         const description = 'd'.repeat(len);
         const fields = { description, date: '2026-01-01', commit: 'sha1' };
-        const result = completeQuickItem(dir, created.value.batchId, item.quick_id, fields);
+        const result = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
         assert.equal(result.ok, true, result.reason);
         assert.equal(result.value.appended, true);
         assert.equal(result.value.warnings.length, warns ? 1 : 0, JSON.stringify(result.value.warnings));
@@ -1003,7 +1005,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
         assert.ok(readState(dir).includes(`| ${description} |`), 'the row carries the full description');
 
         // The idempotent repeat appends nothing, so it has nothing to warn about.
-        const again = completeQuickItem(dir, created.value.batchId, item.quick_id, fields);
+        const again = completeQuickItem(stubProjectContext(dir), created.value.batchId, item.quick_id, fields);
         assert.equal(again.ok, true);
         assert.equal(again.value.appended, false);
         assert.deepEqual(again.value.warnings, []);
@@ -1017,13 +1019,13 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }], { baseRevision: 'original-sha' });
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { baseRevision: 'original-sha' });
       assert.equal(created.ok, true);
-      const result = resumeBatch(dir, created.value.batchId, { currentBaseRevision: 'different-sha' });
+      const result = resumeBatch(stubProjectContext(dir), created.value.batchId, { currentBaseRevision: 'different-sha' });
       assert.equal(result.ok, false);
       assert.match(result.reason, /base revision diverged/);
       // Refusal must not touch the manifest.
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.ok(reloaded.value.items.every((it) => it.status === 'pending'));
     } finally {
       cleanupDir(dir);
@@ -1034,9 +1036,9 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }], { baseRevision: 'same-sha' });
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { baseRevision: 'same-sha' });
       assert.equal(created.ok, true);
-      const result = resumeBatch(dir, created.value.batchId, { currentBaseRevision: 'same-sha' });
+      const result = resumeBatch(stubProjectContext(dir), created.value.batchId, { currentBaseRevision: 'same-sha' });
       assert.equal(result.ok, true);
     } finally {
       cleanupDir(dir);
@@ -1047,9 +1049,9 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
     const dir = mkTmpProject();
     writeState(dir, stateWithQuickTasksSection());
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }], { baseRevision: 'some-sha' });
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }], { baseRevision: 'some-sha' });
       assert.equal(created.ok, true);
-      const result = resumeBatch(dir, created.value.batchId);
+      const result = resumeBatch(stubProjectContext(dir), created.value.batchId);
       assert.equal(result.ok, true);
     } finally {
       cleanupDir(dir);
@@ -1068,7 +1070,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
         options: 'not-an-object',
         items: [{ quick_id: '260101-abc', description: 'ok', status: 'pending', depends_on: [], planned_files: [] }],
       }));
-      const result = loadBatch(dir, 'x4');
+      const result = loadBatch(resolveProjectContext(dir), 'x4');
       assert.equal(result.ok, false);
       assert.match(result.reason, /invalid options/);
     } finally {
@@ -1087,7 +1089,7 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
         created_at: '2026-01-01T00:00:00.000Z',
         items: [{ quick_id: '260101-abc', description: 'ok', status: 'pending', depends_on: [], planned_files: [] }],
       }));
-      const result = loadBatch(dir, 'x5');
+      const result = loadBatch(resolveProjectContext(dir), 'x5');
       assert.equal(result.ok, true);
       assert.deepEqual(result.value.options, {});
       assert.equal(result.value.base_revision, null);
@@ -1137,14 +1139,14 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
   test('updates depends_on and planned_files for a named item and persists them', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'item A', clientId: 'a' },
         { description: 'item B', clientId: 'b' },
       ]);
       assert.equal(created.ok, true);
       const [itemA, itemB] = created.value.manifest.items;
 
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemB.quick_id, dependsOn: [itemA.quick_id], plannedFiles: ['src/b.ts'] },
       ]);
       assert.equal(result.ok, true, result.ok ? '' : result.reason);
@@ -1154,7 +1156,7 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
       assert.deepEqual(updatedB.planned_files, ['src/b.ts']);
 
       // Durably persisted — a fresh loadBatch sees the same values.
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       const reloadedB = reloaded.value.items.find((it) => it.quick_id === itemB.quick_id);
       assert.deepEqual(reloadedB.depends_on, [itemA.quick_id]);
@@ -1167,11 +1169,11 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
   test('normalizes plannedFiles with posixNormalize, same as createBatch', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const [itemA] = created.value.manifest.items;
 
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, plannedFiles: ['src\\windows\\path.ts'] },
       ]);
       assert.equal(result.ok, true);
@@ -1185,7 +1187,7 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
   test('omitting a field on an update leaves that item field untouched', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'a', clientId: 'a', plannedFiles: ['src/a.ts'] },
         { description: 'b', clientId: 'b' },
       ]);
@@ -1193,7 +1195,7 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
       const [itemA] = created.value.manifest.items;
 
       // Only dependsOn supplied — plannedFiles must survive unchanged.
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, dependsOn: [] },
       ]);
       assert.equal(result.ok, true);
@@ -1207,7 +1209,7 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
   test('updates for multiple items in one call apply atomically', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'a', clientId: 'a' },
         { description: 'b', clientId: 'b' },
         { description: 'c', clientId: 'c' },
@@ -1215,7 +1217,7 @@ describe('quick-batch: updateBatchItems — basic mutation + persistence', () =>
       assert.equal(created.ok, true);
       const [itemA, itemB, itemC] = created.value.manifest.items;
 
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemB.quick_id, dependsOn: [itemA.quick_id] },
         { quickId: itemC.quick_id, dependsOn: [itemB.quick_id] },
       ]);
@@ -1242,7 +1244,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
   test('persists dispatchedWorktree/dispatchedBranch/dispatchedBase and a fresh loadBatch (simulating a new coordinator process) reads them back', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const [itemA, itemB] = created.value.manifest.items;
       assert.equal(itemA.dispatched_worktree, null, 'null until Step 6 actually dispatches');
@@ -1252,7 +1254,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
       const wtDir = path.join(os.tmpdir(), `qb-dispatched-wt-${itemA.quick_id}`);
       fs.mkdirSync(wtDir, { recursive: true });
       try {
-        const result = updateBatchItems(dir, created.value.batchId, [
+        const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
           { quickId: itemA.quick_id, dispatchedWorktree: wtDir, dispatchedBranch: `agent-${itemA.quick_id}`, dispatchedBase: 'deadbeef' },
         ]);
         assert.equal(result.ok, true, result.ok ? '' : result.reason);
@@ -1260,7 +1262,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
         // A FRESH loadBatch call — standing in for a brand-new coordinator
         // process (its own ephemeral worktree manifest would be empty) —
         // must still recover the durable triple.
-        const reloaded = loadBatch(dir, created.value.batchId);
+        const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
         assert.equal(reloaded.ok, true);
         const reloadedA = reloaded.value.items.find((it) => it.quick_id === itemA.quick_id);
         assert.equal(reloadedA.dispatched_worktree, wtDir);
@@ -1281,13 +1283,13 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
   test('clearing the triple (post-merge) succeeds and remains loadable even though the worktree path no longer exists on disk', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }]);
       assert.equal(created.ok, true);
       const [itemA] = created.value.manifest.items;
 
       const wtDir = path.join(os.tmpdir(), `qb-dispatched-wt-clear-${itemA.quick_id}`);
       fs.mkdirSync(wtDir, { recursive: true });
-      const set = updateBatchItems(dir, created.value.batchId, [
+      const set = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, dispatchedWorktree: wtDir, dispatchedBranch: `agent-${itemA.quick_id}`, dispatchedBase: 'deadbeef' },
       ]);
       assert.equal(set.ok, true);
@@ -1296,12 +1298,12 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
       // (git worktree remove, out of scope here), THEN the durable triple
       // is cleared.
       cleanup(wtDir);
-      const cleared = updateBatchItems(dir, created.value.batchId, [
+      const cleared = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, dispatchedWorktree: null, dispatchedBranch: null, dispatchedBase: null },
       ]);
       assert.equal(cleared.ok, true, 'clearing must succeed even though the path no longer exists on disk — this is exactly why these fields are NOT the pre-existing `worktree` field');
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true, 'a SUBSEQUENT loadBatch must not fail on the now-null dispatched_worktree field');
       const reloadedA = reloaded.value.items.find((it) => it.quick_id === itemA.quick_id);
       assert.equal(reloadedA.dispatched_worktree, null);
@@ -1315,7 +1317,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
   test('rejects a non-string, non-null dispatchedBranch without persisting anything (schema validation)', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }]);
       assert.equal(created.ok, true);
 
       // updateBatchItems itself performs no shape check on these fields
@@ -1328,7 +1330,7 @@ describe('quick-batch: updateBatchItems — durable worktree-recovery fields (#3
       manifest.items[0].dispatched_branch = 12345;
       fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, false);
       assert.match(reloaded.reason, /dispatched_branch/);
     } finally {
@@ -1341,16 +1343,16 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
   test('rejects an unknown quickId without persisting anything', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
 
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: '999999-zzz', dependsOn: [] },
       ]);
       assert.equal(result.ok, false);
       assert.match(result.reason, /no item 999999-zzz/);
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       assert.deepEqual(reloaded.value.items, created.value.manifest.items, 'manifest is byte-unchanged after a rejected update');
     } finally {
@@ -1361,17 +1363,17 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
   test('rejects an unknown dependency reference without persisting', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const [itemA] = created.value.manifest.items;
 
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, dependsOn: ['999999-zzz'] },
       ]);
       assert.equal(result.ok, false);
       assert.match(result.reason, /unknown dependency reference/);
 
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       assert.deepEqual(reloaded.value.items.find((it) => it.quick_id === itemA.quick_id).depends_on, []);
     } finally {
@@ -1382,11 +1384,11 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
   test('rejects a self-dependency without persisting', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [{ description: 'a' }, { description: 'b' }]);
+      const created = createBatch(stubProjectContext(dir), [{ description: 'a' }, { description: 'b' }]);
       assert.equal(created.ok, true);
       const [itemA] = created.value.manifest.items;
 
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, dependsOn: [itemA.quick_id] },
       ]);
       assert.equal(result.ok, false);
@@ -1399,7 +1401,7 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
   test('rejects an update that introduces a dependency cycle — fails closed, no partial write (negative case)', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'a', clientId: 'a' },
         { description: 'b', clientId: 'b' },
       ]);
@@ -1407,13 +1409,13 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
       const [itemA, itemB] = created.value.manifest.items;
 
       // First make B depend on A (valid).
-      const first = updateBatchItems(dir, created.value.batchId, [
+      const first = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemB.quick_id, dependsOn: [itemA.quick_id] },
       ]);
       assert.equal(first.ok, true);
 
       // Now try to make A depend on B too — a two-item cycle.
-      const cyclic = updateBatchItems(dir, created.value.batchId, [
+      const cyclic = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, dependsOn: [itemB.quick_id] },
       ]);
       assert.equal(cyclic.ok, false);
@@ -1421,7 +1423,7 @@ describe('quick-batch: updateBatchItems — fails closed, never persists on a ba
 
       // The manifest still reflects only the first (valid) update — the
       // rejected cyclic update never persisted.
-      const reloaded = loadBatch(dir, created.value.batchId);
+      const reloaded = loadBatch(resolveProjectContext(dir), created.value.batchId);
       assert.equal(reloaded.ok, true);
       const reloadedA = reloaded.value.items.find((it) => it.quick_id === itemA.quick_id);
       assert.deepEqual(reloadedA.depends_on, [], 'A was never actually updated to depend on B');
@@ -1437,7 +1439,7 @@ describe('quick-batch: updateBatchItems — post-planning wave recompute (design
     try {
       // No dependency/file-overlap signal at createBatch time — both items
       // land in wave 0 (Open Question 1's documented negative space).
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a' },
         { description: 'B', clientId: 'b' },
       ]);
@@ -1447,7 +1449,7 @@ describe('quick-batch: updateBatchItems — post-planning wave recompute (design
       assert.equal(itemB.wave, 0, 'before planning, both items land in wave 0 (no signal yet)');
 
       // Planner for B declares depends_on: [A], files disjoint from A.
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, plannedFiles: ['src/a.ts'] },
         { quickId: itemB.quick_id, dependsOn: [itemA.quick_id], plannedFiles: ['src/b.ts'] },
       ]);
@@ -1462,7 +1464,7 @@ describe('quick-batch: updateBatchItems — post-planning wave recompute (design
   test('row 23: file-overlap declared after planning separates two independent items into different waves', () => {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, [
+      const created = createBatch(stubProjectContext(dir), [
         { description: 'A', clientId: 'a' },
         { description: 'B', clientId: 'b' },
       ]);
@@ -1472,7 +1474,7 @@ describe('quick-batch: updateBatchItems — post-planning wave recompute (design
 
       // Two independent items (no depends_on edge) but their plans declare
       // OVERLAPPING files — partitionByFileOverlap must separate them.
-      const result = updateBatchItems(dir, created.value.batchId, [
+      const result = updateBatchItems(stubProjectContext(dir), created.value.batchId, [
         { quickId: itemA.quick_id, plannedFiles: ['src/shared.ts'] },
         { quickId: itemB.quick_id, plannedFiles: ['src/shared.ts'] },
       ]);
@@ -1503,7 +1505,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   function withBatch(baseRevision, fn) {
     const dir = mkTmpProject();
     try {
-      const created = createBatch(dir, TWO_ITEMS, baseRevision === undefined ? {} : { baseRevision });
+      const created = createBatch(stubProjectContext(dir), TWO_ITEMS, baseRevision === undefined ? {} : { baseRevision });
       assert.equal(created.ok, true, created.ok ? '' : created.reason);
       fn(dir, created.value.batchId);
     } finally {
@@ -1512,7 +1514,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   }
 
   const record = (dir, batchId, headRevision) => {
-    const r = updateBatchItems(dir, batchId, [], { headRevision });
+    const r = updateBatchItems(stubProjectContext(dir), batchId, [], { headRevision });
     assert.equal(r.ok, true, r.ok ? '' : r.reason);
     return r.value.manifest;
   };
@@ -1521,7 +1523,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
     withBatch('aaaa111', (dir, id) => {
       const manifest = record(dir, id, 'bbbb222');
       assert.equal(manifest.head_revision, 'bbbb222');
-      const r = resumeBatch(dir, id, { currentBaseRevision: 'bbbb222' });
+      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' });
       assert.equal(r.ok, true, r.ok ? '' : r.reason);
     });
   });
@@ -1529,7 +1531,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   test('a HEAD the batch did not record is still refused', () => {
     withBatch('aaaa111', (dir, id) => {
       record(dir, id, 'bbbb222');
-      const r = resumeBatch(dir, id, { currentBaseRevision: 'cccc333' });
+      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'cccc333' });
       assert.equal(r.ok, false);
       assert.match(r.reason, /base revision diverged/);
       assert.match(r.reason, /created against aaaa111/);
@@ -1558,23 +1560,23 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   test('only the exact recorded head resumes (limit-1, limit, limit+1)', () => {
     withBatch('aaaa111', (dir, id) => {
       record(dir, id, 'bbbb222');
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'bbbb22' }).ok, false, 'one character shorter');
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'bbbb222' }).ok, true, 'exact');
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'bbbb2222' }).ok, false, 'one character longer');
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb22' }).ok, false, 'one character shorter');
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, true, 'exact');
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb2222' }).ok, false, 'one character longer');
     });
   });
 
   test('the creation base is no longer accepted once the batch recorded a later head', () => {
     withBatch('aaaa111', (dir, id) => {
       record(dir, id, 'bbbb222');
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'aaaa111' }).ok, false);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, false);
     });
   });
 
   test('a batch that recorded no head behaves as before', () => {
     withBatch('aaaa111', (dir, id) => {
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'aaaa111' }).ok, true);
-      const r = resumeBatch(dir, id, { currentBaseRevision: 'bbbb222' });
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, true);
+      const r = resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' });
       assert.equal(r.ok, false);
       assert.match(r.reason, /created against aaaa111, current is bbbb222/);
     });
@@ -1586,9 +1588,9 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       delete doc.head_revision;
       fs.writeFileSync(manifestPath, JSON.stringify(doc, null, 2));
-      assert.equal(loadBatch(dir, id).ok, true);
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'aaaa111' }).ok, true);
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'bbbb222' }).ok, false);
+      assert.equal(loadBatch(resolveProjectContext(dir), id).ok, true);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'aaaa111' }).ok, true);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'bbbb222' }).ok, false);
     });
   });
 
@@ -1598,7 +1600,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
       const doc = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
       doc.head_revision = 42;
       fs.writeFileSync(manifestPath, JSON.stringify(doc, null, 2));
-      const r = loadBatch(dir, id);
+      const r = loadBatch(resolveProjectContext(dir), id);
       assert.equal(r.ok, false);
       assert.match(r.reason, /invalid head_revision field/);
     });
@@ -1607,13 +1609,13 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   test('a batch without a base revision skips the check', () => {
     withBatch(undefined, (dir, id) => {
       record(dir, id, 'bbbb222');
-      assert.equal(resumeBatch(dir, id, { currentBaseRevision: 'zzzz999' }).ok, true);
+      assert.equal(resumeBatch(stubProjectContext(dir), id, { currentBaseRevision: 'zzzz999' }).ok, true);
     });
   });
 
   test('an unknown batch id is still refused', () => {
     withBatch('aaaa111', (dir) => {
-      const r = resumeBatch(dir, 'no-such-batch', { currentBaseRevision: 'aaaa111' });
+      const r = resumeBatch(stubProjectContext(dir), 'no-such-batch', { currentBaseRevision: 'aaaa111' });
       assert.equal(r.ok, false);
       assert.match(r.reason, /no BATCH\.json found/);
     });
@@ -1622,7 +1624,7 @@ describe("resumeBatch accepts the batch's own recorded HEAD (#6203)", () => {
   test('an update without headRevision leaves the recorded head alone', () => {
     withBatch('aaaa111', (dir, id) => {
       record(dir, id, 'bbbb222');
-      const r = updateBatchItems(dir, id, [], {});
+      const r = updateBatchItems(stubProjectContext(dir), id, [], {});
       assert.equal(r.ok, true, r.ok ? '' : r.reason);
       assert.equal(r.value.manifest.head_revision, 'bbbb222');
     });

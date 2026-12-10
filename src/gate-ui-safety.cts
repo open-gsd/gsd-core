@@ -22,6 +22,7 @@ import type { ScopeStatus } from './gate-evaluation-scope.cjs';
 import { checkUiPresence } from './ui-safety-gate.cjs';
 import { readStaticFrontendEvidence } from './ui-frontend-evidence.cjs';
 import { evidenceNone } from './gate-evidence.cjs';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 const UI_FILE_EXTENSIONS_RE = /\.(tsx|jsx|css|scss|sass|less|vue|svelte|html)$/i;
 const UI_PATH_PATTERNS_RE = /\/(components|pages|views|screens|layouts|ui|frontend)\//i;
@@ -59,16 +60,18 @@ export interface UiSafetyGateResult {
  *
  * `block = frontend && hasUiFiles && hasFrontendEvidence && !hasUiSpec`.
  */
-export function computeUiSafetyGate(projectDir: string, phase: string): UiSafetyGateResult {
+export function computeUiSafetyGate(ctx: ProjectContext, phase: string): UiSafetyGateResult {
+  requireProjectContext(ctx, 'computeUiSafetyGate');
+  const projectDir = ctx.projectRoot;
   // (a) phase section text (same two-pass lookup as computeUiPlanGate)
-  const { phaseSection, phaseLookupFailed, readError: roadmapReadError } = lookupRoadmapPhase(projectDir, phase);
+  const { phaseSection, phaseLookupFailed, readError: roadmapReadError } = lookupRoadmapPhase(ctx, phase);
 
   // (b) frontend detection — reuse the existing helper; no reimplementation
   const presenceResult = checkUiPresence(phaseSection);
   const frontend = presenceResult.hasUI;
 
   // (c) any UI files in the phase's own commits? (deleted paths count: a removed component is a UI change)
-  const scope = resolveEvaluationScope(projectDir, { kind: 'phase', phase });
+  const scope = resolveEvaluationScope(ctx, { kind: 'phase', phase });
   const hasUiFiles = scope.changedFiles.some((f) =>
     f.trim() && (UI_FILE_EXTENSIONS_RE.test(f) || UI_PATH_PATTERNS_RE.test(f)),
   );
@@ -78,12 +81,12 @@ export function computeUiSafetyGate(projectDir: string, phase: string): UiSafety
   // language), so on its own it halted projects with no frontend that the plan gate had cleared. Only
   // probed when it could change the answer. `unreadable` (#5170) is a manifest or tree the probe could
   // not look at: absence of evidence is then not established, and the verdict says so (below).
-  const frontendEvidence = frontend && hasUiFiles ? readStaticFrontendEvidence(projectDir) : evidenceNone<true>();
+  const frontendEvidence = frontend && hasUiFiles ? readStaticFrontendEvidence(ctx) : evidenceNone<true>();
   const hasFrontendEvidence = frontendEvidence.kind === 'found';
 
   // (d) phase directory and *-UI-SPEC.md
   // `none` is "no spec"; `unreadable` is "could not look" (#5170) and is carried to the verdict.
-  const uiSpec = locateUiSpec(projectDir, phase);
+  const uiSpec = locateUiSpec(ctx, phase);
   const hasUiSpec = uiSpec.kind === 'found';
   // Unreadable frontend evidence only matters when it could flip the verdict: with a UI-SPEC present the
   // gate does not block whatever the tree holds.
@@ -110,12 +113,14 @@ export function computeUiSafetyGate(projectDir: string, phase: string): UiSafety
   return result;
 }
 
-export function evaluateUiSafetyGate(input: { projectDir: string; args: readonly string[] }): GateResult {
+export function evaluateUiSafetyGate(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
+  requireProjectContext(input.ctx, 'evaluateUiSafetyGate');
+  const ctx = input.ctx;
   const phase = input.args[0] || '';
   if (!phase) {
     return gateUsageFailure(GATE_FAILURE_CODE.SDK_MISSING_ARG, 'ui-safety-gate requires a phase argument: check ui-safety-gate <phase>');
   }
-  const result = computeUiSafetyGate(input.projectDir, phase);
+  const result = computeUiSafetyGate(ctx, phase);
   // A scope the resolver could not read, or a ROADMAP / phase directory that could not be read, is
   // "could not look", never a pass (ADR-5057 §4): the outcome is `unreadable` and the exit status
   // follows it. `block` is the gate's own policy and is unchanged.

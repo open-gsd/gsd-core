@@ -209,7 +209,7 @@
 **功能需求：**
 - 问题根据检测到的项目类型（Web 应用、CLI、移动端、API 等）自适应调整
 - 研究智能体具备网页搜索能力，可获取当前生态系统信息
-- 粒度设置控制阶段数量：`coarse`（3-5）、`standard`（5-8）、`fine`（8-12）
+- 粒度设置控制阶段数量：`coarse`（2-4）、`standard`（4-6）、`fine`（6-10）
 - `--auto` 模式从提供的文档中提取所有信息，无需交互式提问
 - 如果存在来自 `/gsd-map-codebase` 的代码库上下文，将自动加载
 
@@ -2743,7 +2743,7 @@ capture_thought({
 
 **需求：**
 - REQ-DYNROUTE-01：`dynamic_routing.enabled` 作为主开关；为 `false` 或块不存在时，零行为变化。
-- REQ-DYNROUTE-02：`core.cjs` 中的新解析器 `resolveModelForTier(cwd, agent, attempt)` 是编排器集成的单个调用点。
+- REQ-DYNROUTE-02：`core.cjs` 中的新解析器 `resolveModelForTier(ctx, agent, attempt)` 是编排器集成的单个调用点。
 - REQ-DYNROUTE-03：`max_escalations` 限制升级链，防止失控成本。
 
 **参考 issue：** [#3024](https://github.com/open-gsd/gsd-core/pull/3031)

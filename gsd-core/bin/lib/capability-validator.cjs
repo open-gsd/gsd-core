@@ -1955,8 +1955,9 @@ const REVIEWER_EFFORT_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhi
  *      step and needs its own window.
  *
  * Kept in sorted order, and `tests/reviewer-manifest-body.test.cjs` asserts this
- * set equals the keys the shipped manifests actually declare, so the list cannot
- * silently rot away from reality (DEFECT.GENERATIVE-FIX).
+ * set, less `DEPRECATED_HOST_BEHAVIORS`, equals the keys the shipped manifests
+ * actually declare, so the list cannot silently rot away from reality
+ * (DEFECT.GENERATIVE-FIX).
  */
 const KNOWN_HOST_BEHAVIORS = new Set([
   // #2586: declares runtime-level feature axes GSD does not/cannot support on
@@ -2022,12 +2023,14 @@ const KNOWN_HOST_BEHAVIORS = new Set([
   'retargetsGsdCoreProsePath',
   'retiredArtifacts',
   'rewriteClaudeAtIncludes',
+  'rewritesClaudeOnlyForms',
   'settingsFileByScope',
   'sharedHooksDirName',
   'skillFrontmatterVersion',
   'skillPriorityFrontmatter',
   'skillsGlobalOnboarding',
   'skillsManifestPrefix',
+  // DEPRECATED (#6973), see DEPRECATED_HOST_BEHAVIORS below.
   'skipCompactAgents',
   'skipHomePrefixSubstitution',
   'skipRuntimeDefaultsStamp',
@@ -2042,6 +2045,23 @@ const KNOWN_HOST_BEHAVIORS = new Set([
   'unsupportedFeatures',
   'verificationStyle',
   'writeCategoryDescription',
+]);
+
+/**
+ * `KNOWN_HOST_BEHAVIORS` keys that are deprecated: still honored, so an
+ * out-of-tree descriptor that sets one keeps working and draws no warning, but
+ * no shipped manifest declares one, and each is removed from the vocabulary in
+ * a later release. `tests/reviewer-manifest-body.test.cjs` pins both halves:
+ * every key here is in the vocabulary, and none is declared by a shipped
+ * manifest.
+ *
+ * - `skipCompactAgents` (#6973): superseded by `excludeSuffixes: [".compact.md"]`
+ *   on the runtime's `artifactLayout` agents entries, which claude and pi
+ *   declare. `agentExcludeSuffixes` (`src/runtime-artifact-layout.cts`) still
+ *   reads the flag for one release; removal is tracked by #6997.
+ */
+const DEPRECATED_HOST_BEHAVIORS = new Set([
+  'skipCompactAgents',
 ]);
 
 /**
@@ -4069,6 +4089,7 @@ module.exports = {
   VALID_LANE_HANDLERS,
   KNOWN_REVIEWER_FIELDS,
   KNOWN_HOST_BEHAVIORS,
+  DEPRECATED_HOST_BEHAVIORS,
   MAX_REPORTED_UNKNOWN_KEYS,
   MAX_REPORTED_KEY_CHARS,
   validateReviewerBody,

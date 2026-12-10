@@ -5,7 +5,9 @@ import configLoader = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS } = configLoader;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5096 CJS interop import, as in the sibling config modules
 import configSchema = require('./config-schema.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { getCapabilityConfigSchema } = configSchema;
+import { COMMIT_TIMEOUT_DEFAULT_MS } from './git-commit-timeout.cjs';
 
 /**
  * Schema-level defaults for well-known config keys.
@@ -20,6 +22,7 @@ const SCHEMA_DEFAULTS: Record<string, unknown> = {
   'planner.stall_detect_interval_minutes': 5,
   'planner.stall_threshold_minutes': 10,
   'git.create_tag': true,
+  'git.commit_timeout_ms': COMMIT_TIMEOUT_DEFAULT_MS,
   // #5706 (epic #3628): per-repository milestone tagging mode. `single` is
   // exactly the pre-existing behavior; `per_repo` is opt-in.
   'git.repo_tagging': 'single',
@@ -83,10 +86,11 @@ const SCHEMA_DEFAULTS: Record<string, unknown> = {
  * per-key resolution; CLI callers keep their existing lazy lookup.
  */
 function resolveSchemaDefault(
-  cwd: string,
+  ctx: ProjectContext,
   kp: string,
-  capabilitySchema: () => Record<string, unknown> = () => getCapabilityConfigSchema(cwd),
+  capabilitySchema: () => Record<string, unknown> = () => getCapabilityConfigSchema(ctx),
 ): { found: boolean; value: unknown } {
+  requireProjectContext(ctx, 'resolveSchemaDefault');
   if (Object.prototype.hasOwnProperty.call(SCHEMA_DEFAULTS, kp)) {
     return { found: true, value: SCHEMA_DEFAULTS[kp] };
   }

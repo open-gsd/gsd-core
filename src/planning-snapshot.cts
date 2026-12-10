@@ -22,6 +22,7 @@
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
@@ -333,7 +334,7 @@ function buildPhaseSnapshot(phasesDir: string, dir: string, convention: string |
   // #612: the snapshot's single federated convention resolution rides into
   // completion, so a bracket phase dir resolves and scopes its verification
   // report exactly like its legacy twin.
-  const completionResult = isPhaseComplete(fullPhaseDir, { convention });
+  const completionResult = isPhaseComplete(fullPhaseDir, { ctx: resolveProjectContext(fullPhaseDir), convention });
   const scanResult = scanPhasePlans(fullPhaseDir);
   const statusError = completionResult.value.statusError;
   return {
@@ -525,8 +526,8 @@ function buildStateFields(statePath: string): StateFields {
  * `.planning/workstreams/<ws>/` instead) — see verify.cts's own
  * rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
-function buildConfigField(cwd: string): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
-  const configPath = planningWorkspace.rootConfigPath(cwd);
+function buildConfigField(ctx: ProjectContext): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
+  const configPath = planningWorkspace.rootConfigPath(ctx);
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
     // reported as present-but-unreadable below.
@@ -551,7 +552,8 @@ function buildConfigField(cwd: string): { value: Record<string, unknown> | null;
  * "non-blocking"; here it is surfaced via `scope` instead of silently
  * dropped, since a snapshot field has nowhere else to carry that fact).
  */
-function buildAgentInstallField(cwd: string): { value: ReturnType<typeof checkAgentsInstalled>; scope: Scope } {
+function buildAgentInstallField(ctx: ProjectContext): { value: ReturnType<typeof checkAgentsInstalled>; scope: Scope } {
+  const cwd = ctx.projectRoot;
   const runtime = resolveRuntime(cwd);
   try {
     return { value: checkAgentsInstalled(runtime, cwd), scope: SCOPE.COMPLETE };
@@ -592,10 +594,11 @@ function buildAgentInstallField(cwd: string): { value: ReturnType<typeof checkAg
  * degraded scan). A thrown exception reports 'exception', which also stays
  * silent, matching the original's catch-all "skip silently" comment.
  */
-function buildWorktreeHealthField(cwd: string): { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string } {
+// `repoDir` is the directory the worktree list is read from (the repository root, which is not always the project root).
+function buildWorktreeHealthField(repoDir: string): { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string } {
   try {
     const result = inspectWorktreeHealth(
-      cwd,
+      repoDir,
       { staleAfterMs: 60 * 60 * 1000 },
       { execGit, existsSync: fs.existsSync, statSync: fs.statSync },
     );
@@ -680,14 +683,15 @@ const PLANNING_TRACKED_GIT_TIMEOUT_MS = 10_000;
  * detected BEFORE the generic `exitCode !== 0` branch below, so this case
  * never reaches (and never pays for) the `rev-parse` structural probe.
  */
-function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ignored: boolean }; scope: Scope; reason: string } {
+function buildPlanningTrackedField(ctx: ProjectContext): { value: { tracked: boolean; ignored: boolean }; scope: Scope; reason: string } {
+  const cwd = ctx.projectRoot;
   try {
     const result = execGit(['ls-files', '--', '.planning'], { cwd, timeout: PLANNING_TRACKED_GIT_TIMEOUT_MS });
     if (result.timedOut) {
       return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: 'git_timed_out' };
     }
     if ((result.error as NodeJS.ErrnoException | null | undefined)?.code === 'ENOBUFS') {
-      const ignored = isGitIgnored(cwd, '.planning/');
+      const ignored = isGitIgnored(ctx, '.planning/');
       return { value: { tracked: true, ignored }, scope: SCOPE.COMPLETE, reason: 'ok_truncated' };
     }
     if (result.exitCode !== 0) {
@@ -699,7 +703,7 @@ function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ig
       return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason };
     }
     const tracked = result.stdout.trim().length > 0;
-    const ignored = isGitIgnored(cwd, '.planning/');
+    const ignored = isGitIgnored(ctx, '.planning/');
     return { value: { tracked, ignored }, scope: SCOPE.COMPLETE, reason: 'ok' };
   } catch {
     return { value: { tracked: false, ignored: false }, scope: SCOPE.UNREADABLE, reason: 'exception' };
@@ -730,8 +734,8 @@ function buildPlanningTrackedField(cwd: string): { value: { tracked: boolean; ig
  * `warnUnusableInput(PROJECT_UNREADABLE)` fires exactly once, mirroring
  * `buildConfigField`'s treatment of a present-but-unparseable config.json.
  */
-function buildProjectSectionsField(cwd: string): { value: string[] | null; scope: Scope; exists: boolean } {
-  const projectPath = path.join(planningRoot(cwd), 'PROJECT.md');
+function buildProjectSectionsField(ctx: ProjectContext): { value: string[] | null; scope: Scope; exists: boolean } {
+  const projectPath = path.join(planningRoot(ctx), 'PROJECT.md');
   if (!fs.existsSync(projectPath)) {
     return { value: null, scope: SCOPE.UNREADABLE, exists: false };
   }
@@ -999,9 +1003,9 @@ function buildResearchValidationStatusField(
  * reports (`milestones_path`, `archive_dir`), and the pair `repairPaths` (health-diagnostic.cts) backfills.
  */
 function buildMilestoneArchiveStatusField(
-  cwd: string,
+  ctx: ProjectContext,
 ): { value: { archivedVersions: string[]; documentedVersions: string[] }; scope: Scope } {
-  const scopeBase = planningDir(cwd);
+  const scopeBase = planningDir(ctx);
   const milestonesArchiveDir = path.join(scopeBase, 'milestones');
   const milestonesPath = path.join(scopeBase, 'MILESTONES.md');
 
@@ -1043,9 +1047,9 @@ function buildMilestoneArchiveStatusField(
  * the future W019 RULE per filename, not by this builder; this field only
  * needs to BE the raw filename list.
  */
-function buildPlanningRootFilesField(cwd: string): { value: string[]; scope: Scope } {
+function buildPlanningRootFilesField(ctx: ProjectContext): { value: string[]; scope: Scope } {
   try {
-    const entries = fs.readdirSync(planningRoot(cwd), { withFileTypes: true });
+    const entries = fs.readdirSync(planningRoot(ctx), { withFileTypes: true });
     return { value: entries.filter((e) => e.isFile()).map((e) => e.name), scope: SCOPE.COMPLETE };
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE };
@@ -1146,7 +1150,7 @@ function buildArchivedPhaseTokensField(
  * ROADMAP-sourced field's absent-file handling.
  */
 function buildCurrentMilestoneRoadmapPhaseIdsField(
-  cwd: string,
+  ctx: ProjectContext,
   roadmapPath: string,
   convention: string | null,
   directoryContext: PhaseDirectoryContext,
@@ -1158,7 +1162,7 @@ function buildCurrentMilestoneRoadmapPhaseIdsField(
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE };
   }
-  const scoped = extractCurrentMilestone(content, cwd);
+  const scoped = extractCurrentMilestone(content, ctx);
   // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag (literal
   // mirror of OPTIONAL_PHASE_TAG_SOURCE) — verbatim from `verify.cts:2366`.
   //
@@ -1314,19 +1318,21 @@ function buildPerPhasePlanScanFields(
  * their respective owners already compute. See the design doc for the
  * behavior table and rejected alternatives.
  */
-function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
-  const paths = planningPaths(cwd);
+function buildPlanningSnapshot(ctx: ProjectContext, opts: { repoRoot?: string } = {}): PlanningSnapshot {
+  requireProjectContext(ctx, 'buildPlanningSnapshot');
+  const cwd = ctx.projectRoot;
+  const paths = planningPaths(ctx);
   // #612: ONE federated (workstream -> root) resolution for the whole snapshot.
   // See the `phaseIdConvention` field's comment for why one resolution point is
   // load-bearing rather than a micro-optimisation.
-  const phaseIdConvention = resolvePhaseIdConvention(cwd) ?? null;
-  const directoryContext = phaseDirectoryOptions(cwd);
+  const phaseIdConvention = resolvePhaseIdConvention(ctx) ?? null;
+  const directoryContext = phaseDirectoryOptions(ctx);
   // #4257: the workstream `planningPaths(cwd)` just scoped every read to
   // (its `planningDir` call applies this exact discriminator when handed no
   // `ws`), resolved through the same owner so W002's scope clause names the
   // scope the valid set was ACTUALLY built from.
   const workstream = resolveEnvWorkstream();
-  const milestone = getMilestoneInfo(cwd);
+  const milestone = getMilestoneInfo(ctx);
   // #612: deliberately LEFT to `listMilestonePhaseDirs`'s own lazy resolve —
   // this call is byte-identical to upstream's.
   //
@@ -1345,7 +1351,7 @@ function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
   // publishes), while `phaseDirs` keeps `listMilestonePhaseDirs`'s lazy
   // PROJECT-only resolve — the divergence documented above is unchanged by
   // this thread. No behavior change.
-  const phaseDirs = listMilestonePhaseDirs(paths.phases, { cwd });
+  const phaseDirs = listMilestonePhaseDirs(paths.phases, { ctx });
 
   const phasesValue = phaseDirs.value.map((dir) => buildPhaseSnapshot(paths.phases, dir, phaseIdConvention));
   const stateFields = buildStateFields(paths.state);
@@ -1366,22 +1372,24 @@ function buildPlanningSnapshot(cwd: string): PlanningSnapshot {
       scope: worstScope(phaseDirs.scope, ...phasesValue.map((p) => p.scope)),
     },
     currentPhaseLabel: stateFields.currentPhaseLabel,
-    config: buildConfigField(cwd),
-    agentInstall: buildAgentInstallField(cwd),
-    worktreeHealth: buildWorktreeHealthField(cwd),
-    planningTracked: buildPlanningTrackedField(cwd),
-    projectSections: buildProjectSectionsField(cwd),
+    config: buildConfigField(ctx),
+    agentInstall: buildAgentInstallField(ctx),
+    // #6879 (ADR-4908 §3): the worktree list is shared history, which belongs to `repoRoot`; `cwd` stays the
+    // project root that `.planning` is read from. Callers holding a context pass `ctx.repoRoot`.
+    worktreeHealth: buildWorktreeHealthField(opts.repoRoot ?? cwd),
+    planningTracked: buildPlanningTrackedField(ctx),
+    projectSections: buildProjectSectionsField(ctx),
     statePhaseTokens: stateFields.statePhaseTokens,
     stateStatus: stateFields.stateStatus,
     stateLineCount: stateFields.stateLineCount,
     roadmapDeclaredPhases: roadmapDeclared.declared,
     roadmapPhaseCheckboxes: buildRoadmapPhaseCheckboxesField(paths.roadmap, phaseIdConvention, directoryContext),
     researchValidationStatus: buildResearchValidationStatusField(paths.phases, phaseDirs.value, phaseDirs.scope, phaseIdConvention),
-    milestoneArchiveStatus: buildMilestoneArchiveStatusField(cwd),
-    planningRootFiles: buildPlanningRootFilesField(cwd),
+    milestoneArchiveStatus: buildMilestoneArchiveStatusField(ctx),
+    planningRootFiles: buildPlanningRootFilesField(ctx),
     allPhaseDirNames,
     archivedPhaseTokens: buildArchivedPhaseTokensField(paths.planning, phaseIdConvention),
-    currentMilestoneRoadmapPhaseIds: buildCurrentMilestoneRoadmapPhaseIdsField(cwd, paths.roadmap, phaseIdConvention, directoryContext),
+    currentMilestoneRoadmapPhaseIds: buildCurrentMilestoneRoadmapPhaseIdsField(ctx, paths.roadmap, phaseIdConvention, directoryContext),
     perPhasePlanNumbering: perPhasePlanScanFields.perPhasePlanNumbering,
     perPhaseOrphanSummaries: perPhasePlanScanFields.perPhaseOrphanSummaries,
     perPhaseWaveMissingPlans: perPhasePlanScanFields.perPhaseWaveMissingPlans,

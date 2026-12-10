@@ -201,6 +201,7 @@ export function phaseStatusFromFacts(facts: PhaseStatusFacts): PhaseStatus {
 type VerificationMod = typeof import('./verification.cjs');
 type VerificationStatus = import('./verification.cjs').VerificationStatus;
 type PlanScanMod = typeof import('./plan-scan.cjs');
+type ProjectContextMod = typeof import('./project-context.cjs');
 type Scope = import('./planning-scope.cjs').Scope;
 type PhaseCompletion = ReturnType<VerificationMod['isPhaseComplete']>;
 
@@ -238,13 +239,15 @@ const SCOPE_SEVERITY: Readonly<Record<string, number>> = Object.freeze({
 
 let _verification: VerificationMod | null = null;
 let _planScan: PlanScanMod | null = null;
+let _projectContext: ProjectContextMod | null = null;
 
-function owners(): { verification: VerificationMod; planScan: PlanScanMod } {
+function owners(): { verification: VerificationMod; planScan: PlanScanMod; resolveProjectContext: ProjectContextMod['resolveProjectContext'] } {
   /* eslint-disable @typescript-eslint/no-require-imports */
   if (!_verification) _verification = require('./verification.cjs') as VerificationMod;
   if (!_planScan) _planScan = require('./plan-scan.cjs') as PlanScanMod;
+  if (!_projectContext) _projectContext = require('./project-context.cjs') as ProjectContextMod;
   /* eslint-enable @typescript-eslint/no-require-imports */
-  return { verification: _verification, planScan: _planScan };
+  return { verification: _verification, planScan: _planScan, resolveProjectContext: _projectContext.resolveProjectContext };
 }
 
 /**
@@ -253,9 +256,13 @@ function owners(): { verification: VerificationMod; planScan: PlanScanMod } {
  * scopes, so a caller can tell "not started" from "could not look".
  */
 export function phaseStatus(phaseDir: string, deps: PhaseStatusDeps = {}): { value: PhaseStatusValue; scope: Scope } {
-  const { verification, planScan } = owners();
+  const { verification, planScan, resolveProjectContext } = owners();
   const scan = planScan.scanPhasePlans(phaseDir);
   const completion = verification.isPhaseComplete(phaseDir, {
+    // phaseStatus is keyed by a phase directory and none of its callers (commands, init, phase,
+    // roadmap) holds a ProjectContext yet; the context is resolved here, once, through the seam. 2b/2c
+    // (#6821/#6822) thread the caller's context in as those verbs take `ctx`.
+    ctx: resolveProjectContext(phaseDir),
     convention: deps.convention,
     fs: deps.fs,
     phaseCleanCommitTimesMs: deps.phaseCleanCommitTimesMs,
@@ -384,15 +391,17 @@ export function toProgressStatus(status: PhaseStatus, artifacts: { hasResearch: 
 // ─── ROADMAP Status cell reader ────────────────────────────────────────────
 
 // Leading token of a trimmed cell, case-insensitive, a whitespace run allowed
-// inside the two-word tokens, and `(?!\w)` so `Completed` / `Planning` are not
-// tokens. #4925 lets operator prose follow the token; that prose is ignored.
-const CELL_TOKEN_RE = /^(not\s+started|planned|in\s+progress|complete|deferred)(?!\w)/i;
+// inside the two-word tokens, and `(?!\w)` so `Completeness` / `Planning` are not
+// tokens. `Completed` is the one spelling variant: it reads as Complete (#6170).
+// #4925 lets operator prose follow the token; that prose is ignored.
+const CELL_TOKEN_RE = /^(not\s+started|planned|in\s+progress|completed?|deferred)(?!\w)/i;
 
 const TOKEN_BY_KEY: Readonly<Record<string, RoadmapStatusToken>> = Object.freeze({
   'not started': ROADMAP_STATUS_TOKEN.NOT_STARTED,
   planned: ROADMAP_STATUS_TOKEN.PLANNED,
   'in progress': ROADMAP_STATUS_TOKEN.IN_PROGRESS,
   complete: ROADMAP_STATUS_TOKEN.COMPLETE,
+  completed: ROADMAP_STATUS_TOKEN.COMPLETE,
   deferred: ROADMAP_STATUS_TOKEN.DEFERRED,
 });
 
@@ -407,6 +416,30 @@ export function matchRoadmapStatusCell(cell: unknown): { token: RoadmapStatusTok
   if (!m) return null;
   const key = m[1].toLowerCase().replace(/\s+/g, ' ');
   return { token: TOKEN_BY_KEY[key], text: m[1] };
+}
+
+/**
+ * #6170: the one rewrite rule for a Progress-table Status cell's leading status token, shared by
+ * `roadmap update-plan-progress` and `phase complete`. `current` is the trimmed, unescaped cell and
+ * `status` the token to write. Returns the literal cell text to splice (padded, `|` escaped):
+ *   - empty or a dash placeholder -> `status`, padded to 11;
+ *   - a `Completed` cell (any case, any tail) -> `current` itself, whatever `status` is: it already reads Complete;
+ *   - the token already spelled `status` -> `current` itself (the writer's byte-identical no-op);
+ *   - any other leading status token -> the token rewritten to `status` with the tail kept.
+ * Returns null when the cell has no leading token: what to do with token-less prose is the caller's
+ * call (`update-plan-progress` leaves it alone; `phase complete` prefixes it with `Complete - `).
+ */
+export function rewriteRoadmapStatusCell(current: string, status: string): string | null {
+  if (current === '' || /^[-–—]$/.test(current)) return ` ${status.padEnd(11)} `;
+  const m = matchRoadmapStatusCell(current);
+  if (!m) return null;
+  if (m.text === status || m.text.toLowerCase() === 'completed') return current;
+  const rest = current.slice(m.text.length);
+  if (rest === '') return ` ${status.padEnd(11)} `;
+  // Lazy: a top-level markdown-table import would take this module off the load-time-leaf footing.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6170: lazy to keep this module a load-time leaf
+  const { escapeCell } = require('./markdown-table.cjs') as typeof import('./markdown-table.cjs');
+  return ` ${escapeCell(status + rest)} `;
 }
 
 /**

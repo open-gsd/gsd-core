@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 
 const { routeRoadmapCommand } = require('../gsd-core/bin/lib/roadmap-command-router.cjs');
 const roadmapUpgrade = require('../gsd-core/bin/lib/roadmap-upgrade.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 // These tests exercise router dispatch with a deterministic runtime context.
 let _prevWorkstream;
@@ -21,13 +22,14 @@ describe('roadmap-command-router', () => {
   test('routes roadmap analyze', () => {
     const calls = [];
     const roadmap = {
-      cmdRoadmapAnalyze: (cwd, raw) => calls.push({ cwd, raw }),
+      cmdRoadmapAnalyze: (ctx, raw) => calls.push({ cwd: ctx.projectRoot, raw }),
     };
 
     routeRoadmapCommand({
       roadmap,
       args: ['roadmap', 'analyze'],
       cwd: '/tmp/proj',
+      ctx: stubProjectContext('/tmp/proj'),
       raw: true,
       error: (msg) => {
         throw new Error(msg);
@@ -41,14 +43,15 @@ describe('roadmap-command-router', () => {
   test('routes roadmap get-phase and update-plan-progress with phase arg', () => {
     const calls = [];
     const roadmap = {
-      cmdRoadmapGetPhase: (cwd, phase, raw) => calls.push({ kind: 'get', cwd, phase, raw }),
-      cmdRoadmapUpdatePlanProgress: (cwd, phase, raw) => calls.push({ kind: 'update', cwd, phase, raw }),
+      cmdRoadmapGetPhase: (ctx, phase, raw) => calls.push({ kind: 'get', cwd: ctx.projectRoot, phase, raw }),
+      cmdRoadmapUpdatePlanProgress: (ctx, phase, raw) => calls.push({ kind: 'update', cwd: ctx.projectRoot, phase, raw }),
     };
 
     routeRoadmapCommand({
       roadmap,
       args: ['roadmap', 'get-phase', '10'],
       cwd: '/tmp/proj',
+      ctx: stubProjectContext('/tmp/proj'),
       raw: false,
       error: (msg) => {
         throw new Error(msg);
@@ -59,6 +62,7 @@ describe('roadmap-command-router', () => {
       roadmap,
       args: ['roadmap', 'update-plan-progress', '10'],
       cwd: '/tmp/proj',
+      ctx: stubProjectContext('/tmp/proj'),
       raw: false,
       error: (msg) => {
         throw new Error(msg);
@@ -77,6 +81,7 @@ describe('roadmap-command-router', () => {
       roadmap: {},
       args: ['roadmap', 'nonsense'],
       cwd: '/tmp/proj',
+      ctx: stubProjectContext('/tmp/proj'),
       raw: false,
       error: (msg) => {
         message = msg;
@@ -121,6 +126,7 @@ describe('roadmap upgrade — hub contract + --convention parsing (#1538)', () =
       roadmap: {},
       args,
       cwd: '/tmp/proj',
+      ctx: stubProjectContext('/tmp/proj'),
       raw: false,
       error: (msg) => { message = msg; },
     });

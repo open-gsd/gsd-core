@@ -36,7 +36,8 @@ const { output: coreOutput, error: coreError } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
-import { requireSafePath, PathAcceptance } from './security.cjs';
+import { PathAcceptance } from './security.cjs';
+import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -515,10 +516,12 @@ interface ResolvedActiveHooks {
  * regardless of caller — a skipped gate must never be silently invisible.
  */
 function resolveActiveHooksForPoint(
-  cwd: string,
+  ctx: ProjectContext,
   point: string,
   options: Record<string, unknown> = {},
 ): ResolvedActiveHooks {
+  requireProjectContext(ctx, 'resolveActiveHooksForPoint');
+  const cwd = ctx.projectRoot;
   const runtimeConfigDir = typeof options['configDir'] === 'string'
     ? options['configDir']
     : undefined;
@@ -537,11 +540,11 @@ function resolveActiveHooksForPoint(
   // pre-existing (unchanged by this consolidation), not introduced here.
   let config: Record<string, unknown>;
   try {
-    config = loadConfig(cwd);
+    config = loadConfig(ctx);
   } catch {
     config = {};
   }
-  const state = resolveCapabilityRuntimeState(cwd, runtimeConfigDir, config, runtimeOverride) as {
+  const state = resolveCapabilityRuntimeState(ctx, runtimeConfigDir, config, runtimeOverride) as {
     warnings?: string[];
     capabilities: Array<{ id: string; enabled?: boolean; active: boolean }>;
   };
@@ -682,11 +685,13 @@ function partitionHooksByFingerprint(
 }
 
 function cmdLoopRenderHooks(
-  cwd: string,
+  ctx: ProjectContext,
   point: string,
   raw: boolean,
   options: Record<string, unknown> = {},
 ): void {
+  requireProjectContext(ctx, 'cmdLoopRenderHooks');
+  const cwd = ctx.projectRoot;
   if (!point) {
     coreError('loop render-hooks requires a <point> argument. Valid points: ' + CANONICAL_POINTS.join(', '));
     return;
@@ -701,7 +706,7 @@ function cmdLoopRenderHooks(
 
   let result: ResolvedActiveHooks;
   try {
-    result = resolveActiveHooksForPoint(cwd, point, options);
+    result = resolveActiveHooksForPoint(ctx, point, options);
   } catch (err: unknown) {
     const msg = (err instanceof Error) ? err.message : String(err);
     coreError(msg);
@@ -721,7 +726,7 @@ function cmdLoopRenderHooks(
     // own path argument.
     let safePhaseDir: string;
     try {
-      safePhaseDir = requireSafePath(afterFingerprintDir, cwd, '--after-fingerprint directory', PathAcceptance.AbsoluteInsideRoot);
+      safePhaseDir = requirePlanningArtifactPath(resolveProjectContext(cwd), afterFingerprintDir, '--after-fingerprint directory', PathAcceptance.AbsoluteInsideRoot).resolved;
     } catch (err: unknown) {
       const msg = (err instanceof Error) ? err.message : String(err);
       coreError(`--after-fingerprint directory is unsafe: ${msg}`);

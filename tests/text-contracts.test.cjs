@@ -15,7 +15,12 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { cleanup } = require('./helpers.cjs');
+// Every property below runs under the shared seed and run count (GSD_FC_SEED overrides the seed).
+const fc = require('./helpers/fast-check-setup.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
+const PROJECT_SKILLS = require('../scripts/static-checks/text-contracts/lib/project-skills-discovery.cjs');
+const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -430,7 +435,7 @@ describe('the run itself fails closed', () => {
   test('the shipped contracts load, with unique ids, and their number is the pinned minimum', () => {
     const ids = textContracts.loadContracts().map((c) => c.id);
     // The earlier contracts are exercised here; the batch 8 ones (#6566) in tests/text-contracts.batch8.test.cjs, the batch 9 ones (#6573) in tests/text-contracts.batch9.test.cjs and the batch 10 ones (#6577) in tests/text-contracts.batch10.test.cjs the batch 11 ones (#6583) in tests/text-contracts.batch11.test.cjs and the batch 12 ones (#6654) in tests/text-contracts.batch12.test.cjs.
-    assert.deepEqual([...ids].sort(), [...SHIPPED, ...require('./helpers/text-contracts-batch8-ids.cjs'), ...require('./helpers/text-contracts-batch9-ids.cjs'), ...require('./helpers/text-contracts-batch10-ids.cjs'), ...require('./helpers/text-contracts-batch11-ids.cjs'), ...require('./helpers/text-contracts-batch12-ids.cjs')].sort());
+    assert.deepEqual([...ids].sort(), [...SHIPPED, ...require('./helpers/text-contracts-batch8-ids.cjs'), ...require('./helpers/text-contracts-batch9-ids.cjs'), ...require('./helpers/text-contracts-batch10-ids.cjs'), ...require('./helpers/text-contracts-batch11-ids.cjs'), ...require('./helpers/text-contracts-batch12-ids.cjs'), ...require('./helpers/text-contracts-batch13-ids.cjs')].sort());
     assert.equal(new Set(ids).size, ids.length);
     // Deleting a contract file, or adding one without raising MIN_CONTRACTS, fails here.
     assert.equal(ids.length, textContracts.MIN_CONTRACTS);
@@ -538,6 +543,7 @@ const SHIPPED = [
   'verifier-harvest-recorded-verdict', 'workflow-step-tag-balance', 'dependency-advisory-floors', 'extraction-discipline-consistency',
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
+  'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
@@ -573,6 +579,15 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'gsd-core/references/verify-mvp-mode.md', 'gsd-core/references/planner-human-verify-mode.md', 'gsd-core/references/checkpoints.md',
     'gsd-core/workflows/settings-advanced.md', 'gsd-core/workflows/review.md', 'gsd-core/workflows/quick.md',
     'gsd-core/references/untrusted-input-boundary.md', 'package-lock.json', '.github/workflows/test.yml',
+    // agent-skills-awareness (#4649): the 21 canonical agents, their 15 compact variants and the shared reference.
+    ...PROJECT_SKILLS.DISCOVERY_FILES, PROJECT_SKILLS.REFERENCE,
+    // advisor-prefilter (#4795): the fragment and the two workflows that deliver it.
+    'capabilities/advisor-prefilter/fragments/advisor-prefilter.md', 'gsd-core/workflows/verify-work.md', 'gsd-core/workflows/ship.md',
+    // the spawn-prompt files whose project-skills lines must state the same scoped read (#5248).
+    ...PROJECT_SKILLS.SPAWN_PROMPT_FILES,
+    'docs/CONFIGURATION.md', 'docs/explanation/capability-trust-model.md', 'docs/how-to/fix-a-refused-reviewer-lane.md',
+    'docs/how-to/list-your-reviewer-lane.md', 'docs/how-to/set-up-cross-ai-review.md', 'docs/how-to/ship-a-reviewer-lane.md',
+    'docs/reference/capability-manifest.md', 'docs/reference/capability-matrix.md', 'docs/registries/README.md',
   ];
 
   function copyOfRepoFiles(t) {
@@ -632,6 +647,41 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
     });
   }
+
+  // advisor-prefilter (#4795): the fragment's contract and the two dispatch lines that deliver it.
+  for (const [title, rel, phrase, expected] of [
+    ['the silent no-op clause gone from the fragment', 'capabilities/advisor-prefilter/fragments/advisor-prefilter.md',
+      'no-op', /must declare a silent no-op/],
+    ['the never-blocks statement gone from the fragment', 'capabilities/advisor-prefilter/fragments/advisor-prefilter.md',
+      'never blocks', /must state it never blocks/],
+    ['a reviewer no longer named as unchanged in the fragment', 'capabilities/advisor-prefilter/fragments/advisor-prefilter.md',
+      'gsd-security-auditor', /must name gsd-security-auditor as unchanged/],
+    ['the verify:post contribution dispatch line gone from verify-work.md', 'gsd-core/workflows/verify-work.md',
+      '**Contribution dispatch:** inject every `kind == "contribution"` fragment from `VERIFY_POST_HOOKS_JSON`', /verify-work\.md must dispatch contributions at verify:post/],
+    ['the ship:pre contribution dispatch line gone from ship.md', 'gsd-core/workflows/ship.md',
+      '**Contribution dispatch:** inject every `kind == "contribution"` fragment from `SHIP_PRE_HOOKS_JSON`', /ship\.md must dispatch contributions at ship:pre/],
+  ]) {
+    test(`mutation: ${title} fails advisor-prefilter`, (t) => {
+      const root = copyOfRepoFiles(t);
+      const abs = path.join(root, ...rel.split('/'));
+      const before = fs.readFileSync(abs, 'utf8');
+      assert.ok(before.includes(phrase), 'the phrase is present to start with');
+      fs.writeFileSync(abs, before.split(phrase).join(''));
+      const findings = runShipped(root, ['advisor-prefilter']);
+      assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
+    });
+  }
+
+  // review-lane-declared-flags (#6713), end to end on the real workflow: `--json` back on the plan call is the bug.
+  test('mutation: --json back on the review.md plan call fails review-lane-declared-flags', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'gsd-core', 'workflows', 'review.md');
+    const call = '--repo-root "$REPO_ROOT" \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
+    const before = fs.readFileSync(abs, 'utf8');
+    assert.ok(before.includes(call), 'the plan call is present to start with');
+    fs.writeFileSync(abs, before.replace(call, call.replace(' \\\n', ' --json \\\n')));
+    assert.deepEqual(runShipped(root, ['review-lane-declared-flags']).map((f) => f.file), ['gsd-core/workflows/review.md']);
+  });
 
   // The four autonomous-* contracts: each asserts on the command, the workflow or the smart-discuss reference.
   const SIZE_LIMIT = 40 * 1024;
@@ -784,6 +834,99 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       (text) => text.replace(/playwright/gi, 'the browser tool'), 'playwright-ui-verify', /ui-review\.md should reference Playwright-MCP/],
     ['Playwright gone from the ui-auditor agent', 'agents/gsd-ui-auditor.md',
       (text) => text.replace(/playwright/gi, 'the browser tool'), 'playwright-ui-verify', /gsd-ui-auditor\.md should mention/],
+    // #6482: each mutation puts back one claim the reviewer-lane docs made, or removes one they now pin.
+    ['the worked example runs the lane with /gsd-review again', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('/gsd-code-review 3 --acme', '/gsd-review --phase 3 --acme'), 'reviewer-lane-docs', /worked example runs the lane with \/gsd-code-review/],
+    ['an installed lane is said to be selected by /gsd-review', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('An installed reviewer lane is selected by `/gsd-review`.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['the docs index says /gsd-review discovers an installed lane', 'docs/README.md',
+      append('declare a `reviewer` body so `/gsd-review` discovers, invokes, and renders your lane'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['the cross-AI guide says /gsd-review can run your external review CLI', 'docs/how-to/set-up-cross-ai-review.md',
+      append('That list is open, so `/gsd-review` can run your external review CLI.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['only is not a negation when /gsd-review runs an installed lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('/gsd-review only runs your installed lane when the flag is set.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['only is not a negation when /gsd-review discovers a lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('Only /gsd-review discovers your lane.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['/gsd-review is said to dispatch an installed lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('/gsd-review dispatches your installed lane.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['an invalid complete reviewer manifest is rejected', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('"gsd": ">=1.14.0"', '"gsd": ">=1.14.0",,'), 'reviewer-lane-docs', /reviewer manifest example must be valid JSON/],
+    ['a reviewer manifest without engines is rejected', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('"engines": { "gsd": ">=1.14.0" },', '"engines": null,'), 'reviewer-lane-docs', /reviewer manifest example must declare engines/],
+    ['the trust model says /gsd-review hands a plan to an installed lane', 'docs/explanation/capability-trust-model.md',
+      append('Your installed lane receives the plan because `/gsd-review` hands it the plan.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['the capability matrix says /gsd-review runs your installed lane', 'docs/reference/capability-matrix.md',
+      append('`/gsd-review` runs your installed lane.'), 'reviewer-lane-docs', /an installed lane is not selected by \/gsd-review/],
+    ['gemini is called a shipped reviewer lane', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('Gemini is a shipped reviewer lane.'), 'reviewer-lane-docs', /gemini is not a shipped reviewer lane/],
+    ['the lane how-to loses its where-it-runs section', 'docs/how-to/ship-a-reviewer-lane.md',
+      dropAll('## Where an installed lane runs'), 'reviewer-lane-docs', /says where an installed lane runs/],
+    ['the lane how-to stops saying what an installed lane receives', 'docs/how-to/ship-a-reviewer-lane.md',
+      dropAll('It sends a source-review request'), 'reviewer-lane-docs', /receives a source-review request/],
+    ['the lane how-to stops saying /gsd-code-review refuses none', 'docs/how-to/ship-a-reviewer-lane.md',
+      dropAll('`/gsd-code-review` refuses `none`'), 'reviewer-lane-docs', /refuses promptChannel none/],
+    ['the host check is described as unconditional', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('only if it finds the host recorded at consent', 'whenever the host changes'), 'reviewer-lane-docs', /host check is conditional/],
+    ['the engines floor goes back to 1.9.0', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('"gsd": ">=1.14.0"', '"gsd": ">=1.9.0"'), 'reviewer-lane-docs', /reviewer example's GSD floor is below 1\.14\.0/],
+    ['the cross-AI guide says reviewers run in parallel', 'docs/how-to/set-up-cross-ai-review.md',
+      dropAll('Reviewers still run one at a time unless'), 'reviewer-lane-docs', /reviewers run one at a time by default/],
+    ['the cross-AI guide lists cursor as a lane with no model key', 'docs/how-to/set-up-cross-ai-review.md',
+      (text) => text.replace('(`qwen`, `coderabbit`)', '(`cursor`, `qwen`, `coderabbit`)'), 'reviewer-lane-docs', /lanes that declare no model key are/],
+    ['the refused-lane guide passes --json to review-lane plan', 'docs/how-to/fix-a-refused-reviewer-lane.md',
+      append('gsd-tools review-lane plan --selected claude --json'), 'reviewer-lane-docs', /review-lane plan takes no --json flag/],
+    ['a continued review-lane plan command passes --json on the next line', 'docs/how-to/fix-a-refused-reviewer-lane.md',
+      append('gsd-tools review-lane plan --selected claude \\\n  --json'), 'reviewer-lane-docs', /review-lane plan takes no --json flag/],
+    ['the model example sets a key no shipped capability declares', 'docs/CONFIGURATION.md',
+      (text) => text.replace('"codex": "gpt-5"', '"qwen": "qwen-max"'), 'reviewer-lane-docs', /sets review\.models\.qwen, which no shipped capability declares/],
+    ['a config-set example sets an undeclared key', 'docs/how-to/set-up-cross-ai-review.md',
+      append('gsd config-set review.models.qwen qwen-max'), 'reviewer-lane-docs', /sets review\.models\.qwen, which no shipped capability declares/],
+    ['a model key row shows a default the schema does not declare', 'docs/CONFIGURATION.md',
+      (text) => text.replace('| `review.models.claude` | string | `""` |', '| `review.models.claude` | string | (session model) |'), 'reviewer-lane-docs', /review\.models\.claude default is \(session model\)/],
+    ['the configuration reference names gemini as a lane', 'docs/CONFIGURATION.md',
+      append('gsd config-set review.models.gemini gemini-2.5-pro'), 'reviewer-lane-docs', /gemini is not a shipped reviewer lane/],
+    ['the manifest reference miscounts the lanes', 'docs/reference/capability-manifest.md',
+      (text) => text.replace(/All \d+ shipped lane declarations/, `All ${REVIEWER_LANES.length + 1} shipped lane declarations`), 'reviewer-lane-docs', /lane and field counts match REVIEWER_LANES/],
+    ['the manifest reference miscounts the reviewer role', 'docs/reference/capability-manifest.md',
+      (text) => text.replace(/\x60reviewer\x60 \d+/, (m) => `${m}0`), 'reviewer-lane-docs', /role counts match the registry/],
+    ['the manifest reference miscounts the flags', 'docs/reference/capability-manifest.md',
+      (text) => text.replace(/ lanes declare \d+ flags/, (m) => m.replace(' flags', '0 flags')), 'reviewer-lane-docs', /flag count matches REVIEWER_LANES/],
+    ['the manifest field table loses effortConfigKey', 'docs/reference/capability-manifest.md',
+      (text) => text.split('\n').filter((line) => !line.startsWith('| `effortConfigKey` |')).join('\n'), 'reviewer-lane-docs', /field table rows differ from REVIEWER_LANES \(missing: effortConfigKey;/],
+    ['the registry reviewer example drops its engines floor to 1.8.0', 'docs/registries/README.md',
+      (text) => text.replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">=1.8.0"'), 'reviewer-lane-docs', /reviewer example's GSD floor is below 1\.14\.0/],
+    ['the source-review request is said to carry plan text', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('not plan text', 'and the plan text'), 'reviewer-lane-docs', /receives a source-review request \(/],
+    ['the migration promises existing review.default_reviewers entries keep working', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('so the `--<slug>` flag your users already type keeps its name', 'so existing `review.default_reviewers` entries and `--<slug>` flags keep working'), 'reviewer-lane-docs', /not a review\.default_reviewers entry/],
+    ['setting a model key is said to record pinned', 'docs/how-to/set-up-cross-ai-review.md',
+      (text) => text.replace('set that key and rerun', 'set that key so the next review is recorded as `pinned`'), 'reviewer-lane-docs', /does not promise a pinned provenance/],
+    ['the effort suffix is said to come from effort.* config', 'docs/how-to/set-up-cross-ai-review.md',
+      (text) => text.replace('is the reasoning effort GSD rendered onto that lane', 'reflects a reasoning effort driven by your `effort.*` config'), 'reviewer-lane-docs', /reviewer effort keys are review\.effort/],
+    ['a bare modelConfigKey line does not license an undeclared example key', 'docs/how-to/set-up-cross-ai-review.md',
+      append('"modelConfigKey": "review.models.qwen"\n\ngsd config-set review.models.qwen qwen-max'), 'reviewer-lane-docs', /sets review\.models\.qwen, which no shipped capability declares/],
+    ['a model table gains a stale qwen row', 'docs/CONFIGURATION.md',
+      (text) => text.replace('| `review.models.claude` | string | `""` |', '| `review.models.qwen` | string | `""` | stale |\n| `review.models.claude` | string | `""` |'), 'reviewer-lane-docs', /table differs from configSchema \(missing: none; extra: review\.models\.qwen\)/],
+    ['the manifest field table gains an extra_field row', 'docs/reference/capability-manifest.md',
+      (text) => text.replace('| `slug` |', '| `extra_field` | string | stale |\n| `slug` |'), 'reviewer-lane-docs', /field table rows differ from REVIEWER_LANES \(missing: none; extra: extra_field\)/],
+    ['the shipped model-key prose omits kimi-code', 'docs/CONFIGURATION.md',
+      (text) => text.replace(', `kimi-code`', ''), 'reviewer-lane-docs', /shipped model-key list differs from configSchema .*kimi-code/],
+    ['the first-party lane count regresses to twelve', 'docs/how-to/list-your-reviewer-lane.md',
+      (text) => text.replace('None of the eleven first-party lanes', 'None of the twelve first-party lanes'), 'reviewer-lane-docs', /first-party lane count matches REVIEWER_LANES/],
+    ['the capability guide reviewer link regresses to GSD 1.9.0', 'docs/how-to/develop-a-capability.md',
+      (text) => text.replace('(GSD 1.14.0+)', '(GSD 1.9.0+)'), 'reviewer-lane-docs', /reviewer example's GSD floor is below 1\.14\.0/],
+    ['the install disclosure restores the fixed plan-text payload', 'docs/how-to/ship-a-reviewer-lane.md',
+      append('        sends: plan text, requirements, research findings, CONTEXT.md decisions'), 'reviewer-lane-docs', /install disclosure does not claim a fixed plan-text payload/],
+    ['a model table duplicates a codex row', 'docs/CONFIGURATION.md',
+      (text) => { const row = text.split('\n').find((line) => line.startsWith('| `review.models.codex` |')); return text.replace(row, row + '\n' + row); }, 'reviewer-lane-docs', /review.models table contains a duplicate key row/],
+    ['an unrecognised reviewer-example engines range gets its own diagnostic', 'docs/registries/README.md',
+      (text) => text.replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": "not-a-semver-range"'), 'reviewer-lane-docs', /reviewer example has an unrecognised engines range/],
+    ['a wrapped source-review request still rejects a plan-text claim', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('the base SHA, not plan text.', 'the base SHA,\n  and the plan text.'), 'reviewer-lane-docs', /receives a source-review request \(/],
+    ['gemini reordered into the shipped lane examples is rejected', 'docs/how-to/ship-a-reviewer-lane.md',
+      (text) => text.replace('like `coderabbit` and `ollama`', 'like `coderabbit`, `gemini`, and `ollama`'), 'reviewer-lane-docs', /gemini is not a shipped reviewer lane/],
+    ['a second reviewer field table gets a table-count diagnostic', 'docs/reference/capability-manifest.md',
+      (text) => { const start = text.indexOf('| Field | Type | Notes |', text.indexOf('## Reviewer body')); const end = text.indexOf('\n\n**`handler` is a closed enum', start); const table = text.slice(start, end).trimEnd(); return text.slice(0, end) + '\n\n' + table + text.slice(end); }, 'reviewer-lane-docs', /found 2 reviewer field tables, want 1/],
   ]) {
     test(`mutation: ${title} fails ${contract}`, (t) => {
       const root = copyOfRepoFiles(t);
@@ -1300,7 +1443,6 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     withLockVersion('node_modules/re2js', '2.8.7-rc.1'), 'dependency-advisory-floors', /locked at 2\.8\.7-rc\.1, below the patched 2\.8\.7/);
 
   test('compareSemver orders any two numeric versions as a tuple comparison (property)', () => {
-    const fc = require('fast-check');
     const { compareSemver } = require('../scripts/static-checks/text-contracts/dependency-advisory-floors.cjs');
     const version = fc.tuple(fc.nat(1000), fc.nat(1000), fc.nat(1000));
     fc.assert(fc.property(version, version, (a, b) => {
@@ -1551,6 +1693,115 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     });
   }
 
+  for (const [rel, sentence] of [
+    ['docs/how-to/set-up-cross-ai-review.md', '/gsd-review renders each shipped lane under its section heading.'],
+    ['docs/CONFIGURATION.md', '/gsd-review offers `--all` to run every detected reviewer.'],
+    ['docs/how-to/ship-a-reviewer-lane.md', '/gsd-review selects shipped lanes and never an installed one.'],
+    ['docs/how-to/ship-a-reviewer-lane.md', '/gsd-review only runs shipped lanes, not your installed lane.'],
+  ]) {
+    test(`accurate shipped-lane wording stays GREEN: ${sentence}`, (t) => {
+      const root = copyOfRepoFiles(t);
+      const abs = path.join(root, ...rel.split('/'));
+      fs.writeFileSync(abs, `${fs.readFileSync(abs, 'utf8')}\n${sentence}\n`);
+      assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
+    });
+  }
+
+  test('a semver range above the installed-lane floor stays GREEN', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'registries', 'README.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">=1.15.0 <3.0.0"'));
+    assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
+  });
+
+  test('a strict bound below the floor still admits a pre-floor release and fails', (t) => {
+    // `>1.13.9` admits 1.13.10, which is older than the installed-lane floor.
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'registries', 'README.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">1.13.9"'));
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /reviewer example's GSD floor is below 1\.14\.0/.test(f.message)), JSON.stringify(findings));
+  });
+
+  test('a strict bound at the installed-lane floor stays GREEN', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'registries', 'README.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">1.14.0"'));
+    assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
+  });
+
+  test('a line-wrapped source-review request stays GREEN', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'how-to', 'ship-a-reviewer-lane.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace("the phase's file paths, the review depth", "the phase's file paths,\n  the review depth"));
+    assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
+  });
+
+  test('a newly declared capability role must be represented in the role counts', (t) => {
+    const root = copyOfRepoFiles(t);
+    const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
+    const key = '__future_role_test__';
+    assert.equal(Object.prototype.hasOwnProperty.call(registry.capabilities, key), false);
+    registry.capabilities[key] = { id: key, role: 'future-role' };
+    t.after(() => { delete registry.capabilities[key]; });
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /role counts do not cover every capability/.test(f.message)), JSON.stringify(findings));
+  });
+
+  test('restoring the old setup paragraph and claiming installed lanes are probed fails the shipped-versus-installed and selection checks', (t) => {
+    const root = copyOfRepoFiles(t);
+    const rel = 'docs/how-to/set-up-cross-ai-review.md';
+    const abs = path.join(root, ...rel.split('/'));
+    const before = fs.readFileSync(abs, 'utf8');
+    const current = 'Each of those is a reviewer lane that ships with GSD, and `/gsd-review` selects from them. A lane installed from a capability runs through `/gsd-code-review <phase> --<flag>` instead — see [Ship a reviewer lane in your capability](ship-a-reviewer-lane.md). To see which lanes your installation has loaded, run `gsd-tools review-lane sections`.';
+    const old = 'That list is not fixed. Each of those is a declared reviewer lane, and a capability can ship its own — see [Ship a reviewer lane in your capability](ship-a-reviewer-lane.md). To see exactly which lanes your installation has, run `gsd-tools review-lane sections`.';
+    const after = before.replace(current, old) + '\n/gsd-review probes reviewer lanes installed from capabilities.\n';
+    assert.notEqual(after, before, 'the mutation changed the setup introduction');
+    fs.writeFileSync(abs, after);
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /guide distinguishes shipped lanes from installed lanes/.test(f.message)), JSON.stringify(findings));
+    assert.ok(findings.some((f) => /an installed lane is not selected by \/gsd-review/.test(f.message)), JSON.stringify(findings));
+  });
+
+  test('a built-in Codex capability selection sentence stays GREEN', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'how-to', 'set-up-cross-ai-review.md');
+    fs.writeFileSync(abs, `${fs.readFileSync(abs, 'utf8')}\n/gsd-review runs the Codex reviewer lane from the built-in Codex capability.\n`);
+    assert.deepEqual(runShipped(root, ['reviewer-lane-docs']), []);
+  });
+
+  test('a Codex runtime example and Gemini in the shipped roster fail the role-example and roster checks', (t) => {
+    const root = copyOfRepoFiles(t);
+    const shipAbs = path.join(root, 'docs', 'how-to', 'ship-a-reviewer-lane.md');
+    const setupAbs = path.join(root, 'docs', 'how-to', 'set-up-cross-ai-review.md');
+    fs.writeFileSync(shipAbs, fs.readFileSync(shipAbs, 'utf8').replace('like `coderabbit` and `ollama`', 'like `coderabbit` and `codex`'));
+    fs.writeFileSync(setupAbs, fs.readFileSync(setupAbs, 'utf8').replace('any combination of: Claude', 'any combination of: Gemini, Claude'));
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /reviewer-role examples are not in the reviewer capability registry/.test(f.message)), JSON.stringify(findings));
+    assert.ok(findings.some((f) => /cross-AI guide shipped roster differs from REVIEWER_LANES/.test(f.message)), JSON.stringify(findings));
+  });
+
+  test('a duplicated field row and required runtime rule fail the reviewer field contract', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'reference', 'capability-manifest.md');
+    const before = fs.readFileSync(abs, 'utf8');
+    const row = splitLines(before).find((line) => line.startsWith('| `effortConfigKey` |'));
+    const after = before.replace(row, row + '\n' + row).replace('**optional** on `role: "runtime"`', '**required** on `role: "runtime"`');
+    assert.notEqual(after, before, 'the mutation changed the reviewer field contract');
+    fs.writeFileSync(abs, after);
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /reviewer field table duplicates rows: effortConfigKey/.test(f.message)), JSON.stringify(findings));
+    assert.ok(findings.some((f) => /a reviewer body is optional on role runtime/.test(f.message)), JSON.stringify(findings));
+  });
+
+  test('an engines range with an OR arm below the floor fails the floor check', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'docs', 'registries', 'README.md');
+    fs.writeFileSync(abs, fs.readFileSync(abs, 'utf8').replace('"enginesGsd": ">=1.14.0"', '"enginesGsd": ">=1.14.0 || >=1.8.0"'));
+    const findings = runShipped(root, ['reviewer-lane-docs']);
+    assert.ok(findings.some((f) => /reviewer example's GSD floor is below 1\.14\.0/.test(f.message)), JSON.stringify(findings));
+  });
+
   test('a count on a heading whose title is 300 characters is past the stated 300-character bound of the pattern', (t) => {
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'docs', 'INVENTORY.md');
@@ -1565,6 +1816,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ['docs/INVENTORY.md', 'inventory-headings-countfree'],
     ['.github/workflows/release.yml', 'policy-release-no-npm-self-upgrade'],
     ['agents/gsd-ui-auditor.md', 'playwright-ui-verify'],
+    ['docs/reference/capability-manifest.md', 'reviewer-lane-docs'],
   ]) {
     test(`${rel} removed from the tree is a finding for ${contract}`, (t) => {
       const root = copyOfRepoFiles(t);
@@ -1627,5 +1879,129 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     const findings = runShipped(root);
     assert.equal(findings.length, 1);
     assert.match(findings[0].message, /should NOT hand-enumerate reviewer lane flag --codex/);
+  });
+});
+
+// ─── review-lane-declared-flags (#6713) on isolated fixtures ───────────────
+
+describe('review-lane-declared-flags reads each call form the shipped Markdown uses', () => {
+  const ID = 'review-lane-declared-flags';
+  const WHY = 'every review-lane call must pass only flags dispatch accepts for its sub';
+  const PLAN_CALL = '```bash\ngsd_run query review-lane plan --selected "$S" --run-dir "$D" --repo-root "$R" > "$D/plan.json"\n```\n';
+  const FIXTURE = 'gsd-core/references/fixture.md';
+
+  // A root with one file under each scanned root, a clean review.md plan call, and `text` at FIXTURE.
+  function fixture(t, text, reviewMd = PLAN_CALL) {
+    const root = tempDir(t, 'gsd-6713-');
+    write(root, 'gsd-core/workflows/review.md', reviewMd);
+    write(root, 'agents/gsd-x.md', '# x\n');
+    write(root, 'capabilities/x/x.md', '# x\n');
+    write(root, 'commands/gsd/review.md', '# review\n');
+    write(root, 'skills/gsd-review/SKILL.md', '# review\n');
+    write(root, 'pi/package-skills/gsd-review/SKILL.md', '# review\n');
+    write(root, FIXTURE, text);
+    return root;
+  }
+  const run = (root) => textContracts.run({ root, only: [ID], minContracts: 1 });
+  const finding = (file, violations) => ({ file, line: 0, message: `${ID}: ${WHY} (${violations.join('; ')})` });
+
+  for (const [title, text, violations] of [
+    ['a fenced call with continuation lines', '```bash\ngsd_run query review-lane plan \\\n  --selected "$S" --json \\\n  > out.json | grep --zz\n```\n', ['review-lane.plan passes undeclared --json']],
+    ['continuation lines in a CRLF file (the harness reads every file as LF)', '```bash\r\ngsd_run query review-lane plan \\\r\n  --json \\\r\n  > out.json\r\n```\r\n', ['review-lane.plan passes undeclared --json']],
+    ['the dotted review-lane.plan spelling', 'Run `gsd_run query review-lane.plan --selected codex --json`.\n', ['review-lane.plan passes undeclared --json']],
+    ['a quoted flag token', '```bash\ngsd_run review-lane plan "--json" \'--zz-quoted\'\n```\n', ['review-lane.plan passes undeclared --json', 'review-lane.plan passes undeclared --zz-quoted']],
+    ['a flag inside a ${VAR:+...} expansion', '```bash\ngsd_run query review-lane invoke --slug s ${A:+--zz-agent} ${A:+"$A"}\n```\n', ['review-lane.invoke passes undeclared --zz-agent']],
+    ['an inline span wrapped across a soft line break', 'call `gsd_run review-lane dispatch-step --cap-id <capId> --point\n<point> --zz-explicit <slugs> ...` to dispatch\n', ['review-lane.dispatch-step passes undeclared --zz-explicit']],
+    ['a flag after a <a|b> placeholder and a $(...) value', '`gsd_run review-lane dispatch-step --depth <quick|standard|deep> --run-dir "$(mktemp -d)" --zz-late`\n', ['review-lane.dispatch-step passes undeclared --zz-late']],
+    ['a declared flag in the --flag=value form', '`gsd_run review-lane plan --selected=codex`\n', ['review-lane.plan passes undeclared --selected=']],
+    ['a flag before the explicit-from-argv passthrough marker', '`gsd_run review-lane explicit-from-argv --zz-own -- --codex`\n', ['review-lane.explicit-from-argv passes undeclared --zz-own']],
+    ['a review-lane sub the registry does not declare', '`gsd_run review-lane zz-sub --selected codex`\n', ['review-lane.zz-sub is not declared in CLI_SURFACE']],
+    ['a flag after a quoted value that holds a flag-like word', '`gsd_run review-lane invoke --slug s --prompt-file "a --zz-b" --zz-c`\n', ['review-lane.invoke passes undeclared --zz-c']],
+    ['a call in a double-backtick span', 'Run ``gsd_run review-lane plan --json`` once.\n', ['review-lane.plan passes undeclared --json']],
+  ]) {
+    test(`finds: ${title}`, (t) => {
+      assert.deepEqual(run(fixture(t, text)), [finding(FIXTURE, violations)]);
+    });
+  }
+
+  for (const [title, text] of [
+    ['global flags, an eq-only global flag and a help token', '`gsd_run review-lane plan --selected codex --raw --cwd x --exit-contract=v2 --help`\n'],
+    ['a quoted help token', '```bash\ngsd_run review-lane plan "--help" \'--usage\'\n```\n'],
+    ['candidate flags after the passthrough marker, tab-separated', '```bash\ngsd_run review-lane explicit-from-argv\t--\t--codex --zz-candidate\n```\n'],
+    ['the reviewer flags outside a $(gsd_run review-lane flags) substitution', '```bash\nfor F in $(gsd_run review-lane flags) --all --text; do :; done\n```\n'],
+    ['a span that a blank line ends before the flag', '`gsd_run review-lane plan\n\n--zz-next-paragraph`\n'],
+    ['a <verb> placeholder where the sub goes', '`gsd_run review-lane <verb> --zz-any`\n'],
+    ['prose outside a code span that names the command', 'Every gsd_run review-lane calls --zz-prose the registry.\n'],
+    ['a quoted value that holds a flag-like word', '`gsd_run review-lane invoke --slug s --prompt-file "a --zz-b"`\n'],
+    ['two neighbouring spans that only read as one call together', 'Prefix `gsd_run` and run `review-lane plan --json` later.\n'],
+    ['a commented-out command in a fenced block', '```bash\n# gsd_run review-lane plan --json\n```\n'],
+  ]) {
+    test(`passes: ${title}`, (t) => {
+      assert.deepEqual(run(fixture(t, text)), []);
+    });
+  }
+
+  test('review.md without a plan call is a finding, so a scan that matches nothing cannot pass', (t) => {
+    assert.deepEqual(run(fixture(t, '# none\n', '# review\n')),
+      [finding('gsd-core/workflows/review.md', ['no fenced review-lane plan command found in review.md'])]);
+  });
+
+  test('review.md whose plan call is only an inline span is a finding: the presence check wants the fenced command', (t) => {
+    assert.deepEqual(run(fixture(t, '# none\n', 'Run `gsd_run query review-lane plan --selected codex` first.\n')),
+      [finding('gsd-core/workflows/review.md', ['no fenced review-lane plan command found in review.md'])]);
+  });
+
+  test('review.md whose fenced plan command is commented out is a finding', (t) => {
+    assert.deepEqual(run(fixture(t, '# none\n', '```bash\n# gsd_run query review-lane plan --selected codex\n```\n')),
+      [finding('gsd-core/workflows/review.md', ['no fenced review-lane plan command found in review.md'])]);
+  });
+
+  test('agents/ and capabilities/ are scanned too', (t) => {
+    const root = fixture(t, '# none\n');
+    write(root, 'agents/gsd-x.md', '`gsd_run review-lane plan --zz-agent-flag`\n');
+    write(root, 'capabilities/x/x.md', '`gsd_run review-lane plan --zz-capability-flag`\n');
+    assert.deepEqual(run(root).map((f) => f.file).sort(), ['agents/gsd-x.md', 'capabilities/x/x.md']);
+  });
+
+  test('callViolations follows dispatch: every spaced flag kind, eq-flags, rejected globals and rejected short flags', () => {
+    const { callViolations } = require('../scripts/static-checks/text-contracts/review-lane-declared-flags.cjs');
+    const { parseNamedArgs } = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+    const spec = { positionals: 2, valueFlags: ['v', 'eq'], booleanFlags: ['b'], listFlags: ['tags'], multiwordFlags: ['msg'],
+      optionalValueFlags: ['opt'], eqFlags: ['eq'], rejectedGlobalFlags: ['raw'], rejectShortFlags: true };
+    // The stub is a spec dispatch itself accepts (an eq-flag must also be a value flag).
+    assert.doesNotThrow(() => parseNamedArgs(['a', 'b'], spec));
+    const surface = {
+      CLI_SURFACE: { 'review-lane.zz': spec },
+      GLOBAL_FLAGS: { valueFlags: ['cwd'], booleanFlags: ['raw'], eqFlags: [], helpTokens: ['-h', '--help'] },
+    };
+    const call = (tokens) => callViolations({ sub: 'zz', tokens }, surface);
+    assert.deepEqual(call(['--v', 'x', '--b', '--tags', 'a', '--msg', 'b', '--opt', '--eq=1', '--cwd', '.', '-h', '-1']), []);
+    assert.deepEqual(call(['--raw', '-v', '--v=1', '--zz']), [
+      'review-lane.zz passes undeclared --raw',
+      'review-lane.zz passes short flag -v, which it rejects',
+      'review-lane.zz passes undeclared --v=',
+      'review-lane.zz passes undeclared --zz',
+    ]);
+  });
+
+  test('review.md absent from the tree is a finding, not a clean pass', (t) => {
+    const root = fixture(t, '# none\n');
+    fs.unlinkSync(path.join(root, 'gsd-core', 'workflows', 'review.md'));
+    assert.deepEqual(run(root).map((f) => f.file), ['gsd-core/workflows/review.md']);
+  });
+
+  test('a call is clean exactly when every flag it passes is declared, whatever its spacing, quoting and continuations (property)', (t) => {
+    const declared = ['selected', 'run-dir', 'repo-root', 'raw', 'cwd'];
+    const flag = fc.oneof(fc.constantFrom(...declared), fc.constantFrom('json', 'zz-a', 'zz-b'));
+    // A CRLF continuation reaches the scanner as LF: the harness normalises every file it loads.
+    const sep = fc.constantFrom(' ', '\t', '  ', ' \\\n  ', ' \\\r\n\t');
+    const quote = fc.constantFrom('', '"', "'");
+    const arg = fc.record({ flag, quote, sep, value: fc.constantFrom('', ' "$V"', ' C:\\Program\\ Files') });
+    fc.assert(fc.property(fc.array(arg, { maxLength: 5 }), (args) => {
+      const call = args.map(({ flag: f, quote: q, sep: s, value }) => `${s}${q}--${f}${q}${value}`).join('');
+      const findings = run(fixture(t, `\`\`\`bash\ngsd_run query review-lane plan${call}\n\`\`\`\n`));
+      const undeclared = args.filter((a) => !declared.includes(a.flag)).map((a) => `review-lane.plan passes undeclared --${a.flag}`);
+      assert.deepEqual(findings, undeclared.length === 0 ? [] : [finding(FIXTURE, undeclared)]);
+    }));
   });
 });

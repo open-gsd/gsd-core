@@ -452,6 +452,7 @@ const KNOWN_SKILLS = new Set([
   'audit-milestone.md',
   'audit-uat.md',
   'autonomous.md',
+  'autopause.md', // #7029: the operator entry for the opt-in autopause capability (status, request, keep, logs); the issue specifies this command
   'capture.md',
   'cleanup.md',
   'code-review.md',
@@ -932,7 +933,13 @@ const DEFAULT_BUDGET = 60;
 // takes — the pinned response-language directive and its blank separator — are a
 // coverage contract every workflow carries, not content creep, which is what this
 // budget guards. The ratchet rule is unchanged: actualMax 846, slack 0.
-const FULL_BUDGET = 846;
+// Raised 846 → 847 for #6451: the --force-mvp-gate entry in the complete reference
+// is the docs-parity contract for a new user-facing flag (CONTRIBUTING.md "New
+// command or flag"), carried content, not content creep. actualMax 847, slack 0.
+// Raised 847 → 855 for #7029: the new /gsd:autopause command and the two new
+// /gsd:pause-work flags are the docs-parity contract for a new user-facing command
+// and flags, carried content, not content creep. actualMax 855, slack 0.
+const FULL_BUDGET = 855;
 
 // Grace bands:
 //   SMALL_GRACE — for the tiny brief/default/dispatcher files (≤ ~70 lines):

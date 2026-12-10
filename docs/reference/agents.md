@@ -42,7 +42,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 |----------|-------|
 | **Spawned by** | `/gsd-new-project`, `/gsd-new-milestone` |
 | **Parallelism** | 4 instances (stack, features, architecture, pitfalls) |
-| **Tools** | Read, Write, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__* |
+| **Tools** | Read, Write, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__*, mcp__serply__* |
 | **Model (balanced)** | Sonnet |
 | **Color** | Cyan |
 | **Produces** | `.planning/research/STACK.md`, `FEATURES.md`, `ARCHITECTURE.md`, `PITFALLS.md` |
@@ -62,7 +62,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 |----------|-------|
 | **Spawned by** | `/gsd-plan-phase` |
 | **Parallelism** | 4 instances (same focus areas as project researcher) |
-| **Tools** | Read, Write, Edit, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__* |
+| **Tools** | Read, Write, Edit, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__*, mcp__serply__* |
 | **Model (balanced)** | Sonnet |
 | **Color** | Cyan |
 | **Produces** | `{phase}-RESEARCH.md` |
@@ -185,6 +185,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 - Performs reachability check to validate plan steps reference accessible files and APIs (v1.32)
 - Enforces a comment-text discipline HARD GATE at plan-write time (`verify.plan-structure`): a literal that an acceptance criterion negative-greps for (`grep -c 'LIT' file == 0`) must not appear verbatim in an `<action>` body; violations fail plan creation. Use `<!-- planner-discipline-allow: LIT -->` to allowlist a legitimate occurrence. (#429)
 - Records each count/match gate's measured baseline as `[HEAD=<value> EXPECT<op><value>]` beside the gate. `verify.plan-structure` rejects a notation that already holds at HEAD unless it carries `GUARD MUTATION: <ref>` (B1), and the plan-checker blocks on that finding (#4309). See [PLAN.md → Baseline notation](plan-md.md#baseline-notation).
+- Keeps a gating `<automated>` command out of a pipe into `tail`, `head` or `grep`, where the check would report that program's status. `verify.plan-structure` warns on the shape (R4) unless an earlier `set -o pipefail` in the check leaves `pipefail` on for the pipeline, the next command reads bash's `$PIPESTATUS` for that pipeline, or the `grep` is fed only by `grep`, `sed`, `awk`, `cat` or `tac`. (#6602)
 
 ---
 
@@ -196,7 +197,7 @@ GSD uses a multi-agent architecture where thin orchestrators (workflow files) sp
 |----------|-------|
 | **Spawned by** | `/gsd-new-project` |
 | **Parallelism** | Single instance |
-| **Tools** | Read, Write, Bash, Glob, Grep, Skill |
+| **Tools** | Read, Edit, Write, Bash, Glob, Grep, Skill |
 | **Model (balanced)** | Sonnet |
 | **Color** | Purple |
 | **Produces** | `ROADMAP.md` |
@@ -877,7 +878,7 @@ Thirteen additional agents ship under `agents/gsd-*.md` and are used by specialt
 |----------|-------|
 | **Spawned by** | MemPalace capability at `ship:post` (when `mempalace.enabled = true`); diary/tunnels/KG-mirror are then refined by their own toggles |
 | **Parallelism** | Single instance |
-| **Tools** | Read, Bash, Grep, Glob |
+| **Tools** | Read, Bash, Grep, Glob, mcp__mempalace__* |
 | **Model (balanced)** | Sonnet |
 | **Produces** | Diary entry in MemPalace, wing tunnel proposals, KG provenance records |
 
@@ -897,14 +898,14 @@ Thirteen additional agents ship under `agents/gsd-*.md` and are used by specialt
 | Agent | Read | Write | Edit | Bash | Grep | Glob | WebSearch | WebFetch | MCP |
 |-------|------|-------|------|------|------|------|-----------|----------|-----|
 | project-researcher | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| phase-researcher | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| ui-researcher | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| phase-researcher | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| ui-researcher | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | assumptions-analyzer | ✓ | | | ✓ | ✓ | ✓ | | | |
 | advisor-researcher | ✓ | | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | research-synthesizer | ✓ | ✓ | | ✓ | | | | | |
-| planner | ✓ | ✓ | | ✓ | ✓ | ✓ | | ✓ | ✓ |
-| roadmapper | ✓ | ✓ | | ✓ | ✓ | ✓ | | | |
-| executor | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | |
+| planner | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ |
+| roadmapper | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | |
+| executor | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | ✓ |
 | plan-checker | ✓ | | | ✓ | ✓ | ✓ | | | |
 | integration-checker | ✓ | | | ✓ | ✓ | ✓ | | | |
 | ui-checker | ✓ | | | ✓ | ✓ | ✓ | | | |
@@ -914,10 +915,11 @@ Thirteen additional agents ship under `agents/gsd-*.md` and are used by specialt
 | codebase-mapper | ✓ | ✓ | | ✓ | ✓ | ✓ | | | |
 | debugger | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | |
 | user-profiler | ✓ | | | | | | | | |
-| doc-writer | ✓ | ✓ | | ✓ | ✓ | ✓ | | | |
+| doc-writer | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | |
 | doc-verifier | ✓ | ✓ | | ✓ | ✓ | ✓ | | | |
-| security-auditor | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | | |
+| security-auditor | ✓ | | | ✓ | ✓ | ✓ | | | |
 | behavior-verifier | ✓ | ✓ | | | ✓ | ✓ | | | ✓ |
+| dom-verifier | ✓ | ✓ | | | ✓ | ✓ | | | ✓ |
 
 **Principle of Least Privilege:**
 - Checkers are read-only (no Write/Edit) — they evaluate, never modify

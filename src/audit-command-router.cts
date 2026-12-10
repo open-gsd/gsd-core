@@ -35,11 +35,11 @@ const { routeHubCommandFamily } = cjsCommandRouterAdapter;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface UatModule {
-  cmdAuditUat(cwd: string, raw: boolean): void;
+  cmdAuditUat(ctx: unknown, raw: boolean): void;
 }
 
 interface AuditModule {
-  auditOpenArtifacts(cwd: string): unknown;
+  auditOpenArtifacts(ctx: unknown): unknown;
   formatAuditReport(result: unknown): string;
   /**
    * CLI writer for the #3458 follow-up suppression seam — `audit-open
@@ -48,7 +48,7 @@ interface AuditModule {
    * widening the Hub handler signature, since this is the only subcommand
    * that needs them.
    */
-  cmdAuditAcknowledge(cwd: string, args: string[], raw: boolean): void;
+  cmdAuditAcknowledge(ctx: unknown, args: string[], raw: boolean): void;
 }
 
 interface CoreModule {
@@ -60,6 +60,8 @@ interface RouteAuditUatOptions {
   cwd: string;
   raw: boolean;
   error: (message: string, reason?: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
   /** Test seam: inject a mock uat module. Defaults to the real module. */
   _uat?: UatModule;
 }
@@ -73,11 +75,13 @@ interface RouteAuditOpenOptions {
   _audit?: AuditModule;
   /** Test seam: inject a mock core module to capture output calls. Defaults to the real module. */
   _core?: CoreModule;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
 }
 
 // ─── routeAuditUat ────────────────────────────────────────────────────────────
 
-function routeAuditUat({ args, cwd, raw, error, _uat }: RouteAuditUatOptions): void {
+function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOptions): void {
   // Suppress unused-variable warnings for args/error — this command has no
   // subcommands and passes raw through directly to the uat module.
   void args;
@@ -96,7 +100,7 @@ function routeAuditUat({ args, cwd, raw, error, _uat }: RouteAuditUatOptions): v
     subcommands: ['run'],
     defaultSubcommand: 'run',
     handlers: {
-      run: () => u.cmdAuditUat(cwd, raw),
+      run: () => u.cmdAuditUat(ctx, raw),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-uat subcommand: "${subcommand}". audit-uat takes no subcommands.`,
@@ -108,7 +112,7 @@ function routeAuditUat({ args, cwd, raw, error, _uat }: RouteAuditUatOptions): v
 
 // ─── routeAuditOpen ──────────────────────────────────────────────────────────
 
-function routeAuditOpen({ args, cwd, raw, error, _audit, _core }: RouteAuditOpenOptions): void {
+function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAuditOpenOptions): void {
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
   const a: AuditModule = _audit ?? require('./audit.cjs');
   const c: CoreModule = _core ?? io;
@@ -128,7 +132,7 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core }: RouteAuditOpen
     defaultSubcommand: 'run',
     handlers: {
       run: () => {
-        const result = a.auditOpenArtifacts(cwd);
+        const result = a.auditOpenArtifacts(ctx);
         if (wantJson) {
           // io.output JSON-stringifies its first arg; pass the object directly.
           c.output(result, raw);
@@ -144,7 +148,7 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core }: RouteAuditOpen
       // `acknowledge` subcommand token itself, leaving just this
       // subcommand's OWN `--flag value` pairs — the same slice
       // `routeHubCommandFamily` itself passes to `hub.dispatch`'s `args`.
-      acknowledge: () => a.cmdAuditAcknowledge(cwd, hubArgs.slice(2), raw),
+      acknowledge: () => a.cmdAuditAcknowledge(ctx, hubArgs.slice(2), raw),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-open subcommand: "${subcommand}". Available: run (default, use --json for JSON output), acknowledge.`,

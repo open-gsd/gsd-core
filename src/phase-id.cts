@@ -843,7 +843,24 @@ function tokenizePhaseDependencyReferences(
   return identityAware;
 }
 
+/**
+ * #6507: a `**Depends on**` value that LEADS with "Nothing"/"None" declares
+ * no dependencies — phase names in the trailing prose are the writer's
+ * rationale, not tokens to harvest. The rule lives in this shared owner
+ * because BOTH readers of the line (init.manager and planning inspect)
+ * consume `extractPhaseDependencyTokens` — see the #4764/#4304 comment in
+ * planning-inspect.cts's extractDependencyTokens; gating one caller instead
+ * would split the two surfaces.
+ */
+const NEGATED_DEPENDENCY_LEAD_RE = /^(?:nothing|none)\b/i;
+
+/** Whether a Depends-on value leads with a Nothing/None negation. */
+function isNegatedDependencyLead(prose: string): boolean {
+  return NEGATED_DEPENDENCY_LEAD_RE.test(String(prose).trim());
+}
+
 function extractPhaseDependencyTokens(prose: string, convention?: string | null): string[] {
+  if (isNegatedDependencyLead(prose)) return [];
   const found = tokenizePhaseDependencyReferences(prose, convention);
   const seen = new Set<string>();
   return found.flatMap(({ token }) => {
@@ -2228,6 +2245,22 @@ function isPlannedPhaseStatusPhrase(value: unknown): boolean {
 const PHASE_PROSE_RE = /^\s*(?:Phase\s+)?(?:[A-Z][A-Z0-9_]*-)?(\d+[A-Z]?(?:\.\d+)*)\b/i;
 const PHASE_PROSE_MILESTONE_PREFIXED_RE = new RegExp(`^\\s*(?:Phase\\s+)?(?:[A-Z][A-Z0-9_]*-)?(${PHASE_NUMBER_TOKEN_SOURCE_MILESTONE_PREFIXED})\\b`, 'i');
 
+const STATUSY_TAIL_RE = /^(?:completed?|executing|not started|planning|planned|ready(?:\s+to\s+\S.{0,50})?|done|in progress|blocked|paused|verifying)$/i;
+
+/**
+ * #6506: the name in a parenthetical attached directly to the phase id (`01.1 (Hotfix pass) — not planned yet`), or
+ * null. A status word, a version (`v1.0`), a count (`2 of 3 plans`) or a planned-phase phrase there is an aside, not a
+ * name. `parsePhaseFromProse` is shared by every prose reader and keeps its #2821 dash-name precedence; only the
+ * STATE.md `Phase` field reader (`parseProsePhaseField`) asks this, so a status note after the dash never becomes
+ * `current_phase_name`.
+ */
+function parenNameAfterPhaseId(value: string | null): string | null {
+  if (!value) return null;
+  const name = /^\s*(?:Phase\s+)?(?:[A-Z][A-Z0-9_]*-)?\d+[A-Z]?(?:\.\d+)*[ \t]*\(([^)]{1,200})\)/i.exec(String(value))?.[1]?.trim();
+  if (name === undefined || !/^[A-Za-z]/.test(name) || /^v\d/i.test(name)) return null;
+  return STATUSY_TAIL_RE.test(name) || isPlannedPhaseStatusPhrase(name) ? null : name;
+}
+
 function parsePhaseFromProse(
   value: string | null,
   convention?: string | null,
@@ -2273,7 +2306,6 @@ function parsePhaseFromProse(
   // planned-phase writer's own `READY TO EXECUTE`, #5369: with no parenthetical
   // name to prefer it was otherwise harvested as the phase name).
   const STATUS_WORD_RE = /^(?:complete|executing|not started)$/i;
-  const STATUSY_TAIL_RE = /^(?:completed?|executing|not started|planning|planned|ready(?:\s+to\s+\S.{0,50})?|done|in progress|blocked|paused|verifying)$/i;
   const dashRaw = dashName?.[1]?.trim() ?? null;
   const dashIsName = dashRaw !== null && dashRaw.length > 0
     && !STATUSY_TAIL_RE.test(dashRaw)
@@ -2413,6 +2445,7 @@ const phaseIdExports = {
   PHASE_DEP_REF_SOURCE,
   tokenizePhaseDependencyReferences,
   extractPhaseDependencyTokens,
+  isNegatedDependencyLead,
   CASE_FLEXIBLE_PROJECT_CODE_PREFIX_SOURCE,
   CASE_FLEXIBLE_PHASE_NUMBER_TOKEN_SOURCE,
   PHASE_CONTINUATION_SEGMENT_SOURCE,
@@ -2475,6 +2508,7 @@ const phaseIdExports = {
   phaseKeyFromProse,
   parentPhaseKey,
   parsePhaseFromProse,
+  parenNameAfterPhaseId,
   isPlannedPhaseStatusPhrase,
   stripConfiguredProjectCodePrefix,
   isForeignPrefixedPhaseQuery,

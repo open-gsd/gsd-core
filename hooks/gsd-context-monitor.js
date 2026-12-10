@@ -227,6 +227,56 @@ function criticalStoppedAt(usedPct) {
   return `context exhaustion at ${Number(usedPct) || 0}% (${localDayStamp()})`;
 }
 
+/**
+ * The autopause view the message needs, `{ enabled, threshold_used_pct }`, or null when autopause is off, unreadable or
+ * unavailable (#4846 Phase 4). Read only when a message is about to be emitted, and never allowed to break the hook.
+ */
+function autopauseView(cwd) {
+  try {
+    const config = require('./lib/autopause-shared.js').autopauseConfig({ cwd });
+    return config.enabled === true ? { enabled: true, threshold_used_pct: config.threshold_used_pct } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The advisory text for one level. With autopause on the session gets one signal rather than a prompt to tell the user
+ * (the Stop hook asks for the pause itself, so the session neither writes a handoff nor waits for a human); with it off
+ * the messages are the ones the monitor has always sent. Never imperative beyond what #884 allows.
+ */
+function buildMessage({ level, isGsdActive, usage, autopause }) {
+  const label = level === 'critical' ? 'CRITICAL' : 'WARNING';
+  if (autopause && autopause.enabled === true) {
+    const pct = autopause.threshold_used_pct;
+    return level === 'critical'
+      ? `CONTEXT ${label}: ${usage}` +
+        `Autopause is on (the pause is requested at ${pct}% used) and context is nearly exhausted. Do not start new ` +
+        'complex work and do not write the handoff yourself: the pause is requested at the next stop at or past that ' +
+        'threshold, and this session is then cleared and resumed from its own handoff.'
+      : `CONTEXT ${label}: ${usage}` +
+        `Autopause is on: the pause runs at ${pct}% used. Wrap up the current task and avoid starting new complex ` +
+        'work; the handoff is written when the pause is requested.';
+  }
+  if (level === 'critical') {
+    return isGsdActive
+      ? `CONTEXT CRITICAL: ${usage}` +
+        'Context is nearly exhausted. Do NOT start new complex work or write handoff files — ' +
+        'GSD state is already tracked in STATE.md. Inform the user so they can run ' +
+        '/gsd:pause-work at the next natural stopping point.'
+      : `CONTEXT CRITICAL: ${usage}` +
+        'Context is nearly exhausted. Inform the user that context is low and ask how they ' +
+        'want to proceed. Do NOT autonomously save state or write handoff files unless the user asks.';
+  }
+  return isGsdActive
+    ? `CONTEXT WARNING: ${usage}` +
+      'Context is getting limited. Avoid starting new complex work. If not between ' +
+      'defined plan steps, inform the user so they can prepare to pause.'
+    : `CONTEXT WARNING: ${usage}` +
+      'Be aware that context is getting limited. Avoid unnecessary exploration or ' +
+      'starting new complex work.';
+}
+
 let input = '';
 // Assigned by main(); the handler below clears it. Declared out here rather
 // than inside main() because the handler closes over it.
@@ -499,9 +549,13 @@ const handleStdinEnd = () => {
         // Kilo, etc. without hardcoding ~/.claude/.
         const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
         const stoppedAt = criticalStoppedAt(usedPct);
+        // #6797 (ADR-4962): attribute the breadcrumb to the session that ran out of context, so a second session on
+        // this .planning/ is not read as the one that did. argv, never a shell: the id is data. A dash-led id would be
+        // read as a flag by the CLI's argument parser and lose the breadcrumb, so it is not passed.
+        const sessionArgs = String(sessionId).startsWith('-') ? [] : ['--session', sessionId];
         spawn(
           process.execPath,
-          [gsdTools, 'state', 'record-session', '--stopped-at', stoppedAt],
+          [gsdTools, 'state', 'record-session', '--stopped-at', stoppedAt, ...sessionArgs],
           { cwd, detached: true, stdio: 'ignore', windowsHide: true }
         ).unref();
         warnData.criticalRecorded = true;
@@ -519,25 +573,7 @@ const handleStdinEnd = () => {
       ? ` (${kTokens(metrics.used_tokens)} of ${kTokens(metrics.threshold_tokens)} usable tokens)`
       : '';
     const usage = `Usage at ${usedPct}%${tokenDetail}. Remaining: ${remaining}%. `;
-    let message;
-    if (isCritical) {
-      message = isGsdActive
-        ? `CONTEXT CRITICAL: ${usage}` +
-          'Context is nearly exhausted. Do NOT start new complex work or write handoff files — ' +
-          'GSD state is already tracked in STATE.md. Inform the user so they can run ' +
-          '/gsd:pause-work at the next natural stopping point.'
-        : `CONTEXT CRITICAL: ${usage}` +
-          'Context is nearly exhausted. Inform the user that context is low and ask how they ' +
-          'want to proceed. Do NOT autonomously save state or write handoff files unless the user asks.';
-    } else {
-      message = isGsdActive
-        ? `CONTEXT WARNING: ${usage}` +
-          'Context is getting limited. Avoid starting new complex work. If not between ' +
-          'defined plan steps, inform the user so they can prepare to pause.'
-        : `CONTEXT WARNING: ${usage}` +
-          'Be aware that context is getting limited. Avoid unnecessary exploration or ' +
-          'starting new complex work.';
-    }
+    const message = buildMessage({ level: currentLevel, isGsdActive, usage, autopause: autopauseView(cwd) });
 
     // #2289: the hookSpecificOutput.additionalContext envelope is only a valid
     // output shape for the context-injection events (PostToolUse, and AfterTool
@@ -605,4 +641,5 @@ if (require.main === module) {
 // carrying its own copy of the defaults would stay green if the constants were
 // edited. criticalStoppedAt lets the #4905 test pin the breadcrumb's day
 // without waiting on the detached record-session writer (#3726).
-module.exports = { resolveThresholds, WARNING_THRESHOLD, CRITICAL_THRESHOLD, criticalStoppedAt };
+// buildMessage is the pure message seam the #7029 autopause tests drive for every level x project x autopause case.
+module.exports = { resolveThresholds, WARNING_THRESHOLD, CRITICAL_THRESHOLD, criticalStoppedAt, buildMessage };

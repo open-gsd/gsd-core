@@ -31,6 +31,8 @@ const {
 
 const { enableGraphify, SAMPLE_GRAPH } = require('./helpers/graphify.cjs');
 const { VALID_CONFIG_KEYS } = require('../gsd-core/bin/lib/config-schema.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // ─── Fixtures (mirrors graphify-query.test.cjs surfaced-config-dir pattern) ────
 
@@ -115,7 +117,7 @@ describe('graphify graph_path override — query', () => {
     fs.mkdirSync(path.join(planningDir, 'graphs'), { recursive: true });
     fs.writeFileSync(path.join(planningDir, 'graphs', 'graph.json'), JSON.stringify(SAMPLE_GRAPH), 'utf8');
 
-    const result = graphifyQuery(tmpDir, 'AuthService');
+    const result = graphifyQuery(resolveProjectContext(tmpDir), 'AuthService');
     assert.ok(!('error' in result), 'default path must succeed');
     assert.ok(result.nodes.some((n) => n.label === 'AuthService'));
   });
@@ -131,7 +133,7 @@ describe('graphify graph_path override — query', () => {
       fs.writeFileSync(abs, JSON.stringify(UMBRELLA_GRAPH), 'utf8');
       setGraphPath(planningDir, abs);
 
-      const result = graphifyQuery(tmpDir, 'UmbrellaService');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'UmbrellaService');
       assert.ok(!('error' in result), 'configured path must succeed');
       assert.ok(result.nodes.some((n) => n.label === 'UmbrellaService'), 'must read the configured graph');
       assert.ok(!result.nodes.some((n) => n.label === 'AuthService'), 'must NOT read the default graph');
@@ -144,7 +146,7 @@ describe('graphify graph_path override — query', () => {
     const abs = path.join(tmpDir, 'does-not-exist.json');
     setGraphPath(planningDir, abs);
 
-    const result = graphifyQuery(tmpDir, 'anything');
+    const result = graphifyQuery(resolveProjectContext(tmpDir), 'anything');
     assert.ok('error' in result, 'missing configured graph must return an error');
     assert.ok(result.error.includes(abs), 'error must name the configured absolute path');
     assert.ok(/graphify.graph_path|graphify build/i.test(result.error), 'error must be actionable');
@@ -158,7 +160,7 @@ describe('graphify graph_path override — query', () => {
       const rel = path.relative(tmpDir, abs); // e.g. '../gsd-umbrella-rel-XXX/graph.json'
       setGraphPath(planningDir, rel);
 
-      const result = graphifyQuery(tmpDir, 'UmbrellaService');
+      const result = graphifyQuery(resolveProjectContext(tmpDir), 'UmbrellaService');
       assert.ok(!('error' in result), 'relative configured path must resolve and succeed');
       assert.ok(result.nodes.some((n) => n.label === 'UmbrellaService'));
     } finally {
@@ -171,7 +173,7 @@ describe('graphify graph_path override — query', () => {
     fs.mkdirSync(path.join(planningDir, 'graphs'), { recursive: true });
     fs.writeFileSync(path.join(planningDir, 'graphs', 'graph.json'), JSON.stringify(SAMPLE_GRAPH), 'utf8');
 
-    const result = graphifyQuery(tmpDir, 'AuthService');
+    const result = graphifyQuery(resolveProjectContext(tmpDir), 'AuthService');
     assert.ok(!('error' in result));
     assert.ok(result.nodes.some((n) => n.label === 'AuthService'), 'blank graph_path falls back to default');
   });
@@ -207,7 +209,7 @@ describe('graphify graph_path override — status', () => {
       fs.writeFileSync(abs, JSON.stringify(UMBRELLA_GRAPH), 'utf8');
       setGraphPath(planningDir, abs);
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.strictEqual(result.node_count, UMBRELLA_GRAPH.nodes.length);
       assert.strictEqual(result.edge_count, UMBRELLA_GRAPH.edges.length);
@@ -220,7 +222,7 @@ describe('graphify graph_path override — status', () => {
     const abs = path.join(tmpDir, 'missing.json');
     setGraphPath(planningDir, abs);
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, false);
     assert.ok(result.message.includes(abs), 'status message must name the configured path');
   });
@@ -240,7 +242,7 @@ describe('graphify graph_path override — status', () => {
       fs.writeFileSync(abs, JSON.stringify(UMBRELLA_GRAPH), 'utf8');
       setGraphPath(planningDir, abs);
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.strictEqual(result.graph_path, abs);
       assert.notStrictEqual(
@@ -262,7 +264,7 @@ describe('graphify graph_path override — status', () => {
       assert.ok(!path.isAbsolute(rel), 'fixture must feed a relative graph_path');
       setGraphPath(planningDir, rel);
 
-      const result = graphifyStatus(tmpDir);
+      const result = graphifyStatus(stubProjectContext(tmpDir));
       assert.strictEqual(result.exists, true);
       assert.ok(path.isAbsolute(result.graph_path), 'graph_path must be absolute');
       assert.strictEqual(result.graph_path, abs);
@@ -275,7 +277,7 @@ describe('graphify graph_path override — status', () => {
     const abs = path.join(tmpDir, 'missing.json');
     setGraphPath(planningDir, abs);
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, false);
     assert.strictEqual(result.graph_path, abs);
   });
@@ -285,13 +287,13 @@ describe('graphify graph_path override — status', () => {
     const def = path.join(planningDir, 'graphs', 'graph.json');
     fs.writeFileSync(def, JSON.stringify(SAMPLE_GRAPH), 'utf8');
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, true);
     assert.strictEqual(result.graph_path, def);
   });
 
   test('unset + missing → graph_path is the default path', () => {
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, false);
     assert.strictEqual(result.graph_path, path.join(planningDir, 'graphs', 'graph.json'));
   });
@@ -306,7 +308,7 @@ describe('graphify graph_path override — status', () => {
     fs.mkdirSync(path.dirname(def), { recursive: true });
     fs.writeFileSync(def, '{not valid json', 'utf8');
 
-    const result = graphifyStatus(tmpDir);
+    const result = graphifyStatus(stubProjectContext(tmpDir));
     assert.strictEqual(result.exists, undefined);
     assert.ok(result.error, 'must report the parse failure');
     assert.strictEqual(result.graph_path, def);
@@ -343,7 +345,7 @@ describe('graphify graph_path override — diff & snapshot', () => {
       fs.writeFileSync(abs, JSON.stringify(UMBRELLA_GRAPH), 'utf8');
       setGraphPath(planningDir, abs);
 
-      const result = writeSnapshot(tmpDir);
+      const result = writeSnapshot(resolveProjectContext(tmpDir));
       assert.strictEqual(result.saved, true);
       // Snapshot lands next to the configured graph, NOT under the project default.
       const snapAlongside = path.join(umbrellaDir, '.last-build-snapshot.json');
@@ -363,14 +365,14 @@ describe('graphify graph_path override — diff & snapshot', () => {
       setGraphPath(planningDir, abs);
 
       // First write a snapshot baseline (alongside configured graph).
-      writeSnapshot(tmpDir);
+      writeSnapshot(resolveProjectContext(tmpDir));
 
       // Mutate the configured graph (add a node) so diff sees an addition.
       const evolved = JSON.parse(JSON.stringify(UMBRELLA_GRAPH));
       evolved.nodes.push({ id: 'u3', label: 'NewNode', description: 'added', type: 'service' });
       fs.writeFileSync(abs, JSON.stringify(evolved), 'utf8');
 
-      const result = graphifyDiff(tmpDir);
+      const result = graphifyDiff(resolveProjectContext(tmpDir));
       assert.ok(!('error' in result) && !result.no_baseline, 'diff must find the baseline alongside the configured graph');
       assert.strictEqual(result.nodes.added, 1);
     } finally {
@@ -382,7 +384,7 @@ describe('graphify graph_path override — diff & snapshot', () => {
     fs.mkdirSync(path.join(planningDir, 'graphs'), { recursive: true });
     fs.writeFileSync(path.join(planningDir, 'graphs', 'graph.json'), JSON.stringify(SAMPLE_GRAPH), 'utf8');
 
-    const result = writeSnapshot(tmpDir);
+    const result = writeSnapshot(resolveProjectContext(tmpDir));
     assert.strictEqual(result.saved, true);
     assert.ok(fs.existsSync(path.join(planningDir, 'graphs', '.last-build-snapshot.json')), 'unset → default snapshot location');
   });
@@ -426,7 +428,7 @@ describe('graphify graph_path override — build', () => {
       const abs = path.join(umbrellaDir, 'graph.json');
       setGraphPath(planningDir, abs);
 
-      const result = graphifyBuild(tmpDir);
+      const result = graphifyBuild(resolveProjectContext(tmpDir));
       assert.strictEqual(result.graphs_dir, path.join(planningDir, 'graphs'));
     } finally {
       cleanup(umbrellaDir);
@@ -434,7 +436,7 @@ describe('graphify graph_path override — build', () => {
   });
 
   test('unset → graphs_dir is the default .planning/graphs (byte-identical)', () => {
-    const result = graphifyBuild(tmpDir);
+    const result = graphifyBuild(resolveProjectContext(tmpDir));
     assert.strictEqual(result.graphs_dir, path.join(planningDir, 'graphs'));
   });
 });

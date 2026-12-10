@@ -24,6 +24,7 @@ const {
   GIT_STATUS_TIMEOUT_MS,
 } = require('../hooks/gsd-statusline.js');
 const { cleanup, saveSessionEnv, restoreSessionEnv, clearSessionEnv } = require('./helpers.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 // Found while implementing #5105: the statusline reads STATE.md's frontmatter from the block the
 // one fence owner finds. Its old regex missed a BOM block and closed on a `--- x` line, dropping
@@ -181,6 +182,22 @@ describe('parseStateMd', () => {
   test('body fallback recognizes archived as complete', () => {
     const content = 'Status: Archived';
     assert.equal(parseStateMd(content).status, 'complete');
+  });
+
+  test('#6176: body fallback recognizes the terminal `Awaiting next milestone` as complete', () => {
+    const content = 'Status: Awaiting next milestone';
+    assert.equal(parseStateMd(content).status, 'complete');
+  });
+
+  // The fallback now also consults the shared vocabulary, which maps bare
+  // `done` to `completed`, so a frontmatter-less `Status: Done` renders
+  // complete (it rendered no status before), as shortGsdStatus already does.
+  // smart-entry still excludes bare `done` (see isComplete); this row pins
+  // the statusline side on purpose.
+  test('#6176: body fallback reads a bare `Status: Done` as complete, in any case', () => {
+    for (const word of ['Done', 'DONE', 'done']) {
+      assert.equal(parseStateMd(`Status: ${word}`).status, 'complete', word);
+    }
   });
 
   test('returns empty object for empty content', () => {
@@ -2457,6 +2474,10 @@ test('config-set statusline.show_context_tokens yes → rejected', () => {
       assert.equal(shortGsdStatus('paused — waiting on credentials'), 'paused');
       assert.equal(shortGsdStatus('stopped by user'), 'stopped');
     });
+    test('#6176: the terminal `Awaiting next milestone` status renders the canonical `completed`, not its first word', () => {
+      assert.equal(shortGsdStatus('Awaiting next milestone'), 'completed');
+      assert.equal(shortGsdStatus('awaiting next milestone'), 'completed');
+    });
     test('collapses vocabulary values to canonical keywords via normalizeStateStatus (#4186 anchored)', () => {
       // #4186: normalizeStateStatus recognizes the DECLARED vocabulary
       // (whole-field match), so exactly those values collapse to keywords.
@@ -3900,7 +3921,7 @@ describe('evaluateUpdateCache lineage guard', () => {
         ];
         for (const candidate of candidates) {
           const hookAccepts = isValidStateHeadStamp(candidate);
-          const moduleAccepts = readStateHeadFreshness(dir, candidate).state_head !== null;
+          const moduleAccepts = readStateHeadFreshness(resolveProjectContext(dir), candidate).state_head !== null;
           assert.equal(hookAccepts, moduleAccepts, `fence mismatch for candidate ${JSON.stringify(candidate)}`);
         }
       });
@@ -3918,7 +3939,7 @@ describe('evaluateUpdateCache lineage guard', () => {
 
         function assertAgree(dir, stamp) {
           const hookIr = deriveStateFreshness(dir, stamp);
-          const moduleIr = readStateHeadFreshness(dir, stamp);
+          const moduleIr = readStateHeadFreshness(resolveProjectContext(dir), stamp);
           assert.equal(hookIr.state_head, moduleIr.state_head, 'state_head mismatch');
           assert.equal(hookIr.commits_behind, moduleIr.commits_behind, 'commits_behind mismatch');
           assert.equal(hookIr.commit_stale, moduleIr.commit_stale, 'commit_stale mismatch');

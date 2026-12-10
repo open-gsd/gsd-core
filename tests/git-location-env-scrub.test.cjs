@@ -16,6 +16,8 @@ const proj = lib('shell-command-projection');
 // Fixture git must obey cwd even when the suite itself runs inside a git hook (inherited GIT_DIR).
 const gitOrThrow = (args, o = {}) => rawGitOrThrow(args, { ...o, env: proj.scrubGitLocationEnv(process.env) });
 const probe = require(path.join(ROOT, 'hooks', 'lib', 'git-probe.js'));
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 const hookPath = (name) => path.join(ROOT, 'hooks', name);
 
 describe('git location env scrub (#5548)', () => {
@@ -129,7 +131,7 @@ describe('git location env scrub (#5548)', () => {
 
     test('src/smart-entry.cts detectSignals', () => {
       const a = repo('alpha'); const b = otherRepo();
-      const sig = withEnv(leak(b), () => lib('smart-entry').detectSignals(a));
+      const sig = withEnv(leak(b), () => lib('smart-entry').detectSignals(stubProjectContext(a)));
       assert.equal(sig.has_git, true);
       assert.equal(sig.git_dirty, false, 'repo A is clean; B\'s dirtiness must not leak in');
     });
@@ -146,7 +148,7 @@ describe('git location env scrub (#5548)', () => {
       fs.mkdirSync(path.join(a, '.planning'), { recursive: true });
       fs.writeFileSync(path.join(a, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: null }) + '\n');
       const emptyPlan = { alreadyMigrated: false, phases: [], roadmapEdits: [], crossRefEdits: [] };
-      const r = withEnv(leak(b), () => lib('roadmap-upgrade').applyMigration(a, emptyPlan, { dryRun: false }));
+      const r = withEnv(leak(b), () => lib('roadmap-upgrade').applyMigration(stubProjectContext(a), emptyPlan, { dryRun: false }));
       assert.equal(r.applied, true);
     });
 
@@ -223,7 +225,7 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$ROOT"`], {
+      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$ROOT"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
       const [dirty, root] = r.stdout.split('\n').slice(-2);

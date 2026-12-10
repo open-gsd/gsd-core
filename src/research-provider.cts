@@ -12,6 +12,8 @@
 // Types
 // ---------------------------------------------------------------------------
 
+import type { ProjectContext } from './project-context.cjs';
+
 type ConfidenceLevel = 'HIGH' | 'MEDIUM' | 'LOW';
 
 interface ProviderWaterfall {
@@ -34,6 +36,7 @@ interface ProviderAvailabilityConfig {
   ref_search?: unknown;
   perplexity?: unknown;
   jina?: unknown;
+  serply_search?: unknown;
   [key: string]: unknown;
 }
 
@@ -59,7 +62,7 @@ interface ResearchStore {
     kind?: unknown;
   }): string;
   getResearch(
-    cwd: string,
+    ctx: ProjectContext,
     key: string,
     opts?: { clock?: typeof Date; homeDir?: string; kind?: string }
   ): StoreResult;
@@ -68,7 +71,7 @@ interface ResearchStore {
 interface PlanResearchOptions {
   questions: Question[];
   ecosystem?: string;
-  cwd: string;
+  ctx: ProjectContext;
   config?: ProviderAvailabilityConfig;
   clock?: typeof Date;
   homeDir?: string;
@@ -103,7 +106,7 @@ interface PlanResearchResult {
 
 const PROVIDER_WATERFALL: ProviderWaterfall = {
   docs: ['context7', 'ref', 'jina', 'websearch'],
-  web: ['exa', 'tavily', 'perplexity', 'brave', 'websearch'],
+  web: ['exa', 'tavily', 'perplexity', 'brave', 'serply', 'websearch'],
   scrape: ['firecrawl', 'jina'],
 };
 
@@ -140,6 +143,7 @@ function authorityOf(provider: unknown): ProviderAuthority {
     case 'tavily':
     case 'perplexity':
     case 'brave':
+    case 'serply':
     case 'websearch':
       return 'web';
     default:
@@ -198,6 +202,7 @@ function providerAvailability(config?: ProviderAvailabilityConfig): Record<strin
     firecrawl: Boolean(cfg.firecrawl),
     ref: Boolean(cfg.ref_search),
     perplexity: Boolean(cfg.perplexity),
+    serply: Boolean(cfg.serply_search),
   };
 }
 
@@ -223,7 +228,7 @@ function planResearch(options: PlanResearchOptions): PlanResearchResult {
   const {
     questions,
     ecosystem = '',
-    cwd,
+    ctx,
     config,
     clock = Date,
     homeDir,
@@ -242,7 +247,7 @@ function planResearch(options: PlanResearchOptions): PlanResearchResult {
     }
 
     const key = store.researchKey({ ecosystem, library, version, query: text, kind });
-    const res = store.getResearch(cwd, key, { clock, homeDir, kind });
+    const res = store.getResearch(ctx, key, { clock, homeDir, kind });
 
     // Fresh cache hit — no fetch needed
     if (res.hit && !res.stale) {

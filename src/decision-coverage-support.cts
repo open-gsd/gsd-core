@@ -17,7 +17,7 @@
  */
 
 import path from 'node:path';
-import { extractDecisions } from './decisions.cjs';
+import { extractDecisions, citesDecisionId } from './decisions.cjs';
 import type { Decision } from './decisions.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { stripFencedCode, collectSections, extractXmlTagBodies } from './markdown-sectionizer.cjs';
@@ -39,6 +39,7 @@ import planDocumentMod = require('./plan-document.cjs');
 const { parsePlanDocument } = planDocumentMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import taskContentResolutionMod = require('./task-content-resolution.cjs');
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const {
   resolveTaskContent,
   splitTrackerId,
@@ -68,9 +69,9 @@ function softPhrase(text: unknown): string {
   return words.slice(0, SOFT_PHRASE_MIN_WORDS).join(' ');
 }
 
-export function decisionMentioned(haystack: string | null | undefined, decision: Decision): boolean {
+export function decisionMentioned(haystack: string | null | undefined, decision: Decision, declaredIds: readonly string[] = []): boolean {
   if (!haystack) return false;
-  if (new RegExp(`\\b${decision.id}\\b`).test(haystack)) return true;
+  if (citesDecisionId(haystack, decision.id, declaredIds)) return true;
   const phrase = softPhrase(decision.text);
   return phrase ? normalizePhrase(haystack).includes(phrase) : false;
 }
@@ -134,6 +135,8 @@ export function loadSummaryContents(phaseDir: string): Observed<string[]> {
 
 export interface DecisionExtraction {
   trackable: Decision[];
+  /** Every decision id CONTEXT.md declares, trackable or not (#6700: a declared lettered id owns its citation). */
+  declaredIds: string[];
   outcome: 'parsed' | 'none-present' | 'could-not-parse';
   unreadableIds: string[];
 }
@@ -149,6 +152,7 @@ export function loadDecisionExtraction(contextPath: string): Evidence<DecisionEx
   const extraction = extractDecisions(read.value);
   return evidenceFound({
     trackable: extraction.decisions.filter((d) => d.trackable),
+    declaredIds: extraction.decisions.map((d) => d.id),
     outcome: extraction.outcome,
     unreadableIds: extraction.unreadableIds ?? [],
   });
@@ -202,7 +206,7 @@ export function extractPlanDesignatedSections(planContent: string | null | undef
 }
 
 export interface TrackerResolveDeps {
-  loadCapabilities?: (cwd: string) => CapabilityLike[];
+  loadCapabilities?: (ctx: ProjectContext) => CapabilityLike[];
   resolveTaskContentFn?: typeof resolveTaskContent;
   /** Test seam: monotonic-ish clock for the aggregate budget. */
   now?: () => number;
@@ -218,7 +222,8 @@ const unreadable = (reason: string, span: string): Observed<never> => ({ kind: '
  * `missingResolver` names the first tracker id with no installed resolver: coverage is monotone (a mention anywhere counts), so
  * that can only cause a false "uncovered" — callers go `unreadable` only when a decision would otherwise be uncovered.
  */
-export function resolveTrackerBodies(projectDir: string, planContents: string[], deps: TrackerResolveDeps = {}): Observed<{ bodies: string[]; missingResolver: { span: string; reason: string } | null }> {
+export function resolveTrackerBodies(ctx: ProjectContext, planContents: string[], deps: TrackerResolveDeps = {}): Observed<{ bodies: string[]; missingResolver: { span: string; reason: string } | null }> {
+  requireProjectContext(ctx, 'resolveTrackerBodies');
   let missingResolver: { span: string; reason: string } | null = null;
   let capabilities: CapabilityLike[] | null = null;
   const seen = new Map<string, string[]>();
@@ -243,7 +248,7 @@ export function resolveTrackerBodies(projectDir: string, planContents: string[],
       }
       if (capabilities === null) {
         try {
-          capabilities = (deps.loadCapabilities ?? loadResolverCapabilities)(projectDir);
+          capabilities = (deps.loadCapabilities ?? loadResolverCapabilities)(ctx);
         } catch (err) {
           return unreadable(`capability registry unreadable: ${err instanceof Error ? err.message : String(err)}`, trackerId);
         }
@@ -295,7 +300,7 @@ export function buildPlanMessage(uncovered: UncoveredItem[]): string {
     '`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`',
     'heading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`',
     'tag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.',
-    'OR move the decision to `### Claude\'s Discretion` / tag it `[informational]` if it should not be tracked.',
+    'OR move the decision to `### Claude\'s Discretion`, or tag it `- **D-NN [informational]:** text` (the tag goes inside the bold, next to the id) if it should not be tracked.',
   ].join('\n');
 }
 
@@ -321,9 +326,10 @@ export function buildVerifyMessage(notHonored: UncoveredItem[]): string {
  * resolver says so); an unreadable phase or repository yields '' ("could not look"), and a git
  * failure on a non-git project dir writes nothing to the terminal.
  */
-export function phaseCommitMessages(projectDir: string, phaseDir: string): string {
+export function phaseCommitMessages(ctx: ProjectContext, phaseDir: string): string {
+  requireProjectContext(ctx, 'phaseCommitMessages');
   const scope = resolveEvaluationScope(
-    projectDir,
+    ctx,
     { kind: 'phase', phase: '', phaseDir },
     { includeBody: true, includeFiles: false },
   );
@@ -338,7 +344,9 @@ const MODIFIED_FILES_MAX_BYTES = 256 * 1024;
  * The contents of every file the SUMMARYs list under frontmatter `files_modified`, contained to
  * `projectDir` and capped at `MODIFIED_FILES_MAX_COUNT` files / `MODIFIED_FILES_MAX_BYTES` each.
  */
-export function readModifiedFilesContent(projectDir: string, summaries: string[]): Observed<string> {
+export function readModifiedFilesContent(ctx: ProjectContext, summaries: string[]): Observed<string> {
+  requireProjectContext(ctx, 'readModifiedFilesContent');
+  const projectDir = ctx.projectRoot;
   const out: string[] = [];
   let total = 0;
   for (const summary of summaries) {

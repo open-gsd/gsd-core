@@ -26,6 +26,7 @@ import configFileReadMod = require('./config-file-read.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- worktree-safety.cjs is an export= CommonJS module
 import worktreeSafetyMod = require('./worktree-safety.cjs');
 import { execGit as execGitSeam, type SpawnResultOutput } from './shell-command-projection.cjs';
+import { requireSafePath, tryWithinRootLexical, PathAcceptance, type PathAcceptancePolicy } from './security.cjs';
 const { readConfigFileBounded } = configFileReadMod;
 const { DEFAULT_GIT_TIMEOUT_MS, parseWorktreeEntries } = worktreeSafetyMod;
 
@@ -799,6 +800,44 @@ export function readGitLayout(start: string): GitFacts | null {
   return null;
 }
 
+// ─── Seam-owned git probes (ADR-4908 §6, #6047) ───────────────────────────────
+//
+// `local/no-raw-root-resolution` rejects a `rev-parse` argv holding `--show-toplevel` or
+// `--git-common-dir` at every site except this file. A consumer that must ask git which work
+// tree owns a path that is NOT the project root (a sub-repo, a hook's target file) asks here.
+// The argv, the caller's leading `-c` hardening arguments, the timeout and the runner's own
+// result object are passed through unchanged, so a probe answers exactly what the raw call did.
+
+/** A git runner shaped like the shell-projection seam's `execGit`. */
+export type GitProbeRunner = (args: string[], opts: { cwd: string; timeout?: number }) => SpawnResultOutput;
+
+export interface GitProbeOptions {
+  /** Arguments placed before `rev-parse`, e.g. `-c core.fsmonitor=false` hardening. */
+  readonly leading?: readonly string[];
+  /** Bound for the git call in milliseconds; omitted means the runner's own default. */
+  readonly timeout?: number;
+  /**
+   * Further `rev-parse` queries answered by the SAME spawn, placed before `--show-toplevel`
+   * (git prints one line per query, in order). A hook that needs the git dir and the branch
+   * with the top level keeps its single-spawn budget this way.
+   */
+  readonly queries?: readonly string[];
+}
+
+function probeOpts(dir: string, opts: GitProbeOptions | undefined): { cwd: string; timeout?: number } {
+  return opts?.timeout === undefined ? { cwd: dir } : { cwd: dir, timeout: opts.timeout };
+}
+
+/** `git rev-parse --show-toplevel` in `dir`: the top level of the work tree that owns `dir`. */
+export function probeGitTopLevel(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
+  return runner([...(opts?.leading ?? []), 'rev-parse', ...(opts?.queries ?? []), '--show-toplevel'], probeOpts(dir, opts));
+}
+
+/** `git rev-parse --git-dir --git-common-dir` in `dir`: stdout is the two paths, one per line. */
+export function probeGitDirs(dir: string, runner: GitProbeRunner, opts?: GitProbeOptions): SpawnResultOutput {
+  return runner([...(opts?.leading ?? []), 'rev-parse', '--git-dir', '--git-common-dir'], probeOpts(dir, opts));
+}
+
 function readGitFacts(start: string, execGit: ExecGitFn): GitFacts {
   const run = (args: string[]): SpawnResultOutput => {
     try {
@@ -914,23 +953,67 @@ export function resolveProjectContext(startDir: string, opts: ResolveProjectCont
   });
 }
 
+/** `candidate` relative to `root` when it sits strictly inside it, else null. A child named `..x` is inside. */
+function relativeInside(root: string, candidate: string): string | null {
+  const inside = tryWithinRootLexical(candidate, root);
+  if (inside === null) return null;
+  const rel = path.relative(root, inside);
+  return rel === '' ? null : rel;
+}
+
 /**
- * Transitional cwd for SKIP_ROOT_RESOLUTION commands and the workstream
- * resolution input (Phase 2 deletes this as it migrates skip commands to named
- * fields). Equivalent to the retired `resolveMainWorktreeCwd` remap for
- * non-bare, non-submodule layouts; for bare-main and submodule layouts it uses
- * the first non-bare `git worktree list` entry (the old `dirname(git-common-dir)`
- * pointed at a non-checkout there). The remap: the start
- * directory when it owns `.planning/`; otherwise, inside a linked worktree,
- * that worktree's top level when it owns `.planning/`, else the main checkout;
- * outside a linked worktree the start directory unchanged.
+ * #6820 (ADR-4908 §3): a planning artifact is contained against the root its
+ * content really lives in. Under the `gsd-planning-out-of-repo.md` layout
+ * (`.planning -> ../<repo>-planning`) the realpath of `.planning/phases/...`
+ * sits outside `ctx.projectRoot`, so a path that is lexically under the
+ * project's `.planning` entry (or already under the store's own root) is checked
+ * against `ctx.planningRoot`; anything else keeps the project-root containment
+ * under the caller's `policy`. Both checks go through `requireSafePath`, so a
+ * traversal or a symlink that leaves the chosen root is still refused.
+ *
+ * Returns the contained path and how it is shown back to the caller
+ * (project-relative, `.planning/...` for the store).
  */
-export function legacyDispatchCwd(
-  ctx: Pick<ProjectContext, 'isLinkedWorktree' | 'repoRoot' | 'worktreeRoot'>,
-  startDir: string,
-): string {
-  if (fs.existsSync(path.join(startDir, '.planning'))) return startDir;
-  if (!ctx.isLinkedWorktree) return startDir;
-  if (fs.existsSync(path.join(ctx.worktreeRoot, '.planning'))) return ctx.worktreeRoot;
-  return ctx.repoRoot;
+export function requirePlanningArtifactPath(
+  ctx: ProjectContext,
+  filePath: string,
+  label: string,
+  policy: PathAcceptancePolicy = PathAcceptance.AbsoluteInsideRoot,
+): { resolved: string; display: string } {
+  const lexical = path.resolve(ctx.projectRoot, filePath);
+  const entryDir = path.join(ctx.projectRoot, '.planning');
+  const viaEntry = relativeInside(entryDir, lexical);
+  if (viaEntry !== null) {
+    // The `.planning` entry itself is the containment base: requireSafePath realpaths base and candidate
+    // alike, so a `.planning` symlinked into a separate store contains `.planning/phases/...`, and `resolved`
+    // is spelled by the same realpath as the old project-root check (a caller that makes it relative to the
+    // project root, complete-session's commit path, was written against that spelling). `ctx.planningRoot`
+    // comes from `realpathSync.native`, which on Windows expands an 8.3 temp name the JS realpath keeps.
+    const resolved = requireSafePath(viaEntry, entryDir, label, PathAcceptance.RelativeOnly);
+    return { resolved, display: path.join('.planning', viaEntry) };
+  }
+  const viaStore = relativeInside(ctx.planningRoot, lexical);
+  if (viaStore !== null) {
+    const resolved = requireSafePath(viaStore, ctx.planningRoot, label, PathAcceptance.RelativeOnly);
+    return { resolved, display: path.join('.planning', viaStore) };
+  }
+  const resolved = requireSafePath(filePath, ctx.projectRoot, label, policy);
+  return { resolved, display: path.relative(ctx.projectRoot, resolved) };
+}
+
+/**
+ * #6821 (ADR-4908 §3): a verb that runs git takes the resolved ProjectContext, not a
+ * directory string. A caller still holding only a path fails here with a TypeError
+ * naming the verb, rather than running git in whatever root the string happened to name.
+ * The single owner of that check for every migrated verb.
+ */
+export function requireProjectContext(ctx: unknown, verb: string): asserts ctx is ProjectContext {
+  const candidate = ctx as Partial<ProjectContext> | null | undefined;
+  if (
+    candidate === null || typeof candidate !== 'object' ||
+    typeof candidate.worktreeRoot !== 'string' || typeof candidate.projectRoot !== 'string' ||
+    candidate.provenance === null || typeof candidate.provenance !== 'object'
+  ) {
+    throw new TypeError(`${verb}: a ProjectContext is required (resolveProjectContext); got ${typeof ctx}`);
+  }
 }

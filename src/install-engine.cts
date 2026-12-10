@@ -219,6 +219,49 @@ function provisionRuntimeSurfaceCorpus(
 
 function executingPackageRoot(): string { return path.dirname(path.dirname(runtimeArtifactLayout.findInstallSourceRoot())); }
 
+/**
+ * The path prefix an OpenCode-family install emits into its converted artifacts. One owner for the
+ * skills/commands/agents pass and for the corpus pass below (#4779), so the two cannot disagree.
+ */
+function opencodeFamilyPathPrefix(runtime: string, configDir: string, isGlobal: boolean): string {
+  return (runtimeArtifactConversion as any)._computePathPrefix({
+    isGlobal,
+    isOpencode: hostBehaviorsFor(runtime).skipHomePrefixSubstitution === true,
+    isWindowsHost: process.platform === 'win32',
+    resolvedTarget: posixNormalize(path.resolve(configDir)),
+    homeDir: posixNormalize(os.homedir()),
+    // #4377: the runtime's own localConfigDir, so an opted-in local install
+    // emits `<dir>/...` instead of this checkout's absolute path.
+    localDirName: runtimeArtifactConversion._localIncludeDirName(runtime),
+  });
+}
+
+/**
+ * #4779: the installed Runtime Surface corpus (`gsd-core/commands/gsd/`, `gsd-core/agents/`) is the
+ * source a refresh re-converts. For a runtime that declares `rewritesClaudeOnlyForms` (OpenCode) its
+ * path text gets the install's own rewrites, so the corpus no longer points at `~/.claude` or
+ * `.claude/skills/`. Only path text changes (rewriteOpencodeCorpusText); a refresh converts the result
+ * to the same bytes it would convert the original to. Runs before the manifest is hashed.
+ */
+function rewriteProvisionedCorpusForRuntime(runtime: string, configDir: string, scope: string): void {
+  const behaviors = hostBehaviorsFor(runtime);
+  if (behaviors.rewritesClaudeOnlyForms !== true) return;
+  const pathPrefix = opencodeFamilyPathPrefix(runtime, configDir, isGlobalScope(scope as InstallScope));
+  const rewriteTree = (dir: string, kind: 'commands' | 'agents'): void => {
+    if (!installFs().existsSync(dir)) return;
+    for (const entry of installFs().readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { rewriteTree(full, kind); continue; }
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const content = installFs().readFileSync(full, 'utf8');
+      const rewritten = (runtimeArtifactConversion as any).rewriteOpencodeCorpusText(content, { runtime, pathPrefix, kind });
+      if (rewritten !== content) installFs().writeFileSync(full, rewritten);
+    }
+  };
+  rewriteTree(path.join(configDir, 'gsd-core', 'commands', 'gsd'), 'commands');
+  rewriteTree(path.join(configDir, 'gsd-core', 'agents'), 'agents');
+}
+
 // ---------------------------------------------------------------------------
 // USER_OWNED_ARTIFACTS
 // ---------------------------------------------------------------------------
@@ -763,16 +806,6 @@ function _copyStaged(stagedDir: string, destDir: string, kind: any, configDir: s
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     if (!entry.name.endsWith('.md')) continue;
-    // #4782: compact agent variants are consumed ONLY through the non-claude
-    // gate in init.cts's agent-skills persona fallback (`runtime !== 'claude'`
-    // — claude's contract is a skills-injection path, never a persona
-    // fallback). Staging them into Claude's agents directory shipped 29 dead
-    // files whose `name:` frontmatter is identical to their canonical
-    // sibling's, leaving the harness resolution unstated. Claude never
-    // selects compact, so claude is the one runtime whose agents kind skips
-    // them; every other runtime's emission is byte-identical. #5169: the
-    // descriptor declares this (`hostBehaviors.skipCompactAgents`), not a name test.
-    if (kind.kind === 'agents' && hostBehaviorsFor(runtime).skipCompactAgents && entry.name.endsWith('.compact.md')) continue;
     const stem = entry.name.slice(0, -3); // strip .md
 
     let destName: string;
@@ -1401,7 +1434,10 @@ function installRuntimeArtifacts(
       // real installer is the authority that refreshes package bytes into the
       // durable installed corpus; attempting that cross-filesystem copy through
       // an in-memory destination adapter would read from the wrong filesystem.
-      if (!deps.fs) provisionRuntimeSurfaceCorpus(layout, configDir, scope);
+      if (!deps.fs) {
+        provisionRuntimeSurfaceCorpus(layout, configDir, scope);
+        rewriteProvisionedCorpusForRuntime(runtime, configDir, scope);
+      }
       return installOpencodeFamilyArtifacts(
         runtime,
         configDir,
@@ -2258,16 +2294,7 @@ function installOpencodeFamilyArtifacts(
   const src = packageRoot ?? executingPackageRoot();
   const rawCommandsDir = installProfiles.stageSkillsForProfile(commandsGsdDir, resolvedProfile);
 
-  const pathPrefix = (runtimeArtifactConversion as any)._computePathPrefix({
-    isGlobal,
-    isOpencode: behaviors.skipHomePrefixSubstitution === true,
-    isWindowsHost: process.platform === 'win32',
-    resolvedTarget: posixNormalize(path.resolve(configDir)),
-    homeDir: posixNormalize(os.homedir()),
-    // #4377: the runtime's own localConfigDir, so an opted-in local install
-    // emits `<dir>/...` instead of this checkout's absolute path.
-    localDirName: runtimeArtifactConversion._localIncludeDirName(runtime),
-  });
+  const pathPrefix = opencodeFamilyPathPrefix(runtime, configDir, isGlobal);
 
   // #2329: destDir is derived from the SAME hostBehaviors.flatCommandDir
   // descriptor value read by writeManifest's manifest-key prefix and by

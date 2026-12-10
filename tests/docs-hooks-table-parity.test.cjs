@@ -38,8 +38,9 @@ const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const ROOT = path.join(__dirname, '..');
 const SURFACE_PATH = path.join(ROOT, 'src', 'runtime-hooks-surface.cts');
 
+// docs/ARCHITECTURE.md links to INVENTORY.md#hooks instead of repeating the
+// table (#6774), so INVENTORY.md is the one English table under parity.
 const DOC_TABLES = [
-  'docs/ARCHITECTURE.md',
   'docs/INVENTORY.md',
   'docs/ja-JP/ARCHITECTURE.md',
   'docs/ja-JP/INVENTORY.md',
@@ -61,10 +62,12 @@ const EXPECTED_SURFACE_HOOKS = [
   'gsd-context-monitor.js',
   'gsd-graphify-update.sh',
   'gsd-path-export.js',
+  'gsd-pause-hook.js',
   'gsd-phase-boundary.sh',
   'gsd-prompt-guard.js',
   'gsd-read-guard.js',
   'gsd-read-injection-scanner.js',
+  'gsd-resume-hook.js',
   'gsd-secret-read-guard.js',
   'gsd-session-state.sh',
   'gsd-validate-commit.sh',

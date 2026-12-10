@@ -30,9 +30,9 @@ import { classifyContextUtilization, STATES } from './context-utilization.cjs';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 interface VerifyModule {
-  cmdValidateConsistency(cwd: string, raw: boolean): void;
-  cmdValidateHealth(cwd: string, opts: { repair: boolean; backfill: boolean }, raw: boolean): void;
-  cmdValidateAgents(cwd: string, raw: boolean): void;
+  cmdValidateConsistency(ctx: unknown, raw: boolean): void;
+  cmdValidateHealth(ctx: unknown, opts: { repair: boolean; backfill: boolean }, raw: boolean): void;
+  cmdValidateAgents(ctx: unknown, raw: boolean): void;
 }
 
 interface RouteValidateCommandOptions {
@@ -42,11 +42,13 @@ interface RouteValidateCommandOptions {
   raw: boolean;
   output: (result: unknown, raw: boolean, rawValue?: unknown) => void;
   error: (message: string) => void;
+  /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
+  ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error }: RouteValidateCommandOptions): void {
+function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error, ctx }: RouteValidateCommandOptions): void {
   routeCjsCommandFamily({
     args,
     subcommands: VALIDATE_SUBCOMMANDS,
@@ -54,15 +56,15 @@ function routeValidateCommand({ verify, args, cwd, raw, output: outputFn, error 
     error,
     unknownMessage: (_subcommand: string, available: string[]) => `Unknown validate subcommand. Available: ${available.join(', ')}`,
     handlers: {
-      consistency: () => verify.cmdValidateConsistency(cwd, raw),
+      consistency: () => verify.cmdValidateConsistency(ctx, raw),
       // Keep health on CJS for now so fix hints are rendered via runtime-slash
       // helpers (codex expects $gsd-* command shape).
       health: () => {
         const repairFlag = args.includes('--repair');
         const backfillFlag = args.includes('--backfill');
-        verify.cmdValidateHealth(cwd, { repair: repairFlag, backfill: backfillFlag }, raw);
+        verify.cmdValidateHealth(ctx, { repair: repairFlag, backfill: backfillFlag }, raw);
       },
-      agents: () => verify.cmdValidateAgents(cwd, raw),
+      agents: () => verify.cmdValidateAgents(ctx, raw),
       // context: CJS-only — complex inline logic using classifyContextUtilization
       // with custom output formatting that has no direct SDK counterpart.
       context: () => {

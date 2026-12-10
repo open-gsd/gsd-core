@@ -42,6 +42,7 @@ const { spawnSync } = require('node:child_process');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
 
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'code-review.md');
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -267,7 +268,7 @@ describe('#5519: Tier 1 --files containment guard', () => {
   // against both forms on any host: `node` is stubbed for the fence's resolver call (the path arrives in
   // GSD_RESOLVE_PATH) and answers the way the MSYS resolver does.
   const GIT_BASH_FORMS = String.raw`
-git() { if [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ]; then echo "C:/R"; else command git "$@"; fi; }
+gsd_run() { if [ "$1" = query ] && [ "$2" = project-context ]; then echo "C:/R"; else return 127; fi; }
 node() {
   command node -e 'const path=require("path");let p=process.env.GSD_RESOLVE_PATH;if(p.length>2&&p[1]===":"&&p[2]==="/"){p="/"+p[0].toLowerCase()+p.slice(2);}else if(p[0]!=="/"){p="/c/R/"+p;}process.stdout.write(path.posix.normalize(p));'
 }
@@ -283,6 +284,7 @@ cygpath() {
     const script = [
       '#!/usr/bin/env bash',
       'set -uo pipefail',
+      gsdRunPrelude(),
       prelude,
       `FILES_OVERRIDE='${files.join(',')}'`,
       tier1,
@@ -366,8 +368,8 @@ cygpath() {
     assert.deepEqual(r.outside, [escape], 'a ".." path that leaves the repository is not inside it');
   }));
 
-  test('an empty repository root (git failed) accepts nothing', withTmp((dir) => {
-    const r = runTier1(dir, ['/etc/hosts', 'src/a.js'], 'git() { return 128; }');
+  test('an empty repository root (the root query failed) accepts nothing', withTmp((dir) => {
+    const r = runTier1(dir, ['/etc/hosts', 'src/a.js'], 'gsd_run() { return 128; }');
     assert.deepEqual(r.kept, []);
     assert.deepEqual(r.outside, ['/etc/hosts', 'src/a.js']);
     assert.notEqual(r.status, 0, 'nothing resolved, so the override fails closed');
@@ -378,5 +380,88 @@ cygpath() {
     const notes = content.slice(content.indexOf('<platform_notes>'));
     assert.match(notes, /cygpath -m/, 'platform_notes explains the cygpath -m normalization of the --files check');
     assert.match(notes, /C:\/Users[^\n]*\n?[^\n]*\/c\/Users/, 'and names the two path forms Git Bash reports');
+  });
+});
+
+// #6474: with a committed REVIEW.md, the incremental base (LAST_REVIEW_COMMIT) became DIFF_BASE even under
+// an explicit --files list, so the external reviewer lanes (`--base-sha "$DIFF_BASE"`) were handed a base
+// whose base..HEAD range touched none of the listed files and reported clean on an empty diff.
+describe('#6474: an explicit --files list is not anchored at the last review commit', () => {
+  function revParse(dir, ref) {
+    return gitOrThrow(['rev-parse', ref], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim();
+  }
+
+  /** Run Tier 3 verbatim with LAST_REVIEW_COMMIT seeded and report the DIFF_BASE it settles on. */
+  function diffBaseOf(tmpDir, { filesOverride, lastReview }) {
+    const content = fs.readFileSync(WORKFLOW_PATH, 'utf-8');
+    const tier3 = extractFirstBashBlockAfter(content, TIER3_ANCHOR, '**Post-processing');
+    const script = [
+      '#!/usr/bin/env bash',
+      'set -uo pipefail',
+      `gsd_run() { node "${TOOLS_PATH}" "$@"; }`,
+      `FILES_OVERRIDE="${filesOverride}"`,
+      'REVIEW_FILES=("src/alpha.js")',
+      'PHASE_DIR=".planning/phases/03-demo"',
+      'PADDED_PHASE="03"',
+      `LAST_REVIEW_COMMIT="${lastReview}"`,
+      '{',
+      tier3,
+      '} 1>&2',
+      'printf \'%s\\n\' "$DIFF_BASE"',
+    ].join('\n');
+    const scriptPath = path.join(tmpDir, '.tier-base.sh');
+    fs.writeFileSync(scriptPath, script);
+    const result = spawnSync('bash', [scriptPath], { cwd: tmpDir, encoding: 'utf8', timeout: GIT_FIXTURE_TIMEOUT_MS });
+    if (result.error || result.status !== 0) {
+      throw new Error(`bash failed (${result.status}): ${result.error ? result.error.message : ''}\n${result.stderr || '(none)'}`);
+    }
+    return result.stdout.trim();
+  }
+
+  function fixtureWithReview(tmpDir) {
+    buildFixture(tmpDir);
+    writeAndCommit(tmpDir, '.planning/phases/03-demo/03-REVIEW.md', '# review\n', 'docs(03): review');
+    const review = revParse(tmpDir, 'HEAD');
+    writeAndCommit(tmpDir, '.planning/config.json', '{}\n', 'chore: config only');
+    const phaseStart = revParse(
+      tmpDir,
+      `${gitOrThrow(['log', '--format=%H', '--grep=phase 3 plan 1'], { cwd: tmpDir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim()}^`,
+    );
+    return { review, phaseStart };
+  }
+
+  test('with --files, the base is the phase start, so the listed files are in base..HEAD', () => {
+    const tmpDir = fs.realpathSync.native(createTempDir('gsd-6474-'));
+    try {
+      const { review, phaseStart } = fixtureWithReview(tmpDir);
+      const base = diffBaseOf(tmpDir, { filesOverride: 'src/alpha.js', lastReview: review });
+      assert.notEqual(base, review, 'the last review commit must not anchor an explicit --files run');
+      assert.equal(base, phaseStart);
+      const changed = gitOrThrow(['diff', '--name-only', `${base}..HEAD`, '--', 'src/alpha.js'], { cwd: tmpDir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS }).trim();
+      assert.equal(changed, 'src/alpha.js', 'the listed file is part of the range the lanes review');
+    } finally {
+      cleanup(tmpDir);
+    }
+  });
+
+  test('without --files, a prior review still anchors the incremental base (wave-scoped review unchanged)', () => {
+    const tmpDir = fs.realpathSync.native(createTempDir('gsd-6474-'));
+    try {
+      const { review } = fixtureWithReview(tmpDir);
+      assert.equal(diffBaseOf(tmpDir, { filesOverride: '', lastReview: review }), review);
+    } finally {
+      cleanup(tmpDir);
+    }
+  });
+
+  test('a first review of a phase (no prior review) is unchanged with and without --files', () => {
+    const tmpDir = fs.realpathSync.native(createTempDir('gsd-6474-'));
+    try {
+      const { phaseStart } = fixtureWithReview(tmpDir);
+      assert.equal(diffBaseOf(tmpDir, { filesOverride: '', lastReview: '' }), phaseStart);
+      assert.equal(diffBaseOf(tmpDir, { filesOverride: 'src/alpha.js', lastReview: '' }), phaseStart);
+    } finally {
+      cleanup(tmpDir);
+    }
   });
 });
