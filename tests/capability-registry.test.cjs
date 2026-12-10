@@ -5312,7 +5312,7 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
       // or --phase-less call).
       const wavePreCall = workflow.slice(wavePre, workflow.indexOf(')', wavePre) + 1);
       assert.match(wavePreCall, /--raw\b/, 'execute:wave:pre call must pass --raw');
-      assert.match(wavePreCall, /--phase "\$\{PHASE_NUMBER\}"/, 'execute:wave:pre call must pass --phase "${PHASE_NUMBER}"');
+      assert.match(wavePreCall, /\$\{PHASE_NUMBER:\+--phase\} \$\{PHASE_NUMBER:\+"\$PHASE_NUMBER"\}/, 'execute:wave:pre call must pass --phase when PHASE_NUMBER is set');
 
       const stepContract = workflow.slice(stepDispatch, executorSpawn);
       assert.match(stepContract, /kind == "step"/, 'wave-pre must select step hooks');

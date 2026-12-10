@@ -233,6 +233,8 @@ describe('[4030] dispatch contract and call-site binds under a real bash, becaus
   // variable and the fingerprint path.
   function callArgv(rest, tok = '05') {
     return (rest
+      // the two-word expansion is `--phase "$V"` when V is set
+      .replace(/\$\{(\w+):\+--phase\} \$\{\1:\+"\$\1"\}/g, '--phase "$$$1"')
       .replace(sites().WS_EXPANSION, '') // unset GSD_WS expands to nothing
       .replace(/\s+\d*>\S+/g, '') // a shell redirection is no argument
       .replace(/--after-fingerprint\s+"[^"]*"/, '--after-fingerprint .planning/phases/05-widgets')
@@ -294,6 +296,26 @@ describe('[4030] dispatch contract and call-site binds under a real bash, becaus
     const filled = lines.slice(fence.from, call + 1).join('\n')
       .replace('$ARGUMENTS', '2 --ws feat').replace('${ref.command}', 'phase probe').replace('${context.phase}', '02');
     assert.deepStrictEqual(recordedArgv(filled), ['phase', 'probe', '--phase', '02', '--ws=feat', '--raw']);
+  });
+
+  test('[phase token] a token normalization would cut gives no context', (t) => {
+    const envelope = render(thirdParty(t), 'plan:pre', ['--phase', '5abc']);
+    assert.strictEqual(envelope.phaseDrop, 'INVALID_TOKEN');
+    assert.strictEqual(envelope.context, undefined);
+  });
+
+  // #4030 breaking change: the old shape is the host phase; a rejected --phase now gives the handler none.
+  test('[handler] a rejected --phase gives no phase where the base shape gave the host phase', () => {
+    for (const phaseDrop of ['ESCAPES_ROOT', 'DIR_MISMATCH', 'INVALID_TOKEN']) {
+      assert.deepStrictEqual(runHandler(dispatchMdOnce(), {}, PROBE_HOOK, '07'), probeArgv('07'), 'old shape');
+      assert.deepStrictEqual(runHandler(dispatchMdOnce(), { phaseDrop }, PROBE_HOOK, '07'), probeArgv(undefined), phaseDrop);
+    }
+  });
+
+  test('[unit] a failed bind passes no --phase at all', () => {
+    const call = `gsd_run x ${sites().PHASE_EXPANSION('P')}`;
+    assert.deepStrictEqual(recordedArgv(`P=\n${call}`), ['x']);
+    assert.deepStrictEqual(recordedArgv(`P=05\n${call}`), ['x', '--phase', '05']);
   });
 
   test('[phaseDrop] an unresolved phase reaches the discuss:pre handler', (t) => {

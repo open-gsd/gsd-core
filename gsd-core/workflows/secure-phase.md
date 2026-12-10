@@ -46,7 +46,7 @@ AUDITOR_MODEL=$(gsd_run query resolve-model gsd-security-auditor --raw)
 CALLER_PHASE="{phase_number}" # the phase the caller resolved, for a run with no phase argument
 read -r _p _x <<<"$(sed -E 's/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|'\''[^'\'']*'\''|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\1/;s/(^|[[:space:]])-[^ ]*//g' <<<"$GSD_ARGS")"; set -- "$_p"
 PHASE_NUMBER=${PHASE_NUMBER:-$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${1:-$CALLER_PHASE}" --pick phase_number)}
-VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post --raw --phase "${PHASE_NUMBER}" ${GSD_WS:+--ws=${GSD_WS##* }})
+VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post --raw ${PHASE_NUMBER:+--phase} ${PHASE_NUMBER:+"$PHASE_NUMBER"} ${GSD_WS:+--ws=${GSD_WS##* }})
 SECURITY_ASVS=$(gsd_run query config-get workflow.security_asvs_level --raw 2>/dev/null || echo "1")
 SECURITY_BLOCK_ON=$(gsd_run query config-get workflow.security_block_on --raw 2>/dev/null || echo "high")
 ```

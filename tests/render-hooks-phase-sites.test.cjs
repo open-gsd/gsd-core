@@ -56,7 +56,7 @@ describe('render-hooks phase-site static check: counts, unlisted, dead-store', (
 
   test('run runs all six scans: removing any one of them from run drops a code', (t) => {
     const [file, point] = phaseSites.SITES[0];
-    const call = `X=$(gsd_run loop render-hooks ${point} --raw --phase "$PHASE_NUMBER")`;
+    const call = `X=$(gsd_run loop render-hooks ${point} --raw ${phaseSites.PHASE_EXPANSION('PHASE_NUMBER')})`;
     const root = fixture(t, { [file]: `PHASE_NUMBER=1\nPHASE_NUMBER=2\n${call}\n${call}\n`, 'gsd-core/workflows/other.md': lacks });
     const found = new Set(phaseSites.run({ root }).map((r) => r.code));
     for (const code of ['SITE_COUNT', 'UNLISTED_SITE', 'DEAD_PHASE_STORE', 'FENCE_LINE', 'PROBE_COUNT', 'HANDLER_FENCE']) assert.ok(found.has(code), `${code} missing from ${[...found]}`);
@@ -234,7 +234,7 @@ describe('fences and phaseVarBinding (the one fence parser and the one binding w
 
 describe('render-hooks fence scan (scanSiteFences)', () => {
   const WS = phaseSites.WS_EXPANSION;
-  const call = `X=$(gsd_run loop render-hooks plan:pre --raw --phase "\${PHASE_NUMBER}" ${WS})`;
+  const call = `X=$(gsd_run loop render-hooks plan:pre --raw ${phaseSites.PHASE_EXPANSION('PHASE_NUMBER')} ${WS})`;
   const CAPTURE = [phaseSites.GSD_ARGS_CAPTURE, '$ARGUMENTS', 'GSD_ARGS_END'];
   const TRIM = phaseSites.GSD_ARGS_TRIM;
   const ws = phaseSites.GSD_WS_LINE;
@@ -260,10 +260,11 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
   });
 
   test('PHASE_ARG: --phase takes one quoted variable with balanced braces', (t) => {
-    const withArg = (arg) => fence(ws, ...bind, call.replace('"${PHASE_NUMBER}"', arg));
-    assert.deepStrictEqual(codesOf(t, withArg('"$PHASE_NUMBER"')), []);
+    const withArg = (arg) => fence(ws, ...bind, call.replace(phaseSites.PHASE_EXPANSION('PHASE_NUMBER'), `--phase ${arg}`));
+    // a bound variable that can be empty must be able to drop the flag
+    assert.deepStrictEqual(codesOf(t, withArg('"$PHASE_NUMBER"')), ['PHASE_ARG']);
     for (const bad of ['05', '"${PHASE_NUMBER"', '"$PHASE_NUMBER}"', '$PHASE_NUMBER', '""', '"$"', '"${}"']) assert.deepStrictEqual(codesOf(t, withArg(bad)), ['PHASE_ARG'], bad);
-    assert.deepStrictEqual(codesOf(t, fence(ws, ...bind, call.replace(' --phase "${PHASE_NUMBER}"', ''))), ['PHASE_ARG']);
+    assert.deepStrictEqual(codesOf(t, fence(ws, ...bind, call.replace(` ${phaseSites.PHASE_EXPANSION('PHASE_NUMBER')}`, ''))), ['PHASE_ARG']);
   });
 
   test('WS_EXPANSION: the call forwards the workstream', (t) => {

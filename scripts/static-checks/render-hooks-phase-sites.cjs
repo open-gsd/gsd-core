@@ -84,9 +84,12 @@ const callSites = (lines, point) => callLines(lines).flatMap(({ text, line }) =>
 // The variable a call's argument tail passes to --phase as `"$NAME"` or `"${NAME}"` (balanced braces), or
 // null: the one owner of "this call carries a quoted phase variable".
 const phaseVarOf = (tail) => {
-  const v = tail.match(/--phase\s+(?:"\$(\w+)"|"\$\{(\w+)\}")/);
-  return v && (v[1] || v[2]);
+  const v = tail.match(/--phase\s+(?:"\$(\w+)"|"\$\{(\w+)\}")|\$\{(\w+):\+--phase\} \$\{\3:\+"\$\3"\}/);
+  return v && (v[1] || v[2] || v[3]);
 };
+
+// `--phase "$V"` when V is set, no argument when the bind failed. Two words, so zsh splits them too (#6048).
+const PHASE_EXPANSION = (name) => `\${${name}:+--phase} \${${name}:+"$${name}"}`;
 
 // The call sites of a file and how many carry a quoted phase variable.
 function phaseSiteCounts(content, point) {
@@ -293,8 +296,9 @@ function scanSiteFences(root, sites = SITES, pins = SRC_CROSS_FENCE) {
     const bad = (i, code, message, typed) => violations.push(row(file, i + 1, code, `${file}:${i + 1} ${point}: ${message}`, typed));
     for (const { m, idx } of callSites(lines, point)) { // a wrapped call is judged at its first physical line
       const phaseVar = phaseVarOf(m[1]);
-      if (phaseVar === null) {
-        bad(idx, 'PHASE_ARG', '--phase must take a quoted variable');
+      // a host-substituted variable (HOST_BOUND) is never empty; every other site drops the flag when its bind fails
+      if (phaseVar === null || (!HOST_BOUND.has(key) && !m[1].includes(PHASE_EXPANSION(phaseVar)))) {
+        bad(idx, 'PHASE_ARG', `--phase must take a quoted variable that drops the flag when empty: ${PHASE_EXPANSION('VAR')}`);
         continue;
       }
       if (!m[1].includes(WS_EXPANSION)) bad(idx, 'WS_EXPANSION', `--phase call lost the ${WS_EXPANSION} expansion (wrong-workstream phase)`);
@@ -399,7 +403,7 @@ module.exports = {
   name: 'render-hooks-phase-sites',
   run,
   SITES, PHASE_LESS_SITES,
-  callRe, callSites, phaseVarOf, phaseSiteCounts, assignRe, CALL_POINT_RE, fences, phaseVarBinding,
+  callRe, callSites, phaseVarOf, PHASE_EXPANSION, phaseSiteCounts, assignRe, CALL_POINT_RE, fences, phaseVarBinding,
   scanSiteCounts, scanUnlistedSites, scanDeadPhaseStores, scanSiteFences, scanModeProbes, scanHandlerFence,
   ARGS_BIND, HOST_BOUND, VERIFY_WORK_INIT, WS_EXPANSION,
   GSD_ARGS_CAPTURE, GSD_ARGS_TRIM, GSD_WS_LINE, READ_LOADED_NOTE, CALLER_PHASE_LINE,
