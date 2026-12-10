@@ -35,7 +35,7 @@ const DESTINATIONS = [
 
 // Quote markers go first, so a quoted fence is masked as code. A comment renders no link.
 function destinationsOf(md) {
-  const text = maskCode(md.replace(/^(?: {0,3}> ?){1,16}/gm, '')).replace(/<!--[\s\S]*?-->/g, '');
+  const text = maskCode(md.replace(/^(?: {0,3}> ?){1,16}/gm, '')).replace(/<!--[\s\S]{0,65536}?-->/g, '');
   return [...new Set(DESTINATIONS.flatMap((re) => [...text.matchAll(re)].map((m) => m[1])))];
 }
 

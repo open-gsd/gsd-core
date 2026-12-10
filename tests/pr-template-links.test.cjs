@@ -119,6 +119,12 @@ describe('PR template links (#5427)', () => {
     }
   });
 
+  test('boundary: a comment body is masked up to 65536 characters', () => {
+    const comment = (n) => `<!--${'[a](x.md)'.padEnd(n, ' ')}-->`;
+    for (const n of [65535, 65536]) assert.deepEqual(check(comment(n)), []);
+    assert.deepEqual(kinds(comment(65537)), [['relative', 'x.md']]);
+  });
+
   test('lint:ci runs the lint, so a relative template link fails CI', () => {
     const { scripts } = require('../package.json');
     assert.match(scripts['lint:ci'], /node scripts\/lint-pr-template-links\.cjs/);
