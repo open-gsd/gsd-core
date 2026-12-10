@@ -37,6 +37,9 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     commitAll(dir, 'feat: package r1');
     write(dir, 'pkg/.planning/phases/r1.md', 'plan\n');
     commitAll(dir, 'docs: package r1');
+    write(dir, '.planning/STATE.md', 'root\n'); // another project's planning file, and an empty commit: neither is picked
+    commitAll(dir, 'docs: root state');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'chore: empty');
     assert.equal(publish(dir, 'main', { cwd }).status, 0);
     const prelude = ghPrelude(repo, builtOf(dir));
     git(dir, 'checkout', '-q', 'main');
@@ -49,6 +52,18 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
     const r = publish(dir, 'main', { prelude, cwd });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['pkg/r2.txt']);
+  });
+
+  test('a package-subdirectory project resolves a conflict on a left-out planning file', () => {
+    const dir = repo();
+    write(dir, 'pkg/.planning/config.json', '{"a":1}\n');
+    commitAll(dir, 'chore: package config'); // planning only, so left out of the picks
+    write(dir, 'pkg/.planning/config.json', '{"a":2}\n');
+    write(dir, 'pkg/code.txt', 'v1\n');
+    commitAll(dir, 'feat: package work');
+    const r = publish(dir, 'main', { cwd: path.join(dir, 'pkg'), mode: 'false' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(splitLines(git(dir, 'diff', '--name-only', 'main', 'feature-pr')), ['pkg/.planning/config.json', 'pkg/code.txt']);
   });
 
   test('markers are keyed by target: a release run does not anchor a main run', () => {

@@ -169,12 +169,12 @@ describe('pr-branch rewritten-history matcher (property, real bash and awk)', { 
 });
 
 // The shipped `picked` function, with `_to` standing in for the bounded `git diff-tree` read.
-const pickedFn = lazy(() => extractDeclarationLines(workflowText(), PRECONDITIONS_MARKER, ['picked() {'])[0]);
+const pickedFn = lazy(() => extractDeclarationLines(workflowText(), PRECONDITIONS_MARKER, ['rel() {', 'picked() {']).join('\n'));
 // The shipped per-commit counts of analyze_commits, with `git` standing in for `git diff-tree`.
 const countsBlock = lazy(() => extractBashBlockContaining(workflowText(), 'NON_PLANNING=$('));
 // One bash run per mode: for each file list, picked's verdict (1 pick, 0 skip) and the three shipped counts the arms read,
 // then picked's verdict on a failed lookup.
-function verdicts(lists, strict) {
+function verdicts(lists, strict, prefix = '') {
   const { structuralRe } = readWorkflow();
   // NUL-terminated, as `git -z --name-only` prints: the shipped `| tr '\0' '\n'` must split it.
   const files = Object.fromEntries(lists.map((l, i) => [`${i}.txt`, l.map((p) => `${p}\0`).join('')]));
@@ -186,7 +186,7 @@ function verdicts(lists, strict) {
     pickedFn(),
     `for i in $(seq 0 ${lists.length - 1}); do`,
     // A read without -z prints each name quoted, as git does for a non-ASCII path, so dropping -z from a shipped read fails.
-    `  fake() { case " $* " in *" -z "*) cat "$i.txt" ;; *) command tr '\\0' '\\n' < "$i.txt" | sed 's/.*/"&"/' ;; esac; }; _to() { fake "$@"; }; git() { [ "$1" = rev-parse ] || fake "$@"; }; HASH=x`,
+    `  fake() { case " $* " in *" -z "*) cat "$i.txt" ;; *) command tr '\\0' '\\n' < "$i.txt" | sed 's/.*/"&"/' ;; esac; }; _to() { fake "$@"; }; git() { if [ "$1" = rev-parse ]; then echo '${prefix}'; else fake "$@"; fi; }; HASH=x`,
     '  P=$(picked x && echo 1 || echo 0)',
     countsBlock(),
     '  echo "$P $NON_PLANNING $STRUCTURAL $PLANNING_COUNT"',
@@ -202,6 +202,10 @@ const PATHS = ['-n', 'src/a.js', 'src/é.js', 'README.md', '.planningX/a', '.pla
 describe('pr-branch pick rule (property, real bash)', { skip: skipUnless('bash') }, () => {
   test('a lone code path named like an echo option is picked and counted', () => {
     assert.deepEqual(verdicts([['-n'], ['-e'], ['-E']], false), ['1 1 0 0', '1 1 0 0', '1 1 0 0', '1']); // picked, and counted as one non-planning path
+  });
+
+  test('in a package subdirectory picked and the shipped counts read project-relative paths', () => {
+    assert.deepEqual(verdicts([['pkg/.planning/phases/p.md'], ['.planning/STATE.md'], []], true, 'pkg/'), ['0 0 0 1', '0 0 1 1', '0 0 0 0', '1']);
   });
 
   for (const strict of [true, false]) {

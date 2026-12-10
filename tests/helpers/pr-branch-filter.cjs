@@ -188,7 +188,8 @@ const extractBashBlockContaining = (text, marker) => {
   return matches[0];
 };
 
-const extractPickLoop = (text) => extractBashBlockContaining(text, PICK_LOOP_MARKER);
+// The loop reads `rel()`, which the preconditions block declares in the same shell, so the shipped line leads it.
+const extractPickLoop = (text) => `${extractDeclarationLines(text, PRECONDITIONS_MARKER, ['rel() {'])[0]}\n${extractBashBlockContaining(text, PICK_LOOP_MARKER)}`;
 
 // The shipped one-line declarations that start with each of `names` (literal text, e.g. `refkey() {`), taken
 // from the one bash block holding `marker`; throws when a name is missing, so a rename fails the test.

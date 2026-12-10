@@ -147,8 +147,10 @@ shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1
 # _to CMD... — CMD capped at ${TO:-10}s by gsd_run run-with-timeout; walks and checkout use TO=60.
 # Worst seen on Linux, 4751 files: gh pr list 0.5s, patch-id of 300 commits 0.7s, full checkout 0.2s; each bound is over 10x that.
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
+# rel — strips the project's subdirectory prefix from repo-top paths, so they match ^\.planning/ like the filter paths.
+rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'index($0,ENVIRON["P"])==1{$0=substr($0,length(ENVIRON["P"])+1)}1'; }
 # picked SHA — rc 0 when the pick step would pick SHA, or its lookup fails.
-picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n') || return 0; local P; P=$(git rev-parse --show-prefix 2>/dev/null); [ -z "$P" ] || F=$(P="$P" awk 'index($0,ENVIRON["P"])==1{print substr($0,length(ENVIRON["P"])+1);next}{print "../" $0}' <<<"$F"); [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
+picked() { local F; F=$(set -o pipefail; _to git diff-tree -z --no-commit-id --name-only -r "$1" | LC_ALL=C tr '\0' '\n' | rel) || return 0; [ -n "$F" ] && { grep -qv '^\.planning/' <<<"$F" || { [ "$PR_STRICT" != true ] && grep -Eq "$STRUCTURAL_RE" <<<"$F"; }; }; }
 
 # BASE bounds every commit range below: the last published tip when still an ancestor, else $TARGET.
 BASE="$TARGET_SHA"
@@ -386,7 +388,7 @@ For each commit, check what it touches:
 
 ```bash
 # For each commit hash
-FILES=$(git diff-tree -z --no-commit-id --name-only -r $HASH | LC_ALL=C tr '\0' '\n')
+FILES=$(git diff-tree -z --no-commit-id --name-only -r $HASH | LC_ALL=C tr '\0' '\n' | rel)
 NON_PLANNING=$(grep -Ecv '^(\.planning/|$)' <<<"$FILES" || true)
 STRUCTURAL=$(grep -Ec "$STRUCTURAL_RE" <<<"$FILES" || true)
 PLANNING_COUNT=$(grep -c "^\.planning/" <<<"$FILES" || true)
@@ -504,7 +506,7 @@ FILTER_PATHS_EOF
   # #4606 failure this block exists to prevent. Same word-split class as #4109.
   # Snapshot-then-iterate (rather than piping) both keeps the list stable while
   # the body restages paths and keeps the body in THIS shell, not a subshell.
-  UNMERGED_PATHS=$(git diff --name-only --diff-filter=U)
+  UNMERGED_PATHS=$(git diff --name-only --diff-filter=U | rel)
   while IFS= read -r P; do
     [ -n "$P" ] || continue
     case "$P" in
@@ -513,7 +515,7 @@ FILTER_PATHS_EOF
     esac
     if echo "$P" | grep -Eq "$FORBIDDEN_RE"; then continue; fi
     if echo "$P" | grep -Eq "$STRUCTURAL_RE"; then continue; fi
-    if git cat-file -e "$HASH:$P" 2>/dev/null; then
+    if git cat-file -e "$HASH:./$P" 2>/dev/null; then
       git checkout --theirs -- "$P" && git add -- "$P" # gsd-scan-ignore: #4606 -- see block comment above
     else
       git rm -f -q -- "$P" 2>/dev/null || true
