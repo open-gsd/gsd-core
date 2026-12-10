@@ -296,13 +296,13 @@ Cross-AI plan convergence loop — replan with review feedback until no HIGH con
 | Lone reviewer's HIGH asserts | Counts toward `current_high` when |
 |---|---|
 | **Existence** — a symbol, file, flag, commit or ID exists, is absent, or says something specific | source-grounding confirms it, **or** another reviewer raised the same concern |
-| **Judgment** — a design or correctness property (missing idempotency, a race, an absent rate limit) | always, **unless** that reviewer's section opens with an evidence-quality discount marker (`[reviewed-without-source-citations]`, `[reviewed-without-repo-access]`, or a diff-only lane) |
+| **Judgment** — a design or correctness property (missing idempotency, a race, an absent rate limit) | always, **unless** that reviewer's section opens with an evidence-quality discount marker (`[reviewed-without-source-citations]`, `[reviewed-without-repo-access]`, `[incomplete-read]`, or a diff-only lane) |
 
 Judgment-class findings are deliberately exempt from corroboration: reviewers catch materially different classes of issue, so requiring two of them to independently raise the same architectural concern would suppress exactly what a multi-reviewer setup exists to surface. A suppressed HIGH is still reported, tagged `(single-reviewer, unconfirmed)` — never dropped. If **every** reviewer in a cycle carries a discount marker the gate disengages entirely, so a cycle in which nothing was verified can never be counted as converged. `current_actionable` is unaffected.
 
 With a single reviewer configured — the common case — behavior is unchanged. See [reviewer instances](../gsd-core/references/reviewer-instances.md) for how this interacts with `review.reviewer_instances`.
 
-**What this gate does not do.** It weighs *evidence*, not correctness. A reviewer that cites source evidence anywhere in its review is never discount-marked, so a **judgment-class finding it invents still counts on its own** — the marker catches "cited nothing" and "had no repo access", not "drew the wrong conclusion from a real citation". That is the deliberate side of the trade: the alternative is requiring corroboration for design findings, which suppresses the genuine architectural concern only one reviewer noticed, and would make adding reviewers *weaken* the gate. Existence-class claims are the ones tightened here.
+**What this gate does not do.** It weighs *evidence*, not correctness. A reviewer that had repo access, proved it read the plans and cites source evidence anywhere in its review is never discount-marked, so a **judgment-class finding it invents still counts on its own** — the markers catch "cited nothing", "had no repo access" and "could not prove it read the plans", not "drew the wrong conclusion from a real citation". That is the deliberate side of the trade: the alternative is requiring corroboration for design findings, which suppresses the genuine architectural concern only one reviewer noticed, and would make adding reviewers *weaken* the gate. Existence-class claims are the ones tightened here.
 
 ```bash
 /gsd-plan-review-convergence 3                    # Default reviewers, 3 cycles
@@ -635,7 +635,7 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 | `--force` | Allow editing in-progress or completed phases (used with `--edit`) |
 
 **Prerequisites:** `.planning/ROADMAP.md` exists
-**Produces:** Updated ROADMAP.md. Add and insert also give the new phase a ROADMAP record (#5221), so `/gsd-ship` can read it: a `- [ ] **Phase N: …**` checklist entry after the active milestone's checklist, or, with no checklist, a `Not started` progress-table row; with neither, no readable record is written (`roadmap_entry: none`; also reported when the written entry is one `roadmap analyze` cannot read, e.g. a custom id over 64 characters) and `/gsd-ship` blocks the phase `PHASE_NOT_RECORDED` until you add one.
+**Produces:** Updated ROADMAP.md. Add and insert also give the new phase a ROADMAP record (#5221), so `/gsd-ship` can read it: a `- [ ] **Phase N: …**` checklist entry after the active milestone's checklist, or, with no checklist, a `Not started` progress-table row; with neither, no readable record is written (`roadmap_entry: none`; also reported when the written entry is one `roadmap analyze` cannot read, e.g. a custom id over 64 characters) and `/gsd-ship` blocks the phase `PHASE_NOT_RECORDED` until you add one. Beside a checklist entry they also add the phase to the Progress table and the `Phases execute in numeric order` line (#6506); the result reports `progress_table` and `execution_order` as `updated` or `not updated`.
 
 ```bash
 /gsd-phase "Add authentication system"          # Append new phase with description
@@ -858,15 +858,37 @@ Save context handoff when stopping mid-phase.
 | Flag | Description |
 |------|-------------|
 | `--report` | Generate a post-session summary in `.planning/reports/` capturing commits, file changes, and phase progress |
+| `--request-now` | With [autopause](#gsd-autopause) on: arm a pause for this session's next stop instead of pausing now; no handoff is written by this invocation, the Stop hook asks the session for a plain pause. Goes before any `--role` |
+| `--keep-session` | With autopause on: pause as usual and skip the clear for this session. Goes before any `--role`. Not combinable with `--request-now` |
 | `--role <text>` | Name this session's role (free text, last argument). The pause is written to that role's slot, `HANDOFF.latest.<role_id>.json`, so a later session with the same role can claim it |
 
 ```bash
 /gsd-pause-work                     # This session's own handoff and a continue-here file
 /gsd-pause-work --role Coordinator  # The Coordinator role's handoff slot
 /gsd-pause-work --report            # Handoff + session report
+/gsd-pause-work --keep-session      # Handoff, and autopause does not clear this session
 ```
 
-The handoff belongs to the session that wrote it; nothing is written to `paused_at` or `status: paused`. See [Run two sessions with roles](how-to/run-two-sessions-with-roles.md).
+The handoff belongs to the session that wrote it; nothing is written to `paused_at` or `status: paused`. When autopause is off or its hooks are not installed, the command prints how to turn it on (Claude Code) or nothing (other runtimes). See [Run two sessions with roles](how-to/run-two-sessions-with-roles.md) and [Pause and resume unattended](how-to/pause-and-resume-unattended.md).
+
+### `/gsd-autopause`
+
+Operate the opt-in autopause capability (Claude Code only, `autopause.enabled`, default off): the unattended pause, `/clear` and resume cycle of a long run.
+
+| Subcommand | Description |
+|------------|-------------|
+| `status` (default) | The configuration in effect, which of the four `*_command` keys are set (never their text), the Claude Code process hosting the session, and any waiting request or pending record |
+| `request` | Ask this session to pause at its next stop, even below the threshold |
+| `keep` | Arm this session's next pause to skip the clear |
+| `logs` | The newest records under `.planning/autopause/` |
+
+```bash
+/gsd-autopause                      # Same as status
+/gsd-autopause request              # Pause this session at its next stop
+/gsd-autopause logs                 # What the hooks recorded
+```
+
+Nothing is written unless autopause is on and the hosting Claude Code process is identified. See [Pause and resume unattended](how-to/pause-and-resume-unattended.md) and the [autopause contract](reference/autopause-contract.md).
 
 ### `/gsd-manager`
 
@@ -1781,6 +1803,7 @@ Print the project context GSD resolved for the current directory: which checkout
 ```bash
 gsd-tools query project-context                       # Full context as JSON
 gsd-tools query project-context --raw                 # Print the worktree top level only
+gsd-tools query project-context --pick gitCommonDir   # Print the common git directory; empty outside git
 gsd-tools query project-context --project-dir <dir>   # Resolve as if started from <dir>
 ```
 
@@ -2024,6 +2047,8 @@ Reviewers reached through `--all` or `review.default_reviewers` behave different
 Its frontmatter records the model each reviewer resolved to, as `models:` (the model id, or `unknown`, with a `(reasoning=<level>)` suffix when GSD applied a reasoning effort to that lane) and `model_sources:` (how each value was determined — `pinned`, `served`, `requested`, `banner`, `transcript`, or `unknown`). See [Resolved model recording](CONFIGURATION.md#resolved-model-recording-2295).
 
 **Plan coverage manifest (#3301):** the assembled prompt tells every prompt-fed reviewer exactly which plan ids exist in this review and the total count, and asks for one heading-verbatim section per id before any cross-plan or overall-risk content — so a review that silently stops partway through a multi-plan phase is no longer indistinguishable from one that covered every plan. A mechanical check grades each reviewer's output against that same id list and records an optional `plan_coverage:` frontmatter block, present only when a reviewer's output does not mention every id (diagnostic only — it never blocks the run). CodeRabbit is not graded — it is a diff-only reviewer that never receives the prompt carrying the manifest.
+
+**Antigravity read check (#5491):** `agy` can exit 0 with a normal-looking review after reading only part of its prompt, or after compacting its context and reviewing from its own summary. When the prompt names at least one plan (a `#### <path>-PLAN.md` header outside a closed code fence; a bare `PLAN.md` is not one), the Antigravity lane is asked to open each plan's section with a `READ-CHECK <plan id>: requirements=[…]; wave=<n>; depends_on=[…]; tasks=<n>` line, which is compared with the plan files (`<plan id>` is the plan's file name without `-PLAN.md`; a path in its place names the same plan, and two plans with one id need a line each). A header inside a closed fence is a plan's own content when a plan file read holds it as a line; otherwise it is checked as a plan, since a fence left open in one plan and closed by the next plan's first fence hides that plan's header. A header that names no file inside the repository — absolute, with a `..` segment, or outside it once symlinks resolve — is skipped. A plan file inside it is read once however many spellings name it, as a regular file of at most 1 MiB, and at most 100 headers and 8 MiB are read in all; a plan file past any of these bounds, or one that cannot be opened, is listed as `unchecked` (the first ten ids, with `unchecked_total`). A missing or wrong line, an unchecked plan, a `<truncated` marker in the output (outside a closed fence or inline code), or, when the prompt names a plan, a compaction recorded in agy's session transcript — or one that could not be ruled out because the session cache or transcript was missing or unreadable (`compacted: unknown`) — stamps that review `[incomplete-read]` (down-weighted in the Consensus Summary, and a discount marker at the plan-review convergence gate) and adds a `read_check:` frontmatter block. Diagnostic only — the lane still counts as having run. Other reviewers are not checked.
 
 ```bash
 # set project default reviewers for no-flag /gsd-review runs
@@ -2523,7 +2548,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | `--plans N` | Number of plans generated |
 
 **Prerequisites:** Phase has been planned
-**Produces:** Updated `STATE.md` with post-planning state
+**Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.
 
 ```bash
 node gsd-tools.cjs state planned-phase --phase 3 --plans 2

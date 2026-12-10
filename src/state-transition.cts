@@ -18,7 +18,7 @@
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
-import { tokenizeHeadings, withSection, maskFences } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
 import { milestoneVersionOf } from './roadmap-progress.cjs';
@@ -36,7 +36,7 @@ import stateMdSchemaMod = require('./state-md-schema.cjs');
 const { STATE_FIELD_SCHEMA } = stateMdSchemaMod;
 type StateFieldSchema = stateMdSchemaMod.StateFieldSchema;
 
-const { extractFrontmatter, reconstructFrontmatter, stripFrontmatter, FRONTMATTER_UNPARSEABLE } = frontmatter;
+const { extractFrontmatter, reconstructFrontmatter, stripFrontmatter, FRONTMATTER_UNPARSEABLE, propagateCommentChannel, spliceFrontmatter, frontmatterBlock, isFrontmatterWriteRefusal } = frontmatter;
 
 export function formatProgressMachineSegment(percent: number): string {
   // ADR-3180 Decision 7: rounding and the 100 ceiling belong to the
@@ -1533,6 +1533,10 @@ function beginPhaseCore(
     body = mutateCurrentPositionResume(body, intent, today, updated);
   }
 
+  // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
+  // on non-canonical frontmatter still resyncs it. This core edits body text only, through helpers
+  // that list each edit in `updated`.
+
   // #2736: surface the #3127 resume decision so the adapter can drop its
   // intent-first current_phase_name override on a resume — the core just
   // preserved the mid-flight name, and an override would drift frontmatter
@@ -1584,6 +1588,60 @@ function locateCurrentPosition(body: string): { start: number; end: number } | n
     }
   }
   return { start, end };
+}
+
+/** #6509: a phase token as the transitions compare it (`02` and `2` are one phase). */
+function samePhaseToken(a: string | number, b: string | number): boolean {
+  const norm = (v: string | number): string => String(v).trim().replace(/^phase\s+/i, '').replace(/^0+(?=\d)/, '').toUpperCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
+ * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
+ */
+function executingPhaseOtherThan(body: string, planned: string | number): string | null {
+  const section = sliceCurrentPositionSection(body);
+  if (section === null) return null;
+  const line = /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
+  if (line === undefined) return null;
+  // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
+  // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
+  if (!/—\s*EXECUTING\b/i.test(line)) return null;
+  // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
+  const id = phaseIdMod.parsePhaseFromProse(line).phase;
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
+  return id === null || samePhaseToken(id, plannedId) ? null : id;
+}
+
+/** #6509: a value interpolated into the `Also planned:` line stays one plain, `;`-free line. */
+function plainEntryText(value: string | number): string {
+  return String(value).replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ').replace(/;/g, ',').trim();
+}
+
+/**
+ * #6509: record a planned phase beside the executing one as `Also planned: Phase 3 (Gamma) — 5 plans`, one line
+ * for every planned phase; planning a phase again replaces its entry. The Phase/Plan/Status lines are not touched.
+ */
+function recordAlsoPlanned(body: string, phaseNumber: string | number, phaseName: string | null, planCount: number | null): string {
+  const span = locateCurrentPosition(body);
+  if (span === null) return body;
+  const section = body.slice(span.start, span.end);
+  const eol = section.includes('\r\n') ? '\r\n' : '\n';
+  const counted = planCount === null || planCount === undefined ? 'planned' : `${planCount} ${planCount === 1 ? 'plan' : 'plans'}`;
+  const safeName = phaseName ? plainEntryText(phaseName) : '';
+  const entry = `Phase ${plainEntryText(phaseNumber)}${safeName ? ` (${safeName})` : ''} — ${counted}`;
+  const existing = /^Also planned:[ \t]*([^\r\n]*)/im.exec(section);
+  const others = existing === null
+    ? []
+    : existing[1].split(/;[ \t]*/).map((e) => e.trim()).filter((e) => e !== '' && !samePhaseToken(/^Phase\s+(\S+)/i.exec(e)?.[1] ?? '', phaseNumber));
+  const line = `Also planned: ${[...others, entry].join('; ')}`;
+  if (existing !== null) {
+    return body.slice(0, span.start) + section.slice(0, existing.index) + line + section.slice(existing.index + existing[0].length) + body.slice(span.end);
+  }
+  let end = section.length;
+  while (end > 0 && /\s/.test(section[end - 1])) end--;
+  return body.slice(0, span.start) + section.slice(0, end) + eol + line + section.slice(end) + body.slice(span.end);
 }
 
 /**
@@ -2114,7 +2172,13 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   } = parsePlanFields(content);
 
   if (parsedCurrent === null || parsedTotal === null) {
-    return { content: reassemble(body), updated: [], data: { error: true } };
+    // #6168: a refusal returns the INPUT document, not `reassemble(body)`.
+    // The rebuild re-serializes the frontmatter (re-quoting scalars), so the
+    // no-op guard (`modified === content`) did not fire and the sync step then
+    // added its fields and wrote the refusal to disk.
+    // Only refusals must be no-ops; the begin, complete and planned phase cores are not refusals and
+    // rebuild on purpose (see the comment at each of their returns).
+    return { content, updated: [], data: { error: true } };
   }
   const currentPlan = parsedCurrent;
   const totalPlans = parsedTotal;
@@ -2152,7 +2216,7 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   // would be this transition inventing an answer to a question nobody asked it.
   if (legacyOwnCurrent !== null && planOwnCurrent !== null && legacyOwnCurrent !== planOwnCurrent) {
     return {
-      content: reassemble(body),
+      content, // #6168: input document, so the refusal is a no-op write
       updated: [],
       data: {
         error: true,
@@ -2605,6 +2669,9 @@ function completePhaseCore(
     }
   }
 
+  // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
+  // on non-canonical frontmatter still resyncs it. Returning the input here could drop an edit: the
+  // inline `percent:` rewrite above is not listed in `updated`.
   return { content: reassemble(body), updated };
 }
 
@@ -2651,6 +2718,15 @@ function plannedPhaseCore(
   // #1255: body-field replacements operate on body only.
   const { existingFm, hasFrontmatter, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
+
+  // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
+  // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
+  // `Also planned:` line and the kept phase is reported.
+  const executing = executingPhaseOtherThan(body, intent.phaseNumber);
+  if (executing !== null) {
+    const recorded = recordAlsoPlanned(body, intent.phaseNumber, intent.phaseName, intent.planCount);
+    return { content: reassemble(recorded), updated: recorded === body ? [] : ['Also planned'], data: { current_phase_kept: executing } };
+  }
 
   const statusDefaults = KNOWN_TEMPLATE_DEFAULTS['Status'];
   const lastActivityDefaults = KNOWN_TEMPLATE_DEFAULTS['Last Activity'];
@@ -2734,12 +2810,158 @@ function plannedPhaseCore(
     }
   }
 
+  // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
+  // on non-canonical frontmatter still resyncs it. The one direct `existingFm` edit
+  // (`progress.total_plans`) is listed in `updated`.
   return { content: reassemble(body), updated };
 }
 
 // ----------------------------------------------------------------------------
 // milestoneSwitch — intent implementation (Phase 4)
 // ----------------------------------------------------------------------------
+
+// #6174: the milestone-switch and milestone-complete resets both replace the
+// whole `## Current Position` body with the four template lines. Anything else
+// an operator kept in that section (`Blocked on:`, `Carry-over:`, ...) used to
+// be deleted silently. These two helpers are the ONE shared treatment of those
+// lines, so the two intents cannot diverge: collect every line the reset does
+// not rewrite before it runs, then re-home it under `## Accumulated Context`.
+
+/**
+ * The labels the reset itself rewrites in `## Current Position`, lower-cased:
+ * the four template lines (`Phase`, `Plan`, `Status`, `Last activity`) and the
+ * template's `Progress`. The first line outside a fence reading as one of these
+ * is replaced by the reset; nothing else is dropped.
+ */
+const CURRENT_POSITION_RESET_LABELS: readonly string[] = ['phase', 'plan', 'status', 'last activity', 'progress'];
+
+/**
+ * Every label the frontmatter sync may read from the body, lower-cased: each
+ * body label `STATE_FIELD_SCHEMA` declares as a frontmatter source, the labels
+ * `buildStateFrontmatter` (src/state.cts) reads with `stateExtractField`
+ * outside the schema (`Total Phases`, `Total Plans in Phase`, `Progress`) and
+ * the template's `Phase` and `Plan`. A moved line reading as one of these is
+ * written as a list item so the sync cannot read an old-milestone value back.
+ */
+const BODY_FIELD_LABELS: readonly string[] = [...new Set([
+  ...Object.values(STATE_FIELD_SCHEMA).flatMap((row) => row.bodySource ?? []),
+  'Total Phases', 'Total Plans in Phase', 'Progress', 'Phase', 'Plan',
+].map((label) => label.toLowerCase()))];
+
+/** The label of `labels` that `line` reads as (as `stateExtractField` reads it), or null. */
+function labelOf(line: string, labels: readonly string[]): string | null {
+  for (const label of labels) {
+    if (stateExtractField(line, label) !== null) return label;
+  }
+  return null;
+}
+
+/**
+ * How many indented lines directly below `lines[i]` wrap its value. Only an
+ * indented line that is neither a list item nor itself a `label:`, `**label:**`
+ * or table row counts: an unindented line below a field, and an indented one
+ * that reads as a field or row of its own, is operator content, and treating it
+ * as the field's continuation would delete it.
+ */
+function wrappedValueLines(lines: readonly string[], inFence: readonly boolean[], i: number): number {
+  let n = 0;
+  while (
+    i + 1 + n < lines.length && !inFence[i + 1 + n] &&
+    /^[ \t]+\S/.test(lines[i + 1 + n]) && !/^[ \t]*(?:[-*+]|\d+[.)])\s/.test(lines[i + 1 + n]) &&
+    !/^[ \t]+(?:\*\*[^*\n]+:\*\*|[A-Za-z][\w /-]{0,40}:(?:\s|$)|\|)/.test(lines[i + 1 + n])
+  ) n++;
+  return n;
+}
+
+/**
+ * Collect the lines of `## Current Position` the reset does not rewrite, in
+ * order. `reported` holds each as the operator wrote it (the JSON result);
+ * `written` holds what goes under `## Accumulated Context`: a line that still
+ * reads as a field (the sync reads labels body-wide) becomes a list item
+ * (`- Status: ...`) so an old-milestone value cannot return. The first line
+ * outside a fence reading as each reset label is replaced by the reset and
+ * dropped with the indented lines that wrap its value; a later one is operator
+ * content. Blank lines outside a fence are layout; a fenced block moves whole,
+ * and an unclosed one gets a closing delimiter. A line ends at `\n`, `\r\n`, a
+ * lone `\r`, U+2028 or U+2029, the terminators `stateExtractField` reads a line
+ * start after, so a field cannot hide mid-line. Both lists are empty when the
+ * section is absent.
+ */
+function collectNonTemplateCurrentPositionLines(body: string): { reported: string[]; written: string[] } {
+  const none = { reported: [], written: [] };
+  const hs = tokenizeHeadings(body);
+  const posIdx = hs.findIndex((h) => h.level === 2 && /^current\s+position$/i.test(h.text));
+  if (posIdx === -1) return none;
+  const h = hs[posIdx];
+  const headingLine = body.split('\n')[h.line - 1];
+  const sectionStart = h.offset + headingLine.length + 1;
+  let sectionEnd = body.length;
+  for (let j = posIdx + 1; j < hs.length; j++) {
+    if (STOP_H2_PLUS(hs[j].level)) { sectionEnd = hs[j].offset - 1; break; }
+  }
+  if (sectionStart >= sectionEnd) return none;
+
+  const lines = body.slice(sectionStart, sectionEnd).split(/\r\n|[\n\r\u2028\u2029]/);
+  const inFence = new Array<boolean>(lines.length).fill(false);
+  let unclosedFence = '';
+  for (const block of scanFencedBlocks(lines)) {
+    const last = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
+    for (let i = block.openLineIdx; i <= last; i++) inFence[i] = true;
+    if (block.closeLineIdx === -1) unclosedFence = block.char.repeat(block.len);
+  }
+  const seen = new Set<string>();
+  const reported: string[] = [];
+  const written: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!inFence[i]) {
+      if (line.trim() === '') continue;
+      const resetLabel = labelOf(line, CURRENT_POSITION_RESET_LABELS);
+      if (resetLabel !== null && !seen.has(resetLabel)) {
+        seen.add(resetLabel);
+        i += wrappedValueLines(lines, inFence, i);
+        continue;
+      }
+    }
+    reported.push(line);
+    written.push(labelOf(line, BODY_FIELD_LABELS) === null ? line : `- ${line}`);
+  }
+  if (unclosedFence !== '') {
+    // Blank lines at the end of the section belong to the layout, not the block.
+    while (reported.length > 0 && reported[reported.length - 1].trim() === '') { reported.pop(); written.pop(); }
+    reported.push(unclosedFence);
+    written.push(unclosedFence);
+  }
+  return { reported, written };
+}
+
+/**
+ * Insert `lines` directly under the `## Accumulated Context` heading, or
+ * append a new `## Accumulated Context` section when the document has none.
+ * Every existing byte is kept: the moved lines and the newlines around them
+ * are only added. One blank line separates the heading from the moved lines,
+ * and one more separates them from the section's existing content when that
+ * content does not already start with a blank line. Added line endings follow
+ * the document (CRLF when it contains CRLF). No-op for an empty list, so a
+ * transition with nothing to move is unchanged.
+ */
+function placeUnderAccumulatedContext(body: string, lines: string[]): string {
+  if (lines.length === 0) return body;
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  const block = lines.map((l) => l + eol).join('');
+  const hs = tokenizeHeadings(body);
+  const idx = hs.findIndex((h) => h.level === 2 && /^accumulated\s+context\b/i.test(h.text));
+  if (idx === -1) {
+    const lead = body.endsWith('\n') ? eol : eol + eol;
+    return `${body}${lead}## Accumulated Context${eol}${eol}${block}`;
+  }
+  const h = hs[idx];
+  const headingEnd = h.offset + body.split('\n')[h.line - 1].length + 1;
+  if (headingEnd > body.length) return `${body}${eol}${eol}${block}`;
+  const rest = body.slice(headingEnd);
+  const gap = rest === '' || /^\r?\n/.test(rest) ? '' : eol;
+  return `${body.slice(0, headingEnd)}${eol}${block}${gap}${rest}`;
+}
 
 /**
  * Apply a `milestoneSwitch` transition to STATE.md content.
@@ -2790,6 +3012,9 @@ function milestoneSwitchCore(
     `Status: Defining requirements\n` +
     `Last activity: ${today} — Milestone ${intent.version} started\n\n`;
 
+  // #6174: operator lines in the section the reset is about to replace.
+  const moved = collectNonTemplateCurrentPositionLines(body);
+
   let newBody: string;
   const hs = tokenizeHeadings(body);
   const posIdx = hs.findIndex((h) => h.level === 2 && /^current\s+position$/i.test(h.text));
@@ -2811,8 +3036,15 @@ function milestoneSwitchCore(
     newBody = `${preface.trimEnd()}\n\n## Current Position\n${resetPositionBody}`;
   }
 
+  if (moved.written.length > 0) {
+    newBody = placeUnderAccumulatedContext(newBody, moved.written);
+    updated.push('Accumulated Context');
+  }
+
   // Rebuilt frontmatter — curated fields are intentionally reset (milestone
-  // boundary). gsd_state_version is preserved.
+  // boundary). gsd_state_version is preserved, and so is every key
+  // FIELD_CLASSIFICATION does not know (#6174: a custom `team_owner`); the
+  // classified curated keys are still dropped, as before.
   const fm: Record<string, unknown> = {
     gsd_state_version: existingFm['gsd_state_version'] || '1.0',
     milestone: intent.version,
@@ -2828,10 +3060,33 @@ function milestoneSwitchCore(
       percent: 0,
     },
   };
-
-  const yamlStr = reconstructFrontmatter(fm as unknown as Frontmatter);
-  const assembled = `---\n${yamlStr}\n---\n\n${newBody.replace(/^\n+/, '')}`;
-  return { content: assembled, updated };
+  for (const [key, value] of Object.entries(existingFm)) {
+    if (!Object.prototype.hasOwnProperty.call(fm, key) && getFieldClassification(key) === null) {
+      // defineProperty, not `fm[key] =`: a `__proto__` key must be data, not a prototype swap.
+      Object.defineProperty(fm, key, { value, enumerable: true, writable: true, configurable: true });
+    }
+  }
+  // Splice, not rebuild: a key the switch carries keeps its original lines
+  // byte for byte, so its full-line and inline comments survive (#6174), and
+  // only the reset keys are regenerated. When the splice refuses (a block it
+  // cannot match key for key), rebuild as before, carrying the full-line
+  // comments of the kept keys over to the fresh object. An unparseable block
+  // is not rebuilt: that refusal propagates and STATE.md stays as it was.
+  let fmBlock: string;
+  try {
+    const spliced = spliceFrontmatter(content, fm as unknown as Frontmatter);
+    fmBlock = frontmatterBlock(spliced)?.block ?? `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---`;
+  } catch (err) {
+    if (!isFrontmatterWriteRefusal(err) || err.code === 'FRONTMATTER_UNPARSEABLE') throw err;
+    propagateCommentChannel(existingFm as unknown as Frontmatter, fm as unknown as Frontmatter);
+    fmBlock = `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---`;
+  }
+  // One line ending across the seam: the document's, for the block and the gap alike.
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const assembled = `${fmBlock.replace(/\r?\n/g, eol)}${eol}${eol}${newBody.replace(/^\n+/, '')}`;
+  return moved.reported.length > 0
+    ? { content: assembled, updated, data: { moved_current_position_lines: moved.reported } }
+    : { content: assembled, updated };
 }
 
 // ----------------------------------------------------------------------------
@@ -2940,6 +3195,13 @@ function milestoneCompleteCore(
   const { body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
 
+  // #6174: operator lines in the section the reset is about to replace, read
+  // BEFORE the field replacements below: their first-match `Status:` /
+  // `Last activity:` rewrite is not fence-aware, so a fenced example above the
+  // live line would be the one edited, and the two intents would move
+  // different text for the same input.
+  const moved = collectNonTemplateCurrentPositionLines(body);
+
   // Status — `<version> milestone complete`.
   const statusAfter = stateReplaceFieldWithFallback(body, 'Status', null, `${version} milestone complete`);
   if (statusAfter !== body) {
@@ -2984,6 +3246,10 @@ function milestoneCompleteCore(
     body = `${body.trimEnd()}\n\n## Current Position\n${closedPositionBody}`;
   }
   updated.push('Current Position');
+  if (moved.written.length > 0) {
+    body = placeUnderAccumulatedContext(body, moved.written);
+    updated.push('Accumulated Context');
+  }
 
   // ## Operator Next Steps — normalize stale tails that can persist after close.
   const operatorReset = resetSectionVerbatim(
@@ -2998,7 +3264,9 @@ function milestoneCompleteCore(
   }
   updated.push('Operator Next Steps');
 
-  return { content: reassemble(body), updated };
+  return moved.reported.length > 0
+    ? { content: reassemble(body), updated, data: { moved_current_position_lines: moved.reported } }
+    : { content: reassemble(body), updated };
 }
 
 // ----------------------------------------------------------------------------

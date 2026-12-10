@@ -30,6 +30,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
 // A resolved test command is never realistically this long; anything larger is
 // not a real runner invocation. We skip normalization above this bound (the
@@ -79,7 +80,8 @@ function isScriptInvocation(cmd: string): boolean {
  * Resolve the package.json directory for a command that may target a different
  * working dir via `--dir <p>` (pnpm), `-C <p>` (pnpm), or `--prefix <p>` (npm).
  */
-function resolvePackageDir(cmd: string, cwd: string): string {
+function resolvePackageDir(cmd: string, ctx: ProjectContext): string {
+  const cwd = ctx.projectRoot;
   const m = cmd.match(/(?:--dir|--prefix|-C)[=\s]+(\S+)/);
   if (m && m[1]) {
     const p = m[1].replace(/^['"]|['"]$/g, '');
@@ -96,9 +98,9 @@ type WatchRunner = 'vitest' | 'jest' | null;
  * Only ever reads `scripts.test` as a STRING for classification — it is never
  * executed or spliced into the output.
  */
-function scriptTestRunner(cmd: string, cwd: string): WatchRunner {
+function scriptTestRunner(cmd: string, ctx: ProjectContext): WatchRunner {
   try {
-    const pkgPath = path.join(resolvePackageDir(cmd, cwd), 'package.json');
+    const pkgPath = path.join(resolvePackageDir(cmd, ctx), 'package.json');
     // Only read a REGULAR file — never block on a FIFO/socket/dir named
     // "package.json" reachable via --dir (#1857 security review).
     let stat: fs.Stats;
@@ -146,7 +148,8 @@ function stripWatchFlags(cmd: string): string {
  * @returns A one-shot command, or `rawCmd` unchanged when it is already
  *   one-shot / not a recognised watch runner / too long to be a real runner.
  */
-function normalizeTestCommand(rawCmd: string, cwd: string): string {
+function normalizeTestCommand(rawCmd: string, ctx: ProjectContext): string {
+  requireProjectContext(ctx, 'normalizeTestCommand');
   const cmd = (rawCmd ?? '').trim();
   if (!cmd || cmd === 'true') return rawCmd;
   if (cmd.length > MAX_COMMAND_LENGTH) return rawCmd; // bound all downstream scanning
@@ -173,7 +176,7 @@ function normalizeTestCommand(rawCmd: string, cwd: string): string {
   //    the CI env — robust across --dir and pnpm/yarn `--` propagation quirks
   //    (vitest & jest both switch to run/non-interactive mode when CI is set).
   if (isScript) {
-    const runner = scriptTestRunner(cmd, cwd);
+    const runner = scriptTestRunner(cmd, ctx);
     if (runner === 'vitest' || runner === 'jest') {
       return `CI=true ${cmd}`;
     }
@@ -187,8 +190,9 @@ function normalizeTestCommand(rawCmd: string, cwd: string): string {
  * CLI handler for `gsd-tools query normalize-test-command <raw-cmd>`: prints the
  * normalized one-shot command to stdout (the gates capture it via `$(…)`).
  */
-function cmdNormalizeTestCommand(cwd: string, rawCmd: string | undefined): void {
-  process.stdout.write(normalizeTestCommand(rawCmd ?? '', cwd));
+function cmdNormalizeTestCommand(ctx: ProjectContext, rawCmd: string | undefined): void {
+  requireProjectContext(ctx, 'cmdNormalizeTestCommand');
+  process.stdout.write(normalizeTestCommand(rawCmd ?? '', ctx));
 }
 
 // ─── Package-manager resolution (#5346) ──────────────────────────────────────
@@ -218,7 +222,8 @@ const SCRIPT_NAME = /^[A-Za-z0-9_][A-Za-z0-9:_-]{0,63}$/;
 // than this is not a real manifest, so it is not parsed.
 const MAX_PACKAGE_JSON_BYTES = 1024 * 1024;
 
-function packageManagerFromField(cwd: string): PackageManager | null {
+function packageManagerFromField(ctx: ProjectContext): PackageManager | null {
+  const cwd = ctx.projectRoot;
   try {
     const pkgPath = path.join(cwd, 'package.json');
     const stat = fs.statSync(pkgPath);
@@ -234,8 +239,9 @@ function packageManagerFromField(cwd: string): PackageManager | null {
   }
 }
 
-function detectPackageManager(cwd: string): PackageManager {
-  const declared = packageManagerFromField(cwd);
+function detectPackageManager(ctx: ProjectContext): PackageManager {
+  const cwd = ctx.projectRoot;
+  const declared = packageManagerFromField(ctx);
   if (declared) return declared;
   for (const [lockfile, manager] of LOCKFILE_MANAGERS) {
     try {
@@ -245,22 +251,35 @@ function detectPackageManager(cwd: string): PackageManager {
   return 'npm';
 }
 
+// #6511: the manager's install from the lockfile as written, never rewriting it. The post-merge gate runs this when a
+// wave's merge changed a lockfile, so the build and tests see the merged dependencies.
+const FROZEN_INSTALL: Readonly<Record<PackageManager, string>> = {
+  npm: 'npm ci',
+  pnpm: 'pnpm install --frozen-lockfile',
+  yarn: 'yarn install --immutable',
+  bun: 'bun install --frozen-lockfile',
+};
+
 /**
  * Command that runs package script `script` with the project's package manager.
  * `test` uses the manager's short form where it has one; `bun test` is bun's
  * own runner, not the package script, so bun always goes through `bun run`.
- * Returns '' for a script name that is not a plain identifier.
+ * The name `install` is not a script: it asks for the manager's frozen-lockfile
+ * install (#6511). Returns '' for a script name that is not a plain identifier.
  */
-function resolvePackageManagerCommand(script: string, cwd: string): string {
+function resolvePackageManagerCommand(script: string, ctx: ProjectContext): string {
+  requireProjectContext(ctx, 'resolvePackageManagerCommand');
   if (typeof script !== 'string' || !SCRIPT_NAME.test(script)) return '';
-  const manager = detectPackageManager(cwd);
+  const manager = detectPackageManager(ctx);
+  if (script === 'install') return FROZEN_INSTALL[manager];
   if (script === 'test' && manager !== 'bun') return `${manager} test`;
   return `${manager} run ${script}`;
 }
 
 /** CLI handler for `gsd-tools query resolve-package-manager <script>`. */
-function cmdResolvePackageManager(cwd: string, script: string | undefined): void {
-  process.stdout.write(resolvePackageManagerCommand(script ?? '', cwd));
+function cmdResolvePackageManager(ctx: ProjectContext, script: string | undefined): void {
+  requireProjectContext(ctx, 'cmdResolvePackageManager');
+  process.stdout.write(resolvePackageManagerCommand(script ?? '', ctx));
 }
 
 export = {

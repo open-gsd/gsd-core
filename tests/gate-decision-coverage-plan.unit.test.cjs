@@ -28,6 +28,7 @@ const { tempRootAliases, canonicalizeTempPaths } = require('./helpers/path-compa
 
 const gate = require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs');
 const { isGateUsageFailure } = require('../gsd-core/bin/lib/gate-verdict.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
 function w(dir, rel, content) {
   const p = path.join(dir, rel);
@@ -253,7 +254,7 @@ const CASES = [
             category: '',
           },
         ],
-        message: '## Decision Coverage Gap\n\n1 CONTEXT.md decision(s) are not covered by any plan:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nResolve by citing `D-NN:` in any of the scanned plan surfaces: front-matter\n`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`\nheading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`\ntag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.\nOR move the decision to `### Claude\'s Discretion` / tag it `[informational]` if it should not be tracked.',
+        message: '## Decision Coverage Gap\n\n1 CONTEXT.md decision(s) are not covered by any plan:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nResolve by citing `D-NN:` in any of the scanned plan surfaces: front-matter\n`must_haves`/`truths`/`objective`, a `## must_haves`/`truths`/`tasks`/`objective`\nheading, or an `<objective>`/`<tasks>`/`<task>`/`<action>`/`<read_first>`/`<behavior>`/`<verify>`/`<acceptance_criteria>`/`<done>`\ntag body. Other locations (prose outside those headings, comments, other XML tags) are not scanned.\nOR move the decision to `### Claude\'s Discretion`, or tag it `- **D-NN [informational]:** text` (the tag goes inside the bold, next to the id) if it should not be tracked.',
       };
     },
   },
@@ -468,7 +469,7 @@ function run(c) {
       writes.push({ stream: 'stderr', chunk: String(chunk) });
       return true;
     };
-    result = gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: c.args(dir) });
+    result = gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: c.args(dir) });
   } finally {
     process.stdout.write = outWrite;
     process.stderr.write = errWrite;
@@ -518,7 +519,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
       w(dir, '.planning/phases/01-x/01-01-PLAN.md', plan);
       const calls = [];
       const deps = { loadCapabilities: () => [], resolveTaskContentFn: (i) => { calls.push(i); return stub(i); } };
-      return fn(() => gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps }), calls);
+      return fn(() => gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps }), calls);
     } finally { cleanup(dir); }
   }
 
@@ -587,7 +588,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     try {
       w(dir, '.planning/phases/01-x/01-CONTEXT.md', CONTEXT);
       plans.forEach((p, i) => w(dir, `.planning/phases/01-x/01-0${i + 1}-PLAN.md`, p));
-      return gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps });
+      return gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps });
     } finally { cleanup(dir); }
   }
 
@@ -661,7 +662,7 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     w(dir, '.planning/phases/01-x/01-CONTEXT.md', ctx2);
     w(dir, '.planning/phases/01-x/01-01-PLAN.md', ['---', 'phase: 1', '---', '<objective>Honor D-02</objective>', ''].join('\n'));
     w(dir, '.planning/phases/01-x/01-02-PLAN.md', trackerPlan(STUB_ONLY));
-    const r = gate.evaluateDecisionCoveragePlan({ projectDir: dir, args: ARGS, deps: stubDeps(resolved('D-01: do it')) });
+    const r = gate.evaluateDecisionCoveragePlan({ ctx: resolveProjectContext(dir), args: ARGS, deps: stubDeps(resolved('D-01: do it')) });
     assert.equal(r.payload.total, 2);
     assert.equal(r.payload.covered, 2);
     assert.equal(r.payload.passed, true);
@@ -764,11 +765,94 @@ describe('U2 evaluateDecisionCoveragePlan tracker-id resolution (#5317)', () => 
     const mk = (id) => id === null ? '<tasks>\n<task type="auto">\n<action>x</action>\n</task>\n</tasks>\n' : trackerPlan(STUB_ONLY).replace('beads:X-1', `beads:${id}`);
     fc.assert(fc.property(fc.array(fc.option(fc.constantFrom('A-1', 'B-2', 'C-3'), { nil: null }), { maxLength: 8 }), (ids) => {
       const seen = [];
-      const out = support.resolveTrackerBodies(process.cwd(), ids.map(mk), { loadCapabilities: () => [], resolveTaskContentFn: (i) => { seen.push(i.trackerId); return resolved('D-01'); } });
+      const out = support.resolveTrackerBodies(resolveProjectContext(process.cwd()), ids.map(mk), { loadCapabilities: () => [], resolveTaskContentFn: (i) => { seen.push(i.trackerId); return resolved('D-01'); } });
       assert.equal(out.kind, 'found');
       assert.equal(out.value.bodies.length, ids.length);
       ids.forEach((id, i) => { if (id === null) assert.equal(out.value.bodies[i], ''); else assert.match(out.value.bodies[i], /D-01/); });
       assert.equal(seen.length, new Set(ids.filter((x) => x !== null)).size);
+    }));
+  });
+});
+
+// ─── #6700: a lettered citation (D-08a) cites the bare decision (D-08) unless D-08a is declared itself ───
+
+describe('lettered decision citations (#6700)', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const { citesDecisionId } = require('../gsd-core/bin/lib/decisions.cjs');
+  const { decisionMentioned } = require('../gsd-core/bin/lib/decision-coverage-support.cjs');
+  const verifyGate = require('../gsd-core/bin/lib/gate-decision-coverage-verify.cjs');
+  const PHASE = '.planning/phases/01-x';
+  const CONTEXT = `${PHASE}/01-CONTEXT.md`;
+  const decisionsBlock = (ids) => ['<decisions>', ...ids.map((id) => `- **${id}:** Rule ${id} of the datastore layout is enforced`), '</decisions>', ''].join('\n');
+
+  function project(t, declared, cited) {
+    const dir = createTempProject('gate-6700-');
+    t.after(() => cleanup(dir));
+    w(dir, CONTEXT, decisionsBlock(declared));
+    w(dir, `${PHASE}/01-01-PLAN.md`, ['---', 'phase: 1', '---', `<objective>Honor ${cited.join(' and ')}</objective>`, ''].join('\n'));
+    return resolveProjectContext(dir);
+  }
+  const planGate = (ctx) => gate.evaluateDecisionCoveragePlan({ ctx, args: [PHASE, '--context', CONTEXT] });
+
+  test('citesDecisionId: the suffix is at most one lowercase letter (limit-1, limit, limit+1)', () => {
+    assert.equal(citesDecisionId('see D-08.', 'D-08', ['D-08']), true, 'no suffix');
+    assert.equal(citesDecisionId('see D-08a.', 'D-08', ['D-08']), true, 'one letter');
+    assert.equal(citesDecisionId('see D-08ab.', 'D-08', ['D-08']), false, 'two letters');
+  });
+
+  test('citesDecisionId: digit continuations never cover a shorter id', () => {
+    assert.equal(citesDecisionId('D-080', 'D-08', ['D-08']), false);
+    assert.equal(citesDecisionId('D-08A', 'D-08', ['D-08']), false, 'an uppercase suffix is a different id');
+    assert.equal(citesDecisionId('D-08-x', 'D-08', ['D-08']), true, 'a hyphen tail still cites the bare id');
+    assert.equal(citesDecisionId('D-08_a', 'D-08', ['D-08']), false, 'an underscore tail joins the word');
+    assert.equal(citesDecisionId('D-18', 'D-8', ['D-8']), false);
+    assert.equal(citesDecisionId('D-8a', 'D-8', ['D-8']), true);
+  });
+
+  test('citesDecisionId: a declared lettered id owns its citation', () => {
+    assert.equal(citesDecisionId('D-08a', 'D-08', ['D-08', 'D-08a']), false);
+    assert.equal(citesDecisionId('D-08a', 'D-08a', ['D-08', 'D-08a']), true);
+    assert.equal(citesDecisionId('D-08b', 'D-08', ['D-08', 'D-08a']), true, 'D-08b is not declared, so it cites its parent');
+  });
+
+  test('plan gate: D-08 declared, only D-08a and D-08b cited -> covered', (t) => {
+    const r = planGate(project(t, ['D-08'], ['D-08a', 'D-08b']));
+    assert.equal(r.payload.passed, true);
+    assert.equal(r.payload.covered, 1);
+  });
+
+  test('plan gate: D-08 and D-08a declared, only D-08a cited -> D-08a covered, D-08 not', (t) => {
+    const r = planGate(project(t, ['D-08', 'D-08a'], ['D-08a']));
+    assert.equal(r.payload.passed, false);
+    assert.equal(r.payload.covered, 1);
+    assert.deepEqual(r.payload.uncovered.map((u) => u.id), ['D-08']);
+  });
+
+  test('verify gate answers like the plan gate for the same citations', (t) => {
+    for (const [declared, cited, honored] of [[['D-08'], ['D-08a', 'D-08b'], 1], [['D-08', 'D-08a'], ['D-08a'], 1]]) {
+      const ctx = project(t, declared, cited);
+      const plan = planGate(ctx).payload.covered;
+      const verify = verifyGate.evaluateDecisionCoverageVerify({ ctx, args: [PHASE, CONTEXT] });
+      assert.equal(verify.payload.honored, plan, `${declared} / ${cited}`);
+      assert.equal(plan, honored);
+    }
+  });
+
+  test('decisionMentioned without a declared set treats every lettered citation as the parent', () => {
+    assert.equal(decisionMentioned('D-08a', { id: 'D-08', text: 'x' }), true);
+    assert.equal(decisionMentioned('D-08a', { id: 'D-08', text: 'x' }, ['D-08', 'D-08a']), false);
+  });
+
+  test('property: a citation covers a declared id only when it is that token or its undeclared lettered parent', () => {
+    const base = fc.constantFrom('D-1', 'D-08', 'D-12', 'D3-04', 'D-A1');
+    const letter = fc.constantFrom('a', 'b', 'z');
+    fc.assert(fc.property(base, fc.option(letter, { nil: '' }), fc.subarray(['D-1', 'D-08', 'D-12', 'D3-04', 'D-A1', 'D-08a', 'D-1b', 'D-12z'], { minLength: 1 }), (id, suffix, declared) => {
+      const cited = `${id}${suffix}`;
+      for (const d of declared) {
+        const covers = citesDecisionId(`cites ${cited} here`, d, declared);
+        const expected = d === cited || (suffix !== '' && d === id && !declared.includes(cited));
+        assert.equal(covers, expected, `cited=${cited} declared=${d} in [${declared}]`);
+      }
     }));
   });
 });

@@ -524,6 +524,74 @@ const capabilities = {
       }
     }
   },
+  "autopause": {
+    "id": "autopause",
+    "role": "feature",
+    "version": "1.24.0",
+    "title": "Autopause (unattended pause, clear and resume)",
+    "description": "Default-off, claude-only capability for the unattended pause, /clear and resume cycle of a long GSD run (#4846, ADR-7025). At a context threshold a Stop hook asks the session to pause through /gsd-pause-work; once the session's own role-keyed handoff is written, a project-supplied clear_command types /clear; a SessionStart(clear) hook then claims that handoff and injects it, so no human runs /gsd-resume-work. While it is on the context monitor gives one signal, and /gsd-autopause shows status, requests a pause and lists records. The capability owns its activation key and its eight autopause.* config keys; the hooks are registered through hooks/hooks.json like every other managed hook, so this manifest declares no hooks (ADR-7025 Decision 1). Every executable key (guard_command, clear_command, claim_command, context_command) is honored only from the user's ~/.gsd/defaults.json and the environment, never from a project's .planning/config.json (ADR-7025 Decision 4). Runtime-bound to Claude Code: it rides on the Stop and SessionStart(clear) events and the statusline bridge file that only gsd-statusline.js writes.",
+    "tier": "full",
+    "requires": [],
+    "engines": {
+      "gsd": ">=1.24.0"
+    },
+    "runtimeCompat": {
+      "supported": [
+        "claude"
+      ],
+      "unsupported": []
+    },
+    "skills": [],
+    "agents": [],
+    "hooks": [],
+    "commands": [],
+    "activationKey": "autopause.enabled",
+    "config": {
+      "autopause.enabled": {
+        "type": "boolean",
+        "default": false,
+        "description": "Master toggle for the autopause capability. Default-off: the autopause hooks exit with no output and no write unless this is true."
+      },
+      "autopause.threshold_used_pct": {
+        "type": "number",
+        "default": 75,
+        "description": "Context used, in percent (an integer from 1 to 100), at which the Stop hook asks the session to pause. When unset it is 100 minus hooks.context_critical_threshold (75 with the shipped default of 25)."
+      },
+      "autopause.request_interval_minutes": {
+        "type": "number",
+        "default": 30,
+        "description": "Minutes (an integer from 1 to 1440) the Stop hook waits before it asks the same session to pause again."
+      },
+      "autopause.pending_ttl_minutes": {
+        "type": "number",
+        "default": 30,
+        "description": "Minutes (an integer from 1 to 1440) a pending resume record stays claimable; an older record is ignored and removed."
+      },
+      "autopause.guard_command": {
+        "type": "string",
+        "default": "",
+        "description": "Command that can say \"not now\": a non-zero exit skips the pause request. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_GUARD_COMMAND environment variable only; a project-level value is ignored."
+      },
+      "autopause.clear_command": {
+        "type": "string",
+        "default": "",
+        "description": "The project's way of typing /clear into its own session (tmux send-keys, an IDE macro, and so on); GSD ships none. Spawned detached, once per pause. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLEAR_COMMAND environment variable only; a project-level value is ignored."
+      },
+      "autopause.claim_command": {
+        "type": "string",
+        "default": "",
+        "description": "Command run after the resume hook claims a handoff (per-session registration, notifications). Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLAIM_COMMAND environment variable only; a project-level value is ignored."
+      },
+      "autopause.context_command": {
+        "type": "string",
+        "default": "",
+        "description": "Command whose output (at most 4 KB) is appended to the context the resume hook injects. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CONTEXT_COMMAND environment variable only; a project-level value is ignored."
+      }
+    },
+    "steps": [],
+    "contributions": [],
+    "gates": []
+  },
   "broken-windows": {
     "id": "broken-windows",
     "role": "feature",
@@ -607,6 +675,9 @@ const capabilities = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ],
@@ -625,6 +696,9 @@ const capabilities = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ]
@@ -687,7 +761,6 @@ const capabilities = {
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
         "hyphenNameAgentBody": true,
-        "skipCompactAgents": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
@@ -5182,6 +5255,14 @@ const configKeys = {
   "review.context_window_tokens.antigravity": "antigravity",
   "review.timeouts.antigravity": "antigravity",
   "workflow.assumption_delta": "assumption-delta",
+  "autopause.enabled": "autopause",
+  "autopause.threshold_used_pct": "autopause",
+  "autopause.request_interval_minutes": "autopause",
+  "autopause.pending_ttl_minutes": "autopause",
+  "autopause.guard_command": "autopause",
+  "autopause.clear_command": "autopause",
+  "autopause.claim_command": "autopause",
+  "autopause.context_command": "autopause",
   "workflow.windows_enforce": "broken-windows",
   "review.models.claude": "claude",
   "review.max_prompt_tokens_per_reviewer.claude": "claude",
@@ -5323,6 +5404,54 @@ const configSchema = {
     "type": "boolean",
     "default": true,
     "description": "Enable the assumption-delta architecture checkpoint during planning. When a pluralization/optional/chosen signal is detected in the phase scope, the planner is prompted to re-ask whether the primary key / identity model still names the right thing. Advisory (non-blocking)."
+  },
+  "autopause.enabled": {
+    "owner": "autopause",
+    "type": "boolean",
+    "default": false,
+    "description": "Master toggle for the autopause capability. Default-off: the autopause hooks exit with no output and no write unless this is true."
+  },
+  "autopause.threshold_used_pct": {
+    "owner": "autopause",
+    "type": "number",
+    "default": 75,
+    "description": "Context used, in percent (an integer from 1 to 100), at which the Stop hook asks the session to pause. When unset it is 100 minus hooks.context_critical_threshold (75 with the shipped default of 25)."
+  },
+  "autopause.request_interval_minutes": {
+    "owner": "autopause",
+    "type": "number",
+    "default": 30,
+    "description": "Minutes (an integer from 1 to 1440) the Stop hook waits before it asks the same session to pause again."
+  },
+  "autopause.pending_ttl_minutes": {
+    "owner": "autopause",
+    "type": "number",
+    "default": 30,
+    "description": "Minutes (an integer from 1 to 1440) a pending resume record stays claimable; an older record is ignored and removed."
+  },
+  "autopause.guard_command": {
+    "owner": "autopause",
+    "type": "string",
+    "default": "",
+    "description": "Command that can say \"not now\": a non-zero exit skips the pause request. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_GUARD_COMMAND environment variable only; a project-level value is ignored."
+  },
+  "autopause.clear_command": {
+    "owner": "autopause",
+    "type": "string",
+    "default": "",
+    "description": "The project's way of typing /clear into its own session (tmux send-keys, an IDE macro, and so on); GSD ships none. Spawned detached, once per pause. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLEAR_COMMAND environment variable only; a project-level value is ignored."
+  },
+  "autopause.claim_command": {
+    "owner": "autopause",
+    "type": "string",
+    "default": "",
+    "description": "Command run after the resume hook claims a handoff (per-session registration, notifications). Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CLAIM_COMMAND environment variable only; a project-level value is ignored."
+  },
+  "autopause.context_command": {
+    "owner": "autopause",
+    "type": "string",
+    "default": "",
+    "description": "Command whose output (at most 4 KB) is appended to the context the resume hook injects. Read from user defaults (~/.gsd/defaults.json) and the GSD_AUTOPAUSE_CONTEXT_COMMAND environment variable only; a project-level value is ignored."
   },
   "workflow.windows_enforce": {
     "owner": "broken-windows",
@@ -6240,6 +6369,9 @@ const runtimes = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ],
@@ -6258,6 +6390,9 @@ const runtimes = {
             "prefix": "gsd-",
             "nesting": "flat",
             "recursive": false,
+            "excludeSuffixes": [
+              ".compact.md"
+            ],
             "converter": null
           }
         ]
@@ -6320,7 +6455,6 @@ const runtimes = {
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
         "hyphenNameAgentBody": true,
-        "skipCompactAgents": true,
         "omitBashRunnerOnWindows": true,
         "powershellHooksOnWindows": true,
         "specRootSkillPass": true,
@@ -8638,6 +8772,7 @@ const _requiresGraph = {
   "assumption-delta": [],
   "audit": [],
   "augment": [],
+  "autopause": [],
   "broken-windows": [],
   "claude": [],
   "claude-orchestration": [],

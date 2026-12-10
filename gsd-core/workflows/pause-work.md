@@ -16,7 +16,7 @@ Read all files referenced by the invoking prompt's execution_context before star
 Determine what kind of work is being paused and set the handoff destination accordingly:
 
 ```bash
-_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}"; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
+_GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 # Check for active phase
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
@@ -66,6 +66,58 @@ echo "session=${SESSION_ID:-none} role_id=${ROLE_ID:-none} handoff=${HANDOFF_FIL
 ```
 
 `HANDOFF_FILE` is `HANDOFF.latest.<role_id>.json` with a role, `HANDOFF.<session_id>.json` for a session without one, and `HANDOFF.json` when the session has no id (nothing could claim a handoff keyed to nobody). `CONTINUE_NAME` is `.continue-here.latest.<role_id>.md` with a role and `.continue-here.md` otherwise. Use them wherever this workflow says handoff file or continue-here file.
+</step>
+
+<step name="autopause">
+## Autopause (Claude Code, opt-in)
+
+`--request-now` and `--keep-session` are flags, matched as whole words in the arguments before any `--role` (everything after `--role` is role text, never a flag). The arming and status calls go to the staged `gsd-pause-hook.js` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks`, then the project's `.claude/hooks`), run from the project root so the record lands where the Stop hook reads, which prints one JSON line. With the hook not staged (any other runtime) this step prints `autopause=unavailable` and changes nothing. The same newline rule as the identify step applies.
+
+```bash
+# fence=pause-autopause-arm
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+FLAG_TEXT=$(printf '%s\n' "$GSD_ARGS" | sed -E 's/(^| )--role( .*)?$//')
+AP_REQUEST=no
+AP_KEEP=no
+case " $FLAG_TEXT " in *" --request-now "*) AP_REQUEST=yes;; esac
+case " $FLAG_TEXT " in *" --keep-session "*) AP_KEEP=yes;; esac
+AP_MODE=none
+if [ "$AP_REQUEST" = yes ]; then AP_MODE=request-now; fi
+if [ "$AP_KEEP" = yes ]; then AP_MODE=keep-session; fi
+if [ "$AP_REQUEST" = yes ] && [ "$AP_KEEP" = yes ]; then
+  echo "autopause=conflict"
+else
+  AP_ROOT=$(gsd_run query project-context --raw 2>/dev/null) || AP_ROOT=""
+  [ -n "$AP_ROOT" ] || AP_ROOT=$PWD
+  AP_HOOK=""
+  AP_HOME_HOOKS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks"
+  if [ -f "$AP_HOME_HOOKS/gsd-pause-hook.js" ]; then
+    AP_HOOK="$AP_HOME_HOOKS/gsd-pause-hook.js"
+  elif [ -f "$AP_ROOT/.claude/hooks/gsd-pause-hook.js" ]; then
+    AP_HOOK="$AP_ROOT/.claude/hooks/gsd-pause-hook.js"
+  fi
+  if [ -z "$AP_HOOK" ]; then
+    echo "autopause=unavailable mode=$AP_MODE"
+  elif [ "$AP_MODE" = none ]; then
+    (cd "$AP_ROOT" && node "$AP_HOOK" status)
+  else
+    (cd "$AP_ROOT" && node "$AP_HOOK" arm "$AP_MODE")
+  fi
+fi
+```
+
+Act on the output:
+
+- `autopause=conflict`: tell the user `--request-now` and `--keep-session` cannot be combined, and stop.
+- `--request-now`, JSON with `"armed":true`: print `Autopause: a pause is requested; the Stop hook asks this session to run /gsd:pause-work at its next stop, unless the context reading is missing or stale, a request was already made within autopause.request_interval_minutes, or guard_command vetoes it.` When the JSON carries `"clear_command":"unset"`, add `No clear_command is configured: the session pauses but is not cleared.` Stop here: this invocation writes no handoff, because the Stop hook asks the session for a plain pause.
+- `--request-now`, anything else (`"armed":false`, `autopause=unavailable`): print the JSON's `reason` or `hint`, or `autopause hooks are not installed (Claude Code only)`, and continue with the normal pause below, so the work is not left unsaved.
+- `--keep-session`: continue with the normal pause; the Stop hook then skips the clear for this session. When it did not arm, print the same `reason`, `hint` or not-installed line.
+- No flag, JSON with `"autopause":"on"`: continue with the normal pause and remember whether `commands.clear` is `true`, for the confirm step.
+- No flag, JSON with `"autopause":"off"`: continue with the normal pause and remember the JSON's `hint`, for the confirm step.
+- No flag, `autopause=unavailable`: continue with the normal pause and print nothing about autopause.
 </step>
 
 <step name="gather">
@@ -308,6 +360,13 @@ Current state:
 To resume: /gsd:resume-work
 
 ```
+
+Then add one autopause line from the autopause step, when it printed anything:
+
+- autopause on with a clear command: `Autopause: on. This session is cleared once the handoff settles, then resumed from it automatically.`
+- autopause on without one: `Autopause: on, but no clear_command is configured, so the session is not cleared.`
+- `--keep-session` armed: `Autopause: this session is kept; it is not cleared.`
+- autopause off: the hint the autopause step printed.
 </step>
 
 </process>
