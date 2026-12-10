@@ -25,7 +25,7 @@ const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The `resume` facts of a task directory with no plan, no summary and no STATE.md row.
-const NO_FILES = Object.freeze({ has_plan: false, has_summary: false, plan_file: null, summary_file: null, state_row: false });
+const NO_FILES = Object.freeze({ has_plan: false, plan_runnable: false, has_summary: false, plan_file: null, summary_file: null, state_row: false });
 const PINNED_MS = 1_700_000_000_000; // 2023-11-14T22:13:20Z
 
 function quickRoot(dir, ...ws) {
@@ -104,6 +104,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(out.description, null);
     assert.deepEqual(out.resume, {
       has_plan: true,
+      plan_runnable: false,
       has_summary: false,
       plan_file: toPosixPath(path.join(taskDir, '260101-abc-PLAN.md')),
       summary_file: null,
@@ -169,6 +170,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(out.task_dir, toPosixPath(taskDir));
     assert.deepEqual(out.resume, {
       has_plan: true,
+      plan_runnable: false,
       has_summary: true,
       plan_file: toPosixPath(path.join(taskDir, 'PLAN.md')),
       summary_file: toPosixPath(path.join(taskDir, 'SUMMARY.md')),
@@ -220,6 +222,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(out.branch_name, 'gsd/quick-001-fix-login');
     assert.deepEqual(out.resume, {
       has_plan: true,
+      plan_runnable: false,
       has_summary: true,
       plan_file: toPosixPath(path.join(taskDir, '001-PLAN.md')),
       summary_file: toPosixPath(path.join(taskDir, '001-SUMMARY.md')),
@@ -261,6 +264,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     const open = okJson(initQuick(tmpDir, ['--resume', 'other']));
     assert.deepEqual(done.resume, {
       has_plan: true,
+      plan_runnable: false,
       has_summary: true,
       plan_file: toPosixPath(path.join(doneDir, '260101-abc-PLAN.md')),
       summary_file: toPosixPath(path.join(doneDir, '260101-abc-SUMMARY.md')),
@@ -292,6 +296,7 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.equal(done.quick_id, null);
     assert.deepEqual(done.resume, {
       has_plan: true,
+      plan_runnable: false,
       has_summary: false,
       plan_file: toPosixPath(path.join(doneDir, 'PLAN.md')),
       summary_file: null,
