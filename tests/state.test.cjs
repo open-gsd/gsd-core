@@ -5773,15 +5773,19 @@ describe('state planned-phase command', () => {
   test('#5320: planned-phase refuses a --plans count past the safe-integer range and writes nothing', () => {
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
     for (const [plans, ok] of [['9007199254740990', true], ['9007199254740991', true], ['9007199254740992', false], ['99999999999999999999999', false]]) {
-      writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 5', 'Status: Ready']);
-      const before = fs.readFileSync(statePath, 'utf8');
-      const r = runGsdTools(['--json-errors', ...PLAN_CMD, plans], tmpDir);
-      assert.strictEqual(r.success, ok, `${plans}: ${r.error}`);
-      if (ok) {
-        assert.deepStrictEqual(planAt('Plan'), { n: 2, ofM: true, m: Number(plans) }, plans);
-      } else {
-        assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.USAGE, plans);
-        assert.strictEqual(fs.readFileSync(statePath, 'utf8'), before, plans);
+      for (const totalLine of [[], ['Total Plans in Phase: 5']]) {
+        writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 5', ...totalLine, 'Status: Ready']);
+        const before = fs.readFileSync(statePath, 'utf8');
+        const r = runGsdTools(['--json-errors', ...PLAN_CMD, plans], tmpDir);
+        assert.strictEqual(r.success, ok, `${plans}: ${r.error}`);
+        if (!ok) {
+          assert.strictEqual(JSON.parse(r.error).reason, ERROR_REASON.USAGE, plans);
+          assert.strictEqual(fs.readFileSync(statePath, 'utf8'), before, plans);
+        } else if (totalLine.length) {
+          assert.strictEqual(fieldAt('Total Plans in Phase'), plans);
+        } else {
+          assert.deepStrictEqual(planAt('Plan'), { n: 2, ofM: true, m: Number(plans) }, plans);
+        }
       }
     }
   });
