@@ -1711,6 +1711,8 @@ function cmdInitNewProject(ctx: ProjectContext, raw: boolean, options: Record<st
     // workstream-aware planningDir(ctx), matching the established,
     // ADR-governed, tested contract.
     config_path: toPosixPath(path.join(planningDir(ctx), 'config.json')),
+    // #5505: the rule file for the workstream copies of state.json sits at the project planning root.
+    project_gitignore_path: toPosixPath(path.join(planningDir(ctx, null), '.gitignore')),
     // null drops the workstream: research is project-level, shared by a project's workstreams like PROJECT.md.
     research_dir: toPosixPath(path.join(planningDir(ctx, null), 'research')),
   };

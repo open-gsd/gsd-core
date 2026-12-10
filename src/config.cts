@@ -714,6 +714,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     // The workstream copies' rule sits at the project's planning root, not in the active workstream's directory; the
     // sub-path comes from the layout owner, like the publish globs (STATE_JSON_SCOPES).
     const projectBase = planningDir(ctx, null);
+    ignoreInTree(projectBase, 'state.json');
     ignoreInTree(projectBase, 'state.json', `${path.relative(projectBase, planningDir(ctx, '*')).split(path.sep).join('/')}/`);
   }
   // The user defaults rewrite follows the config it was planned for: a
