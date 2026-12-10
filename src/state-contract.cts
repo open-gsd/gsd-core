@@ -133,6 +133,7 @@ export interface StateContractV1 {
 
 interface Owners {
   planningPaths: typeof import('./planning-workspace.cjs')['planningPaths'];
+  planningRoot: typeof import('./planning-workspace.cjs')['planningRoot'];
   commitDocsOptedOut: typeof import('./config-loader.cjs')['commitDocsOptedOut'];
   platformReadSync: typeof import('./shell-command-projection.cjs')['platformReadSync'];
   platformWriteSync: typeof import('./shell-command-projection.cjs')['platformWriteSync'];
@@ -145,7 +146,7 @@ interface Owners {
   listStagedStateJsonRemovals: typeof import('./planning-snapshot.cjs')['listStagedStateJsonRemovals'];
   SCOPE: typeof import('./planning-scope.cjs')['SCOPE'];
   loadConfig: typeof import('./config-loader.cjs')['loadConfig'];
-  isGitIgnored: typeof import('./config-loader.cjs')['isGitIgnored'];
+  probeGitIgnored: typeof import('./config-loader.cjs')['probeGitIgnored'];
   resolveCommitDocsTiers: typeof import('./config-loader.cjs')['resolveCommitDocsTiers'];
   execGit: typeof import('./shell-command-projection.cjs')['execGit'];
   locateRoadmapProgress: typeof import('./roadmap-progress.cjs')['locateRoadmapProgress'];
@@ -188,6 +189,7 @@ function owners(): Owners {
   /* eslint-enable @typescript-eslint/no-require-imports */
   _owners = {
     planningPaths: planningWorkspaceMod.planningPaths,
+    planningRoot: planningWorkspaceMod.planningRoot,
     commitDocsOptedOut: configLoaderMod.commitDocsOptedOut,
     platformReadSync: shellCommandProjectionMod.platformReadSync,
     platformWriteSync: shellCommandProjectionMod.platformWriteSync,
@@ -200,7 +202,7 @@ function owners(): Owners {
     listStagedStateJsonRemovals: planningSnapshotMod.listStagedStateJsonRemovals,
     SCOPE: planningScopeMod.SCOPE,
     loadConfig: configLoaderMod.loadConfig,
-    isGitIgnored: configLoaderMod.isGitIgnored,
+    probeGitIgnored: configLoaderMod.probeGitIgnored,
     resolveCommitDocsTiers: configLoaderMod.resolveCommitDocsTiers,
     execGit: shellCommandProjectionMod.execGit,
     locateRoadmapProgress: roadmapProgressMod.locateRoadmapProgress,
@@ -485,7 +487,7 @@ function ruleFileVsIndex(cwd: string, dir: string, git: (args: string[]) => Retu
  * project) comes from the path, the lookup is config-loader's `commitDocsOptedOut`.
  */
 function scopeOptsOutOfCommitDocs(ctx: ProjectContext, dir: string): boolean {
-  const parts = path.relative(path.resolve(ctx.projectRoot, '.planning'), dir).split(path.sep).filter(Boolean);
+  const parts = path.relative(owners().planningRoot(ctx), dir).split(path.sep).filter(Boolean);
   const ws = parts.length >= 2 && parts[parts.length - 2] === 'workstreams' ? parts[parts.length - 1] : null;
   const project = (ws === null ? parts : parts.slice(0, -2))[0] ?? null;
   return owners().commitDocsOptedOut(ctx, ws, project);
@@ -495,7 +497,7 @@ function scopeOptsOutOfCommitDocs(ctx: ProjectContext, dir: string): boolean {
 function excludeWhenGitOwns(ctx: ProjectContext, stateDir: string): void {
   const cwd = ctx.projectRoot;
   const commitDocs = owners().loadConfig(ctx, { persist: false, quiet: true })['commit_docs'];
-  if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().isGitIgnored(ctx, '.planning')).resolved) return;
+  if (!owners().resolveCommitDocsTiers(undefined, commitDocs, () => owners().probeGitIgnored(ctx, '.planning/') ?? true).resolved) return;
   if (owners().excludeFromGit(cwd, stateDir, 'state.json')) untrackTrackedStateJson(ctx);
 }
 

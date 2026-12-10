@@ -403,13 +403,18 @@ interface ParsedConfig {
 
 const _gitIgnoredCache = new Map<string, boolean>();
 
-/**
- * #5505: the state-contract publisher reaches this at every boundary command (its commit_docs tier),
- * so a hung git must fail fast there instead of waiting out execGit's 10 s default, and a timeout
- * must not be cached as "not ignored". The bound is GIT_PROBE_TIMEOUT_MS (git-info-exclude.cts).
- */
+/** `probeGitIgnored` for a caller that treats an unanswered probe as "not ignored". */
 function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean {
-  requireProjectContext(ctx, 'isGitIgnored');
+  return probeGitIgnored(ctx, targetPath, env) ?? false;
+}
+
+/**
+ * Whether the ignore rules hide `targetPath`; undefined when git did not answer in GIT_PROBE_TIMEOUT_MS
+ * (git-info-exclude.cts), which is not cached. A caller that writes on "not ignored" must treat undefined as
+ * unknown and do nothing (#5505: the state-contract publisher's exclude and migration path).
+ */
+function probeGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<string, string>): boolean | undefined {
+  requireProjectContext(ctx, 'probeGitIgnored');
   const cwd = ctx.projectRoot;
   // #2206: strip trailing slashes — `git check-ignore` has a quirk where a
   // CRLF .gitignore with blank lines falsely reports a trailing-slash path
@@ -419,7 +424,7 @@ function isGitIgnored(ctx: ProjectContext, targetPath: string, env?: Record<stri
   if (_gitIgnoredCache.has(key)) return _gitIgnoredCache.get(key)!;
   // --no-index checks .gitignore rules regardless of whether the file is tracked.
   const result = execGit(['check-ignore', '-q', '--no-index', '--', normalized], { cwd, env, timeout: GIT_PROBE_TIMEOUT_MS });
-  if (result.timedOut) return false; // a bound hit says nothing about the rules: not cached
+  if (result.timedOut) return undefined; // a bound hit says nothing about the rules: not cached
   const ignored = result.exitCode === 0;
   _gitIgnoredCache.set(key, ignored);
   return ignored;
@@ -1312,7 +1317,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       allow_default_branch_commits: getNested('git', 'allow_default_branch_commits'),
       commit_timeout_ms: (() => {
         const configured = getNested('git', 'commit_timeout_ms');
-        _warnInvalidCommitTimeout(configured, '.planning/config.json');
+        warn(() => { _warnInvalidCommitTimeout(configured, '.planning/config.json'); });
         return configured;
       })(),
       repo_tagging: resolveRepoTagging(getNested('git', 'repo_tagging')),
@@ -1594,6 +1599,7 @@ export = {
   readConfigFileBounded,
   _warnedUnusableConfig,
   isGitIgnored,
+  probeGitIgnored,
   resolveCommitDocsTiers,
   CONFIG_DEFAULTS,
   CONFIG_KEY_ALIASES,

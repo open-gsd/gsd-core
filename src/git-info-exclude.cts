@@ -16,13 +16,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execGit } from './shell-command-projection.cjs';
 import { splitLines } from './text-lines.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 `export =` module, as above
+import worktreeSafetyMod = require('./worktree-safety.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5505 CJS interop import, as in the sibling config modules
 import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
 
 // The one bound for the git calls on a boundary command's hot path (exclude, ownership probe, check-ignore,
-// state.json migration): a hung git fails fast there instead of waiting out execGit's 10 s default.
-export const GIT_PROBE_TIMEOUT_MS = 5_000;
+// state.json migration). It mirrors DEFAULT_GIT_TIMEOUT_MS (worktree-safety.cts, 10 000 ms). Evidence: worst
+// observed git spawn 4669 ms on win32 (tests/helpers/timeouts.cjs, GIT_TIMEOUT_MS), margin 2.14x.
+export const GIT_PROBE_TIMEOUT_MS: number = worktreeSafetyMod.DEFAULT_GIT_TIMEOUT_MS;
 
 /** Escape gitignore metacharacters so a directory or file name matches literally. */
 function escapeGitignore(s: string): string {
